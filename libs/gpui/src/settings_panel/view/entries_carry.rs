@@ -332,8 +332,14 @@ impl SettingsPanelView {
         card.motion.moving(now)
     }
 
-    pub(super) fn carried_slot(&self, index: usize, lift: f32) -> SettingsRow {
+    pub(super) fn carried_slot(
+        &self,
+        index: usize,
+        lift: f32,
+        click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> SettingsRow {
         SettingsRow::rule(("settings-entry", index), self.kit)
+            .on_click(click)
             .child(self.row_bounds_canvas(index))
             .child(settings_row_shade(lift, self.kit))
     }
@@ -361,6 +367,7 @@ impl SettingsPanelView {
                 SettingsRow::rule(("settings-entry-carried", carried), self.kit)
                     .selected(selected, self.body_has_focus())
                     .lifted(lift)
+                    .readout()
                     .children(children),
             )
     }

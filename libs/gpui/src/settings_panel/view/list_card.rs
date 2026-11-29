@@ -7,7 +7,7 @@ use qol_config::contract::{is_picture_spec, resolve_slider_action, ResolvedRowAc
 use super::super::components::{
     settings_action_spinner, settings_slider_percent, settings_slider_track, settings_tag,
     settings_tagged_label_group, ChoiceArt, FinderPickEnd, RowGround, SettingsFinderLead,
-    SettingsFinderPick, SettingsRow, SettingsValueTone, SettingsWell,
+    SettingsFinderPick, SettingsRow, SettingsValueTone, SettingsWell, SLIDER_TRACK_WIDTH,
 };
 use super::super::rows::{
     begin_list_item_action, filtered_list_items, item_control_rows, list_item_actions,
@@ -133,7 +133,7 @@ impl SettingsPanelView {
         }
     }
 
-    fn card_list_has_slider(&self) -> bool {
+    pub(super) fn card_list_has_slider(&self) -> bool {
         let Some(origin_row) = self.level().origin_row else {
             return false;
         };
@@ -457,11 +457,8 @@ impl SettingsPanelView {
             if !event.standard_click() {
                 return;
             }
-            let already_selected = this.level().selected == index;
             this.level_mut().selected = index;
-            if already_selected {
-                this.open_list_card_item(cx);
-            }
+            this.open_list_card_item(cx);
             cx.notify();
         });
         let Some(slot) = index.checked_sub(1) else {
@@ -470,10 +467,10 @@ impl SettingsPanelView {
                 finder.label(),
                 finder.state(),
                 self.kit,
+                click,
             )
             .subtitle(finder.subtitle().map(SharedString::from))
             .selected(selected, focused)
-            .on_click(click)
             .into_any_element();
         };
         let Some(RowControl::List {
@@ -513,13 +510,13 @@ impl SettingsPanelView {
             list_item_art(items, &visible, slot),
             context,
             self.kit,
+            click,
         )
         .subtitle(item.subtitle.clone().map(SharedString::from))
         .end(finder_pick_end(actions, item, selected && focused))
         .signal(signal)
         .under(self.finder_group_start(index).map(SharedString::from))
         .selected(selected, focused)
-        .on_click(click)
         .into_any_element()
     }
 
@@ -822,12 +819,16 @@ impl SettingsPanelView {
     fn render_list_slider_element(
         &self,
         row_index: usize,
-        slider: &ListSlider,
-        item: &super::super::rows::ListItem,
-        value: f64,
+        cell: ListSliderCell<'_>,
         row: RowGround,
         cx: &mut Context<Self>,
     ) -> Div {
+        let ListSliderCell {
+            slot,
+            slider,
+            item,
+            value,
+        } = cell;
         let fraction = slider_fraction(value, Some(slider.spec.min), Some(slider.spec.max));
         let percent = slider_percent_label(slider.spec.min, slider.spec.max, value);
         let item_id = item.id.clone();
@@ -847,6 +848,8 @@ impl SettingsPanelView {
                   row: usize,
                   fraction: f32,
                   cx: &mut Context<SettingsPanelView>| {
+                panel.level_mut().selected = slot;
+                panel.take_pointer_keys();
                 panel.set_list_slider_value(row, &down_item, fraction, cx);
             },
             move |panel: &mut SettingsPanelView,
@@ -896,6 +899,14 @@ impl SettingsPanelView {
         let mut line = SettingsRow::rule(("settings-list-card-item", index), self.kit)
             .selected(selected, self.body_has_focus())
             .opens(true)
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if !event.standard_click() {
+                    return;
+                }
+                this.level_mut().selected = index;
+                this.open_list_card_item(cx);
+                cx.notify();
+            }))
             .child(settings_tagged_label_group(
                 item.label.clone(),
                 tag,
@@ -914,21 +925,15 @@ impl SettingsPanelView {
             list_card_slider_value(slider, actions, items, filter, index)
                 .map(|value| (slider, value))
         }) {
-            line = line
-                .child(self.render_list_slider_element(origin_row, slider, item, value, row, cx));
+            let cell = ListSliderCell {
+                slot: index,
+                slider,
+                item,
+                value,
+            };
+            line = line.child(self.render_list_slider_element(origin_row, cell, row, cx));
         }
-        line.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-            if !event.standard_click() {
-                return;
-            }
-            let already_selected = this.level().selected == index;
-            this.level_mut().selected = index;
-            if already_selected {
-                this.open_list_card_item(cx);
-            }
-            cx.notify();
-        }))
-        .into_any_element()
+        line.into_any_element()
     }
 }
 
@@ -1070,7 +1075,7 @@ where
     let percent = style.percent;
     let kit = style.kit;
     let ground = style.ground.rest(kit);
-    let fill = fraction * 72.0;
+    let fill = fraction * SLIDER_TRACK_WIDTH;
     div()
         .flex()
         .flex_none()
@@ -1078,17 +1083,21 @@ where
         .items_center()
         .gap(px(qol_theme::SPACE_INSET))
         .cursor(CursorStyle::PointingHand)
-        .child(settings_slider_track(fill, ground).child(slider_drag_track(
-            cx,
-            row,
-            id,
-            0.0,
-            on_down,
-            move |panel, row, fraction, _coarse, cx| {
-                move_to(panel, row, fraction, cx);
-            },
-            release,
-        )))
+        .child(settings_slider_track(
+            fill,
+            ground,
+            slider_drag_track(
+                cx,
+                row,
+                id,
+                0.0,
+                on_down,
+                move |panel, row, fraction, _coarse, cx| {
+                    move_to(panel, row, fraction, cx);
+                },
+                release,
+            ),
+        ))
         .child(settings_slider_percent(percent, kit))
 }
 
@@ -1162,6 +1171,13 @@ fn list_card_child_rows(
             }
         })
         .collect()
+}
+
+struct ListSliderCell<'a> {
+    slot: usize,
+    slider: &'a ListSlider,
+    item: &'a super::super::rows::ListItem,
+    value: f64,
 }
 
 struct ListCardOrigin<'a> {

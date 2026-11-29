@@ -3,6 +3,7 @@ use gpui::{div, px, App, ClickEvent, Div, SharedString, Window};
 
 use crate::key::Key;
 use crate::kit::Kit;
+use crate::settings_panel::commit::words;
 use crate::settings_panel::{intent, CustomHints, Intent};
 
 use super::{
@@ -104,7 +105,7 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
         let (colophon, save_label, save_detail, busy_detail) = match name {
             Some(name) => (
                 format!("you changed {}.", name.to_lowercase()),
-                "Save changes".to_string(),
+                words::SAVE_ANSWER.to_string(),
                 format!("{} keeps your changes.", sentence(name)),
                 format!("Saving {name}."),
             ),
@@ -115,11 +116,11 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
                 format!("Saving the new {item}."),
             ),
         };
-        Self::new("save changes", colophon)
+        Self::new(words::SAVE_QUESTION_TITLE, colophon)
             .answer(
-                SettingsAnswer::new(save, save_label, save_detail, "save")
+                SettingsAnswer::new(save, save_label, save_detail, words::SAVE_VERB)
                     .tone(HintTone::Save)
-                    .busy(busy_detail, "saving"),
+                    .busy(busy_detail, words::SAVING_HINT),
             )
             .answer(discard_answer(discard, name, item))
     }
@@ -294,23 +295,20 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
                 kit,
             ))
         };
-        let row = SettingsRow::setting((id, index), kit)
+        SettingsRow::setting((id, index), kit)
             .selected(selected, focused)
             .destroys(answer.tone == HintTone::Discard)
+            .on_click(click(answer.action))
+            .clickable(self.busy.is_none())
             .child(label)
-            .child(end);
-        if self.busy.is_some() {
-            row
-        } else {
-            row.on_click(click(answer.action))
-        }
+            .child(end)
     }
 }
 
 fn discard_answer<A>(action: A, name: Option<&str>, item: &str) -> SettingsAnswer<A> {
     let (label, detail) = match name {
         Some(name) => (
-            "Discard changes".to_string(),
+            words::DISCARD_ANSWER.to_string(),
             format!("{} goes back the way it was.", sentence(name)),
         ),
         None => (
@@ -318,7 +316,7 @@ fn discard_answer<A>(action: A, name: Option<&str>, item: &str) -> SettingsAnswe
             "Nothing is added.".to_string(),
         ),
     };
-    SettingsAnswer::new(action, label, detail, "discard").tone(HintTone::Discard)
+    SettingsAnswer::new(action, label, detail, words::DISCARD_VERB).tone(HintTone::Discard)
 }
 
 fn sentence(text: &str) -> String {

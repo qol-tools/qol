@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use qol_config::contract::RowSliderSpec;
 use serde_json::{json, Value};
 
+use super::commit::Writing;
+
 pub const SNAP_THRESHOLD_PX: f32 = 8.0;
 pub const NUDGE_STEP: i32 = 10;
 pub const NUDGE_STEP_FINE: i32 = 1;
@@ -74,6 +76,24 @@ impl Display {
 
     pub fn resolution(&self) -> String {
         resolution_label(self.width, self.height, self.refresh_hz)
+    }
+}
+
+pub fn monitor_bounds_of(on_host: Rect) -> crate::MonitorBounds {
+    crate::MonitorBounds {
+        x: on_host.x as f32,
+        y: on_host.y as f32,
+        width: on_host.width as f32,
+        height: on_host.height as f32,
+    }
+}
+
+fn host_rect(display: &Display) -> Rect {
+    Rect {
+        x: display.x,
+        y: display.y,
+        width: display.width,
+        height: display.height,
     }
 }
 
@@ -442,6 +462,7 @@ pub struct StagedEdit {
     pub active: bool,
     pub moved: bool,
     pub swapped: BTreeMap<String, (i32, i32)>,
+    pub kept: BTreeMap<String, (i32, i32)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -460,6 +481,13 @@ impl StagedMode {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    positions: BTreeMap<String, (i32, i32)>,
+    modes: BTreeMap<String, StagedMode>,
+    primary: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Issue {
     DuplicateDisplay(String),
     PrimaryCount(usize),
@@ -471,6 +499,7 @@ pub enum Issue {
 pub struct DisplayLayoutState {
     bindings: DisplayLayoutBindings,
     displays: Vec<Display>,
+    on_host: BTreeMap<String, Rect>,
     modes: Vec<ModeOption>,
     selected: Option<String>,
     edit: Option<StagedEdit>,
@@ -478,10 +507,9 @@ pub struct DisplayLayoutState {
     primary: Option<String>,
     viewport: (f32, f32),
     pad: f32,
-    pending: bool,
+    pending: Option<Writing>,
     error: Option<String>,
     editing: bool,
-    editing_start: Option<StagedEdit>,
 }
 
 impl DisplayLayoutState {
@@ -489,6 +517,7 @@ impl DisplayLayoutState {
         Self {
             bindings,
             displays: Vec::new(),
+            on_host: BTreeMap::new(),
             modes: Vec::new(),
             selected: None,
             edit: None,
@@ -496,10 +525,9 @@ impl DisplayLayoutState {
             primary: None,
             viewport: (0.0, 0.0),
             pad: 0.0,
-            pending: false,
+            pending: None,
             error: None,
             editing: false,
-            editing_start: None,
         }
     }
 
@@ -525,6 +553,10 @@ impl DisplayLayoutState {
         self.displays.iter().find(|display| display.id == id)
     }
 
+    pub fn selected_on_host(&self) -> Option<Rect> {
+        self.on_host.get(self.selected.as_deref()?).copied()
+    }
+
     pub fn selected_id(&self) -> Option<&str> {
         self.selected.as_deref()
     }
@@ -539,22 +571,7 @@ impl DisplayLayoutState {
     }
 
     pub fn set_editing(&mut self, editing: bool) {
-        if editing && !self.editing {
-            self.editing_start = self.edit.clone();
-        }
-        if !editing {
-            self.editing_start = None;
-        }
         self.editing = editing;
-    }
-
-    pub fn cancel_editing(&mut self) -> bool {
-        if !self.editing {
-            return false;
-        }
-        self.edit = self.editing_start.take();
-        self.editing = false;
-        true
     }
 
     pub fn staged_mode(&self, display_id: &str) -> Option<&StagedMode> {
@@ -579,11 +596,15 @@ impl DisplayLayoutState {
     }
 
     pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn writing(&self) -> Option<Writing> {
         self.pending
     }
 
-    pub fn set_pending(&mut self, pending: bool) {
-        self.pending = pending;
+    pub fn set_writing(&mut self, writing: Option<Writing>) {
+        self.pending = writing;
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -597,6 +618,10 @@ impl DisplayLayoutState {
     pub fn load_layout(&mut self, payload: &Value) {
         let rows = payload.as_array().cloned().unwrap_or_default();
         let displays: Vec<Display> = rows.iter().filter_map(Display::from_row).collect();
+        self.on_host = displays
+            .iter()
+            .map(|display| (display.id.clone(), host_rect(display)))
+            .collect();
         self.install_layout(displays);
         self.error = None;
     }
@@ -628,6 +653,7 @@ impl DisplayLayoutState {
 
     pub fn adopt_fresh(&mut self, fresh: &DisplayLayoutState) {
         self.bindings = fresh.bindings.clone();
+        self.on_host = fresh.on_host.clone();
         self.install_layout(fresh.displays.clone());
         self.modes = fresh.modes.clone();
         if fresh.error.is_none() {
@@ -707,15 +733,23 @@ impl DisplayLayoutState {
     }
 
     pub fn begin_drag(&mut self, id: &str) -> bool {
-        let Some((display_id, x, y)) = self
+        let Some(display_id) = self
             .displays
             .iter()
             .find(|display| display.id == id)
-            .map(|display| (display.id.clone(), display.x, display.y))
+            .map(|display| display.id.clone())
         else {
             return false;
         };
+        let (x, y) = self.effective_position(&display_id);
         self.selected = Some(display_id.clone());
+        let mut kept = BTreeMap::new();
+        if let Some(previous) = self.edit.take() {
+            kept.insert(previous.id.clone(), (previous.x, previous.y));
+            kept.extend(previous.swapped);
+            kept.extend(previous.kept);
+        }
+        kept.remove(&display_id);
         self.edit = Some(StagedEdit {
             id: display_id,
             x,
@@ -726,6 +760,7 @@ impl DisplayLayoutState {
             active: true,
             moved: false,
             swapped: BTreeMap::new(),
+            kept,
         });
         true
     }
@@ -793,7 +828,13 @@ impl DisplayLayoutState {
             return false;
         }
         if !edit.moved {
-            self.edit = None;
+            if self.moves_displays() {
+                if let Some(edit) = self.edit.as_mut() {
+                    edit.active = false;
+                }
+            } else {
+                self.edit = None;
+            }
             return false;
         }
         let Some(edit) = self.edit.as_mut() else {
@@ -840,6 +881,7 @@ impl DisplayLayoutState {
                         swapped.insert(previous.id.clone(), (previous.x, previous.y));
                     }
                     swapped.extend(previous.swapped);
+                    swapped.extend(previous.kept);
                 }
                 swapped.remove(&display.id);
                 StagedEdit {
@@ -852,6 +894,7 @@ impl DisplayLayoutState {
                     active: false,
                     moved: (x, y) != (display.x, display.y),
                     swapped,
+                    kept: BTreeMap::new(),
                 }
             }
         };
@@ -927,17 +970,13 @@ impl DisplayLayoutState {
     }
 
     pub fn has_staged_edits(&self) -> bool {
-        self.edit
-            .as_ref()
-            .is_some_and(|edit| edit.moved || !edit.swapped.is_empty())
-            || !self.staged_modes.is_empty()
-            || self.primary.is_some()
+        self.moves_displays() || !self.staged_modes.is_empty() || self.primary.is_some()
     }
 
-    pub fn discard_staged(&mut self) -> bool {
-        let staged = self.has_staged_edits();
-        self.abort_commit();
-        staged
+    fn moves_displays(&self) -> bool {
+        self.displays
+            .iter()
+            .any(|display| self.effective_position(&display.id) != (display.x, display.y))
     }
 
     pub fn arrange_intent(&self) -> Option<DisplayLayoutIntent> {
@@ -1008,31 +1047,74 @@ impl DisplayLayoutState {
             .collect()
     }
 
-    pub fn finish_commit(&mut self) {
+    pub fn writing_kind(&self) -> Writing {
+        if !self.staged_modes.is_empty() {
+            Writing::Resolution
+        } else if self.primary.is_some() && !self.moves_displays() {
+            Writing::Primary
+        } else {
+            Writing::Arrangement
+        }
+    }
+
+    pub fn written(&self) -> Written {
+        Written {
+            positions: self
+                .displays
+                .iter()
+                .map(|display| (display.id.clone(), self.effective_position(&display.id)))
+                .collect(),
+            modes: self.staged_modes.clone(),
+            primary: self.primary_id().map(str::to_string),
+        }
+    }
+
+    pub fn finish_write(&mut self, written: &Written) {
         for display in &mut self.displays {
-            if let Some(edit) = self.edit.as_ref().filter(|edit| edit.id == display.id) {
-                display.x = edit.x;
-                display.y = edit.y;
-            }
-            if let Some((x, y)) = self
-                .edit
-                .as_ref()
-                .and_then(|edit| edit.swapped.get(&display.id))
-            {
+            if let Some((x, y)) = written.positions.get(&display.id) {
                 display.x = *x;
                 display.y = *y;
             }
-            if let Some(staged) = self.staged_modes.get(&display.id) {
-                display.width = i32::try_from(staged.width).unwrap_or(display.width);
-                display.height = i32::try_from(staged.height).unwrap_or(display.height);
-                display.refresh_hz = staged.refresh_hz;
+            if let Some(mode) = written.modes.get(&display.id) {
+                display.width = i32::try_from(mode.width).unwrap_or(display.width);
+                display.height = i32::try_from(mode.height).unwrap_or(display.height);
+                display.refresh_hz = mode.refresh_hz;
+            }
+            if let Some(primary) = written.primary.as_deref() {
+                display.primary = display.id == primary;
             }
         }
-        self.edit = None;
-        self.staged_modes.clear();
-        self.primary = None;
-        self.editing = false;
-        self.editing_start = None;
+        self.staged_modes
+            .retain(|id, staged| written.modes.get(id) != Some(&*staged));
+        if self.primary == written.primary {
+            self.primary = None;
+        }
+        self.settle_edit_against_host();
+    }
+
+    fn settle_edit_against_host(&mut self) {
+        let Some(mut edit) = self.edit.take() else {
+            return;
+        };
+        let host = |id: &str| {
+            self.displays
+                .iter()
+                .find(|display| display.id == id)
+                .map(|display| (display.x, display.y))
+        };
+        let Some(origin) = host(&edit.id) else {
+            return;
+        };
+        edit.swapped
+            .retain(|id, at| host(id).is_some_and(|host| host != *at));
+        edit.kept
+            .retain(|id, at| host(id).is_some_and(|host| host != *at));
+        edit.origin = origin;
+        edit.moved = (edit.x, edit.y) != origin;
+        let carried = self.editing || edit.active;
+        if carried || edit.moved || !edit.swapped.is_empty() || !edit.kept.is_empty() {
+            self.edit = Some(edit);
+        }
     }
 
     pub fn abort_commit(&mut self) {
@@ -1040,7 +1122,6 @@ impl DisplayLayoutState {
         self.staged_modes.clear();
         self.primary = None;
         self.editing = false;
-        self.editing_start = None;
     }
 
     pub fn rect_of(&self, display: &Display) -> Rect {
@@ -1109,6 +1190,9 @@ impl DisplayLayoutState {
             return (edit.x, edit.y);
         }
         if let Some((x, y)) = self.edit.as_ref().and_then(|edit| edit.swapped.get(id)) {
+            return (*x, *y);
+        }
+        if let Some((x, y)) = self.edit.as_ref().and_then(|edit| edit.kept.get(id)) {
             return (*x, *y);
         }
         match self.displays.iter().find(|display| display.id == id) {
@@ -1237,8 +1321,16 @@ impl DisplayLayoutState {
         else {
             return;
         };
-        let x = origin_x.saturating_add(dx).clamp(SCREEN_MIN, SCREEN_MAX);
-        let y = origin_y.saturating_add(dy).clamp(SCREEN_MIN, SCREEN_MAX);
+        let (current_x, current_y) = self.effective_position(id);
+        let x = current_x.saturating_add(dx).clamp(SCREEN_MIN, SCREEN_MAX);
+        let y = current_y.saturating_add(dy).clamp(SCREEN_MIN, SCREEN_MAX);
+        let mut kept = BTreeMap::new();
+        if let Some(previous) = self.edit.take() {
+            kept.insert(previous.id.clone(), (previous.x, previous.y));
+            kept.extend(previous.swapped);
+            kept.extend(previous.kept);
+        }
+        kept.remove(id);
         self.edit = Some(StagedEdit {
             id: id.to_string(),
             x,
@@ -1249,6 +1341,7 @@ impl DisplayLayoutState {
             active: false,
             moved: (x, y) != (origin_x, origin_y),
             swapped: BTreeMap::new(),
+            kept,
         });
     }
 }
@@ -1653,9 +1746,12 @@ mod tests {
                 primary: "alpha".into(),
             }
         );
-        layout.finish_commit();
+        let written = layout.written();
+        layout.finish_write(&written);
+        assert!(!layout.has_staged_edits());
         assert_eq!(layout.effective_position("beta"), (0, 0));
         assert_eq!(layout.effective_position("alpha"), (1920, 0));
+        assert_eq!(layout.displays()[1].x, 0);
     }
 
     #[test]
@@ -2360,9 +2456,10 @@ mod tests {
         let mut reverted = two_displays();
         assert!(reverted.select("beta"));
         assert!(reverted.nudge(-1, 0));
-        assert!(reverted.discard_staged());
+        assert!(reverted.has_staged_edits());
+        reverted.abort_commit();
         assert_eq!(reverted.effective_position("beta"), (3840, 0));
-        assert!(!reverted.discard_staged());
+        assert!(!reverted.has_staged_edits());
     }
 
     #[test]
@@ -2749,22 +2846,257 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_a_move_session_restores_where_it_started() {
+    fn putting_everything_back_restores_what_the_host_has() {
         let mut layout = row_of(&[("hdmi", 0, 0, 2560, 1440), ("dp", 2560, 0, 1920, 1080)]);
         assert!(layout.select("hdmi"));
         assert!(layout.nudge(0, 10));
         layout.set_editing(true);
         assert!(layout.nudge(10, 0));
         assert!(layout.nudge(10, 0));
-        assert!(layout.cancel_editing());
+        assert!(layout.has_staged_edits());
+        layout.abort_commit();
         assert!(!layout.editing());
-        assert_eq!(layout.effective_position("hdmi"), (0, 10));
+        assert!(!layout.has_staged_edits());
+        assert_eq!(layout.effective_position("hdmi"), (0, 0));
         assert_eq!(layout.effective_position("dp"), (2560, 0));
+    }
+
+    #[test]
+    fn dragging_a_second_display_keeps_the_first_one_where_it_was_put_down() {
+        let mut layout = row_of(&[
+            ("a", 0, 0, 1000, 500),
+            ("b", 1000, 0, 1000, 500),
+            ("c", 2000, 0, 1000, 500),
+        ]);
+        assert!(layout.select("a"));
+        assert!(layout.nudge(0, 40));
+        assert_eq!(layout.effective_position("a"), (0, 40));
+        assert!(layout.begin_drag("c"));
+        assert!(layout.drag_delta(0.0, 60.0));
+        assert!(layout.end_drag());
+        assert_eq!(layout.effective_position("a"), (0, 40));
+        let (_, y) = layout.effective_position("c");
+        assert!(y > 0, "c moved down, got {y}");
+        assert!(layout.has_staged_edits());
+        let written = layout.written();
+        layout.finish_write(&written);
+        assert!(!layout.has_staged_edits());
+        assert_eq!(layout.displays()[0].y, 40);
+        assert_eq!(layout.displays()[2].y, y);
+    }
+
+    #[test]
+    fn a_click_on_a_display_with_nothing_staged_stages_nothing() {
+        let mut layout = row_of(&[("a", 0, 0, 1000, 500), ("b", 1000, 0, 1000, 500)]);
+        assert!(layout.begin_drag("b"));
+        assert!(!layout.end_drag());
+        assert!(!layout.has_staged_edits());
+        assert!(layout.edit().is_none());
+        assert_eq!(layout.selected_id(), Some("b"));
+    }
+
+    #[test]
+    fn a_click_on_a_display_keeps_what_was_staged() {
+        let mut layout = row_of(&[("a", 0, 0, 1000, 500), ("b", 1000, 0, 1000, 500)]);
+        assert!(layout.select("a"));
+        assert!(layout.nudge(0, 30));
+        assert!(layout.begin_drag("a"));
+        assert_eq!(layout.effective_position("a"), (0, 30));
+        assert!(!layout.end_drag());
+        assert!(layout.has_staged_edits());
+        assert_eq!(layout.effective_position("a"), (0, 30));
+        assert!(layout.begin_drag("b"));
+        assert!(!layout.end_drag());
+        assert_eq!(layout.effective_position("a"), (0, 30));
+        assert_eq!(layout.effective_position("b"), (1000, 0));
+    }
+
+    #[test]
+    fn a_finished_write_only_settles_what_it_wrote() {
+        let mut layout = row_of(&[
+            ("a", 0, 0, 1000, 500),
+            ("b", 1000, 0, 1000, 500),
+            ("c", 2000, 0, 1000, 500),
+        ]);
+        assert!(layout.select("a"));
+        assert!(layout.nudge(0, 40));
+        let written = layout.written();
+        assert!(layout.select("c"));
+        assert!(layout.nudge(0, 70));
+        layout.finish_write(&written);
+        assert_eq!(layout.displays()[0].y, 40, "the written move is the host's");
+        assert_eq!(layout.displays()[2].y, 0, "the newer move was not written");
+        assert_eq!(layout.effective_position("c"), (2000, 70));
+        assert!(layout.has_staged_edits());
+        let written = layout.written();
+        layout.finish_write(&written);
+        assert!(!layout.has_staged_edits());
+        assert_eq!(layout.displays()[2].y, 70);
+    }
+
+    #[test]
+    fn a_written_move_leaves_the_host_place_alone_until_the_host_is_read_again() {
+        let mut layout = row_of(&[("a", 0, 0, 1000, 500)]);
+        let at = |x, y| Rect {
+            x,
+            y,
+            width: 1000,
+            height: 500,
+        };
+        assert!(layout.select("a"));
+        assert!(layout.nudge(20, 10));
+        assert_eq!(layout.selected_on_host(), Some(at(0, 0)));
+        let written = layout.written();
+        layout.finish_write(&written);
+        assert_eq!(layout.effective_position("a"), (20, 10));
+        assert_eq!(layout.selected_on_host(), Some(at(0, 0)));
+        let mut card = state();
+        card.adopt_fresh(&layout);
+        assert_eq!(card.selected_on_host(), Some(at(0, 0)));
+        layout.load_layout(&json!([{
+            "id": "a",
+            "connector": "card0-DP-0",
+            "x": 300,
+            "y": 0,
+            "width": 1000,
+            "height": 500,
+            "primary": true,
+        }]));
+        assert_eq!(layout.selected_on_host(), Some(at(300, 0)));
+        layout.load_layout(&json!([]));
+        assert_eq!(layout.selected_on_host(), None);
+    }
+
+    #[test]
+    fn a_finished_write_keeps_the_display_still_being_carried() {
+        let mut layout = row_of(&[("a", 0, 0, 1000, 500), ("b", 1000, 0, 1000, 500)]);
+        assert!(layout.select("a"));
         layout.set_editing(true);
-        assert!(layout.nudge(10, 0));
-        layout.set_editing(false);
-        assert!(!layout.cancel_editing());
-        assert_eq!(layout.effective_position("hdmi"), (1920, 10));
+        assert!(layout.nudge(0, 20));
+        let written = layout.written();
+        layout.finish_write(&written);
+        assert!(layout.editing());
+        assert!(!layout.has_staged_edits());
+        assert!(layout.nudge(0, 10));
+        assert_eq!(layout.effective_position("a"), (0, 30));
+        assert!(layout.has_staged_edits());
+    }
+
+    #[test]
+    fn a_write_settles_a_staged_mode_and_the_primary() {
+        let mut layout = two_displays();
+        layout.load_modes(&json!([{
+            "id": "beta#5",
+            "display_id": "beta",
+            "connector": "card0-DP-2",
+            "token": 5,
+            "width": 1280,
+            "height": 720,
+            "refresh_hz": 60,
+            "label": "1280x720@60",
+            "detail": "available mode",
+            "current": false,
+            "writable": true,
+            "selectable": true,
+        }]));
+        assert!(layout.select("beta"));
+        let option = layout.modes_for("beta").remove(0);
+        assert!(layout.stage_mode(&option).is_some());
+        assert!(layout.set_primary());
+        assert_eq!(layout.writing_kind(), Writing::Resolution);
+        let written = layout.written();
+        layout.finish_write(&written);
+        assert!(!layout.has_staged_edits());
+        let beta = &layout.displays()[1];
+        assert_eq!((beta.width, beta.height, beta.refresh_hz), (1280, 720, 60));
+        assert!(beta.primary);
+        assert!(!layout.displays()[0].primary);
+        assert_eq!(layout.primary_id(), Some("beta"));
+    }
+
+    #[test]
+    fn what_a_write_is_called_follows_what_it_writes() {
+        let mode = json!([{
+            "id": "beta#5",
+            "display_id": "beta",
+            "connector": "card0-DP-2",
+            "token": 5,
+            "width": 1280,
+            "height": 720,
+            "refresh_hz": 60,
+            "label": "1280x720@60",
+            "detail": "available mode",
+            "current": false,
+            "writable": true,
+            "selectable": true,
+        }]);
+        type Stage = Box<dyn Fn(&mut DisplayLayoutState)>;
+        let cases: Vec<(&str, Stage, Writing)> = vec![
+            (
+                "a moved display is an arrangement",
+                Box::new(|layout: &mut DisplayLayoutState| {
+                    assert!(layout.select("beta"));
+                    assert!(layout.nudge(0, 10));
+                }),
+                Writing::Arrangement,
+            ),
+            (
+                "a new primary alone is the primary display",
+                Box::new(|layout: &mut DisplayLayoutState| {
+                    assert!(layout.select("beta"));
+                    assert!(layout.set_primary());
+                }),
+                Writing::Primary,
+            ),
+            (
+                "a new primary beside a move is an arrangement",
+                Box::new(|layout: &mut DisplayLayoutState| {
+                    assert!(layout.select("beta"));
+                    assert!(layout.nudge(0, 10));
+                    assert!(layout.set_primary());
+                }),
+                Writing::Arrangement,
+            ),
+            (
+                "a new mode is a resolution even beside a move",
+                Box::new(|layout: &mut DisplayLayoutState| {
+                    assert!(layout.select("beta"));
+                    assert!(layout.nudge(0, 10));
+                    let option = layout.modes_for("beta").remove(0);
+                    assert!(layout.stage_mode(&option).is_some());
+                }),
+                Writing::Resolution,
+            ),
+        ];
+        for (name, stage, expected) in cases {
+            let mut layout = two_displays();
+            layout.load_modes(&mode);
+            stage(&mut layout);
+            assert_eq!(layout.writing_kind(), expected, "case: {name}");
+        }
+    }
+
+    #[test]
+    fn a_display_names_its_monitor_in_the_runtime_native_pixels() {
+        let cases = [
+            ((0, 0, 3840, 2160), (0.0, 0.0, 3840.0, 2160.0)),
+            ((3840, 0, 1920, 1080), (3840.0, 0.0, 1920.0, 1080.0)),
+            ((-1920, 120, 1920, 1080), (-1920.0, 120.0, 1920.0, 1080.0)),
+            ((0, -1080, 2560, 1440), (0.0, -1080.0, 2560.0, 1440.0)),
+        ];
+        for ((x, y, width, height), (ex, ey, ew, eh)) in cases {
+            let bounds = monitor_bounds_of(Rect {
+                x,
+                y,
+                width,
+                height,
+            });
+            assert_eq!(
+                (bounds.x, bounds.y, bounds.width, bounds.height),
+                (ex, ey, ew, eh),
+                "display at {x},{y} {width}x{height}"
+            );
+        }
     }
 
     #[test]

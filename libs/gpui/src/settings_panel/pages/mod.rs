@@ -618,7 +618,7 @@ impl PagesView {
         let selected = front && place.selected.is_some() && place.index == index;
         let ground = RowGround::of(selected, focused);
         if let Some(Control::Qr(url)) = &row.control {
-            return self.render_qr(row, url, index, selected && focused, front, spinner_id);
+            return self.render_qr(row, url, index, selected && focused, front, cx);
         }
         let busy = row.busy
             || self
@@ -666,7 +666,20 @@ impl PagesView {
             ),
             Some(Control::Check) => values.child(SettingsTick::new(ground, kit)),
             Some(Control::Feature { on, .. }) => {
-                values.child(SettingsFeature::new(*on, None, ground, kit))
+                let now = *on;
+                let feature = SettingsFeature::new(now, None, ground, kit);
+                values.child(if front {
+                    feature.on_toggle(
+                        ("settings-pages-switch", index),
+                        cx.listener(move |view, _, _, cx| {
+                            view.select(index);
+                            view.switch(!now, cx);
+                            cx.notify();
+                        }),
+                    )
+                } else {
+                    feature
+                })
             }
             Some(Control::Qr(_)) | None => values,
         };
@@ -684,11 +697,12 @@ impl PagesView {
             .destroys(destroys)
             .attention(row.attention)
             .dimmed(row.dim)
+            .on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)))
+            .clickable(front)
             .child(label)
             .child(values);
         if front {
             element = element.child(deck::bounds_recorder(Rc::clone(&self.row_bounds), index));
-            element = element.on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)));
         }
         element.into_any_element()
     }
@@ -700,8 +714,9 @@ impl PagesView {
         index: usize,
         highlighted: bool,
         front: bool,
-        spinner_id: &'static str,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
+        let [_, _, spinner_id, _] = if front { FRONT_IDS } else { CLOSING_IDS };
         let (modules, error) = match self.codes.get(url) {
             Some(Ok(modules)) => (modules.as_slice(), None),
             Some(Err(error)) => (&[][..], Some(error.as_str())),
@@ -727,6 +742,8 @@ impl PagesView {
         let block = block.relative();
         if front {
             block
+                .id(("settings-pages-qr", index))
+                .on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)))
                 .child(deck::bounds_recorder(Rc::clone(&self.row_bounds), index))
                 .into_any_element()
         } else {

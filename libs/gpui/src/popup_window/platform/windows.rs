@@ -11,10 +11,11 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, IsIconic, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, SM_SWAPBUTTON, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, IsIconic, SetLayeredWindowAttributes,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
+    LWA_ALPHA, SM_SWAPBUTTON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 use super::PopupPresentation;
@@ -22,6 +23,7 @@ use super::PopupPresentation;
 pub use super::fallback::*;
 
 const BASE_DPI: f64 = 96.0;
+const OPAQUE_ALPHA: u8 = 255;
 
 pub struct Platform;
 
@@ -113,6 +115,15 @@ fn apply_tool_window_style(hwnd: HWND) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         );
     }
+}
+
+fn apply_click_through_style(hwnd: HWND) -> bool {
+    let current = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+    let wanted = current | (WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize;
+    if wanted != current {
+        unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, wanted) };
+    }
+    unsafe { SetLayeredWindowAttributes(hwnd, 0, OPAQUE_ALPHA, LWA_ALPHA) != 0 }
 }
 
 fn move_client(hwnd: HWND, x: i32, y: i32) -> bool {
@@ -424,6 +435,12 @@ pub fn show_window_by_title(title: &str) -> bool {
 }
 
 pub fn show_window_passive_by_title(title: &str) -> bool {
+    let Some(window) = find_window(title) else {
+        return false;
+    };
+    if !apply_click_through_style(window.handle()) {
+        return false;
+    }
     show_window(title, true, false)
 }
 

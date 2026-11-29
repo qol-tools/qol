@@ -17,6 +17,8 @@ use crate::store::{
 
 pub struct WarmState {
     verification: Option<crate::verification::service::Service>,
+    verification_endpoint: Option<String>,
+    notes_runs_kept: usize,
     store: Store,
     aliases: AliasMap,
     keys: crate::ingest::KeySet,
@@ -55,6 +57,8 @@ impl WarmState {
         let keys = crate::ingest::KeySet::load(&store)?;
         Ok(WarmState {
             verification: None,
+            verification_endpoint: None,
+            notes_runs_kept: 0,
             store,
             aliases,
             keys,
@@ -87,11 +91,45 @@ impl WarmState {
         &mut self,
         verifier: impl crate::verification::service::Verifier,
     ) -> Result<()> {
+        anyhow::ensure!(
+            self.verification.is_none(),
+            "answer verification is already running"
+        );
         self.verification = Some(crate::verification::service::Service::start(
             self.store.root().join("answer-bindings"),
             verifier,
         )?);
+        self.verification_endpoint = None;
         Ok(())
+    }
+
+    pub fn retarget_verification(
+        &mut self,
+        endpoint: &str,
+        verifier: impl crate::verification::service::Verifier,
+    ) -> Result<()> {
+        self.enable_verification(verifier)?;
+        self.verification_endpoint = Some(endpoint.to_owned());
+        Ok(())
+    }
+
+    pub fn retire_verification(&mut self) -> Option<crate::verification::service::Retired> {
+        self.verification_endpoint = None;
+        self.verification
+            .take()
+            .map(crate::verification::service::Service::retire)
+    }
+
+    pub fn notes_runs_kept(&self) -> usize {
+        self.notes_runs_kept
+    }
+
+    pub fn set_notes_runs_kept(&mut self, kept: usize) -> bool {
+        std::mem::replace(&mut self.notes_runs_kept, kept) != kept
+    }
+
+    pub fn verification_endpoint(&self) -> Option<&str> {
+        self.verification_endpoint.as_deref()
     }
 
     pub(crate) fn verify_answer(

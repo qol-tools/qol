@@ -301,11 +301,19 @@ impl SettingsPanelView {
         let focused = self.body_has_focus();
         let now = Instant::now();
         let lifted = self.entries_lift(now);
+        let click = cx.listener(move |this, event: &ClickEvent, _, cx| {
+            if !event.standard_click() {
+                return;
+            }
+            this.activate_entries_row(index, cx);
+            cx.notify();
+        });
         let mut row = match lifted {
-            Some((carried, lift)) if carried == index => self.carried_slot(index, lift),
+            Some((carried, lift)) if carried == index => self.carried_slot(index, lift, click),
             _ => SettingsRow::rule(("settings-entry", index), self.kit)
                 .selected(selected, focused)
                 .opens(index != 0 && level.entries.as_ref().is_some_and(|card| !card.reorder))
+                .on_click(click)
                 .child(self.row_bounds_canvas(index))
                 .children(self.entries_row_content(index, RowGround::of(selected, focused))),
         };
@@ -314,14 +322,7 @@ impl SettingsPanelView {
             let content = self.entries_row_content(carried, ground);
             row = row.child(self.carried_row(carried, lift, index, content, now));
         }
-        row.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-            if !event.standard_click() {
-                return;
-            }
-            this.activate_entries_row(index, cx);
-            cx.notify();
-        }))
-        .into_any_element()
+        row.into_any_element()
     }
 
     fn entries_row_content(&self, index: usize, ground: RowGround) -> Vec<AnyElement> {
@@ -389,8 +390,47 @@ impl SettingsPanelView {
         let Some(field) = level.form.as_ref().and_then(|form| form.fields.get(index)) else {
             return div().id(("settings-form-field", index)).into_any_element();
         };
+        let click = cx.listener(move |this, event: &ClickEvent, _, cx| {
+            if !event.standard_click() {
+                return;
+            }
+            this.level_mut().selected = index;
+            let click = {
+                let level = this.level();
+                match level
+                    .form
+                    .as_ref()
+                    .and_then(|form| form.fields.get(index))
+                    .map(|field| &field.value)
+                {
+                    Some(FormValue::Boolean(_)) => FormRowClick::Flip,
+                    Some(FormValue::List(_)) => FormRowClick::Open,
+                    _ => FormRowClick::Select,
+                }
+            };
+            match click {
+                FormRowClick::Flip => {
+                    if let Some(form) = this.level_mut().form.as_mut() {
+                        form.flip(index);
+                    }
+                }
+                FormRowClick::Open => this.open_nested_list_card(index, cx),
+                FormRowClick::Select => {
+                    if let Some(field) = this
+                        .level_mut()
+                        .form
+                        .as_mut()
+                        .and_then(|form| form.text_mut(index))
+                    {
+                        field.select_all();
+                    }
+                }
+            }
+            cx.notify();
+        });
         let mut row = SettingsRow::rule(("settings-form-field", index), self.kit)
             .selected(selected, focused)
+            .on_click(click)
             .child(self.row_bounds_canvas(index))
             .child(settings_label_group(
                 field.label.clone(),
@@ -469,45 +509,7 @@ impl SettingsPanelView {
                 ));
             }
         }
-        row.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-            if !event.standard_click() {
-                return;
-            }
-            this.level_mut().selected = index;
-            let click = {
-                let level = this.level();
-                match level
-                    .form
-                    .as_ref()
-                    .and_then(|form| form.fields.get(index))
-                    .map(|field| &field.value)
-                {
-                    Some(FormValue::Boolean(_)) => FormRowClick::Flip,
-                    Some(FormValue::List(_)) => FormRowClick::Open,
-                    _ => FormRowClick::Select,
-                }
-            };
-            match click {
-                FormRowClick::Flip => {
-                    if let Some(form) = this.level_mut().form.as_mut() {
-                        form.flip(index);
-                    }
-                }
-                FormRowClick::Open => this.open_nested_list_card(index, cx),
-                FormRowClick::Select => {
-                    if let Some(field) = this
-                        .level_mut()
-                        .form
-                        .as_mut()
-                        .and_then(|form| form.text_mut(index))
-                    {
-                        field.select_all();
-                    }
-                }
-            }
-            cx.notify();
-        }))
-        .into_any_element()
+        row.into_any_element()
     }
 
     pub(super) fn card_hint_bar(&self, bar: SettingsHintBar) -> SettingsHintBar {
