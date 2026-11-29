@@ -23,7 +23,7 @@ The user hears the left channel in both the sink and the app is otherwise normal
 - PipeWire 1.0.5, WirePlumber 0.4.17, libpulse 16.1.0, `pactl` reports `PulseAudio (on PipeWire 1.0.5)`.
 - Bluetooth audio device `soundcore P40i`, A2DP sink, codec SBC, connected on `hci0` (add-in Intel AX210 controller; the onboard controller was also powered).
 - Device address and BlueZ object paths are redacted here; read them live with `bluetoothctl devices Connected` and `busctl --system tree org.bluez`.
-- Machine-specific history for this host lives in the qol-skills repo, plugin `personal-computers`, reference `pc-alpha.md`.
+- Machine-specific history for this host is kept outside this repository.
 
 ## Root cause
 

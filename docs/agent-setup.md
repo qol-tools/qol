@@ -5,7 +5,7 @@ It lives in one JSON file inside the synced qol profile, so every PC that syncs 
 Secret values never go in it: the file names keyring entries, and each PC holds their values in its own keyring.
 
 This document is the contract for that file.
-qol (`libs/agent-launch`) reads it, and the account-profiles plugin, which builds the bash and zsh launchers, reads and writes it.
+qol (`libs/agent-launch`) reads it, and the launcher tool, which builds the bash and zsh launchers, reads and writes it.
 
 ## Where the file is
 
@@ -43,14 +43,14 @@ $ qol agents setup-path --json
       "harness": "claude",
       "home": "~/.claude",
       "purpose": "personal account",
-      "marketplaces": ["claude-plugins-official", "kmrh47-skills", "qol-skills"]
+      "marketplaces": ["claude-plugins-official", "qol-skills"]
     },
     "claudedd": {
       "harness": "claude",
       "home": "~/.claude-deepmind",
       "purpose": "DeepMind Teams account",
       "key": "claude-code-deepmind",
-      "marketplaces": ["claude-plugins-official", "kmrh47-skills", "qol-skills"]
+      "marketplaces": ["claude-plugins-official", "qol-skills"]
     }
   },
   "launch": {
@@ -68,15 +68,15 @@ Sync rewrites a merged file with its keys sorted, so no reader may depend on the
 
 | Field | Read by | Meaning |
 |---|---|---|
-| `version` | qol, account-profiles | `1`. Adding a field keeps `1`. qol does not use a file whose version is missing or higher, and logs why; account-profiles refuses to rewrite one. |
-| account name (the map key) | account-profiles | The launcher command, such as `claudedd`. |
-| `harness` | qol, account-profiles | Required: `claude` today, later `codex`, `kimi` or `pi`. A reader skips an account whose harness it does not handle. |
-| `home` | qol, account-profiles | The account's home folder (`CLAUDE_CONFIG_DIR` for claude). Write `~/` and the rest with forward slashes; an absolute path fits only one system, so writers refuse one. |
-| `key` | qol, account-profiles | Optional. The name of the keyring entry that holds the account's token, never the token. Without it the account uses its own `/login`. |
-| `token_env` | qol, account-profiles | Optional. The variable the key's value is exported as; `CLAUDE_CODE_OAUTH_TOKEN` when absent, `ANTHROPIC_API_KEY` for an API key account. |
-| `purpose` | account-profiles | Optional. A line describing the account; account-profiles asks for it when a person adds an account, and every reader accepts an account without one. |
-| `marketplaces` | account-profiles | The marketplace names the account uses; today the kitty marketplace refresh helper reads them. |
-| `launch.<harness>.env`, `.args` | account-profiles | Variables and argument words every launch of that harness gets. Sessions that qol starts do not get them yet. |
+| `version` | qol, launcher tool | `1`. Adding a field keeps `1`. qol does not use a file whose version is missing or higher, and logs why; the launcher tool refuses to rewrite one. |
+| account name (the map key) | launcher tool | The launcher command, such as `claudedd`. |
+| `harness` | qol, launcher tool | Required: `claude` today, later `codex`, `kimi` or `pi`. A reader skips an account whose harness it does not handle. |
+| `home` | qol, launcher tool | The account's home folder (`CLAUDE_CONFIG_DIR` for claude). Write `~/` and the rest with forward slashes; an absolute path fits only one system, so writers refuse one. |
+| `key` | qol, launcher tool | Optional. The name of the keyring entry that holds the account's token, never the token. Without it the account uses its own `/login`. |
+| `token_env` | qol, launcher tool | Optional. The variable the key's value is exported as; `CLAUDE_CODE_OAUTH_TOKEN` when absent, `ANTHROPIC_API_KEY` for an API key account. |
+| `purpose` | launcher tool | Optional. A line describing the account; the launcher tool asks for it when a person adds an account, and every reader accepts an account without one. |
+| `marketplaces` | launcher tool | The marketplace names the account uses; today the kitty marketplace refresh helper reads them. |
+| `launch.<harness>.env`, `.args` | launcher tool | Variables and argument words every launch of that harness gets. Sessions that qol starts do not get them yet. |
 
 Two accounts of one harness must not share a home.
 qol refuses to launch a home that two accounts name, and names both.
@@ -108,13 +108,13 @@ For each launch of claude with a config dir, qol takes the first of these that n
    An account with a `key` makes the launch read that key; when this PC's keyring does not give it, the launch is refused and the error names the key to store.
    An account without a `key` maps nothing, and the launch uses the caller's own login.
    While this file is usable, `profiles.json` is not read at all.
-3. `~/.config/account-profiles/profiles.json`, only while the synced file is missing or unusable.
+3. The launcher tool's own `profiles.json` (`PROFILE_REGISTRY` in `libs/agent-launch/src/account.rs` holds its path), only while the synced file is missing or unusable.
    A profile whose key cannot be read is skipped, as before this file existed.
 4. Nothing: the launch runs under the login of the session that started it.
 
 `agents.toml` (see `docs/agent-homes.md`) stays a separate, machine-level file: it says which homes qol-memory keeps apart, and an account in this file does not become a memory home.
 
-During the move, `profiles.json` becomes output that account-profiles generates from this file, like its `init.sh`, for qol builds that do not read this file yet.
+During the move, `profiles.json` becomes output that the launcher tool generates from this file, like its `init.sh`, for qol builds that do not read this file yet.
 Its first install creates this file from `profiles.json` when the file is missing, so every home that had a key keeps it.
 
 ## Homes and keys per system

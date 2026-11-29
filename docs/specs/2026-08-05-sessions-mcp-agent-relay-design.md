@@ -44,9 +44,8 @@ model: relay via MCP servers → host CLI.
    lib, so a new consumer does not need the plugin daemon for status.
 
 4. **MCP pattern already in the house.**
-   repo-status (kmrh47-skills marketplace) ships a stdio MCP server
-   (`scripts/repo-status-mcp.mjs`, `@modelcontextprotocol/sdk`, zod) whose
-   tools Claude Code invokes (`status_server`, `restart_server`, ...).
+   A Claude Code plugin already in use here ships a stdio MCP server
+   (`@modelcontextprotocol/sdk`, zod) whose tools Claude Code invokes.
    Establishing an MCP server in this ecosystem is a solved pattern.
 
 5. **Client reality.**

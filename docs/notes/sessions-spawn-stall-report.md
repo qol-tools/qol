@@ -7,7 +7,7 @@ The report answers six questions with file paths, log lines and timings, then re
 
 In pi session `01a09f41-3227-7474-89e0-dfd2d7d16f93` (log `~/.pi/agent/sessions/--media-kmrh47-WD_SN850X-Git-qol-monorepo--/2026-09-14T09-30-45-159Z_01a09f41-3227-7474-89e0-dfd2d7d16f93.jsonl`) the architect spawned one lane and bridged it.
 
-- 10:45:24.353Z `session_spawn` (`key peak-rates-impl`), result 10:45:25.208Z: "spawned session v1:kitty:k10304_f00024.43:1302126 in the background".
+- 10:45:24.353Z `session_spawn` (`key <lane>-impl`), result 10:45:25.208Z: "spawned session v1:kitty:k10304_f00024.43:1302126 in the background".
 - 10:45:27.955Z `qol-sessions_session_bridge` (tool call id in the transcript, arguments `{"session": "v1:kitty:k10304_f00024.43:1302126"}`).
 - 10:47:15.361Z the tool result: `Failed to call tool: This operation was aborted`.
 - 10:47:15.390Z the following assistant message: `stopReason = "error"`, `errorMessage = "This operation was aborted"`.

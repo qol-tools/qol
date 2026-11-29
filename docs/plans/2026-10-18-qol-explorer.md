@@ -6,7 +6,7 @@ qol explorer is a file manager plugin. It works the same on every OS, is driven 
 
 - The frozen design is design A, one window: https://claude.ai/artifact/BiECCxJvxS6aDEb2udnS6F (version 3, "Frozen").
 - The move-problems page, still waiting for an A or B pick: https://claude.ai/artifact/7KuTqwrMQGm9uGGgpboRRN. Its step 1 (type to jump) is picked.
-- The research synthesis, with sourced reports, is at `~/.local/share/design-evolution/qol-monorepo/research/explorer/synthesis.md`.
+- The research synthesis, with sourced reports, is kept on the author's machine, outside this repository.
 
 ## Window
 

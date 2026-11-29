@@ -189,5 +189,5 @@ gh run view <versioning-run-id> --json jobs --jq '.jobs[] | "\(((.completedAt|fr
 - Any `.github/scripts/` change ships with tests in `.github/scripts/tests/`.
 - No separate workflow repository, no reusable-workflow caller; the composite action is repo-local setup only (`qol-cicd-infra`).
 - Commit style: conventional, type `ci` with no scope (the commit-msg hook rejects `ci` as a scope; `ci: ...` passes). No AI attribution lines, ever.
-- Skill updates land with the change, not after (`standards-evolution`), including the marketplace version bump and push for qol-skills (`marketplace-publishing`).
+- Skill updates land with the change, not after (`standards-evolution`), including the marketplace version bump and push for qol-skills.
 - Direct to main, no PR unless asked; commit locally, push only when asked.
