@@ -1,5 +1,6 @@
 mod heal;
 mod model;
+mod nvidia_settings;
 mod probe;
 mod report;
 
@@ -29,10 +30,15 @@ pub(crate) fn diagnosis() -> Diagnosis {
 
 pub(crate) fn spawn_startup_report() {
     std::thread::spawn(|| {
+        heal::recover_after_unclean_exit();
         if let Some(finding) = heal::run_at_startup(settled_probe()) {
             report::report_once(&finding);
         }
     });
+}
+
+pub(crate) fn release_on_exit() {
+    heal::release_on_exit();
 }
 
 fn settled_probe() -> Probe {

@@ -7753,6 +7753,7 @@ dependencies = [
  "qol-headless",
  "qol-host-defaults",
  "qol-host-fixes",
+ "qol-host-session",
  "qol-hotkeys",
  "qol-log",
  "qol-mcp",

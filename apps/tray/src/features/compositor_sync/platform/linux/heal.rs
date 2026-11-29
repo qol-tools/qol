@@ -1,11 +1,71 @@
 use super::model::{classify, Finding, Probe, Verdict};
-use anyhow::{bail, Result};
+use super::nvidia_settings;
+use anyhow::{Context as _, Result};
 use qol_host_fixes::heal::{
-    Context, Detection, Evidence, Heal, Outcome, Placement, Policy, Repaired, Runner, Subject,
-    Tier, Trigger,
+    Context, Detection, Evidence, Heal, HealRecord, Outcome, Placement, Policy, Repaired,
+    Reversible, Runner, Subject, Tier, Trigger,
 };
+use qol_host_session::{
+    HostMutation, Lifetime, MutationId, RestoreReport, SessionSnapshot, SessionStore,
+};
+use qol_sync::Mutex;
+use serde::{Deserialize, Serialize};
 
 pub(super) const ID: &str = "display.compositor_sync";
+const OWNER: &str = "compositor-sync";
+const LEDGER: &str = "host-session";
+const MUTATION: &str = "allow_flipping";
+const RECORD_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct FlippingRecord {
+    schema_version: u32,
+    setting: String,
+    allowed: bool,
+}
+
+impl SessionSnapshot for FlippingRecord {
+    const SCHEMA_VERSION: u32 = RECORD_SCHEMA_VERSION;
+    const SUBDIR: &'static str = OWNER;
+
+    fn id(&self) -> &str {
+        &self.setting
+    }
+
+    fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+}
+
+struct FlippingClaim;
+
+impl HostMutation for FlippingClaim {
+    type Snapshot = FlippingRecord;
+
+    fn owner(&self) -> &str {
+        OWNER
+    }
+
+    fn id(&self) -> MutationId {
+        MUTATION.to_string()
+    }
+
+    fn lifetime(&self) -> Lifetime {
+        Lifetime::PortableSession
+    }
+
+    fn capture(&self) -> Result<FlippingRecord> {
+        Ok(FlippingRecord {
+            schema_version: RECORD_SCHEMA_VERSION,
+            setting: MUTATION.to_string(),
+            allowed: nvidia_settings::allow_flipping()?,
+        })
+    }
+
+    fn restore(record: FlippingRecord) -> Result<()> {
+        nvidia_settings::set_allow_flipping(record.allowed)
+    }
+}
 
 pub(super) struct CompositorSyncHeal {
     probe: Probe,
@@ -28,13 +88,19 @@ fn detection(verdict: Verdict) -> Detection {
     match verdict {
         Verdict::NotApplicable(_) => Detection::NotApplicable,
         Verdict::Healthy(_) => Detection::Healthy,
-        Verdict::Capped(finding) => Detection::Broken(
-            Evidence::new(
-                Vec::new(),
-                vec![Subject::new(finding.pid, finding.compositor.clone())],
-            )
-            .because(format!("{}; {}", finding.summary(), finding.remedy_text())),
-        ),
+        Verdict::Capped(finding) => {
+            let subject = vec![Subject::new(finding.pid, finding.compositor.clone())];
+            let (repairable, unrepairable) = if finding.qol_can_repair() {
+                (subject, Vec::new())
+            } else {
+                (Vec::new(), subject)
+            };
+            Detection::Broken(Evidence::new(repairable, unrepairable).because(format!(
+                "{}; {}",
+                finding.summary(),
+                finding.remedy_text()
+            )))
+        }
     }
 }
 
@@ -52,7 +118,7 @@ impl Heal for CompositorSyncHeal {
     }
 
     fn tier(&self) -> Tier {
-        Tier::NeedsUser
+        Tier::Reversible
     }
 
     fn residency(&self) -> Placement {
@@ -64,33 +130,93 @@ impl Heal for CompositorSyncHeal {
     }
 
     fn repair(&self, _evidence: &Evidence) -> Result<Repaired> {
-        bail!("the compositor reads its GL environment once at login; only the user can restart the session")
+        nvidia_settings::set_allow_flipping(false)?;
+        Ok(Repaired { subjects: 1 })
+    }
+
+    fn reversible(&self) -> Option<&dyn Reversible> {
+        Some(&FlippingClaim)
     }
 }
 
+fn store() -> Result<SessionStore> {
+    qol_config::data_subdir(LEDGER)
+        .map(SessionStore::new)
+        .context("there is no qol data directory to save the flipping setting in")
+}
+
+fn runner() -> Runner {
+    let runner = Runner::new(Policy::once());
+    match store() {
+        Ok(store) => runner.with_store(store),
+        Err(error) => {
+            log::warn!("compositor sync: {error:#}");
+            runner
+        }
+    }
+}
+
+static TRAY_EXITED: Mutex<bool> = Mutex::new(false);
+
 pub(super) fn run_at_startup(probe: Probe) -> Option<Finding> {
+    let exited = TRAY_EXITED.lock();
+    if *exited {
+        return None;
+    }
     let heal = CompositorSyncHeal::new(probe);
-    let records = Runner::new(Policy::once()).run(&heal, &Trigger::Startup);
-    records
-        .iter()
-        .any(|record| record.outcome == Outcome::NeedsUser)
-        .then(|| heal.finding())
-        .flatten()
+    let records = runner().run(&heal, &Trigger::Startup);
+    needs_user(&records).then(|| heal.finding()).flatten()
+}
+
+pub(super) fn recover_after_unclean_exit() {
+    let exited = TRAY_EXITED.lock();
+    if *exited {
+        return;
+    }
+    let heal = CompositorSyncHeal::new(Probe::default());
+    log_restore("after an unclean exit", &runner().recover(&[&heal]));
+}
+
+pub(super) fn release_on_exit() {
+    let mut exited = TRAY_EXITED.lock();
+    *exited = true;
+    let heal = CompositorSyncHeal::new(Probe::default());
+    log_restore("at exit", &runner().release(&[&heal]));
+}
+
+fn log_restore(moment: &str, report: &RestoreReport) {
+    if report.restored + report.failed + report.unreadable > 0 {
+        log::info!(
+            "compositor sync: put NVIDIA flipping back {moment}; {} restored, {} failed, {} unreadable",
+            report.restored,
+            report.failed,
+            report.unreadable
+        );
+    }
+}
+
+fn needs_user(records: &[HealRecord]) -> bool {
+    records.iter().any(|record| {
+        matches!(
+            record.outcome,
+            Outcome::NeedsUser | Outcome::Failed | Outcome::Skipped(_)
+        )
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::model::{Compositor, Output};
+    use super::super::model::{Compositor, Flipping, Output};
     use super::*;
 
-    fn capped_probe() -> Probe {
+    fn probe(flipping: Flipping, sync_display: Option<&str>) -> Probe {
         Probe {
             compositor: Some(Compositor {
                 name: "cinnamon".into(),
                 pid: 1785,
                 nvidia_gl: true,
                 sync_to_vblank: true,
-                sync_display: None,
+                sync_display: sync_display.map(str::to_string),
             }),
             outputs: vec![
                 Output {
@@ -104,8 +230,16 @@ mod tests {
                     primary: true,
                 },
             ],
-            session_file: None,
+            flipping,
         }
+    }
+
+    fn evidence(probe: Probe) -> Evidence {
+        let Detection::Broken(evidence) = CompositorSyncHeal::new(probe).detect(&Trigger::Startup)
+        else {
+            panic!("a capped compositor must be broken");
+        };
+        evidence
     }
 
     #[test]
@@ -114,22 +248,32 @@ mod tests {
     }
 
     #[test]
-    fn a_capped_compositor_needs_the_user_and_carries_the_remedy() {
-        let Detection::Broken(evidence) =
-            CompositorSyncHeal::new(capped_probe()).detect(&Trigger::Startup)
-        else {
-            panic!("a capped compositor must be broken");
-        };
-        assert!(evidence.repairable.is_empty());
-        assert_eq!(evidence.unrepairable, vec![Subject::new(1785, "cinnamon")]);
+    fn flipping_is_repaired_by_qol_and_a_slow_sync_display_needs_the_user() {
+        let flipping = evidence(probe(Flipping::Allowed, None));
+        assert_eq!(flipping.repairable, vec![Subject::new(1785, "cinnamon")]);
+        assert!(flipping.unrepairable.is_empty());
         assert!(
-            evidence
-                .reason
-                .contains("export __GL_SYNC_DISPLAY_DEVICE=DP-2"),
+            flipping.reason.contains("page flipping is on"),
             "{}",
-            evidence.reason
+            flipping.reason
         );
-        assert!(run_at_startup(capped_probe()).is_some());
+
+        let slow = evidence(probe(Flipping::Off, Some("HDMI-0")));
+        assert!(slow.repairable.is_empty());
+        assert_eq!(slow.unrepairable, vec![Subject::new(1785, "cinnamon")]);
+        assert!(
+            slow.reason.contains("__GL_SYNC_DISPLAY_DEVICE=HDMI-0"),
+            "{}",
+            slow.reason
+        );
+
+        let unreadable = evidence(probe(Flipping::Unreadable("no binary".into()), None));
+        assert!(unreadable.repairable.is_empty());
+        assert!(
+            unreadable.reason.contains("install nvidia-settings"),
+            "{}",
+            unreadable.reason
+        );
     }
 
     #[test]
@@ -138,6 +282,26 @@ mod tests {
             CompositorSyncHeal::new(Probe::default()).detect(&Trigger::Startup),
             Detection::NotApplicable
         );
+        assert_eq!(
+            CompositorSyncHeal::new(probe(Flipping::Off, None)).detect(&Trigger::Startup),
+            Detection::Healthy
+        );
         assert!(run_at_startup(Probe::default()).is_none());
+    }
+
+    #[test]
+    fn the_flipping_record_survives_a_round_trip_and_is_a_portable_claim() {
+        let record = FlippingRecord {
+            schema_version: RECORD_SCHEMA_VERSION,
+            setting: MUTATION.to_string(),
+            allowed: true,
+        };
+        let text = serde_json::to_string(&record).unwrap();
+        assert_eq!(
+            serde_json::from_str::<FlippingRecord>(&text).unwrap(),
+            record
+        );
+        assert_eq!(FlippingClaim.lifetime(), Lifetime::PortableSession);
+        assert_eq!(FlippingClaim.id(), MUTATION);
     }
 }

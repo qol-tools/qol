@@ -1,7 +1,8 @@
-use super::model::{Compositor, Output, Probe, SessionFile, SYNC_DISPLAY};
+use super::model::{Compositor, Flipping, Output, Probe, SYNC_DISPLAY};
+use super::nvidia_settings;
 use qol_windowing::{DisplayEnumerator, Platform};
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const COMPOSITORS: &[&str] = &[
     "cinnamon",
@@ -19,7 +20,6 @@ const COMPOSITORS: &[&str] = &[
 ];
 const SYNC_TO_VBLANK: &str = "__GL_SYNC_TO_VBLANK";
 const NVIDIA_GLX: &str = "libGLX_nvidia.so";
-const DEBIAN_XSESSIONRC_HOOK: &str = "/etc/X11/Xsession.d/40x11-common_xsessionrc";
 const NVIDIA_DRIVER: &str = "/proc/driver/nvidia/version";
 
 fn x11_session() -> bool {
@@ -37,10 +37,15 @@ pub(super) fn probe() -> Probe {
     let Some(compositor) = compositor(Path::new("/proc")) else {
         return Probe::default();
     };
+    let flipping = if compositor.nvidia_gl {
+        flipping()
+    } else {
+        Flipping::Unreadable("the compositor does not draw through the NVIDIA GL driver".into())
+    };
     Probe {
         compositor: Some(compositor),
         outputs: outputs(),
-        session_file: session_file(),
+        flipping,
     }
 }
 
@@ -100,28 +105,12 @@ fn outputs() -> Vec<Output> {
         .collect()
 }
 
-fn session_file() -> Option<SessionFile> {
-    let home = crate::paths::user_home_dir().ok()?;
-    let name = if Path::new(DEBIAN_XSESSIONRC_HOOK).exists() {
-        ".xsessionrc"
-    } else {
-        ".xprofile"
-    };
-    let path: PathBuf = home.join(name);
-    let sync_display = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| exported_value(&text, SYNC_DISPLAY));
-    Some(SessionFile { path, sync_display })
-}
-
-fn exported_value(text: &str, key: &str) -> Option<String> {
-    text.lines().rev().find_map(|line| {
-        let line = line.trim();
-        let line = line.strip_prefix("export ").map_or(line, str::trim_start);
-        let value = line.strip_prefix(key)?.strip_prefix('=')?;
-        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
-        (!value.is_empty()).then(|| value.to_string())
-    })
+fn flipping() -> Flipping {
+    match nvidia_settings::allow_flipping() {
+        Ok(true) => Flipping::Allowed,
+        Ok(false) => Flipping::Off,
+        Err(error) => Flipping::Unreadable(format!("{error:#}")),
+    }
 }
 
 #[cfg(test)]
@@ -187,38 +176,6 @@ mod tests {
             assert_eq!(compositor.nvidia_gl, nvidia_gl, "{name}");
             assert_eq!(compositor.sync_to_vblank, sync_to_vblank, "{name}");
             assert_eq!(compositor.sync_display.as_deref(), sync_display, "{name}");
-        }
-    }
-
-    #[test]
-    fn the_session_file_value_is_its_last_live_export() {
-        let key = SYNC_DISPLAY;
-        let cases = [
-            ("absent", "export PATH=/bin\n", None),
-            (
-                "exported",
-                "export __GL_SYNC_DISPLAY_DEVICE=DP-2\n",
-                Some("DP-2"),
-            ),
-            ("plain", "__GL_SYNC_DISPLAY_DEVICE=DP-0\n", Some("DP-0")),
-            (
-                "quoted",
-                "export __GL_SYNC_DISPLAY_DEVICE=\"DP-2\"\n",
-                Some("DP-2"),
-            ),
-            (
-                "commented out",
-                "# export __GL_SYNC_DISPLAY_DEVICE=DP-2\n",
-                None,
-            ),
-            (
-                "last one wins",
-                "export __GL_SYNC_DISPLAY_DEVICE=HDMI-0\nexport __GL_SYNC_DISPLAY_DEVICE=DP-2\n",
-                Some("DP-2"),
-            ),
-        ];
-        for (name, text, expected) in cases {
-            assert_eq!(exported_value(text, key).as_deref(), expected, "{name}");
         }
     }
 }
