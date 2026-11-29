@@ -6,6 +6,7 @@ mod cargo_target;
 mod cargo_target_cache;
 #[cfg(feature = "dev")]
 mod cargo_target_total;
+mod compositor_sync;
 mod config_parse_failures;
 #[cfg(feature = "dev")]
 mod dev_link_paths;
@@ -59,6 +60,7 @@ pub(super) fn registry() -> Vec<Box<dyn DoctorCheck>> {
         Box::new(runtime_prereqs::PluginsDirCheck),
         Box::new(socket_paths::SocketPathsCheck),
         Box::new(gpu_driver_sync::GpuDriverSyncCheck),
+        Box::new(compositor_sync::CompositorSyncCheck),
         Box::new(plugin_process_leaks::PluginProcessLeaksCheck),
         Box::new(hotkey_capture_backend::HotkeyCaptureBackendCheck),
         Box::new(hotkey_shadows::HotkeyShadowsCheck),

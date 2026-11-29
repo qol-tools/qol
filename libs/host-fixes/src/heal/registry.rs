@@ -1,4 +1,4 @@
-pub const REGISTERED_IDS: &[&str] = &["input.stuck_keys"];
+pub const REGISTERED_IDS: &[&str] = &["input.stuck_keys", "display.compositor_sync"];
 
 #[cfg(test)]
 mod tests {

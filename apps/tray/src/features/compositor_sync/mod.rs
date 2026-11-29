@@ -1,0 +1,15 @@
+mod platform;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Diagnosis {
+    pub(crate) summary: String,
+    pub(crate) remedy: Option<String>,
+}
+
+pub(crate) fn diagnosis() -> Diagnosis {
+    platform::diagnosis()
+}
+
+pub fn spawn_startup_report() {
+    platform::spawn_startup_report();
+}
