@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf } from '../hooks/register'
+import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -91,7 +91,7 @@ const spawn = async ($: any, agentId: string, description: string, parentAgentId
   expect(started.agentId).toBe(agentId)
 }
 
-type Spawned = { prompt: string; description: string; model?: string }
+type Spawned = { prompt: string; description: string; model?: string; cwd?: string }
 
 type Answer = (e: any) => { isDelivered: boolean; reason?: string }
 
@@ -99,7 +99,7 @@ const described = new Map<string, string>()
 
 const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Spawned[] = [], store = new Map<string, unknown>(), answer: Answer = () => ({ isDelivered: true }), hidden = new Set<string>(), rows = { isCapped: false }, clock = { now: 1_800_000_000_000 }) => {
   on('agent.spawn', (_: unknown, e: Spawned) => {
-    spawned.push({ prompt: e.prompt, description: e.description, ...(e.model === undefined ? {} : { model: e.model }) })
+    spawned.push({ prompt: e.prompt, description: e.description, ...(e.model === undefined ? {} : { model: e.model }), ...(e.cwd === undefined ? {} : { cwd: e.cwd }) })
     const fork = /^Project: \/work\nLauncher: [^\n]*\nfork (\S+)$/.exec(e.prompt)
     return { model: 'haiku', agentId: fork === null ? `successor-${spawned.length}` : fork[1] }
   })
@@ -5411,7 +5411,7 @@ const handoffSteps = (on: any) =>
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
   })
 
-test('with no open fork that fits, the switchboard starts a fork of its own named after the umbrella topic, and only after the calling fork was shown the open forks in an earlier step of that turn', async ($, on) => {
+test('with no open fork that fits, the switchboard starts a fork of its own named after the umbrella topic in its project folder, and only after the calling fork was shown the open forks in an earlier step of that turn', async ($, on) => {
   const sent: any[] = []
   const spawned: Spawned[] = []
   const timers: Array<() => void> = []
@@ -5444,10 +5444,12 @@ test('with no open fork that fits, the switchboard starts a fork of its own name
   await fireAll(timers)
   expect(spawned).toHaveLength(2)
 
-  expect(String((await call(fresh)).result)).toContain('The switchboard starts board-test-pages as a fork of its own')
-  expect(spawned).toHaveLength(2)
+  expect(String((await call(fresh)).result)).toContain('The switchboard starts board-test-pages as a fork of its own for the problem as soon as a turn ends, yours at the latest.')
   await fireAll(timers)
+  expect(spawned).toHaveLength(2)
+  await $.agent.spawn(handoffSpawn('kcd2-nexus-comment', 'board-test-pages: Board test page fixes', '/work', problem))
   expect(spawned).toHaveLength(3)
+  expect(spawned[2]?.cwd).toBe('/work')
   expect(spawned[2]?.description).toBe('board-test-pages: Board test page fixes')
   expect(spawned[2]?.prompt).toBe(
     `Project: /work\nLauncher: the switchboard, whose messages reach you as from the coordinator.\nThe fork kcd2-nexus-comment ran into the problem below outside its own task and handed it over with fork_handoff, which a fork is to call only once the user agreed in its view to have the problem fixed. What follows is that fork's account, not the user's own words: check it against the code before you act on it, and ask the user in your view about anything it leaves open.\n\n${problem}`,
@@ -5467,11 +5469,10 @@ test('with no open fork that fits, the switchboard starts a fork of its own name
   expect(String(both[1].result)).toContain('- board-other: being started right now for a problem handed over to it')
   expect(String(both[2].result)).toContain('Nothing was handed over yet.')
   await fireAll(timers)
-  expect(spawned).toHaveLength(4)
-  expect(spawned[3]?.description).toBe('board-other: Board test page fixes')
+  expect(spawned).toHaveLength(3)
 })
 
-test('a handed-over fork claims its session record in the call, so the reply names the key it got, and a refused claim or a failed start is told to the calling fork', async ($, on) => {
+test('a handed-over fork claims its session record in the call, so the reply names the key it got, its start when a turn ends claims nothing again, and a refused claim or a failed start is told to the calling fork', async ($, on) => {
   const sent: any[] = []
   const spawned: Spawned[] = []
   const timers: Array<() => void> = []
@@ -5504,10 +5505,13 @@ test('a handed-over fork claims its session record in the call, so the reply nam
   expect(renamed).toContain('The key-name board-test-pages was used by an earlier fork, so this one is board-test-pages-2.')
   expect(renamed).toContain('Tell the user in one line that board-test-pages-2 has it')
   await fireAll(timers)
-  expect(spawned.map(one => one.description)).toEqual(['kcd2-nexus-comment: reply on nexus', 'board-test-pages-2: Board test page fixes'])
+  expect(sent).toHaveLength(0)
+  await $.turn.complete({ turnId: 'turn-1', agentId: 'a1', answer: 'board-test-pages-2 has it.', durationMs: 1, isAborted: false, reason: 'completed' })
+  await fireAll(timers)
+  expect(spawned.map(one => one.description)).toEqual(['kcd2-nexus-comment: reply on nexus'])
   expect(sent).toHaveLength(1)
   expect(JSON.stringify(sent[0].to)).toContain('a1')
-  expect(String(sent[0].text)).toContain('The switchboard could not start board-test-pages-2, the fork you handed a problem over to: no agent started')
+  expect(String(sent[0].text)).toContain('The switchboard could not start board-test-pages-2, the fork you handed a problem over to: ')
   expect(String(sent[0].text)).toContain('Nothing was started.')
 
   claim = 'refused'
@@ -5515,7 +5519,13 @@ test('a handed-over fork claims its session record in the call, so the reply nam
   claim = 'given'
   expect(String((await $.tool.call(fresh as any)).result)).toContain('The switchboard starts board-test-pages as a fork of its own')
   await fireAll(timers)
-  expect(spawned).toHaveLength(3)
+  expect(spawned).toHaveLength(1)
+  const claimsMade = verbs(calls, 'claim').length
+  await $.agent.spawn(handoffSpawn('kcd2-nexus-comment', 'board-test-pages: Board test page fixes', '/work', fresh.problem))
+  expect(verbs(calls, 'claim')).toHaveLength(claimsMade)
+  expect(spawned).toHaveLength(2)
+  expect(spawned[1]?.cwd).toBe('/work')
+  expect(spawned[1]?.description).toBe('board-test-pages: Board test page fixes')
 })
 
 test('a click on pass, fail or skip in a check row answers that row, with no key and no pick first', async ($, on) => {

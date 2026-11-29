@@ -3452,19 +3452,25 @@ const wasShownEarlier = (agentId: string): boolean => {
   return now !== undefined && shown !== undefined && shown.turnId === now.turnId && shown.index !== now.index
 }
 
-const startHandoff = async ($: EngineInterface, caller: Entry, claimed: Claimed | undefined, description: string, project: string, problem: string): Promise<void> => {
+export const handoffSpawn = (from: string, description: string, project: string, problem: string) => ({ subagentType: FORK, description, prompt: `Project: ${project}\n${handedOver(from, problem)}` })
+
+type Handoff = { caller: Entry; description: string; project: string; problem: string }
+
+const handoffsWaiting: Handoff[] = []
+
+const handoffClaims = new Map<string, Claimed>()
+
+const startHandoff = async ($: EngineInterface, { caller, description, project, problem }: Handoff): Promise<void> => {
   const refuse = (why: string): Promise<void> =>
     reach($, caller.agentId, caller.name, caller.project, `The switchboard could not start ${keyName(description)}, the fork you handed a problem over to: ${printable(why)}\n\nNothing was started. Fix what it names and call fork_handoff again, or tell the user in one line what blocks it.`)
   try {
-    const prompt = withLauncher(`Project: ${project}\n${handedOver(keyOf(caller), problem)}`, undefined)
-    const started = await $.agent.spawn({ subagentType: FORK, description, prompt, cwd: project })
-    if (started.agentId === undefined) return await refuse(String(started.deny ?? 'no agent started'))
-    await markWorking($, started.agentId, description, project, undefined, claimed?.key)
-    if (claimed !== undefined) await recordPart($, claimed.key, started.agentId)
+    const started = await $.agent.spawn(handoffSpawn(keyOf(caller), description, project, problem))
+    if (started.agentId === undefined) await refuse(String(started.deny ?? 'no agent started'))
   } catch (error) {
     await refuse(error instanceof Error ? error.message : String(error)).catch(() => undefined)
   } finally {
     handoffStarting.delete(keyName(description))
+    handoffClaims.delete(description)
   }
 }
 
@@ -3502,7 +3508,7 @@ export const register: Register = on => {
     const spawnAs = { ...e, cwd, prompt, ...(model === undefined ? {} : { model }) }
     const parent = await parentKey($, e.parentAgentId).catch(() => undefined)
     if (e.parentAgentId !== undefined && parent === undefined && (await recordProgram($)) !== undefined) return { deny: NO_PARENT_KEY }
-    const claimed = await recordClaim($, e.description, cwd, parent)
+    const claimed = (e.parentAgentId === undefined ? handoffClaims.get(e.description) : undefined) ?? (await recordClaim($, e.description, cwd, parent))
     if (claimed !== undefined && 'refused' in claimed) return { deny: claimed.refused }
     if (claimed === undefined) {
       if ((await recordProgram($)) !== undefined) await logEvent($, { fork: keyName(e.description), said: 'The session record could not be claimed for this fork.' }).catch(() => undefined)
@@ -4142,10 +4148,10 @@ export const register: Register = on => {
       handoffStarting.delete(key)
       handoffStarting.add(named)
     }
-    const account = printable(problem)
-    $.clock.after(HANDOFF_DELAY_MS, () => void startHandoff($, caller, claimed, description, project, account))
+    if (claimed !== undefined) handoffClaims.set(description, claimed)
+    handoffsWaiting.push({ caller, description, project, problem: printable(problem) })
     const renamed = named === key ? '' : ` The key-name ${key} was used by an earlier fork, so this one is ${named}.`
-    return { result: `The switchboard starts ${named} as a fork of its own for the problem, and the fork board lists it within moments.${renamed} Tell the user in one line that ${named} has it, and do no work on it yourself.` }
+    return { result: `The switchboard starts ${named} as a fork of its own for the problem as soon as a turn ends, yours at the latest.${renamed} Tell the user in one line that ${named} has it, and do no work on it yourself.` }
   }).catch(() => ({ deny: 'The problem could not be handed over.' }))
 
   on('tool.call', { tool: SEND }, async ($, e, next) => {
@@ -4295,6 +4301,7 @@ export const register: Register = on => {
     const wasHeld = e.agentId !== undefined && (await holdOf($, e.agentId))?.turnId === e.turnId
     if (e.agentId !== undefined && wasHeld) await finishHold($, e.agentId)
     const done = await next(e)
+    for (const handoff of handoffsWaiting.splice(0)) await startHandoff($, handoff)
     const ended = e.agentId
     if (ended !== undefined && !wasHeld) $.clock.after(RELIST_MS, () => void relist($, ended, e.turnId).catch(() => undefined))
     if (ended !== undefined) await change($, list => list.map(one => (one.agentId === ended && one.isWorking ? { ...one, isRunOver: true } : one)))

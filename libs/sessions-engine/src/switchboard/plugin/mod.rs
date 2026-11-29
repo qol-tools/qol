@@ -219,7 +219,9 @@ mod tests {
             "if (!wasShownEarlier(agentId)) {",
             "if (e.agentId !== undefined) stepsStarted.set(e.agentId, { turnId: e.turnId, index: e.index })",
             "const claimed = await recordClaim($, `${key}: ${words}`, project).catch(() => undefined)",
-            "const started = await $.agent.spawn({ subagentType: FORK, description, prompt, cwd: project })",
+            "const started = await $.agent.spawn(handoffSpawn(keyOf(caller), description, project, problem))",
+            "for (const handoff of handoffsWaiting.splice(0)) await startHandoff($, handoff)",
+            "(e.parentAgentId === undefined ? handoffClaims.get(e.description) : undefined) ?? (await recordClaim($, e.description, cwd, parent))",
         ] {
             assert!(MODULE.contains(needle), "{needle}");
         }
