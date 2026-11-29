@@ -8,6 +8,7 @@ use qol_host_fixes::heal::{
 use qol_host_session::{
     HostMutation, Lifetime, MutationId, RestoreReport, SessionSnapshot, SessionStore,
 };
+use qol_sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 pub(super) const ID: &str = "display.compositor_sync";
@@ -155,18 +156,30 @@ fn runner() -> Runner {
     }
 }
 
+static TRAY_EXITED: Mutex<bool> = Mutex::new(false);
+
 pub(super) fn run_at_startup(probe: Probe) -> Option<Finding> {
+    let exited = TRAY_EXITED.lock();
+    if *exited {
+        return None;
+    }
     let heal = CompositorSyncHeal::new(probe);
     let records = runner().run(&heal, &Trigger::Startup);
     needs_user(&records).then(|| heal.finding()).flatten()
 }
 
 pub(super) fn recover_after_unclean_exit() {
+    let exited = TRAY_EXITED.lock();
+    if *exited {
+        return;
+    }
     let heal = CompositorSyncHeal::new(Probe::default());
     log_restore("after an unclean exit", &runner().recover(&[&heal]));
 }
 
 pub(super) fn release_on_exit() {
+    let mut exited = TRAY_EXITED.lock();
+    *exited = true;
     let heal = CompositorSyncHeal::new(Probe::default());
     log_restore("at exit", &runner().release(&[&heal]));
 }
