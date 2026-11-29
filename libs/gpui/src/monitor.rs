@@ -109,6 +109,10 @@ impl ActiveMonitor {
         Self { inner: b }
     }
 
+    pub(crate) fn named(bounds: MonitorBounds) -> Option<Self> {
+        monitor_bounds_finite(&bounds).then(|| Self::from_bounds(bounds))
+    }
+
     pub fn from_display(display: &dyn PlatformDisplay) -> Self {
         let native = native_display_bounds(display);
         Self::from_bounds(MonitorBounds {
@@ -902,6 +906,48 @@ mod tests {
                 expected,
                 "expected {expected:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_named_display_needs_finite_bounds_with_an_area() {
+        let cases = [
+            ("a real display", monitor(1920.0), true),
+            (
+                "no width",
+                MonitorBounds {
+                    width: 0.0,
+                    ..monitor(0.0)
+                },
+                false,
+            ),
+            (
+                "negative height",
+                MonitorBounds {
+                    height: -1.0,
+                    ..monitor(0.0)
+                },
+                false,
+            ),
+            (
+                "not a number",
+                MonitorBounds {
+                    x: f32::NAN,
+                    ..monitor(0.0)
+                },
+                false,
+            ),
+            (
+                "unbounded",
+                MonitorBounds {
+                    width: f32::INFINITY,
+                    ..monitor(0.0)
+                },
+                false,
+            ),
+        ];
+        for (case, bounds, accepted) in cases {
+            assert_eq!(ActiveMonitor::named(bounds).is_some(), accepted, "{case}");
         }
     }
 }

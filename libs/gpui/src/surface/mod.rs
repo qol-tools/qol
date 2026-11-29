@@ -41,6 +41,35 @@ pub enum SurfaceKind {
     Toast,
     Panel,
     OverlayPanel,
+    MonitorFrame,
+}
+
+impl SurfaceKind {
+    fn opens_passively(self, reveal_gate: bool) -> bool {
+        match self {
+            Self::Toast => reveal_gate,
+            Self::MonitorFrame => true,
+            Self::Panel | Self::OverlayPanel => false,
+        }
+    }
+
+    fn present_topmost(self, title: &str) {
+        match self {
+            Self::Toast => crate::popup_window::present_topmost(title),
+            Self::MonitorFrame => {
+                crate::popup_window::make_override_redirect(title);
+            }
+            Self::Panel | Self::OverlayPanel => {}
+        }
+    }
+
+    fn show_passive(self, title: &str) -> bool {
+        match self {
+            Self::Toast => crate::popup_window::show_toast_window_by_title(title),
+            Self::MonitorFrame => crate::popup_window::show_window_passive_by_title(title),
+            Self::Panel | Self::OverlayPanel => false,
+        }
+    }
 }
 
 pub struct DragGestureState {
@@ -441,7 +470,9 @@ impl Surface {
     pub fn new(kind: SurfaceKind) -> Self {
         let placement = match kind {
             SurfaceKind::Toast => MonitorPlacement::corner(Corner::BottomRight, CORNER_MARGIN),
-            SurfaceKind::Panel | SurfaceKind::OverlayPanel => MonitorPlacement::center(),
+            SurfaceKind::Panel | SurfaceKind::OverlayPanel | SurfaceKind::MonitorFrame => {
+                MonitorPlacement::center()
+            }
         };
         let os_frame = matches!(kind, SurfaceKind::Panel);
         Self {
@@ -611,7 +642,7 @@ impl Surface {
         let reveal_after_move = matches!(self.kind, SurfaceKind::Panel | SurfaceKind::OverlayPanel);
         let reveal_gate = supports_native_reveal_gate();
         let native_reveal_gate = reveal_after_move && reveal_gate;
-        let passive_reveal_gate = matches!(self.kind, SurfaceKind::Toast) && reveal_gate;
+        let passive_reveal_gate = self.kind.opens_passively(reveal_gate);
         let retain_on_dismiss = self.retain_on_dismiss && native_reveal_gate;
         let resolved_app_id = resolved_app_id(&self.app_id, &title);
         let applies_settings_identity = resolved_app_id == qol_conventions::SETTINGS_SURFACE_APP_ID;
@@ -763,12 +794,12 @@ impl Surface {
         if passive_reveal_gate {
             let _reason = crate::popup_window::reason_scope("surface-toast");
             let mut configured = crate::popup_window::configure_popup_window(&title);
-            crate::popup_window::present_topmost(&title);
+            self.kind.present_topmost(&title);
             if !configured {
                 configured = crate::popup_window::configure_popup_window(&title);
             }
             crate::popup_window::disable_window_shadow(&title);
-            let shown = crate::popup_window::show_toast_window_by_title(&title);
+            let shown = self.kind.show_passive(&title);
             visible.set(shown);
             qol_runtime::probe!(
                 "SURFACE_REVEAL",
@@ -846,21 +877,21 @@ impl Surface {
 
     fn window_kind(&self) -> WindowKind {
         match self.kind {
-            SurfaceKind::Toast => WindowKind::PopUp,
+            SurfaceKind::Toast | SurfaceKind::MonitorFrame => WindowKind::PopUp,
             SurfaceKind::Panel | SurfaceKind::OverlayPanel => WindowKind::Normal,
         }
     }
 
     fn takes_focus(&self) -> bool {
         match self.kind {
-            SurfaceKind::Toast => false,
+            SurfaceKind::Toast | SurfaceKind::MonitorFrame => false,
             SurfaceKind::Panel | SurfaceKind::OverlayPanel => true,
         }
     }
 
     fn resizable(&self) -> bool {
         match self.kind {
-            SurfaceKind::Toast => false,
+            SurfaceKind::Toast | SurfaceKind::MonitorFrame => false,
             SurfaceKind::Panel | SurfaceKind::OverlayPanel => true,
         }
     }
@@ -1030,6 +1061,7 @@ fn placed_bounds(
             monitor.logical_bounds(),
             size.min(&monitor.logical_windowed_area().size),
         ),
+        SurfaceKind::MonitorFrame => placement.bounds(monitor.logical_bounds(), size),
     }
 }
 
@@ -1101,7 +1133,7 @@ fn restore_reveal_state_verified(
 ) -> bool {
     match kind {
         SurfaceKind::OverlayPanel => restore_overlay_state(title, reused, reason, state),
-        SurfaceKind::Toast | SurfaceKind::Panel => {
+        SurfaceKind::Toast | SurfaceKind::Panel | SurfaceKind::MonitorFrame => {
             restore_window_state_verified(title, reused, reason)
         }
     }
@@ -1133,7 +1165,7 @@ fn show_after_timeout(
 ) -> bool {
     match kind {
         SurfaceKind::OverlayPanel => restore_overlay_state(title, reused, reason, state),
-        SurfaceKind::Toast | SurfaceKind::Panel => {
+        SurfaceKind::Toast | SurfaceKind::Panel | SurfaceKind::MonitorFrame => {
             let _reason = crate::popup_window::reason_scope(reason);
             crate::popup_window::show_normal_window_by_title(title)
         }
@@ -1148,7 +1180,7 @@ fn reassert_revealed_focus(title: Arc<Mutex<String>>, commit_gen: u64, kind: Sur
             commit_gen,
             crate::popup_window::show_window_by_title,
         ),
-        SurfaceKind::Toast | SurfaceKind::Panel => {
+        SurfaceKind::Toast | SurfaceKind::Panel | SurfaceKind::MonitorFrame => {
             if crate::popup_window::window_refuses_activation_by_title(
                 &crate::popup_window::read_title(&title),
             ) {
@@ -1457,7 +1489,7 @@ impl<V: Render + Focusable + 'static> OpenedSurface<V> {
                 (None, _, Some(monitor)) => {
                     placed_bounds(self.kind, self.placement, &monitor, self.size())
                 }
-                (None, SurfaceKind::Toast, None) => return false,
+                (None, SurfaceKind::Toast | SurfaceKind::MonitorFrame, None) => return false,
                 (None, SurfaceKind::Panel | SurfaceKind::OverlayPanel, None) => {
                     Bounds::centered(None, self.size(), cx)
                 }
@@ -1944,6 +1976,37 @@ mod tests {
         assert_eq!(surface.placement, MonitorPlacement::center());
         assert!(surface.takes_focus());
         assert!(surface.resizable());
+    }
+
+    #[test]
+    fn monitor_frames_are_fixed_unfocused_popups_without_an_os_frame() {
+        let surface = Surface::new(SurfaceKind::MonitorFrame);
+
+        assert_eq!(surface.window_kind(), WindowKind::PopUp);
+        assert!(!surface.takes_focus());
+        assert!(!surface.resizable());
+        assert!(!surface.os_frame);
+    }
+
+    #[test]
+    fn a_monitor_frame_opens_passively_with_or_without_a_compositor() {
+        let cases = [
+            (SurfaceKind::Toast, true, true),
+            (SurfaceKind::Toast, false, false),
+            (SurfaceKind::MonitorFrame, true, true),
+            (SurfaceKind::MonitorFrame, false, true),
+            (SurfaceKind::Panel, true, false),
+            (SurfaceKind::Panel, false, false),
+            (SurfaceKind::OverlayPanel, true, false),
+            (SurfaceKind::OverlayPanel, false, false),
+        ];
+        for (kind, reveal_gate, expected) in cases {
+            assert_eq!(
+                kind.opens_passively(reveal_gate),
+                expected,
+                "{kind:?} reveal_gate={reveal_gate}"
+            );
+        }
     }
 
     #[test]

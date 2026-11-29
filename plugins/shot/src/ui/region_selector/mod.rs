@@ -14,7 +14,7 @@ use crate::capture::space::{self, CaptureKind, Level};
 use crate::{Monitor, Rect};
 use qol_gpui::dead_zone::{native_dead_zones, DeadZone};
 use qol_gpui::placement::{intersect_bounds, monitor_at_point, project_bounds, MonitorPlacement};
-use qol_gpui::theme::runtime_theme;
+use qol_gpui::selection_frame;
 use qol_gpui::toast::{Toast, ToastLayout, ToastTone};
 use qol_gpui::window_options::PopupWindowOptions;
 
@@ -1212,23 +1212,13 @@ impl Render for RegionSelector {
         }
 
         if let Some(bounds) = selection {
-            root = root.child(selection_frame(bounds));
+            root = root.child(selection_frame::frame(bounds));
             if guide_bounds.is_some()
                 && bounds.size.width >= px(LABEL_MIN_W)
                 && bounds.size.height >= px(LABEL_MIN_H)
             {
-                let label_top =
-                    f32::from(bounds.origin.y) + f32::from(bounds.size.height) / 2.0 - 13.0;
                 root = root.child(
-                    SelectionLabel {
-                        title: self.selection_label_title().into(),
-                    }
-                    .positioned(
-                        f32::from(bounds.origin.x) + 12.0,
-                        label_top,
-                        f32::from(bounds.size.width) - 24.0,
-                        26.0,
-                    ),
+                    selection_frame::Label::new(self.selection_label_title()).centered_in(bounds),
                 );
             }
         }
@@ -1454,34 +1444,6 @@ fn format_duration(seconds: u64) -> String {
     }
 }
 
-fn selection_frame(bounds: Bounds<Pixels>) -> Div {
-    let system = runtime_theme().system;
-    let mut frame = div()
-        .absolute()
-        .left(bounds.origin.x)
-        .top(bounds.origin.y)
-        .w(bounds.size.width)
-        .h(bounds.size.height)
-        .border_1()
-        .border_color(rgb(system.accent));
-
-    if bounds.size.width <= px(4.0) || bounds.size.height <= px(4.0) {
-        return frame;
-    }
-
-    frame = frame.child(
-        div()
-            .absolute()
-            .left(px(1.0))
-            .top(px(1.0))
-            .w(bounds.size.width - px(2.0))
-            .h(bounds.size.height - px(2.0))
-            .border_1()
-            .border_color(rgb(system.surface_raised)),
-    );
-    frame
-}
-
 fn backdrop_segments(
     window_size: Size<Pixels>,
     selection: Option<Bounds<Pixels>>,
@@ -1526,37 +1488,6 @@ impl Drop for RegionSelector {
         if let Some(tx) = self.state.borrow_mut().tx.take() {
             let _ = tx.send(None);
         }
-    }
-}
-
-struct SelectionLabel {
-    title: SharedString,
-}
-
-impl SelectionLabel {
-    fn positioned(self, left: f32, top: f32, width: f32, height: f32) -> impl IntoElement {
-        let system = runtime_theme().system;
-        div()
-            .absolute()
-            .left(px(left))
-            .top(px(top))
-            .w(px(width))
-            .h(px(height))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .text_center()
-                    .text(TextStyle::Code)
-                    .text_color(rgb(system.accent_ink))
-                    .bg(rgb(system.surface_raised))
-                    .border_1()
-                    .border_color(rgb(system.accent))
-                    .child(self.title),
-            )
     }
 }
 

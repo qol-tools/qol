@@ -28,7 +28,7 @@
     "entry_points": [
       "configure_popup_window", "configure_overlay_window", "disable_window_shadow",
       "make_override_redirect", "set_override_redirect_by_title", "square_window_corners",
-      "apply_tool_window_style", "join_all_spaces", "configure_framed_key_panel"
+      "apply_tool_window_style", "apply_click_through_style", "join_all_spaces", "configure_framed_key_panel"
     ],
     "allow": [
       {
@@ -151,6 +151,30 @@
     "scope": "production",
     "paths": ["max_offset", "bounds_for_item", "max_offset_for_scrollbar", "scroll_px_offset_for_scrollbar", "set_offset_from_scrollbar", "scrollbar_drag_started", "scrollbar_drag_ended"],
     "allow": []
+  },
+  "window input": {
+    "owner": "libs/gpui/src/",
+    "use": "a kit part in libs/gpui that decides what a window lets through: qol_gpui::monitor_frame::MonitorFrame draws a frame every click passes through, a toast shapes its clickable area with the kit's input region; a window never sets its own input region or mouse passthrough, because a window that fails to let a click through covers what is under it",
+    "scope": "production",
+    "paths": [
+      "set_input_region", "set_input_region_by_title", "set_input_passthrough",
+      "setIgnoresMouseEvents", "ignoresMouseEvents",
+      "WS_EX_TRANSPARENT", "WS_EX_LAYERED", "SetWindowRgn"
+    ],
+    "allow": [
+      { "path": "plugins/launcher/src/ui/mod.rs", "text": "set_input_region_by_title", "why": "the launcher shapes its panel's clickable area with the kit's input region call; it moves into a kit part when the launcher panel does, and this line goes with it" }
+    ]
+  },
+  "system palette": {
+    "owner": ["libs/gpui/src/", "libs/theme/src/"],
+    "use": "the colours the kit hands a window: qol_gpui::kit::kit() with kit.grounds, kit.washes and kit.palette, or a kit part that reads its own colours (qol_gpui::selection_frame); a window never reads the runtime theme itself, and a colour the kit does not give yet becomes a kit part",
+    "scope": "production",
+    "paths": ["runtime_theme"],
+    "allow": [
+      { "path": "plugins/alt-tab/src/app/render.rs", "text": "runtime_theme", "why": "builds the picker palette and hands the system palette to its cards; the picker palette moves into the kit when the card colours do, and these reads go with it" },
+      { "path": "plugins/shot/src/ui/preview.rs", "text": "runtime_theme", "why": "the preview draws its action row from the system palette; it moves into a kit part with the action row, and this read goes with it" },
+      { "path": "apps/tray/src/settings_surface/platform/native_tools/view.rs", "text": "runtime_theme", "why": "reads the theme mode for the picture context of its choose page; the kit hands the mode to a picture context when the page is built from the kit's tile part, and this read goes with it" }
+    ]
   },
   "locks": {
     "owner": "libs/sync/src/",
