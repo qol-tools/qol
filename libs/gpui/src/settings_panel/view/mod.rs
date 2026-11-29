@@ -407,6 +407,8 @@ struct WheelControl {
     popup: WindowHandle<ColorWheelPopup>,
 }
 
+const FILTER_KEY: Key = Key::symbol('/');
+
 fn closes_window(keystroke: &gpui::Keystroke) -> bool {
     let modifiers = &keystroke.modifiers;
     keystroke.key == "w"
@@ -5163,6 +5165,26 @@ impl SettingsPanelView {
                 .left(vec![SettingsHint::new(Key::UP_DOWN, "move")])
                 .right(vec![SettingsHint::new(Key::ESC, "back")]);
         }
+        if self.rail_has_key_focus() && !self.filter_open {
+            return bar
+                .left(vec![
+                    SettingsHint::new(Key::ENTER, "open"),
+                    SettingsHint::new(Key::UP_DOWN, "move"),
+                    SettingsHint::new(Key::TYPE, "search every plugin"),
+                    SettingsHint::new(FILTER_KEY, "filter"),
+                ])
+                .right(vec![SettingsHint::new(Key::ESC, "close")]);
+        }
+        if self.number_or_text_editing() {
+            let mut left = vec![SettingsHint::new(Key::ENTER, "save")];
+            if self.selected_number_spec().is_some() {
+                left.push(SettingsHint::new(Key::LEFT_RIGHT, "step"));
+            }
+            left.push(SettingsHint::new(Key::TYPE, "edit"));
+            return bar
+                .left(left)
+                .right(vec![SettingsHint::new(Key::ESC, "cancel")]);
+        }
         if let Some(question) = self.level().question.as_ref().filter(|_| !self.filter_open) {
             let hints = question.hints();
             return bar.left(hints.left).right(hints.right);
@@ -5182,6 +5204,9 @@ impl SettingsPanelView {
             }
             left.push(SettingsHint::new(Key::UP_DOWN, "move"));
             left.push(SettingsHint::new(Key::TYPE, "filter"));
+            if !self.filter_open {
+                left.push(SettingsHint::new(FILTER_KEY, "filter"));
+            }
             let escape = if self.filtering() { "clear" } else { "back" };
             return bar
                 .left(left)
@@ -5213,17 +5238,28 @@ impl SettingsPanelView {
             left.push(SettingsHint::new(Key::LEFT, "off"));
             left.push(SettingsHint::new(Key::RIGHT, "on"));
         }
+        let mut moves = true;
         if let Some(state) = self.level().display_layout.as_ref() {
-            if let Some(label) =
-                display_layout_card::arrows_hint(self.level().selected, state.editing())
-            {
-                left.push(SettingsHint::new(Key::LEFT_RIGHT, label));
-            }
+            let selected = self.level().selected;
+            left.extend(display_layout_card::arrow_hints(selected, state.editing()));
+            moves = display_layout_card::moves_selection(selected, state.editing());
         }
-        left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+        if self.level().list_card && self.card_list_has_slider() {
+            left.push(SettingsHint::new(Key::LEFT_RIGHT, "adjust"));
+        }
+        if moves {
+            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+        }
+        if self.filter_open {
+            left.push(SettingsHint::new(Key::TYPE, "filter"));
+        } else if self.level().active_control.is_none() {
+            left.push(SettingsHint::new(FILTER_KEY, "filter"));
+        }
         let mut right = Vec::new();
         if self.inside_a_device() {
             left.push(SettingsHint::new(Key::LEFT, "devices"));
+        } else if self.filter_open {
+            right.push(SettingsHint::new(Key::ESC, "clear"));
         } else if self.filtering() {
             left.push(SettingsHint::new(Key::ESC, "back to plugins"));
         } else if self.stack.len() == 1 {
@@ -5233,6 +5269,10 @@ impl SettingsPanelView {
             right.push(SettingsHint::new(Key::ESC, "back"));
         }
         bar.left(left).right(right)
+    }
+
+    fn number_or_text_editing(&self) -> bool {
+        !self.filter_open && matches!(self.level().active_control, Some(ActiveControl::Edit(..)))
     }
 
     fn render_failure_bar(&self, message: String) -> impl IntoElement {

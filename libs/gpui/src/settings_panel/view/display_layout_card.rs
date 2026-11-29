@@ -10,8 +10,8 @@ use super::super::components::{
     display_layout_ghost, display_layout_stage, display_layout_tile, settings_action_spinner,
     settings_action_word, settings_busy_message, settings_description, settings_label,
     settings_label_group, settings_message, settings_tag, settings_tagged_label_group,
-    settings_value_text, ChoiceArt, DisplayLayoutTile, RowGround, SettingsFeedback, SettingsRow,
-    SettingsValueTone, SettingsWell, TileArt,
+    settings_value_text, ChoiceArt, DisplayLayoutTile, RowGround, SettingsFeedback, SettingsHint,
+    SettingsRow, SettingsValueTone, SettingsWell, TileArt,
 };
 use super::super::display_layout::{mode_label, nudge_step, Display, DisplayLayoutState, Rect};
 use super::super::form_nav::adjacent_visible_row;
@@ -1245,6 +1245,26 @@ pub(super) fn arrows_hint(selected: usize, editing: bool) -> Option<&'static str
     (selected == DISPLAY_LAYOUT_STAGE_ROW && !editing).then_some("display")
 }
 
+pub(super) fn arrow_hints(selected: usize, editing: bool) -> Vec<SettingsHint> {
+    match (selected, editing) {
+        (DISPLAY_LAYOUT_STAGE_ROW, true) => vec![
+            SettingsHint::new(Key::ARROWS, "nudge"),
+            SettingsHint::new(Key::TAB, "display"),
+        ],
+        (DISPLAY_LAYOUT_BRIGHTNESS_ROW, _) => {
+            vec![SettingsHint::new(Key::LEFT_RIGHT, "brightness")]
+        }
+        _ => arrows_hint(selected, editing)
+            .map(|label| SettingsHint::new(Key::LEFT_RIGHT, label))
+            .into_iter()
+            .collect(),
+    }
+}
+
+pub(super) fn moves_selection(selected: usize, editing: bool) -> bool {
+    !(editing && selected == DISPLAY_LAYOUT_STAGE_ROW)
+}
+
 pub(super) fn enter_hint(selected: usize, state: &DisplayLayoutState) -> Option<&'static str> {
     match selected {
         DISPLAY_LAYOUT_STAGE_ROW if state.editing() => Some("done"),
@@ -1267,6 +1287,7 @@ mod tests {
     use super::super::super::rows::{Row, RowControl};
     use super::super::super::SettingsDestination;
     use super::super::tests::{level, rows, source_section};
+    use crate::key::Key;
     use crate::settings_panel::components::TileArt;
 
     fn brightness_slider() -> qol_config::contract::RowSliderSpec {
@@ -1719,6 +1740,42 @@ mod tests {
             super::arrows_hint(super::DISPLAY_LAYOUT_BRIGHTNESS_ROW, false),
             None
         );
+        let labels = |selected: usize, editing: bool| {
+            super::arrow_hints(selected, editing)
+                .into_iter()
+                .map(|hint| (hint.key, hint.label.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(super::DISPLAY_LAYOUT_STAGE_ROW, false),
+            [(Some(Key::LEFT_RIGHT), "display".to_string())]
+        );
+        assert_eq!(
+            labels(super::DISPLAY_LAYOUT_STAGE_ROW, true),
+            [
+                (Some(Key::ARROWS), "nudge".to_string()),
+                (Some(Key::TAB), "display".to_string())
+            ]
+        );
+        for editing in [false, true] {
+            assert_eq!(
+                labels(super::DISPLAY_LAYOUT_BRIGHTNESS_ROW, editing),
+                [(Some(Key::LEFT_RIGHT), "brightness".to_string())]
+            );
+        }
+        assert!(labels(super::DISPLAY_LAYOUT_APPLY_ROW, false).is_empty());
+        assert!(!super::moves_selection(
+            super::DISPLAY_LAYOUT_STAGE_ROW,
+            true
+        ));
+        assert!(super::moves_selection(
+            super::DISPLAY_LAYOUT_STAGE_ROW,
+            false
+        ));
+        assert!(super::moves_selection(
+            super::DISPLAY_LAYOUT_BRIGHTNESS_ROW,
+            true
+        ));
         assert_eq!(
             super::display_layout_card_action(
                 super::DISPLAY_LAYOUT_RESOLUTION_ROW,
