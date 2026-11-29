@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -13,6 +14,7 @@ use super::{policy_identity, Decision, Fact, Prediction};
 const QUEUE_LIMIT: usize = 4;
 const CACHE_LIMIT: usize = 256;
 const RETRY_AFTER: Duration = Duration::from_secs(30);
+const WAIT_STEP: Duration = Duration::from_millis(10);
 
 pub trait Verifier: Send + 'static {
     fn identity(&self) -> &str;
@@ -56,6 +58,28 @@ struct Shared {
 pub struct Service {
     shared: Arc<Shared>,
     identity: String,
+    worker: Option<JoinHandle<()>>,
+}
+
+pub struct Retired {
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Retired {
+    pub fn wait(self, limit: Duration) -> bool {
+        let Some(worker) = self.worker else {
+            return true;
+        };
+        let deadline = Instant::now() + limit;
+        while !worker.is_finished() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(WAIT_STEP);
+        }
+        let _ = worker.join();
+        true
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -80,12 +104,30 @@ impl Service {
             changed: Condvar::new(),
         });
         let worker = Arc::clone(&shared);
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("qol-memory-verifier".into())
             .spawn(move || {
                 run(worker, root, verifier);
             })?;
-        Ok(Self { shared, identity })
+        Ok(Self {
+            shared,
+            identity,
+            worker: Some(worker),
+        })
+    }
+
+    pub fn retire(mut self) -> Retired {
+        self.close();
+        Retired {
+            worker: self.worker.take(),
+        }
+    }
+
+    fn close(&self) {
+        let mut state = self.shared.state.lock();
+        state.closed = true;
+        state.queued.clear();
+        self.shared.changed.notify_one();
     }
 
     pub fn query(&self, job: Job) -> Status {
@@ -126,10 +168,7 @@ impl Service {
 
 impl Drop for Service {
     fn drop(&mut self) {
-        let mut state = self.shared.state.lock();
-        state.closed = true;
-        state.queued.clear();
-        self.shared.changed.notify_one();
+        self.close();
     }
 }
 

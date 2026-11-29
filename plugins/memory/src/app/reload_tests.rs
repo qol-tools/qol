@@ -47,9 +47,11 @@ impl Fixture {
         Self { root }
     }
 
-    fn warm(&self) -> WarmState {
+    fn state(&self) -> Arc<Mutex<WarmState>> {
         let store = Store::resolve(Some(&self.root)).unwrap();
-        WarmState::open(store, crate::aliases::embedded()).unwrap()
+        Arc::new(Mutex::new(
+            WarmState::open(store, crate::aliases::embedded()).unwrap(),
+        ))
     }
 }
 
@@ -175,10 +177,10 @@ fn a_saved_setting_turns_verification_on_off_or_onto_a_new_endpoint() {
     ];
     for (name, steps) in cases {
         let fixture = Fixture::new();
-        let mut warm = fixture.warm();
+        let state = fixture.state();
         let built = AtomicUsize::new(0);
         for (index, step) in steps.iter().enumerate() {
-            let change = apply_verifier(&mut warm, step.enabled, step.endpoint, |_| {
+            let change = apply_verifier(&state, step.enabled, step.endpoint, |_| {
                 built.fetch_add(1, Ordering::Relaxed);
                 if step.builds {
                     Ok(Silent)
@@ -188,7 +190,7 @@ fn a_saved_setting_turns_verification_on_off_or_onto_a_new_endpoint() {
             });
             assert_eq!(change, step.change, "{name}: step {index}");
             assert_eq!(
-                warm.verification_endpoint(),
+                state.lock().verification_endpoint(),
                 step.running_at,
                 "{name}: step {index}"
             );
@@ -201,11 +203,16 @@ fn a_saved_setting_turns_verification_on_off_or_onto_a_new_endpoint() {
     }
 }
 
-fn reload(state: &mut Arc<Mutex<WarmState>>, enabled: bool, endpoint: &str) -> ReadResult<()> {
+fn reload(
+    state: &mut Arc<Mutex<WarmState>>,
+    enabled: bool,
+    endpoint: &str,
+    notes_runs_kept: u16,
+) -> ReadResult<()> {
     let config = Config {
         verify_answers: enabled,
         verifier_endpoint: endpoint.to_owned(),
-        notes_runs_kept: 0,
+        notes_runs_kept,
     };
     request::handle_with(
         state,
@@ -217,34 +224,146 @@ fn reload(state: &mut Arc<Mutex<WarmState>>, enabled: bool, endpoint: &str) -> R
     )
 }
 
+fn reply(state: &mut Arc<Mutex<WarmState>>, enabled: bool, endpoint: &str, kept: u16) -> Value {
+    match reload(state, enabled, endpoint, kept) {
+        ReadResult::HandledWithData(payload) => payload,
+        _ => panic!("reload must be handled, not left to the host to restart the daemon"),
+    }
+}
+
 #[test]
 fn the_reload_action_reads_the_saved_setting_and_reports_what_changed() {
     let fixture = Fixture::new();
-    let mut state = Arc::new(Mutex::new(fixture.warm()));
+    let mut state = fixture.state();
     let cases = [
-        (false, "", "unchanged", None),
-        (true, LOCAL, "enabled", Some(LOCAL)),
-        (true, LOCAL, "unchanged", Some(LOCAL)),
-        (true, OTHER, "moved", Some(OTHER)),
-        (true, "http://example.com:11434", "unavailable", None),
-        (true, "", "enabled", Some("")),
-        (false, "", "disabled", None),
+        (false, "", 0, "unchanged", false, None),
+        (true, LOCAL, 0, "enabled", false, Some(LOCAL)),
+        (true, LOCAL, 0, "unchanged", false, Some(LOCAL)),
+        (true, OTHER, 0, "moved", false, Some(OTHER)),
+        (
+            true,
+            "http://example.com:11434",
+            0,
+            "unavailable",
+            false,
+            None,
+        ),
+        (true, "", 0, "enabled", false, Some("")),
+        (false, "", 0, "disabled", false, None),
+        (false, "", 12, "unchanged", true, None),
+        (false, "", 12, "unchanged", false, None),
+        (true, LOCAL, 3, "enabled", true, Some(LOCAL)),
     ];
-    for (enabled, endpoint, change, running_at) in cases {
-        match reload(&mut state, enabled, endpoint) {
-            ReadResult::HandledWithData(payload) => {
-                assert_eq!(
-                    payload,
-                    json!({"verification": change}),
-                    "{enabled} {endpoint}"
-                );
-            }
-            _ => panic!("reload must be handled, not left to the host to restart the daemon"),
-        }
+    for (enabled, endpoint, kept, change, kept_changed, running_at) in cases {
+        let payload = reply(&mut state, enabled, endpoint, kept);
+        assert_eq!(
+            payload,
+            json!({
+                "verification": change,
+                "notes_runs_kept": kept,
+                "notes_runs_kept_changed": kept_changed,
+            }),
+            "{enabled} {endpoint} {kept}"
+        );
         assert_eq!(
             state.lock().verification_endpoint(),
             running_at,
-            "{enabled} {endpoint}"
+            "{enabled} {endpoint} {kept}"
         );
     }
+}
+
+fn seed_runs(store: &Store, count: usize) {
+    for day in 1..=count {
+        let run = store
+            .notes_root()
+            .join(crate::platform::run_dir_name(&format!(
+                "2026-08-{day:02}T09:00:00.000Z"
+            )));
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("notes.jsonl"), "{\"key\":\"n\"}\n").unwrap();
+    }
+}
+
+fn run_count(store: &Store) -> usize {
+    std::fs::read_dir(store.notes_root())
+        .map(|entries| {
+            entries
+                .filter_map(std::result::Result::ok)
+                .filter(|entry| entry.path().is_dir())
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+#[test]
+fn a_saved_note_history_count_is_what_the_next_prune_uses() {
+    let fixture = Fixture::new();
+    let mut state = fixture.state();
+    let store = state.lock().store().clone();
+    seed_runs(&store, 6);
+    for (kept, changed, remaining) in [
+        (0, false, 6),
+        (5, true, 5),
+        (5, false, 5),
+        (2, true, 2),
+        (0, true, 2),
+        (1, true, 1),
+    ] {
+        let payload = reply(&mut state, false, "", kept);
+        assert_eq!(payload["notes_runs_kept"], kept);
+        assert_eq!(payload["notes_runs_kept_changed"], changed, "kept {kept}");
+        let current = state.lock().notes_runs_kept();
+        assert_eq!(current, kept as usize);
+        super::prune_notes_runs_at_warm(&store, current);
+        assert_eq!(run_count(&store), remaining, "kept {kept}");
+    }
+}
+
+struct Tracked {
+    dropped: Arc<AtomicUsize>,
+}
+
+impl Verifier for Tracked {
+    fn identity(&self) -> &str {
+        "tracked-fixture"
+    }
+    fn verify(&mut self, _: &str, _: &[Fact]) -> Result<Prediction> {
+        Err(anyhow!("the fixture never verifies"))
+    }
+}
+
+impl Drop for Tracked {
+    fn drop(&mut self) {
+        self.dropped.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn the_old_verifier_is_released_before_a_replacement_is_built() {
+    let fixture = Fixture::new();
+    let state = fixture.state();
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let tracked = || Tracked {
+        dropped: Arc::clone(&dropped),
+    };
+    let seen_at_build = AtomicUsize::new(usize::MAX);
+    assert_eq!(
+        apply_verifier(&state, true, LOCAL, |_| Ok(tracked())),
+        VerifierChange::Enabled
+    );
+    assert_eq!(dropped.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        apply_verifier(&state, true, OTHER, |_| {
+            seen_at_build.store(dropped.load(Ordering::SeqCst), Ordering::SeqCst);
+            Ok(tracked())
+        }),
+        VerifierChange::Moved
+    );
+    assert_eq!(seen_at_build.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        apply_verifier(&state, false, OTHER, |_| Ok(tracked())),
+        VerifierChange::Disabled
+    );
+    assert_eq!(dropped.load(Ordering::SeqCst), 2);
 }

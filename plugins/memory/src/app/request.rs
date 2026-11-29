@@ -83,15 +83,12 @@ fn ask(state: &Arc<Mutex<WarmState>>, input: &Value) -> Result<Value> {
 }
 
 fn reload(state: &Arc<Mutex<WarmState>>, config: &Config) -> Result<Value> {
-    let change = {
-        let mut warm = state.lock();
-        super::reload::apply_config(&mut warm, config)
-    };
+    let change = super::reload::apply_config(state, config);
     qol_runtime::probe!(
         "QOL_MEMORY_DAEMON",
         "event=config_reloaded change={change:?}"
     );
-    Ok(json!({ "verification": change }))
+    Ok(json!(change))
 }
 
 fn status(state: &Arc<Mutex<WarmState>>) -> Result<Value> {
