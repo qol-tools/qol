@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, ElementId, Entity, EntityId, IntoElement, RenderOnce, Window};
+use gpui::{AnyElement, App, Context, ElementId, IntoElement, RenderOnce, Task, Window};
 
 #[derive(IntoElement)]
 pub struct ActivityAnimation {
@@ -28,13 +28,25 @@ impl ActivityAnimation {
 }
 
 #[derive(Default)]
-struct Watch {
-    armed: bool,
+struct StepClock {
+    pending: bool,
+    task: Option<Task<()>>,
 }
 
-impl Watch {
-    fn arm(&mut self) -> bool {
-        !std::mem::replace(&mut self.armed, true)
+impl StepClock {
+    fn schedule(&mut self, pace: Duration, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
+        }
+        self.pending = true;
+        let delay = until_next_slot(origin().elapsed(), pace);
+        self.task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |clock, cx| {
+                clock.pending = false;
+                cx.notify();
+            });
+        }));
     }
 }
 
@@ -49,11 +61,8 @@ impl RenderOnce for ActivityAnimation {
             match pace {
                 None => window.request_animation_frame(),
                 Some(pace) => {
-                    let watch = window.use_keyed_state(self.id, cx, |_, _| Watch::default());
-                    if watch.update(cx, |watch, _| watch.arm()) {
-                        let slot = slot_of(origin().elapsed(), pace);
-                        wait_for_next_slot(window, watch, window.current_view(), pace, slot);
-                    }
+                    let clock = window.use_keyed_state(self.id, cx, |_, _| StepClock::default());
+                    clock.update(cx, |clock, cx| clock.schedule(pace, cx));
                 }
             }
         }
@@ -61,30 +70,15 @@ impl RenderOnce for ActivityAnimation {
     }
 }
 
-fn wait_for_next_slot(
-    window: &Window,
-    watch: Entity<Watch>,
-    view: EntityId,
-    pace: Duration,
-    slot: u128,
-) {
-    window.on_next_frame(move |window, cx| {
-        if slot_of(origin().elapsed(), pace) == slot {
-            wait_for_next_slot(window, watch, view, pace, slot);
-            return;
-        }
-        watch.update(cx, |watch, _| watch.armed = false);
-        cx.notify(view);
-    });
-}
-
 fn origin() -> Instant {
     static START: OnceLock<Instant> = OnceLock::new();
     *START.get_or_init(Instant::now)
 }
 
-fn slot_of(elapsed: Duration, pace: Duration) -> u128 {
-    elapsed.as_nanos() / pace.as_nanos().max(1)
+fn until_next_slot(elapsed: Duration, pace: Duration) -> Duration {
+    let pace = pace.as_nanos().max(1);
+    let left = pace - elapsed.as_nanos() % pace;
+    Duration::from_nanos(u64::try_from(left).unwrap_or(u64::MAX))
 }
 
 pub(crate) fn progress_of(cycle: Duration) -> f32 {
@@ -114,15 +108,29 @@ mod tests {
     }
 
     #[test]
-    fn slot_changes_only_when_a_full_interval_has_passed() {
+    fn a_step_waits_until_the_next_slot_boundary() {
         let pace = Duration::from_millis(150);
-        for (millis, expected) in [(0, 0), (149, 0), (150, 1), (299, 1), (300, 2), (1200, 8)] {
-            assert_eq!(slot_of(Duration::from_millis(millis), pace), expected);
+        for (millis, wait) in [
+            (0, 150),
+            (1, 149),
+            (149, 1),
+            (150, 150),
+            (299, 1),
+            (1205, 145),
+        ] {
+            assert_eq!(
+                until_next_slot(Duration::from_millis(millis), pace),
+                Duration::from_millis(wait),
+                "at {millis} ms"
+            );
         }
     }
 
     #[test]
-    fn slot_of_a_zero_interval_does_not_divide_by_zero() {
-        assert_eq!(slot_of(Duration::from_millis(5), Duration::ZERO), 5_000_000);
+    fn a_zero_pace_waits_one_nanosecond() {
+        assert_eq!(
+            until_next_slot(Duration::from_millis(5), Duration::ZERO),
+            Duration::from_nanos(1)
+        );
     }
 }

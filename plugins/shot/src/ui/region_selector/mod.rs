@@ -659,6 +659,7 @@ impl RegionSelector {
                     cx,
                 );
                 if matches!(result, SelectorPollResult::Continue) {
+                    cx.notify();
                     view.follow_pointer_each_frame(window, cx);
                 } else {
                     settle_pointer_poll(result, cx);
