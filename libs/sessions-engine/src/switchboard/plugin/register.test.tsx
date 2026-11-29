@@ -5451,3 +5451,37 @@ test('a long check and a long fail note wrap onto more rows instead of being cut
   expect(kept?.props.wrap ?? 'wrap').toBe('wrap')
   await ui.unmount()
 })
+
+test('the focus ring landing on the picked row closes the fail note another row has open, also when no focus event moved the ring to that row first', async ($, on) => {
+  const sent: any[] = []
+  pagesBoard(on, sent, testPage('t14-fork'))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 't14', 't14-fork: a fork')
+  await settle()
+  await refreshPages($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 't14' } } })
+  await ring($, 'item-hip')
+  await ui.press({ key: 'verdict-fail-grip' })
+  expect(await ui.find({ key: 'note' })).toBeDefined()
+  await ring($, 'item-hip')
+  expect(await ui.find({ key: 'note' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('fail pressed again on the row being noted keeps the typed note at its full height', async ($, on) => {
+  const sent: any[] = []
+  const note = 'the arm snaps up on the second jump and stays bent until I sheathe and draw the rifle again, every time'
+  pagesBoard(on, sent, testPage('t15-fork'))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 't15', 't15-fork: a fork')
+  await settle()
+  await refreshPages($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, bodyColumns: 60, view: { agentId: 't15' } } })
+  await ui.press({ key: 'verdict-fail' })
+  await ui.input({ key: 'note', text: note, kind: 'change' })
+  const typed = Number((await ui.find({ key: 'note' }))?.props.rows ?? 1)
+  expect(typed).toBeGreaterThan(2)
+  await ui.press({ key: 'verdict-fail-hip' })
+  expect(Number((await ui.find({ key: 'note' }))?.props.rows ?? 1)).toBe(typed)
+  await ui.unmount()
+})

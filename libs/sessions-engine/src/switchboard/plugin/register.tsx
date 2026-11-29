@@ -1732,7 +1732,7 @@ const judgeNow = async ($: EngineInterface, pageId: string, item: string, verdic
   const check = live === undefined ? undefined : checksOf(live.page).find(one => one.id === item)
   if (live === undefined || check === undefined) return
   if (verdict === 'fail') {
-    noteDraft = ''
+    if ((await read($, pageNoting)) !== check.id) noteDraft = ''
     await update($, pageNoting, () => check.id)
     $.ui.invalidate('ui.render')
     void $.ui.focus({ requestId: PANE, key: NOTE_KEY }).catch(() => undefined)
@@ -4243,11 +4243,15 @@ export const register: Register = on => {
 
   on('ui.focus', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     const id = checkOfElement(e.element ?? '')
-    if (id !== undefined && id !== (await read($, pageCursor))) {
-      await update($, pageCursor, () => id)
-      if (![id, ''].includes(await read($, pageNoting))) await update($, pageNoting, () => '')
-      $.ui.invalidate('ui.render')
+    if (id === undefined) return next(e)
+    const moved = id !== (await read($, pageCursor))
+    const stale = ![id, ''].includes(await read($, pageNoting))
+    if (moved) await update($, pageCursor, () => id)
+    if (stale) {
+      noteDraft = ''
+      await update($, pageNoting, () => '')
     }
+    if (moved || stale) $.ui.invalidate('ui.render')
     return next(e)
   }).catch(($, e, next) => next(e))
 
