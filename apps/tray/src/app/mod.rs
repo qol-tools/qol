@@ -175,6 +175,7 @@ pub(crate) fn run() -> Result<()> {
     hotkeys::release_held_keys();
     if owns_host_surface {
         features::host_defaults::release_portable_on_exit();
+        features::compositor_sync::release_on_exit();
         log_binding_restore("shutdown", hotkeys::restore_desktop_bindings());
     }
     if let Err(error) = &outcome {

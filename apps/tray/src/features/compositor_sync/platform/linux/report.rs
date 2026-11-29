@@ -82,7 +82,7 @@ fn body(finding: &Finding) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::model::{Output, Remedy};
+    use super::super::model::{Cause, Output};
     use super::*;
 
     #[test]
@@ -110,17 +110,13 @@ mod tests {
                 refresh_hz: 60,
                 primary: false,
             },
-            synced_to: None,
-            remedy: Remedy::Relogin {
-                file: PathBuf::from("/home/u/.xsessionrc"),
-                value: "DP-2".into(),
-            },
+            cause: Cause::Flipping,
         };
         assert_eq!(title(&finding), "Cinnamon can hold windows to 60 Hz");
         let body = body(&finding);
         assert!(
             body.ends_with(
-                "/home/u/.xsessionrc already sets __GL_SYNC_DISPLAY_DEVICE=DP-2; log out and back in so Cinnamon starts with it."
+                "Run `nvidia-settings -a AllowFlipping=0`, or clear Allow Flipping under OpenGL Settings in NVIDIA X Server Settings."
             ),
             "{body}"
         );

@@ -8,3 +8,5 @@ pub(crate) fn diagnosis() -> Diagnosis {
 }
 
 pub(crate) fn spawn_startup_report() {}
+
+pub(crate) fn release_on_exit() {}

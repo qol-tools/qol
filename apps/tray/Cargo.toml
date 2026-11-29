@@ -135,6 +135,7 @@ qol-theme.workspace = true
 workspace-hack.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+qol-host-session.workspace = true
 gtk = "0.18"
 qol-desktop-settings.workspace = true
 qol-windowing.workspace = true
