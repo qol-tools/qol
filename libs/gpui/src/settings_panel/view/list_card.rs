@@ -457,11 +457,8 @@ impl SettingsPanelView {
             if !event.standard_click() {
                 return;
             }
-            let already_selected = this.level().selected == index;
             this.level_mut().selected = index;
-            if already_selected {
-                this.open_list_card_item(cx);
-            }
+            this.open_list_card_item(cx);
             cx.notify();
         });
         let Some(slot) = index.checked_sub(1) else {
@@ -470,10 +467,10 @@ impl SettingsPanelView {
                 finder.label(),
                 finder.state(),
                 self.kit,
+                click,
             )
             .subtitle(finder.subtitle().map(SharedString::from))
             .selected(selected, focused)
-            .on_click(click)
             .into_any_element();
         };
         let Some(RowControl::List {
@@ -513,13 +510,13 @@ impl SettingsPanelView {
             list_item_art(items, &visible, slot),
             context,
             self.kit,
+            click,
         )
         .subtitle(item.subtitle.clone().map(SharedString::from))
         .end(finder_pick_end(actions, item, selected && focused))
         .signal(signal)
         .under(self.finder_group_start(index).map(SharedString::from))
         .selected(selected, focused)
-        .on_click(click)
         .into_any_element()
     }
 
@@ -896,6 +893,14 @@ impl SettingsPanelView {
         let mut line = SettingsRow::rule(("settings-list-card-item", index), self.kit)
             .selected(selected, self.body_has_focus())
             .opens(true)
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if !event.standard_click() {
+                    return;
+                }
+                this.level_mut().selected = index;
+                this.open_list_card_item(cx);
+                cx.notify();
+            }))
             .child(settings_tagged_label_group(
                 item.label.clone(),
                 tag,
@@ -917,18 +922,7 @@ impl SettingsPanelView {
             line = line
                 .child(self.render_list_slider_element(origin_row, slider, item, value, row, cx));
         }
-        line.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-            if !event.standard_click() {
-                return;
-            }
-            let already_selected = this.level().selected == index;
-            this.level_mut().selected = index;
-            if already_selected {
-                this.open_list_card_item(cx);
-            }
-            cx.notify();
-        }))
-        .into_any_element()
+        line.into_any_element()
     }
 }
 

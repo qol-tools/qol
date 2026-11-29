@@ -34,6 +34,7 @@ pub struct SettingsRow {
     opens: bool,
     destroys: bool,
     launch: Option<Launch>,
+    readout: bool,
     children: Vec<AnyElement>,
     on_click: Option<ClickHandler>,
 }
@@ -68,6 +69,7 @@ impl SettingsRow {
             opens: false,
             destroys: false,
             launch: None,
+            readout: false,
             children: Vec::new(),
             on_click: None,
         }
@@ -112,6 +114,14 @@ impl SettingsRow {
         self
     }
 
+    /// Marks a row that only shows a value: the keyboard cannot select it
+    /// either, so it takes no click. Every other row takes `.on_click(..)` in
+    /// the statement that builds it.
+    pub fn readout(mut self) -> Self {
+        self.readout = true;
+        self
+    }
+
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.children.push(child.into_any_element());
         self
@@ -144,6 +154,10 @@ pub fn settings_row_shade(lift: f32, kit: Kit) -> gpui::Div {
 
 impl RenderOnce for SettingsRow {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        debug_assert!(
+            !(self.readout && self.on_click.is_some()),
+            "a readout row takes no click"
+        );
         let shared = kit();
         let attention = self.attention && !(self.selected && self.focused);
         let height = match self.kind {

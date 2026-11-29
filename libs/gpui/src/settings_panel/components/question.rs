@@ -294,16 +294,18 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
                 kit,
             ))
         };
-        let row = SettingsRow::setting((id, index), kit)
+        let answering = self.busy.is_none();
+        let answer_click = click(answer.action);
+        SettingsRow::setting((id, index), kit)
             .selected(selected, focused)
             .destroys(answer.tone == HintTone::Discard)
+            .on_click(move |event, window, cx| {
+                if answering {
+                    answer_click(event, window, cx);
+                }
+            })
             .child(label)
-            .child(end);
-        if self.busy.is_some() {
-            row
-        } else {
-            row.on_click(click(answer.action))
-        }
+            .child(end)
     }
 }
 

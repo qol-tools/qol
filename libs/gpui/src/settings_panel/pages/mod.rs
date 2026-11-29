@@ -605,7 +605,7 @@ impl PagesView {
         let selected = front && place.selected.is_some() && place.index == index;
         let ground = RowGround::of(selected, focused);
         if let Some(Control::Qr(url)) = &row.control {
-            return self.render_qr(row, url, index, selected && focused, front, spinner_id);
+            return self.render_qr(row, url, index, selected && focused, front, spinner_id, cx);
         }
         let busy = row.busy
             || self
@@ -671,11 +671,15 @@ impl PagesView {
             .destroys(destroys)
             .attention(row.attention)
             .dimmed(row.dim)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if front {
+                    view.click(index, cx);
+                }
+            }))
             .child(label)
             .child(values);
         if front {
             element = element.child(deck::bounds_recorder(Rc::clone(&self.row_bounds), index));
-            element = element.on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)));
         }
         element.into_any_element()
     }
@@ -688,6 +692,7 @@ impl PagesView {
         highlighted: bool,
         front: bool,
         spinner_id: &'static str,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let (modules, error) = match self.codes.get(url) {
             Some(Ok(modules)) => (modules.as_slice(), None),
@@ -714,6 +719,8 @@ impl PagesView {
         let block = block.relative();
         if front {
             block
+                .id(("settings-pages-qr", index))
+                .on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)))
                 .child(deck::bounds_recorder(Rc::clone(&self.row_bounds), index))
                 .into_any_element()
         } else {

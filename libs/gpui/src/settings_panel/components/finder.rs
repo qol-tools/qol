@@ -100,7 +100,7 @@ pub struct SettingsFinderLead {
     selected: bool,
     focused: bool,
     kit: Kit,
-    on_click: Option<ClickHandler>,
+    on_click: ClickHandler,
 }
 
 impl SettingsFinderLead {
@@ -109,6 +109,7 @@ impl SettingsFinderLead {
         label: impl Into<SharedString>,
         state: MarkState,
         kit: Kit,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
@@ -118,7 +119,7 @@ impl SettingsFinderLead {
             selected: false,
             focused: true,
             kit,
-            on_click: None,
+            on_click: Box::new(on_click),
         }
     }
 
@@ -130,14 +131,6 @@ impl SettingsFinderLead {
     pub fn selected(mut self, selected: bool, focused: bool) -> Self {
         self.selected = selected;
         self.focused = focused;
-        self
-    }
-
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Box::new(handler));
         self
     }
 }
@@ -157,8 +150,9 @@ impl RenderOnce for SettingsFinderLead {
                 self.subtitle
                     .map(|subtitle| settings_description(subtitle, row, self.kit)),
             );
-        let line = SettingsRow::lead(self.id, self.kit)
+        SettingsRow::lead(self.id, self.kit)
             .selected(self.selected, self.focused)
+            .on_click(self.on_click)
             .child(settings_search_mark(
                 mark_id,
                 FINDER_MARK_LEAD,
@@ -166,11 +160,7 @@ impl RenderOnce for SettingsFinderLead {
                 row,
                 self.kit,
             ))
-            .child(words);
-        match self.on_click {
-            Some(handler) => line.on_click(handler),
-            None => line,
-        }
+            .child(words)
     }
 }
 
@@ -201,7 +191,7 @@ pub struct SettingsFinderPick {
     focused: bool,
     kit: Kit,
     above: Option<AnyElement>,
-    on_click: Option<ClickHandler>,
+    on_click: ClickHandler,
 }
 
 impl SettingsFinderPick {
@@ -211,6 +201,7 @@ impl SettingsFinderPick {
         art: ChoiceArt,
         context: PictureContext,
         kit: Kit,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
@@ -224,7 +215,7 @@ impl SettingsFinderPick {
             focused: true,
             kit,
             above: None,
-            on_click: None,
+            on_click: Box::new(on_click),
         }
     }
 
@@ -246,14 +237,6 @@ impl SettingsFinderPick {
     pub fn selected(mut self, selected: bool, focused: bool) -> Self {
         self.selected = selected;
         self.focused = focused;
-        self
-    }
-
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Box::new(handler));
         self
     }
 }
@@ -303,6 +286,7 @@ impl RenderOnce for SettingsFinderPick {
         };
         let line = SettingsRow::setting(self.id, kit)
             .selected(self.selected, self.focused)
+            .on_click(self.on_click)
             .child(SettingsChoiceArt::new(self.art, row, self.context, kit))
             .child(settings_label_group(self.name, self.subtitle, row, kit))
             .children(end.map(IntoElement::into_any_element))
@@ -310,10 +294,6 @@ impl RenderOnce for SettingsFinderPick {
                 self.signal
                     .map(|level| settings_signal_bars(level, row, kit).into_any_element()),
             );
-        let line = match self.on_click {
-            Some(handler) => line.on_click(handler),
-            None => line,
-        };
         div().flex().flex_col().children(self.above).child(line)
     }
 }

@@ -1511,6 +1511,7 @@ impl NativeToolsView {
     ) -> AnyElement {
         let kit = qol_gpui::kit::kit();
         SettingsRow::rule(("native-tools-readonly", index), kit)
+            .readout()
             .child(field_label(
                 label,
                 RowGround::of(false, self.body_focused),
