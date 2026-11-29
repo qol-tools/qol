@@ -3291,7 +3291,7 @@ const isUnmerged = (pull: Pull, details: Record<string, PullDetail>): boolean =>
 
 export const lostPullOf = (list: Entry[], entry: Entry, all: readonly Pull[], details: Record<string, PullDetail>): Pull | undefined =>
   [entry, ...forksUnder(list, entry)]
-    .filter(one => !one.isWorking && !isEnded(one))
+    .filter(one => !isEnded(one) && ![one, ...forksUnder(list, one)].some(part => part.isWorking))
     .flatMap(one => pullsOf(all, one.agentId))
     .find(pull => details[pull.pullRequest] !== undefined && isUnmerged(pull, details) && details[pull.pullRequest]?.merge !== 'queued' && !all.some(other => other.pullRequest === pull.pullRequest && other.isWatched))
 

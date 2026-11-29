@@ -4151,6 +4151,20 @@ test("a top-level fork's board line lists the open pull requests of its sub-fork
   expect(lostPullOf([fork('top'), fork('pages', { launcher: 'top', isWorking: true })], fork('top'), lost, open)).toBeUndefined()
 })
 
+test('a fork that waits on a sub-fork it started is not told that nothing watches its own pull request', () => {
+  const fork = (agentId: string, extra: object = {}): any => ({ agentId, name: `${agentId}-fork: words`, kind: 'note', headline: 'Done.', report: 'Done.', at: 1, isWorking: false, isDismissed: false, hasNewReply: false, ...extra })
+  const own = [{ agentId: 'top', pullRequest: 'https://github.com/o/r/pull/45', number: 45, isWatched: false }] as any
+  const open = { 'https://github.com/o/r/pull/45': { at: 1, state: 'draft', passed: 0, failed: 0, running: 0, total: 0 } } as any
+  const busy = [fork('top'), fork('guest', { launcher: 'top', isWorking: true })]
+  expect(lostPullOf(busy, busy[0], own, open)).toBeUndefined()
+  expect(readText(busy, undefined, own, {}, open)).toContain('(waits on 1')
+  const deep = [fork('top'), fork('guest', { launcher: 'top' }), fork('probe', { launcher: 'guest', isWorking: true })]
+  expect(lostPullOf(deep, deep[0], own, open)).toBeUndefined()
+  const idle = [fork('top'), fork('guest', { launcher: 'top' })]
+  expect(lostPullOf(idle, idle[0], own, open)?.number).toBe(45)
+  expect(readText(idle, undefined, own, {}, open)).toContain('(needs the user, nothing watches #45, agent id top)')
+})
+
 test("a fork's board headline is the first line of its report, at most 80 characters", () => {
   expect(headlineOf('Which colour should it be? I recommend amber.\nMore below.')).toBe('Which colour should it be? I recommend amber.')
   expect(headlineOf('**Done**')).toBe('Done')
