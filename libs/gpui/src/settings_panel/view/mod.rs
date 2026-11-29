@@ -3998,13 +3998,13 @@ impl SettingsPanelView {
             .opens(opens)
             .destroys(danger)
             .child(label_group)
-            .child(self.row_bounds_canvas(index));
-        line = line.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            if !event.standard_click() {
-                return;
-            }
-            this.click_row(index, window, cx);
-        }));
+            .child(self.row_bounds_canvas(index))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if !event.standard_click() {
+                    return;
+                }
+                this.click_row(index, window, cx);
+            }));
         if !in_item_card || member || control {
             line = line.child(value_cell);
         }

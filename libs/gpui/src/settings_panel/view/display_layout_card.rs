@@ -730,7 +730,7 @@ impl SettingsPanelView {
                 palette,
             ));
         }
-        let mut mode_row = SettingsRow::rule(("settings-display-layout-mode", 0usize), palette)
+        let mode_row = SettingsRow::rule(("settings-display-layout-mode", 0usize), palette)
             .selected(
                 display_layout_row_selected(self.level().selected, DISPLAY_LAYOUT_RESOLUTION_ROW),
                 self.body_has_focus(),
@@ -743,17 +743,17 @@ impl SettingsPanelView {
                 palette,
             ))
             .child(mode_value)
-            .opens(modes_available);
-        if modes_available {
-            mode_row = mode_row.on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+            .opens(modes_available)
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                 if !event.standard_click() {
                     return;
                 }
                 cx.stop_propagation();
+                this.level_mut().selected = DISPLAY_LAYOUT_RESOLUTION_ROW;
+                this.take_pointer_keys();
                 this.open_display_mode_card(cx);
                 cx.notify();
             }));
-        }
         let mode_control = div().child(mode_row);
         let primary_ground = RowGround::of(
             display_layout_row_selected(self.level().selected, DISPLAY_LAYOUT_PRIMARY_ROW),
@@ -776,7 +776,8 @@ impl SettingsPanelView {
             ),
             None => settings_description("unavailable", primary_ground, palette),
         };
-        let mut primary_row =
+        let makes_primary = selected_is_primary == Some(false);
+        let primary_row =
             SettingsRow::rule(("settings-display-layout-primary-row", 0usize), palette)
                 .selected(
                     display_layout_row_selected(self.level().selected, DISPLAY_LAYOUT_PRIMARY_ROW),
@@ -788,17 +789,19 @@ impl SettingsPanelView {
                     primary_ground,
                     palette,
                 ))
-                .child(primary_value);
-        if selected_is_primary == Some(false) {
-            primary_row = primary_row.on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                if !event.standard_click() {
-                    return;
-                }
-                cx.stop_propagation();
-                this.stage_display_layout_primary();
-                cx.notify();
-            }));
-        }
+                .child(primary_value)
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    if !event.standard_click() {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    this.level_mut().selected = DISPLAY_LAYOUT_PRIMARY_ROW;
+                    this.take_pointer_keys();
+                    if makes_primary {
+                        this.stage_display_layout_primary();
+                    }
+                    cx.notify();
+                }));
         let apply_row = SettingsRow::rule(("settings-display-layout-apply", 0usize), palette)
             .selected(
                 display_layout_row_selected(self.level().selected, DISPLAY_LAYOUT_APPLY_ROW),
@@ -918,6 +921,14 @@ impl SettingsPanelView {
                         palette,
                     ))
                     .child(value_element)
+                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                        if !event.standard_click() {
+                            return;
+                        }
+                        this.level_mut().selected = DISPLAY_LAYOUT_BRIGHTNESS_ROW;
+                        this.take_pointer_keys();
+                        cx.notify();
+                    }))
                     .into_any_element()
             }
             None => div().into_any_element(),

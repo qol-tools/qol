@@ -177,7 +177,13 @@ impl SettingsPanelView {
         let mut line = SettingsRow::setting(("settings-page-link", index), self.kit)
             .selected(selected, focused)
             .child(label_group)
-            .child(self.row_bounds_canvas(index));
+            .child(self.row_bounds_canvas(index))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if !event.standard_click() {
+                    return;
+                }
+                this.click_row(index, window, cx);
+            }));
         if loading {
             line = line.opens(true).child(settings_query_spinner(
                 ("settings-page-spinner", index),
@@ -196,12 +202,7 @@ impl SettingsPanelView {
         } else {
             line = line.opens(true);
         }
-        line.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            if !event.standard_click() {
-                return;
-            }
-            this.click_row(index, window, cx);
-        }))
+        line
     }
 
     pub(super) fn dispatch_page_switch(
@@ -370,16 +371,23 @@ impl SettingsPanelView {
         self.open_item_card(row_index, &item_id, cx);
     }
 
+    fn inline_toggle_on(&self, row_index: usize, item_id: &str) -> Option<bool> {
+        let RowControl::List { actions, items, .. } = &self.root().rows.get(row_index)?.control
+        else {
+            return None;
+        };
+        let spec = actions.row_toggle.as_ref()?;
+        let item = items.iter().find(|item| item.id == item_id)?;
+        Some(resolve_row_toggle(spec, &item.data).on)
+    }
+
     fn click_inline_item(&mut self, row_index: usize, slot: usize, cx: &mut Context<Self>) {
         if row_index != self.level().selected {
             self.commit_edit(cx);
         }
-        let already = self.level().selected == row_index && self.inline_slot(row_index) == slot;
         self.level_mut().selected = row_index;
         self.set_inline_slot(row_index, slot);
-        if already {
-            self.open_inline_item(row_index, cx);
-        }
+        self.open_inline_item(row_index, cx);
         self.sync_scroll();
         self.take_pointer_keys();
         cx.notify();
@@ -451,7 +459,13 @@ impl SettingsPanelView {
                 let lit = toggle.as_ref().is_none_or(|toggle| toggle.on);
                 let mut line = SettingsRow::setting(("settings-inline-item", key), self.kit)
                     .selected(selected, focused)
-                    .opens(toggle.is_none());
+                    .opens(toggle.is_none())
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if !event.standard_click() {
+                            return;
+                        }
+                        this.click_inline_item(index, slot, cx);
+                    }));
                 if let Some(color) = swatch {
                     line = line.child(settings_swatch_tile(color, lit, self.kit));
                 }
@@ -470,13 +484,7 @@ impl SettingsPanelView {
                         art.map(|art| SettingsWell::new(art, ground, self.kit).into_any_element()),
                     ),
                 };
-                line.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    if !event.standard_click() {
-                        return;
-                    }
-                    this.click_inline_item(index, slot, cx);
-                }))
-                .into_any_element()
+                line.into_any_element()
             })
             .collect()
     }
