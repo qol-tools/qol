@@ -20,9 +20,18 @@ const COMPOSITORS: &[&str] = &[
 const SYNC_TO_VBLANK: &str = "__GL_SYNC_TO_VBLANK";
 const NVIDIA_GLX: &str = "libGLX_nvidia.so";
 const DEBIAN_XSESSIONRC_HOOK: &str = "/etc/X11/Xsession.d/40x11-common_xsessionrc";
+const NVIDIA_DRIVER: &str = "/proc/driver/nvidia/version";
+
+fn x11_session() -> bool {
+    qol_platform::linux_display_backend() == qol_platform::LinuxDisplayBackend::X11
+}
+
+pub(super) fn nvidia_x11_session() -> bool {
+    x11_session() && Path::new(NVIDIA_DRIVER).exists()
+}
 
 pub(super) fn probe() -> Probe {
-    if qol_platform::linux_display_backend() != qol_platform::LinuxDisplayBackend::X11 {
+    if !x11_session() {
         return Probe::default();
     }
     let Some(compositor) = compositor(Path::new("/proc")) else {
