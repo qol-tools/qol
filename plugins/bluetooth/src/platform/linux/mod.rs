@@ -18,10 +18,10 @@ use bluer::{
 use futures::future::pending;
 use futures::stream::{LocalBoxStream, SelectAll};
 use futures::{Stream, StreamExt};
-use qol_audio::attempts::{AudioWatchState, RepairDecision};
 use qol_audio::control::{self, Card, Sink, Source, SourceOutput};
 use qol_audio::devices::{AudioDevice, Direction, Identity, State};
 use qol_headless::DoctorCheckResult;
+use qol_host_fixes::heal::{Budget, RepairDecision};
 use qol_host_fixes::{findings_payload, HostFixes};
 use qol_plugin_daemon::notification::send_notification;
 use qol_runtime::protocol::DaemonRequest;
@@ -1598,7 +1598,7 @@ async fn daemon_loop(
     let mut discovery: Option<DiscoverySession> = None;
     let mut subscribed = HashSet::new();
     let mut retries = retry_map(config);
-    let mut watch_states: HashMap<Address, AudioWatchState> = HashMap::new();
+    let mut watch_states: HashMap<Address, Budget> = HashMap::new();
     let mut operations = operations::DaemonOperations::default();
     let mut manager_reconcile = tokio::time::interval(Duration::from_secs(5));
     manager_reconcile.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -2525,7 +2525,7 @@ async fn adopt_reconnected_output(
 
 async fn audio_watch_tick(
     adapter: &Adapter,
-    states: &mut HashMap<Address, AudioWatchState>,
+    states: &mut HashMap<Address, Budget>,
     set_default_output: bool,
 ) {
     for address in expire_adoption_retries() {

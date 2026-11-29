@@ -10,7 +10,7 @@ use futures::{FutureExt, StreamExt};
 use super::{
     apply_report, complete_device_action_within, connect_with, ensure_powered,
     finish_device_action, reconnect_with, redacted, remove_with, schedule_failed,
-    trace_manual_failure, trace_remove_action, trace_report, AudioWatchState, ConnectionMode,
+    trace_manual_failure, trace_remove_action, trace_report, Budget, ConnectionMode,
     ConnectionSource, DaemonHooks, ReconnectConfig, ReconnectReport, ReconnectSelection,
     RetryState, EXPLICIT_DEVICE_ACTION_TIMEOUT,
 };
@@ -146,7 +146,7 @@ pub(super) fn complete(
     config: &ReconnectConfig,
     hooks: DaemonHooks,
     subscribed: &mut HashSet<Address>,
-    watch_states: &mut HashMap<Address, AudioWatchState>,
+    watch_states: &mut HashMap<Address, Budget>,
 ) {
     match completion {
         Completion::Retry(address, attempt, Ok(())) => {

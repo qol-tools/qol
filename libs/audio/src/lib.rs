@@ -1,4 +1,3 @@
-pub mod attempts;
 pub mod bluetooth;
 pub mod capture;
 pub mod control;
