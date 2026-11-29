@@ -17,6 +17,7 @@ use crate::monitor::{ActiveMonitor, MonitorTracker};
 use crate::placement::{Corner, MonitorPlacement, CORNER_MARGIN};
 use crate::resize_frame::ResizeFrame;
 
+mod hold;
 mod memory;
 mod platform;
 mod reveal;
@@ -53,19 +54,14 @@ impl SurfaceKind {
         }
     }
 
-    fn present_topmost(self, title: &str, bounds: Bounds<Pixels>) {
+    fn present_topmost(self, title: &str) -> bool {
         match self {
-            Self::Toast => crate::popup_window::present_topmost(title),
-            Self::MonitorFrame => {
-                if crate::popup_window::make_override_redirect(title) {
-                    crate::popup_window::sync_window_layout_by_title(
-                        title,
-                        bounds.origin,
-                        bounds.size,
-                    );
-                }
+            Self::Toast => {
+                crate::popup_window::present_topmost(title);
+                false
             }
-            Self::Panel | Self::OverlayPanel => {}
+            Self::MonitorFrame => crate::popup_window::make_override_redirect(title),
+            Self::Panel | Self::OverlayPanel => false,
         }
     }
 
@@ -818,7 +814,7 @@ impl Surface {
         if passive_reveal_gate {
             let _reason = crate::popup_window::reason_scope("surface-toast");
             let mut configured = crate::popup_window::configure_popup_window(&title);
-            self.kind.present_topmost(&title, bounds);
+            let left_window_manager = self.kind.present_topmost(&title);
             if !configured {
                 configured = crate::popup_window::configure_popup_window(&title);
             }
@@ -833,6 +829,9 @@ impl Surface {
                 crate::popup_window::restore_composite(&title);
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
                 return Err(anyhow!("surface could not be shown passively"));
+            }
+            if left_window_manager {
+                hold::hold_bounds(&title, bounds, visible.clone(), cx);
             }
         }
         if native_reveal_gate {
