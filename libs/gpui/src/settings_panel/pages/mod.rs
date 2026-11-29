@@ -684,11 +684,8 @@ impl PagesView {
             .destroys(destroys)
             .attention(row.attention)
             .dimmed(row.dim)
-            .on_click(cx.listener(move |view, _, _, cx| {
-                if front {
-                    view.click(index, cx);
-                }
-            }))
+            .on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)))
+            .clickable(front)
             .child(label)
             .child(values);
         if front {

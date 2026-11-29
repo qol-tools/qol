@@ -294,16 +294,11 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
                 kit,
             ))
         };
-        let answering = self.busy.is_none();
-        let answer_click = click(answer.action);
         SettingsRow::setting((id, index), kit)
             .selected(selected, focused)
             .destroys(answer.tone == HintTone::Discard)
-            .on_click(move |event, window, cx| {
-                if answering {
-                    answer_click(event, window, cx);
-                }
-            })
+            .on_click(click(answer.action))
+            .clickable(self.busy.is_none())
             .child(label)
             .child(end)
     }

@@ -35,6 +35,7 @@ pub struct SettingsRow {
     destroys: bool,
     launch: Option<Launch>,
     readout: bool,
+    clickable: bool,
     children: Vec<AnyElement>,
     on_click: Option<ClickHandler>,
 }
@@ -70,6 +71,7 @@ impl SettingsRow {
             destroys: false,
             launch: None,
             readout: false,
+            clickable: true,
             children: Vec::new(),
             on_click: None,
         }
@@ -114,11 +116,13 @@ impl SettingsRow {
         self
     }
 
-    /// Marks a row that only shows a value: the keyboard cannot select it
-    /// either, so it takes no click. Every other row takes `.on_click(..)` in
-    /// the statement that builds it.
     pub fn readout(mut self) -> Self {
         self.readout = true;
+        self
+    }
+
+    pub fn clickable(mut self, clickable: bool) -> Self {
+        self.clickable = clickable;
         self
     }
 
@@ -221,7 +225,7 @@ impl RenderOnce for SettingsRow {
             }
             row = row.shadow(shadow);
         }
-        if let Some(on_click) = self.on_click {
+        if let Some(on_click) = self.on_click.filter(|_| self.clickable) {
             let ground = if self.selected && self.focused {
                 self.kit.grounds.band
             } else {

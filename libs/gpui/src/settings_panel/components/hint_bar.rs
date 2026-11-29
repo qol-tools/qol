@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    div, px, rgb, rgba, AnyElement, App, ClickEvent, CursorStyle, Div, ElementId, Keystroke,
-    MouseButton, RenderOnce, SharedString, Stateful, Window,
+    div, px, rgb, rgba, AnyElement, App, ClickEvent, Div, ElementId, Keystroke, RenderOnce,
+    SharedString, Stateful, Window,
 };
 
 use crate::key::Key;
@@ -174,16 +174,12 @@ fn pressable(
     repeats: bool,
     kit: Kit,
 ) -> Stateful<Div> {
-    kit.pointable(
-        part.id(id)
-            .px(px(qol_theme::SPACE_TIGHT))
-            .when(!repeats, |part| part.py(px(qol_theme::SPACE_SNUG)))
-            .rounded(px(qol_theme::RADIUS_TIGHT))
-            .cursor(CursorStyle::PointingHand)
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(send_keystroke(keystroke, repeats)),
-        rgba(kit.washes.fill_hover.packed()),
-    )
+    let inset = if repeats {
+        qol_theme::SPACE_TIGHT
+    } else {
+        qol_theme::SPACE_SNUG
+    };
+    kit.hint_press(part.px(px(inset)), id, send_keystroke(keystroke, repeats))
 }
 
 fn send_keystroke(

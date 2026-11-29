@@ -808,7 +808,7 @@ impl Surface {
             if !shown {
                 crate::popup_window::restore_composite(&title);
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
-                return Err(anyhow!("surface could not present passive toast"));
+                return Err(anyhow!("surface could not be shown passively"));
             }
         }
         if native_reveal_gate {
