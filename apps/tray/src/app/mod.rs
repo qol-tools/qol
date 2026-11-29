@@ -384,6 +384,7 @@ async fn async_init_inner(
     };
     if !shadow_generation && !rolling_restart {
         run_startup_doctor();
+        qol_tray::features::compositor_sync::spawn_startup_report();
     }
     let launch_pull_factory = if !shadow_generation && !rolling_restart {
         let sync_for_pull = Arc::clone(&sync_service);
