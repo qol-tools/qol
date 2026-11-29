@@ -1189,6 +1189,15 @@ impl X11Window {
 }
 
 impl X11WindowStatePtr {
+    pub(crate) fn device_size(&self) -> (u32, u32) {
+        let state = self.state.borrow();
+        let size = state.bounds.size;
+        (
+            (size.width.0 * state.scale_factor).max(0.0) as u32,
+            (size.height.0 * state.scale_factor).max(0.0) as u32,
+        )
+    }
+
     pub fn drag_out_pressed(&self) {
         let mut state = self.state.borrow_mut();
         if !state.drag_out.as_ref().is_some_and(DragOut::is_dropped) {

@@ -94,6 +94,7 @@ x11 = [
     "xkbcommon",
     "xim",
     "x11-clipboard",
+    "qol-frame-pacing",
     "filedescriptor",
     "open",
     "scap?/x11",
@@ -420,6 +421,10 @@ optional = true
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.wayland-protocols-plasma]
 version = "0.2.0"
 features = ["client"]
+optional = true
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.qol-frame-pacing]
+path = "../../libs/frame-pacing"
 optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.x11-clipboard]
