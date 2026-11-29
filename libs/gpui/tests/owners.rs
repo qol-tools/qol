@@ -373,3 +373,93 @@ fn every_system_palette_exception_says_why() {
         item["text"].as_str().unwrap().to_string()
     });
 }
+
+#[test]
+fn the_apply_step_is_owned_by_the_commit_module() {
+    let apply = entry("apply step");
+    assert_eq!(
+        apply["owner"].as_str(),
+        Some("libs/gpui/src/settings_panel/commit/")
+    );
+    assert!(workspace()
+        .join("libs/gpui/src/settings_panel/commit/mod.rs")
+        .is_file());
+    assert_eq!(apply["scope"].as_str(), Some("production"));
+}
+
+#[test]
+fn the_apply_step_guards_the_retired_words_and_every_word_the_module_owns() {
+    use qol_gpui::settings_panel::commit::words;
+
+    let texts = strings(&entry("apply step")["texts"]);
+    for retired in ["Apply", "apply", "Apply changes", "Save", "save"] {
+        assert!(
+            texts.iter().any(|text| text == retired),
+            "{retired} is not guarded"
+        );
+    }
+    for owned in [
+        words::CONFIRM,
+        words::SAVE_QUESTION_TITLE,
+        words::SAVE_ANSWER,
+        words::SAVE_VERB,
+        words::DISCARD_ANSWER,
+    ] {
+        assert!(
+            texts.iter().any(|text| text == owned),
+            "{owned} is owned by commit::words but not guarded"
+        );
+    }
+}
+
+#[test]
+fn the_apply_step_owner_folder_keeps_every_owned_word_as_a_literal() {
+    let sources = folder_sources("libs/gpui/src/settings_panel/commit/");
+    for text in [
+        "save",
+        "Save changes",
+        "save changes",
+        "Discard changes",
+        "Apply",
+        "apply",
+        "Apply changes",
+    ] {
+        let literal = format!("\"{text}\"");
+        assert!(
+            sources.iter().any(|source| source.contains(&literal)),
+            "{literal} is not in the commit folder, so drop it from the apply step entry"
+        );
+    }
+}
+
+#[test]
+fn the_apply_step_use_text_names_the_commit_items_that_exist() {
+    let named = entry("apply step")["use"].as_str().unwrap().to_string();
+    for (file, shape, item) in [
+        (
+            "libs/gpui/src/settings_panel/commit/mod.rs",
+            "pub enum Commit",
+            "Commit",
+        ),
+        (
+            "libs/gpui/src/settings_panel/commit/settle.rs",
+            "pub struct Settle",
+            "Settle",
+        ),
+        (
+            "libs/gpui/src/settings_panel/commit/words.rs",
+            "pub const CONFIRM",
+            "commit::words",
+        ),
+    ] {
+        assert!(named.contains(item), "the use text does not name {item}");
+        assert!(read(file).contains(shape), "{item} is not in {file}");
+    }
+}
+
+#[test]
+fn every_apply_step_exception_still_names_its_text_and_says_why() {
+    every_exception_is_kept_honest(&entry("apply step"), |item| {
+        format!("\"{}\"", item["text"].as_str().unwrap())
+    });
+}
