@@ -10,8 +10,11 @@ use crate::ingest::{self, IngestRoots};
 use crate::store::{Store, STALE_TEMP_AGE};
 use crate::warm::WarmState;
 
+pub mod reload;
 pub mod request;
 
+#[cfg(test)]
+mod reload_tests;
 #[cfg(test)]
 mod verification_tests;
 
@@ -25,16 +28,7 @@ pub fn run_daemon() -> Result<()> {
     let aliases = crate::aliases::embedded();
     let config = crate::config::load();
     let mut warm = WarmState::open(store, aliases)?;
-    if config.verify_answers {
-        let enabled = crate::verification::ollama::Ollama::new(
-            warm.store().root().join("verification"),
-            &config.verifier_endpoint,
-        )
-        .and_then(|provider| warm.enable_verification(provider));
-        if let Err(error) = enabled {
-            log::warn!("answer verification unavailable: {error:#}");
-        }
-    }
+    reload::apply_config(&mut warm, &config);
     let state = Arc::new(Mutex::new(warm));
     let notes_runs_kept = config.notes_runs_kept as usize;
     let watch_handle =
