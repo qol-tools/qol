@@ -17,6 +17,7 @@ use crate::store::{
 
 pub struct WarmState {
     verification: Option<crate::verification::service::Service>,
+    verification_endpoint: Option<String>,
     store: Store,
     aliases: AliasMap,
     keys: crate::ingest::KeySet,
@@ -55,6 +56,7 @@ impl WarmState {
         let keys = crate::ingest::KeySet::load(&store)?;
         Ok(WarmState {
             verification: None,
+            verification_endpoint: None,
             store,
             aliases,
             keys,
@@ -91,7 +93,27 @@ impl WarmState {
             self.store.root().join("answer-bindings"),
             verifier,
         )?);
+        self.verification_endpoint = None;
         Ok(())
+    }
+
+    pub fn retarget_verification(
+        &mut self,
+        endpoint: &str,
+        verifier: impl crate::verification::service::Verifier,
+    ) -> Result<()> {
+        self.enable_verification(verifier)?;
+        self.verification_endpoint = Some(endpoint.to_owned());
+        Ok(())
+    }
+
+    pub fn disable_verification(&mut self) -> bool {
+        self.verification_endpoint = None;
+        self.verification.take().is_some()
+    }
+
+    pub fn verification_endpoint(&self) -> Option<&str> {
+        self.verification_endpoint.as_deref()
     }
 
     pub(crate) fn verify_answer(
