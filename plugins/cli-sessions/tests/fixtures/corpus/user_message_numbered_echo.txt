@@ -45,7 +45,7 @@
   ~/repos/private/qol-monorepo │ Opus 5 max
   ctx ▰▱▱▱▱ 19% │ ⧗ 5h ▰▱▱▱▱ 26% ↻3h │ wk ▰▰▰▱▱ 53% ↻4d │ +657/-0 │ $6.14
   └─ main │ +7 wt
-  └─ as kmrh47 <kmrh47@proton.me> │ global: kaho <kaho@brunata.com>
+  └─ as kmrh47 <kmrh47@proton.me> │ global: dev <dev@example.com>
 
   ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents
   ⧉  bundle-structure
