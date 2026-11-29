@@ -607,6 +607,9 @@ impl Surface {
                     .ok_or_else(|| anyhow!("no monitor state available for surface placement"))?,
             ),
             SurfaceKind::Panel | SurfaceKind::OverlayPanel => tracker.snapshot_monitor(),
+            SurfaceKind::MonitorFrame => {
+                return Err(anyhow!("a monitor frame opens on the display it names"));
+            }
         };
         self.open_on(monitor.as_ref(), cx, build)
     }
