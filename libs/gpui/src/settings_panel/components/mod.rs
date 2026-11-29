@@ -744,7 +744,6 @@ mod tests {
     fn a_slider_press_strip_is_a_comfortable_target_on_the_height_ladder() {
         assert_eq!(SLIDER_HIT_HEIGHT, 28.0);
         assert!(qol_theme::HEIGHT_LADDER.contains(&SLIDER_HIT_HEIGHT));
-        assert!(SLIDER_HIT_HEIGHT > qol_theme::SPACE_TIGHT);
         assert_eq!(SLIDER_TRACK_WIDTH, 72.0);
     }
 

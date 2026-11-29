@@ -9,13 +9,15 @@ use crate::kit::Kit;
 use super::choice_value::SettingsChevron;
 use super::{ChoiceArt, RowGround, SettingsToggle, SettingsWell};
 
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 #[derive(IntoElement)]
 pub struct SettingsFeature {
     on: bool,
     art: Option<ChoiceArt>,
     row: RowGround,
     kit: Kit,
-    on_toggle: Option<(ElementId, Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>)>,
+    on_toggle: Option<(ElementId, ClickHandler)>,
 }
 
 impl SettingsFeature {

@@ -605,7 +605,7 @@ impl PagesView {
         let selected = front && place.selected.is_some() && place.index == index;
         let ground = RowGround::of(selected, focused);
         if let Some(Control::Qr(url)) = &row.control {
-            return self.render_qr(row, url, index, selected && focused, front, spinner_id, cx);
+            return self.render_qr(row, url, index, selected && focused, front, cx);
         }
         let busy = row.busy
             || self
@@ -701,9 +701,9 @@ impl PagesView {
         index: usize,
         highlighted: bool,
         front: bool,
-        spinner_id: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let [_, _, spinner_id, _] = if front { FRONT_IDS } else { CLOSING_IDS };
         let (modules, error) = match self.codes.get(url) {
             Some(Ok(modules)) => (modules.as_slice(), None),
             Some(Err(error)) => (&[][..], Some(error.as_str())),

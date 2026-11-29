@@ -819,13 +819,16 @@ impl SettingsPanelView {
     fn render_list_slider_element(
         &self,
         row_index: usize,
-        slot: usize,
-        slider: &ListSlider,
-        item: &super::super::rows::ListItem,
-        value: f64,
+        cell: ListSliderCell<'_>,
         row: RowGround,
         cx: &mut Context<Self>,
     ) -> Div {
+        let ListSliderCell {
+            slot,
+            slider,
+            item,
+            value,
+        } = cell;
         let fraction = slider_fraction(value, Some(slider.spec.min), Some(slider.spec.max));
         let percent = slider_percent_label(slider.spec.min, slider.spec.max, value);
         let item_id = item.id.clone();
@@ -922,9 +925,13 @@ impl SettingsPanelView {
             list_card_slider_value(slider, actions, items, filter, index)
                 .map(|value| (slider, value))
         }) {
-            line = line.child(
-                self.render_list_slider_element(origin_row, index, slider, item, value, row, cx),
-            );
+            let cell = ListSliderCell {
+                slot: index,
+                slider,
+                item,
+                value,
+            };
+            line = line.child(self.render_list_slider_element(origin_row, cell, row, cx));
         }
         line.into_any_element()
     }
@@ -1164,6 +1171,13 @@ fn list_card_child_rows(
             }
         })
         .collect()
+}
+
+struct ListSliderCell<'a> {
+    slot: usize,
+    slider: &'a ListSlider,
+    item: &'a super::super::rows::ListItem,
+    value: f64,
 }
 
 struct ListCardOrigin<'a> {
