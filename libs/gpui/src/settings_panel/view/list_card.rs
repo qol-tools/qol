@@ -133,7 +133,7 @@ impl SettingsPanelView {
         }
     }
 
-    fn card_list_has_slider(&self) -> bool {
+    pub(super) fn card_list_has_slider(&self) -> bool {
         let Some(origin_row) = self.level().origin_row else {
             return false;
         };

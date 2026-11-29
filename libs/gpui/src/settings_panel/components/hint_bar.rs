@@ -1,5 +1,8 @@
 use gpui::prelude::*;
-use gpui::{div, px, rgb, rgba, App, Div, RenderOnce, SharedString, Window};
+use gpui::{
+    div, px, rgb, rgba, AnyElement, App, ClickEvent, CursorStyle, Div, ElementId, Keystroke,
+    MouseButton, RenderOnce, SharedString, Stateful, Window,
+};
 
 use crate::key::Key;
 use crate::kit::Kit;
@@ -85,18 +88,21 @@ impl RenderOnce for SettingsHintBar {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let kit = self.kit;
         let mut bar = kit.hint_bar();
+        let mut slot = 0;
         for hint in self.left {
-            bar = bar.child(hint_element(hint, kit));
+            bar = bar.child(hint_element(hint, kit, slot));
+            slot += 1;
         }
         bar = bar.child(div().flex_1());
         for hint in self.right {
-            bar = bar.child(hint_element(hint, kit));
+            bar = bar.child(hint_element(hint, kit, slot));
+            slot += 1;
         }
         bar
     }
 }
 
-fn hint_element(hint: SettingsHint, kit: Kit) -> Div {
+fn hint_element(hint: SettingsHint, kit: Kit, slot: usize) -> AnyElement {
     let Some(key) = hint.key.filter(|_| !hint.busy) else {
         return div()
             .flex_none()
@@ -104,10 +110,50 @@ fn hint_element(hint: SettingsHint, kit: Kit) -> Div {
             .items_center()
             .gap(px(qol_theme::SPACE_SNUG))
             .child(settings_action_spinner("settings-hint-busy", kit).size(px(12.)))
-            .child(hint.label);
+            .child(hint.label)
+            .into_any_element();
     };
-    match hint_tone_color(hint.tone, kit) {
-        None => kit.hint(key, hint.label),
+    if let Some(keystroke) = key.keystroke() {
+        return pressable(
+            plain_hint(key, hint.label, hint.tone, kit),
+            ("settings-hint", slot).into(),
+            keystroke,
+            false,
+            kit,
+        )
+        .into_any_element();
+    }
+    let keystrokes = key.cap_keystrokes();
+    if keystrokes.iter().all(Option::is_none) {
+        return plain_hint(key, hint.label, hint.tone, kit).into_any_element();
+    }
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(qol_theme::SPACE_SNUG))
+        .child(kit.key_chip_with(key, kit.grounds.pane, |index, cap| {
+            match keystrokes.get(index).cloned().flatten() {
+                Some(keystroke) => pressable(
+                    cap,
+                    ("settings-hint-cap", slot * CAPS_PER_HINT + index).into(),
+                    keystroke,
+                    true,
+                    kit,
+                )
+                .into_any_element(),
+                None => cap.into_any_element(),
+            }
+        }))
+        .child(hint.label)
+        .into_any_element()
+}
+
+const CAPS_PER_HINT: usize = 16;
+
+fn plain_hint(key: Key, label: SharedString, tone: HintTone, kit: Kit) -> Div {
+    match hint_tone_color(tone, kit) {
+        None => kit.hint(key, label),
         Some(color) => div()
             .flex_none()
             .flex()
@@ -117,7 +163,41 @@ fn hint_element(hint: SettingsHint, kit: Kit) -> Div {
                 kit.keycap_inked(key, color)
                     .border_color(rgba(qol_theme::translucent(color, qol_theme::Alpha::Veil))),
             )
-            .child(div().text_color(rgb(color)).child(hint.label)),
+            .child(div().text_color(rgb(color)).child(label)),
+    }
+}
+
+fn pressable(
+    part: Div,
+    id: ElementId,
+    keystroke: Keystroke,
+    repeats: bool,
+    kit: Kit,
+) -> Stateful<Div> {
+    kit.pointable(
+        part.id(id)
+            .px(px(qol_theme::SPACE_TIGHT))
+            .when(!repeats, |part| part.py(px(qol_theme::SPACE_SNUG)))
+            .rounded(px(qol_theme::RADIUS_TIGHT))
+            .cursor(CursorStyle::PointingHand)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(send_keystroke(keystroke, repeats)),
+        rgba(kit.washes.fill_hover.packed()),
+    )
+}
+
+fn send_keystroke(
+    keystroke: Keystroke,
+    repeats: bool,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |event, window, cx| {
+        if !event.standard_click() || (!repeats && event.click_count() > 1) {
+            return;
+        }
+        let keystroke = keystroke.clone();
+        window.defer(cx, move |window, cx| {
+            window.dispatch_keystroke(keystroke, cx);
+        });
     }
 }
 
