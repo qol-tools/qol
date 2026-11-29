@@ -216,8 +216,10 @@ mod tests {
             "const HANDOFF_NAME = 'mcp__qol-switchboard__fork_handoff'",
             "on('tool.call', { tool: HANDOFF_NAME }, async ($, e) => {",
             "if (caller.launcher !== undefined) return { deny: HANDOFF_TOP_ONLY }",
-            "if (handoffShown.get(agentId) !== turn) {",
-            "const started = await $.agent.spawn({ subagentType: FORK, description: named, prompt, cwd: project })",
+            "if (!wasShownEarlier(agentId)) {",
+            "if (e.agentId !== undefined) stepsStarted.set(e.agentId, { turnId: e.turnId, index: e.index })",
+            "const claimed = await recordClaim($, `${key}: ${words}`, project).catch(() => undefined)",
+            "const started = await $.agent.spawn({ subagentType: FORK, description, prompt, cwd: project })",
         ] {
             assert!(MODULE.contains(needle), "{needle}");
         }

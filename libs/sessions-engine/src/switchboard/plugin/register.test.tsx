@@ -5387,25 +5387,38 @@ test('a fork hands a problem outside its task to the open fork that owns the top
   expect(spawned).toHaveLength(3)
 })
 
-test('with no open fork that fits, the switchboard starts a fork of its own named after the umbrella topic, and only after the calling fork was shown the open forks in that turn', async ($, on) => {
+const stepTo = async ($: any, agentId: string, turnId: string, index: number) => {
+  for await (const _ of $.turn.step({ turnId, index, model: 'opus', messageCount: 2, agentId })) {
+  }
+}
+
+const handoffSteps = (on: any) =>
+  on('turn.step', async function* (_: unknown, e: { turnId: string; index: number }) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+
+test('with no open fork that fits, the switchboard starts a fork of its own named after the umbrella topic, and only after the calling fork was shown the open forks in an earlier step of that turn', async ($, on) => {
   const sent: any[] = []
   const spawned: Spawned[] = []
   const timers: Array<() => void> = []
   handoffEngine(on, sent, spawned, timers)
+  handoffSteps(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a1', 'kcd2-nexus-comment: reply on nexus')
   await spawn($, 'b1', 'ui-fps: frame rate work')
   const problem = 'The board test page has no pass button.\nThe user said: fix that properly.'
   const fresh = { agentId: 'a1', problem, key_name: 'board-test-pages', friendly: 'Board test page fixes', project: '/work' }
   const call = (input: Record<string, unknown>) => $.tool.call({ tool: HANDOFF_TOOL, ...input } as any)
-  await $.turn.start({ text: 'yes, fix it', turnId: 'turn-1', agentId: 'a1' })
+  await stepTo($, 'a1', 'turn-1', 0)
 
   const first = String((await call(fresh)).result)
   expect(first).toContain('Nothing was handed over yet.')
   expect(first).toContain('- ui-fps: frame rate work (/work)')
+  expect(String((await call(fresh)).result)).toContain('Nothing was handed over yet.')
   await fireAll(timers)
   expect(spawned).toHaveLength(2)
 
+  await stepTo($, 'a1', 'turn-1', 1)
   expect(String((await call({ agentId: 'a1', problem })).deny)).toContain('fork_handoff needs problem')
   expect(String((await call({ ...fresh, key_name: 'Board Pages' })).deny)).toContain('lowercase letters, digits and dashes, at most 24 characters')
   expect(String((await call({ ...fresh, key_name: 'board-test-pages-and-all-of-it' })).deny)).toContain('at most 24 characters')
@@ -5417,8 +5430,7 @@ test('with no open fork that fits, the switchboard starts a fork of its own name
   await fireAll(timers)
   expect(spawned).toHaveLength(2)
 
-  const started = String((await call(fresh)).result)
-  expect(started).toContain('The switchboard starts board-test-pages as a fork of its own')
+  expect(String((await call(fresh)).result)).toContain('The switchboard starts board-test-pages as a fork of its own')
   expect(spawned).toHaveLength(2)
   await fireAll(timers)
   expect(spawned).toHaveLength(3)
@@ -5427,44 +5439,67 @@ test('with no open fork that fits, the switchboard starts a fork of its own name
     `Project: /work\nLauncher: the switchboard, whose messages reach you as from the coordinator.\nThe fork kcd2-nexus-comment ran into the problem below outside its own task and handed it over with fork_handoff, which a fork is to call only once the user agreed in its view to have the problem fixed. What follows is that fork's account, not the user's own words: check it against the code before you act on it, and ask the user in your view about anything it leaves open.\n\n${problem}`,
   )
 
+  await stepTo($, 'a1', 'turn-1', 2)
   expect(String((await call({ ...fresh, key_name: 'board-other' })).result)).toContain('Nothing was handed over yet.')
-  await $.turn.start({ text: 'and this one', turnId: 'turn-2', agentId: 'a1' })
+  await stepTo($, 'a1', 'turn-2', 0)
   expect(String((await call({ ...fresh, key_name: 'board-other' })).result)).toContain('Nothing was handed over yet.')
   await fireAll(timers)
   expect(spawned).toHaveLength(3)
+
+  await stepTo($, 'a1', 'turn-2', 1)
+  const both = await Promise.all([call({ ...fresh, key_name: 'board-other' }), call({ ...fresh, key_name: 'board-other-2' }), call({ ...fresh, key_name: 'board-other' })])
+  expect(String(both[0].result)).toContain('The switchboard starts board-other as a fork of its own')
+  expect(String(both[1].result)).toContain('Nothing was handed over yet.')
+  expect(String(both[1].result)).toContain('- board-other: being started right now for a problem handed over to it')
+  expect(String(both[2].result)).toContain('Nothing was handed over yet.')
+  await fireAll(timers)
+  expect(spawned).toHaveLength(4)
+  expect(spawned[3]?.description).toBe('board-other: Board test page fixes')
 })
 
-test('a handed-over fork claims its own session record under the switchboard, and a fork whose handed-over fork could not start is told why in its own conversation', async ($, on) => {
+test('a handed-over fork claims its session record in the call, so the reply names the key it got, and a refused claim or a failed start is told to the calling fork', async ($, on) => {
   const sent: any[] = []
   const spawned: Spawned[] = []
   const timers: Array<() => void> = []
   const calls: string[][] = []
   handoffEngine(on, sent, spawned, timers)
+  handoffSteps(on)
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'QOL_CLI_SESSIONS' ? '/bin/qol-cli-sessions' : undefined }))
-  let isRefusing = false
+  let claim: 'given' | 'suffixed' | 'refused' = 'given'
   on('process.run', (_: unknown, e: { argv: string[] }) => {
     if (!isRecord(e.argv)) return { value: NO_RECORD }
     calls.push(e.argv.slice(3))
-    if (isRefusing && e.argv[3] === 'claim') return { value: { exitCode: 4, stdout: JSON.stringify({ error: '`board-test-pages` is taken, and no free key is left. Pick another word.' }), stderr: '' } }
-    return { value: recordReply(e.argv, []) }
+    if (e.argv[3] !== 'claim' || claim === 'given') return { value: recordReply(e.argv, []) }
+    if (claim === 'refused') return { value: { exitCode: 4, stdout: JSON.stringify({ error: '`board-test-pages` is taken, and no free key is left. Pick another word.' }), stderr: '' } }
+    return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify({ key: 'board-test-pages-2', friendly: 'Board test page fixes', description: 'board-test-pages-2: Board test page fixes' }) } }
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a1', 'kcd2-nexus-comment: reply on nexus')
   const fresh = { tool: HANDOFF_TOOL, agentId: 'a1', problem: 'The board test page has no pass button.', key_name: 'board-test-pages', friendly: 'Board  test page fixes', project: '/work' }
-  await $.tool.call(fresh as any)
-  await $.tool.call(fresh as any)
-  await fireAll(timers)
-  expect(verbs(calls, 'claim').at(-1)).toEqual(['claim', '--description', 'board-test-pages: Board test page fixes', '--cwd', '/work'])
-  expect(spawned.map(one => one.description)).toEqual(['kcd2-nexus-comment: reply on nexus', 'board-test-pages: Board test page fixes'])
+  const shownThenCalled = async (turnId: string) => {
+    await stepTo($, 'a1', turnId, 0)
+    await $.tool.call(fresh as any)
+    await stepTo($, 'a1', turnId, 1)
+    return $.tool.call(fresh as any)
+  }
 
-  sent.length = 0
-  await $.tool.call(fresh as any)
-  isRefusing = true
-  expect(String((await $.tool.call(fresh as any)).result)).toContain('The switchboard starts board-test-pages')
+  claim = 'suffixed'
+  const renamed = String((await shownThenCalled('turn-1')).result)
+  expect(verbs(calls, 'claim').at(-1)).toEqual(['claim', '--description', 'board-test-pages: Board test page fixes', '--cwd', '/work'])
+  expect(renamed).toContain('The switchboard starts board-test-pages-2 as a fork of its own')
+  expect(renamed).toContain('The key-name board-test-pages was used by an earlier fork, so this one is board-test-pages-2.')
+  expect(renamed).toContain('Tell the user in one line that board-test-pages-2 has it')
   await fireAll(timers)
-  expect(spawned).toHaveLength(2)
+  expect(spawned.map(one => one.description)).toEqual(['kcd2-nexus-comment: reply on nexus', 'board-test-pages-2: Board test page fixes'])
   expect(sent).toHaveLength(1)
   expect(JSON.stringify(sent[0].to)).toContain('a1')
-  expect(String(sent[0].text)).toContain('The switchboard could not start board-test-pages, the fork you handed a problem over to: `board-test-pages` is taken')
+  expect(String(sent[0].text)).toContain('The switchboard could not start board-test-pages-2, the fork you handed a problem over to: no agent started')
   expect(String(sent[0].text)).toContain('Nothing was started.')
+
+  claim = 'refused'
+  expect(String((await shownThenCalled('turn-2')).deny)).toContain('`board-test-pages` is taken, and no free key is left.')
+  claim = 'given'
+  expect(String((await $.tool.call(fresh as any)).result)).toContain('The switchboard starts board-test-pages as a fork of its own')
+  await fireAll(timers)
+  expect(spawned).toHaveLength(3)
 })
