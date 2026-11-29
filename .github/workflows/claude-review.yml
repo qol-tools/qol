@@ -14,7 +14,6 @@ env:
   CLAUDE_CODE_VERSION: 2.1.292
   MARKETPLACES: |-
     https://github.com/qol-tools/qol-skills.git
-    https://github.com/KMRH47/kmrh47-skills.git
   REVIEW_PLUGIN: qol-code-review@qol-skills
 
 jobs:
@@ -38,11 +37,8 @@ jobs:
     steps:
       - name: Resolve marketplace heads
         id: seed
-        env:
-          GH_TOKEN: ${{ secrets.KMRH47_SKILLS_TOKEN }}
         run: |
           set -euo pipefail
-          gh auth setup-git
           heads=""
           while read -r url; do
             head="$(git ls-remote "$url" HEAD | cut -f1)"
@@ -68,7 +64,6 @@ jobs:
       - name: Build plugin seed
         if: steps.cache.outputs.cache-hit != 'true'
         env:
-          GH_TOKEN: ${{ secrets.KMRH47_SKILLS_TOKEN }}
           CLAUDE_CODE_PLUGIN_CACHE_DIR: ${{ steps.seed.outputs.dir }}
           SEED: ${{ steps.seed.outputs.dir }}
         run: |
@@ -243,7 +238,6 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           SECRET_OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          SECRET_PAT: ${{ secrets.KMRH47_SKILLS_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p "$OUT"
@@ -253,12 +247,10 @@ jobs:
           if [ -f "$body" ]; then
             printf '\n<!-- base %s -->\n' "$BASE" >> "$body"
           fi
-          for secret in "$SECRET_OAUTH" "$SECRET_PAT"; do
-            if [ -n "$secret" ] && grep -qF -- "$secret" "$body"; then
-              echo "::error::the review contains a secret and was not posted"
-              exit 1
-            fi
-          done
+          if [ -n "$SECRET_OAUTH" ] && grep -qF -- "$SECRET_OAUTH" "$body"; then
+            echo "::error::the review contains a secret and was not posted"
+            exit 1
+          fi
           marker="$(node "$NODE" marker --out "$OUT")"
           earlier="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
             --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")"

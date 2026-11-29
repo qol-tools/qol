@@ -666,7 +666,6 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                         "RUN_URL": "https://github.com/qol-tools/qol/actions/runs/7",
                         "REPO_URL": "https://github.com/qol-tools/qol",
                         "SECRET_OAUTH": "",
-                        "SECRET_PAT": "",
                         "GITHUB_REPOSITORY": "qol-tools/qol",
                         "COMMENT": comment,
                     },
