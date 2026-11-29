@@ -129,7 +129,7 @@ Update `.github/scripts/tests/` to match.
 2. Replace the copy-pasted trio in `ci.yml` check, `plugin-version.yml` (three jobs), `release.yml` build, and `qol-tray-release.yml` (two jobs) with `uses: ./.github/actions/rust-setup`.
 3. RUSTFLAGS stays declared per job in the workflow files (visible parity), values per the flag contract above.
 4. Add `cache_prune.py` plus tests, wire a prune job into `release-prune.yml`.
-5. Update the `qol-project:qol-cicd` skill in the qol-skills repo in the same delivery: document the composite action as the owner of shared setup steps, the namespace contract table, and the prune policy. Follow `marketplace-publishing` (bump plugin.json version, push the marketplace clone) and `standards-evolution` (encode the standard with the change, not after).
+5. Update the `qol-project:qol-cicd` skill in the qol-skills repo in the same delivery: document the composite action as the owner of shared setup steps, the namespace contract table, and the prune policy. Bump the plugin.json version, push the marketplace clone, and follow `standards-evolution` (encode the standard with the change, not after).
 
 Scope note: the `qol-cicd-infra` hook forbids a separate workflow repository and reusable-workflow indirection.
 A repo-local composite action is neither; it factors setup steps inside the owning repo and keeps the single-checkout workspace shape.
