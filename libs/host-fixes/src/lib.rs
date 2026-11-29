@@ -1,4 +1,5 @@
 pub mod elevation;
+pub mod heal;
 pub mod policy;
 pub mod privilege;
 pub mod residency;
