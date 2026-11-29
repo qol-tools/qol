@@ -158,5 +158,12 @@
     "scope": "production",
     "paths": ["std::sync::Mutex", "std::sync::RwLock", "std::sync::Condvar"],
     "allow": []
+  },
+  "refresh rate": {
+    "owner": ["vendor/gpui/", "libs/windowing/src/display/", "plugins/monitor/", "libs/frame-pacing/"],
+    "use": "qol_frame_pacing, which paces a window at its monitor's refresh rate, or the display data of libs/windowing/src/display (refresh_hz)",
+    "scope": "production",
+    "paths": ["mode_refresh_rate", "mode_frame_period", "dmDisplayFrequency", "CGDisplayModeGetRefreshRate", "vrefresh"],
+    "allow": []
   }
 }

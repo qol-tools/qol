@@ -14,7 +14,7 @@ cargo test -p plugin-cli-sessions --lib benchmark_unchanged_screen_analysis -- -
 
 The `SCREEN_ANALYSIS_BENCHMARK` JSON reports elapsed nanoseconds, iteration counts, harnesses, and sample sizes. Both paths include allocation of a fresh input string; the cached path retains the previous analysis. This isolates analysis work, excluding terminal IPC, discovery, persistence, and rendering. Debug results are not a claim about release performance or overall CPU usage.
 
-Activity rings share one `qol-gpui::activity_animation::ActivityAnimation` clock per surface at a maximum scheduled cadence of 30 FPS, rather than requesting every display refresh from each dot. Rings derive their phase from elapsed time, so skipped frames do not slow the cycle. Waiting-only, hidden, and non-animated collapsed surfaces do not retain the clock. Polling and keyboard updates remain independent of animation timing.
+Activity rings share one `qol-gpui::activity_animation::ActivityAnimation` clock per surface, which asks for the next frame and so runs at the refresh rate of the window's monitor, rather than each dot asking on its own. Rings derive their phase from elapsed time, so skipped frames do not slow the cycle. Waiting-only, hidden, and non-animated collapsed surfaces do not retain the clock. Polling and keyboard updates remain independent of animation timing.
 
 Measure a live Linux process without attaching a profiler or modifying it:
 
