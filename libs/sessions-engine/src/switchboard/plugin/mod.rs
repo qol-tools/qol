@@ -10,8 +10,8 @@ pub(super) const BOARD_COMMAND: &str = "/board";
 const FOLDER: &str = "plugin";
 const MANIFEST: &str = r#"{
   "name": "qol-switchboard",
-  "version": "1.14.0",
-  "description": "Starts each switchboard fork in its project folder, files each fork's final report on the fork board beside the chat and logs it as a row in the chat without a switchboard turn, keeps the notice that the user resumed a fork out of the switchboard's context, runs each fork's pull request watcher under CLI Sessions, files a merged result without waking its fork, gives each fork any other watcher result, keeps each fork's identity, done mark and stop in one session record, brings each unfinished fork back into the agent list when the switchboard opens, hides each fork's agent list row while the board shows it, and draws a fork's workflow page above the fork list, in place of its detail, while that fork or one of its sub-forks is the one viewed or written to, sending a failed check's note to its fork as the user's words.",
+  "version": "1.15.0",
+  "description": "Starts each switchboard fork in its project folder, files each fork's final report on the fork board beside the chat and logs it as a row in the chat without a switchboard turn, keeps the notice that the user resumed a fork out of the switchboard's context, runs each fork's pull request watcher under CLI Sessions, files a merged result without waking its fork, gives each fork any other watcher result, keeps each fork's identity, done mark and stop in one session record, brings each unfinished fork back into the agent list when the switchboard opens, hides each fork's agent list row while the board shows it, and draws a fork's workflow page above the fork list, in place of its detail, while that fork or one of its sub-forks is the one viewed or written to, sending a failed check's note to its fork as the user's words, and hands a problem a fork found outside its task to the fork that owns the topic or to a new fork of the switchboard's own.",
   "types": "./types/index.d.ts"
 }
 "#;
@@ -106,7 +106,7 @@ mod tests {
             "if (e.parentAgentId !== undefined && !mayMessage(list, e.parentAgentId, e.resume.agentId)) return { deny: FORK_TO_FORK }",
             "if (e.agentId !== undefined && CROSS_SESSION.test(e.tool)) return { deny: FORK_RESUME }",
             "const prompt = withLauncher(e.prompt, e.parentAgentId)",
-            "const claimed = await recordClaim($, e.description, cwd, parent)",
+            "(e.parentAgentId === undefined ? handoffClaims.get(e.description) : undefined) ?? (await recordClaim($, e.description, cwd, parent))",
             "if (claimed !== undefined && 'refused' in claimed) return { deny: claimed.refused }",
             "const spawnAs = { ...e, cwd, prompt, ...(model === undefined ? {} : { model }) }",
             "return next({ ...spawnAs, description: claimed.description })",
@@ -212,6 +212,19 @@ mod tests {
         assert!(MODULE.contains(&format!("const RESUME = '{resume}'")));
         assert!(MODULE.contains("'adopt', '--conversations', conversations"));
         assert!(MODULE_TESTS.contains(RESUME_TOOL));
+        for needle in [
+            "const HANDOFF_NAME = 'mcp__qol-switchboard__fork_handoff'",
+            "on('tool.call', { tool: HANDOFF_NAME }, async ($, e) => {",
+            "if (caller.launcher !== undefined) return { deny: HANDOFF_TOP_ONLY }",
+            "if (!wasShownEarlier(agentId)) {",
+            "if (e.agentId !== undefined) stepsStarted.set(e.agentId, { turnId: e.turnId, index: e.index })",
+            "const claimed = await recordClaim($, `${key}: ${words}`, project).catch(() => undefined)",
+            "const started = await $.agent.spawn(handoffSpawn(keyOf(caller), description, project, problem))",
+            "for (const handoff of handoffsWaiting.splice(0)) await startHandoff($, handoff)",
+        ] {
+            assert!(MODULE.contains(needle), "{needle}");
+        }
+        assert!(MODULE_TESTS.contains("mcp__qol-switchboard__fork_handoff"));
         for retired in [
             "Recommend(?:ed)?",
             "<kind>: <headline>",

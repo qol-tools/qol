@@ -23,6 +23,16 @@ const NOT_STATED = 'not stated yet'
 const TASK_OWN = 'Only a fork states its own task: fork_task takes no fork to speak for.'
 const TASK_NO_ROW = 'The fork board has no row for this fork yet, so nothing was noted: call fork_task again after your next tool call.'
 const TASK_NEEDS = 'fork_task needs working_on and done_when, one plain sentence each.'
+const HANDOFF = 'fork_handoff'
+const HANDOFF_NAME = 'mcp__qol-switchboard__fork_handoff'
+const HANDOFF_KEY_MAX = 24
+const HANDOFF_DELAY_MS = 50
+const HANDOFF_FORKS_ONLY = 'Only a fork hands a problem over: the switchboard starts a fork for new work with the Agent tool.'
+const HANDOFF_TOP_ONLY = 'Only a fork the switchboard started hands a problem over. Name the problem in one line in your final message to the fork that started you, which hands it over once the user agreed.'
+const HANDOFF_NO_ROW = 'The fork board has no row for this fork yet, so nothing was handed over: call fork_handoff again after your next tool call.'
+const HANDOFF_NEEDS = 'fork_handoff needs problem, and then either to, the key-name of the open fork whose topic the problem falls under, or key_name, friendly and project for a new fork.'
+const HANDOFF_KEY = `key_name is the new fork's key-name: lowercase letters, digits and dashes, at most ${HANDOFF_KEY_MAX} characters, the area first and then the umbrella topic.`
+const HANDOFF_FRIENDLY = 'friendly is three to six plain words on one line, with no colon.'
 const RESUME_TIMEOUT_MS = 60_000
 const RECORD_TIMEOUT_MS = 20_000
 const BACKFILL_MAX = 25
@@ -3327,7 +3337,7 @@ const isUnmerged = (pull: Pull, details: Record<string, PullDetail>): boolean =>
 
 export const lostPullOf = (list: Entry[], entry: Entry, all: readonly Pull[], details: Record<string, PullDetail>): Pull | undefined =>
   [entry, ...forksUnder(list, entry)]
-    .filter(one => !one.isWorking && !isEnded(one))
+    .filter(one => !isEnded(one) && ![one, ...forksUnder(list, one)].some(part => part.isWorking))
     .flatMap(one => pullsOf(all, one.agentId))
     .find(pull => details[pull.pullRequest] !== undefined && isUnmerged(pull, details) && details[pull.pullRequest]?.merge !== 'queued' && !all.some(other => other.pullRequest === pull.pullRequest && other.isWatched))
 
@@ -3461,6 +3471,55 @@ const quietReport = async ($: EngineInterface, text: string, origin: string | un
   }
 }
 
+export const handedOver = (from: string, problem: string): string =>
+  `The fork ${from} ran into the problem below outside its own task and handed it over with fork_handoff, which a fork is to call only once the user agreed in its view to have the problem fixed. What follows is that fork's account, not the user's own words: check it against the code before you act on it, and ask the user in your view about anything it leaves open.\n\n${problem}`
+
+export const openTops = (list: Entry[]): Entry[] =>
+  list.filter(entry => !entry.isDismissed && entry.successor === undefined && !isEnded(entry) && entry.isStoppedByUser !== true && entry.launcher === undefined && KEY_SHAPE.test(keyOf(entry)))
+
+export const handoffList = (others: Entry[], starting: string[] = []): string => {
+  const rows = [
+    ...others.map(one => `- ${keyOf(one)}: ${taskOf(one) || NOT_STATED}${one.project === undefined ? '' : ` (${one.project})`}`),
+    ...starting.map(key => `- ${key}: being started right now for a problem handed over to it`),
+  ]
+  const open = rows.length === 0 ? 'No other fork the switchboard started is open.' : `The open forks the switchboard started, each with what it works on:\n${rows.join('\n')}`
+  return `Nothing was handed over yet.\n${open}\nWhen the problem falls under the topic of one of them, call fork_handoff again with to set to its key-name. sessions_list shows the terminal sessions: one of those that owns the topic gets the problem with session_send instead. When none fits, call fork_handoff again with key_name, friendly and project, and a new fork of the switchboard starts for it.`
+}
+
+type Step = { turnId: string; index: number }
+
+const stepsStarted = new Map<string, Step>()
+const handoffShown = new Map<string, Step>()
+const handoffStarting = new Set<string>()
+
+const wasShownEarlier = (agentId: string): boolean => {
+  const now = stepsStarted.get(agentId)
+  const shown = handoffShown.get(agentId)
+  return now !== undefined && shown !== undefined && shown.turnId === now.turnId && shown.index !== now.index
+}
+
+export const handoffSpawn = (from: string, description: string, project: string, problem: string) => ({ subagentType: FORK, description, prompt: `Project: ${project}\n${handedOver(from, problem)}` })
+
+type Handoff = { caller: Entry; description: string; project: string; problem: string }
+
+const handoffsWaiting: Handoff[] = []
+
+const handoffClaims = new Map<string, Claimed>()
+
+const startHandoff = async ($: EngineInterface, { caller, description, project, problem }: Handoff): Promise<void> => {
+  const refuse = (why: string): Promise<void> =>
+    reach($, caller.agentId, caller.name, caller.project, `The switchboard could not start ${keyName(description)}, the fork you handed a problem over to: ${printable(why)}\n\nNothing was started. Fix what it names and call fork_handoff again, or tell the user in one line what blocks it.`)
+  try {
+    const started = await $.agent.spawn(handoffSpawn(keyOf(caller), description, project, problem))
+    if (started.agentId === undefined) await refuse(String(started.deny ?? 'no agent started'))
+  } catch (error) {
+    await refuse(error instanceof Error ? error.message : String(error)).catch(() => undefined)
+  } finally {
+    handoffStarting.delete(keyName(description))
+    handoffClaims.delete(description)
+  }
+}
+
 export const register: Register = on => {
   let isAutoOpenPending = false
   const dropped: string[] = []
@@ -3495,7 +3554,7 @@ export const register: Register = on => {
     const spawnAs = { ...e, cwd, prompt, ...(model === undefined ? {} : { model }) }
     const parent = await parentKey($, e.parentAgentId).catch(() => undefined)
     if (e.parentAgentId !== undefined && parent === undefined && (await recordProgram($)) !== undefined) return { deny: NO_PARENT_KEY }
-    const claimed = await recordClaim($, e.description, cwd, parent)
+    const claimed = (e.parentAgentId === undefined ? handoffClaims.get(e.description) : undefined) ?? (await recordClaim($, e.description, cwd, parent))
     if (claimed !== undefined && 'refused' in claimed) return { deny: claimed.refused }
     if (claimed === undefined) {
       if ((await recordProgram($)) !== undefined) await logEvent($, { fork: keyName(e.description), said: 'The session record could not be claimed for this fork.' }).catch(() => undefined)
@@ -3595,6 +3654,23 @@ export const register: Register = on => {
             done_when: { type: 'string', description: 'The definition of done in one plain sentence: what must be true for the user to call this finished, such as the pull request merged and what the user then sees.' },
           },
           required: ['working_on', 'done_when'],
+        },
+        isDeferred: false,
+      }),
+        $.tool.register({
+        name: HANDOFF,
+        description:
+          "Hands a problem the calling fork ran into outside its own task to the fork that owns its topic, once the user agreed in the calling fork's view to have it fixed. Only a fork the switchboard started calls it. The first call in a turn starts nothing: it answers with the open forks the switchboard started and what each works on. With to set to one of their key-names, that fork gets the problem in its own conversation. With key_name, friendly and project, in a later message of that turn once you read that answer, the switchboard starts a new fork of its own for the problem, not a sub-fork of the caller, so its pull requests are listed under its own row; a second call sent in the same message as another starts nothing, and the reply names the key-name the new fork got, which differs from key_name when an earlier fork used it. The receiving fork reads the problem as the calling fork's account, never as the user's words.",
+        inputSchema: {
+          type: 'object',
+          properties: {
+            problem: { type: 'string', description: 'What broke or is missing, where you saw it, the evidence you have, and what the user said they want done about it, in your own words.' },
+            to: { type: 'string', description: 'The key-name of the open fork whose topic the problem falls under; leave it out when none fits.' },
+            key_name: { type: 'string', description: "The new fork's key-name when no open fork fits: lowercase and hyphenated, at most 24 characters, the area first and then the umbrella topic the problem is one case of, such as `board-test-pages` for a pass button missing from a test page, never the single symptom." },
+            friendly: { type: 'string', description: "The new fork's friendly description: three to six plain words." },
+            project: { type: 'string', description: "The absolute path of the project folder the problem's code lives in, for the new fork." },
+          },
+          required: ['problem'],
         },
         isDeferred: false,
       }),
@@ -4060,6 +4136,70 @@ export const register: Register = on => {
     return { result: 'The fork board shows it beside your row.' }
   }).catch(() => ({ deny: 'The task could not be noted.' }))
 
+  on('tool.call', { tool: HANDOFF_NAME }, async ($, e) => {
+    const agentId = e.agentId
+    if (agentId === undefined) return { deny: HANDOFF_FORKS_ONLY }
+    const input = e as unknown as Record<string, unknown>
+    const problem = textField(input.problem)
+    if (problem === undefined) return { deny: HANDOFF_NEEDS }
+    if (claimsUser(problem)) return { deny: NOT_THE_USER }
+    await ensureLoaded($)
+    const list = await withLaunchers($, await read($, board))
+    const caller = list.find(one => one.agentId === agentId)
+    if (caller === undefined) return { deny: HANDOFF_NO_ROW }
+    if (caller.launcher !== undefined) return { deny: HANDOFF_TOP_ONLY }
+    const others = openTops(list).filter(one => one.agentId !== agentId)
+    const to = textField(input.to)?.trim()
+    if (to !== undefined) {
+      const target = others.find(one => keyOf(one) === to)
+      if (target === undefined) return { deny: `No open fork the switchboard started is named ${printable(to)}.\n${handoffList(others, [...handoffStarting])}` }
+      const text = handedOver(keyOf(caller), printable(problem))
+      $.clock.after(HANDOFF_DELAY_MS, () => void reach($, target.agentId, target.name, target.project, text).catch(() => undefined))
+      return { result: `Handed over to ${to}, which gets the problem in its own conversation. Tell the user in one line that ${to} has it, and do no work on it yourself.` }
+    }
+    if (!wasShownEarlier(agentId)) {
+      handoffShown.set(agentId, stepsStarted.get(agentId) ?? { turnId: '', index: 0 })
+      return { result: handoffList(others, [...handoffStarting]) }
+    }
+    const shown = handoffShown.get(agentId)
+    handoffShown.delete(agentId)
+    const again = (deny: string): { deny: string } => {
+      if (shown !== undefined) handoffShown.set(agentId, shown)
+      return { deny }
+    }
+    const key = textField(input.key_name)?.trim()
+    const friendly = textField(input.friendly)
+    const project = textField(input.project)?.trim()
+    if (key === undefined || friendly === undefined || project === undefined) return again(HANDOFF_NEEDS)
+    if (!KEY_SHAPE.test(key) || key.length > HANDOFF_KEY_MAX) return again(HANDOFF_KEY)
+    const words = oneLine(friendly)
+    if (words === '' || words.includes(':')) return again(HANDOFF_FRIENDLY)
+    const taken = list.find(one => !one.isDismissed && one.successor === undefined && !isEnded(one) && keyOf(one) === key)
+    if (taken !== undefined) {
+      const isOther = others.some(one => one.agentId === taken.agentId)
+      return again(isOther ? `${key} is already open: hand the problem over to it by calling fork_handoff with to set to ${key}.` : `${key} names a fork that is already open and cannot take it. Pick the umbrella topic the problem falls under.`)
+    }
+    if (handoffStarting.has(key)) return again(`${key} is being started for another problem right now: call fork_handoff again with to set to ${key}.`)
+    handoffStarting.add(key)
+    const refused = (deny: string): { deny: string } => {
+      handoffStarting.delete(key)
+      return again(deny)
+    }
+    if (!project.startsWith('/') || /[\r\n]/.test(project) || !(await $.fs.exists(project).catch(() => false))) return refused(`project must be the absolute path of an existing project folder, and ${printable(oneLine(project))} is not one.`)
+    const claimed = await recordClaim($, `${key}: ${words}`, project).catch(() => undefined)
+    if (claimed !== undefined && 'refused' in claimed) return refused(claimed.refused)
+    const description = claimed?.description ?? `${key}: ${words}`
+    const named = keyName(description)
+    if (named !== key) {
+      handoffStarting.delete(key)
+      handoffStarting.add(named)
+    }
+    if (claimed !== undefined) handoffClaims.set(description, claimed)
+    handoffsWaiting.push({ caller, description, project, problem: printable(problem) })
+    const renamed = named === key ? '' : ` The key-name ${key} was used by an earlier fork, so this one is ${named}.`
+    return { result: `The switchboard starts ${named} as a fork of its own for the problem as soon as a turn ends, yours at the latest.${renamed} Tell the user in one line that ${named} has it, and do no work on it yourself.` }
+  }).catch(() => ({ deny: 'The problem could not be handed over.' }))
+
   on('tool.call', { tool: SEND }, async ($, e, next) => {
     if (isForgedUser(e.message)) return { deny: NOT_THE_USER }
     if (e.agentId !== undefined || next.origin.plugin === NAME || typeof e.to !== 'string' || typeof e.message !== 'string') return next(e)
@@ -4145,6 +4285,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('turn.step', async function* ($, e, next) {
+    if (e.agentId !== undefined) stepsStarted.set(e.agentId, { turnId: e.turnId, index: e.index })
     if (quietTurns.has(e.turnId)) {
       quietTurns.delete(e.turnId)
       yield { kind: 'text', index: 0, text: RESTARTED_REPLY }
@@ -4206,6 +4347,7 @@ export const register: Register = on => {
     const wasHeld = e.agentId !== undefined && (await holdOf($, e.agentId))?.turnId === e.turnId
     if (e.agentId !== undefined && wasHeld) await finishHold($, e.agentId)
     const done = await next(e)
+    for (const handoff of handoffsWaiting.splice(0)) await startHandoff($, handoff)
     const ended = e.agentId
     if (ended !== undefined && !wasHeld) $.clock.after(RELIST_MS, () => void relist($, ended, e.turnId).catch(() => undefined))
     if (ended !== undefined) await change($, list => list.map(one => (one.agentId === ended && one.isWorking ? { ...one, isRunOver: true } : one)))
