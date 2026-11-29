@@ -11,7 +11,7 @@ use http_client::Url;
 use log::Level;
 use smallvec::SmallVec;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, HashSet},
     ops::Deref,
     path::PathBuf,
@@ -81,6 +81,8 @@ const GPUI_X11_SCALE_FACTOR_ENV: &str = "GPUI_X11_SCALE_FACTOR";
 pub(crate) struct WindowRef {
     window: X11WindowStatePtr,
     refresh_state: Option<RefreshState>,
+    frame_period: Rc<Cell<Duration>>,
+    frame_period_stale: bool,
     expose_event_received: bool,
     last_visibility: Visibility,
     is_mapped: bool,
@@ -101,14 +103,12 @@ impl Deref for WindowRef {
 }
 
 enum RefreshState {
-    Hidden {
-        refresh_rate: Duration,
-    },
-    PeriodicRefresh {
-        refresh_rate: Duration,
-        event_loop_token: RegistrationToken,
-    },
+    Hidden,
+    PeriodicRefresh { event_loop_token: RegistrationToken },
 }
+
+const UNKNOWN_MONITOR_FRAME_PERIOD: Duration = Duration::from_micros(1_000_000 / 60);
+const MONITOR_CHANGE_SETTLE: Duration = Duration::from_millis(250);
 
 #[derive(Debug)]
 #[non_exhaustive]
@@ -189,6 +189,8 @@ pub struct X11ClientState {
     pub(crate) _resource_database: Database,
     pub(crate) atoms: XcbAtoms,
     pub(crate) windows: HashMap<xproto::Window, WindowRef>,
+    monitors: Option<Vec<qol_frame_pacing::Monitor>>,
+    monitor_change_settle: Option<RegistrationToken>,
     pub(crate) mouse_focused_window: Option<xproto::Window>,
     pub(crate) keyboard_focused_window: Option<xproto::Window>,
     pub(crate) xkb: xkbc::State,
@@ -423,6 +425,8 @@ impl X11Client {
 
         let clipboard = Clipboard::new().context("Failed to initialize clipboard")?;
 
+        watch_monitor_changes(&xcb_connection, x_root_index).log_err();
+
         let xcb_connection = Rc::new(xcb_connection);
 
         let ximc = X11rbClient::init(Rc::clone(&xcb_connection), x_root_index, None).ok();
@@ -493,6 +497,8 @@ impl X11Client {
             _resource_database: resource_database,
             atoms,
             windows: HashMap::default(),
+            monitors: None,
+            monitor_change_settle: None,
             mouse_focused_window: None,
             keyboard_focused_window: None,
             xkb: xkb_state,
@@ -937,6 +943,9 @@ impl X11Client {
                 }
             }
             Event::ConfigureNotify(event) => {
+                if let Some(window_ref) = self.0.borrow_mut().windows.get_mut(&event.window) {
+                    window_ref.frame_period_stale = true;
+                }
                 let bounds = Bounds {
                     origin: Point {
                         x: event.x.into(),
@@ -952,6 +961,9 @@ impl X11Client {
                     .set_bounds(bounds)
                     .context("X11: Failed to set window bounds")
                     .log_err();
+            }
+            Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_) => {
+                self.0.borrow_mut().settle_monitor_change();
             }
             Event::PropertyNotify(event) => {
                 let window = self.get_window(event.window)?;
@@ -1560,6 +1572,8 @@ impl LinuxClient for X11Client {
         let window_ref = WindowRef {
             window: window.0.clone(),
             refresh_state: None,
+            frame_period: Rc::new(Cell::new(UNKNOWN_MONITOR_FRAME_PERIOD)),
+            frame_period_stale: true,
             expose_event_received: false,
             last_visibility: Visibility::UNOBSCURED,
             is_mapped: false,
@@ -1780,85 +1794,99 @@ impl X11ClientState {
         let is_visible = window_ref.is_mapped
             && !matches!(window_ref.last_visibility, Visibility::FULLY_OBSCURED);
         match (is_visible, window_ref.refresh_state.take()) {
-            (false, refresh_state @ Some(RefreshState::Hidden { .. }))
-            | (false, refresh_state @ None)
+            (false, refresh_state @ (Some(RefreshState::Hidden) | None))
             | (true, refresh_state @ Some(RefreshState::PeriodicRefresh { .. })) => {
                 window_ref.refresh_state = refresh_state;
             }
-            (
-                false,
-                Some(RefreshState::PeriodicRefresh {
-                    refresh_rate,
-                    event_loop_token,
-                }),
-            ) => {
+            (false, Some(RefreshState::PeriodicRefresh { event_loop_token })) => {
                 self.loop_handle.remove(event_loop_token);
-                window_ref.refresh_state = Some(RefreshState::Hidden { refresh_rate });
+                window_ref.refresh_state = Some(RefreshState::Hidden);
             }
-            (true, Some(RefreshState::Hidden { refresh_rate })) => {
-                let event_loop_token = self.start_refresh_loop(x_window, refresh_rate);
-                let Some(window_ref) = self.windows.get_mut(&x_window) else {
-                    return;
-                };
-                window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
-                    refresh_rate,
-                    event_loop_token,
-                });
-            }
-            (true, None) => {
-                let Some(screen_resources) = get_reply(
-                    || "Failed to get screen resources",
-                    self.xcb_connection
-                        .randr_get_screen_resources_current(x_window),
-                )
-                .log_err() else {
-                    return;
-                };
-
-                // Ideally this would be re-queried when the window changes screens, but there
-                // doesn't seem to be an efficient / straightforward way to do this. Should also be
-                // updated when screen configurations change.
-                let mode_info = screen_resources.crtcs.iter().find_map(|crtc| {
-                    let crtc_info = self
-                        .xcb_connection
-                        .randr_get_crtc_info(*crtc, x11rb::CURRENT_TIME)
-                        .ok()?
-                        .reply()
-                        .ok()?;
-
-                    screen_resources
-                        .modes
-                        .iter()
-                        .find(|m| m.id == crtc_info.mode)
-                });
-                let refresh_rate = match mode_info {
-                    Some(mode_info) => mode_refresh_rate(mode_info),
-                    None => {
-                        log::error!(
-                            "Failed to get screen mode info from xrandr, \
-                            defaulting to 60hz refresh rate."
-                        );
-                        Duration::from_micros(1_000_000 / 60)
-                    }
-                };
-
-                let event_loop_token = self.start_refresh_loop(x_window, refresh_rate);
-                let Some(window_ref) = self.windows.get_mut(&x_window) else {
-                    return;
-                };
-                window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
-                    refresh_rate,
-                    event_loop_token,
-                });
+            (true, Some(RefreshState::Hidden) | None) => {
+                let frame_period = window_ref.frame_period.clone();
+                self.retarget_frame_period(x_window);
+                let event_loop_token = self.start_refresh_loop(x_window, frame_period);
+                if let Some(window_ref) = self.windows.get_mut(&x_window) {
+                    window_ref.refresh_state =
+                        Some(RefreshState::PeriodicRefresh { event_loop_token });
+                }
             }
         }
+    }
+
+    fn retarget_frame_period(&mut self, x_window: xproto::Window) {
+        let Some(window_ref) = self.windows.get_mut(&x_window) else {
+            return;
+        };
+        window_ref.frame_period_stale = false;
+        let frame_period = window_ref.frame_period.clone();
+        let Some(area) = self.window_area(x_window) else {
+            return;
+        };
+        if self.monitors.is_none() {
+            self.monitors = read_monitors(&self.xcb_connection, self.x_root_index)
+                .log_err()
+                .filter(|monitors| !monitors.is_empty());
+        }
+        let Some(monitors) = &self.monitors else {
+            return;
+        };
+        let Some(wanted) = qol_frame_pacing::window_frame_period(monitors, area) else {
+            return;
+        };
+        let current = frame_period.get();
+        if qol_frame_pacing::should_retarget(current, wanted) {
+            log::info!("x11: window {x_window} frame period {current:?} -> {wanted:?}");
+            frame_period.set(wanted);
+        }
+    }
+
+    fn window_area(&self, x_window: xproto::Window) -> Option<qol_frame_pacing::Rect> {
+        let window_ref = self.windows.get(&x_window)?;
+        let (width, height) = window_ref.window.device_size();
+        let root = self.xcb_connection.setup().roots[self.x_root_index].root;
+        let origin = get_reply(
+            || "X11 TranslateCoordinates failed.",
+            self.xcb_connection
+                .translate_coordinates(x_window, root, 0, 0),
+        )
+        .log_err()?;
+        Some(qol_frame_pacing::Rect {
+            x: origin.dst_x.into(),
+            y: origin.dst_y.into(),
+            width,
+            height,
+        })
+    }
+
+    fn settle_monitor_change(&mut self) {
+        if let Some(token) = self.monitor_change_settle.take() {
+            self.loop_handle.remove(token);
+        }
+        self.monitor_change_settle = self
+            .loop_handle
+            .insert_source(
+                calloop::timer::Timer::from_duration(MONITOR_CHANGE_SETTLE),
+                |_, (), client| {
+                    let mut state = client.0.borrow_mut();
+                    state.monitor_change_settle = None;
+                    state.monitors = None;
+                    let windows = state.windows.keys().copied().collect::<Vec<_>>();
+                    for x_window in windows {
+                        state.retarget_frame_period(x_window);
+                    }
+                    calloop::timer::TimeoutAction::Drop
+                },
+            )
+            .map_err(|err| anyhow!("Failed to settle a monitor change: {err:?}"))
+            .log_err();
     }
 
     #[must_use]
     fn start_refresh_loop(
         &self,
         x_window: xproto::Window,
-        refresh_rate: Duration,
+        frame_period: Rc<Cell<Duration>>,
     ) -> RegistrationToken {
         self.loop_handle
             .insert_source(calloop::timer::Timer::immediate(), {
@@ -1880,10 +1908,22 @@ impl X11ClientState {
                     };
                     client.process_x11_events(&xcb_connection).log_err();
 
+                    {
+                        let mut state = client.0.borrow_mut();
+                        if state
+                            .windows
+                            .get(&x_window)
+                            .is_some_and(|window| window.frame_period_stale)
+                        {
+                            state.retarget_frame_period(x_window);
+                        }
+                    }
+
                     // Take into account that some frames have been skipped
+                    let frame_period = frame_period.get();
                     let now = Instant::now();
                     while instant < now {
-                        instant += refresh_rate;
+                        instant += frame_period;
                     }
                     calloop::timer::TimeoutAction::ToInstant(instant)
                 }
@@ -1964,17 +2004,72 @@ impl X11ClientState {
     }
 }
 
-// Adapted from:
-// https://docs.rs/winit/0.29.11/src/winit/platform_impl/linux/x11/monitor.rs.html#103-111
-pub fn mode_refresh_rate(mode: &randr::ModeInfo) -> Duration {
-    if mode.dot_clock == 0 || mode.htotal == 0 || mode.vtotal == 0 {
-        return Duration::from_millis(16);
-    }
+fn watch_monitor_changes(xcb: &XCBConnection, x_root_index: usize) -> anyhow::Result<()> {
+    let root = xcb.setup().roots[x_root_index].root;
+    get_reply(
+        || "Failed to query the RandR version",
+        xcb.randr_query_version(1, 5),
+    )?;
+    check_reply(
+        || "Failed to select RandR monitor change events",
+        xcb.randr_select_input(
+            root,
+            randr::NotifyMask::SCREEN_CHANGE
+                | randr::NotifyMask::CRTC_CHANGE
+                | randr::NotifyMask::OUTPUT_CHANGE,
+        ),
+    )
+}
 
-    let millihertz = mode.dot_clock as u64 * 1_000 / (mode.htotal as u64 * mode.vtotal as u64);
-    let micros = 1_000_000_000 / millihertz;
-    log::info!("Refreshing every {}ms", micros / 1_000);
-    Duration::from_micros(micros)
+fn read_monitors(
+    xcb: &XCBConnection,
+    x_root_index: usize,
+) -> anyhow::Result<Vec<qol_frame_pacing::Monitor>> {
+    let root = xcb.setup().roots[x_root_index].root;
+    let resources = get_reply(
+        || "Failed to get screen resources",
+        xcb.randr_get_screen_resources_current(root),
+    )?;
+    let crtc_cookies = resources
+        .crtcs
+        .iter()
+        .map(|crtc| xcb.randr_get_crtc_info(*crtc, x11rb::CURRENT_TIME))
+        .collect::<Vec<_>>();
+    let mut monitors = Vec::new();
+    for cookie in crtc_cookies {
+        let Some(crtc) = cookie.ok().and_then(|cookie| cookie.reply().ok()) else {
+            continue;
+        };
+        if crtc.mode == 0 || crtc.width == 0 || crtc.height == 0 {
+            continue;
+        }
+        let Some(mode) = resources.modes.iter().find(|mode| mode.id == crtc.mode) else {
+            continue;
+        };
+        let Some(frame_period) = qol_frame_pacing::mode_frame_period(mode_timing(mode)) else {
+            continue;
+        };
+        monitors.push(qol_frame_pacing::Monitor {
+            area: qol_frame_pacing::Rect {
+                x: crtc.x.into(),
+                y: crtc.y.into(),
+                width: crtc.width.into(),
+                height: crtc.height.into(),
+            },
+            frame_period,
+        });
+    }
+    Ok(monitors)
+}
+
+fn mode_timing(mode: &randr::ModeInfo) -> qol_frame_pacing::ModeTiming {
+    qol_frame_pacing::ModeTiming {
+        dot_clock: mode.dot_clock,
+        htotal: mode.htotal,
+        vtotal: mode.vtotal,
+        interlaced: mode.mode_flags.contains(randr::ModeFlag::INTERLACE),
+        double_scan: mode.mode_flags.contains(randr::ModeFlag::DOUBLE_SCAN),
+    }
 }
 
 fn fp3232_to_f32(value: xinput::Fp3232) -> f32 {

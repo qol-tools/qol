@@ -3476,6 +3476,7 @@ dependencies = [
  "pin-project",
  "postage",
  "profiling",
+ "qol-frame-pacing",
  "rand 0.9.4",
  "raw-window-handle",
  "resvg",
@@ -6794,6 +6795,10 @@ dependencies = [
  "windows-sys 0.59.0",
  "workspace-hack",
 ]
+
+[[package]]
+name = "qol-frame-pacing"
+version = "1.0.0"
 
 [[package]]
 name = "qol-frecency"

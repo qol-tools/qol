@@ -643,8 +643,7 @@ impl RegionSelector {
         let guide = self.guide_bounds();
         trace_drag_anchor(&self.title, event.position, position, cg, monitor, guide);
         self.notify_all(cx);
-        self.start_global_drag(cx);
-        self.follow_pointer_each_frame(window, cx);
+        self.start_global_drag(window, cx);
     }
 
     fn follow_pointer_each_frame(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -654,28 +653,18 @@ impl RegionSelector {
         let this = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             let _ = this.update(cx, |view, cx| {
-                if view.apply_frame_pointer_sample(pointer.position(), cx) {
+                let result = view.apply_global_pointer_sample(
+                    pointer.position(),
+                    pointer.primary_button_down(),
+                    cx,
+                );
+                if matches!(result, SelectorPollResult::Continue) {
                     view.follow_pointer_each_frame(window, cx);
+                } else {
+                    settle_pointer_poll(result, cx);
                 }
             });
         });
-    }
-
-    fn apply_frame_pointer_sample(
-        &mut self,
-        position: Option<Point<Pixels>>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.state.borrow().drag_in_progress() {
-            return false;
-        }
-        let tracked = position.map(|cg| self.tracked_point(cg));
-        let moved =
-            tracked.is_some_and(|tracked| self.state.borrow_mut().follow_global_pointer(tracked));
-        if moved {
-            self.notify_all(cx);
-        }
-        true
     }
 
     fn on_mouse_move(
@@ -736,10 +725,10 @@ impl RegionSelector {
         }
     }
 
-    fn start_global_drag(&self, cx: &mut Context<Self>) {
-        let Some(pointer) = self.global_pointer.clone() else {
+    fn start_global_drag(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.global_pointer.is_none() {
             return;
-        };
+        }
         {
             let mut state = self.state.borrow_mut();
             if state.polling {
@@ -747,27 +736,7 @@ impl RegionSelector {
             }
             state.polling = true;
         }
-        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let mut cx = cx.clone();
-            async move {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(16))
-                        .await;
-                    let position = pointer.position();
-                    let pressed = pointer.primary_button_down();
-                    let result = this
-                        .update(&mut cx, |view, cx| {
-                            view.apply_global_pointer_sample(position, pressed, cx)
-                        })
-                        .unwrap_or(SelectorPollResult::Stop);
-                    if !continue_selector_poll(result, &mut cx).await {
-                        break;
-                    }
-                }
-            }
-        })
-        .detach();
+        self.follow_pointer_each_frame(window, cx);
     }
 
     pub(crate) fn start_active_monitor_poll(&self, cx: &mut Context<Self>) {
@@ -1122,6 +1091,24 @@ async fn finish_after_selector_hide(completion: SelectionCompletion, cx: &mut As
         wait_for_selector_hide_barrier(cx).await;
     }
     let _ = cx.update(move |cx| cx.defer(move |cx| completion.finish(cx)));
+}
+
+fn settle_pointer_poll(result: SelectorPollResult, cx: &mut Context<RegionSelector>) {
+    if matches!(
+        result,
+        SelectorPollResult::Continue | SelectorPollResult::Stop
+    ) {
+        return;
+    }
+    cx.spawn(
+        move |_this: WeakEntity<RegionSelector>, cx: &mut AsyncApp| {
+            let mut cx = cx.clone();
+            async move {
+                continue_selector_poll(result, &mut cx).await;
+            }
+        },
+    )
+    .detach();
 }
 
 async fn continue_selector_poll(result: SelectorPollResult, cx: &mut AsyncApp) -> bool {

@@ -1,15 +1,13 @@
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, Context, ElementId, IntoElement, RenderOnce, Task, Window};
-
-pub const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 30);
+use gpui::{AnyElement, App, ElementId, Entity, EntityId, IntoElement, RenderOnce, Window};
 
 #[derive(IntoElement)]
 pub struct ActivityAnimation {
     id: ElementId,
     active: bool,
-    interval: Duration,
+    interval: Option<Duration>,
     child: AnyElement,
 }
 
@@ -18,60 +16,82 @@ impl ActivityAnimation {
         Self {
             id: id.into(),
             active,
-            interval: FRAME_INTERVAL,
+            interval: None,
             child: child.into_any_element(),
         }
     }
 
     pub fn interval(mut self, interval: Duration) -> Self {
-        self.interval = interval;
+        self.interval = Some(interval);
         self
     }
 }
 
 #[derive(Default)]
-struct FrameClock {
-    pending: bool,
-    task: Option<Task<()>>,
+struct Watch {
+    armed: bool,
 }
 
-impl FrameClock {
-    fn schedule(&mut self, interval: Duration, cx: &mut Context<Self>) {
-        if self.pending {
-            return;
-        }
-        self.pending = true;
-        self.task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(interval).await;
-            let _ = this.update(cx, |clock, cx| {
-                clock.pending = false;
-                cx.notify();
-            });
-        }));
+impl Watch {
+    fn arm(&mut self) -> bool {
+        !std::mem::replace(&mut self.armed, true)
     }
 }
 
 impl RenderOnce for ActivityAnimation {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         if self.active {
-            let interval = if crate::motion::moving() {
+            let pace = if crate::motion::moving() {
                 self.interval
             } else {
-                crate::motion::RECHECK
+                Some(crate::motion::RECHECK)
             };
-            let clock = window.use_keyed_state(self.id, cx, |_, _| FrameClock::default());
-            clock.update(cx, |clock, cx| clock.schedule(interval, cx));
+            match pace {
+                None => window.request_animation_frame(),
+                Some(pace) => {
+                    let watch = window.use_keyed_state(self.id, cx, |_, _| Watch::default());
+                    if watch.update(cx, |watch, _| watch.arm()) {
+                        let slot = slot_of(origin().elapsed(), pace);
+                        wait_for_next_slot(window, watch, window.current_view(), pace, slot);
+                    }
+                }
+            }
         }
         self.child
     }
+}
+
+fn wait_for_next_slot(
+    window: &Window,
+    watch: Entity<Watch>,
+    view: EntityId,
+    pace: Duration,
+    slot: u128,
+) {
+    window.on_next_frame(move |window, cx| {
+        if slot_of(origin().elapsed(), pace) == slot {
+            wait_for_next_slot(window, watch, view, pace, slot);
+            return;
+        }
+        watch.update(cx, |watch, _| watch.armed = false);
+        cx.notify(view);
+    });
+}
+
+fn origin() -> Instant {
+    static START: OnceLock<Instant> = OnceLock::new();
+    *START.get_or_init(Instant::now)
+}
+
+fn slot_of(elapsed: Duration, pace: Duration) -> u128 {
+    elapsed.as_nanos() / pace.as_nanos().max(1)
 }
 
 pub(crate) fn progress_of(cycle: Duration) -> f32 {
     if !crate::motion::moving() {
         return 0.0;
     }
-    static START: OnceLock<Instant> = OnceLock::new();
-    cycle_progress(START.get_or_init(Instant::now).elapsed(), cycle)
+    cycle_progress(origin().elapsed(), cycle)
 }
 
 fn cycle_progress(elapsed: Duration, cycle: Duration) -> f32 {
@@ -91,5 +111,18 @@ mod tests {
                     < 0.001
             );
         }
+    }
+
+    #[test]
+    fn slot_changes_only_when_a_full_interval_has_passed() {
+        let pace = Duration::from_millis(150);
+        for (millis, expected) in [(0, 0), (149, 0), (150, 1), (299, 1), (300, 2), (1200, 8)] {
+            assert_eq!(slot_of(Duration::from_millis(millis), pace), expected);
+        }
+    }
+
+    #[test]
+    fn slot_of_a_zero_interval_does_not_divide_by_zero() {
+        assert_eq!(slot_of(Duration::from_millis(5), Duration::ZERO), 5_000_000);
     }
 }
