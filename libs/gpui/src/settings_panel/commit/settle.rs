@@ -43,6 +43,10 @@ impl Settle {
         self.carrying || self.armed.is_some() || self.queued
     }
 
+    pub fn has_a_write_waiting(&self) -> bool {
+        self.queued
+    }
+
     pub fn lift(&mut self) {
         self.carrying = true;
         self.armed = None;
@@ -440,6 +444,18 @@ mod tests {
         assert!(!settle.has_something_to_put_back());
         assert_eq!(settle.choose(), Step::Rest);
         assert!(settle.has_something_to_put_back());
+    }
+
+    #[test]
+    fn a_write_waits_only_behind_the_one_that_runs() {
+        let mut settle = Settle::default();
+        assert!(!settle.has_a_write_waiting());
+        assert_eq!(settle.choose(), Step::Write);
+        assert!(!settle.has_a_write_waiting());
+        assert_eq!(settle.choose(), Step::Rest);
+        assert!(settle.has_a_write_waiting());
+        assert_eq!(settle.written(true), Step::Write);
+        assert!(!settle.has_a_write_waiting());
     }
 
     #[test]

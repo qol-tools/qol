@@ -18,7 +18,7 @@ use super::super::display_layout::{
 };
 use super::super::form_nav::adjacent_visible_row;
 use super::super::rows::{Row, RowControl, RowQueryState, RowSection};
-use super::super::SettingsDestination;
+use super::super::{SettingsDestination, SettingsRuntime};
 use super::choose_card::{label_parts, ChooseOrigin, ChooseState, ChooseTile};
 use super::list_card::{
     slider_percent_label, slider_track, slider_value_from_fraction, stepped_slider_value,
@@ -33,6 +33,13 @@ const DISPLAY_LAYOUT_STAGE_PAD: f32 = qol_theme::SPACE_INSET;
 pub(super) struct DisplayLayoutMotion {
     step: usize,
     from: BTreeMap<String, Rect>,
+}
+
+pub(super) struct DisplayLayoutLeft {
+    source: usize,
+    origin_row: usize,
+    runtime: SettingsRuntime,
+    state: DisplayLayoutState,
 }
 
 impl SettingsPanelView {
@@ -371,22 +378,7 @@ impl SettingsPanelView {
     }
 
     fn begin_display_write(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(index) = self.display_layout_index() else {
-            return false;
-        };
-        let Some(origin_row) = self.stack[index].origin_row else {
-            return false;
-        };
-        let Some(runtime) = self
-            .root_source_for(origin_row)
-            .map(|source| source.runtime.clone())
-        else {
-            return false;
-        };
-        let Some(state) = self.stack[index].display_layout.as_mut() else {
-            return false;
-        };
-        let Some(plan) = plan_write(state) else {
+        let Some((origin_row, runtime, plan)) = self.plan_display_write() else {
             return false;
         };
         let WritePlan { steps, written } = plan;
@@ -412,6 +404,18 @@ impl SettingsPanelView {
         true
     }
 
+    fn plan_display_write(&mut self) -> Option<(usize, SettingsRuntime, WritePlan)> {
+        let Some(index) = self.display_layout_index() else {
+            let mut left = self.display_layout_left.take()?;
+            let plan = plan_write(&mut left.state)?;
+            return Some((left.origin_row, left.runtime, plan));
+        };
+        let origin_row = self.stack[index].origin_row?;
+        let runtime = self.root_source_for(origin_row)?.runtime.clone();
+        let plan = plan_write(self.stack[index].display_layout.as_mut()?)?;
+        Some((origin_row, runtime, plan))
+    }
+
     fn display_layout_written(
         &mut self,
         origin_row: usize,
@@ -421,7 +425,13 @@ impl SettingsPanelView {
     ) {
         let succeeded = outcome.is_none();
         let index = self.display_layout_index();
-        let state = index.and_then(|index| self.stack[index].display_layout.as_mut());
+        let state = match index {
+            Some(index) => self.stack[index].display_layout.as_mut(),
+            None => self
+                .display_layout_left
+                .as_mut()
+                .map(|left| &mut left.state),
+        };
         let step = settle_write(
             state,
             &mut self.display_settle,
@@ -442,8 +452,45 @@ impl SettingsPanelView {
             }
             Some(_) | None => self.display_layout_press = None,
         }
+        if step != Step::Write {
+            self.display_layout_left = None;
+        }
         self.run_display_settle(step, cx);
         cx.notify();
+    }
+
+    pub(super) fn close_display_layout(&mut self, cx: &mut Context<Self>) {
+        self.leave_display_layout(cx);
+        if !self.display_settle.has_a_write_waiting() {
+            return;
+        }
+        let Some(level) = self
+            .stack
+            .iter()
+            .find(|level| level.display_layout.is_some())
+        else {
+            return;
+        };
+        let (Some(origin_row), Some(state)) = (level.origin_row, level.display_layout.clone())
+        else {
+            return;
+        };
+        let Some(source) = self.root().rows.get(origin_row).map(|row| row.source) else {
+            return;
+        };
+        let Some(runtime) = self
+            .sources
+            .get(source)
+            .map(|source| source.runtime.clone())
+        else {
+            return;
+        };
+        self.display_layout_left = Some(DisplayLayoutLeft {
+            source,
+            origin_row,
+            runtime,
+            state,
+        });
     }
 
     pub(super) fn leave_display_layout(&mut self, cx: &mut Context<Self>) {
@@ -549,6 +596,10 @@ impl SettingsPanelView {
         self.display_layout_motion.from.clear();
         let Some(destination) = self.card_destination(&label, cx) else {
             return;
+        };
+        let state = match self.display_layout_left.take() {
+            Some(left) if left.source == source && left.origin_row == row_index => left.state,
+            Some(_) | None => state,
         };
         let child = display_layout_card_level(
             &label,
@@ -2376,6 +2427,36 @@ mod tests {
         );
         assert_eq!(host_beta_y(&state), 15);
         assert!(!state.has_staged_edits());
+        assert_eq!(settle.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn a_move_put_down_during_a_write_is_still_written_after_the_card_is_left() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert!(state.select("beta"));
+        assert_eq!(super::choose_primary(&mut state, &mut settle), Step::Write);
+        let first = super::plan_write(&mut state).expect("the first plan");
+        assert_eq!(carry_beta_down(&mut state, &mut settle, 15), Step::Arm(1));
+        assert!(!settle.has_a_write_waiting());
+        assert_eq!(super::leave(Some(&mut state), &mut settle), Step::Rest);
+        assert!(
+            settle.has_a_write_waiting(),
+            "the move waits behind the write in flight"
+        );
+        let mut left = state.clone();
+        assert_eq!(
+            super::settle_write(Some(&mut left), &mut settle, &first.written, None),
+            Step::Write,
+            "the state kept from the closed card is written as the write ends"
+        );
+        let second = super::plan_write(&mut left).expect("the plan of the kept state");
+        assert_eq!(
+            super::settle_write(Some(&mut left), &mut settle, &second.written, None),
+            Step::Rest
+        );
+        assert_eq!(host_beta_y(&left), 15);
+        assert!(!settle.has_a_write_waiting());
         assert_eq!(settle.phase(), Phase::Idle);
     }
 

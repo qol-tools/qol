@@ -338,6 +338,7 @@ pub(super) struct SettingsPanelView {
     placement_presses: u64,
     display_layout_motion: display_layout_card::DisplayLayoutMotion,
     display_settle: super::commit::Settle,
+    display_layout_left: Option<display_layout_card::DisplayLayoutLeft>,
     monitor_frame: Option<crate::monitor_frame::MonitorFrame>,
     frame_asked: Option<crate::MonitorBounds>,
     frame_warned: bool,
@@ -580,6 +581,7 @@ impl SettingsPanelView {
             placement_presses: 0,
             display_layout_motion: Default::default(),
             display_settle: super::commit::Settle::default(),
+            display_layout_left: None,
             monitor_frame: None,
             frame_asked: None,
             frame_warned: false,
@@ -939,7 +941,7 @@ impl SettingsPanelView {
     fn pop_card(&mut self, cx: &mut Context<Self>) {
         self.drop_slider_press();
         if self.level().display_layout.is_some() {
-            self.leave_display_layout(cx);
+            self.close_display_layout(cx);
         }
         self.put_down();
         if self.closing {
@@ -1169,7 +1171,7 @@ impl SettingsPanelView {
 
     fn forget_last_visit(&mut self, cx: &mut Context<Self>) {
         self.drop_slider_press();
-        self.leave_display_layout(cx);
+        self.close_display_layout(cx);
         self.stack.truncate(1);
         self.card_marks.clear();
         self.filter.clear();
@@ -1201,7 +1203,7 @@ impl SettingsPanelView {
         }
         #[cfg(debug_assertions)]
         let switch_started = std::time::Instant::now();
-        self.leave_display_layout(cx);
+        self.close_display_layout(cx);
         self.selected_source = next;
         self.materialize_source(cx);
         if self.materialized_source_answered() {
