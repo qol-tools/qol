@@ -79,12 +79,21 @@ impl Display {
     }
 }
 
-pub fn monitor_bounds_of(display: &Display) -> crate::MonitorBounds {
+pub fn monitor_bounds_of(on_host: Rect) -> crate::MonitorBounds {
     crate::MonitorBounds {
-        x: display.x as f32,
-        y: display.y as f32,
-        width: display.width as f32,
-        height: display.height as f32,
+        x: on_host.x as f32,
+        y: on_host.y as f32,
+        width: on_host.width as f32,
+        height: on_host.height as f32,
+    }
+}
+
+fn host_rect(display: &Display) -> Rect {
+    Rect {
+        x: display.x,
+        y: display.y,
+        width: display.width,
+        height: display.height,
     }
 }
 
@@ -490,6 +499,7 @@ pub enum Issue {
 pub struct DisplayLayoutState {
     bindings: DisplayLayoutBindings,
     displays: Vec<Display>,
+    on_host: BTreeMap<String, Rect>,
     modes: Vec<ModeOption>,
     selected: Option<String>,
     edit: Option<StagedEdit>,
@@ -507,6 +517,7 @@ impl DisplayLayoutState {
         Self {
             bindings,
             displays: Vec::new(),
+            on_host: BTreeMap::new(),
             modes: Vec::new(),
             selected: None,
             edit: None,
@@ -540,6 +551,10 @@ impl DisplayLayoutState {
     pub fn selected(&self) -> Option<&Display> {
         let id = self.selected.as_deref()?;
         self.displays.iter().find(|display| display.id == id)
+    }
+
+    pub fn selected_on_host(&self) -> Option<Rect> {
+        self.on_host.get(self.selected.as_deref()?).copied()
     }
 
     pub fn selected_id(&self) -> Option<&str> {
@@ -603,6 +618,10 @@ impl DisplayLayoutState {
     pub fn load_layout(&mut self, payload: &Value) {
         let rows = payload.as_array().cloned().unwrap_or_default();
         let displays: Vec<Display> = rows.iter().filter_map(Display::from_row).collect();
+        self.on_host = displays
+            .iter()
+            .map(|display| (display.id.clone(), host_rect(display)))
+            .collect();
         self.install_layout(displays);
         self.error = None;
     }
@@ -634,6 +653,7 @@ impl DisplayLayoutState {
 
     pub fn adopt_fresh(&mut self, fresh: &DisplayLayoutState) {
         self.bindings = fresh.bindings.clone();
+        self.on_host = fresh.on_host.clone();
         self.install_layout(fresh.displays.clone());
         self.modes = fresh.modes.clone();
         if fresh.error.is_none() {
@@ -2915,6 +2935,39 @@ mod tests {
     }
 
     #[test]
+    fn a_written_move_leaves_the_host_place_alone_until_the_host_is_read_again() {
+        let mut layout = row_of(&[("a", 0, 0, 1000, 500)]);
+        let at = |x, y| Rect {
+            x,
+            y,
+            width: 1000,
+            height: 500,
+        };
+        assert!(layout.select("a"));
+        assert!(layout.nudge(20, 10));
+        assert_eq!(layout.selected_on_host(), Some(at(0, 0)));
+        let written = layout.written();
+        layout.finish_write(&written);
+        assert_eq!(layout.effective_position("a"), (20, 10));
+        assert_eq!(layout.selected_on_host(), Some(at(0, 0)));
+        let mut card = state();
+        card.adopt_fresh(&layout);
+        assert_eq!(card.selected_on_host(), Some(at(0, 0)));
+        layout.load_layout(&json!([{
+            "id": "a",
+            "connector": "card0-DP-0",
+            "x": 300,
+            "y": 0,
+            "width": 1000,
+            "height": 500,
+            "primary": true,
+        }]));
+        assert_eq!(layout.selected_on_host(), Some(at(300, 0)));
+        layout.load_layout(&json!([]));
+        assert_eq!(layout.selected_on_host(), None);
+    }
+
+    #[test]
     fn a_finished_write_keeps_the_display_still_being_carried() {
         let mut layout = row_of(&[("a", 0, 0, 1000, 500), ("b", 1000, 0, 1000, 500)]);
         assert!(layout.select("a"));
@@ -3032,7 +3085,12 @@ mod tests {
             ((0, -1080, 2560, 1440), (0.0, -1080.0, 2560.0, 1440.0)),
         ];
         for ((x, y, width, height), (ex, ey, ew, eh)) in cases {
-            let bounds = monitor_bounds_of(&display("id", x, y, width, height, false));
+            let bounds = monitor_bounds_of(Rect {
+                x,
+                y,
+                width,
+                height,
+            });
             assert_eq!(
                 (bounds.x, bounds.y, bounds.width, bounds.height),
                 (ex, ey, ew, eh),

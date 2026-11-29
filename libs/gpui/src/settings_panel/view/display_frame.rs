@@ -27,7 +27,7 @@ impl SettingsPanelView {
             return None;
         }
         let state = self.stack.last()?.display_layout.as_ref()?;
-        state.selected().map(monitor_bounds_of)
+        state.selected_on_host().map(monitor_bounds_of)
     }
 
     pub(super) fn reconcile_monitor_frame(&mut self, cx: &mut Context<Self>) {

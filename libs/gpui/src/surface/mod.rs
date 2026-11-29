@@ -53,11 +53,17 @@ impl SurfaceKind {
         }
     }
 
-    fn present_topmost(self, title: &str) {
+    fn present_topmost(self, title: &str, bounds: Bounds<Pixels>) {
         match self {
             Self::Toast => crate::popup_window::present_topmost(title),
             Self::MonitorFrame => {
-                crate::popup_window::make_override_redirect(title);
+                if crate::popup_window::make_override_redirect(title) {
+                    crate::popup_window::sync_window_layout_by_title(
+                        title,
+                        bounds.origin,
+                        bounds.size,
+                    );
+                }
             }
             Self::Panel | Self::OverlayPanel => {}
         }
@@ -812,7 +818,7 @@ impl Surface {
         if passive_reveal_gate {
             let _reason = crate::popup_window::reason_scope("surface-toast");
             let mut configured = crate::popup_window::configure_popup_window(&title);
-            self.kind.present_topmost(&title);
+            self.kind.present_topmost(&title, bounds);
             if !configured {
                 configured = crate::popup_window::configure_popup_window(&title);
             }
