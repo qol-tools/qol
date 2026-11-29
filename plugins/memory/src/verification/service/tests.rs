@@ -201,3 +201,75 @@ fn latest_launcher_query_replaces_queued_work_and_other_callers_are_bounded() {
     drop(service);
     drop(finish);
 }
+
+struct Held {
+    started: mpsc::Sender<()>,
+    finish: mpsc::Receiver<()>,
+    dropped: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Verifier for Held {
+    fn identity(&self) -> &str {
+        "held-verifier"
+    }
+    fn verify(&mut self, _: &str, _: &[Fact]) -> Result<Prediction> {
+        self.started.send(())?;
+        self.finish.recv()?;
+        Err(anyhow::anyhow!("released"))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.dropped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_retired_service_hands_back_its_verifier_once_the_running_job_ends() {
+    let released = |dropped: &Arc<std::sync::atomic::AtomicBool>| {
+        dropped.load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let root = std::env::temp_dir().join(format!(
+        "qol-verification-retire-{}-{}",
+        std::process::id(),
+        crate::text::now_iso().replace(':', "-")
+    ));
+
+    let (started, _begin) = mpsc::channel();
+    let (_finish, release) = mpsc::channel();
+    let idle_dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let idle = Service::start(
+        root.clone(),
+        Held {
+            started,
+            finish: release,
+            dropped: Arc::clone(&idle_dropped),
+        },
+    )
+    .unwrap();
+    assert!(idle.retire().wait(Duration::from_secs(5)));
+    assert!(released(&idle_dropped));
+
+    let (started, begin) = mpsc::channel();
+    let (finish, release) = mpsc::channel();
+    let busy_dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let busy = Service::start(
+        root.clone(),
+        Held {
+            started,
+            finish: release,
+            dropped: Arc::clone(&busy_dropped),
+        },
+    )
+    .unwrap();
+    assert_eq!(busy.query(fixture_job()), Status::Pending);
+    begin.recv_timeout(Duration::from_secs(5)).unwrap();
+    let retired = busy.retire();
+    assert!(!released(&busy_dropped));
+    finish.send(()).unwrap();
+    assert!(retired.wait(Duration::from_secs(5)));
+    assert!(released(&busy_dropped));
+    let _ = std::fs::remove_dir_all(root);
+}
