@@ -1,4 +1,3 @@
-use crate::kit::Chip;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -6,14 +5,17 @@ use std::rc::Rc;
 use gpui::*;
 use qol_config::contract::resolve_slider_action;
 
+use super::super::commit::{self, Phase, Settle, Step, Writing, SETTLE_AFTER};
 use super::super::components::{
     display_layout_ghost, display_layout_stage, display_layout_tile, settings_action_spinner,
-    settings_action_word, settings_busy_message, settings_description, settings_label,
-    settings_label_group, settings_message, settings_tag, settings_tagged_label_group,
-    settings_value_text, ChoiceArt, DisplayLayoutTile, RowGround, SettingsFeedback, SettingsHint,
-    SettingsRow, SettingsValueTone, SettingsWell, TileArt,
+    settings_action_word, settings_busy_message, settings_description, settings_label_group,
+    settings_message, settings_tag, settings_tagged_label_group, ChoiceArt, DisplayLayoutTile,
+    RowGround, SettingsFeedback, SettingsHint, SettingsRow, SettingsValueTone, SettingsWell,
+    TileArt,
 };
-use super::super::display_layout::{mode_label, nudge_step, Display, DisplayLayoutState, Rect};
+use super::super::display_layout::{
+    mode_label, nudge_step, Display, DisplayLayoutState, ModeOption, Rect, Written,
+};
 use super::super::form_nav::adjacent_visible_row;
 use super::super::rows::{Row, RowControl, RowQueryState, RowSection};
 use super::super::SettingsDestination;
@@ -67,10 +69,7 @@ impl SettingsPanelView {
                 true
             }
             DisplayLayoutCardAction::ToggleEditing => {
-                if let Some(state) = self.level_mut().display_layout.as_mut() {
-                    state.set_editing(!state.editing());
-                }
-                cx.notify();
+                self.toggle_display_layout_carry(cx);
                 true
             }
             DisplayLayoutCardAction::OpenModePicker => {
@@ -79,7 +78,7 @@ impl SettingsPanelView {
                 true
             }
             DisplayLayoutCardAction::ChoosePrimary => {
-                self.stage_display_layout_primary();
+                self.choose_display_layout_primary(cx);
                 cx.notify();
                 true
             }
@@ -98,20 +97,7 @@ impl SettingsPanelView {
                 true
             }
             DisplayLayoutCardAction::Consume => true,
-            DisplayLayoutCardAction::Apply => {
-                self.apply_display_layout(cx);
-                true
-            }
-            DisplayLayoutCardAction::Pop => {
-                self.pop_card(cx);
-                true
-            }
-            DisplayLayoutCardAction::LeaveEditing => {
-                self.change_display_layout(true, DisplayLayoutState::cancel_editing);
-                cx.notify();
-                true
-            }
-            DisplayLayoutCardAction::Discard => display_layout_escape(self.level_mut()),
+            DisplayLayoutCardAction::PutBack => self.put_display_layout_back(cx),
             DisplayLayoutCardAction::FallThrough => false,
         }
     }
@@ -169,16 +155,31 @@ impl SettingsPanelView {
         self.sync_scroll();
     }
 
-    fn stage_display_layout_primary(&mut self) {
-        let Some(id) = self
-            .level()
-            .display_layout
-            .as_ref()
-            .and_then(|state| state.selected_id().map(str::to_string))
-        else {
-            return;
+    fn toggle_display_layout_carry(&mut self, cx: &mut Context<Self>) {
+        let step = match front_display_layout(&mut self.stack) {
+            Some(state) => toggle_carry(state, &mut self.display_settle),
+            None => return,
         };
-        self.make_display_layout_primary(&id);
+        self.run_display_settle(step, cx);
+        cx.notify();
+    }
+
+    fn put_display_layout_back(&mut self, cx: &mut Context<Self>) -> bool {
+        self.display_layout_press = None;
+        let Some(state) = front_display_layout(&mut self.stack) else {
+            return false;
+        };
+        let put_back = put_everything_back(state, &mut self.display_settle);
+        cx.notify();
+        put_back
+    }
+
+    fn choose_display_layout_primary(&mut self, cx: &mut Context<Self>) {
+        let step = match front_display_layout(&mut self.stack) {
+            Some(state) => choose_primary(state, &mut self.display_settle),
+            None => return,
+        };
+        self.run_display_settle(step, cx);
     }
 
     fn set_display_layout_brightness(
@@ -281,14 +282,10 @@ impl SettingsPanelView {
     }
 
     fn stage_display_layout_nudge(&mut self, dx: i32, dy: i32) {
-        self.change_display_layout(false, |state| state.nudge(dx, dy));
+        self.change_display_layout(|state| state.nudge(dx, dy));
     }
 
-    fn change_display_layout(
-        &mut self,
-        animate_selected_alone: bool,
-        change: impl FnOnce(&mut DisplayLayoutState) -> bool,
-    ) {
+    fn change_display_layout(&mut self, change: impl FnOnce(&mut DisplayLayoutState) -> bool) {
         let (width, height) = self.display_layout_viewport();
         let Some(state) = self.level_mut().display_layout.as_mut() else {
             return;
@@ -311,12 +308,7 @@ impl SettingsPanelView {
                 (from != state.rect_of(display)).then(|| (display.id.clone(), from))
             })
             .collect();
-        let animate = if animate_selected_alone {
-            !moved.is_empty()
-        } else {
-            moved.keys().any(|id| Some(id) != selected.as_ref())
-        };
-        if animate {
+        if moved.keys().any(|id| Some(id) != selected.as_ref()) {
             self.display_layout_motion = DisplayLayoutMotion {
                 step: self.display_layout_motion.step + 1,
                 from: moved,
@@ -328,54 +320,76 @@ impl SettingsPanelView {
         let Some(parent) = self.stack.len().checked_sub(2) else {
             return;
         };
-        let Some(option) = self.stack[parent]
-            .display_layout
-            .as_ref()
-            .and_then(|state| state.modes_for_selected().get(pick).cloned())
-        else {
+        let Some(state) = self.stack[parent].display_layout.as_mut() else {
             return;
         };
-        if let Some(state) = self.stack[parent].display_layout.as_mut() {
-            state.stage_mode(&option);
-        }
+        let Some(option) = state.modes_for_selected().get(pick).cloned() else {
+            return;
+        };
+        let step = choose_mode(state, &mut self.display_settle, &option);
+        self.run_display_settle(step, cx);
         self.pop_card(cx);
     }
 
-    fn make_display_layout_primary(&mut self, id: &str) {
-        if let Some(state) = self.level_mut().display_layout.as_mut() {
-            state.select(id);
-            state.set_primary();
+    fn display_layout_index(&self) -> Option<usize> {
+        self.stack
+            .iter()
+            .position(|level| level.display_layout.is_some())
+    }
+
+    fn run_display_settle(&mut self, step: Step, cx: &mut Context<Self>) {
+        match step {
+            Step::Rest => {}
+            Step::Arm(generation) => self.arm_display_settle(generation, cx),
+            Step::Write => self.start_display_write(cx),
         }
     }
 
-    fn apply_display_layout(&mut self, cx: &mut Context<Self>) {
-        if self.stack.len() <= 1 {
-            return;
+    fn arm_display_settle(&mut self, generation: u64, cx: &mut Context<Self>) {
+        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut async_cx = cx.clone();
+            async move {
+                async_cx.background_executor().timer(SETTLE_AFTER).await;
+                let _ = this.update(&mut async_cx, |this, cx| {
+                    let step = this.display_settle.elapsed(generation);
+                    this.run_display_settle(step, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn start_display_write(&mut self, cx: &mut Context<Self>) {
+        let mut step = Step::Write;
+        while step == Step::Write {
+            if self.begin_display_write(cx) {
+                return;
+            }
+            step = self.display_settle.written(true);
         }
-        let Some(origin_row) = self.level().origin_row else {
-            return;
+    }
+
+    fn begin_display_write(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.display_layout_index() else {
+            return false;
+        };
+        let Some(origin_row) = self.stack[index].origin_row else {
+            return false;
         };
         let Some(runtime) = self
             .root_source_for(origin_row)
             .map(|source| source.runtime.clone())
         else {
-            return;
+            return false;
         };
-        let Some(state) = self.level().display_layout.as_ref() else {
-            return;
+        let Some(state) = self.stack[index].display_layout.as_mut() else {
+            return false;
         };
-        if state.pending() || !state.has_staged_edits() || !state.is_committable() {
-            return;
-        }
-        let steps = display_layout_dispatch_steps(state);
-        if steps.is_empty() {
-            return;
-        }
-        let Some(state) = self.level_mut().display_layout.as_mut() else {
-            return;
+        let Some(plan) = plan_write(state) else {
+            return false;
         };
-        state.set_pending(true);
-        state.set_error(None);
+        let WritePlan { steps, written } = plan;
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut async_cx = cx.clone();
             async move {
@@ -390,35 +404,64 @@ impl SettingsPanelView {
                     })
                     .await;
                 let _ = this.update(&mut async_cx, |this, cx| {
-                    let committed = {
-                        let Some(state) = this.level_mut().display_layout.as_mut() else {
-                            return;
-                        };
-                        state.set_pending(false);
-                        state.set_error(outcome.clone());
-                        if outcome.is_none() {
-                            state.finish_commit();
-                            true
-                        } else {
-                            false
-                        }
-                    };
-                    if committed {
-                        this.commit_display_layout_to_root();
-                    }
-                    cx.notify();
+                    this.display_layout_written(origin_row, written, outcome, cx);
                 });
             }
         })
         .detach();
+        true
     }
 
-    fn commit_display_layout_to_root(&mut self) {
-        if self.stack.len() <= 1 {
+    fn display_layout_written(
+        &mut self,
+        origin_row: usize,
+        written: Written,
+        outcome: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let succeeded = outcome.is_none();
+        let index = self.display_layout_index();
+        let state = index.and_then(|index| self.stack[index].display_layout.as_mut());
+        let step = settle_write(
+            state,
+            &mut self.display_settle,
+            &written,
+            outcome.as_deref(),
+        );
+        match index {
+            Some(index) if succeeded => self.commit_display_layout_to_root(index),
+            None if succeeded => {
+                if let Some(RowControl::DisplayLayout(root)) = self
+                    .stack
+                    .first_mut()
+                    .and_then(|root| root.rows.get_mut(origin_row))
+                    .map(|row| &mut row.control)
+                {
+                    root.finish_write(&written);
+                }
+            }
+            Some(_) | None => self.display_layout_press = None,
+        }
+        self.run_display_settle(step, cx);
+        cx.notify();
+    }
+
+    pub(super) fn leave_display_layout(&mut self, cx: &mut Context<Self>) {
+        self.display_layout_press = None;
+        let state = self
+            .stack
+            .iter_mut()
+            .find_map(|level| level.display_layout.as_mut());
+        let step = leave(state, &mut self.display_settle);
+        self.run_display_settle(step, cx);
+    }
+
+    fn commit_display_layout_to_root(&mut self, index: usize) {
+        if index == 0 || index >= self.stack.len() {
             return;
         }
-        let (root, front) = self.stack.split_at_mut(1);
-        display_layout_card_commit(&mut root[0].rows, front.last().expect("front level"));
+        let (root, cards) = self.stack.split_at_mut(1);
+        display_layout_card_commit(&mut root[0].rows, &cards[index - 1]);
         self.height_revision += 1;
     }
 
@@ -445,14 +488,16 @@ impl SettingsPanelView {
         state.drag_delta(dx, dy)
     }
 
-    fn finish_display_layout_drag(&mut self) -> bool {
+    fn finish_display_layout_drag(&mut self, cx: &mut Context<Self>) -> bool {
         if self.display_layout_press.take().is_none() {
             return false;
         }
-        self.level_mut()
-            .display_layout
-            .as_mut()
-            .is_some_and(DisplayLayoutState::end_drag)
+        let Some(state) = front_display_layout(&mut self.stack) else {
+            return false;
+        };
+        let (moved, step) = release_tile(state, &mut self.display_settle);
+        self.run_display_settle(step, cx);
+        moved
     }
 
     pub(super) fn sync_display_layout_card(&mut self, query: &str) {
@@ -585,9 +630,9 @@ impl SettingsPanelView {
                                 cx.stop_propagation();
                                 this.level_mut().selected = DISPLAY_LAYOUT_STAGE_ROW;
                                 let (width, height) = this.display_layout_viewport();
-                                if let Some(state) = this.level_mut().display_layout.as_mut() {
+                                if let Some(state) = front_display_layout(&mut this.stack) {
                                     state.set_viewport(width, height, DISPLAY_LAYOUT_STAGE_PAD);
-                                    if state.begin_drag(&press_id) {
+                                    if lift_tile(state, &mut this.display_settle, &press_id) {
                                         this.display_layout_press =
                                             Some((press_id.clone(), event.position));
                                     }
@@ -776,7 +821,6 @@ impl SettingsPanelView {
             ),
             None => settings_description("unavailable", primary_ground, palette),
         };
-        let makes_primary = selected_is_primary == Some(false);
         let primary_row =
             SettingsRow::rule(("settings-display-layout-primary-row", 0usize), palette)
                 .selected(
@@ -790,51 +834,16 @@ impl SettingsPanelView {
                     palette,
                 ))
                 .child(primary_value)
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                     if !event.standard_click() {
                         return;
                     }
                     cx.stop_propagation();
                     this.level_mut().selected = DISPLAY_LAYOUT_PRIMARY_ROW;
                     this.take_pointer_keys();
-                    if makes_primary {
-                        this.stage_display_layout_primary();
-                    }
+                    this.choose_display_layout_primary(cx);
                     cx.notify();
                 }));
-        let apply_row = SettingsRow::rule(("settings-display-layout-apply", 0usize), palette)
-            .selected(
-                display_layout_row_selected(self.level().selected, DISPLAY_LAYOUT_APPLY_ROW),
-                self.body_has_focus(),
-            )
-            .dimmed(!staged.has_staged_edits() || !staged.is_committable())
-            .child(settings_value_text(
-                "Apply",
-                SettingsValueTone::Success,
-                RowGround::Pane,
-                self.kit,
-            ))
-            .child(self.kit.chip(Chip::Key(Key::ENTER), self.kit.grounds.pane))
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                if !event.standard_click() {
-                    return;
-                }
-                this.apply_display_layout(cx);
-                cx.notify();
-            }));
-        let cancel_row = SettingsRow::rule(("settings-display-layout-cancel", 0usize), palette)
-            .selected(
-                display_layout_row_selected(self.level().selected, DISPLAY_LAYOUT_CANCEL_ROW),
-                self.body_has_focus(),
-            )
-            .child(settings_label("Cancel", palette))
-            .child(self.kit.chip(Chip::Key(Key::ESC), self.kit.grounds.pane))
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                if !event.standard_click() {
-                    return;
-                }
-                this.pop_card(cx);
-            }));
         let mut primary_body = div()
             .flex()
             .flex_col()
@@ -943,8 +952,6 @@ impl SettingsPanelView {
                 mode_control.into_any_element(),
             ),
             (DISPLAY_LAYOUT_PRIMARY_ROW, primary_body.into_any_element()),
-            (DISPLAY_LAYOUT_APPLY_ROW, apply_row.into_any_element()),
-            (DISPLAY_LAYOUT_CANCEL_ROW, cancel_row.into_any_element()),
         ];
         let visible = self.current_visible_rows();
         rows.into_iter()
@@ -969,7 +976,7 @@ fn watch_display_layout_drag(window: &mut Window, view: WeakEntity<SettingsPanel
                     cx.notify();
                 }
             } else {
-                panel.finish_display_layout_drag();
+                panel.finish_display_layout_drag(cx);
                 cx.notify();
             }
         });
@@ -980,7 +987,7 @@ fn watch_display_layout_drag(window: &mut Window, view: WeakEntity<SettingsPanel
         }
         let _ = view.update(cx, |panel, cx| {
             if panel.display_layout_press.is_some() {
-                panel.finish_display_layout_drag();
+                panel.finish_display_layout_drag(cx);
                 cx.notify();
             }
         });
@@ -991,8 +998,7 @@ const DISPLAY_LAYOUT_STAGE_ROW: usize = 0;
 const DISPLAY_LAYOUT_BRIGHTNESS_ROW: usize = 1;
 const DISPLAY_LAYOUT_RESOLUTION_ROW: usize = 2;
 const DISPLAY_LAYOUT_PRIMARY_ROW: usize = 3;
-const DISPLAY_LAYOUT_APPLY_ROW: usize = 4;
-const DISPLAY_LAYOUT_CANCEL_ROW: usize = 5;
+const UNWRITABLE_ARRANGEMENT: &str = "This arrangement cannot be written";
 const RESOLUTION_LABEL: &str = "Resolution and refresh";
 const RESOLUTION_CARD_DESCRIPTION: &str = "Size and refresh for this display.";
 
@@ -1026,12 +1032,7 @@ fn display_layout_card_row_indices(has_slider: bool) -> Vec<usize> {
     if has_slider {
         rows.push(DISPLAY_LAYOUT_BRIGHTNESS_ROW);
     }
-    rows.extend([
-        DISPLAY_LAYOUT_RESOLUTION_ROW,
-        DISPLAY_LAYOUT_PRIMARY_ROW,
-        DISPLAY_LAYOUT_APPLY_ROW,
-        DISPLAY_LAYOUT_CANCEL_ROW,
-    ]);
+    rows.extend([DISPLAY_LAYOUT_RESOLUTION_ROW, DISPLAY_LAYOUT_PRIMARY_ROW]);
     rows
 }
 
@@ -1081,16 +1082,6 @@ fn display_layout_card_level(
     rows.push(display_layout_card_row(
         "display_layout_primary",
         "Primary display",
-        source,
-    ));
-    rows.push(display_layout_card_row(
-        "display_layout_apply",
-        "Apply",
-        source,
-    ));
-    rows.push(display_layout_card_row(
-        "display_layout_cancel",
-        "Cancel",
         source,
     ));
     let section = RowSection {
@@ -1152,6 +1143,118 @@ fn display_layout_card_sync(
     }
 }
 
+fn front_display_layout(stack: &mut [Level]) -> Option<&mut DisplayLayoutState> {
+    stack.last_mut()?.display_layout.as_mut()
+}
+
+fn toggle_carry(state: &mut DisplayLayoutState, settle: &mut Settle) -> Step {
+    if !state.editing() {
+        state.set_editing(true);
+        settle.lift();
+        return Step::Rest;
+    }
+    state.set_editing(false);
+    settle.put_down(state.has_staged_edits())
+}
+
+fn lift_tile(state: &mut DisplayLayoutState, settle: &mut Settle, id: &str) -> bool {
+    if !state.begin_drag(id) {
+        return false;
+    }
+    state.set_editing(false);
+    settle.lift();
+    true
+}
+
+fn release_tile(state: &mut DisplayLayoutState, settle: &mut Settle) -> (bool, Step) {
+    let moved = state.end_drag();
+    (moved, settle.put_down(state.has_staged_edits()))
+}
+
+fn choose_primary(state: &mut DisplayLayoutState, settle: &mut Settle) -> Step {
+    let Some(id) = state.selected_id().map(str::to_string) else {
+        return Step::Rest;
+    };
+    if state.primary_id() == Some(id.as_str()) {
+        return Step::Rest;
+    }
+    state.select(&id);
+    state.set_primary();
+    state.set_editing(false);
+    settle.choose()
+}
+
+fn choose_mode(state: &mut DisplayLayoutState, settle: &mut Settle, option: &ModeOption) -> Step {
+    state.stage_mode(option);
+    state.set_editing(false);
+    settle.choose()
+}
+
+fn put_everything_back(state: &mut DisplayLayoutState, settle: &mut Settle) -> bool {
+    let settled = settle.has_something_to_put_back();
+    settle.put_back();
+    let staged = state.editing() || state.has_staged_edits();
+    state.abort_commit();
+    staged || settled
+}
+
+fn leave(state: Option<&mut DisplayLayoutState>, settle: &mut Settle) -> Step {
+    let carried = settle.phase() == Phase::Carrying;
+    let step = settle.leave();
+    if let Some(state) = state.filter(|_| carried) {
+        state.abort_commit();
+    }
+    step
+}
+
+struct WritePlan {
+    steps: Vec<(String, serde_json::Value)>,
+    written: Written,
+}
+
+fn plan_write(state: &mut DisplayLayoutState) -> Option<WritePlan> {
+    if !state.has_staged_edits() {
+        return None;
+    }
+    if !state.is_committable() {
+        state.abort_commit();
+        state.set_error(Some(UNWRITABLE_ARRANGEMENT.to_string()));
+        return None;
+    }
+    let steps = display_layout_dispatch_steps(state);
+    if steps.is_empty() {
+        return None;
+    }
+    let writing = state.writing_kind();
+    state.set_writing(Some(writing));
+    state.set_error(None);
+    Some(WritePlan {
+        steps,
+        written: state.written(),
+    })
+}
+
+fn settle_write(
+    state: Option<&mut DisplayLayoutState>,
+    settle: &mut Settle,
+    written: &Written,
+    outcome: Option<&str>,
+) -> Step {
+    let step = settle.written(outcome.is_none());
+    let Some(state) = state else {
+        return step;
+    };
+    state.set_writing(None);
+    match outcome {
+        None => state.finish_write(written),
+        Some(message) => {
+            state.abort_commit();
+            state.set_error(Some(message.to_string()));
+        }
+    }
+    step
+}
+
 fn display_layout_card_commit(root_rows: &mut [Row], level: &Level) {
     let Some(origin_row) = level.origin_row else {
         return;
@@ -1164,7 +1267,9 @@ fn display_layout_card_commit(root_rows: &mut [Row], level: &Level) {
     else {
         return;
     };
-    **root = card.clone();
+    let mut written = card.clone();
+    written.abort_commit();
+    **root = written;
 }
 
 fn display_layout_dispatch_steps(state: &DisplayLayoutState) -> Vec<(String, serde_json::Value)> {
@@ -1186,13 +1291,6 @@ fn display_layout_dispatch_steps(state: &DisplayLayoutState) -> Vec<(String, ser
     steps
 }
 
-fn display_layout_escape(level: &mut Level) -> bool {
-    let Some(state) = level.display_layout.as_mut() else {
-        return false;
-    };
-    state.discard_staged()
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DisplayLayoutCardAction {
     Nudge(i32, i32),
@@ -1204,10 +1302,7 @@ enum DisplayLayoutCardAction {
     MoveSelection(i32),
     StepBrightness(i32),
     Consume,
-    Apply,
-    Pop,
-    LeaveEditing,
-    Discard,
+    PutBack,
     FallThrough,
 }
 
@@ -1217,9 +1312,6 @@ fn display_layout_card_action(
     key: &str,
     shift: bool,
 ) -> DisplayLayoutCardAction {
-    if key == "escape" && editing {
-        return DisplayLayoutCardAction::LeaveEditing;
-    }
     if editing && selected == DISPLAY_LAYOUT_STAGE_ROW {
         let step = nudge_step(shift);
         match key {
@@ -1239,8 +1331,6 @@ fn display_layout_card_action(
             DISPLAY_LAYOUT_BRIGHTNESS_ROW => DisplayLayoutCardAction::Consume,
             DISPLAY_LAYOUT_RESOLUTION_ROW => DisplayLayoutCardAction::OpenModePicker,
             DISPLAY_LAYOUT_PRIMARY_ROW => DisplayLayoutCardAction::ChoosePrimary,
-            DISPLAY_LAYOUT_APPLY_ROW => DisplayLayoutCardAction::Apply,
-            DISPLAY_LAYOUT_CANCEL_ROW => DisplayLayoutCardAction::Pop,
             _ => DisplayLayoutCardAction::FallThrough,
         },
         "left" | "right" if selected == DISPLAY_LAYOUT_STAGE_ROW => {
@@ -1249,7 +1339,7 @@ fn display_layout_card_action(
         "left" | "right" if selected == DISPLAY_LAYOUT_BRIGHTNESS_ROW => {
             DisplayLayoutCardAction::StepBrightness(if key == "left" { -1 } else { 1 })
         }
-        "escape" => DisplayLayoutCardAction::Discard,
+        "escape" => DisplayLayoutCardAction::PutBack,
         _ => DisplayLayoutCardAction::FallThrough,
     }
 }
@@ -1280,16 +1370,21 @@ pub(super) fn moves_selection(selected: usize, editing: bool) -> bool {
 
 pub(super) fn enter_hint(selected: usize, state: &DisplayLayoutState) -> Option<&'static str> {
     match selected {
-        DISPLAY_LAYOUT_STAGE_ROW if state.editing() => Some("done"),
-        DISPLAY_LAYOUT_STAGE_ROW => Some("edit"),
+        DISPLAY_LAYOUT_STAGE_ROW if state.editing() => Some("put down"),
+        DISPLAY_LAYOUT_STAGE_ROW => Some("lift"),
         DISPLAY_LAYOUT_RESOLUTION_ROW => Some("choose"),
         DISPLAY_LAYOUT_PRIMARY_ROW => state
             .selected()
             .is_some_and(|display| !state.is_primary(display))
             .then_some("make primary"),
-        DISPLAY_LAYOUT_APPLY_ROW => Some("apply"),
-        DISPLAY_LAYOUT_CANCEL_ROW => Some("back"),
         _ => None,
+    }
+}
+
+pub(super) fn busy_hint(phase: Phase, writing: Option<Writing>) -> Option<SettingsHint> {
+    match (phase, writing) {
+        (Phase::Settling, _) => Some(commit::words::settling()),
+        (Phase::Idle | Phase::Carrying | Phase::Writing, writing) => writing.map(Writing::hint),
     }
 }
 
@@ -1301,6 +1396,7 @@ mod tests {
     use super::super::super::SettingsDestination;
     use super::super::tests::{level, rows, source_section};
     use crate::key::Key;
+    use crate::settings_panel::commit::{Phase, Settle, Step, Writing};
     use crate::settings_panel::components::TileArt;
 
     fn brightness_slider() -> qol_config::contract::RowSliderSpec {
@@ -1416,17 +1512,17 @@ mod tests {
             SettingsDestination::from_static("Displays"),
             None,
         );
-        assert_eq!(with_slider.sections[0].rows.len(), 6);
-        assert_eq!(with_slider.sections[0].rows, vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(with_slider.sections[0].rows.len(), 4);
+        assert_eq!(with_slider.sections[0].rows, vec![0, 1, 2, 3]);
         let mut selected = super::DISPLAY_LAYOUT_STAGE_ROW;
         let mut walked = vec![selected];
-        for _ in 0..5 {
+        for _ in 0..3 {
             selected = adjacent_visible_row(&with_slider.sections[0].rows, selected, 1);
             walked.push(selected);
         }
         assert_eq!(
             walked,
-            vec![0, 1, 2, 3, 4, 5],
+            vec![0, 1, 2, 3],
             "navigation walks every row in order"
         );
 
@@ -1438,10 +1534,10 @@ mod tests {
             SettingsDestination::from_static("Displays"),
             None,
         );
-        assert_eq!(without_slider.sections[0].rows.len(), 5);
+        assert_eq!(without_slider.sections[0].rows.len(), 3);
         assert_eq!(
             without_slider.sections[0].rows,
-            vec![0, 2, 3, 4, 5],
+            vec![0, 2, 3],
             "the brightness row is skipped without a slider binding"
         );
         assert_eq!(
@@ -1455,7 +1551,7 @@ mod tests {
     }
 
     #[test]
-    fn a_display_layout_card_level_exposes_six_rows_and_starts_on_the_stage() {
+    fn a_display_layout_card_level_exposes_four_rows_and_starts_on_the_stage() {
         let mut state = display_layout_state();
         state.load_modes(&display_layout_mode_rows());
         let card = super::display_layout_card_level(
@@ -1468,7 +1564,7 @@ mod tests {
         );
         assert_eq!(card.origin_row, Some(4));
         assert_eq!(card.selected, super::DISPLAY_LAYOUT_STAGE_ROW);
-        assert_eq!(card.rows.len(), 6);
+        assert_eq!(card.rows.len(), 4);
         let labels: Vec<&str> = card.rows.iter().map(|row| row.label.as_str()).collect();
         assert_eq!(
             labels,
@@ -1477,8 +1573,6 @@ mod tests {
                 "Brightness",
                 "Resolution and refresh",
                 "Primary display",
-                "Apply",
-                "Cancel"
             ]
         );
         let ids: Vec<&str> = card.rows.iter().map(|row| row.id.as_str()).collect();
@@ -1489,8 +1583,6 @@ mod tests {
                 "display_layout_brightness",
                 "display_layout_mode",
                 "display_layout_primary",
-                "display_layout_apply",
-                "display_layout_cancel",
             ]
         );
         assert!(card.rows.iter().all(|row| row.source == 2));
@@ -1498,12 +1590,12 @@ mod tests {
             assert!(matches!(&row.control, RowControl::Text(value) if value.is_empty()));
         }
         assert_eq!(card.sections.len(), 1);
-        assert_eq!(card.sections[0].rows, vec![0, 1, 2, 3, 4, 5]);
-        assert_eq!(card.row_bounds.len(), 6);
+        assert_eq!(card.sections[0].rows, vec![0, 1, 2, 3]);
+        assert_eq!(card.row_bounds.len(), 4);
         let state = card.display_layout.as_ref().expect("card state");
         assert_eq!(state.displays().len(), 2);
         assert_eq!(state.modes_for("beta").len(), 1);
-        assert_eq!(super::super::card_enter_hint(&card), Some("edit"));
+        assert_eq!(super::super::card_enter_hint(&card), Some("lift"));
     }
 
     #[test]
@@ -1592,7 +1684,7 @@ mod tests {
     }
 
     #[test]
-    fn the_display_layout_card_walks_the_six_rows_without_wrapping() {
+    fn the_display_layout_card_walks_the_four_rows_without_wrapping() {
         let mut card = super::display_layout_card_level(
             "Displays",
             0,
@@ -1607,8 +1699,6 @@ mod tests {
             super::DISPLAY_LAYOUT_BRIGHTNESS_ROW,
             super::DISPLAY_LAYOUT_RESOLUTION_ROW,
             super::DISPLAY_LAYOUT_PRIMARY_ROW,
-            super::DISPLAY_LAYOUT_APPLY_ROW,
-            super::DISPLAY_LAYOUT_CANCEL_ROW,
         ] {
             assert_eq!(
                 super::display_layout_card_action(card.selected, false, "down", false),
@@ -1627,8 +1717,8 @@ mod tests {
         );
         assert_eq!(
             adjacent_visible_row(&rows, card.selected, 1),
-            super::DISPLAY_LAYOUT_CANCEL_ROW,
-            "down at the cancel row stays"
+            super::DISPLAY_LAYOUT_PRIMARY_ROW,
+            "down at the primary row stays"
         );
         assert_eq!(
             super::display_layout_card_action(super::DISPLAY_LAYOUT_STAGE_ROW, false, "up", false,),
@@ -1659,14 +1749,6 @@ mod tests {
             (
                 super::DISPLAY_LAYOUT_PRIMARY_ROW,
                 super::DisplayLayoutCardAction::ChoosePrimary,
-            ),
-            (
-                super::DISPLAY_LAYOUT_APPLY_ROW,
-                super::DisplayLayoutCardAction::Apply,
-            ),
-            (
-                super::DISPLAY_LAYOUT_CANCEL_ROW,
-                super::DisplayLayoutCardAction::Pop,
             ),
         ];
         for (selected, expected) in cases {
@@ -1776,7 +1858,7 @@ mod tests {
                 [(Some(Key::LEFT_RIGHT), "brightness".to_string())]
             );
         }
-        assert!(labels(super::DISPLAY_LAYOUT_APPLY_ROW, false).is_empty());
+        assert!(labels(super::DISPLAY_LAYOUT_PRIMARY_ROW, false).is_empty());
         assert!(!super::moves_selection(
             super::DISPLAY_LAYOUT_STAGE_ROW,
             true
@@ -1802,51 +1884,30 @@ mod tests {
     }
 
     #[test]
-    fn escape_leaves_card_edit_mode_before_discarding() {
-        assert_eq!(
-            super::display_layout_card_action(
-                super::DISPLAY_LAYOUT_STAGE_ROW,
-                true,
-                "escape",
-                false,
-            ),
-            super::DisplayLayoutCardAction::LeaveEditing
-        );
-        assert_eq!(
-            super::display_layout_card_action(
-                super::DISPLAY_LAYOUT_RESOLUTION_ROW,
-                true,
-                "escape",
-                false,
-            ),
-            super::DisplayLayoutCardAction::LeaveEditing
-        );
-        assert_eq!(
-            super::display_layout_card_action(
-                super::DISPLAY_LAYOUT_STAGE_ROW,
-                false,
-                "escape",
-                false,
-            ),
-            super::DisplayLayoutCardAction::Discard
-        );
-        let mut state = display_layout_state();
-        assert!(!state.editing());
-        state.set_editing(true);
-        assert!(state.editing());
-        state.set_editing(false);
-        assert!(!state.editing());
+    fn escape_puts_everything_back_whether_carrying_or_not() {
+        for row in [
+            super::DISPLAY_LAYOUT_STAGE_ROW,
+            super::DISPLAY_LAYOUT_BRIGHTNESS_ROW,
+            super::DISPLAY_LAYOUT_RESOLUTION_ROW,
+            super::DISPLAY_LAYOUT_PRIMARY_ROW,
+        ] {
+            for editing in [false, true] {
+                assert_eq!(
+                    super::display_layout_card_action(row, editing, "escape", false),
+                    super::DisplayLayoutCardAction::PutBack,
+                    "row: {row} editing: {editing}"
+                );
+            }
+        }
     }
 
     #[test]
     fn the_card_enter_hint_follows_the_selected_row() {
         let cases = [
-            (super::DISPLAY_LAYOUT_STAGE_ROW, Some("edit")),
+            (super::DISPLAY_LAYOUT_STAGE_ROW, Some("lift")),
             (super::DISPLAY_LAYOUT_BRIGHTNESS_ROW, None),
             (super::DISPLAY_LAYOUT_RESOLUTION_ROW, Some("choose")),
             (super::DISPLAY_LAYOUT_PRIMARY_ROW, None),
-            (super::DISPLAY_LAYOUT_APPLY_ROW, Some("apply")),
-            (super::DISPLAY_LAYOUT_CANCEL_ROW, Some("back")),
         ];
         for (selected, expected) in cases {
             let mut card = super::display_layout_card_level(
@@ -1873,31 +1934,12 @@ mod tests {
         state.set_editing(true);
         assert_eq!(
             super::enter_hint(super::DISPLAY_LAYOUT_STAGE_ROW, &state),
-            Some("done")
+            Some("put down")
         );
     }
 
     #[test]
-    fn escape_discards_staged_edits_before_popping() {
-        let mut card = level(0);
-        let mut state = display_layout_state();
-        assert!(state.select("beta"));
-        assert!(state.nudge(0, 12));
-        card.display_layout = Some(state);
-        assert!(
-            super::display_layout_escape(&mut card),
-            "the first escape discards the staged edits"
-        );
-        let card_state = card.display_layout.as_ref().expect("card state");
-        assert!(!card_state.has_staged_edits());
-        assert!(
-            !super::display_layout_escape(&mut card),
-            "the second escape falls through to the pop"
-        );
-    }
-
-    #[test]
-    fn apply_dispatches_arrange_and_set_mode_payloads() {
+    fn a_write_dispatches_set_mode_before_arrange() {
         let mut state = display_layout_state();
         state.load_modes(&display_layout_mode_rows());
         let option = state.modes_for("beta").remove(0);
@@ -1933,7 +1975,7 @@ mod tests {
     }
 
     #[test]
-    fn cancel_leaves_the_root_state_untouched() {
+    fn popping_the_card_leaves_the_root_state_untouched() {
         let mut root = level(0);
         root.rows = vec![display_layout_row()];
         root.sections = vec![source_section("Arrangement", 0, vec![0])];
@@ -1958,17 +2000,18 @@ mod tests {
             .iter()
             .find(|display| display.id == "beta")
             .expect("beta");
-        assert_eq!(beta.y, 0, "cancel never writes the staged edit");
+        assert_eq!(beta.y, 0, "popping never writes an unsettled edit");
         assert!(root_state.staged_mode("beta").is_none());
     }
 
     #[test]
-    fn a_successful_apply_replaces_the_committed_root_baseline() {
+    fn a_successful_write_replaces_the_committed_root_baseline() {
         let mut root = vec![display_layout_row()];
         let mut card_state = display_layout_state();
         assert!(card_state.select("beta"));
         assert!(card_state.nudge(0, 33));
-        card_state.finish_commit();
+        let written = card_state.written();
+        card_state.finish_write(&written);
         let card = super::display_layout_card_level(
             "Arrangement",
             0,
@@ -2107,6 +2150,389 @@ mod tests {
             Some(20),
             "other displays follow the poll"
         );
+    }
+
+    fn beta_y(state: &DisplayLayoutState) -> i32 {
+        let beta = state
+            .displays()
+            .iter()
+            .find(|display| display.id == "beta")
+            .expect("beta");
+        state.rect_of(beta).y
+    }
+
+    fn host_beta_y(state: &DisplayLayoutState) -> i32 {
+        state
+            .displays()
+            .iter()
+            .find(|display| display.id == "beta")
+            .expect("beta")
+            .y
+    }
+
+    fn carry_beta_down(state: &mut DisplayLayoutState, settle: &mut Settle, by: i32) -> Step {
+        assert!(state.select("beta"));
+        assert_eq!(super::toggle_carry(state, settle), Step::Rest);
+        assert!(state.nudge(0, by));
+        super::toggle_carry(state, settle)
+    }
+
+    #[test]
+    fn putting_a_carried_display_down_arms_the_settle_and_the_stage_follows() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert!(state.select("beta"));
+        assert_eq!(super::toggle_carry(&mut state, &mut settle), Step::Rest);
+        assert_eq!(settle.phase(), Phase::Carrying);
+        assert!(state.editing());
+        assert!(state.nudge(0, 12));
+        assert_eq!(super::toggle_carry(&mut state, &mut settle), Step::Arm(1));
+        assert_eq!(settle.phase(), Phase::Settling);
+        assert!(!state.editing());
+        assert_eq!(beta_y(&state), 12, "the drawn stage follows the moved tile");
+        assert_eq!(host_beta_y(&state), 0, "the host has not been written");
+    }
+
+    #[test]
+    fn lifting_and_putting_down_without_a_move_arms_nothing() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert_eq!(super::toggle_carry(&mut state, &mut settle), Step::Rest);
+        assert_eq!(super::toggle_carry(&mut state, &mut settle), Step::Rest);
+        assert_eq!(settle.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn another_move_starts_the_three_seconds_again_and_only_the_last_one_writes() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert_eq!(carry_beta_down(&mut state, &mut settle, 12), Step::Arm(1));
+        assert_eq!(super::toggle_carry(&mut state, &mut settle), Step::Rest);
+        assert_eq!(settle.phase(), Phase::Carrying);
+        assert_eq!(
+            settle.elapsed(1),
+            Step::Rest,
+            "a lifted display is not written"
+        );
+        assert!(state.nudge(0, 8));
+        assert_eq!(super::toggle_carry(&mut state, &mut settle), Step::Arm(2));
+        assert_eq!(settle.elapsed(1), Step::Rest);
+        assert_eq!(settle.elapsed(2), Step::Write);
+        let plan = super::plan_write(&mut state).expect("a plan");
+        assert_eq!(
+            state.writing(),
+            Some(Writing::Arrangement),
+            "the hint bar says what is being written"
+        );
+        let arrange = plan.steps.last().expect("an arrange step");
+        assert_eq!(arrange.0, "arrange");
+        assert_eq!(arrange.1["placements"][1]["y"], 20);
+        assert_eq!(
+            super::settle_write(Some(&mut state), &mut settle, &plan.written, None),
+            Step::Rest
+        );
+        assert_eq!(host_beta_y(&state), 20);
+        assert!(!state.has_staged_edits());
+        assert_eq!(state.writing(), None);
+        assert_eq!(settle.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn escape_puts_every_display_back_while_carrying_and_while_settling() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert!(state.select("beta"));
+        assert_eq!(super::toggle_carry(&mut state, &mut settle), Step::Rest);
+        assert!(state.nudge(0, 9));
+        assert!(super::put_everything_back(&mut state, &mut settle));
+        assert!(!state.editing());
+        assert!(!state.has_staged_edits());
+        assert_eq!(settle.phase(), Phase::Idle);
+        assert_eq!(carry_beta_down(&mut state, &mut settle, 9), Step::Arm(1));
+        assert!(super::put_everything_back(&mut state, &mut settle));
+        assert_eq!(beta_y(&state), 0);
+        assert_eq!(settle.phase(), Phase::Idle);
+        assert_eq!(settle.elapsed(1), Step::Rest, "the settle never writes");
+        assert!(
+            !super::put_everything_back(&mut state, &mut settle),
+            "with nothing to put back escape falls through to the pop"
+        );
+    }
+
+    #[test]
+    fn leaving_with_a_settle_armed_writes_at_once_and_leaving_mid_carry_puts_back() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert_eq!(carry_beta_down(&mut state, &mut settle, 12), Step::Arm(1));
+        assert_eq!(super::leave(Some(&mut state), &mut settle), Step::Write);
+        assert_eq!(settle.phase(), Phase::Writing);
+        assert!(state.has_staged_edits(), "the write still has to run");
+        assert_eq!(settle.elapsed(1), Step::Rest);
+
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert!(state.select("beta"));
+        assert_eq!(super::toggle_carry(&mut state, &mut settle), Step::Rest);
+        assert!(state.nudge(0, 12));
+        assert_eq!(super::leave(Some(&mut state), &mut settle), Step::Rest);
+        assert!(
+            !state.has_staged_edits(),
+            "a display never put down is put back"
+        );
+        assert_eq!(settle.phase(), Phase::Idle);
+
+        let mut settle = Settle::default();
+        assert_eq!(super::leave(None, &mut settle), Step::Rest);
+    }
+
+    #[test]
+    fn a_resolution_choice_while_a_move_settles_writes_everything_in_one_run() {
+        let mut state = display_layout_state();
+        state.load_modes(&display_layout_mode_rows());
+        let mut settle = Settle::default();
+        assert_eq!(carry_beta_down(&mut state, &mut settle, 12), Step::Arm(1));
+        let option = state.modes_for("beta").remove(0);
+        assert_eq!(
+            super::choose_mode(&mut state, &mut settle, &option),
+            Step::Write
+        );
+        assert_eq!(settle.elapsed(1), Step::Rest);
+        let plan = super::plan_write(&mut state).expect("a plan");
+        let actions: Vec<&str> = plan
+            .steps
+            .iter()
+            .map(|(action, _)| action.as_str())
+            .collect();
+        assert_eq!(actions, ["set_mode", "arrange"]);
+        assert_eq!(plan.steps[0].1["token"], 7);
+        assert_eq!(plan.steps[1].1["placements"][1]["y"], 12);
+        assert_eq!(state.writing(), Some(Writing::Resolution));
+        assert_eq!(
+            super::settle_write(Some(&mut state), &mut settle, &plan.written, None),
+            Step::Rest
+        );
+        assert!(!state.has_staged_edits());
+        let beta = state
+            .displays()
+            .iter()
+            .find(|display| display.id == "beta")
+            .expect("beta");
+        assert_eq!((beta.width, beta.height, beta.y), (2560, 1440, 12));
+    }
+
+    #[test]
+    fn choosing_the_primary_writes_at_once_and_only_when_it_changes() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert!(state.select("alpha"));
+        assert_eq!(
+            super::choose_primary(&mut state, &mut settle),
+            Step::Rest,
+            "the primary display is already primary"
+        );
+        assert_eq!(settle.phase(), Phase::Idle);
+        assert!(state.select("beta"));
+        assert_eq!(super::choose_primary(&mut state, &mut settle), Step::Write);
+        let plan = super::plan_write(&mut state).expect("a plan");
+        assert_eq!(state.writing(), Some(Writing::Primary));
+        assert_eq!(plan.steps.len(), 1);
+        assert_eq!(plan.steps[0].1["primary"], "beta");
+        assert_eq!(
+            super::settle_write(Some(&mut state), &mut settle, &plan.written, None),
+            Step::Rest
+        );
+        assert_eq!(state.primary_id(), Some("beta"));
+        assert!(!state.has_staged_edits());
+    }
+
+    #[test]
+    fn a_change_made_during_a_write_is_written_when_that_write_ends() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert!(state.select("beta"));
+        assert_eq!(super::choose_primary(&mut state, &mut settle), Step::Write);
+        let first = super::plan_write(&mut state).expect("the first plan");
+        assert_eq!(carry_beta_down(&mut state, &mut settle, 15), Step::Arm(1));
+        assert_eq!(
+            settle.elapsed(1),
+            Step::Rest,
+            "the settle ends while the first write is in flight"
+        );
+        assert_eq!(
+            super::settle_write(Some(&mut state), &mut settle, &first.written, None),
+            Step::Write,
+            "the waiting change is written as the write ends"
+        );
+        assert_eq!(state.primary_id(), Some("beta"));
+        assert!(
+            state.has_staged_edits(),
+            "the newer move was not part of the first write"
+        );
+        let second = super::plan_write(&mut state).expect("the second plan");
+        assert_eq!(state.writing(), Some(Writing::Arrangement));
+        assert_eq!(
+            super::settle_write(Some(&mut state), &mut settle, &second.written, None),
+            Step::Rest
+        );
+        assert_eq!(host_beta_y(&state), 15);
+        assert!(!state.has_staged_edits());
+        assert_eq!(settle.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn a_failed_write_shows_its_error_and_goes_back_to_what_the_host_has() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert_eq!(carry_beta_down(&mut state, &mut settle, 12), Step::Arm(1));
+        assert_eq!(settle.elapsed(1), Step::Write);
+        let plan = super::plan_write(&mut state).expect("a plan");
+        assert_eq!(
+            super::settle_write(
+                Some(&mut state),
+                &mut settle,
+                &plan.written,
+                Some("the display refused the arrangement"),
+            ),
+            Step::Rest
+        );
+        assert_eq!(state.error(), Some("the display refused the arrangement"));
+        assert!(!state.has_staged_edits());
+        assert_eq!(beta_y(&state), 0);
+        assert_eq!(state.writing(), None);
+        assert_eq!(settle.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn a_failed_write_forgets_what_waited_behind_it() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert!(state.select("beta"));
+        assert_eq!(super::choose_primary(&mut state, &mut settle), Step::Write);
+        let plan = super::plan_write(&mut state).expect("a plan");
+        assert_eq!(carry_beta_down(&mut state, &mut settle, 15), Step::Arm(1));
+        assert_eq!(settle.elapsed(1), Step::Rest);
+        assert_eq!(
+            super::settle_write(Some(&mut state), &mut settle, &plan.written, Some("no")),
+            Step::Rest
+        );
+        assert!(!state.has_staged_edits());
+        assert_eq!(settle.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn an_arrangement_the_host_cannot_take_is_put_back_with_a_sentence() {
+        let mut state = display_layout_state();
+        state.load_layout(&serde_json::json!([
+            {
+                "id": "alpha", "connector": "card0-DP-1", "x": 0, "y": 0,
+                "width": 3840, "height": 2160, "refresh_hz": 60, "primary": true,
+            },
+            {
+                "id": "beta", "connector": "card0-DP-2", "x": 3840, "y": 0,
+                "width": 1920, "height": 1080, "refresh_hz": 60, "primary": true,
+            }
+        ]));
+        assert!(state.select("beta"));
+        assert!(state.nudge(0, 12));
+        assert!(state.has_staged_edits());
+        assert!(super::plan_write(&mut state).is_none());
+        assert!(!state.has_staged_edits());
+        assert_eq!(state.error(), Some(super::UNWRITABLE_ARRANGEMENT));
+    }
+
+    #[test]
+    fn a_write_with_nothing_staged_plans_nothing() {
+        let mut state = display_layout_state();
+        assert!(super::plan_write(&mut state).is_none());
+        assert_eq!(state.writing(), None);
+    }
+
+    #[test]
+    fn a_mouse_drag_is_lift_move_and_put_down_in_one() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert!(super::lift_tile(&mut state, &mut settle, "beta"));
+        assert_eq!(settle.phase(), Phase::Carrying);
+        assert!(!state.editing());
+        assert!(state.drag_delta(0.0, 150.0));
+        assert_eq!(
+            super::release_tile(&mut state, &mut settle),
+            (true, Step::Arm(1))
+        );
+        assert_eq!(settle.phase(), Phase::Settling);
+        assert!(!super::lift_tile(&mut state, &mut settle, "missing"));
+    }
+
+    #[test]
+    fn a_click_on_a_tile_with_nothing_moved_arms_nothing() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert!(super::lift_tile(&mut state, &mut settle, "beta"));
+        assert_eq!(
+            super::release_tile(&mut state, &mut settle),
+            (false, Step::Rest)
+        );
+        assert_eq!(settle.phase(), Phase::Idle);
+        assert_eq!(state.selected_id(), Some("beta"));
+    }
+
+    #[test]
+    fn a_click_on_a_tile_while_settling_starts_the_three_seconds_again() {
+        let mut state = display_layout_state();
+        let mut settle = Settle::default();
+        assert_eq!(carry_beta_down(&mut state, &mut settle, 12), Step::Arm(1));
+        assert!(super::lift_tile(&mut state, &mut settle, "alpha"));
+        assert_eq!(settle.elapsed(1), Step::Rest);
+        assert_eq!(
+            super::release_tile(&mut state, &mut settle),
+            (false, Step::Arm(2))
+        );
+        assert_eq!(beta_y(&state), 12, "the settled move stays put");
+    }
+
+    #[test]
+    fn the_hint_bar_says_what_is_settling_or_being_written() {
+        use crate::settings_panel::commit::Phase::{Carrying, Idle, Settling, Writing as Busy};
+        let cases = [
+            (Idle, None, None),
+            (Carrying, None, None),
+            (Settling, None, Some("writes in 3 s")),
+            (Settling, Some(Writing::Resolution), Some("writes in 3 s")),
+            (
+                Busy,
+                Some(Writing::Arrangement),
+                Some("writing the arrangement"),
+            ),
+            (
+                Busy,
+                Some(Writing::Resolution),
+                Some("changing the resolution"),
+            ),
+            (
+                Busy,
+                Some(Writing::Primary),
+                Some("setting the primary display"),
+            ),
+            (
+                Carrying,
+                Some(Writing::Arrangement),
+                Some("writing the arrangement"),
+            ),
+            (Busy, None, None),
+        ];
+        for (phase, writing, expected) in cases {
+            let hint = super::busy_hint(phase, writing);
+            assert_eq!(
+                hint.as_ref().map(|hint| hint.label.to_string()),
+                expected.map(str::to_string),
+                "case: {phase:?} {writing:?}"
+            );
+            assert!(
+                hint.as_ref()
+                    .is_none_or(|hint| hint.busy && hint.key.is_none()),
+                "case: {phase:?} {writing:?}"
+            );
+        }
     }
 
     #[test]

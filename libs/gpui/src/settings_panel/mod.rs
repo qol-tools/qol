@@ -1,3 +1,4 @@
+pub mod commit;
 mod devices;
 mod display_layout;
 mod entry_form;
@@ -512,7 +513,8 @@ impl SettingsWindowHost {
         let visible = active.surface.is_visible();
         fit_to_page(&mut active.surface, &prepared, cx)?;
         active.surface.handle.update(cx, move |root, window, cx| {
-            let carried = root.inner.update(cx, |view, _| {
+            let carried = root.inner.update(cx, |view, cx| {
+                view.window_left(cx);
                 view.pause_runtime_poll();
                 view.take_pages()
             });
@@ -569,6 +571,7 @@ impl SettingsWindowHost {
                         view.resume_runtime_poll(cx);
                         view.answer_other_pages(cx);
                     }
+                    cx.notify();
                 });
             });
         }
@@ -608,7 +611,10 @@ impl SettingsWindowHost {
         let visible = active.surface.is_visible();
         fit_to_page(&mut active.surface, &prepared, cx)?;
         active.surface.handle.update(cx, move |root, window, cx| {
-            root.inner.update(cx, |view, _| view.pause_runtime_poll());
+            root.inner.update(cx, |view, cx| {
+                view.window_left(cx);
+                view.pause_runtime_poll();
+            });
             dismisser.retitle(window, heading);
             let inner = cx.new(|cx| {
                 SettingsPanelView::new(
