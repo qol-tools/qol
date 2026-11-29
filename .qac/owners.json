@@ -178,7 +178,7 @@
   },
   "apply step": {
     "owner": "libs/gpui/src/settings_panel/commit/",
-    "use": "qol_gpui::settings_panel::commit: a setting is written when it is chosen, never by an Apply or Save button; Commit names the four strategies, Settle holds the three seconds a put-down display waits, and commit::words holds every hint, verb and answer that says a change is written, kept or thrown away; a settings page never types one of those words itself",
+    "use": "qol_gpui::settings_panel::commit: a setting is written when it is chosen, never by an Apply or Save button; Settle holds the three seconds a put-down display waits, and commit::words holds every hint, verb and answer that says a change is written, kept or thrown away; a settings page never types one of those words itself",
     "scope": "production",
     "texts": ["Apply", "apply", "Apply changes", "Save", "save", "Save changes", "save changes", "Discard changes"],
     "allow": [

@@ -128,6 +128,8 @@ mod tests {
         Written(bool),
     }
 
+    type Case = (&'static str, Vec<(Event, Step)>, Phase);
+
     fn run(settle: &mut Settle, event: Event) -> Step {
         match event {
             Event::Lift => {
@@ -155,7 +157,7 @@ mod tests {
     #[test]
     fn every_sequence_ends_where_the_table_says() {
         use Event::*;
-        let cases: Vec<(&str, Vec<(Event, Step)>, Phase)> = vec![
+        let cases: Vec<Case> = vec![
             ("a new settle rests", vec![], Phase::Idle),
             ("lifting carries", vec![(Lift, Step::Rest)], Phase::Carrying),
             (

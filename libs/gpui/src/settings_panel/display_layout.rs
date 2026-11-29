@@ -2977,7 +2977,8 @@ mod tests {
             "writable": true,
             "selectable": true,
         }]);
-        let cases: Vec<(&str, Box<dyn Fn(&mut DisplayLayoutState)>, Writing)> = vec![
+        type Stage = Box<dyn Fn(&mut DisplayLayoutState)>;
+        let cases: Vec<(&str, Stage, Writing)> = vec![
             (
                 "a moved display is an arrangement",
                 Box::new(|layout: &mut DisplayLayoutState| {

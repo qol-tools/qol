@@ -437,11 +437,6 @@ fn the_apply_step_use_text_names_the_commit_items_that_exist() {
     let named = entry("apply step")["use"].as_str().unwrap().to_string();
     for (file, shape, item) in [
         (
-            "libs/gpui/src/settings_panel/commit/mod.rs",
-            "pub enum Commit",
-            "Commit",
-        ),
-        (
             "libs/gpui/src/settings_panel/commit/settle.rs",
             "pub struct Settle",
             "Settle",
