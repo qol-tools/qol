@@ -198,7 +198,15 @@ impl SettingsPanelView {
                     self.kit,
                 ));
             }
-            line = line.child(SettingsFeature::new(on, None, ground, self.kit));
+            line = line.child(SettingsFeature::new(on, None, ground, self.kit).on_toggle(
+                ("settings-page-switch", index),
+                cx.listener(move |this, _, _, cx| {
+                    this.level_mut().selected = index;
+                    this.take_pointer_keys();
+                    this.dispatch_page_switch(index, None, cx);
+                    cx.notify();
+                }),
+            ));
         } else {
             line = line.opens(true);
         }
@@ -478,7 +486,21 @@ impl SettingsPanelView {
                 }
                 line = match toggle {
                     Some(toggle) => {
-                        line.child(SettingsFeature::new(toggle.on, art, ground, self.kit))
+                        let item_id = item.id.clone();
+                        line.child(
+                            SettingsFeature::new(toggle.on, art, ground, self.kit).on_toggle(
+                                ("settings-inline-switch", key),
+                                cx.listener(move |this, _, _, cx| {
+                                    this.level_mut().selected = index;
+                                    this.set_inline_slot(index, slot);
+                                    this.take_pointer_keys();
+                                    if let Some(on) = this.inline_toggle_on(index, &item_id) {
+                                        this.dispatch_inline_toggle(index, &item_id, !on, cx);
+                                    }
+                                    cx.notify();
+                                }),
+                            ),
+                        )
                     }
                     None => line.children(
                         art.map(|art| SettingsWell::new(art, ground, self.kit).into_any_element()),
