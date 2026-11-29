@@ -176,6 +176,20 @@
       { "path": "apps/tray/src/settings_surface/platform/native_tools/view.rs", "text": "runtime_theme", "why": "reads the theme mode for the picture context of its choose page; the kit hands the mode to a picture context when the page is built from the kit's tile part, and this read goes with it" }
     ]
   },
+  "apply step": {
+    "owner": "libs/gpui/src/settings_panel/commit/",
+    "use": "qol_gpui::settings_panel::commit: a setting is written when it is chosen, never by an Apply or Save button; Commit names the four strategies, Settle holds the three seconds a put-down display waits, and commit::words holds every hint, verb and answer that says a change is written, kept or thrown away; a settings page never types one of those words itself",
+    "scope": "production",
+    "texts": ["Apply", "apply", "Apply changes", "Save", "save", "Save changes", "save changes", "Discard changes"],
+    "allow": [
+      { "path": "plugins/monitor/src/daemon/mod.rs", "text": "apply", "why": "the monitor plugin's run-now command id that plugin.toml dispatches to write the stored brightness once; it is a command name, not a button on a settings page" },
+      { "path": "plugins/monitor/src/main.rs", "text": "apply", "why": "lists the same run-now command id for the monitor plugin's command line; it is a command name, not a button on a settings page" },
+      { "path": "plugins/shot/src/ui/editor/mod.rs", "text": "Save", "why": "the screenshot editor's tool that writes the picture to a file; saving a file is a real record action, not a setting" },
+      { "path": "plugins/shot/src/ui/editor/mod.rs", "text": "save", "why": "the screenshot editor's tool that writes the picture to a file; saving a file is a real record action, not a setting" },
+      { "path": "tools/cli/src/dev_console/draw.rs", "text": "save", "why": "the dev console's key legend names the key that saves its editing buffer; a terminal tool, not a settings page" },
+      { "path": "libs/terminal-sessions/src/cli/screen.rs", "text": "save", "why": "reads another program's screen for the words that mark a prompt; it matches text and shows none to the user" }
+    ]
+  },
   "locks": {
     "owner": "libs/sync/src/",
     "use": "qol_sync::Mutex, RwLock or Condvar, which recover a poisoned lock, log where and carry on",
