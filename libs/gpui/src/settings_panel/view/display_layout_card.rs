@@ -888,6 +888,8 @@ impl SettingsPanelView {
                                   _row: usize,
                                   fraction: f32,
                                   cx: &mut Context<SettingsPanelView>| {
+                                panel.level_mut().selected = DISPLAY_LAYOUT_BRIGHTNESS_ROW;
+                                panel.take_pointer_keys();
                                 panel.set_display_layout_brightness(&down_id, fraction, cx);
                             },
                             move |panel: &mut SettingsPanelView,

@@ -155,3 +155,60 @@ where
         cx.notify();
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::{point, px, size, Bounds};
+
+    use super::super::numbers::slider_value_from_fraction;
+    use super::track_fraction;
+
+    fn area(left: f32, width: f32) -> Bounds<gpui::Pixels> {
+        Bounds::new(point(px(left), px(0.)), size(px(width), px(28.)))
+    }
+
+    #[test]
+    fn a_press_maps_to_the_share_of_the_track_it_lands_on() {
+        let cases = [
+            (10.0, 10.0, 72.0, 0.0),
+            (46.0, 10.0, 72.0, 0.5),
+            (82.0, 10.0, 72.0, 1.0),
+            (64.0, 10.0, 72.0, 0.75),
+            (0.0, 0.0, 72.0, 0.0),
+            (36.0, 0.0, 72.0, 0.5),
+        ];
+        for (x, left, width, expected) in cases {
+            let fraction = track_fraction(px(x), area(left, width));
+            assert!(
+                (fraction - expected).abs() < 1e-6,
+                "x: {x} left: {left} width: {width} got: {fraction}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_press_past_either_end_lands_on_that_end() {
+        for (x, expected) in [(-40.0, 0.0), (9.9, 0.0), (82.1, 1.0), (900.0, 1.0)] {
+            assert_eq!(track_fraction(px(x), area(10.0, 72.0)), expected, "x: {x}");
+        }
+    }
+
+    #[test]
+    fn a_press_sets_the_brightness_step_under_it() {
+        let cases = [
+            (10.0, 0.0),
+            (28.0, 25.0),
+            (46.0, 50.0),
+            (64.0, 75.0),
+            (82.0, 100.0),
+        ];
+        for (x, expected) in cases {
+            let fraction = track_fraction(px(x), area(10.0, 72.0));
+            assert_eq!(
+                slider_value_from_fraction(0.0, 100.0, 5.0, fraction),
+                expected,
+                "x: {x}"
+            );
+        }
+    }
+}

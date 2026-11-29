@@ -7,7 +7,7 @@ use qol_config::contract::{is_picture_spec, resolve_slider_action, ResolvedRowAc
 use super::super::components::{
     settings_action_spinner, settings_slider_percent, settings_slider_track, settings_tag,
     settings_tagged_label_group, ChoiceArt, FinderPickEnd, RowGround, SettingsFinderLead,
-    SettingsFinderPick, SettingsRow, SettingsValueTone, SettingsWell,
+    SettingsFinderPick, SettingsRow, SettingsValueTone, SettingsWell, SLIDER_TRACK_WIDTH,
 };
 use super::super::rows::{
     begin_list_item_action, filtered_list_items, item_control_rows, list_item_actions,
@@ -819,6 +819,7 @@ impl SettingsPanelView {
     fn render_list_slider_element(
         &self,
         row_index: usize,
+        slot: usize,
         slider: &ListSlider,
         item: &super::super::rows::ListItem,
         value: f64,
@@ -844,6 +845,8 @@ impl SettingsPanelView {
                   row: usize,
                   fraction: f32,
                   cx: &mut Context<SettingsPanelView>| {
+                panel.level_mut().selected = slot;
+                panel.take_pointer_keys();
                 panel.set_list_slider_value(row, &down_item, fraction, cx);
             },
             move |panel: &mut SettingsPanelView,
@@ -919,8 +922,9 @@ impl SettingsPanelView {
             list_card_slider_value(slider, actions, items, filter, index)
                 .map(|value| (slider, value))
         }) {
-            line = line
-                .child(self.render_list_slider_element(origin_row, slider, item, value, row, cx));
+            line = line.child(
+                self.render_list_slider_element(origin_row, index, slider, item, value, row, cx),
+            );
         }
         line.into_any_element()
     }
@@ -1064,7 +1068,7 @@ where
     let percent = style.percent;
     let kit = style.kit;
     let ground = style.ground.rest(kit);
-    let fill = fraction * 72.0;
+    let fill = fraction * SLIDER_TRACK_WIDTH;
     div()
         .flex()
         .flex_none()
@@ -1072,17 +1076,21 @@ where
         .items_center()
         .gap(px(qol_theme::SPACE_INSET))
         .cursor(CursorStyle::PointingHand)
-        .child(settings_slider_track(fill, ground).child(slider_drag_track(
-            cx,
-            row,
-            id,
-            0.0,
-            on_down,
-            move |panel, row, fraction, _coarse, cx| {
-                move_to(panel, row, fraction, cx);
-            },
-            release,
-        )))
+        .child(settings_slider_track(
+            fill,
+            ground,
+            slider_drag_track(
+                cx,
+                row,
+                id,
+                0.0,
+                on_down,
+                move |panel, row, fraction, _coarse, cx| {
+                    move_to(panel, row, fraction, cx);
+                },
+                release,
+            ),
+        ))
         .child(settings_slider_percent(percent, kit))
 }
 

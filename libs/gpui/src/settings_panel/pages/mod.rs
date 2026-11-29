@@ -653,7 +653,20 @@ impl PagesView {
             ),
             Some(Control::Check) => values.child(SettingsTick::new(ground, kit)),
             Some(Control::Feature { on, .. }) => {
-                values.child(SettingsFeature::new(*on, None, ground, kit))
+                let now = *on;
+                let feature = SettingsFeature::new(now, None, ground, kit);
+                values.child(if front {
+                    feature.on_toggle(
+                        ("settings-pages-switch", index),
+                        cx.listener(move |view, _, _, cx| {
+                            view.select(index);
+                            view.switch(!now, cx);
+                            cx.notify();
+                        }),
+                    )
+                } else {
+                    feature
+                })
             }
             Some(Control::Qr(_)) | None => values,
         };
