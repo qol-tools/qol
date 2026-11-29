@@ -226,9 +226,17 @@ struct DismissState {
     visible: Rc<Cell<bool>>,
     reveal_pending: Rc<Cell<bool>>,
     remembered: Option<Rc<Remembered>>,
+    on_dismiss: RefCell<Option<Rc<dyn Fn(&mut App)>>>,
 }
 
 impl DismissState {
+    fn run_dismiss_hook(&self, cx: &mut App) {
+        let hook = self.on_dismiss.borrow().clone();
+        if let Some(hook) = hook {
+            hook(cx);
+        }
+    }
+
     fn hint_programmatic_size(&self, requested: Size<Pixels>, window: &Window) {
         if let Some(frame) = &self.resize_frame {
             frame.end_user_sizing();
@@ -345,8 +353,13 @@ impl SurfaceDismisser {
                 visible,
                 reveal_pending,
                 remembered,
+                on_dismiss: RefCell::new(None),
             }),
         }
+    }
+
+    pub fn on_dismiss(&self, hook: impl Fn(&mut App) + 'static) {
+        *self.state.on_dismiss.borrow_mut() = Some(Rc::new(hook));
     }
 
     pub fn remember_reopen_page(&self, page: String) {
@@ -776,6 +789,7 @@ impl Surface {
             .replace(Box::new(move |cx: &mut App| {
                 dismiss_visible.set(false);
                 dismiss_reveal_pending.set(false);
+                dismiss_state.run_dismiss_hook(cx);
                 let _ = handle.update(cx, |root, _, _| root.look = WindowLook::Live);
                 crate::popup_window::restore_composite(&lease_owner);
                 if retain_on_dismiss {
