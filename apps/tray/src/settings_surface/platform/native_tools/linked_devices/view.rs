@@ -12,6 +12,7 @@ use qol_gpui::key::Key;
 use qol_gpui::kit::kit;
 use qol_gpui::scroll_list::{wheel_steps, ListHeight, ScrollList};
 use qol_gpui::scrollbar::ScrollSource;
+use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::{
     settings_label_group, settings_page, settings_value_group, RowGround, SettingsFeedback,
     SettingsHint, SettingsToggle,
@@ -759,11 +760,8 @@ impl CustomSettingsBreadcrumbs for LinkedDevicesView {
     fn settings_hints(&self) -> Option<CustomHints> {
         if !matches!(self.editing, Editing::None) {
             return Some(CustomHints {
-                left: vec![
-                    SettingsHint::new(Key::ENTER, "save"),
-                    SettingsHint::new(Key::TYPE, "edit"),
-                ],
-                right: vec![SettingsHint::new(Key::ESC, "cancel")],
+                left: vec![words::confirm(), SettingsHint::new(Key::TYPE, "edit")],
+                right: vec![words::cancel()],
             });
         }
         let mut left = Vec::new();
