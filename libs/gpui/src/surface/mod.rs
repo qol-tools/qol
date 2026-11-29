@@ -188,6 +188,7 @@ pub struct OpenedSurface<V> {
 }
 
 type CloseWindow = Box<dyn Fn(&mut App)>;
+type DismissHook = Rc<dyn Fn(&mut App)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WindowChrome {
@@ -226,7 +227,7 @@ struct DismissState {
     visible: Rc<Cell<bool>>,
     reveal_pending: Rc<Cell<bool>>,
     remembered: Option<Rc<Remembered>>,
-    on_dismiss: RefCell<Option<Rc<dyn Fn(&mut App)>>>,
+    on_dismiss: RefCell<Option<DismissHook>>,
 }
 
 impl DismissState {
