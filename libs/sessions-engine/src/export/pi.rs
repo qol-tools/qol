@@ -142,7 +142,12 @@ const LOOP_SETUP: &str = r#"  let loopPhase = "idle";
 "#;
 
 const WATCH_GLUE: &str = r#"  function sessionsDir() {
-    const base = process.env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local", "share");
+    const home = os.homedir();
+    const base = process.platform === "darwin"
+      ? path.join(home, "Library", "Application Support")
+      : process.platform === "win32"
+        ? process.env.LOCALAPPDATA ?? path.join(home, "AppData", "Local")
+        : process.env.XDG_DATA_HOME ?? path.join(home, ".local", "share");
     return path.join(base, "qol-tray", "sessions");
   }
 
@@ -539,6 +544,25 @@ mod tests {
         }
         assert!(!source.contains("TOOL_NAME"));
         assert!(!source.contains("CALL_TIMEOUT"));
+    }
+
+    #[test]
+    fn pi_watch_state_lives_in_the_sessions_folder_the_engine_uses_on_every_os() {
+        let glue = WATCH_GLUE;
+        let base = if cfg!(target_os = "macos") {
+            "path.join(home, \"Library\", \"Application Support\")"
+        } else if cfg!(windows) {
+            "process.env.LOCALAPPDATA ?? path.join(home, \"AppData\", \"Local\")"
+        } else {
+            "process.env.XDG_DATA_HOME ?? path.join(home, \".local\", \"share\")"
+        };
+        assert!(glue.contains(base), "{glue}");
+        assert!(glue.contains(&format!(
+            "path.join(base, {:?}, \"sessions\")",
+            qol_config::NAMESPACE
+        )));
+        let engine = qol_config::data_subdir("sessions").expect("data dir");
+        assert!(engine.ends_with(format!("{}/sessions", qol_config::NAMESPACE)));
     }
 
     #[test]

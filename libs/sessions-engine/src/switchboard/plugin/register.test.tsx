@@ -1849,10 +1849,10 @@ test('the switchboard itself starts only project-forks, while a fork starts the 
   engine(on, [], [], spawned)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'p1', 'review-fork: review')
-  const fromLead = await $.agent.spawn({ prompt: 'find', description: 'finder', subagentType: 'qol-code-review:review-finder' } as any)
+  const fromLead = await $.agent.spawn({ prompt: 'find', description: 'finder', subagentType: 'qol-code-review:correctness-reviewer' } as any)
   expect(String((fromLead as { deny?: string }).deny)).toContain('The switchboard starts only project-forks')
   expect(spawned).toHaveLength(1)
-  const fromFork = await $.agent.spawn({ prompt: 'find', description: 'finder', subagentType: 'qol-code-review:review-finder', parentAgentId: 'p1' } as any)
+  const fromFork = await $.agent.spawn({ prompt: 'find', description: 'finder', subagentType: 'qol-code-review:correctness-reviewer', parentAgentId: 'p1' } as any)
   expect((fromFork as { deny?: string }).deny).toBeUndefined()
   expect(spawned.map(one => one.prompt)).toEqual(['Project: /work\nLauncher: the switchboard, whose messages reach you as from the coordinator.\nfork p1', 'find'])
 })
@@ -1862,7 +1862,7 @@ test('a fork starts its review lanes fresh and continues none, and the switchboa
   engine(on, [], [], spawned)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const resume = (parentAgentId?: string) =>
-    $.agent.spawn({ prompt: 'again', description: 'finder', subagentType: 'qol-code-review:review-finder', resume: { agentId: 'l1' }, ...(parentAgentId === undefined ? {} : { parentAgentId }) } as any) as Promise<{ deny?: string }>
+    $.agent.spawn({ prompt: 'again', description: 'finder', subagentType: 'qol-code-review:correctness-reviewer', resume: { agentId: 'l1' }, ...(parentAgentId === undefined ? {} : { parentAgentId }) } as any) as Promise<{ deny?: string }>
   expect(String((await resume('p1')).deny)).toContain('A fork never continues a review lane')
   expect(String((await resume()).deny)).toContain('The switchboard starts only project-forks')
   expect(spawned).toHaveLength(0)
@@ -2136,10 +2136,10 @@ test('a sub-fork and a review lane carry their fork\'s key, and a sub-fork whose
   expect(String(refused.deny)).toContain('at most 12')
   const orphan = (await $.agent.spawn({ prompt: 'Project: /work\nfork k3', description: 'docs: x', subagentType: 'project-fork', parentAgentId: 'nobody' } as any)) as { deny?: string }
   expect(String(orphan.deny)).toContain('no key on the fork board yet')
-  await $.agent.spawn({ prompt: 'job 1', description: 'Finder lane 3', subagentType: 'qol-code-review:review-finder', parentAgentId: 'k1' } as any)
+  await $.agent.spawn({ prompt: 'job 1', description: 'Finder lane 3', subagentType: 'qol-code-review:correctness-reviewer', parentAgentId: 'k1' } as any)
   await $.agent.spawn({ prompt: 'job 2', description: 'repo-structure-docs-verifier', subagentType: 'qol-code-review:review-verifier', parentAgentId: 'k1' } as any)
-  await $.agent.spawn({ prompt: 'job 3', description: 'Ledger', subagentType: 'qol-code-review:review-finder', parentAgentId: 'unknown' } as any)
-  await $.agent.spawn({ prompt: 'job 4', description: 'Ledger', subagentType: 'qol-code-review:review-finder', parentAgentId: 'r1' } as any)
+  await $.agent.spawn({ prompt: 'job 3', description: 'Ledger', subagentType: 'qol-code-review:correctness-reviewer', parentAgentId: 'unknown' } as any)
+  await $.agent.spawn({ prompt: 'job 4', description: 'Ledger', subagentType: 'qol-code-review:correctness-reviewer', parentAgentId: 'r1' } as any)
   expect(verbs(calls, 'claim')).toEqual([
     ['claim', '--description', 'repo-structure: Restructure the repo', '--cwd', '/work'],
     ['claim', '--description', 'docs: Move the docs', '--cwd', '/work', '--parent', 'repo-structure'],
