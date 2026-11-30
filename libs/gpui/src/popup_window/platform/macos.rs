@@ -1094,7 +1094,14 @@ fn join_dock_for(window: &NSWindow, mtm: MainThreadMarker) {
     }
 }
 
-const INACTIVE_FRONT_RETRY_AFTER_MS: [u64; 6] = [16, 50, 100, 200, 300, 700];
+const INACTIVE_FRONT_RETRIES: [std::time::Duration; 6] = [
+    std::time::Duration::from_millis(16),
+    std::time::Duration::from_millis(50),
+    std::time::Duration::from_millis(100),
+    std::time::Duration::from_millis(200),
+    std::time::Duration::from_millis(300),
+    std::time::Duration::from_millis(700),
+];
 
 static FRONT_RETRY_GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -1119,8 +1126,7 @@ fn keep_front_while_inactive(title: &str, held_key: bool) {
     let start = FRONT_RETRY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         let mut waited = std::time::Duration::ZERO;
-        for at_ms in INACTIVE_FRONT_RETRY_AFTER_MS {
-            let at = std::time::Duration::from_millis(at_ms);
+        for at in INACTIVE_FRONT_RETRIES {
             std::thread::sleep(at - waited);
             waited = at;
             if FRONT_RETRY_GENERATION.load(Ordering::SeqCst) != start {

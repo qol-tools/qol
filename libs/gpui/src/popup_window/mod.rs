@@ -11,7 +11,7 @@ use qol_sync::{Mutex, MutexGuard};
 
 use crate::runtime_config::load_gpui_runtime_config;
 
-const COMPOSITOR_SAMPLE_MS: u64 = 16;
+const COMPOSITOR_SAMPLE_INTERVAL: Duration = Duration::from_millis(16);
 const COMPOSITOR_CLEAR_SAMPLES: usize = 3;
 const COMPOSITOR_MAX_WAIT: Duration = Duration::from_millis(750);
 
@@ -70,7 +70,7 @@ pub async fn wait_for_hidden_windows(
             };
         }
         cx.background_executor()
-            .timer(Duration::from_millis(COMPOSITOR_SAMPLE_MS))
+            .timer(COMPOSITOR_SAMPLE_INTERVAL)
             .await;
     }
 }
