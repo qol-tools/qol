@@ -844,10 +844,10 @@ mod tests {
         assert_eq!(first.reparsed, 0);
         let state_path = store.ingest_state_path();
         let state_text = std::fs::read_to_string(&state_path).unwrap();
-        assert!(state_text.contains(&format!("\"parser\": {PARSER_VERSION}")));
+        assert!(state_text.contains(&format!("\"parser\":{PARSER_VERSION}")));
         std::fs::write(
             &state_path,
-            state_text.replace(&format!("\"parser\": {PARSER_VERSION}"), "\"parser\": 1"),
+            state_text.replace(&format!("\"parser\":{PARSER_VERSION}"), "\"parser\":1"),
         )
         .unwrap();
         let second = ingest_paths(&store, &roots, std::slice::from_ref(&path), &mut keys).unwrap();
@@ -855,7 +855,7 @@ mod tests {
         assert_eq!(second.appended, 0);
         assert_eq!(second.duplicates, 1);
         let saved = std::fs::read_to_string(&state_path).unwrap();
-        assert!(saved.contains(&format!("\"parser\": {PARSER_VERSION}")));
+        assert!(saved.contains(&format!("\"parser\":{PARSER_VERSION}")));
     }
 
     #[test]
