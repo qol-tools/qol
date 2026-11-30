@@ -835,8 +835,8 @@ pub(super) fn open_emu_dir(dash: &mut Dash) {
     dash.notice = Some((Instant::now(), message));
 }
 
-pub(super) fn repair_sandbox_cleanup(dash: &mut Dash) {
-    let message = match crate::commands::env::repair_cleanup() {
+pub(super) fn reconcile_sandbox_cleanup(dash: &mut Dash) {
+    let message = match crate::commands::env::reconcile_cleanup() {
         Ok(summary) if summary.remaining == 0 => format!(
             "swept {} stale launch(es); every cleanup report is verified",
             summary.swept
