@@ -63,6 +63,7 @@ pub fn run_daemon() -> Result<()> {
     )
     .context("qol-memory daemon listener failed");
     drop(watch_handle);
+    crate::watch::flush_ingest_state(&state);
     listen_result
 }
 
@@ -76,17 +77,12 @@ fn run_initial_warm(state: Arc<Mutex<WarmState>>, warming: ReadinessGate) {
         Some(format!("ingesting transcripts 0/{total}")),
     );
     for chunk in paths.chunks(16) {
-        let mut warm = state.lock();
-        let store = warm.store().clone();
-        match ingest::ingest_paths(&store, &roots, chunk, warm.keys()) {
-            Ok(_) => {}
-            Err(error) => {
-                log::warn!("initial ingest failed: {error:#}");
-                qol_runtime::probe!(
-                    "QOL_MEMORY_DAEMON",
-                    "event=initial_ingest_failed error={error}"
-                );
-            }
+        if let Err(error) = state.lock().ingest(&roots, chunk) {
+            log::warn!("initial ingest failed: {error:#}");
+            qol_runtime::probe!(
+                "QOL_MEMORY_DAEMON",
+                "event=initial_ingest_failed error={error}"
+            );
         }
         ingested += chunk.len();
         warming.set_phase(
@@ -94,6 +90,7 @@ fn run_initial_warm(state: Arc<Mutex<WarmState>>, warming: ReadinessGate) {
             Some(format!("ingesting transcripts {ingested}/{total}")),
         );
     }
+    crate::watch::flush_ingest_state(&state);
     warming.set_phase(ReadinessPhase::Warming, Some("distilling notes".to_owned()));
     let (store, notes_runs_kept) = {
         let warm = state.lock();

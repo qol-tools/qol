@@ -316,8 +316,20 @@ pub fn ingest_paths(
     paths: &[PathBuf],
     keys: &mut KeySet,
 ) -> anyhow::Result<IngestReport> {
-    let mut report = IngestReport::default();
     let mut persisted = state::IngestState::load(store);
+    let report = ingest_paths_into(store, roots, paths, keys, &mut persisted)?;
+    persisted.save(store)?;
+    Ok(report)
+}
+
+pub fn ingest_paths_into(
+    store: &Store,
+    roots: &IngestRoots,
+    paths: &[PathBuf],
+    keys: &mut KeySet,
+    persisted: &mut state::IngestState,
+) -> anyhow::Result<IngestReport> {
+    let mut report = IngestReport::default();
     for path in paths {
         let Some((source, agent_home)) = roots.source_of(path) else {
             continue;
@@ -395,7 +407,6 @@ pub fn ingest_paths(
             },
         );
     }
-    persisted.save(store)?;
     Ok(report)
 }
 
@@ -714,6 +725,54 @@ mod tests {
         assert_eq!(persisted, std::fs::metadata(&path).unwrap().len());
         let raw = std::fs::read_to_string(store.units_path()).unwrap();
         assert_eq!(raw.lines().count(), 2);
+    }
+
+    #[test]
+    fn held_state_saves_once_then_waits_for_flush() {
+        let dir = TempDir::new("held");
+        let store = store_in(&dir);
+        let roots = roots_in(&dir);
+        let path = root_dir(&roots, "pi").join("a.jsonl");
+        std::fs::write(
+            &path,
+            concat!(
+                r#"{"type":"session","id":"s1","cwd":"/w"}"#,
+                "\n",
+                r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"first question"}],"timestamp":1787819945554}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let mut keys = KeySet::load(&store).unwrap();
+        let mut held = state::IngestState::default();
+        let paths = std::slice::from_ref(&path);
+        ingest_paths_into(&store, &roots, paths, &mut keys, &mut held).unwrap();
+        held.save_if_due(&store).unwrap();
+        let saved = state::IngestState::load(&store).get(&path).unwrap().offset;
+        assert_eq!(saved, std::fs::metadata(&path).unwrap().len());
+
+        append_text(
+            &path,
+            &format!(
+                "{}\n",
+                r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"second question"}],"timestamp":1787819945600}}"#
+            ),
+        );
+        let second = ingest_paths_into(&store, &roots, paths, &mut keys, &mut held).unwrap();
+        assert_eq!(second.appended, 1);
+        held.save_if_due(&store).unwrap();
+        assert!(held.is_dirty());
+        assert_eq!(
+            state::IngestState::load(&store).get(&path).unwrap().offset,
+            saved
+        );
+
+        held.flush(&store).unwrap();
+        assert!(!held.is_dirty());
+        assert_eq!(
+            state::IngestState::load(&store).get(&path).unwrap().offset,
+            std::fs::metadata(&path).unwrap().len()
+        );
     }
 
     fn append_text(path: &Path, text: &str) {

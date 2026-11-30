@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,12 +29,26 @@ pub fn spawn(roots: IngestRoots, state: Arc<Mutex<WarmState>>) -> Result<WatchHa
     Ok(WatchHandle { _watch: watch })
 }
 
-fn drain(
-    batches: std::sync::mpsc::Receiver<Vec<PathBuf>>,
-    roots: IngestRoots,
-    state: Arc<Mutex<WarmState>>,
-) {
-    for batch in batches {
+pub fn flush_ingest_state(state: &Mutex<WarmState>) {
+    if let Err(error) = state.lock().flush_ingest_state() {
+        log::warn!("ingest state save failed: {error:#}");
+        qol_runtime::probe!("QOL_MEMORY_WATCH", "event=state_save_failed error={error}");
+    }
+}
+
+fn drain(batches: Receiver<Vec<PathBuf>>, roots: IngestRoots, state: Arc<Mutex<WarmState>>) {
+    loop {
+        let batch = match batches.recv_timeout(ingest::state::SAVE_INTERVAL) {
+            Ok(batch) => batch,
+            Err(RecvTimeoutError::Timeout) => {
+                flush_ingest_state(&state);
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                flush_ingest_state(&state);
+                return;
+            }
+        };
         let paths: Vec<PathBuf> = batch
             .into_iter()
             .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("jsonl"))
@@ -45,7 +60,7 @@ fn drain(
         let (store, compactions, notes_runs_kept) = {
             let mut warm = state.lock();
             let store = warm.store().clone();
-            let compactions = match ingest::ingest_paths(&store, &roots, &paths, warm.keys()) {
+            let compactions = match warm.ingest(&roots, &paths) {
                 Ok(report) => report.compactions,
                 Err(error) => {
                     log::warn!("transcript ingest failed: {error:#}");

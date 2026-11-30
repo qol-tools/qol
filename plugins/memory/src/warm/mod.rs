@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 
 use crate::aliases::AliasMap;
 use crate::ask::{doc_refs, notes_refs, visible_notes, WarmIndexes};
+use crate::ingest::state::IngestState;
+use crate::ingest::{IngestReport, IngestRoots};
 use crate::lifecycle::Lifecycle;
 use crate::retrieval::{build_index, cache, DocRef, Index};
 use crate::store::{
@@ -22,6 +24,7 @@ pub struct WarmState {
     store: Store,
     aliases: AliasMap,
     keys: crate::ingest::KeySet,
+    ingest_state: Option<IngestState>,
     layers_cache: Option<CachedLayers>,
     lifecycle: Arc<Lifecycle>,
     lifecycle_fingerprint: Option<(u64, u128)>,
@@ -62,6 +65,7 @@ impl WarmState {
             store,
             aliases,
             keys,
+            ingest_state: None,
             layers_cache: None,
             lifecycle: Arc::default(),
             lifecycle_fingerprint: None,
@@ -168,6 +172,23 @@ impl WarmState {
 
     pub fn keys(&mut self) -> &mut crate::ingest::KeySet {
         &mut self.keys
+    }
+
+    pub fn ingest(&mut self, roots: &IngestRoots, paths: &[PathBuf]) -> Result<IngestReport> {
+        let state = self
+            .ingest_state
+            .get_or_insert_with(|| IngestState::load(&self.store));
+        let report =
+            crate::ingest::ingest_paths_into(&self.store, roots, paths, &mut self.keys, state);
+        state.save_if_due(&self.store)?;
+        report
+    }
+
+    pub fn flush_ingest_state(&mut self) -> Result<()> {
+        match self.ingest_state.as_mut() {
+            Some(state) => state.flush(&self.store),
+            None => Ok(()),
+        }
     }
 
     pub fn layers(&mut self) -> Result<(&UnitsLayer, &NotesLayer)> {
