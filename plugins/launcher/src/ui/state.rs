@@ -422,6 +422,17 @@ impl LauncherState {
         self.nav_momentum.saturating_sub(steps)
     }
 
+    pub fn next_decay_in(&self) -> Option<Duration> {
+        let last = self.last_nav_at?;
+        let step = self.nav_decay_step;
+        if step.is_zero() {
+            return None;
+        }
+        let elapsed = Instant::now().duration_since(last);
+        let steps_done = u32::try_from(elapsed.as_nanos() / step.as_nanos()).ok()?;
+        (step * steps_done.checked_add(1)?).checked_sub(elapsed)
+    }
+
     pub fn nav_cues(&self) -> NavCues {
         let decayed_momentum = self.decayed_momentum();
         let momentum_signed = match self.nav_direction {
