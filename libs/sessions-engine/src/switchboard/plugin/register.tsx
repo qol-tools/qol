@@ -2183,7 +2183,16 @@ const placementOf = (entry: Entry | undefined): Pick<Entry, 'project' | 'success
   ...(entry?.resumedFrom === undefined ? {} : { resumedFrom: entry.resumedFrom }),
 })
 
+const turnsRunning = new Map<string, string>()
+
+const isMidTurn = async ($: EngineInterface, agentId: string): Promise<boolean> => {
+  if (!turnsRunning.has(agentId)) return false
+  const agents: unknown = await $.agent.list().catch(() => [])
+  return Array.isArray(agents) && (agents as AgentInfo[]).some(one => one?.id === agentId && one.taskStatus === 'running')
+}
+
 const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
+  const isStillWorking = report.status === 'completed' && (await isMidTurn($, report.agentId))
   const filing: Filing =
     report.filing ??
     (report.status === 'completed' || report.report !== ''
@@ -2204,7 +2213,7 @@ const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
         ...filing,
         report: clip(report.report, REPORT_CHARS),
         at: isSame ? entry.at : now,
-        isWorking: false,
+        isWorking: isStillWorking,
         isDismissed: isSame ? entry.isDismissed : entry?.isClosed === true,
         hasNewReply: isSame ? entry.hasNewReply === true : !isShown && report.status !== USER_STOP,
         ...(report.status === USER_STOP ? { isStoppedByUser: true } : {}),
@@ -4264,6 +4273,7 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId !== undefined) cutting.delete(e.agentId)
     if (e.agentId !== undefined) turnsStarted.set(e.agentId, e.turnId)
+    if (e.agentId !== undefined) turnsRunning.set(e.agentId, e.turnId)
     if (e.agentId !== undefined) await forgetActivity($, e.agentId)
     const isHeld = await claimHold($, e.agentId, e.turnId, e.text)
     if (e.agentId !== undefined && !isHeld) {
@@ -4344,6 +4354,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     quietTurns.delete(e.turnId)
     if (e.agentId !== undefined) cutting.delete(e.agentId)
+    if (e.agentId !== undefined && turnsRunning.get(e.agentId) === e.turnId) turnsRunning.delete(e.agentId)
     const wasHeld = e.agentId !== undefined && (await holdOf($, e.agentId))?.turnId === e.turnId
     if (e.agentId !== undefined && wasHeld) await finishHold($, e.agentId)
     const done = await next(e)

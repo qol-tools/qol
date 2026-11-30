@@ -1548,6 +1548,31 @@ test('a resumed switchboard conversation puts its own forks back and tells the o
   expect((store.get('board:switchboard-session') as any[]).map(one => [one.agentId, one.isWorking, one.isInterrupted === true]).sort()).toEqual([['a1', false, false], ['n1', false, false], ['w1', true, false]])
 })
 
+test('a report that lands after the user started the next turn of its fork files the reply and leaves the fork working until that turn ends', async ($, on) => {
+  const store = new Map<string, unknown>()
+  const running = new Set<string>()
+  engine(on, [], [], [], store)
+  on('agent.list', () => ({ value: [...running].map(id => ({ id, status: 'running', taskStatus: 'running' })) }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'race1', 'race-fork: a fork')
+  await spawn($, 'stale1', 'stale-fork: a fork')
+  const rowOf = (agentId: string) => (store.get('board:switchboard-session') as any[]).find(one => one.agentId === agentId)
+  for (const agentId of ['race1', 'stale1']) {
+    await $.turn.start({ text: 'Go.', turnId: `${agentId}-t1`, agentId })
+    await $.turn.complete({ turnId: `${agentId}-t1`, agentId, answer: 'Press Connect.', durationMs: 1, isAborted: false, reason: 'completed' })
+    await $.turn.start({ text: 'what now?', turnId: `${agentId}-t2`, agentId })
+  }
+  running.add('race1')
+  await typed($, notification('race1', 'race-fork: a fork', 'Press Connect.'), 'task-notification')
+  expect(rowOf('race1')).toMatchObject({ isWorking: true, report: 'Press Connect.' })
+  await typed($, notification('stale1', 'stale-fork: a fork', 'Press Connect.'), 'task-notification')
+  expect(rowOf('stale1').isWorking).toBe(false)
+  await $.turn.complete({ turnId: 'race1-t2', agentId: 'race1', answer: 'Approve with MitID.', durationMs: 1, isAborted: false, reason: 'completed' })
+  running.delete('race1')
+  await typed($, notification('race1', 'race-fork: a fork', 'Approve with MitID.'), 'task-notification')
+  expect(rowOf('race1')).toMatchObject({ isWorking: false, report: 'Approve with MitID.' })
+})
+
 test('opening the switchboard skips a fork the agent list still holds, and a reload sends nothing', async ($, on) => {
   const store = new Map<string, unknown>()
   const sent: any[] = []
