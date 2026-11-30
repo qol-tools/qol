@@ -1,5 +1,5 @@
 use futures::channel::oneshot;
-use gpui::{AnyWindowHandle, AsyncApp, AsyncWindowContext};
+use gpui::{AnyWindowHandle, AppContext, AsyncApp, AsyncWindowContext};
 
 pub async fn next_frame(cx: &mut AsyncWindowContext) -> bool {
     let (sent, arrived) = oneshot::channel();
