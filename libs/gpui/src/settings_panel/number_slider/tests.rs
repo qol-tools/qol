@@ -1,7 +1,8 @@
 use super::super::components::SliderStyle;
 use super::numbers::SCRUB_SLOP;
 use super::{
-    number_key, shown_value, NumberEdit, NumberKey, NumberRelease, NumberSlider, NumberSpec, Scrub,
+    number_key, shown_value, stop_number, stop_reading, NumberEdit, NumberKey, NumberRelease,
+    NumberSlider, NumberSpec, Scrub,
 };
 
 const HOLD: NumberSpec = NumberSpec {
@@ -356,4 +357,36 @@ fn a_zero_word_replaces_zero_and_its_unit_until_typing() {
             "text {text:?} value {value} zero {zero:?}"
         );
     }
+}
+
+#[test]
+fn a_stop_list_shows_the_stop_name_and_its_place() {
+    let names = ["compact", "list", "roomy", "icons", "big icons"];
+    let cases = [
+        (0.0, Some(("compact", "1/5"))),
+        (2.0, Some(("roomy", "3/5"))),
+        (3.6, Some(("big icons", "5/5"))),
+        (4.0, Some(("big icons", "5/5"))),
+        (5.0, None),
+    ];
+    for (value, reading) in cases {
+        assert_eq!(
+            stop_reading(&names, value),
+            reading.map(|(name, place)| (name.to_string(), place.into())),
+            "value {value}"
+        );
+    }
+}
+
+#[test]
+fn a_stop_number_spans_every_stop_one_step_apart() {
+    assert_eq!(
+        stop_number(2, 5),
+        NumberSpec {
+            value: 2.0,
+            min: Some(0.0),
+            max: Some(4.0),
+            step: Some(1.0),
+        }
+    );
 }

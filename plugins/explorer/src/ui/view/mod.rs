@@ -40,6 +40,7 @@ use gpui::{
 use qol_gpui::icon::icon;
 use qol_gpui::kit::kit;
 use qol_gpui::scroll_list::SelectionScroll;
+use qol_gpui::settings_panel::number_slider::NumberSlider;
 use qol_gpui::surface::{DragGestureState, SurfaceDismisser};
 use qol_gpui::text_edit::{self, TextField};
 use qol_gpui::theme::{Ground, TextStyle, HEIGHT_CONTROL, HEIGHT_INLINE, LINE, RADIUS_CONTROL};
@@ -105,8 +106,8 @@ pub struct ExplorerView {
     rail_width: f32,
     stop: ViewSize,
     wheeled: f32,
-    slider_hovered: bool,
-    slider_dragging: bool,
+    size_slider: NumberSlider<()>,
+    size_drag: Option<()>,
     waiting: VecDeque<Keystroke>,
     history_key: keys::Repeat,
     drag_gesture: Rc<RefCell<DragGestureState>>,
@@ -159,8 +160,8 @@ impl ExplorerView {
             rail_width: RAIL,
             stop: config.view_size,
             wheeled: 0.0,
-            slider_hovered: false,
-            slider_dragging: false,
+            size_slider: NumberSlider::default(),
+            size_drag: None,
             waiting: VecDeque::new(),
             history_key: keys::Repeat::default(),
             drag_gesture: Rc::new(RefCell::new(DragGestureState::new(DRAG_THRESHOLD))),

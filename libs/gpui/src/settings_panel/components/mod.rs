@@ -580,46 +580,6 @@ pub fn settings_filter_overlay(kit: Kit) -> gpui::Div {
         .bg(rgb(kit.grounds.pane.bg))
 }
 
-pub const SLIDER_TRACK_WIDTH: f32 = 72.0;
-pub const SLIDER_HIT_HEIGHT: f32 = qol_theme::HEIGHT_INLINE;
-
-pub fn settings_slider_track(fill: f32, ground: Ground, press: impl IntoElement) -> gpui::Div {
-    div()
-        .relative()
-        .flex_none()
-        .flex()
-        .items_center()
-        .w(px(SLIDER_TRACK_WIDTH))
-        .h(px(SLIDER_HIT_HEIGHT))
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(qol_theme::SPACE_TIGHT))
-                .rounded_full()
-                .overflow_hidden()
-                .bg(rgba(ground.well.packed()))
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .h_full()
-                        .w(px(fill))
-                        .rounded_full()
-                        .bg(rgb(ground.mark)),
-                ),
-        )
-        .child(press)
-}
-
-pub fn settings_slider_percent(text: impl Into<SharedString>, kit: Kit) -> gpui::Div {
-    div()
-        .text(TextStyle::Code)
-        .text_color(rgb(kit.grounds.pane.soft))
-        .child(text.into())
-}
-
 pub fn settings_arrow(ink: u32) -> gpui::Div {
     div()
         .flex_none()
@@ -736,16 +696,9 @@ pub fn settings_busy_message(
 
 #[cfg(test)]
 mod tests {
-    use super::{tag_ink, RowGround, SettingsValueTone, SLIDER_HIT_HEIGHT, SLIDER_TRACK_WIDTH};
+    use super::{tag_ink, RowGround, SettingsValueTone};
     use crate::kit::Kit;
     use crate::theme::{ThemeMode, DARK_SYSTEM};
-
-    #[test]
-    fn a_slider_press_strip_is_a_comfortable_target_on_the_height_ladder() {
-        assert_eq!(SLIDER_HIT_HEIGHT, 28.0);
-        assert!(qol_theme::HEIGHT_LADDER.contains(&SLIDER_HIT_HEIGHT));
-        assert_eq!(SLIDER_TRACK_WIDTH, 72.0);
-    }
 
     #[test]
     fn row_ground_is_band_only_with_selection_and_body_focus() {

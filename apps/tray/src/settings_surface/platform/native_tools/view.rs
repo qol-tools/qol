@@ -1684,6 +1684,7 @@ impl NativeToolsView {
                 dragging: self.hold_drag == Some(HOLD_FIELD),
                 unit: Some(HOLD_UNIT.into()),
                 zero: Some(HOLD_OFF.into()),
+                stops: None,
             },
             interact,
             row,
