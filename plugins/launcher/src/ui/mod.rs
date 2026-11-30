@@ -354,7 +354,7 @@ impl LauncherView {
 
         self.trail_decay_task_running = true;
         let level = self.state.decayed_momentum();
-        cx.spawn(|this: WeakEntity<LauncherView>, cx: &mut AsyncApp| {
+        cx.spawn(move |this: WeakEntity<LauncherView>, cx: &mut AsyncApp| {
             let async_cx = cx.clone();
             async move {
                 Self::trail_decay_loop(this, async_cx, level).await;
