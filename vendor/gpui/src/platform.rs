@@ -507,6 +507,10 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>);
     fn draw(&self, scene: &Scene);
     fn completed_frame(&self) {}
+    fn frame_requester(&self) -> Option<Rc<dyn Fn()>> {
+        None
+    }
+    fn report_frame_idle(&self, _idle: bool) {}
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
 
     // macOS specific methods
