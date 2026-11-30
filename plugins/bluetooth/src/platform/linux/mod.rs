@@ -938,7 +938,7 @@ async fn ensure_audio_playback_profile(
         }
         PipewireActivation::Stale => {}
     }
-    heal_stale_pipewire_transport(device, address, mode).await?;
+    reset_a2dp_profile(device, address, mode).await?;
     let _ = connect_audio_profile(device, address, mode).await;
     match activate_pipewire_a2dp(address, mode).await? {
         PipewireActivation::Active => Ok(()),
@@ -951,11 +951,7 @@ async fn ensure_audio_playback_profile(
     }
 }
 
-async fn heal_stale_pipewire_transport(
-    device: &Device,
-    address: Address,
-    mode: ConnectionMode,
-) -> Result<()> {
+async fn reset_a2dp_profile(device: &Device, address: Address, mode: ConnectionMode) -> Result<()> {
     let profile = Uuid::from_u16(AUDIO_SINK_PROFILE);
     device.disconnect_profile(&profile).await.with_context(|| {
         format!(
