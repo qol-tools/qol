@@ -385,19 +385,7 @@ pub(super) fn output_format_label(path: &Path) -> String {
 }
 
 pub(super) fn resolve_command(command: &str) -> Option<PathBuf> {
-    let mut dirs = env::var_os("PATH")
-        .map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
-        .unwrap_or_default();
-    dirs.extend([
-        PathBuf::from("/usr/bin"),
-        PathBuf::from("/usr/sbin"),
-        PathBuf::from("/bin"),
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ]);
-    dirs.into_iter()
-        .map(|dir| dir.join(command))
-        .find(|path| path.is_file())
+    qol_process::locate(command).ok()
 }
 
 pub fn list_audio_sources() -> Vec<crate::platform::AudioDevice> {

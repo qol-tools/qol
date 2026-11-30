@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -194,14 +193,7 @@ fn run_live_apply(tool: &str, args: &[&str]) -> bool {
 }
 
 fn tool_available(name: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|dir| {
-        std::fs::metadata(dir.join(name))
-            .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-            .unwrap_or(false)
-    })
+    qol_process::locate(name).is_ok()
 }
 
 fn is_x11_session() -> bool {

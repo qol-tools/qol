@@ -53,11 +53,5 @@ fn data_dirs() -> Vec<PathBuf> {
 }
 
 fn on_path(program: &str) -> Option<PathBuf> {
-    let path = Path::new(program);
-    if path.is_absolute() {
-        return path.is_file().then(|| path.to_path_buf());
-    }
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|dir| dir.join(program))
-        .find(|candidate| candidate.is_file())
+    qol_process::locate(program).ok()
 }

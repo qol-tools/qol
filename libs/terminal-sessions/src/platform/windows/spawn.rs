@@ -8,9 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use qol_windowing::platform::windows::Window;
 
-use super::launch::{
-    launcher_args, plain_path, resolve_program, terminal_args, LaunchSpec, LaunchTag,
-};
+use super::launch::{launcher_args, plain_path, terminal_args, LaunchSpec, LaunchTag};
 use super::report::{
     candidate_roots, image_stem, listed, process_table, tagged, ProcessEntry, Root,
 };
@@ -112,10 +110,7 @@ fn write_spec(path: &Path, spec: &LaunchSpec) -> io::Result<()> {
 }
 
 fn terminal() -> Option<PathBuf> {
-    let path = std::env::var("PATH").ok();
-    resolve_program(TERMINAL, path.as_deref(), None, |file| {
-        std::fs::symlink_metadata(file).is_ok()
-    })
+    qol_process::locate(TERMINAL).ok()
 }
 
 fn is_terminal_window(window: Window) -> bool {

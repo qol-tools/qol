@@ -71,6 +71,5 @@ pub(crate) fn lenient(program: &str, args: &[&str]) -> String {
 }
 
 pub(crate) fn found(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+    qol_process::locate(program).is_ok()
 }

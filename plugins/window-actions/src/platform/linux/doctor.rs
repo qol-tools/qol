@@ -1,6 +1,5 @@
 use std::env;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use qol_headless::DoctorCheckResult;
 use serde_json::json;
@@ -85,29 +84,7 @@ fn is_cinnamon_desktop(desktop: &str) -> bool {
 }
 
 fn resolve_command(command: &str) -> Option<PathBuf> {
-    command_search_dirs()
-        .into_iter()
-        .map(|dir| dir.join(command))
-        .find(|path| is_executable_file(path))
-}
-
-fn command_search_dirs() -> Vec<PathBuf> {
-    let mut dirs = env::var_os("PATH")
-        .map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
-        .unwrap_or_default();
-    dirs.extend([
-        PathBuf::from("/usr/bin"),
-        PathBuf::from("/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ]);
-    dirs
-}
-
-fn is_executable_file(path: &Path) -> bool {
-    let Ok(metadata) = path.metadata() else {
-        return false;
-    };
-    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    qol_process::locate(command).ok()
 }
 
 #[cfg(test)]

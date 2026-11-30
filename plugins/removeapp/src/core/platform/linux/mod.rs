@@ -63,10 +63,10 @@ struct ToolPaths {
 impl ToolPaths {
     fn discover() -> ToolPaths {
         ToolPaths {
-            dpkg_query: resolve_tool(&["/usr/bin/dpkg-query", "/bin/dpkg-query"]),
-            apt_get: resolve_tool(&["/usr/bin/apt-get", "/bin/apt-get"]),
-            pkexec: resolve_tool(&["/usr/bin/pkexec", "/bin/pkexec"]),
-            flatpak: resolve_tool(&["/usr/bin/flatpak", "/bin/flatpak"]),
+            dpkg_query: resolve_tool("dpkg-query"),
+            apt_get: resolve_tool("apt-get"),
+            pkexec: resolve_tool("pkexec"),
+            flatpak: resolve_tool("flatpak"),
         }
     }
 }
@@ -533,11 +533,12 @@ impl AppPlatform for Platform {
     }
 }
 
-fn resolve_tool(candidates: &[&str]) -> Option<PathBuf> {
-    candidates
-        .iter()
-        .map(PathBuf::from)
-        .find(|path| path.is_file())
+fn resolve_tool(name: &str) -> Option<PathBuf> {
+    let known = [
+        PathBuf::from("/usr/bin").join(name),
+        PathBuf::from("/bin").join(name),
+    ];
+    qol_process::locate_privileged(name, &known).ok()
 }
 
 fn string_args(args: &[&str]) -> Vec<OsString> {

@@ -70,10 +70,7 @@ fn parse_args(args: &[OsString]) -> Result<Option<String>> {
 }
 
 fn installed(program: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
+    qol_process::locate(program).is_ok()
 }
 
 fn catalog_models(catalog: &CliModelCatalog) -> Vec<String> {

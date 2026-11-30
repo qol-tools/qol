@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -66,13 +65,7 @@ fn installed(is_installed: impl Fn(&str) -> bool) -> Vec<Locker> {
 }
 
 fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|directory| is_file(&directory.join(program)))
-    })
-}
-
-fn is_file(path: &Path) -> bool {
-    path.metadata().is_ok_and(|metadata| metadata.is_file())
+    qol_process::locate(program).is_ok()
 }
 
 fn run(locker: Locker) -> Result<()> {
