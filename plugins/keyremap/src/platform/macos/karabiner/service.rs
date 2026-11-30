@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
@@ -7,7 +6,7 @@ use serde_json::{json, Value};
 use super::compile::ACTIVE_VARIABLE;
 use super::hotkeys::held_variables;
 use super::store::Store;
-use super::CLI_PATH;
+use super::{cli_path, cli_path_beside, cli_places};
 use crate::platform::macos::input::selection::Availability;
 
 const CORE_SERVICE: &str = "Karabiner-Core-Service";
@@ -24,7 +23,7 @@ pub(crate) struct Probe {
 pub(crate) fn probe(store: &Store) -> Probe {
     let core_pid = core_service_pid();
     let availability = availability(
-        Path::new(CLI_PATH).exists(),
+        cli_path_beside(core_pid).is_some(),
         core_pid,
         store.read_document().ok().as_ref(),
     );
@@ -43,6 +42,15 @@ pub(crate) fn availability(
         what: what.to_string(),
         fix: fix.to_string(),
     };
+    if !installed && core_pid.is_some() {
+        return missing(
+            "karabiner_cli",
+            &format!(
+                "Karabiner-Elements runs but its karabiner_cli is in none of: {}; update Key Remap",
+                cli_places()
+            ),
+        );
+    }
     if !installed {
         return missing("Karabiner-Elements", INSTALL_FIX);
     }
@@ -110,11 +118,12 @@ pub(crate) fn reset_variables(active: bool) -> Result<()> {
 
 fn set_variables(variables: &Value) -> Result<()> {
     let variables = variables.to_string();
-    let output = Command::new(CLI_PATH)
+    let cli = cli_path().context("karabiner_cli is not installed")?;
+    let output = Command::new(&cli)
         .arg("--set-variables")
         .arg(&variables)
         .output()
-        .with_context(|| format!("could not run {CLI_PATH}"))?;
+        .with_context(|| format!("could not run {}", cli.display()))?;
     if !output.status.success() {
         bail!(
             "karabiner_cli --set-variables {variables} failed: {}",
@@ -139,7 +148,8 @@ mod tests {
     fn each_missing_piece_names_its_fix() {
         let ready = document(json!([]));
         let cases = [
-            (false, Some(7), Some(&ready), "brew install"),
+            (false, None, Some(&ready), "brew install"),
+            (false, Some(7), Some(&ready), "update Key Remap"),
             (
                 true,
                 None,

@@ -5,6 +5,7 @@ mod hid_helper;
 mod input;
 mod karabiner;
 mod layout;
+mod running;
 mod secure_input;
 mod tap;
 mod virtual_hid;

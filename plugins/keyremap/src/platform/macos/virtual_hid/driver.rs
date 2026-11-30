@@ -1,6 +1,7 @@
+use std::path::Path;
 use std::process::Command;
 
-use super::{OWN_DAEMON_LABEL, PQRS_DAEMON_LABEL};
+use super::PQRS_DAEMON_BINARY;
 use crate::platform::macos::doctor::{DriverState, ExtensionState, Probe};
 
 const PACKAGE_ID: &str = "org.pqrs.Karabiner-DriverKit-VirtualHIDDevice";
@@ -30,21 +31,10 @@ pub(crate) fn driver_state() -> Probe<DriverState> {
 }
 
 pub(crate) fn daemon_running() -> Probe<bool> {
-    for label in [PQRS_DAEMON_LABEL, OWN_DAEMON_LABEL] {
-        match Command::new("/bin/launchctl")
-            .args(["print", &format!("system/{label}")])
-            .output()
-        {
-            Ok(output) if output.status.success() => {
-                if parse_launchd_running(&String::from_utf8_lossy(&output.stdout)) {
-                    return Probe::Known(true);
-                }
-            }
-            Ok(_) => {}
-            Err(error) => return Probe::Unknown(format!("could not run launchctl: {error}")),
-        }
+    match crate::platform::macos::running::pid_running(Path::new(PQRS_DAEMON_BINARY)) {
+        Ok(pid) => Probe::Known(pid.is_some()),
+        Err(error) => Probe::Unknown(format!("could not list processes: {error}")),
     }
-    Probe::Known(false)
 }
 
 fn parse_pkg_version(output: &str) -> Option<String> {
@@ -67,10 +57,6 @@ fn parse_extension_state(output: &str) -> ExtensionState {
     } else {
         ExtensionState::NotActivated
     }
-}
-
-fn parse_launchd_running(output: &str) -> bool {
-    output.lines().any(|line| line.trim() == "state = running")
 }
 
 #[cfg(test)]
@@ -99,15 +85,5 @@ mod tests {
             parse_extension_state("0 extension(s)\n"),
             ExtensionState::Missing
         );
-    }
-
-    #[test]
-    fn a_running_launchd_job_says_so() {
-        assert!(parse_launchd_running(
-            "system/x = {\n\tstate = running\n\tpid = 10\n}"
-        ));
-        assert!(!parse_launchd_running(
-            "system/x = {\n\tstate = not running\n}"
-        ));
     }
 }
