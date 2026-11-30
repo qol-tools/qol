@@ -38,11 +38,11 @@ impl DoctorCheck for PluginStalenessCheck {
         if findings.is_empty() {
             return CheckReport::ok("no plugin staleness detected".to_string());
         }
-        CheckReport::warn(format_message(&findings), ID, heal_fixes(&findings))
+        CheckReport::warn(format_message(&findings), ID, fix_actions_for(&findings))
     }
 }
 
-fn heal_fixes(findings: &[Finding]) -> Vec<FixAction> {
+fn fix_actions_for(findings: &[Finding]) -> Vec<FixAction> {
     let rebuild_ids: Vec<String> = findings
         .iter()
         .filter_map(|finding| match finding {
@@ -338,7 +338,7 @@ mod tests {
             },
         ];
         assert_eq!(
-            heal_fixes(&findings),
+            fix_actions_for(&findings),
             vec![FixAction::HealDevLinkedPlugins {
                 rebuild_ids: vec!["plugin-b".into(), "plugin-c".into()],
             }],
@@ -351,7 +351,7 @@ mod tests {
             plugin_id: "plugin-b".into(),
         }];
         assert_eq!(
-            heal_fixes(&findings),
+            fix_actions_for(&findings),
             vec![FixAction::HealDevLinkedPlugins {
                 rebuild_ids: Vec::new(),
             }],
@@ -365,7 +365,7 @@ mod tests {
             plugin_id: "plugin-a".into(),
             sibling_path: PathBuf::from("/ws/plugin-a"),
         }];
-        assert!(heal_fixes(&findings).is_empty());
+        assert!(fix_actions_for(&findings).is_empty());
     }
 
     #[test]

@@ -16,7 +16,7 @@ mod scope;
 use anyhow::{anyhow, bail, Context, Result};
 use qol_profile_sync::{
     backup_file_path, build_status, list_backup_entries, load_state_file, load_sync_target,
-    load_toggles, reconcile, repair_profile_schema, save_state_file, write_conflict_backup,
+    load_toggles, migrate_profile_schema, reconcile, save_state_file, write_conflict_backup,
     GitRepo, PullOutcome, ResolvableConflict, SignatureSpec, SyncIncident, SyncIncidentKind,
     SyncLock, SyncPaths, SyncStateFile, SyncStatus, SyncTarget,
 };
@@ -141,7 +141,7 @@ fn sync_profile() -> Result<SyncOutcome> {
     qol_profile_sync::ensure_gitignore(&repo_path)
         .with_context(|| format!("write {}/.gitignore", repo_path.display()))?;
 
-    if repair_profile_schema(&repo_path)? {
+    if migrate_profile_schema(&repo_path)? {
         repo.commit_all("repair profile schema", &SignatureSpec::default_for_cli())?;
     }
     repo.commit_all("manual sync", &SignatureSpec::default_for_cli())?;
@@ -306,7 +306,7 @@ fn write_merged_profile(repo_path: &Path, merged: &BTreeMap<String, Value>) -> R
         std::fs::write(&path, format!("{text}\n"))
             .with_context(|| format!("write merged {}", path.display()))?;
     }
-    repair_profile_schema(repo_path)?;
+    migrate_profile_schema(repo_path)?;
     Ok(())
 }
 

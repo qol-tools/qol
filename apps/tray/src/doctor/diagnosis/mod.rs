@@ -215,12 +215,14 @@ pub(super) fn apply_fix(action: &FixAction) -> Result<()> {
             }
         }
         #[cfg(feature = "dev")]
-        FixAction::HealDevLinkedPlugins { rebuild_ids } => heal_dev_linked_plugins(rebuild_ids),
+        FixAction::HealDevLinkedPlugins { rebuild_ids } => {
+            rebuild_and_reload_dev_linked_plugins(rebuild_ids)
+        }
     }
 }
 
 #[cfg(feature = "dev")]
-fn heal_dev_linked_plugins(rebuild_ids: &[String]) -> Result<()> {
+fn rebuild_and_reload_dev_linked_plugins(rebuild_ids: &[String]) -> Result<()> {
     if !rebuild_ids.is_empty() {
         rebuild_dev_linked_plugins(rebuild_ids)?;
     }

@@ -555,7 +555,7 @@ fn cmd_doctor(args: &[OsString]) -> Result<()> {
     Ok(())
 }
 
-fn repair_legacy_cleanup_reports(
+fn migrate_legacy_cleanup_reports(
     environments: &[ResolvedEnvironment],
 ) -> Result<CleanupRepairSummary> {
     let inventory = qol_dev_env::scan_inventory(environments);
@@ -615,7 +615,7 @@ fn repair_legacy_cleanup_reports(
     let mut repaired = 0;
     for path in report_paths {
         if matches!(
-            qol_dev_env::repair_legacy_cleanup_report(&path)?,
+            qol_dev_env::migrate_legacy_cleanup_report(&path)?,
             qol_dev_env::LegacyCleanupRepair::Repaired { .. }
         ) {
             repaired += 1;
@@ -636,7 +636,7 @@ fn repair_cleanup_reports(
     environments: &[ResolvedEnvironment],
 ) -> Result<(CleanupRepairSummary, dev_resources::ReservedResources)> {
     let swept = sweep_stale_launch_lanes(environments)?;
-    let mut cleanup = repair_legacy_cleanup_reports(environments)?;
+    let mut cleanup = migrate_legacy_cleanup_reports(environments)?;
     reconcile_for_admission()?;
     flow::reconcile_all()?;
     let reserved = dev_env::reconcile_resources()?;
@@ -3531,7 +3531,7 @@ mod tests {
         .unwrap();
         let environments = vec![resolved_environment(temp.path())];
 
-        let result = repair_legacy_cleanup_reports(&environments).unwrap();
+        let result = migrate_legacy_cleanup_reports(&environments).unwrap();
 
         assert_eq!(result.repaired, 1);
         assert_eq!(cleanup_warning_count(&environments), 0);

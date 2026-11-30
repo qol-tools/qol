@@ -1,5 +1,9 @@
 use anyhow::{Context, Result};
 use qol_apps::tray_install::InstallProfile;
+use qol_host_fixes::heal::{
+    self, Detection, Evidence, Heal, Outcome, Placement, Policy, Repaired, Runner, Subject, Tier,
+    Trigger,
+};
 use std::path::{Path, PathBuf};
 
 use self::desktop_entry::format_desktop_exec_command;
@@ -123,18 +127,71 @@ fn remove_development_install(binary_path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn icon_apps_dir(data_dir: &Path, size: u32) -> PathBuf {
+    data_dir
+        .join("icons")
+        .join("hicolor")
+        .join(format!("{size}x{size}"))
+        .join("apps")
+}
+
 fn install_icons(data_dir: &Path) -> Result<bool> {
     let mut changed = false;
     for (size, data) in ICONS {
-        let icon_dir = data_dir
-            .join("icons")
-            .join("hicolor")
-            .join(format!("{size}x{size}"))
-            .join("apps");
+        let icon_dir = icon_apps_dir(data_dir, size);
         std::fs::create_dir_all(&icon_dir)?;
         changed |= write_if_changed(&icon_dir.join("qol-tray.png"), data)?;
     }
     Ok(changed)
+}
+
+struct IconHeal {
+    data_dir: PathBuf,
+}
+
+impl Heal for IconHeal {
+    fn id(&self) -> &'static str {
+        "desktop.app_icons"
+    }
+
+    fn context(&self) -> heal::Context {
+        heal::Context::Desktop
+    }
+
+    fn triggers(&self) -> &'static [Trigger] {
+        &[Trigger::Startup]
+    }
+
+    fn tier(&self) -> Tier {
+        Tier::Automatic
+    }
+
+    fn residency(&self) -> Placement {
+        Placement::Anywhere
+    }
+
+    fn detect(&self, _why: &Trigger) -> Detection {
+        let stale: Vec<Subject> = ICONS
+            .iter()
+            .filter(|(size, data)| {
+                let path = icon_apps_dir(&self.data_dir, *size).join("qol-tray.png");
+                !std::fs::read(path).is_ok_and(|existing| existing == *data)
+            })
+            .map(|(size, _)| Subject::new(*size, format!("{size}x{size}")))
+            .collect();
+        if stale.is_empty() {
+            Detection::Healthy
+        } else {
+            Detection::Broken(Evidence::new(stale, Vec::new()))
+        }
+    }
+
+    fn repair(&self, evidence: &Evidence) -> Result<Repaired> {
+        install_icons(&self.data_dir)?;
+        Ok(Repaired {
+            subjects: evidence.repairable.len(),
+        })
+    }
 }
 
 fn install_desktop_entry(binary_path: &Path) -> Result<()> {
@@ -167,12 +224,17 @@ fn ensure_linux_desktop_entries(
 }
 
 fn heal_icons() -> bool {
-    xdg_data_home()
-        .and_then(|data_dir| install_icons(&data_dir))
-        .unwrap_or_else(|error| {
+    let data_dir = match xdg_data_home() {
+        Ok(data_dir) => data_dir,
+        Err(error) => {
             log::warn!("app icon self-heal failed: {error:#}");
-            false
-        })
+            return false;
+        }
+    };
+    Runner::new(Policy::once())
+        .run(&IconHeal { data_dir }, &Trigger::Startup)
+        .iter()
+        .any(|record| record.outcome == Outcome::Healed)
 }
 
 fn write_desktop_entries(
@@ -256,6 +318,41 @@ fn refresh_caches() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_icon_heal_meets_the_contract() {
+        heal::conformance(&IconHeal {
+            data_dir: PathBuf::new(),
+        });
+    }
+
+    #[test]
+    fn the_icon_heal_rewrites_only_missing_or_stale_icons() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let icons = IconHeal {
+            data_dir: temp.path().to_path_buf(),
+        };
+        let Detection::Broken(evidence) = icons.detect(&Trigger::Startup) else {
+            panic!("an empty data dir has no icons");
+        };
+        assert_eq!(evidence.repairable.len(), ICONS.len());
+
+        assert!(install_icons(temp.path()).expect("install icons"));
+        assert_eq!(icons.detect(&Trigger::Startup), Detection::Healthy);
+
+        let (size, _) = ICONS[0];
+        std::fs::write(
+            icon_apps_dir(temp.path(), size).join("qol-tray.png"),
+            b"stale",
+        )
+        .expect("corrupt icon");
+        let Detection::Broken(evidence) = icons.detect(&Trigger::Startup) else {
+            panic!("a stale icon is drift");
+        };
+        assert_eq!(evidence.repairable, vec![Subject::new(size, "16x16")]);
+        icons.repair(&evidence).expect("repair icons");
+        assert_eq!(icons.detect(&Trigger::Startup), Detection::Healthy);
+    }
 
     #[test]
     fn desktop_entry_launches_the_tray_without_a_url_scheme() {

@@ -1,3 +1,7 @@
+use qol_host_fixes::heal::{
+    Context, Detection, Evidence, Heal, Placement, Policy, Repaired, Runner, Subject, Tier, Trigger,
+};
+use std::cell::RefCell;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -294,18 +298,184 @@ pub fn set_selected_worktree(
     })
 }
 
-/// Re-align the autostart artifact with the persisted selection without
-/// changing the selection itself. Shadow generations skip the startup heal
-/// because the predecessor still owns the host surface when they boot, so
-/// promotion must reconcile the moment ownership transfers.
-pub fn repair_autostart_for_selection(
+struct HealState {
+    report: HealReport,
+    target: Option<BootTarget>,
+    clear_selection: bool,
+}
+
+struct BootSelectionHeal<'a> {
+    env: &'a dyn crate::installer::BootEnvironment,
+    config_dir: &'a Path,
+    lister: &'a dyn WorktreeLister,
+    probe: &'a dyn BinaryProbe,
+    state: RefCell<HealState>,
+}
+
+impl<'a> BootSelectionHeal<'a> {
+    fn new(
+        env: &'a dyn crate::installer::BootEnvironment,
+        config_dir: &'a Path,
+        lister: &'a dyn WorktreeLister,
+        probe: &'a dyn BinaryProbe,
+    ) -> Self {
+        Self {
+            env,
+            config_dir,
+            lister,
+            probe,
+            state: RefCell::new(HealState {
+                report: HealReport {
+                    events: Vec::new(),
+                    actions: Vec::new(),
+                    failures: Vec::new(),
+                },
+                target: None,
+                clear_selection: false,
+            }),
+        }
+    }
+
+    fn into_report(self) -> HealReport {
+        self.state.into_inner().report
+    }
+}
+
+impl Heal for BootSelectionHeal<'_> {
+    fn id(&self) -> &'static str {
+        "autostart.boot_selection"
+    }
+
+    fn context(&self) -> Context {
+        Context::Autostart
+    }
+
+    fn triggers(&self) -> &'static [Trigger] {
+        &[Trigger::Startup, Trigger::Promoted]
+    }
+
+    fn tier(&self) -> Tier {
+        Tier::Automatic
+    }
+
+    fn residency(&self) -> Placement {
+        Placement::Anywhere
+    }
+
+    fn detect(&self, _why: &Trigger) -> Detection {
+        let (target, events) = match resolve(self.env, self.config_dir, self.lister, self.probe) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                self.state.borrow_mut().report.failures.push(
+                    HealFailure::ResolveBootTargetFailed {
+                        error: error.to_string(),
+                    },
+                );
+                return Detection::NotApplicable;
+            }
+        };
+        let clear_selection = events
+            .iter()
+            .any(|e| matches!(e, DriftEvent::IgnoredDevMarker { .. }));
+        let autostart_disagrees = events
+            .iter()
+            .any(|e| matches!(e, DriftEvent::AutostartTargetDisagrees { .. }));
+        let mut state = self.state.borrow_mut();
+        state.report.events = events;
+        state.target = Some(target);
+        state.clear_selection = clear_selection;
+        if clear_selection || autostart_disagrees {
+            Detection::Broken(Evidence::new(
+                vec![Subject::new(0, "autostart entry")],
+                Vec::new(),
+            ))
+        } else {
+            Detection::Healthy
+        }
+    }
+
+    fn repair(&self, _evidence: &Evidence) -> anyhow::Result<Repaired> {
+        let target_branch = if self.state.borrow().clear_selection {
+            None
+        } else {
+            read_marker(self.config_dir)
+        };
+        let set_report = set_selected_worktree(
+            self.env,
+            self.config_dir,
+            target_branch.as_deref(),
+            self.lister,
+            self.probe,
+        );
+        let mut state = self.state.borrow_mut();
+        match set_report {
+            Ok(set_report) => {
+                if set_report.cleared_selection {
+                    let branch = state
+                        .report
+                        .events
+                        .iter()
+                        .find_map(|e| match e {
+                            DriftEvent::SelectionMissingFromWorktreeList { branch }
+                            | DriftEvent::IgnoredDevMarker { branch } => Some(branch.clone()),
+                            DriftEvent::SelectionBinaryNotBuilt { .. }
+                            | DriftEvent::AutostartTargetDisagrees { .. } => None,
+                        })
+                        .unwrap_or_default();
+                    state
+                        .report
+                        .actions
+                        .push(HealAction::ClearedSelection { branch });
+                }
+                if set_report.wrote_autostart {
+                    state.report.actions.push(HealAction::WroteAutostart {
+                        binary: set_report.target.binary().to_path_buf(),
+                    });
+                }
+                Ok(Repaired { subjects: 1 })
+            }
+            Err(error) => {
+                let binary = state
+                    .target
+                    .as_ref()
+                    .map(|target| target.binary().to_path_buf())
+                    .unwrap_or_default();
+                state
+                    .report
+                    .failures
+                    .push(HealFailure::WriteAutostartFailed {
+                        binary,
+                        error: error.to_string(),
+                    });
+                Err(error)
+            }
+        }
+    }
+}
+
+fn run_boot_selection_heal(
     env: &dyn crate::installer::BootEnvironment,
     config_dir: &Path,
     lister: &dyn WorktreeLister,
     probe: &dyn BinaryProbe,
-) -> anyhow::Result<SetSelectedReport> {
-    let marker = read_marker(config_dir);
-    set_selected_worktree(env, config_dir, marker.as_deref(), lister, probe)
+    why: Trigger,
+) -> HealReport {
+    let heal = BootSelectionHeal::new(env, config_dir, lister, probe);
+    Runner::new(Policy::once()).run(&heal, &why);
+    heal.into_report()
+}
+
+/// Re-align the autostart artifact with the persisted selection without
+/// changing the selection itself. Shadow generations skip the startup heal
+/// because the predecessor still owns the host surface when they boot, so
+/// promotion must reconcile the moment ownership transfers.
+pub fn heal_drift_after_promotion(
+    env: &dyn crate::installer::BootEnvironment,
+    config_dir: &Path,
+    lister: &dyn WorktreeLister,
+    probe: &dyn BinaryProbe,
+) -> HealReport {
+    run_boot_selection_heal(env, config_dir, lister, probe, Trigger::Promoted)
 }
 
 /// Runs resolve, observes drift events, applies the healing matrix:
@@ -323,73 +493,7 @@ pub fn heal_drift_on_startup(
     lister: &dyn WorktreeLister,
     probe: &dyn BinaryProbe,
 ) -> HealReport {
-    let (resolved_target, events) = match resolve(env, config_dir, lister, probe) {
-        Ok(resolved) => resolved,
-        Err(error) => {
-            return HealReport {
-                events: Vec::new(),
-                actions: Vec::new(),
-                failures: vec![HealFailure::ResolveBootTargetFailed {
-                    error: error.to_string(),
-                }],
-            }
-        }
-    };
-    let mut report = HealReport {
-        events: events.clone(),
-        actions: Vec::new(),
-        failures: Vec::new(),
-    };
-    if events.is_empty() {
-        return report;
-    }
-
-    let clear_selection = events
-        .iter()
-        .any(|e| matches!(e, DriftEvent::IgnoredDevMarker { .. }));
-    let autostart_disagrees = events
-        .iter()
-        .any(|e| matches!(e, DriftEvent::AutostartTargetDisagrees { .. }));
-
-    if !(clear_selection || autostart_disagrees) {
-        return report;
-    }
-
-    let target_branch = if clear_selection {
-        None
-    } else {
-        read_marker(config_dir)
-    };
-
-    match set_selected_worktree(env, config_dir, target_branch.as_deref(), lister, probe) {
-        Ok(set_report) => {
-            if set_report.cleared_selection {
-                let branch = events
-                    .iter()
-                    .find_map(|e| match e {
-                        DriftEvent::SelectionMissingFromWorktreeList { branch }
-                        | DriftEvent::IgnoredDevMarker { branch } => Some(branch.clone()),
-                        _ => None,
-                    })
-                    .unwrap_or_default();
-                report.actions.push(HealAction::ClearedSelection { branch });
-            }
-            if set_report.wrote_autostart {
-                report.actions.push(HealAction::WroteAutostart {
-                    binary: set_report.target.binary().to_path_buf(),
-                });
-            }
-        }
-        Err(e) => {
-            let binary = resolved_target.binary().to_path_buf();
-            report.failures.push(HealFailure::WriteAutostartFailed {
-                binary,
-                error: e.to_string(),
-            });
-        }
-    }
-
-    report
+    run_boot_selection_heal(env, config_dir, lister, probe, Trigger::Startup)
 }
 
 #[cfg(test)]
@@ -835,9 +939,20 @@ mod set_tests {
         let probe = InMemoryBinaryProbe {
             existing: [PathBuf::from(&binary_path)].into_iter().collect(),
         };
-        let r = repair_autostart_for_selection(&env, tmp.path(), &lister, &probe).unwrap();
-        assert!(r.wrote_autostart, "stale autostart must be rewritten");
-        assert!(!r.cleared_selection, "repair must never clear the marker");
+        let r = heal_drift_after_promotion(&env, tmp.path(), &lister, &probe);
+        assert!(r.failures.is_empty());
+        assert!(
+            r.actions.contains(&HealAction::WroteAutostart {
+                binary: PathBuf::from(&binary_path)
+            }),
+            "stale autostart must be rewritten"
+        );
+        assert!(
+            !r.actions
+                .iter()
+                .any(|action| matches!(action, HealAction::ClearedSelection { .. })),
+            "repair must never clear the marker"
+        );
         assert_eq!(
             env.read_autostart_state().unwrap().into_target(),
             Some(PathBuf::from(&binary_path)),
@@ -855,7 +970,7 @@ mod set_tests {
         let tmp = TempDir::new().unwrap();
         let env = InMemoryBootEnvironment::new(PathBuf::from("/main"), true)
             .with_autostart(PathBuf::from(binary_in_worktree("/wt")));
-        let r = repair_autostart_for_selection(
+        let r = heal_drift_after_promotion(
             &env,
             tmp.path(),
             &InMemoryWorktreeLister {
@@ -864,9 +979,12 @@ mod set_tests {
             &InMemoryBinaryProbe {
                 existing: Default::default(),
             },
-        )
-        .unwrap();
-        assert!(r.wrote_autostart);
+        );
+        assert!(r.failures.is_empty());
+        assert!(r
+            .actions
+            .iter()
+            .any(|action| matches!(action, HealAction::WroteAutostart { .. })));
         assert_eq!(
             env.read_autostart_state().unwrap().into_target(),
             Some(PathBuf::from("/main")),
@@ -879,7 +997,7 @@ mod set_tests {
         let tmp = TempDir::new().unwrap();
         let env = InMemoryBootEnvironment::new(PathBuf::from("/main"), true)
             .with_autostart(PathBuf::from("/main"));
-        let r = repair_autostart_for_selection(
+        let r = heal_drift_after_promotion(
             &env,
             tmp.path(),
             &InMemoryWorktreeLister {
@@ -888,10 +1006,9 @@ mod set_tests {
             &InMemoryBinaryProbe {
                 existing: Default::default(),
             },
-        )
-        .unwrap();
-        assert!(!r.wrote_autostart, "aligned state must not be rewritten");
-        assert!(!r.cleared_selection);
+        );
+        assert!(r.failures.is_empty());
+        assert!(r.actions.is_empty(), "aligned state must not be rewritten");
     }
 
     #[test]
@@ -913,10 +1030,10 @@ mod set_tests {
 
         let selected =
             set_selected_worktree(&env, tmp.path(), Some("feat-x"), &lister, &probe).unwrap();
-        let repaired = repair_autostart_for_selection(&env, tmp.path(), &lister, &probe).unwrap();
+        let repaired = heal_drift_after_promotion(&env, tmp.path(), &lister, &probe);
 
         assert!(!selected.wrote_autostart);
-        assert!(!repaired.wrote_autostart);
+        assert!(repaired.actions.is_empty());
         assert_eq!(read_marker(tmp.path()).as_deref(), Some("feat-x"));
         assert_eq!(*env.autostart.lock().unwrap(), Some(PathBuf::from("/main")));
     }
@@ -941,10 +1058,10 @@ mod set_tests {
 
         let selected =
             set_selected_worktree(&env, tmp.path(), Some("feat-x"), &lister, &probe).unwrap();
-        let repaired = repair_autostart_for_selection(&env, tmp.path(), &lister, &probe).unwrap();
+        let repaired = heal_drift_after_promotion(&env, tmp.path(), &lister, &probe);
 
         assert!(!selected.wrote_autostart);
-        assert!(!repaired.wrote_autostart);
+        assert!(repaired.actions.is_empty());
         assert_eq!(read_marker(tmp.path()).as_deref(), Some("feat-x"));
         assert_eq!(*env.autostart.lock().unwrap(), Some(production));
     }
@@ -1127,6 +1244,16 @@ mod heal_tests {
     fn write_marker(dir: &Path, value: &str) {
         std::fs::create_dir_all(dir.join("dev")).unwrap();
         std::fs::write(dir.join("dev/active-worktree.txt"), value).unwrap();
+    }
+
+    #[test]
+    fn the_heal_meets_the_contract() {
+        let tmp = TempDir::new().unwrap();
+        let env = InMemoryBootEnvironment::new(PathBuf::from("/main"), true);
+        let lister = empty_lister();
+        let probe = empty_probe();
+        let heal = BootSelectionHeal::new(&env, tmp.path(), &lister, &probe);
+        qol_host_fixes::heal::conformance(&heal);
     }
 
     #[test]

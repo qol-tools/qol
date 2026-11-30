@@ -1,4 +1,9 @@
-pub const REGISTERED_IDS: &[&str] = &["input.stuck_keys", "display.compositor_sync"];
+pub const REGISTERED_IDS: &[&str] = &[
+    "input.stuck_keys",
+    "display.compositor_sync",
+    "autostart.boot_selection",
+    "desktop.app_icons",
+];
 
 #[cfg(test)]
 mod tests {

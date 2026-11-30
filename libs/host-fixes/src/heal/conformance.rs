@@ -2,7 +2,11 @@ use super::{Heal, Tier, Trigger, REGISTERED_IDS};
 
 fn is_clock(trigger: &Trigger) -> bool {
     match trigger {
-        Trigger::Startup | Trigger::Event(_) | Trigger::Marked | Trigger::UserRequested => false,
+        Trigger::Startup
+        | Trigger::Event(_)
+        | Trigger::Promoted
+        | Trigger::Marked
+        | Trigger::UserRequested => false,
     }
 }
 
