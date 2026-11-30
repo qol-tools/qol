@@ -1,6 +1,4 @@
 use std::env;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
 
 use qol_headless::DoctorCheckResult;
 use serde_json::json;
@@ -17,7 +15,11 @@ pub(crate) fn platform_supported_check() -> DoctorCheckResult {
 pub(crate) fn required_binaries_check() -> DoctorCheckResult {
     let found = REQUIRED_BINARIES
         .iter()
-        .filter_map(|name| resolve_command(name).map(|path| ((*name).to_string(), path)))
+        .filter_map(|name| {
+            qol_process::locate(name)
+                .ok()
+                .map(|path| ((*name).to_string(), path))
+        })
         .collect::<Vec<_>>();
     let missing = REQUIRED_BINARIES
         .iter()
@@ -82,32 +84,6 @@ fn is_cinnamon_desktop(desktop: &str) -> bool {
     desktop
         .split(':')
         .any(|name| name.to_ascii_lowercase().contains("cinnamon"))
-}
-
-fn resolve_command(command: &str) -> Option<PathBuf> {
-    command_search_dirs()
-        .into_iter()
-        .map(|dir| dir.join(command))
-        .find(|path| is_executable_file(path))
-}
-
-fn command_search_dirs() -> Vec<PathBuf> {
-    let mut dirs = env::var_os("PATH")
-        .map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
-        .unwrap_or_default();
-    dirs.extend([
-        PathBuf::from("/usr/bin"),
-        PathBuf::from("/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ]);
-    dirs
-}
-
-fn is_executable_file(path: &Path) -> bool {
-    let Ok(metadata) = path.metadata() else {
-        return false;
-    };
-    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
 }
 
 #[cfg(test)]

@@ -27,6 +27,7 @@ qol-sync.workspace = true
 workspace-hack.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+qol-process.workspace = true
 dirs = "6"
 libc = "0.2"
 trash = "5"

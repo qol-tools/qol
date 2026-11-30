@@ -8,7 +8,7 @@ const READ_ONLY: [&str; 3] = ["/etc/ld.so.cache", "/etc/alternatives", "/etc/fon
 const SANDBOX_PATH: &str = "/usr/bin:/bin";
 
 pub(super) fn command(words: &[OsString], input: &Path, folder: &Path) -> Option<Command> {
-    let bwrap = super::on_path("bwrap")?;
+    let bwrap = qol_process::locate("bwrap").ok()?;
     Some(sandboxed(&bwrap, words, input, folder))
 }
 

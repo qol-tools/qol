@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn doctor_reports_the_screen_locker_state() {
         let missing = Availability::Missing {
-            detail: "No screen locker is on PATH.".into(),
+            detail: "No screen locker was found.".into(),
             fix: "Install one.".into(),
         };
         let cases = [

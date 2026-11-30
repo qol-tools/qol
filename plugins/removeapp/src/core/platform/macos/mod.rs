@@ -151,15 +151,12 @@ fn trash_path(path: &Path) -> std::result::Result<(), String> {
 const BREW_TIMEOUT: Duration = Duration::from_secs(5);
 const STDERR_CAP: usize = 4096;
 
-fn resolve_brew(candidates: &[PathBuf]) -> Option<PathBuf> {
-    candidates.iter().find(|p| p.exists()).cloned()
-}
-
 fn brew_path() -> Option<PathBuf> {
-    resolve_brew(&[
+    let known = [
         PathBuf::from("/opt/homebrew/bin/brew"),
         PathBuf::from("/usr/local/bin/brew"),
-    ])
+    ];
+    qol_process::locate_privileged("brew", &known).ok()
 }
 
 fn run_brew(brew: &Path, args: &[&str]) -> Result<std::process::Output> {
@@ -456,19 +453,6 @@ mod tests {
             assert_eq!(paths.contains(&path), expected, "{label}");
         }
         assert!(plan.total_bytes > 0, "total size computed");
-    }
-
-    #[test]
-    fn resolve_brew_prefers_trusted_paths_in_order() {
-        let tmp = tempfile::tempdir().unwrap();
-        let a = tmp.path().join("opt");
-        let b = tmp.path().join("usrlocal");
-        fs::write(&a, "x").unwrap();
-        fs::write(&b, "x").unwrap();
-        assert_eq!(resolve_brew(&[a.clone(), b.clone()]), Some(a));
-        let missing = tmp.path().join("nope");
-        assert_eq!(resolve_brew(&[missing, b.clone()]), Some(b));
-        assert_eq!(resolve_brew(&[tmp.path().join("x")]), None);
     }
 
     #[test]
