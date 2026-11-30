@@ -330,7 +330,7 @@ impl PostCreateData {
         super::platform::configure_picker_window(&self.title);
         let _ = handle.update(cx, |view, window, cx| {
             view.sync_keyboard(window);
-            view.ensure_live_preview(cx);
+            view.ensure_live_preview(window, cx);
         });
         let icon_req = super::IconFillRequest {
             handle,

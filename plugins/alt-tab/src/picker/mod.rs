@@ -351,7 +351,7 @@ fn try_cycle_selection(
                 );
                 return false;
             }
-            view.ensure_live_preview(cx);
+            view.ensure_live_preview(window, cx);
             if view._alt_poll_task.is_none() {
                 view.start_alt_poll(window.window_handle(), cx);
             }
@@ -377,7 +377,7 @@ fn finalize_reuse(
     PICKER_VISIBLE.store(true, Ordering::Relaxed);
     req.has_shown_once.store(true, Ordering::Release);
     let _ = handle.update(cx, |view, window, cx| {
-        view.ensure_live_preview(cx);
+        view.ensure_live_preview(window, cx);
         view.delegate.update(cx, |state, ctx| {
             state.insert_previews(previews, ctx, Some(window))
         });

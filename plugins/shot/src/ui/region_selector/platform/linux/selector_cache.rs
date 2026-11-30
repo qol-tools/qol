@@ -103,9 +103,9 @@ pub(crate) fn open_adopted(
         return None;
     };
     state.borrow_mut().handles = vec![handle];
-    let _ = handle.update(cx, |view, _window, cx| {
+    let _ = handle.update(cx, |view, window, cx| {
         view.handle = Some(handle);
-        view.start_active_monitor_poll(cx);
+        view.start_active_monitor_poll(window, cx);
     });
     let _adopted = cache.pool.put(cache.pool.key(&topology, size), handle);
     qol_runtime::probe!(
@@ -161,7 +161,7 @@ pub(crate) fn open_cached(
         );
         window.focus(&view.focus_handle(cx));
         window.activate_window();
-        view.start_active_monitor_poll(cx);
+        view.start_active_monitor_poll(window, cx);
         view.schedule_reveal_after_present(window, cx);
         qol_runtime::probe!("SHOT_SELECT_WINDOW", "title={title} state=reuse");
         Some(title)

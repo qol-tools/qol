@@ -75,7 +75,8 @@ use crate::surface::{DragGestureState, PanelDragArea, SurfaceDismisser};
 type QueryResult = Result<serde_json::Value, String>;
 type SampledQueryResults = std::sync::Arc<qol_sync::Mutex<Vec<(String, QueryResult)>>>;
 
-const FRAME_PACED_QUERY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const FAST_QUERY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const HIDDEN_RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const LEVEL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const FILTER_OVERLAY_HEIGHT: f32 = super::PANEL_FILTER_HEIGHT + qol_theme::SPACE_GUTTER;
 const LIST_FIT_MIN_VISIBLE: usize = 3;
@@ -1476,8 +1477,7 @@ impl SettingsPanelView {
             .min()
             .unwrap_or(runtime.poll_interval);
         let samples = SampledQueryResults::default();
-        self.frame_paced_samples =
-            (apply_tick <= FRAME_PACED_QUERY_INTERVAL).then(|| samples.clone());
+        self.frame_paced_samples = (apply_tick <= FAST_QUERY_INTERVAL).then(|| samples.clone());
         let frame_paced = self.frame_paced_samples.is_some();
         if frame_paced {
             let signal = std::sync::Arc::new(SampleSignal::default());
@@ -1555,7 +1555,7 @@ impl SettingsPanelView {
                     if !visible.load(std::sync::atomic::Ordering::Relaxed) {
                         async_cx
                             .background_executor()
-                            .timer(FRAME_PACED_QUERY_INTERVAL)
+                            .timer(HIDDEN_RECHECK_INTERVAL)
                             .await;
                         continue;
                     }
@@ -1993,7 +1993,7 @@ impl SettingsPanelView {
         let mut due = vec![std::time::Instant::now(); queries.len()];
         while !stop.load(std::sync::atomic::Ordering::Relaxed) {
             if !visible.load(std::sync::atomic::Ordering::Relaxed) {
-                executor.timer(FRAME_PACED_QUERY_INTERVAL).await;
+                executor.timer(HIDDEN_RECHECK_INTERVAL).await;
                 continue;
             }
             let started = std::time::Instant::now();

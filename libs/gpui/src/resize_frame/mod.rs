@@ -17,7 +17,6 @@ const SETTLE_WAIT: Duration = Duration::from_millis(300);
 const REAPPLY_AFTER: Duration = Duration::from_millis(50);
 const USER_SIZE_SETTLE: Duration = Duration::from_millis(250);
 const HAND_OFF_LIMIT: Duration = Duration::from_secs(5);
-const RELEASE_POLL: Duration = Duration::from_millis(16);
 
 const RESIZE_EDGES: [ResizeEdge; 8] = [
     ResizeEdge::Top,
@@ -306,7 +305,7 @@ impl ResizeFrame {
         ) {
             ResizePath::WindowManager => {
                 window.start_window_resize(edge);
-                watch_release(drag, self.state.clone(), cx);
+                watch_release(drag, self.state.clone(), Instant::now(), window);
             }
             ResizePath::Client => {
                 window.expect_live_resize();
@@ -393,29 +392,27 @@ fn follow_pointer(drag: Drag, state: Rc<FrameState>, applied: NativeRect, window
     });
 }
 
-fn watch_release(drag: Drag, state: Rc<FrameState>, cx: &mut App) {
-    let started = Instant::now();
-    cx.spawn(async move |cx| loop {
-        cx.background_executor().timer(RELEASE_POLL).await;
+fn watch_release(drag: Drag, state: Rc<FrameState>, started: Instant, window: &Window) {
+    window.on_next_frame(move |window, cx| {
         if state.epoch.get() != drag.epoch {
             return;
         }
-        if drag.released() {
-            qol_runtime::probe!(
-                "GPUI_RESIZE",
-                "phase=wm-released epoch={} held_ms={}",
-                drag.epoch,
-                started.elapsed().as_millis()
-            );
-            let at = Instant::now();
-            if state.finish(drag.epoch, at) {
-                state.drag.borrow_mut().take();
-                state.notify_when_ended(Sizing::Settling(at), cx.clone());
-            }
+        if !drag.released() {
+            watch_release(drag, state, started, window);
             return;
         }
-    })
-    .detach();
+        qol_runtime::probe!(
+            "GPUI_RESIZE",
+            "phase=wm-released epoch={} held_ms={}",
+            drag.epoch,
+            started.elapsed().as_millis()
+        );
+        let at = Instant::now();
+        if state.finish(drag.epoch, at) {
+            state.drag.borrow_mut().take();
+            state.notify_when_ended(Sizing::Settling(at), cx.to_async());
+        }
+    });
 }
 
 fn settle_at(

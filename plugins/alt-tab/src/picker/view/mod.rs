@@ -440,7 +440,7 @@ impl AltTabApp {
         cx.notify();
     }
 
-    pub(crate) fn ensure_live_preview(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn ensure_live_preview(&mut self, window: &Window, cx: &mut Context<Self>) {
         if !self.rendering.captures_live_selection() {
             qol_runtime::probe!(
                 "PREVIEW_LIVE",
@@ -455,6 +455,7 @@ impl AltTabApp {
         self._live_preview_task = Some(live_preview::spawn(
             self.delegate.clone(),
             self.preview_cache.clone(),
+            window.window_handle(),
             cx,
         ));
     }
