@@ -549,14 +549,13 @@ mod tests {
     #[test]
     fn pi_watch_state_lives_in_the_sessions_folder_the_engine_uses_on_every_os() {
         let glue = WATCH_GLUE;
-        let base = if cfg!(target_os = "macos") {
-            "path.join(home, \"Library\", \"Application Support\")"
-        } else if cfg!(windows) {
-            "process.env.LOCALAPPDATA ?? path.join(home, \"AppData\", \"Local\")"
-        } else {
-            "process.env.XDG_DATA_HOME ?? path.join(home, \".local\", \"share\")"
-        };
-        assert!(glue.contains(base), "{glue}");
+        for base in [
+            "path.join(home, \"Library\", \"Application Support\")",
+            "process.env.LOCALAPPDATA ?? path.join(home, \"AppData\", \"Local\")",
+            "process.env.XDG_DATA_HOME ?? path.join(home, \".local\", \"share\")",
+        ] {
+            assert!(glue.contains(base), "{glue}");
+        }
         assert!(glue.contains(&format!(
             "path.join(base, {:?}, \"sessions\")",
             qol_config::NAMESPACE
