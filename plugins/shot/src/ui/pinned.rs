@@ -36,7 +36,6 @@ const MAX_DIM: f32 = 4096.0;
 const EDGE: f32 = qol_gpui::theme::SPACE_INSET;
 const SCROLL_STEP: f32 = 1.1;
 const PIXELS_PER_NOTCH: f32 = 60.0;
-const RESIZE_TICK: std::time::Duration = std::time::Duration::from_millis(8);
 const PIN_CACHE_CAPACITY: usize = 2;
 const PIN_CACHE_SIZE: (f32, f32) = (360.0, 240.0);
 const PIN_CACHE_SIZE_KEY: (i32, i32) = (PIN_CACHE_SIZE.0 as i32, PIN_CACHE_SIZE.1 as i32);
@@ -788,7 +787,9 @@ impl PinnedView {
             .then(|| self.resize_drag.as_ref().map(|drag| drag.session.clone()))
             .flatten();
         cx.spawn_in(window, async move |view, cx| loop {
-            cx.background_executor().timer(RESIZE_TICK).await;
+            if !qol_gpui::next_frame::next_frame(cx).await {
+                break;
+            }
             let pointer = match pointer_session.clone() {
                 Some(session) => {
                     cx.background_executor()
