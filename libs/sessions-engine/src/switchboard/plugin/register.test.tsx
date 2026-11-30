@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf } from '../hooks/register'
+import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -1902,6 +1902,17 @@ test('a fork and its launcher still reach each other after either is continued u
   expect(mayMessage(list, 'p3', 'k1')).toBe(true)
   expect(mayMessage(list, 's1', 'k3')).toBe(false)
   expect(mayMessage(list, 'k3', 's1')).toBe(false)
+})
+
+test('the board keeps sub-forks under their fork after that fork is continued under a new agent id', () => {
+  const row = (agentId: string, extra: Record<string, unknown> = {}) => ({ agentId, name: `${agentId}-fork: a fork`, headline: '', report: '', at: 1, isWorking: false, isDismissed: false, ...extra }) as any
+  const every = [row('p1', { kind: 'test', isDismissed: true, successor: 'p3' }), row('k1', { launcher: 'p1', kind: 'ask' }), row('k2', { launcher: 'p1', kind: 'note' }), row('p3', { isWorking: true }), row('k9', { launcher: 'gone', kind: 'ask' })]
+  const shown = shownRows(every)
+  expect(shown.map(one => one.agentId)).toEqual(['k1', 'k2', 'p3', 'k9'])
+  expect(shown.filter(one => parentOf(shown, one) === undefined).map(one => one.agentId)).toEqual(['p3', 'k9'])
+  expect(subForksOf(shown, row('p3', { isWorking: true })).map(one => one.agentId)).toEqual(['k1', 'k2'])
+  expect(needYouCount(shown)).toBe(1)
+  expect(shownRows([row('p1', { isDismissed: true }), row('k1', { launcher: 'p1' })]).map(one => one.launcher)).toEqual(['p1'])
 })
 
 test('a fork cannot open, reopen, fork or close another session with the sessions tools', async ($, on) => {
