@@ -57,6 +57,12 @@ impl Runner {
         self.run_with(heal, why, Instant::now(), &HostResidency::current)
     }
 
+    pub fn run_detailed(&mut self, heal: &dyn Heal, why: &Trigger) -> Vec<(HealRecord, String)> {
+        let entries = self.entries_with(heal, why, Instant::now(), &HostResidency::current);
+        log_entries(&entries);
+        entries
+    }
+
     pub fn recover(&self, heals: &[&dyn Heal]) -> RestoreReport {
         self.recover_as(heals, HostResidency::current())
     }
@@ -115,18 +121,28 @@ impl Runner {
         now: Instant,
         read_residency: &dyn Fn() -> HostResidency,
     ) -> Vec<HealRecord> {
+        emit(self.entries_with(heal, why, now, read_residency))
+    }
+
+    fn entries_with(
+        &mut self,
+        heal: &dyn Heal,
+        why: &Trigger,
+        now: Instant,
+        read_residency: &dyn Fn() -> HostResidency,
+    ) -> Vec<Entry> {
         let mut residency = LiveResidency {
             read: read_residency,
             value: None,
         };
         let evidence = match self.detect(heal, why) {
             Ok(evidence) => evidence,
-            Err(records) => return emit(records),
+            Err(records) => return records,
         };
         let mut records = Vec::new();
         records.extend(self.attempt(heal, &evidence, now, &mut residency));
         records.extend(escalation(heal, &evidence));
-        emit(records)
+        records
     }
 
     fn detect(&self, heal: &dyn Heal, why: &Trigger) -> Result<Evidence, Vec<Entry>> {
@@ -256,14 +272,15 @@ fn escalation(heal: &dyn Heal, evidence: &Evidence) -> Option<Entry> {
     Some(entry(heal, Outcome::NeedsUser, detail))
 }
 
+fn log_entries(entries: &[Entry]) {
+    for (record, detail) in entries {
+        record.log(detail);
+    }
+}
+
 fn emit(entries: Vec<Entry>) -> Vec<HealRecord> {
-    entries
-        .into_iter()
-        .map(|(record, detail)| {
-            record.log(&detail);
-            record
-        })
-        .collect()
+    log_entries(&entries);
+    entries.into_iter().map(|(record, _)| record).collect()
 }
 
 #[cfg(test)]
@@ -407,6 +424,27 @@ mod tests {
             assert_eq!(outcomes(&records), expected, "case: {label}");
             assert_eq!(heal.repairs.get(), repairs, "case: {label}");
         }
+    }
+
+    #[test]
+    fn a_detailed_run_returns_the_detail_of_each_record() {
+        let mut failing = Scripted::new(Tier::Automatic, broken(&[1], &[3]));
+        failing.repair_fails = true;
+        let entries = Runner::new(POLICY).run_detailed(&failing, &Trigger::Startup);
+        let seen: Vec<(Outcome, String)> = entries
+            .into_iter()
+            .map(|(record, detail)| (record.outcome, detail))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                (Outcome::Failed, "repair refused".to_string()),
+                (
+                    Outcome::NeedsUser,
+                    "1 need the user: key3 (no such device)".to_string()
+                ),
+            ]
+        );
     }
 
     #[test]

@@ -461,7 +461,7 @@ fn cmd_doctor(args: &[OsString]) -> Result<()> {
     match action {
         DoctorAction::Inspect => {}
         DoctorAction::Repair => {
-            let (cleanup, reserved) = repair_cleanup_reports(&environments)?;
+            let (cleanup, reserved) = reconcile_cleanup_reports(&environments)?;
             println!(
                 "Repair complete: {} lane(s), {} MiB, {} CPU(s) remain reserved.",
                 reserved.lanes, reserved.memory_mb, reserved.cpus
@@ -627,12 +627,12 @@ fn migrate_legacy_cleanup_reports(
     })
 }
 
-pub(crate) fn repair_cleanup() -> Result<CleanupRepairSummary> {
+pub(crate) fn reconcile_cleanup() -> Result<CleanupRepairSummary> {
     let environments = dev_env::discover()?;
-    repair_cleanup_reports(&environments).map(|(cleanup, _)| cleanup)
+    reconcile_cleanup_reports(&environments).map(|(cleanup, _)| cleanup)
 }
 
-fn repair_cleanup_reports(
+fn reconcile_cleanup_reports(
     environments: &[ResolvedEnvironment],
 ) -> Result<(CleanupRepairSummary, dev_resources::ReservedResources)> {
     let swept = sweep_stale_launch_lanes(environments)?;

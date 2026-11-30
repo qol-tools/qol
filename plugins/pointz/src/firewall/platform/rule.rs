@@ -70,7 +70,7 @@ pub(super) fn add_arguments(program: &str, profiles: &str) -> String {
     )
 }
 
-pub(super) fn repair_arguments(recorded: &str, program: &str, profiles: &str) -> String {
+pub(super) fn set_arguments(recorded: &str, program: &str, profiles: &str) -> String {
     format!(
         r#"advfirewall firewall set rule name="{RULE_NAME}" program="{recorded}" new enable=yes {}"#,
         settings(program, profiles)
@@ -211,12 +211,12 @@ mod tests {
         assert!(add.contains(&format!("localport={}", ports())));
         assert!(add.contains("protocol=UDP"));
         assert!(add.contains(&format!(r#"program="{PROGRAM}""#)));
-        let repair = repair_arguments(PROGRAM, MOVED, "private");
-        assert!(repair.starts_with(&format!(
+        let set = set_arguments(PROGRAM, MOVED, "private");
+        assert!(set.starts_with(&format!(
             r#"advfirewall firewall set rule name="qol PointZ" program="{PROGRAM}" new enable=yes"#
         )));
-        assert!(repair.ends_with(&format!(r#"program="{MOVED}""#)));
-        assert!(!repair.contains("description="));
+        assert!(set.ends_with(&format!(r#"program="{MOVED}""#)));
+        assert!(!set.contains("description="));
         assert_eq!(
             delete_arguments(PROGRAM),
             format!(r#"advfirewall firewall delete rule name="qol PointZ" program="{PROGRAM}""#)

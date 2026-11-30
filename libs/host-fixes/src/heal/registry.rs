@@ -3,6 +3,7 @@ pub const REGISTERED_IDS: &[&str] = &[
     "display.compositor_sync",
     "autostart.boot_selection",
     "desktop.app_icons",
+    "bluetooth.orphaned_autostart",
 ];
 
 #[cfg(test)]
