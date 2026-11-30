@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use qol_headless::DoctorCheckResult;
 use serde_json::json;
@@ -23,7 +23,7 @@ pub(crate) fn required_binaries_check() -> DoctorCheckResult {
         .filter(|path| !Path::new(path).is_dir())
         .copied()
         .collect::<Vec<_>>();
-    let ps = resolve_command("ps");
+    let ps = qol_process::locate("ps").ok();
     let details = json!({
         "frameworks": REQUIRED_FRAMEWORKS,
         "missing_frameworks": missing_frameworks,
@@ -45,8 +45,4 @@ pub(crate) fn required_binaries_check() -> DoctorCheckResult {
         "Required macOS frameworks and ps are available",
     )
     .with_details(details)
-}
-
-fn resolve_command(command: &str) -> Option<PathBuf> {
-    qol_process::locate(command).ok()
 }

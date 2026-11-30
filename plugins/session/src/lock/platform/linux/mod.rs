@@ -1,4 +1,3 @@
-use std::process::Command;
 use std::time::Duration;
 
 use anyhow::{bail, Result};
@@ -33,7 +32,7 @@ const LOCKERS: [Locker; 3] = [
 ];
 
 pub fn lock_screen() -> Result<()> {
-    let lockers = installed(on_path);
+    let lockers = installed(|program| qol_process::locate(program).is_ok());
     if lockers.is_empty() {
         bail!("no screen locker found. {INSTALL_FIX}");
     }
@@ -48,10 +47,10 @@ pub fn lock_screen() -> Result<()> {
 }
 
 pub fn availability() -> Availability {
-    match installed(on_path).first() {
+    match installed(|program| qol_process::locate(program).is_ok()).first() {
         Some(locker) => Availability::Ready(format!("{} will lock the screen.", locker.program)),
         None => Availability::Missing {
-            detail: "No screen locker is on PATH.".into(),
+            detail: "No screen locker was found.".into(),
             fix: INSTALL_FIX.into(),
         },
     }
@@ -64,12 +63,8 @@ fn installed(is_installed: impl Fn(&str) -> bool) -> Vec<Locker> {
         .collect()
 }
 
-fn on_path(program: &str) -> bool {
-    qol_process::locate(program).is_ok()
-}
-
 fn run(locker: Locker) -> Result<()> {
-    let mut command = Command::new(locker.program);
+    let mut command = qol_process::command(locker.program);
     command.args(locker.args);
     match run_owned_with_output_timeout(command, LOCK_TIMEOUT, OUTPUT_LIMIT)? {
         BoundedCommandOutput::Completed(output) if output.status.success() => Ok(()),

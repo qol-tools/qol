@@ -51,7 +51,3 @@ fn data_dirs() -> Vec<PathBuf> {
         .filter(|dir| dir.is_absolute())
         .collect()
 }
-
-fn on_path(program: &str) -> Option<PathBuf> {
-    qol_process::locate(program).ok()
-}

@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 
 use crate::Config;
 
-use super::system::{output_extension, resolve_command};
+use super::system::output_extension;
 
 pub(super) fn convert_recording(
     capture_file: &Path,
@@ -13,8 +13,8 @@ pub(super) fn convert_recording(
 ) -> Result<()> {
     match converter_for(
         output_file,
-        resolve_command("ffmpeg").is_some(),
-        resolve_command("avconvert").is_some(),
+        qol_process::locate("ffmpeg").is_ok(),
+        qol_process::locate("avconvert").is_ok(),
     )? {
         Converter::Ffmpeg => convert_with_ffmpeg(capture_file, output_file, config),
         Converter::Avconvert => convert_with_avconvert(capture_file, output_file),
@@ -22,14 +22,13 @@ pub(super) fn convert_recording(
 }
 
 fn convert_with_ffmpeg(capture_file: &Path, output_file: &Path, config: &Config) -> Result<()> {
-    let mut command = Command::new(resolve_command("ffmpeg").unwrap_or_else(|| "ffmpeg".into()));
+    let mut command = qol_process::command("ffmpeg");
     command.args(conversion_args(capture_file, output_file, config));
     run_conversion_command(&mut command, "ffmpeg")
 }
 
 fn convert_with_avconvert(capture_file: &Path, output_file: &Path) -> Result<()> {
-    let mut command =
-        Command::new(resolve_command("avconvert").unwrap_or_else(|| "avconvert".into()));
+    let mut command = qol_process::command("avconvert");
     command.args([
         "--source".to_string(),
         capture_file.to_string_lossy().to_string(),

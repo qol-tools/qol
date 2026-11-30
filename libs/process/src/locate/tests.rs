@@ -136,3 +136,24 @@ fn a_privileged_tool_is_found_only_at_its_known_absolute_paths() {
     );
     assert_eq!(found, Ok(abs("/bin/pkexec")));
 }
+
+#[test]
+fn path_dirs_come_before_system_dirs_and_an_unset_path_keeps_the_system_dirs() {
+    let system = paths(&["/s1", "/s2"]);
+    let path = std::env::join_paths(paths(&["/p1", "/p2"])).unwrap();
+    assert_eq!(
+        search_dirs(Some(path), system.clone()),
+        paths(&["/p1", "/p2", "/s1", "/s2"])
+    );
+    assert_eq!(search_dirs(None, system.clone()), system);
+}
+
+#[cfg(unix)]
+#[test]
+fn locate_privileged_skips_path_and_system_dirs() {
+    assert!(locate("sh").is_ok(), "sh is on PATH or in a system dir");
+    let missing = locate_privileged("sh", &[]).unwrap_err();
+    assert!(missing.tried.is_empty(), "{:?}", missing.tried);
+    let known = [PathBuf::from("/bin/sh")];
+    assert_eq!(locate_privileged("sh", &known), Ok(known[0].clone()));
+}

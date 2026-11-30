@@ -5,7 +5,7 @@ mod observation;
 mod platform;
 mod tcp_table;
 
-pub use locate::{locate, locate_privileged, locate_with, NotFound};
+pub use locate::{command, locate, locate_privileged, locate_with, NotFound};
 pub use tcp_table::{tcp_connections, tcp_listeners, TcpConnectionEntry, TcpListenerEntry};
 
 pub use observation::{

@@ -1,7 +1,9 @@
 mod platform;
 
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotFound {
@@ -39,21 +41,29 @@ pub fn locate(tool: &str) -> Result<PathBuf, NotFound> {
 }
 
 pub fn locate_with(tool: &str, known: &[PathBuf]) -> Result<PathBuf, NotFound> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).collect())
-        .unwrap_or_default();
-    dirs.extend(platform::system_dirs());
     search(
         tool,
-        &dirs,
+        &search_dirs(std::env::var_os("PATH"), platform::system_dirs()),
         known,
         &platform::extensions(),
         platform::is_executable,
     )
 }
 
+pub fn command(tool: &str) -> Command {
+    Command::new(locate(tool).unwrap_or_else(|_| PathBuf::from(tool)))
+}
+
 pub fn locate_privileged(tool: &str, known: &[PathBuf]) -> Result<PathBuf, NotFound> {
     search(tool, &[], known, &[], platform::is_executable)
+}
+
+fn search_dirs(path: Option<OsString>, system: Vec<PathBuf>) -> Vec<PathBuf> {
+    path.map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .chain(system)
+        .collect()
 }
 
 fn search(

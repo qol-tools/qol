@@ -1,5 +1,4 @@
 use std::env;
-use std::path::PathBuf;
 
 use qol_headless::DoctorCheckResult;
 use serde_json::json;
@@ -16,7 +15,11 @@ pub(crate) fn platform_supported_check() -> DoctorCheckResult {
 pub(crate) fn required_binaries_check() -> DoctorCheckResult {
     let found = REQUIRED_BINARIES
         .iter()
-        .filter_map(|name| resolve_command(name).map(|path| ((*name).to_string(), path)))
+        .filter_map(|name| {
+            qol_process::locate(name)
+                .ok()
+                .map(|path| ((*name).to_string(), path))
+        })
         .collect::<Vec<_>>();
     let missing = REQUIRED_BINARIES
         .iter()
@@ -81,10 +84,6 @@ fn is_cinnamon_desktop(desktop: &str) -> bool {
     desktop
         .split(':')
         .any(|name| name.to_ascii_lowercase().contains("cinnamon"))
-}
-
-fn resolve_command(command: &str) -> Option<PathBuf> {
-    qol_process::locate(command).ok()
 }
 
 #[cfg(test)]

@@ -1,4 +1,3 @@
-use std::process::Command;
 use std::time::Duration;
 
 use qol_process::{run_owned_with_output_timeout, BoundedCommandOutput};
@@ -33,7 +32,7 @@ impl Done {
 }
 
 pub(crate) fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Done, String> {
-    let mut command = Command::new(program);
+    let mut command = qol_process::command(program);
     command.args(args).env("LANG", "C").env("LC_ALL", "C");
     match run_owned_with_output_timeout(command, timeout, OUTPUT_LIMIT) {
         Ok(BoundedCommandOutput::Completed(output)) => Ok(Done {

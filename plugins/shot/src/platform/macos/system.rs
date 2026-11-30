@@ -263,7 +263,7 @@ pub fn required_binaries_check() -> DoctorCheckResult {
     let missing = required
         .iter()
         .copied()
-        .filter(|name| resolve_command(name).is_none())
+        .filter(|name| qol_process::locate(name).is_err())
         .collect::<Vec<_>>();
 
     if !missing.is_empty() {
@@ -274,7 +274,7 @@ pub fn required_binaries_check() -> DoctorCheckResult {
         .with_fix("Restore the missing macOS command line tools.");
     }
 
-    if resolve_command("ffmpeg").is_none() && resolve_command("avconvert").is_none() {
+    if qol_process::locate("ffmpeg").is_err() && qol_process::locate("avconvert").is_err() {
         return DoctorCheckResult::warn(
             "required_binaries",
             "Native MOV recording is available, including multi-display composition, but non-MOV conversion is limited without ffmpeg or avconvert.",
@@ -282,7 +282,7 @@ pub fn required_binaries_check() -> DoctorCheckResult {
         .with_fix("Install ffmpeg for MP4, MKV, or WebM output, or avconvert for MP4 output.");
     }
 
-    if resolve_command("ffmpeg").is_none() {
+    if qol_process::locate("ffmpeg").is_err() {
         return DoctorCheckResult::warn(
             "required_binaries",
             "Native MOV recording and MP4 conversion through avconvert are available, including multi-display composition, but WebM/MKV require ffmpeg.",
@@ -382,10 +382,6 @@ pub(super) fn output_format_label(path: &Path) -> String {
     output_extension(path)
         .map(|ext| ext.to_ascii_uppercase())
         .unwrap_or_else(|| "recording".to_string())
-}
-
-pub(super) fn resolve_command(command: &str) -> Option<PathBuf> {
-    qol_process::locate(command).ok()
 }
 
 pub fn list_audio_sources() -> Vec<crate::platform::AudioDevice> {

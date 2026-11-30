@@ -3,7 +3,6 @@ use anyhow::Result;
 use qol_audio::devices::{self, Device, Direction};
 use qol_config::contract::{audio_device_picture, AudioDirection};
 use qol_headless::DoctorCheckResult;
-use std::path::PathBuf;
 use x11rb::connection::Connection;
 
 pub fn platform_supported_check() -> DoctorCheckResult {
@@ -18,7 +17,7 @@ pub fn required_binaries_check() -> DoctorCheckResult {
     let missing = required
         .iter()
         .copied()
-        .filter(|name| resolve_command(name).is_none())
+        .filter(|name| qol_process::locate(name).is_err())
         .collect::<Vec<_>>();
 
     if missing.is_empty() {
@@ -70,10 +69,6 @@ fn external_services_result(
         .with_fix("Run qol-shot in an authorized X11 or XWayland graphical session.")
         .with_details(details),
     }
-}
-
-pub(super) fn resolve_command(command: &str) -> Option<PathBuf> {
-    qol_process::locate(command).ok()
 }
 
 pub fn list_audio_sources() -> Vec<AudioDevice> {

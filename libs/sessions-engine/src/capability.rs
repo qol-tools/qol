@@ -1,5 +1,4 @@
 use std::ffi::OsString;
-use std::process::Command;
 
 use anyhow::{anyhow, bail, Result};
 use qol_terminal_sessions::cli::{CliModelCatalog, CliSessionInterpreter, CliToolId};
@@ -69,12 +68,11 @@ fn parse_args(args: &[OsString]) -> Result<Option<String>> {
     Ok(tier)
 }
 
-fn installed(program: &str) -> bool {
-    qol_process::locate(program).is_ok()
-}
-
 fn catalog_models(catalog: &CliModelCatalog) -> Vec<String> {
-    let Ok(output) = Command::new(&catalog.program).args(&catalog.args).output() else {
+    let Ok(output) = qol_process::command(&catalog.program)
+        .args(&catalog.args)
+        .output()
+    else {
         return Vec::new();
     };
     if !output.status.success() {
@@ -97,7 +95,7 @@ fn tool_capability(
         .launch_for(tool)
         .map(|launch| launch.program)
         .unwrap_or_default();
-    let installed = installed(&program);
+    let installed = qol_process::locate(&program).is_ok();
     let models = match interpreter.model_catalog_for(tool) {
         Some(catalog) if installed => catalog_models(&catalog),
         _ => Vec::new(),

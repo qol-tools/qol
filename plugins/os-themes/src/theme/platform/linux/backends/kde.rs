@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{anyhow, Result};
 
@@ -42,7 +41,7 @@ fn apply_color_scheme(target: ColorScheme) -> Result<()> {
     let resolved = resolve(&current, target, &installed).ok_or_else(|| {
         anyhow!("no installed {target:?} color scheme counterpart for {current:?}")
     })?;
-    match color_scheme_applier(tool_available("plasma-apply-colorscheme")) {
+    match color_scheme_applier(qol_process::locate("plasma-apply-colorscheme").is_ok()) {
         ColorSchemeApplier::PlasmaApplyColorScheme => {
             if run_live_apply("plasma-apply-colorscheme", &[colors_basename(&resolved)]) {
                 return Ok(());
@@ -99,7 +98,11 @@ fn apply_cursor_live(name: &str) {
         .ok()
         .flatten()
         .and_then(|value| value.parse::<u32>().ok());
-    match cursor_applier(tool_available("kapplymousetheme"), is_x11_session(), size) {
+    match cursor_applier(
+        qol_process::locate("kapplymousetheme").is_ok(),
+        is_x11_session(),
+        size,
+    ) {
         CursorApplier::KApplyMouseTheme { size } => {
             if !run_live_apply("kapplymousetheme", &[name, &size.to_string()]) {
                 log::debug!("cursor theme is persisted and applies after a Plasma reload");
@@ -179,7 +182,7 @@ fn colors_basename(scheme: &str) -> &str {
 
 /// Runs a live apply tool and reports whether it succeeded.
 fn run_live_apply(tool: &str, args: &[&str]) -> bool {
-    match Command::new(tool).args(args).status() {
+    match qol_process::command(tool).args(args).status() {
         Ok(status) if status.success() => true,
         Ok(status) => {
             log::warn!("{tool} failed with {status}");
@@ -190,10 +193,6 @@ fn run_live_apply(tool: &str, args: &[&str]) -> bool {
             false
         }
     }
-}
-
-fn tool_available(name: &str) -> bool {
-    qol_process::locate(name).is_ok()
 }
 
 fn is_x11_session() -> bool {

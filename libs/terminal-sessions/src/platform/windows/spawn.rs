@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -45,7 +45,7 @@ pub(super) fn spawn(request: &SpawnRequest) -> Result<i32, TerminalError> {
         .map(|root| root.pid)
         .collect();
     let previous = Window::foreground();
-    let terminal = terminal();
+    let terminal = qol_process::locate(TERMINAL).ok();
     let keep_tab = previous
         .filter(|_| terminal.is_some() && request.identity.surface == SpawnSurface::Tab)
         .filter(|window| is_terminal_window(*window))
@@ -107,10 +107,6 @@ fn write_spec(path: &Path, spec: &LaunchSpec) -> io::Result<()> {
     let text = serde_json::to_string(spec).map_err(io::Error::other)?;
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(text.as_bytes())
-}
-
-fn terminal() -> Option<PathBuf> {
-    qol_process::locate(TERMINAL).ok()
 }
 
 fn is_terminal_window(window: Window) -> bool {
@@ -245,6 +241,7 @@ mod tests {
     use super::*;
     use crate::cli::{CliLaunchProgram, CliToolId};
     use crate::{SpawnIdentity, SpawnKey};
+    use std::path::PathBuf;
 
     fn process(pid: i32, parent_pid: i32, name: &str) -> ProcessEntry {
         ProcessEntry {
