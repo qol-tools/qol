@@ -29,6 +29,8 @@ fn matching_pid(
 mod tests {
     use super::*;
 
+    type Listed = &'static [(u32, &'static str)];
+
     const DAEMON: &str = "/Library/Application Support/org.pqrs/Karabiner-DriverKit-VirtualHIDDevice/Applications/Karabiner-VirtualHIDDevice-Daemon.app/Contents/MacOS/Karabiner-VirtualHIDDevice-Daemon";
 
     #[test]
@@ -38,7 +40,7 @@ mod tests {
             8 => Some(PathBuf::from("/tmp/Karabiner-VirtualHIDDevice-Daemon")),
             _ => None,
         };
-        let cases: [(&[(u32, &str)], Option<u32>); 5] = [
+        let cases: [(Listed, Option<u32>); 5] = [
             (&[(7, "Karabiner-Virtu")], Some(7)),
             (&[(8, "Karabiner-Virtu"), (7, "Karabiner-Virtu")], Some(7)),
             (&[(8, "Karabiner-Virtu")], None),
