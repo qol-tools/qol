@@ -19,12 +19,10 @@ use super::super::display_layout::{
 use super::super::form_nav::adjacent_visible_row;
 use super::super::rows::{Row, RowControl, RowQueryState, RowSection};
 use super::super::{SettingsDestination, SettingsRuntime};
+use super::card_slider::CardSlider;
 use super::choose_card::{label_parts, ChooseOrigin, ChooseState, ChooseTile};
-use super::list_card::{
-    slider_percent_label, slider_track, slider_value_from_fraction, stepped_slider_value,
-    SliderTrackStyle,
-};
-use super::{slider_fraction, Level, LevelHeader, SettingsPanelView};
+use super::list_card::stepped_slider_value;
+use super::{Level, LevelHeader, SettingsPanelView};
 use crate::key::Key;
 
 const DISPLAY_LAYOUT_STAGE_PAD: f32 = qol_theme::SPACE_INSET;
@@ -192,21 +190,12 @@ impl SettingsPanelView {
     fn set_display_layout_brightness(
         &mut self,
         display_id: &str,
-        fraction: f32,
+        value: f64,
         cx: &mut Context<Self>,
     ) {
         let Some(origin_row) = self.level().origin_row else {
             return;
         };
-        let Some(slider) = self
-            .level()
-            .display_layout
-            .as_ref()
-            .and_then(|state| state.bindings().slider.clone())
-        else {
-            return;
-        };
-        let value = slider_value_from_fraction(slider.min, slider.max, slider.step, fraction);
         let value = value.round().clamp(0.0, 255.0) as u8;
         let Some(state) = self.level_mut().display_layout.as_mut() else {
             return;
@@ -921,47 +910,33 @@ impl SettingsPanelView {
                 let brightness = selected_display.and_then(|display| display.brightness);
                 let value_element = match brightness {
                     Some(value) => {
-                        let value = f64::from(value);
-                        let fraction = slider_fraction(value, Some(spec.min), Some(spec.max));
-                        let percent = slider_percent_label(spec.min, spec.max, value);
                         let display_id = selected_display
                             .map(|display| display.id.clone())
                             .unwrap_or_default();
-                        let track_id = display_id.clone();
-                        let down_id = display_id.clone();
-                        let move_id = display_id;
+                        let set_id = display_id.clone();
                         let track_row = self
                             .level()
                             .origin_row
                             .unwrap_or(DISPLAY_LAYOUT_BRIGHTNESS_ROW);
-                        slider_track(
-                            cx,
-                            track_row,
-                            track_id,
-                            SliderTrackStyle {
-                                fraction,
-                                percent,
-                                ground: brightness_ground,
-                                kit: self.kit,
+                        self.render_card_slider(
+                            CardSlider {
+                                key: (track_row, display_id),
+                                value: f64::from(value),
+                                min: spec.min,
+                                max: spec.max,
+                                step: spec.step,
+                                row: brightness_ground,
                             },
-                            move |panel: &mut SettingsPanelView,
-                                  _row: usize,
-                                  fraction: f32,
-                                  cx: &mut Context<SettingsPanelView>| {
+                            |panel: &mut SettingsPanelView| {
                                 panel.level_mut().selected = DISPLAY_LAYOUT_BRIGHTNESS_ROW;
                                 panel.take_pointer_keys();
-                                panel.set_display_layout_brightness(&down_id, fraction, cx);
                             },
                             move |panel: &mut SettingsPanelView,
-                                  _row: usize,
-                                  fraction: f32,
+                                  value: f64,
                                   cx: &mut Context<SettingsPanelView>| {
-                                panel.set_display_layout_brightness(&move_id, fraction, cx);
-                                cx.notify();
+                                panel.set_display_layout_brightness(&set_id, value, cx);
                             },
-                            |_: &mut SettingsPanelView,
-                             _: usize,
-                             _: &mut Context<SettingsPanelView>| {},
+                            cx,
                         )
                         .into_any_element()
                     }

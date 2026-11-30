@@ -1,3 +1,4 @@
+mod card_slider;
 mod choose_card;
 mod display_frame;
 mod display_layout_card;
@@ -308,6 +309,7 @@ pub(super) struct SettingsPanelView {
     slider_dispatch_generation: std::collections::HashMap<(usize, String), u64>,
     slider_drag: Option<(usize, String)>,
     number_slider: NumberSlider<(usize, String)>,
+    card_slider: NumberSlider<(usize, String)>,
     slider_pending: std::collections::HashSet<(usize, String)>,
     slider_holds: std::collections::HashMap<(usize, String), SliderHold>,
     slider_flights: SliderFlights<(usize, String), SliderDispatch>,
@@ -552,6 +554,7 @@ impl SettingsPanelView {
             slider_dispatch_generation: std::collections::HashMap::new(),
             slider_drag: None,
             number_slider: NumberSlider::default(),
+            card_slider: NumberSlider::default(),
             slider_pending: std::collections::HashSet::new(),
             slider_holds: std::collections::HashMap::new(),
             slider_flights: SliderFlights::default(),
@@ -1355,6 +1358,8 @@ impl SettingsPanelView {
         self.restore_number_drag();
         self.slider_drag = None;
         self.number_slider.clear();
+        self.card_slider.clear();
+        self.card_slider.take_drag_start();
     }
 
     fn restore_number_drag(&mut self) {
