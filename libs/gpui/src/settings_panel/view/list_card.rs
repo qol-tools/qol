@@ -18,7 +18,6 @@ use super::super::rows::{
 use super::super::SettingsDestination;
 use super::card_slider::CardSlider;
 use super::{horizontal_step_direction, Level, LevelHeader, ListItemCard, SettingsPanelView};
-use crate::kit::Kit;
 use crate::phantom_nav::NavAxis;
 use crate::pictures::PictureContext;
 use crate::search_mark::MarkState;

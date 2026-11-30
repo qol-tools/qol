@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{Context, Div, SharedString};
+use gpui::{Context, Div, ParentElement, SharedString};
 
 use super::super::components::{RowGround, SliderStyle};
 use super::super::number_slider::{
