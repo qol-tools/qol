@@ -1,4 +1,8 @@
-pub const REGISTERED_IDS: &[&str] = &["input.stuck_keys", "display.compositor_sync"];
+pub const REGISTERED_IDS: &[&str] = &[
+    "input.stuck_keys",
+    "display.compositor_sync",
+    "bluetooth.orphaned_autostart",
+];
 
 #[cfg(test)]
 mod tests {
