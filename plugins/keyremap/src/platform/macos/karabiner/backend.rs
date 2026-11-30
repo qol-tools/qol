@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::Result;
 use qol_hotkeys::macos_keycode::PhysicalLayout;
 use qol_runtime::hotkey_relay::HotkeyLease;
+use qol_runtime::protocol::NotificationLevel;
 
 use super::compile::{self, Compiled};
 use super::document::Synced;
@@ -22,6 +23,8 @@ const PROBE_INTERVAL: Duration = Duration::from_secs(2);
 const RELOAD_SETTLE: Duration = Duration::from_secs(1);
 const WAKE_GAP: Duration = Duration::from_secs(10);
 const WAKE_RESETS: u8 = 3;
+const FALLBACK_GRACE: Duration = Duration::from_secs(10);
+const FALLBACK_TITLE: &str = "Key Remap fell back to the event tap";
 
 pub(crate) trait Karabiner {
     fn probe(&self) -> Probe;
@@ -31,6 +34,7 @@ pub(crate) trait Karabiner {
     fn reset_variables(&self, active: bool) -> Result<()>;
     fn system_modifier_keys(&self) -> Vec<DeviceModifiers>;
     fn config_modified(&self) -> Option<SystemTime>;
+    fn notify(&self, title: &str, body: &str);
 }
 
 pub(crate) struct Installed(pub(crate) Store);
@@ -65,6 +69,13 @@ impl Karabiner for Installed {
             .and_then(|metadata| metadata.modified())
             .ok()
     }
+
+    fn notify(&self, title: &str, body: &str) {
+        let client = qol_runtime::PlatformStateClient::from_env();
+        if !client.send_notification(title, body, NotificationLevel::Warn) {
+            log::warn!("could not show the Key Remap fallback warning in qol-tray");
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -88,6 +99,8 @@ pub(crate) struct Backend<K> {
     karabiner: K,
     state: State,
     said: HashSet<String>,
+    toasted: HashSet<String>,
+    falling_back_since: Option<Instant>,
     hotkeys: Hotkeys,
     checked: Option<(Instant, SystemTime)>,
     wake_resets: u8,
@@ -99,6 +112,8 @@ impl<K: Karabiner> Backend<K> {
             karabiner,
             state: State::Unknown,
             said: HashSet::new(),
+            toasted: HashSet::new(),
+            falling_back_since: None,
             hotkeys: Hotkeys::default(),
             checked: None,
             wake_resets: 0,
@@ -244,9 +259,10 @@ impl<K: Karabiner> Backend<K> {
     ) {
         let probe = self.karabiner.probe();
         if let Availability::Missing { what, fix } = &probe.availability {
-            self.say(format!(
-                "Karabiner-Elements is chosen but needs {what}, so the event tap remaps keys: {fix}"
-            ));
+            self.fall_back(
+                format!("Karabiner-Elements is chosen but needs {what}, so the event tap remaps keys: {fix}"),
+                now,
+            );
             self.state = State::Waiting {
                 next_probe: now + PROBE_INTERVAL,
             };
@@ -262,9 +278,10 @@ impl<K: Karabiner> Backend<K> {
         input.backend.set(BackendId::KarabinerElements);
         if let Err(error) = self.karabiner.set_active(config.enabled) {
             input.backend.set(BackendId::EventTap);
-            self.say(format!(
-                "could not set the Key Remap variable in Karabiner-Elements, so the event tap remaps keys: {error:#}"
-            ));
+            self.fall_back(
+                format!("could not set the Key Remap variable in Karabiner-Elements, so the event tap remaps keys: {error:#}"),
+                now,
+            );
             self.state = State::Waiting {
                 next_probe: now + PROBE_INTERVAL,
             };
@@ -272,6 +289,8 @@ impl<K: Karabiner> Backend<K> {
         }
         log::info!("key backend: karabiner_elements");
         self.said.clear();
+        self.toasted.clear();
+        self.falling_back_since = None;
         self.state = State::Active {
             core_pid: probe.core_pid,
             layout: layout.id.clone(),
@@ -310,7 +329,10 @@ impl<K: Karabiner> Backend<K> {
         if let Availability::Missing { what, fix } = probe.availability {
             self.turn_off_if_running(probe.core_pid);
             input.backend.set(BackendId::EventTap);
-            log::warn!("Karabiner-Elements needs {what}, so the event tap remaps keys until it is back: {fix}");
+            self.fall_back(
+                format!("Karabiner-Elements needs {what}, so the event tap remaps keys until it is back: {fix}"),
+                now,
+            );
             self.state = State::Waiting {
                 next_probe: now + PROBE_INTERVAL,
             };
@@ -412,6 +434,16 @@ impl<K: Karabiner> Backend<K> {
         }
     }
 
+    fn fall_back(&mut self, message: String, now: Instant) {
+        self.say(message.clone());
+        let since = *self.falling_back_since.get_or_insert(now);
+        if now.saturating_duration_since(since) >= FALLBACK_GRACE
+            && self.toasted.insert(message.clone())
+        {
+            self.karabiner.notify(FALLBACK_TITLE, &message);
+        }
+    }
+
     fn say(&mut self, message: String) {
         if self.said.insert(message.clone()) {
             log::warn!("{message}");
@@ -451,6 +483,7 @@ mod tests {
         cli_fails: Rc<std::cell::Cell<bool>>,
         system_keys: Rc<RefCell<Vec<DeviceModifiers>>>,
         modified: Rc<std::cell::Cell<Option<SystemTime>>>,
+        notified: Rc<RefCell<Vec<String>>>,
     }
 
     impl Fake {
@@ -522,6 +555,10 @@ mod tests {
 
         fn config_modified(&self) -> Option<SystemTime> {
             self.modified.get()
+        }
+
+        fn notify(&self, title: &str, body: &str) {
+            self.notified.borrow_mut().push(format!("{title}: {body}"));
         }
     }
 
@@ -643,6 +680,76 @@ mod tests {
         );
         assert_eq!(fake.take(), vec!["sync 1", "active true"]);
         assert_eq!(input.backend.get(), BackendId::KarabinerElements);
+    }
+
+    #[test]
+    fn a_chosen_karabiner_that_stays_missing_toasts_once_after_the_grace() {
+        let fake = Fake::default();
+        fake.missing();
+        let input = InputState::default();
+        let mut backend = Backend::new(fake.clone());
+        let start = Instant::now();
+        backend.apply(CHOSEN, &config(true), &layout("us"), &input);
+
+        let mut at = start;
+        let mut toasts_by = Vec::new();
+        while at < start + FALLBACK_GRACE * 3 {
+            at += PROBE_INTERVAL;
+            backend.idle_at(&config(true), &layout("us"), &input, at, SystemTime::now());
+            toasts_by.push(fake.notified.borrow().len());
+        }
+
+        let grace_probes = (FALLBACK_GRACE.as_secs() / PROBE_INTERVAL.as_secs()) as usize;
+        assert!(
+            toasts_by[..grace_probes - 1]
+                .iter()
+                .all(|count| *count == 0),
+            "{toasts_by:?}"
+        );
+        assert_eq!(toasts_by.last(), Some(&1), "{toasts_by:?}");
+        let toast = fake.notified.borrow()[0].clone();
+        assert!(toast.starts_with(FALLBACK_TITLE), "{toast}");
+        assert!(toast.contains("open it"), "{toast}");
+        assert_eq!(input.backend.get(), BackendId::EventTap);
+    }
+
+    #[test]
+    fn karabiner_back_within_the_grace_never_toasts_and_a_later_loss_can() {
+        let fake = Fake::default();
+        fake.missing();
+        let input = InputState::default();
+        let mut backend = Backend::new(fake.clone());
+        let start = Instant::now();
+        backend.apply(CHOSEN, &config(true), &layout("us"), &input);
+        fake.ready(10);
+        backend.idle_at(
+            &config(true),
+            &layout("us"),
+            &input,
+            start + PROBE_INTERVAL * 2,
+            SystemTime::now(),
+        );
+        assert_eq!(input.backend.get(), BackendId::KarabinerElements);
+        assert!(fake.notified.borrow().is_empty());
+
+        fake.missing();
+        let lost = start + PROBE_INTERVAL * 4;
+        backend.idle_at(
+            &config(true),
+            &layout("us"),
+            &input,
+            lost,
+            SystemTime::now(),
+        );
+        assert!(fake.notified.borrow().is_empty());
+        backend.idle_at(
+            &config(true),
+            &layout("us"),
+            &input,
+            lost + FALLBACK_GRACE + PROBE_INTERVAL,
+            SystemTime::now(),
+        );
+        assert_eq!(fake.notified.borrow().len(), 1);
     }
 
     #[test]
