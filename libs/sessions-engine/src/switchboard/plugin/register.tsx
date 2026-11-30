@@ -990,6 +990,15 @@ export const parentOf = (list: Entry[], entry: Entry): Entry | undefined => {
   return parent === undefined || parent.agentId === entry.agentId || parent.isDismissed || isEnded(parent) ? undefined : parent
 }
 
+export const shownRows = (every: Entry[]): Entry[] =>
+  every
+    .filter(entry => !entry.isDismissed)
+    .map(entry => {
+      if (entry.launcher === undefined) return entry
+      const current = addressed(every, entry.launcher)?.agentId
+      return current === undefined || current === entry.launcher ? entry : { ...entry, launcher: current }
+    })
+
 export const subForksOf = (list: Entry[], parent: Entry): Entry[] =>
   list.filter(entry => !entry.isDismissed && entry.successor === undefined && entry.agentId !== parent.agentId && parentOf(list, entry)?.agentId === parent.agentId)
 
@@ -4401,7 +4410,7 @@ export const register: Register = on => {
     const { Box, Text, Button, Select, Link, Input } = $.ui.resolve(e)
     await ensureLoaded($)
     const everyRow = await read($, board)
-    const list = everyRow.filter(entry => !entry.isDismissed)
+    const list = shownRows(everyRow)
     const recent = recentlyClosed(everyRow)
     const asking = await read($, confirming)
     const writing = await read($, writingTo)
