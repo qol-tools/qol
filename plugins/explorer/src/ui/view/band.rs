@@ -44,7 +44,7 @@ pub(super) fn render(
     let filter_room = filtering.map_or(0.0, |_| filter::WIDTH + SPACE_GUTTER);
     let room = f32::from(window.viewport_size().width)
         - 2.0 * (LINE + SPACE_GUTTER)
-        - slider::WIDTH
+        - slider::width()
         - SPACE_GUTTER
         - HEIGHT_INLINE
         - SPACE_GUTTER

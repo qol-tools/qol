@@ -3898,6 +3898,7 @@ impl SettingsPanelView {
                 dragging,
                 unit: number_unit(&self.level_rows()[index]),
                 zero: None,
+                stops: None,
             },
             FieldLook {
                 style,

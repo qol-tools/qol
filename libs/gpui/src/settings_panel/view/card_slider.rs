@@ -102,6 +102,7 @@ impl SettingsPanelView {
                 dragging,
                 unit: Some("%".into()),
                 zero: None,
+                stops: None,
             },
             FieldLook {
                 style: Some(SliderStyle::Compact),

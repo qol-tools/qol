@@ -63,6 +63,7 @@ pub struct SliderField<'a, K> {
     pub dragging: bool,
     pub unit: Option<SharedString>,
     pub zero: Option<SharedString>,
+    pub stops: Option<&'a [&'a str]>,
 }
 
 pub(in crate::settings_panel) struct FieldLook {
@@ -207,12 +208,21 @@ impl<K: Clone + Eq + Hash + 'static> NumberSlider<K> {
 
     pub fn compact(
         &self,
-        field: SliderField<'_, K>,
+        mut field: SliderField<'_, K>,
         interact: impl FnOnce(Div) -> Div,
         row: RowGround,
         kit: Kit,
     ) -> Div {
-        let display = format_number(field.number.value);
+        let display = match field
+            .stops
+            .and_then(|names| stop_reading(names, field.number.value))
+        {
+            Some((name, place)) => {
+                field.unit = Some(place);
+                name
+            }
+            None => format_number(field.number.value),
+        };
         self.draw(
             field,
             FieldLook {
@@ -241,6 +251,7 @@ impl<K: Clone + Eq + Hash + 'static> NumberSlider<K> {
             dragging,
             unit,
             zero,
+            stops: _,
         } = field;
         let FieldLook {
             style,
@@ -320,6 +331,31 @@ impl<K: Clone + Eq + Hash + 'static> NumberSlider<K> {
             .get(&key)
             .and_then(|bloom| bloom.in_flight(now))
     }
+}
+
+pub fn compact_width() -> f32 {
+    SliderStyle::Compact.track_width()
+}
+
+pub fn stop_number(stop: usize, count: usize) -> NumberSpec {
+    NumberSpec {
+        value: stop as f64,
+        min: Some(0.0),
+        max: Some(count.saturating_sub(1) as f64),
+        step: Some(1.0),
+    }
+}
+
+pub(in crate::settings_panel) fn stop_reading(
+    names: &[&str],
+    value: f64,
+) -> Option<(String, SharedString)> {
+    let stop = value.round().max(0.0) as usize;
+    let name = names.get(stop)?;
+    Some((
+        name.to_string(),
+        format!("{}/{}", stop + 1, names.len()).into(),
+    ))
 }
 
 pub(in crate::settings_panel) fn shown_value(
