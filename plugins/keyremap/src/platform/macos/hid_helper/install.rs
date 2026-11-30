@@ -17,7 +17,7 @@ use crate::platform::macos::virtual_hid::client::request::{
     VIRTUAL_KEYBOARD_PRODUCT_ID, VIRTUAL_KEYBOARD_VENDOR_ID,
 };
 use crate::platform::macos::virtual_hid::{
-    driver, OWN_DAEMON_LABEL, PQRS_DAEMON_BINARY, PQRS_MANAGER_BINARY,
+    driver, OWN_DAEMON_LABEL, PQRS_DAEMON_BINARY, PQRS_DAEMON_LABELS, PQRS_MANAGER_BINARY,
 };
 
 pub(crate) const HELPER_LABEL: &str = "com.qol-tools.keyremap.hid-helper";
@@ -69,7 +69,7 @@ pub(crate) fn install() -> Result<String> {
         }
     }
     write_file(HELPER_PLIST, &helper_plist(), 0o644)?;
-    if !launchd_loaded(OWN_DAEMON_LABEL) && driver::daemon_running() == Probe::Known(true) {
+    if !launchd_loaded(OWN_DAEMON_LABEL) && pqrs_daemon_present() {
         steps.push(format!(
             "Left the running pqrs daemon alone: {PQRS_DAEMON_BINARY}."
         ));
@@ -109,6 +109,11 @@ pub(crate) fn uninstall() -> Result<String> {
     }
     steps.push("Left the driver package installed.".to_string());
     Ok(steps.join("\n"))
+}
+
+fn pqrs_daemon_present() -> bool {
+    driver::daemon_running() != Probe::Known(false)
+        || PQRS_DAEMON_LABELS.into_iter().any(launchd_loaded)
 }
 
 pub(crate) fn launchd_loaded(label: &str) -> bool {

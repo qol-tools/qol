@@ -238,6 +238,7 @@ impl<K: Karabiner> Backend<K> {
             State::Waiting { .. } => self.turn_off_if_running(self.karabiner.probe().core_pid),
             State::Unknown | State::Off => {}
         }
+        self.forget_fallback();
         self.state = State::Off;
     }
 
@@ -289,8 +290,7 @@ impl<K: Karabiner> Backend<K> {
         }
         log::info!("key backend: karabiner_elements");
         self.said.clear();
-        self.toasted.clear();
-        self.falling_back_since = None;
+        self.forget_fallback();
         self.state = State::Active {
             core_pid: probe.core_pid,
             layout: layout.id.clone(),
@@ -395,6 +395,7 @@ impl<K: Karabiner> Backend<K> {
                 }
             }
         }
+        self.forget_fallback();
         self.state = State::Off;
     }
 
@@ -442,6 +443,11 @@ impl<K: Karabiner> Backend<K> {
         {
             self.karabiner.notify(FALLBACK_TITLE, &message);
         }
+    }
+
+    fn forget_fallback(&mut self) {
+        self.toasted.clear();
+        self.falling_back_since = None;
     }
 
     fn say(&mut self, message: String) {
@@ -750,6 +756,48 @@ mod tests {
             SystemTime::now(),
         );
         assert_eq!(fake.notified.borrow().len(), 1);
+    }
+
+    #[test]
+    fn choosing_karabiner_again_starts_a_new_grace_and_can_toast_again() {
+        let fake = Fake::default();
+        fake.missing();
+        let input = InputState::default();
+        let mut backend = Backend::new(fake.clone());
+        let start = Instant::now();
+        backend.apply(CHOSEN, &config(true), &layout("us"), &input);
+        let first = start + FALLBACK_GRACE + PROBE_INTERVAL * 2;
+        backend.idle_at(
+            &config(true),
+            &layout("us"),
+            &input,
+            first,
+            SystemTime::now(),
+        );
+        assert_eq!(fake.notified.borrow().len(), 1);
+
+        backend.apply(
+            KeyBackendChoice::EventTap,
+            &config(true),
+            &layout("us"),
+            &input,
+        );
+        backend.apply(CHOSEN, &config(true), &layout("us"), &input);
+        assert_eq!(
+            fake.notified.borrow().len(),
+            1,
+            "no toast before the new grace"
+        );
+
+        let again = first + FALLBACK_GRACE + PROBE_INTERVAL * 2;
+        backend.idle_at(
+            &config(true),
+            &layout("us"),
+            &input,
+            again,
+            SystemTime::now(),
+        );
+        assert_eq!(fake.notified.borrow().len(), 2);
     }
 
     #[test]

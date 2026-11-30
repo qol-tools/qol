@@ -119,7 +119,7 @@ pub(crate) fn reset_variables(active: bool) -> Result<()> {
 fn set_variables(variables: &Value) -> Result<()> {
     let variables = variables.to_string();
     let cli = cli_path().context("karabiner_cli is not installed")?;
-    let output = Command::new(cli)
+    let output = Command::new(&cli)
         .arg("--set-variables")
         .arg(&variables)
         .output()
