@@ -1,4 +1,8 @@
+mod demand;
+
 use std::time::Duration;
+
+pub use demand::{FrameDemand, IDLE_FRAMES_BEFORE_PARK};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {

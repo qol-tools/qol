@@ -41,8 +41,8 @@ use xkbc::x11::ffi::{XKB_X11_MIN_MAJOR_XKB_VERSION, XKB_X11_MIN_MINOR_XKB_VERSIO
 use xkbcommon::xkb::{self as xkbc, STATE_LAYOUT_EFFECTIVE};
 
 use super::{
-    ButtonOrScroll, ScrollDirection, X11Display, X11WindowStatePtr, XcbAtoms, XimCallbackEvent,
-    XimHandler, button_or_scroll_from_event_detail, check_reply,
+    ButtonOrScroll, FrameWake, ScrollDirection, X11Display, X11WindowStatePtr, XcbAtoms,
+    XimCallbackEvent, XimHandler, button_or_scroll_from_event_detail, check_reply,
     clipboard::{self, Clipboard},
     get_reply, get_valuator_axis_index, handle_connection_error, modifiers_from_state,
     pressed_button_from_mask,
@@ -104,6 +104,7 @@ impl Deref for WindowRef {
 
 enum RefreshState {
     Hidden,
+    Parked,
     PeriodicRefresh { event_loop_token: RegistrationToken },
 }
 
@@ -191,6 +192,7 @@ pub struct X11ClientState {
     pub(crate) windows: HashMap<xproto::Window, WindowRef>,
     monitors: Option<Vec<qol_frame_pacing::Monitor>>,
     monitor_change_settle: Option<RegistrationToken>,
+    frame_ping: calloop::ping::Ping,
     pub(crate) mouse_focused_window: Option<xproto::Window>,
     pub(crate) keyboard_focused_window: Option<xproto::Window>,
     pub(crate) xkb: xkbc::State,
@@ -456,6 +458,14 @@ impl X11Client {
             )
             .map_err(|err| anyhow!("Failed to initialize X11 event source: {err:?}"))?;
 
+        let (frame_ping, frame_ping_source) = calloop::ping::make_ping()
+            .map_err(|err| anyhow!("Failed to create the frame wake ping: {err:?}"))?;
+        handle
+            .insert_source(frame_ping_source, |(), _, client| {
+                client.0.borrow_mut().wake_parked_windows();
+            })
+            .map_err(|err| anyhow!("Failed to initialize frame wake source: {err:?}"))?;
+
         handle
             .insert_source(XDPEventSource::new(&common.background_executor), {
                 move |event, _, client| match event {
@@ -499,6 +509,7 @@ impl X11Client {
             windows: HashMap::default(),
             monitors: None,
             monitor_change_settle: None,
+            frame_ping,
             mouse_focused_window: None,
             keyboard_focused_window: None,
             xkb: xkb_state,
@@ -622,6 +633,7 @@ impl X11Client {
                         || reference.window.state.borrow().render_window == Some(window)
                 }) {
                     window.expose_event_received = true;
+                    window.frame_wake.request();
                 }
             }
 
@@ -1555,6 +1567,7 @@ impl LinuxClient for X11Client {
             state.scale_factor,
             state.common.appearance,
             parent_window,
+            Rc::new(FrameWake::new(state.frame_ping.clone())),
         )?;
         check_reply(
             || "Failed to set XdndAware property",
@@ -1802,7 +1815,12 @@ impl X11ClientState {
                 self.loop_handle.remove(event_loop_token);
                 window_ref.refresh_state = Some(RefreshState::Hidden);
             }
-            (true, Some(RefreshState::Hidden) | None) => {
+            (false, Some(RefreshState::Parked)) => {
+                window_ref.frame_wake.demand.unpark();
+                window_ref.refresh_state = Some(RefreshState::Hidden);
+            }
+            (true, Some(RefreshState::Hidden | RefreshState::Parked) | None) => {
+                window_ref.frame_wake.demand.unpark();
                 let frame_period = window_ref.frame_period.clone();
                 self.retarget_frame_period(x_window);
                 let event_loop_token = self.start_refresh_loop(x_window, frame_period);
@@ -1812,6 +1830,42 @@ impl X11ClientState {
                 }
             }
         }
+    }
+
+    fn wake_parked_windows(&mut self) {
+        let woken = self
+            .windows
+            .iter()
+            .filter(|(_, window_ref)| window_ref.frame_wake.demand.take_wake())
+            .map(|(x_window, _)| *x_window)
+            .collect::<Vec<_>>();
+        for x_window in woken {
+            let Some(window_ref) = self.windows.get(&x_window) else {
+                continue;
+            };
+            if matches!(window_ref.refresh_state, Some(RefreshState::Parked)) {
+                self.update_refresh_loop(x_window);
+            }
+        }
+    }
+
+    fn park_idle_refresh_loop(&mut self, x_window: xproto::Window) -> bool {
+        let Some(window_ref) = self.windows.get_mut(&x_window) else {
+            return false;
+        };
+        let can_park = window_ref.frame_wake.demand.should_park()
+            && !window_ref.expose_event_received
+            && !window_ref.frame_period_stale
+            && !window_ref.window.state.borrow().sync.pending()
+            && matches!(
+                window_ref.refresh_state,
+                Some(RefreshState::PeriodicRefresh { .. })
+            );
+        if can_park {
+            window_ref.frame_wake.demand.park();
+            window_ref.refresh_state = Some(RefreshState::Parked);
+        }
+        can_park
     }
 
     fn retarget_frame_period(&mut self, x_window: xproto::Window) {
@@ -1916,6 +1970,9 @@ impl X11ClientState {
                             .is_some_and(|window| window.frame_period_stale)
                         {
                             state.retarget_frame_period(x_window);
+                        }
+                        if state.park_idle_refresh_loop(x_window) {
+                            return calloop::timer::TimeoutAction::Drop;
                         }
                     }
 
