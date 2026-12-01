@@ -19,10 +19,10 @@ use endpoint::LegacyEndpointSource;
 use endpoint::{Endpoint, EndpointSource, SystemEndpointSource};
 
 use crate::{
-    BackendId, Chord, ChordPassage, ChordPassageChange, DeliveryMode, ScreenReader, SessionBinding,
-    SessionCloser, SessionFacts, SessionFocus, SessionId, SessionInventory, SessionSpawner,
-    SpawnIdentity, SpawnRequest, SpawnSurface, TabTitler, TerminalBackend, TerminalError,
-    TerminalSnapshot, TextInput,
+    BackendId, Chord, ChordPassage, ChordPassageChange, DeliveryMode, IdentityTagger, ScreenReader,
+    SessionBinding, SessionCloser, SessionFacts, SessionFocus, SessionId, SessionInventory,
+    SessionSpawner, SpawnIdentity, SpawnRequest, SpawnSurface, TabTitler, TerminalBackend,
+    TerminalError, TerminalSnapshot, TextInput,
 };
 
 const BACKEND_ID: &str = "kitty";
