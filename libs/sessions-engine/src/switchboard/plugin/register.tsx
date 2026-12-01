@@ -4647,20 +4647,14 @@ export const register: Register = on => {
 
   on('session.send', async ($, e, next) => {
     if (isForgedUser(e.text, next.origin.plugin === NAME)) return { isDelivered: false, reason: NOT_THE_USER }
-    if (e.agentId === undefined) return next(e)
-    return mayMessage(await read($, board), e.agentId, e.to) ? next(e) : { isDelivered: false, reason: FORK_TO_FORK }
-  }).catch(($, e, next) => (e.agentId === undefined ? next(e) : { isDelivered: false, reason: FORK_TO_FORK }))
-
-  on('session.send', async ($, e, next) => {
     const list = await read($, board)
+    if (e.agentId !== undefined && !mayMessage(list, e.agentId, e.to)) return { isDelivered: false, reason: FORK_TO_FORK }
     const to = recipientId(e.to)
     const row = to === undefined ? undefined : addressed(list, to)
     if (row === undefined || (await headlessAccount($, row.agentId)) === undefined) return next(e)
-    if (isForgedUser(e.text, next.origin.plugin === NAME)) return { isDelivered: false, reason: NOT_THE_USER }
-    if (e.agentId !== undefined && !mayMessage(list, e.agentId, e.to)) return { isDelivered: false, reason: FORK_TO_FORK }
     const sent = await sendTo($, row, e.text)
     return sent.isDelivered ? { isDelivered: true } : { isDelivered: false, reason: printable(String(sent.reason ?? 'not delivered')) }
-  }).catch(($, e, next) => next(e))
+  }).catch(($, e, next) => (e.agentId === undefined ? next(e) : { isDelivered: false, reason: FORK_TO_FORK }))
 
   on('tool.call', async ($, e, next) => {
     if (e.agentId !== undefined && CROSS_SESSION.test(e.tool)) return { deny: FORK_RESUME }
