@@ -129,7 +129,7 @@ mod tests {
             "return next({ ...spawnAs, description: claimed.description })",
             "if (key !== undefined) await recordPart($, key, agentId)",
             "on('session.send', async ($, e, next) => {",
-            "mayMessage(await read($, board), e.agentId, e.to) ? next(e) : { isDelivered: false, reason: FORK_TO_FORK }",
+            "if (e.agentId !== undefined && !mayMessage(list, e.agentId, e.to)) return { isDelivered: false, reason: FORK_TO_FORK }",
             "next.called ? next(e) : { deny:",
             "const PROJECT = /^\\s*Project:\\s*(.+?)\\s*$/",
         ] {
