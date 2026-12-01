@@ -211,9 +211,8 @@ pub(super) fn fork_rows(
     Ok(rows)
 }
 
-fn fork_meta(cwd: &Path, description: &str, agent_id: &str, source: &Path) -> Value {
+pub(super) fn new_fork_meta(cwd: &Path, description: &str, agent_id: &str) -> Value {
     json!({
-        RESUMED_FROM: source.to_string_lossy(),
         "agentType": FORK_AGENT,
         "isBuiltIn": false,
         "cwd": cwd.to_string_lossy(),
@@ -223,6 +222,12 @@ fn fork_meta(cwd: &Path, description: &str, agent_id: &str, source: &Path) -> Va
         "requestShape": "background",
         "requestNonInteractive": true,
     })
+}
+
+fn fork_meta(cwd: &Path, description: &str, agent_id: &str, source: &Path) -> Value {
+    let mut meta = new_fork_meta(cwd, description, agent_id);
+    meta[RESUMED_FROM] = json!(source.to_string_lossy());
+    meta
 }
 
 fn write_rows(rows: &[Value], destination: &Path, agent_id: &str) -> Result<()> {

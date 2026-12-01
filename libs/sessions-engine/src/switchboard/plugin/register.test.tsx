@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, fitted, pullsFit, rowWidths } from '../hooks/register'
+import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, modelLineOf, withoutAccountLine, fitted, pullsFit, rowWidths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -5953,4 +5953,181 @@ test('a label wider than its column is cut with an ellipsis, and pull request nu
   expect(pullsFit(['#1234', '#1235', '#1236'], 12)).toBe(1)
   expect(pullsFit(['#21', '#22', '#23', '#24'], 12)).toBe(2)
   expect(pullsFit(['#12345678901', '#2'], 12)).toBe(0)
+})
+
+const idOf = (argv: string[]): string => argv[argv.indexOf('--fork') + 1] as string
+
+const headlessRig = (on: any) => {
+  const rig = {
+    sent: [] as unknown[],
+    spawned: [] as Spawned[],
+    turns: [] as string[][],
+    files: {} as Record<string, string>,
+    timers: [] as (() => void)[],
+    busy: false,
+    rows: [] as unknown[],
+  }
+  engine(on, rig.sent, [], rig.spawned)
+  on('clock.after', () => new Promise(resolve => rig.timers.push(() => resolve({ value: undefined }))))
+  on('session.messages', () => ({ value: [] }))
+  const env: Record<string, string> = {
+    QOL_CLI_SESSIONS: '/bin/qol-cli-sessions',
+    QOL_SWITCHBOARD_CONVERSATIONS: '/conv',
+    QOL_SWITCHBOARD_MARKS: '/data/sessions/switchboard/marks',
+  }
+  on('env.get', (_: unknown, e: { name: string }) => ({ value: env[e.name] }))
+  on('fs.exists', (_: unknown, e: { path: string }) => ({ value: e.path in rig.files }))
+  on('fs.read', (_: unknown, e: { path: string }) => ({ value: rig.files[e.path] }))
+  on('fs.write', (_: unknown, e: { path: string; text: string }) => {
+    rig.files[e.path] = e.text
+    return { value: undefined }
+  })
+  on('fs.stat', (_: unknown, e: { path: string }) => ({
+    value: /agent-a[0-9a-f]{16}\.jsonl$/.test(e.path) ? { size: 10, mtimeMs: 5 } : e.path === '/bin/qol-cli-sessions' ? { size: 1, mtimeMs: 1 } : { size: 0, mtimeMs: 0 },
+  }))
+  const ok = (body: unknown) => ({ value: { exitCode: 0, stderr: '', stdout: JSON.stringify(body) } })
+  on('process.run', (_: unknown, e: { argv: string[] }) => {
+    if (e.argv[3] !== 'hook') return { value: NO_RECORD }
+    if (e.argv[4] === 'accounts') return ok(ACCOUNTS)
+    if (e.argv[4] === 'fork-said') return ok(rig.rows)
+    if (e.argv[4] !== 'fork-turn') return { value: NO_RECORD }
+    rig.turns.push(e.argv)
+    if (rig.busy) return { value: { exitCode: 1, stderr: 'a turn already runs for this fork (/data/sessions/fork-turns/x.lock); wait for its done file', stdout: '' } }
+    delete rig.files[`/data/sessions/fork-turns/${idOf(e.argv)}.done.json`]
+    return ok({ pid: 7, log: `/data/sessions/fork-turns/${idOf(e.argv)}.log`, session: 'headless-1' })
+  })
+  return rig
+}
+
+const startOnWork = async ($: any, rig: ReturnType<typeof headlessRig>, prompt = 'Project: /work\nAccount: Work\nModel: opus\nBuild it.') => {
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const started = await $.agent.spawn({ prompt, description: 'work-fork: build it', subagentType: 'project-fork' })
+  return { started, id: idOf(rig.turns[0] as string[]) }
+}
+
+const finishTurnWith = async (rig: ReturnType<typeof headlessRig>, id: string, done: unknown) => {
+  rig.files[`/data/sessions/fork-turns/${id}.done.json`] = JSON.stringify(done)
+  const due = rig.timers.splice(0)
+  for (const fire of due) fire()
+  await settle()
+  await settle()
+}
+
+const boardOf = async ($: any, fork?: string): Promise<string> => String((await $.tool.call({ tool: 'mcp__qol-switchboard__fork_board', ...(fork === undefined ? {} : { fork }) } as any)).result)
+
+test('an Account line after the Project line names an account by name or label in any case, with or without a Model line, and leaves no trace in the prompt that is run', () => {
+  const known = accountsOf(JSON.stringify(ACCOUNTS)) as NonNullable<ReturnType<typeof accountsOf>>
+  expect(accountLineOf('Project: /w\nAccount: claudedw\nDo it.')).toBe('claudedw')
+  expect(accountLineOf('Project: /w\nLauncher: the switchboard, whose messages reach you as from the coordinator.\nModel: opus\nAccount:  DeepMind Teams \nDo it.')).toBe('DeepMind Teams')
+  expect(accountLineOf('Project: /w\nModel: opus\nAccount: work\nDo it.')).toBe('work')
+  expect(accountLineOf('Project: /w\nDo it.\nAccount: work')).toBeUndefined()
+  expect(accountLineOf('Project: /w\nDo it.')).toBeUndefined()
+  expect(accountLineOf('Account: work')).toBeUndefined()
+  expect(modelLineOf('Project: /w\nAccount: work\nModel: opus\nDo it.')).toBe('opus')
+  expect(modelLineOf('Project: /w\nLauncher: the switchboard, whose messages reach you as from the coordinator.\nModel: opus\nDo it.')).toBe('opus')
+  expect(modelLineOf('Project: /w\nDo it.\nModel: opus')).toBeUndefined()
+  expect(withoutAccountLine('Project: /w\nAccount: work\nModel: opus\nDo it.')).toBe('Project: /w\nModel: opus\nDo it.')
+  expect(withoutAccountLine('Project: /w\nDo it.')).toBe('Project: /w\nDo it.')
+  expect(accountNamed(known, 'claudedd')?.name).toBe('claudedd')
+  expect(accountNamed(known, ' WORK ')?.name).toBe('claudedw')
+  expect(accountNamed(known, 'deepmind teams')?.name).toBe('claudedd')
+  expect(accountNamed(known, 'nobody')).toBeUndefined()
+})
+
+test('a new fork on another account is never spawned in process: its engine spawn is denied and fork-turn gets the prompt file, the account and the model', async ($, on) => {
+  const rig = headlessRig(on)
+  const { started, id } = await startOnWork($, rig)
+  expect(started.agentId).toBeUndefined()
+  expect(started.deny).toBe("The fork work-fork started on work as a headless fork, and its report comes to the board like any fork's.")
+  expect(rig.spawned).toEqual([])
+  expect(rig.sent).toEqual([])
+  expect(rig.turns).toHaveLength(1)
+  const argv = rig.turns[0] as string[]
+  const flag = (name: string) => argv[argv.indexOf(name) + 1]
+  expect(argv.slice(0, 5)).toEqual(['/bin/qol-cli-sessions', 'sessions', 'switchboard', 'hook', 'fork-turn'])
+  expect(id).toMatch(/^a[0-9a-f]{16}$/)
+  expect([flag('--conversations'), flag('--conversation'), flag('--account'), flag('--cwd'), flag('--model'), flag('--description')]).toEqual(['/conv', 'switchboard-session', 'claudedw', '/work', 'opus', 'work-fork'])
+  expect(argv).not.toContain('--effort')
+  expect(rig.files[flag('--prompt-file') as string]).toBe('Project: /work\nLauncher: the switchboard, whose messages reach you as from the coordinator.\nModel: opus\nBuild it.')
+  expect(await boardOf($)).toContain(`[fork board] work-fork (working, agent id ${id})`)
+})
+
+test('a fork whose Account line names the switchboard account is spawned as before, and an unknown account is refused', async ($, on) => {
+  const rig = headlessRig(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const own = await $.agent.spawn({ prompt: 'Project: /work\nAccount: personal\nfork own1', description: 'own-fork: own account', subagentType: 'project-fork' })
+  expect(own.deny).toBeUndefined()
+  expect(rig.spawned).toHaveLength(1)
+  expect(rig.turns).toEqual([])
+  const unknown = await $.agent.spawn({ prompt: 'Project: /work\nAccount: nobody\nfork x', description: 'x-fork: x', subagentType: 'project-fork' })
+  expect(String(unknown.deny)).toContain('No account is named nobody')
+  expect(rig.spawned).toHaveLength(1)
+  expect(rig.turns).toEqual([])
+})
+
+test('a message to a headless fork runs another turn with fork-turn and never reaches session.send, however it is sent', async ($, on) => {
+  const rig = headlessRig(on)
+  const { id } = await startOnWork($, rig)
+  rig.rows = [{ role: 'user', text: 'Build it.' }, { role: 'assistant', text: 'Built, nothing to merge.' }]
+  await finishTurnWith(rig, id, { exit_code: 0, rows_added: 2 })
+  expect(rig.turns).toHaveLength(1)
+  const said = await $.tool.call({ tool: 'SendMessage', to: id, message: 'Now ship it.' })
+  expect(String(said.deny)).toContain('runs headless on another account')
+  expect(rig.turns).toHaveLength(2)
+  const second = rig.turns[1] as string[]
+  expect(idOf(second)).toBe(id)
+  expect(second[second.indexOf('--account') + 1]).toBe('claudedw')
+  expect(rig.files[second[second.indexOf('--prompt-file') + 1] as string]).toBe('Now ship it.')
+  expect(second[second.indexOf('--prompt-file') + 1]).not.toBe((rig.turns[0] as string[])[(rig.turns[0] as string[]).indexOf('--prompt-file') + 1])
+  expect(await boardOf($, 'work-fork')).toContain(`(working, agent id ${id}`)
+  await finishTurnWith(rig, id, { exit_code: 0, rows_added: 1 })
+  const resumed = await $.agent.spawn({ prompt: 'And merge it.', description: 'work-fork: build it', subagentType: 'project-fork', resume: { agentId: id } })
+  expect(String(resumed.deny)).toContain('no resume ran')
+  expect(rig.spawned).toEqual([])
+  expect(rig.turns).toHaveLength(3)
+  expect(rig.files[(rig.turns[2] as string[])[(rig.turns[2] as string[]).indexOf('--prompt-file') + 1] as string]).toBe('And merge it.')
+  expect(rig.sent).toEqual([])
+})
+
+test('done.json files the last reply of the fork as its report with the Haiku sort and leaves the fork idle, and a failed turn needs the user with the last error line of its log', async ($, on) => {
+  const rig = headlessRig(on)
+  const { id } = await startOnWork($, rig)
+  expect(rig.timers.length).toBeGreaterThan(0)
+  expect(await boardOf($, 'work-fork')).toContain('(no report yet)')
+  rig.rows = [{ role: 'user', text: 'Build it.' }, { role: 'assistant', text: 'Pull request #7 merged, so it builds.\n\nLong body.' }]
+  await finishTurnWith(rig, id, { exit_code: 0, rows_added: 2 })
+  const filed = await boardOf($)
+  expect(filed).toContain(`work-fork: Pull request #7 merged, so it builds. (idle, agent id ${id})`)
+  expect(asked.some(one => one.prompt.includes('Pull request #7 merged, so it builds.'))).toBe(true)
+  await $.tool.call({ tool: 'SendMessage', to: id, message: 'Again.' })
+  expect(await boardOf($)).toContain(`(working, agent id ${id})`)
+  rig.files[`/data/sessions/fork-turns/${id}.log`] = 'starting\nError: not logged in on this account\n'
+  await finishTurnWith(rig, id, { exit_code: 1, rows_added: 0 })
+  expect(await boardOf($)).toContain(`work-fork: The headless turn failed: Error: not logged in on this account (needs the user, agent id ${id})`)
+})
+
+test('a message sent while a headless turn runs is queued and sent when done.json appears, also when fork-turn refuses with its lock error', async ($, on) => {
+  const rig = headlessRig(on)
+  const { id } = await startOnWork($, rig)
+  const queued = await $.tool.call({ tool: 'SendMessage', to: id, message: 'Also add tests.' })
+  expect(String(queued.deny)).toContain('runs headless on another account')
+  expect(rig.turns).toHaveLength(1)
+  rig.rows = [{ role: 'user', text: 'Build it.' }, { role: 'assistant', text: 'Built it.' }]
+  await finishTurnWith(rig, id, { exit_code: 0, rows_added: 2 })
+  expect(rig.turns).toHaveLength(2)
+  const next = rig.turns[1] as string[]
+  expect(rig.files[next[next.indexOf('--prompt-file') + 1] as string]).toBe('Also add tests.')
+  expect(await boardOf($, 'work-fork')).toContain(`(working, agent id ${id}`)
+  await finishTurnWith(rig, id, { exit_code: 0, rows_added: 1 })
+  rig.busy = true
+  await $.tool.call({ tool: 'SendMessage', to: id, message: 'First.' })
+  await $.tool.call({ tool: 'SendMessage', to: id, message: 'Second.' })
+  expect(rig.turns).toHaveLength(3)
+  expect(await boardOf($, 'work-fork')).toContain(`(working, agent id ${id}`)
+  rig.busy = false
+  await finishTurnWith(rig, id, { exit_code: 0, rows_added: 1 })
+  expect(rig.turns).toHaveLength(4)
+  const last = rig.turns[3] as string[]
+  expect(rig.files[last[last.indexOf('--prompt-file') + 1] as string]).toBe('First.\n\nSecond.')
+  expect(rig.sent).toEqual([])
 })

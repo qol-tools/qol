@@ -5,7 +5,14 @@ import type { Account, Accounts, ActionKind, Check, CheckResult, Doing, Entry, K
 
 const PROJECT = /^\s*Project:\s*(.+?)\s*$/
 const MODEL_LINE = /^\s*Model:\s*([A-Za-z0-9][\w.[\]-]*)\s*$/
+const ACCOUNT_LINE = /^\s*Account:\s*(.+?)\s*$/
 const MODEL_ID = /^[A-Za-z0-9][\w.[\]-]*$/
+const TURN_POLL_MS = 2_000
+const TURN_START_MS = 30_000
+const TURN_BUSY = /already runs|done file|lock/i
+const TURNS_KEY = 'headless-turns'
+const TURN_NO_REPLY = 'The turn ended without a reply.'
+const ERROR_LINE = /error|failed|denied|invalid|refused|unauthorized|limit/i
 const ADMIT_MODEL_TIMEOUT_MS = 5_000
 const USED_IDS_MAX = 6
 const FORK = 'project-fork'
@@ -647,6 +654,7 @@ export const withoutHidden = (held: readonly unknown[]): unknown[] =>
 const messagesOf = async ($: EngineInterface, agentId: string): Promise<unknown[] | undefined> => {
   const saved = await saidOnDisk($, agentId).catch(() => undefined)
   if (saved !== undefined && recentWords(saved, 1).length > 0) return saved
+  if ((await headlessAccount($, agentId)) !== undefined) return saved ?? []
   const held: unknown = await $.session.messages({ agentId }).catch(() => undefined)
   return Array.isArray(held) && held.length > 0 ? withoutHidden(held) : saved
 }
@@ -1237,10 +1245,30 @@ export const withLauncher = (prompt: string, parentAgentId: string | undefined):
   return [first, launcherLine(parentAgentId), ...body].join('\n')
 }
 
-export const modelLineOf = (prompt: string): string | undefined => {
-  const [, second, third] = prompt.split('\n')
-  const line = second?.startsWith(LAUNCHER) ? third : second
-  return line === undefined ? undefined : MODEL_LINE.exec(line)?.[1]
+const optionLines = (prompt: string): { at: number; line: string }[] => {
+  const lines = prompt.split('\n')
+  const first = lines[1]?.startsWith(LAUNCHER) ? 2 : 1
+  const found: { at: number; line: string }[] = []
+  for (let at = first; at < first + 2; at += 1) {
+    const line = lines[at]
+    if (line === undefined || (!MODEL_LINE.test(line) && !ACCOUNT_LINE.test(line))) break
+    found.push({ at, line })
+  }
+  return found
+}
+
+export const modelLineOf = (prompt: string): string | undefined => optionLines(prompt).flatMap(one => MODEL_LINE.exec(one.line)?.[1] ?? [])[0]
+
+export const accountLineOf = (prompt: string): string | undefined => optionLines(prompt).flatMap(one => ACCOUNT_LINE.exec(one.line)?.[1] ?? [])[0]
+
+export const withoutAccountLine = (prompt: string): string => {
+  const at = optionLines(prompt).find(one => ACCOUNT_LINE.test(one.line))?.at
+  return at === undefined ? prompt : prompt.split('\n').filter((_, index) => index !== at).join('\n')
+}
+
+export const accountNamed = (known: Accounts, wanted: string): Account | undefined => {
+  const typed = wanted.trim().toLowerCase()
+  return known.accounts.find(one => one.name.toLowerCase() === typed) ?? known.accounts.find(one => one.label.toLowerCase() === typed)
 }
 
 const recipientId = (to: unknown): string | undefined =>
@@ -3067,18 +3095,20 @@ export const reopenForks = async ($: EngineInterface, dropped: readonly string[]
     const agents: unknown = await $.agent.list().catch(() => [])
     const held = listedAgents(agents)
     const rows = await read($, board)
+    const headless = new Set<string>()
+    for (const agentId of pending) if ((await headlessAccount($, agentId)) !== undefined) headless.add(agentId)
     await Promise.all(
       pending
         .filter(agentId => {
           const entry = rows.find(one => one.agentId === agentId)
-          return entry !== undefined && !held.has(agentId) && !entry.isWorking && isUnfinished(entry)
+          return entry !== undefined && !headless.has(agentId) && !held.has(agentId) && !entry.isWorking && isUnfinished(entry)
         })
         .map(agentId => bringBack($, agentId).catch(() => undefined)),
     )
     const again: string[] = []
     for (const [index, agentId] of pending.entries()) {
       const entry = (await read($, board)).find(one => one.agentId === agentId)
-      const skip = entry === undefined ? 'no board row' : held.has(agentId) ? 'in the agent list' : entry.isWorking ? 'working' : !isUnfinished(entry) ? 'finished' : undefined
+      const skip = entry === undefined ? 'no board row' : headless.has(agentId) ? 'headless' : held.has(agentId) ? 'in the agent list' : entry.isWorking ? 'working' : !isUnfinished(entry) ? 'finished' : undefined
       const sent = entry === undefined || skip !== undefined ? undefined : await (isCut(entry) ? sendTo($, entry, CONTINUE, viaBand($, true)) : sendTo($, entry, BACK, holdingVia($, viaBand($, true), RESTARTED_REPLY))).catch((error: unknown) => ({ isDelivered: false, reason: String(error), agentId }))
       await noteReopen($, { agentId, at: await $.clock.now(), ...(skip === undefined ? {} : { skip }), ...(sent === undefined ? {} : { isDelivered: sent.isDelivered, to: sent.agentId, reason: printable(String(sent.reason ?? '')) }) })
       if (sent !== undefined && !sent.isDelivered) again.push(sent.agentId)
@@ -3119,7 +3149,238 @@ export const drainOutbox = async ($: EngineInterface): Promise<void> => {
   )
 }
 
+type Turn = { done: string; log: string }
+type TurnDone = { exitCode: number | undefined; error?: string }
+type Launch = { isDelivered: boolean; isStarted?: true; reason?: string }
+
+const turns = new Map<string, Turn>()
+const queued = new Map<string, string[]>()
+const headlessOf = new Map<string, string>()
+const headlessStarted = new Set<string>()
+const promptSlots = new Map<string, number>()
+let isPollArmed = false
+let areTurnsLoaded = false
+
+const headlessAccount = async ($: EngineInterface, agentId: string): Promise<string | undefined> => {
+  const known = headlessOf.get(agentId)
+  if (known !== undefined) return known
+  if (!ID.test(agentId)) return undefined
+  try {
+    const path = await subagentFile($, agentId, '.meta.json')
+    if (path === undefined) return undefined
+    const meta = JSON.parse(String(await $.fs.read(path))) as { account?: unknown; headlessSession?: unknown }
+    if (typeof meta.headlessSession !== 'string' || typeof meta.account !== 'string' || !ACCOUNT_NAME.test(meta.account)) return undefined
+    headlessOf.set(agentId, meta.account)
+    return meta.account
+  } catch {
+    return undefined
+  }
+}
+
+const mintAgentId = async ($: EngineInterface): Promise<string> => {
+  const taken = new Set((await read($, board)).map(one => one.agentId))
+  for (;;) {
+    const id = `a${Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`
+    if (!taken.has(id) && !headlessOf.has(id)) return id
+  }
+}
+
+const sessionsDir = async ($: EngineInterface): Promise<string | undefined> => {
+  const marks = await $.env.get('QOL_SWITCHBOARD_MARKS').catch(() => undefined)
+  return marks === undefined || marks === '' ? undefined : folderOf(folderOf(marks))
+}
+
+const keepTurns = ($: EngineInterface): Promise<void> => $.store.set(TURNS_KEY, Object.fromEntries(turns)).then(() => undefined, () => undefined)
+
+const queueMessage = (agentId: string, text: string): void => {
+  queued.set(agentId, [...(queued.get(agentId) ?? []), text])
+}
+
+const armPoll = ($: EngineInterface): void => {
+  if (isPollArmed || turns.size === 0) return
+  isPollArmed = true
+  try {
+    $.clock.after(TURN_POLL_MS, () => void tickTurns($).catch(() => undefined))
+  } catch {
+    isPollArmed = false
+  }
+}
+
+const loadTurns = async ($: EngineInterface): Promise<void> => {
+  if (areTurnsLoaded) return
+  areTurnsLoaded = true
+  const saved: unknown = await $.store.get(TURNS_KEY).catch(() => undefined)
+  if (typeof saved !== 'object' || saved === null) return
+  for (const [agentId, turn] of Object.entries(saved)) {
+    const one = turn as Partial<Turn> | null
+    if (ID.test(agentId) && typeof one?.done === 'string' && typeof one.log === 'string' && !turns.has(agentId)) turns.set(agentId, { done: one.done, log: one.log })
+  }
+  armPoll($)
+}
+
+const readDone = async ($: EngineInterface, turn: Turn): Promise<TurnDone | undefined> => {
+  if (!(await $.fs.exists(turn.done).catch(() => false))) return undefined
+  try {
+    const parsed = JSON.parse(String(await $.fs.read(turn.done))) as { exit_code?: unknown; error?: unknown }
+    return { exitCode: typeof parsed.exit_code === 'number' ? parsed.exit_code : undefined, ...(typeof parsed.error === 'string' && parsed.error !== '' ? { error: parsed.error } : {}) }
+  } catch {
+    return { exitCode: undefined, error: 'the done file could not be read' }
+  }
+}
+
+const failureLine = async ($: EngineInterface, turn: Turn, done: TurnDone): Promise<string> => {
+  const text = await Promise.resolve($.fs.read(turn.log)).then(String, () => '')
+  const lines: string[] = oneLine(text) === '' ? [] : text.split('\n').map(oneLine).filter(line => line !== '')
+  const line = [...lines].reverse().find(one => ERROR_LINE.test(one)) ?? lines.at(-1) ?? done.error ?? `the turn exited with ${done.exitCode ?? 'no exit code'}`
+  return clip(oneLine(line), 200)
+}
+
+const lastReply = async ($: EngineInterface, agentId: string): Promise<string | undefined> => {
+  const rows = await saidOnDisk($, agentId).catch(() => undefined)
+  return recentWords(rows ?? [], Infinity).filter(one => !one.isUser).at(-1)?.text
+}
+
+const finishTurn = async ($: EngineInterface, agentId: string, turn: Turn, done: TurnDone): Promise<void> => {
+  if (done.exitCode !== 0 || done.error !== undefined) {
+    const why = await failureLine($, turn, done)
+    await file($, {
+      agentId,
+      status: 'failed',
+      filing: { kind: 'failed', headline: clip(`The headless turn failed: ${why}`, HEADLINE_CHARS) },
+      report: `The headless turn failed: ${why}\n\nIts log is ${turn.log}.`,
+    })
+  } else {
+    await file($, { agentId, status: 'completed', report: (await lastReply($, agentId)) ?? TURN_NO_REPLY })
+  }
+  await refreshWriting($, agentId).catch(() => undefined)
+  $.ui.invalidate('ui.render')
+  const waiting = queued.get(agentId)
+  if (waiting === undefined) return
+  queued.delete(agentId)
+  const target = (await read($, board)).find(one => one.agentId === agentId)
+  const account = headlessOf.get(agentId)
+  if (target === undefined || account === undefined) return
+  const text = waiting.join('\n\n')
+  const launched = await startHeadless($, target, account, text)
+  if (!launched.isDelivered) await undelivered($, agentId, target.name, launched.reason ?? 'not delivered', text)
+  else if (launched.isStarted === true) await markWorking($, agentId, undefined)
+}
+
+const tickTurns = async ($: EngineInterface): Promise<void> => {
+  isPollArmed = false
+  try {
+    for (const [agentId, turn] of [...turns]) {
+      const done = await readDone($, turn)
+      if (done === undefined) continue
+      turns.delete(agentId)
+      await keepTurns($)
+      await finishTurn($, agentId, turn, done).catch(() => undefined)
+    }
+  } finally {
+    armPoll($)
+  }
+}
+
+const startHeadless = async ($: EngineInterface, target: Entry, account: string, text: string, description?: string): Promise<Launch> => {
+  const agentId = target.agentId
+  if (turns.has(agentId)) {
+    queueMessage(agentId, text)
+    armPoll($)
+    return { isDelivered: true }
+  }
+  const program = await recordProgram($)
+  const conversations = await $.env.get('QOL_SWITCHBOARD_CONVERSATIONS').catch(() => undefined)
+  const dir = await sessionsDir($)
+  if (program === undefined || conversations === undefined || conversations === '' || dir === undefined) {
+    return { isDelivered: false, reason: 'The switchboard was started without CLI Sessions, so a headless fork cannot run a turn.' }
+  }
+  const slot = ((promptSlots.get(agentId) ?? 1) + 1) % 2
+  promptSlots.set(agentId, slot)
+  const prompt = `${dir}/fork-prompt-${agentId}-${slot}.txt`
+  try {
+    await $.fs.write(prompt, text)
+  } catch (error) {
+    return { isDelivered: false, reason: `the prompt file could not be written: ${printable(String(error))}` }
+  }
+  const choice = (await read($, modelChoices))[keyOf(target)]
+  const cwd = target.project ?? (await $.session.cwd())
+  const argv = [
+    program, 'sessions', 'switchboard', 'hook', 'fork-turn', '--conversations', conversations, '--conversation', await $.session.id(),
+    '--fork', agentId, '--account', account, '--cwd', cwd, '--prompt-file', prompt,
+    ...(choice?.model === undefined ? [] : ['--model', choice.model]),
+    ...(choice?.effort === undefined ? [] : ['--effort', choice.effort]),
+    ...(description === undefined ? [] : ['--description', description]),
+  ]
+  const ran = await $.process.run(argv, { cwd: folderOf(program), timeoutMs: TURN_START_MS }).catch((error: unknown) => ({ exitCode: 1, stdout: '', stderr: String(error) }))
+  const files = { done: `${dir}/fork-turns/${agentId}.done.json`, log: `${dir}/fork-turns/${agentId}.log` }
+  if (ran.exitCode !== 0) {
+    const reason = oneLine(ran.stderr || ran.stdout || `fork-turn exited ${ran.exitCode}`)
+    if (!TURN_BUSY.test(reason)) return { isDelivered: false, reason }
+    headlessOf.set(agentId, account)
+    turns.set(agentId, files)
+    queueMessage(agentId, text)
+    await keepTurns($)
+    armPoll($)
+    return { isDelivered: true, isStarted: true }
+  }
+  let log: string | undefined
+  try {
+    const parsed = JSON.parse(ran.stdout) as { log?: unknown }
+    log = typeof parsed.log === 'string' && parsed.log !== '' ? parsed.log : undefined
+  } catch {}
+  headlessOf.set(agentId, account)
+  turns.set(agentId, log === undefined ? files : { log, done: `${log.replace(/\.log$/, '')}.done.json` })
+  await keepTurns($)
+  await update($, forkAccounts, all => ({ ...all, [agentId]: account }))
+  armPoll($)
+  return { isDelivered: true, isStarted: true }
+}
+
+const sendHeadless = async ($: EngineInterface, target: Entry, account: string, text: string, isQuiet: boolean): Promise<Sent> => {
+  if (isQuiet) return { isDelivered: true, agentId: target.agentId }
+  const launched = await startHeadless($, target, account, text)
+  if (!launched.isDelivered) return { isDelivered: false, reason: launched.reason, agentId: target.agentId }
+  if (launched.isStarted === true) await markWorking($, target.agentId, undefined)
+  return { isDelivered: true, agentId: target.agentId }
+}
+
+type HeadlessStart = { description: string; prompt: string; parentAgentId?: string }
+
+const headlessFork = async ($: EngineInterface, e: HeadlessStart, cwd: string, claimed: Claimed | undefined, model: string | undefined, account: Account): Promise<{ deny: string }> => {
+  const description = claimed?.description ?? e.description
+  const agentId = await mintAgentId($)
+  const target: Entry = { ...stand(agentId, description, cwd), isDismissed: false, ...(claimed === undefined ? {} : { key: claimed.key }) }
+  if (model !== undefined) await choose($, keyOf(target), { model })
+  const launched = await startHeadless($, target, account.name, withLauncher(withoutAccountLine(e.prompt), e.parentAgentId), keyName(description))
+  if (!launched.isDelivered) return { deny: `The fork ${keyName(description)} could not start on ${account.label}: ${printable(launched.reason ?? 'fork-turn failed')}. Nothing was started.` }
+  await markWorking($, agentId, description, cwd, e.parentAgentId, claimed?.key)
+  if (claimed !== undefined) await recordPart($, claimed.key, agentId)
+  headlessStarted.add(e.description)
+  return { deny: `The fork ${keyName(description)} started on ${account.label} as a headless fork, and its report comes to the board like any fork's.` }
+}
+
+type Route = { account: Account } | { refused: string } | undefined
+
+const routeOf = async ($: EngineInterface, prompt: string): Promise<Route> => {
+  const line = accountLineOf(prompt)
+  let known = await read($, accountList)
+  if (known.switchboard === '' && line !== undefined) {
+    await loadAccounts($).catch(() => undefined)
+    known = await read($, accountList)
+  }
+  if (known.switchboard === '') return line === undefined ? undefined : { refused: 'The accounts could not be read, so the Account line cannot be used. Start the fork without it.' }
+  if (line !== undefined) {
+    const account = accountNamed(known, line)
+    if (account === undefined) return { refused: `No account is named ${printable(oneLine(line))}. The accounts are ${known.accounts.map(one => `${one.name} (${one.label})`).join(', ')}.` }
+    return account.name === known.switchboard ? undefined : { account }
+  }
+  const account = known.accounts.find(one => one.name === known.newForks)
+  return account === undefined || account.name === known.switchboard ? undefined : { account }
+}
+
 export const sendTo = async ($: EngineInterface, target: Entry, text: string, send: Sender = direct($)): Promise<Sent> => {
+  const account = await headlessAccount($, target.agentId)
+  if (account !== undefined) return sendHeadless($, target, account, text, quiet.has(send))
   await bringBack($, target.agentId)
   const sent = await send(target.agentId, text)
   const isQuiet = quiet.has(send)
@@ -3201,6 +3462,7 @@ export const resumeFork = async ($: EngineInterface, fork: string, isContinued =
     if (!sent.isDelivered) return { isResumed: false, reason: `The fork ${sent.agentId} did not take the message: ${printable(String(sent.reason ?? 'not delivered'))}` }
     return { isResumed: true, text: `Resumed as ${keyName(target.name)}, agent id ${sent.agentId}: it carries on its work from where it stopped.` }
   }
+  if ((await headlessAccount($, target.agentId)) !== undefined) return { isResumed: true, text: `${keyName(target.name)} runs headless on another account, so it has no agent list entry: nothing was sent, and a message to it runs its next turn.` }
   const agents: unknown = await $.agent.list().catch(() => [])
   const isHeld = listedAgents(agents).has(target.agentId)
   if (isHeld) return { isResumed: true, text: `${keyName(target.name)} is already in the agent list, agent id ${target.agentId}: nothing was sent.` }
@@ -3647,7 +3909,7 @@ const startHandoff = async ($: EngineInterface, { caller, description, project, 
     reach($, caller.agentId, caller.name, caller.project, `The switchboard could not start ${keyName(description)}, the fork you handed a problem over to: ${printable(why)}\n\nNothing was started. Fix what it names and call fork_handoff again, or tell the user in one line what blocks it.`)
   try {
     const started = await $.agent.spawn(handoffSpawn(keyOf(caller), description, project, problem))
-    if (started.agentId === undefined) await refuse(String(started.deny ?? 'no agent started'))
+    if (started.agentId === undefined && !headlessStarted.delete(description)) await refuse(String(started.deny ?? 'no agent started'))
   } catch (error) {
     await refuse(error instanceof Error ? error.message : String(error)).catch(() => undefined)
   } finally {
@@ -3677,6 +3939,12 @@ export const register: Register = on => {
     if (e.resume !== undefined) {
       const list = await read($, board)
       if (e.parentAgentId !== undefined && !mayMessage(list, e.parentAgentId, e.resume.agentId)) return { deny: FORK_TO_FORK }
+      const account = await headlessAccount($, e.resume.agentId)
+      const row = account === undefined ? undefined : addressed(list, e.resume.agentId)
+      if (account !== undefined && row !== undefined) {
+        const sent = await sendTo($, row, e.prompt)
+        return { deny: sent.isDelivered ? `${keyOf(row)} runs headless on another account, so the message went to its own turn and no resume ran.` : `${keyOf(row)} runs headless on another account and did not take the message: ${printable(String(sent.reason ?? 'not delivered'))}` }
+      }
       return next(e)
     }
     if (claimsUser(e.prompt)) return { deny: NOT_THE_USER }
@@ -3685,6 +3953,8 @@ export const register: Register = on => {
       return { deny: "A project-fork's prompt must start with the line `Project: <absolute path of an existing project folder>`." }
     }
     const cwd = project[1] as string
+    const route = e.parentAgentId === undefined ? await routeOf($, e.prompt) : undefined
+    if (route !== undefined && 'refused' in route) return { deny: route.refused }
     const prompt = withLauncher(e.prompt, e.parentAgentId)
     const model = modelLineOf(e.prompt)
     const spawnAs = { ...e, cwd, prompt, ...(model === undefined ? {} : { model }) }
@@ -3692,6 +3962,7 @@ export const register: Register = on => {
     if (e.parentAgentId !== undefined && parent === undefined && (await recordProgram($)) !== undefined) return { deny: NO_PARENT_KEY }
     const claimed = (e.parentAgentId === undefined ? handoffClaims.get(e.description) : undefined) ?? (await recordClaim($, e.description, cwd, parent))
     if (claimed !== undefined && 'refused' in claimed) return { deny: claimed.refused }
+    if (route !== undefined) return headlessFork($, e, cwd, claimed, model, route.account)
     if (claimed === undefined) {
       if ((await recordProgram($)) !== undefined) await logEvent($, { fork: keyName(e.description), said: 'The session record could not be claimed for this fork.' }).catch(() => undefined)
       return next(spawnAs)
@@ -3760,7 +4031,10 @@ export const register: Register = on => {
       for (const key of (await $.store.keys()).filter(one => one.startsWith(OLD_LOG_PREFIX))) await $.store.delete(key)
       if (live.length === 0) for (const key of (await $.store.keys()).filter(one => one.startsWith(HOLD_PREFIX))) await $.store.delete(key)
       const placed = await read($, board)
-      const pending = e.isInteractive && live.length === 0 ? backAtRestart(placed.filter(row => merged.some(one => one.agentId === row.agentId))) : []
+      const restartable = e.isInteractive && live.length === 0 ? backAtRestart(placed.filter(row => merged.some(one => one.agentId === row.agentId))) : []
+      const pending: string[] = []
+      for (const agentId of restartable) if ((await headlessAccount($, agentId)) === undefined) pending.push(agentId)
+      await loadTurns($).catch(() => undefined)
       reopenTries = 0
       await noteReopen($, { at: await $.clock.now(), start: id, boards: others.length, carried: earlier.length, own: own.length, rows: merged.map(one => one.agentId), pending })
       if (pending.length > 0) await $.store.set(REOPEN_PREFIX + id, pending)
@@ -4346,6 +4620,10 @@ export const register: Register = on => {
       if (adopted === undefined) return next(e)
       target = await placed($, adopted.agentId, adopted.name ?? adopted.agentId, adopted.cwd)
     } else {
+      if ((await headlessAccount($, target.agentId)) !== undefined) {
+        const sent = await sendTo($, target, e.message)
+        return { deny: sent.isDelivered ? `${keyOf(target)} runs headless on another account: the message went to its own turn, and its report comes to the board.` : `Not sent to ${keyOf(target)}: ${printable(String(sent.reason ?? 'not delivered'))}` }
+      }
       await bringBack($, target.agentId)
     }
       const answer = await next(target.agentId === e.to ? e : { ...e, to: target.agentId })
@@ -4372,6 +4650,17 @@ export const register: Register = on => {
     if (e.agentId === undefined) return next(e)
     return mayMessage(await read($, board), e.agentId, e.to) ? next(e) : { isDelivered: false, reason: FORK_TO_FORK }
   }).catch(($, e, next) => (e.agentId === undefined ? next(e) : { isDelivered: false, reason: FORK_TO_FORK }))
+
+  on('session.send', async ($, e, next) => {
+    const list = await read($, board)
+    const to = recipientId(e.to)
+    const row = to === undefined ? undefined : addressed(list, to)
+    if (row === undefined || (await headlessAccount($, row.agentId)) === undefined) return next(e)
+    if (isForgedUser(e.text, next.origin.plugin === NAME)) return { isDelivered: false, reason: NOT_THE_USER }
+    if (e.agentId !== undefined && !mayMessage(list, e.agentId, e.to)) return { isDelivered: false, reason: FORK_TO_FORK }
+    const sent = await sendTo($, row, e.text)
+    return sent.isDelivered ? { isDelivered: true } : { isDelivered: false, reason: printable(String(sent.reason ?? 'not delivered')) }
+  }).catch(($, e, next) => next(e))
 
   on('tool.call', async ($, e, next) => {
     if (e.agentId !== undefined && CROSS_SESSION.test(e.tool)) return { deny: FORK_RESUME }
@@ -4679,6 +4968,10 @@ export const register: Register = on => {
         if (viewed.deny === undefined) return
         if (entry.isWorking) {
           $.ui.toast(`${keyName(entry.name)} could not be opened: ${printable(String(viewed.deny))}`)
+          return
+        }
+        if ((await headlessAccount($, entry.agentId)) !== undefined) {
+          $.ui.toast(`${keyName(entry.name)} runs headless on another account: write to it from the switchboard prompt.`)
           return
         }
         const sent = await sendTo($, entry, REOPENED, holdingVia($, direct($), RESTARTED_REPLY, isCut(entry)))

@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::adopt::{is_real_file, META_SUFFIX};
-use super::adopt_session::{fresh_uuid, KEPT_TYPES};
+use super::adopt_session::{fresh_uuid, new_fork_meta, KEPT_TYPES};
 use super::paths::{project_dir_name, switchboard_dir};
 use super::{fork_state, LANE_EXEC_PREFIX};
 use crate::fork::flag_value;
@@ -28,7 +28,7 @@ const ACCOUNT: &str = "account";
 const PID_WAIT: Duration = Duration::from_secs(15);
 const PID_POLL: Duration = Duration::from_millis(50);
 const UNWRITTEN_LOCK_AGE: Duration = Duration::from_secs(30);
-const USAGE: &str = "usage: switchboard hook fork-turn --conversations <dir> --conversation <id> --fork <agent id> --account <name> --cwd <project folder> --prompt-file <path> [--model <id>] [--effort <level>]";
+const USAGE: &str = "usage: switchboard hook fork-turn --conversations <dir> --conversation <id> --fork <agent id> --account <name> --cwd <project folder> --prompt-file <path> [--model <id>] [--effort <level>] [--description <key-name>]";
 
 type Row = Map<String, Value>;
 
@@ -41,6 +41,7 @@ struct TurnArgs {
     prompt_file: PathBuf,
     model: Option<String>,
     effort: Option<String>,
+    description: Option<String>,
     wait: Option<Wait>,
 }
 
@@ -155,6 +156,7 @@ fn parse(args: &[OsString]) -> Result<TurnArgs> {
     let mut prompt_file = None;
     let mut model = None;
     let mut effort = None;
+    let mut description = None;
     let mut session = None;
     let mut rows = None;
     let mut is_wait = false;
@@ -177,6 +179,7 @@ fn parse(args: &[OsString]) -> Result<TurnArgs> {
             "--prompt-file" => &mut prompt_file,
             "--model" => &mut model,
             "--effort" => &mut effort,
+            "--description" => &mut description,
             "--session" => &mut session,
             "--rows" => &mut rows,
             other => bail!("unknown fork-turn flag `{other}`\n{USAGE}"),
@@ -209,6 +212,7 @@ fn parse(args: &[OsString]) -> Result<TurnArgs> {
             prompt_file: PathBuf::from(prompt_file),
             model,
             effort,
+            description,
             wait,
         }),
         _ => bail!("{USAGE}"),
@@ -237,7 +241,7 @@ fn meta_path(transcript: &Path) -> PathBuf {
     transcript.with_extension(META_SUFFIX.trim_start_matches('.'))
 }
 
-fn locate(args: &TurnArgs) -> Result<PathBuf> {
+fn transcript_path(args: &TurnArgs) -> Result<PathBuf> {
     let switchboard = switchboard_dir();
     if !super::adopt::is_switchboards(&args.conversations, switchboard.as_deref()) {
         bail!(
@@ -255,10 +259,54 @@ fn locate(args: &TurnArgs) -> Result<PathBuf> {
         &args.fork,
     )
     .with_context(|| format!("`{}` is not an agent id", args.fork))?;
+    Ok(transcript)
+}
+
+fn locate(args: &TurnArgs) -> Result<PathBuf> {
+    let transcript = transcript_path(args)?;
     if !is_real_file(&transcript) {
         bail!("{} is not a fork transcript", transcript.display());
     }
     Ok(transcript)
+}
+
+fn ensure_transcript(
+    transcript: &Path,
+    fork: &str,
+    description: Option<&str>,
+    cwd: &Path,
+    account: &str,
+) -> Result<()> {
+    match fs::symlink_metadata(transcript) {
+        Ok(_) if is_real_file(transcript) => return Ok(()),
+        Ok(_) => bail!("{} is not a fork transcript", transcript.display()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("failed to inspect {}", transcript.display()))
+        }
+    }
+    let description = description
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .with_context(|| {
+            format!(
+                "{} does not exist yet, so a new fork needs --description <key-name>",
+                transcript.display()
+            )
+        })?;
+    if let Some(folder) = transcript.parent() {
+        fs::create_dir_all(folder)
+            .with_context(|| format!("failed to create {}", folder.display()))?;
+    }
+    let mut meta = new_fork_meta(cwd, description, fork);
+    meta[ACCOUNT] = Value::String(account.to_owned());
+    meta[HEADLESS_SESSION] = Value::String(fresh_uuid(fork));
+    let meta_file = meta_path(transcript);
+    qol_fs::atomic_write(&meta_file, meta.to_string().as_bytes())
+        .with_context(|| format!("failed to write {}", meta_file.display()))?;
+    qol_fs::atomic_write(transcript, b"")
+        .with_context(|| format!("failed to write {}", transcript.display()))
 }
 
 fn whole_rows(bytes: &[u8]) -> String {
@@ -414,13 +462,23 @@ fn prepare(
         fs::create_dir_all(folder)
             .with_context(|| format!("failed to create {}", folder.display()))?;
     }
-    let mut body = String::new();
-    for line in &lines {
-        body.push_str(line);
-        body.push('\n');
+    if lines.is_empty() {
+        match fs::remove_file(&destination) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                return Err(error)
+                    .with_context(|| format!("failed to remove {}", destination.display()))
+            }
+            _ => {}
+        }
+    } else {
+        let mut body = String::new();
+        for line in &lines {
+            body.push_str(line);
+            body.push('\n');
+        }
+        qol_fs::atomic_write(&destination, body.as_bytes())
+            .with_context(|| format!("failed to write {}", destination.display()))?;
     }
-    qol_fs::atomic_write(&destination, body.as_bytes())
-        .with_context(|| format!("failed to write {}", destination.display()))?;
     Ok(Prepared {
         session,
         rows: lines.len(),
@@ -478,7 +536,7 @@ fn holder_pid(path: &Path, own: u32) -> Option<u32> {
 }
 
 fn start(args: &TurnArgs) -> Result<Started> {
-    let transcript = locate(args)?;
+    let transcript = transcript_path(args)?;
     let account = super::accounts::find(&args.account)?;
     let cwd = canonical_cwd(&args.cwd)?;
     let prompt_file = fs::canonicalize(&args.prompt_file)
@@ -492,6 +550,13 @@ fn start(args: &TurnArgs) -> Result<Started> {
     let lock_file = lock_path(&dir, &args.fork);
     let lock = Lock::acquire(&lock_file, own)?;
     let log = log_path(&dir, &args.fork);
+    ensure_transcript(
+        &transcript,
+        &args.fork,
+        args.description.as_deref(),
+        &cwd,
+        &args.account,
+    )?;
     let _ = fs::remove_file(done_path(&dir, &args.fork));
     fs::write(&log, b"").with_context(|| format!("failed to create {}", log.display()))?;
     let prepared = prepare(
@@ -532,6 +597,32 @@ fn start(args: &TurnArgs) -> Result<Started> {
     })
 }
 
+fn claude_args(args: &TurnArgs, wait: &Wait) -> Vec<String> {
+    let session_flag = if wait.rows == 0 {
+        "--session-id"
+    } else {
+        "--resume"
+    };
+    let mut claude = [
+        "-p",
+        session_flag,
+        wait.session.as_str(),
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--dangerously-skip-permissions",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for (flag, value) in [("--model", &args.model), ("--effort", &args.effort)] {
+        if let Some(value) = value {
+            claude.push(flag.to_owned());
+            claude.push(value.clone());
+        }
+    }
+    claude
+}
+
 fn run_claude(
     args: &TurnArgs,
     wait: &Wait,
@@ -542,23 +633,7 @@ fn run_claude(
     let tool = CliToolId::new(CLAUDE.to_owned())
         .map_err(|error| anyhow!("invalid tool `{CLAUDE}`: {error}"))?;
     let mut launch = CliLaunchProgram::new(CLAUDE);
-    launch.args = [
-        "-p",
-        "--resume",
-        wait.session.as_str(),
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--dangerously-skip-permissions",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    if let Some(model) = &args.model {
-        launch.args.extend(["--model".to_owned(), model.clone()]);
-    }
-    if let Some(effort) = &args.effort {
-        launch.args.extend(["--effort".to_owned(), effort.clone()]);
-    }
+    launch.args = claude_args(args, wait);
     account::apply(
         &mut launch,
         &tool,
@@ -803,6 +878,97 @@ mod tests {
         let second = prepare(&transcript_file, "a1", &config, cwd, "work").unwrap();
         assert_eq!(second.session, first.session);
         assert_eq!(fs::read(&file).unwrap(), before);
+    }
+
+    fn turn_args() -> TurnArgs {
+        let items = [
+            "--conversations",
+            "/c",
+            "--conversation",
+            "c1",
+            "--fork",
+            "a1",
+            "--account",
+            "work",
+            "--cwd",
+            "/p",
+            "--prompt-file",
+            "/f",
+            "--description",
+            "fix-it",
+        ];
+        parse(&items.iter().map(OsString::from).collect::<Vec<_>>()).unwrap()
+    }
+
+    fn turn_flag(args: &TurnArgs, prepared: &Prepared) -> String {
+        let wait = Wait {
+            session: prepared.session.clone(),
+            rows: prepared.rows,
+        };
+        let launched = claude_args(args, &wait);
+        let at = launched
+            .iter()
+            .position(|arg| arg == "--session-id" || arg == "--resume")
+            .unwrap();
+        assert_eq!(launched[at + 1], prepared.session);
+        launched[at].clone()
+    }
+
+    #[test]
+    fn a_first_turn_creates_the_transcript_and_meta_and_starts_the_session_by_id() {
+        let root = tempfile::tempdir().unwrap();
+        let transcript_file = root
+            .path()
+            .join("conv")
+            .join("subagents")
+            .join("agent-a1.jsonl");
+        let cwd = Path::new("/work/app");
+        let refused = ensure_transcript(&transcript_file, "a1", None, cwd, "work").unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("--description"),
+            "{refused:#}"
+        );
+        assert!(!transcript_file.exists());
+        ensure_transcript(&transcript_file, "a1", Some("fix-it"), cwd, "work").unwrap();
+        assert_eq!(fs::read(&transcript_file).unwrap(), b"");
+        let meta: Value =
+            serde_json::from_slice(&fs::read(meta_path(&transcript_file)).unwrap()).unwrap();
+        assert_eq!(meta["agentType"], json!("project-fork"));
+        assert_eq!(meta["description"], json!("fix-it"));
+        assert_eq!(meta["cwd"], json!("/work/app"));
+        assert_eq!(meta[ACCOUNT], json!("work"));
+        let config = root.path().join("account");
+        let prepared = prepare(&transcript_file, "a1", &config, cwd, "work").unwrap();
+        assert_eq!(prepared.rows, 0);
+        assert_eq!(meta[HEADLESS_SESSION], json!(prepared.session));
+        assert!(!session_file(&config, cwd, &prepared.session).exists());
+        assert_eq!(turn_flag(&turn_args(), &prepared), "--session-id");
+        let before = fs::read(meta_path(&transcript_file)).unwrap();
+        ensure_transcript(&transcript_file, "a1", Some("other"), cwd, "work").unwrap();
+        assert_eq!(fs::read(meta_path(&transcript_file)).unwrap(), before);
+    }
+
+    #[test]
+    fn a_second_turn_resumes_the_session() {
+        let root = tempfile::tempdir().unwrap();
+        let transcript_file = root.path().join("agent-a1.jsonl");
+        fs::write(&transcript_file, transcript()).unwrap();
+        fs::write(
+            meta_path(&transcript_file),
+            json!({"agentType": "project-fork"}).to_string(),
+        )
+        .unwrap();
+        let config = root.path().join("account");
+        let prepared = prepare(
+            &transcript_file,
+            "a1",
+            &config,
+            Path::new("/work/app"),
+            "work",
+        )
+        .unwrap();
+        assert_eq!(prepared.rows, 3);
+        assert_eq!(turn_flag(&turn_args(), &prepared), "--resume");
     }
 
     #[test]
