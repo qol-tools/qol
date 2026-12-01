@@ -699,7 +699,8 @@ const refreshWriting = async ($: EngineInterface, agentId?: string): Promise<voi
 
 const refreshOnce = async ($: EngineInterface, target: string): Promise<void> => {
   const fetch = ++writingFetch
-  const all = target === '' ? [] : await (warming.get(target) ?? saidRows($, target))
+  const warm = warming.get(target)
+  const all = target === '' ? [] : ((warm === undefined ? undefined : await warm) ?? (await saidRows($, target)))
   if (all === undefined || fetch !== writingFetch || (await read($, writingTo)) !== target) return
   const said = all.slice(-SAID_KEPT)
   if (saidFor !== target || !sameSaid(said, await read($, writingSaid))) {
