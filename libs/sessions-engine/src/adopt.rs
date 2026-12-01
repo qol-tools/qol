@@ -12,7 +12,9 @@ pub(super) const RESERVED_KEYS: [&str; 3] = [
     super::mailbox::USER_SENDER,
 ];
 
-pub(super) struct AdoptLock(File);
+pub(super) struct AdoptLock {
+    _file: File,
+}
 
 impl AdoptLock {
     pub(super) fn acquire(path: &Path) -> Result<Self, String> {
@@ -28,7 +30,7 @@ impl AdoptLock {
             .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
         file.lock()
             .map_err(|error| format!("cannot lock {}: {error}", path.display()))?;
-        Ok(Self(file))
+        Ok(Self { _file: file })
     }
 }
 
