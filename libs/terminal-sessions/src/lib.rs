@@ -20,8 +20,8 @@ pub use model::{
     TerminalSnapshot,
 };
 pub use service::{
-    screen_contains_ignoring_whitespace, ChordPassage, ChordPassageChange, ScreenReader,
-    SessionCloser, SessionFocus, SessionInventory, TabTitler, TerminalBackend,
+    screen_contains_ignoring_whitespace, ChordPassage, ChordPassageChange, IdentityTagger,
+    ScreenReader, SessionCloser, SessionFocus, SessionInventory, TabTitler, TerminalBackend,
     TerminalSessionService, TextInput, WaitOutcome,
 };
 pub use spawn::{SessionSpawner, SpawnIdentity, SpawnKey, SpawnRequest, SpawnSurface};
