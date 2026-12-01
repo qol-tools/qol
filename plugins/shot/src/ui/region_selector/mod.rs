@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
 
 use crate::capture::frozen_frame::FrozenFrame;
 use crate::capture::geometry::rect_label;
@@ -33,7 +32,6 @@ const CAPTURE_AREA_LABEL: &str = "Capture area";
 const CHIP_W: f32 = 300.0;
 const CHIP_H: f32 = 30.0;
 const CHIP_TOP: f32 = qol_gpui::theme::SPACE_CELL;
-const SELECTOR_STATE_POLL_MS: u64 = 16;
 const MIN_DRAG_DISTANCE_PX: f64 = 12.0;
 static SELECTOR_SEQ: AtomicU64 = AtomicU64::new(0);
 pub type RectMapper = Rc<dyn Fn(Rect) -> Option<Rect>>;
@@ -226,7 +224,9 @@ pub fn open_all(
         let _ = handle.update(cx, |view, _window, _cx| view.handle = Some(handle));
     }
     if let Some(handle) = handles.first().cloned() {
-        let _ = handle.update(cx, |view, _window, cx| view.start_active_monitor_poll(cx));
+        let _ = handle.update(cx, |view, window, cx| {
+            view.start_active_monitor_poll(window, cx)
+        });
     }
     true
 }
@@ -740,7 +740,7 @@ impl RegionSelector {
         self.follow_pointer_each_frame(window, cx);
     }
 
-    pub(crate) fn start_active_monitor_poll(&self, cx: &mut Context<Self>) {
+    pub(crate) fn start_active_monitor_poll(&self, window: &mut Window, cx: &mut Context<Self>) {
         {
             let mut state = self.state.borrow_mut();
             if state.active_monitor_polling {
@@ -748,23 +748,21 @@ impl RegionSelector {
             }
             state.active_monitor_polling = true;
         }
-        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let mut cx = cx.clone();
-            async move {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(SELECTOR_STATE_POLL_MS))
-                        .await;
-                    let result = this
-                        .update(&mut cx, |view, cx| view.apply_active_monitor_poll(cx))
-                        .unwrap_or(SelectorPollResult::Stop);
-                    if !continue_selector_poll(result, &mut cx).await {
-                        break;
-                    }
+        self.poll_active_monitor_each_frame(window, cx);
+    }
+
+    fn poll_active_monitor_each_frame(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        window.on_next_frame(move |window, cx| {
+            let _ = this.update(cx, |view, cx| {
+                let result = view.apply_active_monitor_poll(cx);
+                if matches!(result, SelectorPollResult::Continue) {
+                    view.poll_active_monitor_each_frame(window, cx);
+                } else {
+                    settle_pointer_poll(result, cx);
                 }
-            }
-        })
-        .detach();
+            });
+        });
     }
 
     fn apply_active_monitor_poll(&mut self, cx: &mut Context<Self>) -> SelectorPollResult {

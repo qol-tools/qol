@@ -1538,7 +1538,7 @@ fn reconcile_flow_report_file(path: &Path) -> Result<Option<FlowRunSummary>> {
         .and_then(Value::as_str)
         .map(str::to_string);
     if owner_state.is_none()
-        && repair_ownerless_legacy_flow(path, run_dir, &content, &mut report, &status)?
+        && reconcile_ownerless_legacy_flow(path, run_dir, &content, &mut report, &status)?
     {
         return Ok(Some(FlowRunSummary {
             run_id,
@@ -1654,7 +1654,7 @@ fn reconcile_flow_report_file(path: &Path) -> Result<Option<FlowRunSummary>> {
     }))
 }
 
-fn repair_ownerless_legacy_flow(
+fn reconcile_ownerless_legacy_flow(
     path: &Path,
     run_dir: &Path,
     content: &str,

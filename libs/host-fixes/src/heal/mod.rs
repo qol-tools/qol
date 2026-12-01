@@ -24,6 +24,8 @@ pub enum Context {
     Input,
     Audio,
     Bluetooth,
+    Autostart,
+    Desktop,
 }
 
 impl Context {
@@ -33,6 +35,8 @@ impl Context {
             Self::Input => "input",
             Self::Audio => "audio",
             Self::Bluetooth => "bluetooth",
+            Self::Autostart => "autostart",
+            Self::Desktop => "desktop",
         }
     }
 }
@@ -41,6 +45,7 @@ impl Context {
 pub enum Trigger {
     Startup,
     Event(RuntimeEventKind),
+    Promoted,
     Marked,
     UserRequested,
 }

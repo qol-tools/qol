@@ -109,7 +109,7 @@ pub(crate) fn allow(public: bool) -> Result<String, String> {
     let existing = existing_program(&policy);
     let arguments = match rule::allow_plan(recorded.as_deref(), existing.as_deref()) {
         AllowPlan::Add => rule::add_arguments(&program, &profiles),
-        AllowPlan::Repair { recorded } => rule::repair_arguments(&recorded, &program, &profiles),
+        AllowPlan::Repair { recorded } => rule::set_arguments(&recorded, &program, &profiles),
         AllowPlan::Refuse => {
             return Err(format!(
                 "A firewall rule named \"{RULE_NAME}\" exists that PointZ did not create, so PointZ leaves it alone; remove or rename it, then run allow-firewall again"

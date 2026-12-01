@@ -385,18 +385,18 @@ fn hand_off_to_prebuilt(
         updates.push_log(format!("[qol dev] runtime prune failed: {error}"));
     }
     updates.phase("repair", "autostart target");
-    repair_autostart_after_promotion(updates, &root);
+    run_autostart_fix_after_promotion(updates, &root);
     updates.push_log("[qol dev] successor generation active");
     Ok(())
 }
 
-fn repair_autostart_after_promotion(updates: &HandoffUpdates, root: &Path) {
+fn run_autostart_fix_after_promotion(updates: &HandoffUpdates, root: &Path) {
     let binary = crate::workspace::doctor_binary_path(root);
     if !binary.is_file() {
         updates.push_log("[qol dev] autostart repair skipped: base doctor not built");
         return;
     }
-    let output = autostart_repair_command(root, &binary).output();
+    let output = autostart_fix_command(root, &binary).output();
     match output {
         Ok(out) if out.status.success() => {
             updates.push_log("[qol dev] autostart re-aligned to the promoted selection");
@@ -409,7 +409,7 @@ fn repair_autostart_after_promotion(updates: &HandoffUpdates, root: &Path) {
     }
 }
 
-fn autostart_repair_command(root: &Path, binary: &Path) -> Command {
+fn autostart_fix_command(root: &Path, binary: &Path) -> Command {
     let mut command = Command::new(binary);
     command
         .current_dir(root)
@@ -1030,10 +1030,10 @@ mod tests {
     }
 
     #[test]
-    fn autostart_repair_runs_the_scoped_doctor_fix_at_the_base_root() {
+    fn autostart_fix_runs_the_scoped_doctor_fix_at_the_base_root() {
         let root = Path::new("/repo/qol");
         let binary = Path::new("/repo/qol/target/debug/qol-tray-doctor");
-        let command = autostart_repair_command(root, binary);
+        let command = autostart_fix_command(root, binary);
         assert_eq!(command.get_program(), binary.as_os_str());
         assert_eq!(command.get_current_dir(), Some(root));
         assert_eq!(

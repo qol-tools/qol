@@ -8,7 +8,7 @@ use crate::picker::run::SharedPreviewCache;
 use crate::picker::state::{current_open, PickerState};
 use crate::picker::{AltTabApp, PreviewMap, PICKER_VISIBLE};
 use crate::rendering::preview_image::{fast_pixel_hash, shot_request_dims};
-use gpui::{AsyncApp, Entity, RenderImage, Task, WeakEntity};
+use gpui::{AnyWindowHandle, AsyncApp, Entity, RenderImage, Task, WeakEntity};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
@@ -18,7 +18,6 @@ use std::time::{Duration, Instant};
 const TICK_MS: u64 = 50;
 const CAPTURE_INTERVAL: Duration = Duration::from_millis(500);
 const SELECTION_SETTLE: Duration = Duration::from_millis(50);
-const SHOTS_TICK_MS: u64 = 16;
 const SHOTS_BACKGROUND_LANES: usize = 2;
 const MAX_SHOT_FAILURES: u32 = 5;
 const SHOT_TIMEOUT: Duration = capture::SHOT_HANG_GUARD;
@@ -26,21 +25,23 @@ const SHOT_TIMEOUT: Duration = capture::SHOT_HANG_GUARD;
 pub(crate) fn spawn(
     delegate: Entity<PickerState>,
     preview_cache: SharedPreviewCache,
+    window: AnyWindowHandle,
     cx: &mut gpui::Context<AltTabApp>,
 ) -> Task<()> {
     cx.spawn(move |this: WeakEntity<AltTabApp>, cx: &mut AsyncApp| {
         let cx = cx.clone();
-        async move { run(delegate, preview_cache, this, cx).await }
+        async move { run(delegate, preview_cache, window, this, cx).await }
     })
 }
 
 async fn run(
     delegate: Entity<PickerState>,
     preview_cache: SharedPreviewCache,
+    window: AnyWindowHandle,
     this: WeakEntity<AltTabApp>,
     cx: AsyncApp,
 ) {
-    if shots_loop(&delegate, &this, &cx).await {
+    if shots_loop(&delegate, &this, window, &cx).await {
         clear_task_handle(&this, &cx);
         return;
     }
@@ -50,6 +51,7 @@ async fn run(
 async fn shots_loop(
     delegate: &Entity<PickerState>,
     this: &WeakEntity<AltTabApp>,
+    window: AnyWindowHandle,
     cx: &AsyncApp,
 ) -> bool {
     if !capture::live_shots_available() {
@@ -74,7 +76,9 @@ async fn shots_loop(
     qol_runtime::probe!("PREVIEW_LIVE", "source=shots outcome=started");
 
     while PICKER_VISIBLE.load(Ordering::Relaxed) {
-        executor.timer(Duration::from_millis(SHOTS_TICK_MS)).await;
+        if !qol_gpui::next_frame::next_frame_of(cx, window).await {
+            break;
+        }
         if !PICKER_VISIBLE.load(Ordering::Relaxed) {
             break;
         }

@@ -34,8 +34,8 @@ pub fn open(start: PathBuf) -> anyhow::Result<()> {
             .remember(WindowMemory::reopened_by_action(
                 PLUGIN_ID, PLUGIN_ID, "open",
             ))
-            .show_focused(&tracker, cx, move |dismisser, _window, cx| {
-                ExplorerView::new(start, home, config, dismisser, cx)
+            .show_focused(&tracker, cx, move |dismisser, window, cx| {
+                ExplorerView::new(start, home, config, dismisser, window, cx)
             });
         if let Err(error) = opened {
             reported_failure.borrow_mut().replace(error);

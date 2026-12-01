@@ -1,8 +1,13 @@
 use anyhow::{bail, Context, Result};
+use qol_host_fixes::heal::{
+    Context as HealContext, Detection, Evidence, Heal, Outcome, Placement, Policy, Repaired,
+    Runner, Subject, Tier, Trigger,
+};
 use qol_host_fixes::residency::HostResidency;
 use qol_host_fixes::{elevation, takeover, Finding, FixState, HostFixes};
 use qol_sync::Mutex;
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -12,6 +17,10 @@ pub const SERVICE_FIX_ID: &str = "bluetooth-service-wedged";
 pub const MANAGER_FIX_PREFIX: &str = "competing-manager:";
 pub const ORPHANED_AUTOSTART_FIX_ID: &str = "blueman-autostart-orphaned";
 pub const RELEASE_FIX_PREFIX: &str = "release-manager:";
+
+const ORPHANED_AUTOSTART_HEAL_ID: &str = "bluetooth.orphaned_autostart";
+const OVERRIDE_SUBJECT: u32 = 0;
+const PROCESS_SUBJECT: u32 = 1;
 
 const WEDGED_THRESHOLD: usize = 2;
 const BLUEMAN_PROCESS: &str = "blueman-applet";
@@ -264,7 +273,7 @@ impl HostFixes for BluetoothHostFixes {
             return Ok("Bluetooth service restarted".to_string());
         }
         if id == ORPHANED_AUTOSTART_FIX_ID {
-            return repair_orphaned_autostart();
+            return run_orphaned_autostart_heal();
         }
         if let Some(manager) = release_manager_for(id) {
             return release_manager(manager);
@@ -469,24 +478,89 @@ fn install_autostart_with_probe(process: &str, backup: &AutostartBackup) {
     );
 }
 
-fn repair_orphaned_autostart() -> Result<String> {
-    if claims_dir().is_ok_and(|dir| takeover::is_claimed(&dir, BLUEMAN_PROCESS)) {
-        return Ok("Blueman is owned by qol; release the claim instead".to_string());
+fn blueman_owned_by_qol() -> bool {
+    claims_dir().is_ok_and(|dir| takeover::is_claimed(&dir, BLUEMAN_PROCESS))
+}
+
+#[derive(Default)]
+struct OrphanedAutostartHeal {
+    removed_override: Cell<bool>,
+}
+
+impl Heal for OrphanedAutostartHeal {
+    fn id(&self) -> &'static str {
+        ORPHANED_AUTOSTART_HEAL_ID
     }
-    let override_present = autostart_override_present(BLUEMAN_PROCESS);
-    if override_present {
-        platform::remove_autostart()?;
+
+    fn context(&self) -> HealContext {
+        HealContext::Bluetooth
     }
-    let running = platform::process_running(BLUEMAN_PROCESS);
-    if !running {
-        platform::start_process(BLUEMAN_PROCESS)?;
+
+    fn triggers(&self) -> &'static [Trigger] {
+        &[Trigger::UserRequested]
     }
-    let summary = if override_present {
-        "Removed the orphaned Blueman autostart override and restored Blueman"
-    } else if running {
-        "Blueman autostart override is not orphaned"
-    } else {
-        "Blueman had no orphaned autostart override; qol restarted it"
+
+    fn tier(&self) -> Tier {
+        Tier::Automatic
+    }
+
+    fn residency(&self) -> Placement {
+        Placement::Anywhere
+    }
+
+    fn detect(&self, _why: &Trigger) -> Detection {
+        if blueman_owned_by_qol() {
+            return Detection::NotApplicable;
+        }
+        let mut broken = Vec::new();
+        if autostart_override_present(BLUEMAN_PROCESS) {
+            broken.push(Subject::new(OVERRIDE_SUBJECT, "Blueman autostart override"));
+        }
+        if !platform::process_running(BLUEMAN_PROCESS) {
+            broken.push(Subject::new(PROCESS_SUBJECT, "Blueman process"));
+        }
+        if broken.is_empty() {
+            return Detection::Healthy;
+        }
+        Detection::Broken(Evidence::new(broken, Vec::new()))
+    }
+
+    fn repair(&self, evidence: &Evidence) -> Result<Repaired> {
+        for subject in &evidence.repairable {
+            match subject.id {
+                OVERRIDE_SUBJECT => {
+                    platform::remove_autostart()?;
+                    self.removed_override.set(true);
+                }
+                PROCESS_SUBJECT => platform::start_process(BLUEMAN_PROCESS)?,
+                _ => {}
+            }
+        }
+        Ok(Repaired {
+            subjects: evidence.repairable.len(),
+        })
+    }
+}
+
+fn run_orphaned_autostart_heal() -> Result<String> {
+    let heal = OrphanedAutostartHeal::default();
+    let entries = Runner::new(Policy::once()).run_detailed(&heal, &Trigger::UserRequested);
+    if let Some((_, detail)) = entries
+        .iter()
+        .find(|(record, _)| record.outcome == Outcome::Failed)
+    {
+        bail!("{detail}");
+    }
+    let healed = entries
+        .iter()
+        .any(|(record, _)| record.outcome == Outcome::Healed);
+    let summary = match (healed, heal.removed_override.get()) {
+        (false, _) if blueman_owned_by_qol() => {
+            "Blueman is owned by qol; release the claim instead"
+        }
+        (false, _) => "Blueman autostart override is not orphaned",
+        (true, true) => "Removed the orphaned Blueman autostart override and restored Blueman",
+        (true, false) => "Blueman had no orphaned autostart override; qol restarted it",
     };
     Ok(summary.to_string())
 }
@@ -666,6 +740,15 @@ pub fn orphaned_autostart_override() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_orphaned_autostart_heal_conforms_to_the_heal_contract() {
+        let heal = OrphanedAutostartHeal::default();
+        qol_host_fixes::heal::conformance(&heal);
+        assert_eq!(heal.tier(), Tier::Automatic);
+        assert_eq!(heal.triggers(), &[Trigger::UserRequested]);
+        assert_eq!(heal.context(), HealContext::Bluetooth);
+    }
 
     #[test]
     fn problem_findings_drop_advice_and_healthy_checks() {
