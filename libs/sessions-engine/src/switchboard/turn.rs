@@ -713,7 +713,7 @@ mod tests {
         );
         assert_eq!(added, 2);
         assert!(bytes.starts_with(existing.as_bytes()));
-        let appended = lines(&String::from_utf8(bytes[existing.len()..].to_vec()).unwrap());
+        let appended = lines(std::str::from_utf8(&bytes[existing.len()..]).unwrap());
         assert_eq!(appended[0]["uuid"], json!("r2"));
         assert_eq!(appended[0]["parentUuid"], json!("u1"));
         assert_eq!(appended[0]["isSidechain"], json!(true));
@@ -740,7 +740,7 @@ mod tests {
         let session = joined(&[json!({"parentUuid": "gone", "type": "user", "uuid": "n1", "message": {"role": "user", "content": "x"}}).to_string()]);
         let (bytes, added) = extended(existing.as_bytes(), session.as_bytes(), 0, "a1", "conv");
         assert_eq!(added, 1);
-        let appended = lines(&String::from_utf8(bytes[existing.len()..].to_vec()).unwrap());
+        let appended = lines(std::str::from_utf8(&bytes[existing.len()..]).unwrap());
         assert_eq!(appended[0]["parentUuid"], json!("u1"));
     }
 
