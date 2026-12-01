@@ -84,6 +84,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn no_event_is_hooked_twice_without_a_matcher() {
+        let mut seen = std::collections::HashSet::new();
+        for line in MODULE.lines() {
+            let Some(rest) = line.trim_start().strip_prefix("on('") else {
+                continue;
+            };
+            let Some((event, after)) = rest.split_once('\'') else {
+                continue;
+            };
+            if after.starts_with(", async") || after.starts_with(", (") {
+                assert!(seen.insert(event), "on('{event}') is hooked twice without a matcher, which Claude Code refuses to load");
+            }
+        }
+        assert!(seen.contains("session.send"));
+    }
+
+    #[test]
     fn the_plugin_lives_in_the_switchboard_folder_and_names_itself() {
         assert_eq!(
             dir(Path::new("/data/sessions/switchboard")),

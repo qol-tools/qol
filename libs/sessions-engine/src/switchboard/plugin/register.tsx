@@ -3240,6 +3240,14 @@ const lastReply = async ($: EngineInterface, agentId: string): Promise<string | 
   return recentWords(rows ?? [], Infinity).filter(one => !one.isUser).at(-1)?.text
 }
 
+const reportToLauncher = async ($: EngineInterface, agentId: string): Promise<void> => {
+  const list = await read($, board)
+  const entry = list.find(one => one.agentId === agentId)
+  const parent = entry === undefined ? undefined : parentOf(list, entry)
+  if (entry === undefined || parent === undefined || entry.report === '') return
+  await $.session.send({ to: { agentId: parent.agentId }, text: `${keyOf(entry)} finished its turn on another account and reports:\n\n${entry.report}` })
+}
+
 const finishTurn = async ($: EngineInterface, agentId: string, turn: Turn, done: TurnDone): Promise<void> => {
   if (done.exitCode !== 0 || done.error !== undefined) {
     const why = await failureLine($, turn, done)
@@ -3252,6 +3260,7 @@ const finishTurn = async ($: EngineInterface, agentId: string, turn: Turn, done:
   } else {
     await file($, { agentId, status: 'completed', report: (await lastReply($, agentId)) ?? TURN_NO_REPLY })
   }
+  await reportToLauncher($, agentId).catch(() => undefined)
   await refreshWriting($, agentId).catch(() => undefined)
   $.ui.invalidate('ui.render')
   const waiting = queued.get(agentId)
@@ -3953,7 +3962,7 @@ export const register: Register = on => {
       return { deny: "A project-fork's prompt must start with the line `Project: <absolute path of an existing project folder>`." }
     }
     const cwd = project[1] as string
-    const route = e.parentAgentId === undefined ? await routeOf($, e.prompt) : undefined
+    const route = e.parentAgentId === undefined || accountLineOf(e.prompt) !== undefined ? await routeOf($, e.prompt) : undefined
     if (route !== undefined && 'refused' in route) return { deny: route.refused }
     const prompt = withLauncher(e.prompt, e.parentAgentId)
     const model = modelLineOf(e.prompt)

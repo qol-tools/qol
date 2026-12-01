@@ -6065,6 +6065,25 @@ test('a fork whose Account line names the switchboard account is spawned as befo
   expect(rig.turns).toEqual([])
 })
 
+test('a fork started by a fork runs headless only with an Account line, and its report goes to the fork that started it', async ($, on) => {
+  const rig = headlessRig(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const parent = await $.agent.spawn({ prompt: 'Project: /work\nfork own1', description: 'own-fork: own account', subagentType: 'project-fork' })
+  const parentId = String(parent.agentId)
+  const inProcess = await $.agent.spawn({ prompt: 'Project: /work\nfork own2', description: 'own-fork-local: local', subagentType: 'project-fork', parentAgentId: parentId } as any)
+  expect(inProcess.deny).toBeUndefined()
+  expect(rig.turns).toEqual([])
+  const sub = await $.agent.spawn({ prompt: 'Project: /work\nAccount: work\nCheck it.', description: 'own-fork-check: check it', subagentType: 'project-fork', parentAgentId: parentId } as any)
+  expect(String(sub.deny)).toContain('started on work as a headless fork')
+  expect(rig.turns).toHaveLength(1)
+  const id = idOf(rig.turns[0] as string[])
+  rig.rows = [{ role: 'user', text: 'Check it.' }, { role: 'assistant', text: 'Checked it.' }]
+  await finishTurnWith(rig, id, { exit_code: 0, rows_added: 2 })
+  expect(JSON.stringify(rig.sent)).toContain(parentId)
+  expect(JSON.stringify(rig.sent)).toContain('finished its turn on another account and reports')
+  expect(JSON.stringify(rig.sent)).toContain('Checked it.')
+})
+
 test('a message to a headless fork runs another turn with fork-turn and never reaches session.send, however it is sent', async ($, on) => {
   const rig = headlessRig(on)
   const { id } = await startOnWork($, rig)
