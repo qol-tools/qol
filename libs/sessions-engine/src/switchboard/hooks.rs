@@ -337,11 +337,17 @@ fn read_payload() -> Result<Payload> {
 pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec<String>> {
     let name = args.first().and_then(|arg| arg.to_str()).ok_or_else(|| {
         anyhow!(
-            "usage: switchboard hook <{PRE_AGENT}|{FORK_CONTEXT} N|{ROLE_REFRESH} N|{AGENT_ROWS}|{FORK_STATES}|{FORK_SAID}|{FOLD_TRANSCRIPTS} DIR|{RELEASE_CHORDS} LAUNCH|{ADMIT_MODEL} MODEL>"
+            "usage: switchboard hook <{PRE_AGENT}|{FORK_CONTEXT} N|{ROLE_REFRESH} N|{AGENT_ROWS}|{FORK_STATES}|{FORK_SAID}|{FOLD_TRANSCRIPTS} DIR|{RELEASE_CHORDS} LAUNCH|{ADMIT_MODEL} MODEL|{} |{} NAME|{} ...>",
+            super::accounts::ACCOUNTS,
+            super::accounts::NEW_FORKS_ACCOUNT,
+            super::turn::FORK_TURN
         )
     })?;
     match name {
         AGENT_ROWS => super::rows::run(),
+        super::accounts::ACCOUNTS => super::accounts::run_accounts(&args[1..]),
+        super::accounts::NEW_FORKS_ACCOUNT => super::accounts::run_new_forks_account(&args[1..]),
+        super::turn::FORK_TURN => super::turn::run(&args[1..]),
         FORK_STATES => {
             let mut raw = String::new();
             std::io::stdin()

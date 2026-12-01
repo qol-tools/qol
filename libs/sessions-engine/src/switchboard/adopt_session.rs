@@ -14,7 +14,7 @@ use super::resume::{AGENT_PREFIX, FORK_AGENT};
 
 type Row = Map<String, Value>;
 
-const KEPT_TYPES: [&str; 4] = ["user", "assistant", "attachment", "system"];
+pub(super) const KEPT_TYPES: [&str; 4] = ["user", "assistant", "attachment", "system"];
 const COMPACT_BOUNDARY: &str = "compact_boundary";
 const PROJECTS: &str = "projects";
 const TITLE_CHARS: usize = 200;
@@ -117,7 +117,7 @@ pub(super) fn chain(text: &str) -> Vec<Row> {
     }
 }
 
-fn fresh_uuid(seed: &str) -> String {
+pub(super) fn fresh_uuid(seed: &str) -> String {
     let hex: String = Sha256::digest(fresh_id(seed).as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))

@@ -1,0 +1,839 @@
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::{anyhow, bail, Context, Result};
+use qol_agent_launch::account::{self, LaneExecCommand};
+use qol_terminal_sessions::cli::{CliLaunchProgram, CliToolId};
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+use super::adopt::{is_real_file, META_SUFFIX};
+use super::adopt_session::{fresh_uuid, KEPT_TYPES};
+use super::paths::{project_dir_name, switchboard_dir};
+use super::{fork_state, LANE_EXEC_PREFIX};
+use crate::fork::flag_value;
+
+pub(super) const FORK_TURN: &str = "fork-turn";
+const TURNS_DIR: &str = "fork-turns";
+const CLAUDE: &str = "claude";
+const PROJECTS: &str = "projects";
+const HEADLESS_SESSION: &str = "headlessSession";
+const ACCOUNT: &str = "account";
+const PID_WAIT: Duration = Duration::from_secs(15);
+const PID_POLL: Duration = Duration::from_millis(50);
+const UNWRITTEN_LOCK_AGE: Duration = Duration::from_secs(30);
+const USAGE: &str = "usage: switchboard hook fork-turn --conversations <dir> --conversation <id> --fork <agent id> --account <name> --cwd <project folder> --prompt-file <path> [--model <id>] [--effort <level>]";
+
+type Row = Map<String, Value>;
+
+struct TurnArgs {
+    conversations: PathBuf,
+    conversation: String,
+    fork: String,
+    account: String,
+    cwd: PathBuf,
+    prompt_file: PathBuf,
+    model: Option<String>,
+    effort: Option<String>,
+    wait: Option<Wait>,
+}
+
+struct Wait {
+    session: String,
+    rows: usize,
+}
+
+#[derive(Serialize)]
+struct Started {
+    pid: u32,
+    log: String,
+    session: String,
+}
+
+#[derive(Serialize)]
+struct Done {
+    exit_code: Option<i32>,
+    rows_added: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+struct Prepared {
+    session: String,
+    rows: usize,
+}
+
+struct Lock {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl Lock {
+    fn acquire(path: &Path, pid: u32) -> Result<Self> {
+        for _ in 0..2 {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+            {
+                Ok(mut file) => {
+                    let lock = Self {
+                        path: path.to_path_buf(),
+                        armed: true,
+                    };
+                    file.write_all(pid.to_string().as_bytes())
+                        .with_context(|| format!("failed to write {}", path.display()))?;
+                    return Ok(lock);
+                }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    if holder_alive(path) {
+                        bail!(
+                            "a turn already runs for this fork ({}); wait for its done file",
+                            path.display()
+                        );
+                    }
+                    let _ = fs::remove_file(path);
+                }
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("failed to create {}", path.display()))
+                }
+            }
+        }
+        bail!("could not take {}", path.display())
+    }
+
+    fn adopt(path: &Path, pid: u32) -> Result<Self> {
+        if !is_real_file(path) {
+            bail!("{} is gone, so this turn was cancelled", path.display());
+        }
+        qol_fs::atomic_write(path, pid.to_string().as_bytes())
+            .with_context(|| format!("failed to write {}", path.display()))?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            armed: true,
+        })
+    }
+
+    fn hand_off(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn holder_alive(path: &Path) -> bool {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    match text.trim().parse::<u32>() {
+        Ok(pid) => !qol_process::is_pid_gone(pid),
+        Err(_) => fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+            .is_none_or(|age| age < UNWRITTEN_LOCK_AGE),
+    }
+}
+
+fn parse(args: &[OsString]) -> Result<TurnArgs> {
+    let mut conversations = None;
+    let mut conversation = None;
+    let mut fork = None;
+    let mut account = None;
+    let mut cwd = None;
+    let mut prompt_file = None;
+    let mut model = None;
+    let mut effort = None;
+    let mut session = None;
+    let mut rows = None;
+    let mut is_wait = false;
+    let mut index = 0;
+    while index < args.len() {
+        let flag = args[index]
+            .to_str()
+            .ok_or_else(|| anyhow!("fork-turn arguments must be valid UTF-8"))?;
+        let slot = match flag {
+            "--wait" => {
+                is_wait = true;
+                index += 1;
+                continue;
+            }
+            "--conversations" => &mut conversations,
+            "--conversation" => &mut conversation,
+            "--fork" => &mut fork,
+            "--account" => &mut account,
+            "--cwd" => &mut cwd,
+            "--prompt-file" => &mut prompt_file,
+            "--model" => &mut model,
+            "--effort" => &mut effort,
+            "--session" => &mut session,
+            "--rows" => &mut rows,
+            other => bail!("unknown fork-turn flag `{other}`\n{USAGE}"),
+        };
+        *slot = Some(flag_value(args, &mut index, flag)?);
+        index += 1;
+    }
+    let wait = match (is_wait, session, rows) {
+        (false, None, None) => None,
+        (true, Some(session), Some(rows)) => Some(Wait {
+            session,
+            rows: rows.parse().map_err(|_| anyhow!("--rows is a row count"))?,
+        }),
+        _ => bail!("{USAGE}"),
+    };
+    match (conversations, conversation, fork, account, cwd, prompt_file) {
+        (
+            Some(conversations),
+            Some(conversation),
+            Some(fork),
+            Some(account),
+            Some(cwd),
+            Some(prompt_file),
+        ) => Ok(TurnArgs {
+            conversations: PathBuf::from(conversations),
+            conversation,
+            fork,
+            account,
+            cwd: PathBuf::from(cwd),
+            prompt_file: PathBuf::from(prompt_file),
+            model,
+            effort,
+            wait,
+        }),
+        _ => bail!("{USAGE}"),
+    }
+}
+
+fn turns_dir() -> Result<PathBuf> {
+    qol_config::data_subdir("sessions")
+        .map(|dir| dir.join(TURNS_DIR))
+        .context("the sessions data folder is unknown")
+}
+
+fn lock_path(dir: &Path, fork: &str) -> PathBuf {
+    dir.join(format!("{fork}.lock"))
+}
+
+fn log_path(dir: &Path, fork: &str) -> PathBuf {
+    dir.join(format!("{fork}.log"))
+}
+
+fn done_path(dir: &Path, fork: &str) -> PathBuf {
+    dir.join(format!("{fork}.done.json"))
+}
+
+fn meta_path(transcript: &Path) -> PathBuf {
+    transcript.with_extension(META_SUFFIX.trim_start_matches('.'))
+}
+
+fn locate(args: &TurnArgs) -> Result<PathBuf> {
+    let switchboard = switchboard_dir();
+    if !super::adopt::is_switchboards(&args.conversations, switchboard.as_deref()) {
+        bail!(
+            "{} is not the switchboard's conversations folder",
+            args.conversations.display()
+        );
+    }
+    if !super::adopt::is_id(&args.conversation) {
+        bail!("a conversation is named by letters, digits, - and _");
+    }
+    let transcript = fork_state::transcript_of(
+        &args
+            .conversations
+            .join(format!("{}.jsonl", args.conversation)),
+        &args.fork,
+    )
+    .with_context(|| format!("`{}` is not an agent id", args.fork))?;
+    if !is_real_file(&transcript) {
+        bail!("{} is not a fork transcript", transcript.display());
+    }
+    Ok(transcript)
+}
+
+fn whole_rows(bytes: &[u8]) -> String {
+    let end = bytes
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |at| at + 1);
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
+}
+
+fn row_of(line: &str) -> Option<Row> {
+    match serde_json::from_str::<Value>(line) {
+        Ok(Value::Object(row)) => Some(row),
+        _ => None,
+    }
+}
+
+fn text_of<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
+    row.get(key).and_then(Value::as_str)
+}
+
+fn session_rows(transcript: &str, session: &str) -> Vec<String> {
+    transcript
+        .lines()
+        .filter_map(row_of)
+        .filter_map(|mut row| {
+            row.insert("isSidechain".to_owned(), Value::Bool(false));
+            row.remove("agentId");
+            row.insert("sessionId".to_owned(), Value::String(session.to_owned()));
+            serde_json::to_string(&Value::Object(row)).ok()
+        })
+        .collect()
+}
+
+fn known_uuids(transcript: &str) -> (HashSet<String>, Option<String>) {
+    let mut known = HashSet::new();
+    let mut last = None;
+    for row in transcript.lines().filter_map(row_of) {
+        if let Some(uuid) = text_of(&row, "uuid") {
+            known.insert(uuid.to_owned());
+            last = Some(uuid.to_owned());
+        }
+    }
+    (known, last)
+}
+
+fn rows_past(
+    session: &str,
+    skip: usize,
+    transcript: &str,
+    agent_id: &str,
+    conversation: &str,
+) -> Vec<String> {
+    let (mut known, mut parent) = known_uuids(transcript);
+    let mut lines = Vec::new();
+    for mut row in session.lines().skip(skip).filter_map(row_of) {
+        let Some(uuid) = text_of(&row, "uuid").map(str::to_owned) else {
+            continue;
+        };
+        if !KEPT_TYPES.contains(&text_of(&row, "type").unwrap_or_default()) {
+            continue;
+        }
+        let linked = text_of(&row, "parentUuid").is_some_and(|parent| known.contains(parent));
+        if !linked {
+            row.insert(
+                "parentUuid".to_owned(),
+                parent.clone().map_or(Value::Null, Value::String),
+            );
+        }
+        row.insert("isSidechain".to_owned(), Value::Bool(true));
+        row.insert("agentId".to_owned(), Value::String(agent_id.to_owned()));
+        row.insert(
+            "sessionId".to_owned(),
+            Value::String(conversation.to_owned()),
+        );
+        row.remove("logicalParentUuid");
+        let Ok(line) = serde_json::to_string(&Value::Object(row)) else {
+            continue;
+        };
+        known.insert(uuid.clone());
+        parent = Some(uuid);
+        lines.push(line);
+    }
+    lines
+}
+
+fn extended(
+    existing: &[u8],
+    session: &[u8],
+    skip: usize,
+    agent_id: &str,
+    conversation: &str,
+) -> (Vec<u8>, usize) {
+    let lines = rows_past(
+        &whole_rows(session),
+        skip,
+        &String::from_utf8_lossy(existing),
+        agent_id,
+        conversation,
+    );
+    let mut bytes = existing.to_vec();
+    if !lines.is_empty() && !bytes.is_empty() && !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+    for line in &lines {
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
+    }
+    (bytes, lines.len())
+}
+
+fn session_file(config_dir: &Path, cwd: &Path, session: &str) -> PathBuf {
+    config_dir
+        .join(PROJECTS)
+        .join(project_dir_name(cwd))
+        .join(format!("{session}.jsonl"))
+}
+
+fn prepare(
+    transcript: &Path,
+    fork: &str,
+    config_dir: &Path,
+    cwd: &Path,
+    account: &str,
+) -> Result<Prepared> {
+    let meta_file = meta_path(transcript);
+    let Value::Object(mut meta) = serde_json::from_slice::<Value>(
+        &fs::read(&meta_file).with_context(|| format!("failed to read {}", meta_file.display()))?,
+    )
+    .with_context(|| format!("{} is not JSON", meta_file.display()))?
+    else {
+        bail!("{} is not a JSON object", meta_file.display());
+    };
+    let session = text_of(&meta, HEADLESS_SESSION)
+        .map(str::to_owned)
+        .unwrap_or_else(|| fresh_uuid(fork));
+    let changed = text_of(&meta, HEADLESS_SESSION) != Some(session.as_str())
+        || text_of(&meta, ACCOUNT) != Some(account);
+    if changed {
+        meta.insert(ACCOUNT.to_owned(), Value::String(account.to_owned()));
+        meta.insert(HEADLESS_SESSION.to_owned(), Value::String(session.clone()));
+        qol_fs::atomic_write(
+            &meta_file,
+            serde_json::to_string(&Value::Object(meta))?.as_bytes(),
+        )
+        .with_context(|| format!("failed to write {}", meta_file.display()))?;
+    }
+    let bytes =
+        fs::read(transcript).with_context(|| format!("failed to read {}", transcript.display()))?;
+    let lines = session_rows(&whole_rows(&bytes), &session);
+    let destination = session_file(config_dir, cwd, &session);
+    if let Some(folder) = destination.parent() {
+        fs::create_dir_all(folder)
+            .with_context(|| format!("failed to create {}", folder.display()))?;
+    }
+    let mut body = String::new();
+    for line in &lines {
+        body.push_str(line);
+        body.push('\n');
+    }
+    qol_fs::atomic_write(&destination, body.as_bytes())
+        .with_context(|| format!("failed to write {}", destination.display()))?;
+    Ok(Prepared {
+        session,
+        rows: lines.len(),
+    })
+}
+
+fn canonical_cwd(cwd: &Path) -> Result<PathBuf> {
+    fs::canonicalize(cwd)
+        .map(qol_platform::windows_path::strip_verbatim)
+        .ok()
+        .filter(|dir| dir.is_dir())
+        .with_context(|| format!("{} is not an existing project folder", cwd.display()))
+}
+
+fn wait_args(args: &TurnArgs, cwd: &Path, prompt_file: &Path, prepared: &Prepared) -> Vec<String> {
+    let mut wait = vec![
+        "sessions".to_owned(),
+        "switchboard".to_owned(),
+        "hook".to_owned(),
+        FORK_TURN.to_owned(),
+        "--wait".to_owned(),
+        "--conversations".to_owned(),
+        args.conversations.to_string_lossy().into_owned(),
+        "--conversation".to_owned(),
+        args.conversation.clone(),
+        "--fork".to_owned(),
+        args.fork.clone(),
+        "--account".to_owned(),
+        args.account.clone(),
+        "--cwd".to_owned(),
+        cwd.to_string_lossy().into_owned(),
+        "--prompt-file".to_owned(),
+        prompt_file.to_string_lossy().into_owned(),
+        "--session".to_owned(),
+        prepared.session.clone(),
+        "--rows".to_owned(),
+        prepared.rows.to_string(),
+    ];
+    for (flag, value) in [("--model", &args.model), ("--effort", &args.effort)] {
+        if let Some(value) = value {
+            wait.push(flag.to_owned());
+            wait.push(value.clone());
+        }
+    }
+    wait
+}
+
+fn holder_pid(path: &Path, own: u32) -> Option<u32> {
+    fs::read_to_string(path)
+        .ok()?
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|pid| *pid != own)
+}
+
+fn start(args: &TurnArgs) -> Result<Started> {
+    let transcript = locate(args)?;
+    let account = super::accounts::find(&args.account)?;
+    let cwd = canonical_cwd(&args.cwd)?;
+    let prompt_file = fs::canonicalize(&args.prompt_file)
+        .map(qol_platform::windows_path::strip_verbatim)
+        .ok()
+        .filter(|path| is_real_file(path))
+        .with_context(|| format!("{} is not a prompt file", args.prompt_file.display()))?;
+    let dir = turns_dir()?;
+    fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;
+    let own = std::process::id();
+    let lock_file = lock_path(&dir, &args.fork);
+    let lock = Lock::acquire(&lock_file, own)?;
+    let log = log_path(&dir, &args.fork);
+    let _ = fs::remove_file(done_path(&dir, &args.fork));
+    fs::write(&log, b"").with_context(|| format!("failed to create {}", log.display()))?;
+    let prepared = prepare(
+        &transcript,
+        &args.fork,
+        &account.config_dir,
+        &cwd,
+        &args.account,
+    )?;
+    let program = std::env::current_exe()
+        .map(qol_conventions::artifact::normalized_executable)
+        .context("failed to locate this binary")?;
+    qol_process::spawn_detached(Command::new(program).args(wait_args(
+        args,
+        &cwd,
+        &prompt_file,
+        &prepared,
+    )))
+    .context("failed to start the fork turn")?;
+    let started = Instant::now();
+    let pid = loop {
+        if let Some(pid) = holder_pid(&lock_file, own) {
+            break pid;
+        }
+        if !lock_file.exists() || started.elapsed() > PID_WAIT {
+            bail!(
+                "the fork turn did not start; see {}",
+                done_path(&dir, &args.fork).display()
+            );
+        }
+        thread::sleep(PID_POLL);
+    };
+    lock.hand_off();
+    Ok(Started {
+        pid,
+        log: log.to_string_lossy().into_owned(),
+        session: prepared.session,
+    })
+}
+
+fn run_claude(
+    args: &TurnArgs,
+    wait: &Wait,
+    config_dir: &Path,
+    cwd: &Path,
+    log: &fs::File,
+) -> Result<Option<i32>> {
+    let tool = CliToolId::new(CLAUDE.to_owned())
+        .map_err(|error| anyhow!("invalid tool `{CLAUDE}`: {error}"))?;
+    let mut launch = CliLaunchProgram::new(CLAUDE);
+    launch.args = [
+        "-p",
+        "--resume",
+        wait.session.as_str(),
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--dangerously-skip-permissions",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if let Some(model) = &args.model {
+        launch.args.extend(["--model".to_owned(), model.clone()]);
+    }
+    if let Some(effort) = &args.effort {
+        launch.args.extend(["--effort".to_owned(), effort.clone()]);
+    }
+    account::apply(
+        &mut launch,
+        &tool,
+        Some(config_dir),
+        &LaneExecCommand::current(LANE_EXEC_PREFIX)?,
+    )?;
+    let prompt = fs::File::open(&args.prompt_file)
+        .with_context(|| format!("failed to open {}", args.prompt_file.display()))?;
+    let mut command = Command::new(&launch.program);
+    qol_agent_homes::scrub_claude_session_env(&mut command);
+    let status = command
+        .args(&launch.args)
+        .envs(launch.env.iter().map(|(name, value)| (name, value)))
+        .current_dir(cwd)
+        .stdin(prompt)
+        .stdout(log.try_clone().context("failed to share the turn log")?)
+        .stderr(log.try_clone().context("failed to share the turn log")?)
+        .status()
+        .with_context(|| format!("failed to run {}", launch.program))?;
+    Ok(status.code())
+}
+
+fn fold_back(
+    transcript: &Path,
+    config_dir: &Path,
+    cwd: &Path,
+    wait: &Wait,
+    args: &TurnArgs,
+) -> Result<usize> {
+    let file = session_file(config_dir, cwd, &wait.session);
+    let session = fs::read(&file).with_context(|| format!("failed to read {}", file.display()))?;
+    let existing =
+        fs::read(transcript).with_context(|| format!("failed to read {}", transcript.display()))?;
+    let (bytes, added) = extended(
+        &existing,
+        &session,
+        wait.rows,
+        &args.fork,
+        &args.conversation,
+    );
+    if added > 0 {
+        qol_fs::atomic_write(transcript, &bytes)
+            .with_context(|| format!("failed to write {}", transcript.display()))?;
+    }
+    Ok(added)
+}
+
+fn wait_for_turn(args: &TurnArgs, wait: &Wait) -> Result<()> {
+    let transcript = locate(args)?;
+    let account = super::accounts::find(&args.account)?;
+    let cwd = canonical_cwd(&args.cwd)?;
+    let dir = turns_dir()?;
+    let _lock = Lock::adopt(&lock_path(&dir, &args.fork), std::process::id())?;
+    let log =
+        fs::File::create(log_path(&dir, &args.fork)).context("failed to create the turn log")?;
+    let (exit_code, run_error) = match run_claude(args, wait, &account.config_dir, &cwd, &log) {
+        Ok(code) => (code, None),
+        Err(error) => (None, Some(format!("{error:#}"))),
+    };
+    let (rows_added, fold_error) =
+        match fold_back(&transcript, &account.config_dir, &cwd, wait, args) {
+            Ok(added) => (added, None),
+            Err(error) => (0, Some(format!("{error:#}"))),
+        };
+    let done = Done {
+        exit_code,
+        rows_added,
+        error: run_error.or(fold_error),
+    };
+    let done_file = done_path(&dir, &args.fork);
+    qol_fs::atomic_write(&done_file, serde_json::to_string(&done)?.as_bytes())
+        .with_context(|| format!("failed to write {}", done_file.display()))
+}
+
+pub(super) fn run(args: &[OsString]) -> Result<Vec<String>> {
+    let parsed = parse(args)?;
+    match &parsed.wait {
+        Some(wait) => {
+            wait_for_turn(&parsed, wait)?;
+            Ok(Vec::new())
+        }
+        None => Ok(vec![serde_json::to_string(&start(&parsed)?)?]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn transcript() -> String {
+        [
+            json!({"parentUuid": null, "isSidechain": true, "agentId": "a1", "type": "user", "uuid": "h", "sessionId": "conv", "timestamp": "2026-11-01T10:00:00.000Z", "message": {"role": "user", "content": "head"}}),
+            json!({"parentUuid": "h", "isSidechain": true, "agentId": "a1", "type": "assistant", "uuid": "r1", "sessionId": "conv", "message": {"role": "assistant", "content": []}}),
+            json!({"parentUuid": "r1", "isSidechain": true, "agentId": "a1", "type": "user", "uuid": "u1", "sessionId": "conv", "message": {"role": "user", "content": "more"}}),
+        ]
+        .iter()
+        .map(|row| format!("{row}\n"))
+        .collect()
+    }
+
+    fn lines(text: &str) -> Vec<Value> {
+        text.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn joined(rows: &[String]) -> String {
+        rows.iter().map(|row| format!("{row}\n")).collect()
+    }
+
+    #[test]
+    fn a_fork_transcript_becomes_a_main_session_and_back() {
+        let original = transcript();
+        let rows = session_rows(&original, "sess");
+        assert_eq!(rows.len(), 3);
+        for row in lines(&joined(&rows)) {
+            assert_eq!(row["isSidechain"], json!(false));
+            assert_eq!(row["sessionId"], json!("sess"));
+            assert!(row.get("agentId").is_none());
+        }
+        let back = rows_past(&joined(&rows), 0, "", "a1", "conv");
+        assert_eq!(lines(&joined(&back)), lines(&original));
+    }
+
+    #[test]
+    fn the_session_rows_are_identical_turn_after_turn() {
+        let original = transcript();
+        assert_eq!(session_rows(&original, "s"), session_rows(&original, "s"));
+        let first = session_rows(&original, "s");
+        let grown = format!(
+            "{original}{}\n",
+            json!({"parentUuid": "u1", "isSidechain": true, "agentId": "a1", "type": "assistant", "uuid": "r2", "sessionId": "conv", "message": {"role": "assistant", "content": []}})
+        );
+        let second = session_rows(&grown, "s");
+        assert_eq!(&second[..first.len()], first.as_slice());
+    }
+
+    #[test]
+    fn only_the_rows_past_the_count_are_appended() {
+        let existing = transcript();
+        let mut session = session_rows(&existing, "sess");
+        session.push(json!({"parentUuid": "u1", "isSidechain": false, "type": "assistant", "uuid": "r2", "sessionId": "sess", "message": {"role": "assistant", "content": []}}).to_string());
+        session.push(json!({"type": "last-prompt", "sessionId": "sess"}).to_string());
+        session.push(json!({"parentUuid": "r2", "isSidechain": false, "type": "user", "uuid": "u2", "sessionId": "sess", "message": {"role": "user", "content": "x"}}).to_string());
+        let (bytes, added) = extended(
+            existing.as_bytes(),
+            joined(&session).as_bytes(),
+            3,
+            "a1",
+            "conv",
+        );
+        assert_eq!(added, 2);
+        assert!(bytes.starts_with(existing.as_bytes()));
+        let appended = lines(&String::from_utf8(bytes[existing.len()..].to_vec()).unwrap());
+        assert_eq!(appended[0]["uuid"], json!("r2"));
+        assert_eq!(appended[0]["parentUuid"], json!("u1"));
+        assert_eq!(appended[0]["isSidechain"], json!(true));
+        assert_eq!(appended[0]["agentId"], json!("a1"));
+        assert_eq!(appended[0]["sessionId"], json!("conv"));
+        assert_eq!(appended[1]["uuid"], json!("u2"));
+        assert_eq!(appended[1]["parentUuid"], json!("r2"));
+    }
+
+    #[test]
+    fn a_partial_last_row_and_a_session_that_did_not_grow_append_nothing() {
+        let existing = transcript();
+        let session = joined(&session_rows(&existing, "sess"));
+        let (bytes, added) = extended(existing.as_bytes(), session.as_bytes(), 3, "a1", "conv");
+        assert_eq!((added, bytes), (0, existing.clone().into_bytes()));
+        let partial = format!("{session}{{\"uuid\":\"half\",\"type\":\"user\"");
+        let (bytes, added) = extended(existing.as_bytes(), partial.as_bytes(), 3, "a1", "conv");
+        assert_eq!((added, bytes), (0, existing.into_bytes()));
+    }
+
+    #[test]
+    fn an_unknown_parent_is_relinked_to_the_newest_row() {
+        let existing = transcript();
+        let session = joined(&[json!({"parentUuid": "gone", "type": "user", "uuid": "n1", "message": {"role": "user", "content": "x"}}).to_string()]);
+        let (bytes, added) = extended(existing.as_bytes(), session.as_bytes(), 0, "a1", "conv");
+        assert_eq!(added, 1);
+        let appended = lines(&String::from_utf8(bytes[existing.len()..].to_vec()).unwrap());
+        assert_eq!(appended[0]["parentUuid"], json!("u1"));
+    }
+
+    #[test]
+    fn a_second_turn_for_the_same_fork_is_refused_until_the_first_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = lock_path(dir.path(), "a1");
+        let first = Lock::acquire(&path, std::process::id()).unwrap();
+        let refused = Lock::acquire(&path, std::process::id()).err().unwrap();
+        assert!(
+            format!("{refused:#}").contains("already runs"),
+            "{refused:#}"
+        );
+        assert!(Lock::acquire(&lock_path(dir.path(), "a2"), std::process::id()).is_ok());
+        drop(first);
+        assert!(!path.exists());
+        let again = Lock::acquire(&path, std::process::id()).unwrap();
+        again.hand_off();
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn the_lock_is_taken_over_by_the_turn_process_and_adopting_a_missing_one_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = lock_path(dir.path(), "a1");
+        assert!(Lock::adopt(&path, 7).is_err());
+        Lock::acquire(&path, 5).unwrap().hand_off();
+        assert_eq!(holder_pid(&path, 5), None);
+        let adopted = Lock::adopt(&path, 7).unwrap();
+        assert_eq!(holder_pid(&path, 5), Some(7));
+        drop(adopted);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn preparing_a_turn_writes_the_session_file_and_remembers_the_session_in_the_meta() {
+        let root = tempfile::tempdir().unwrap();
+        let transcript_file = root.path().join("agent-a1.jsonl");
+        fs::write(&transcript_file, format!("{}partial", transcript())).unwrap();
+        fs::write(
+            meta_path(&transcript_file),
+            json!({"agentType": "project-fork"}).to_string(),
+        )
+        .unwrap();
+        let config = root.path().join("account");
+        let cwd = Path::new("/work/app");
+        let first = prepare(&transcript_file, "a1", &config, cwd, "work").unwrap();
+        assert_eq!(first.rows, 3);
+        let meta: Value =
+            serde_json::from_slice(&fs::read(meta_path(&transcript_file)).unwrap()).unwrap();
+        assert_eq!(meta[ACCOUNT], json!("work"));
+        assert_eq!(meta[HEADLESS_SESSION], json!(first.session));
+        assert_eq!(meta["agentType"], json!("project-fork"));
+        let file = config
+            .join("projects")
+            .join("-work-app")
+            .join(format!("{}.jsonl", first.session));
+        let before = fs::read(&file).unwrap();
+        assert_eq!(before.iter().filter(|byte| **byte == b'\n').count(), 3);
+        let second = prepare(&transcript_file, "a1", &config, cwd, "work").unwrap();
+        assert_eq!(second.session, first.session);
+        assert_eq!(fs::read(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn the_turn_flags_parse_and_the_wait_flags_come_together() {
+        let to_args =
+            |items: &[&str]| -> Vec<OsString> { items.iter().map(OsString::from).collect() };
+        let base = [
+            "--conversations",
+            "/c",
+            "--conversation",
+            "c1",
+            "--fork",
+            "a1",
+            "--account",
+            "work",
+            "--cwd",
+            "/p",
+            "--prompt-file",
+            "/f",
+        ];
+        let plain = parse(&to_args(&base)).unwrap();
+        assert!(plain.wait.is_none() && plain.model.is_none());
+        let mut waiting = base.to_vec();
+        waiting.extend(["--wait", "--session", "s", "--rows", "4", "--model", "m"]);
+        let parsed = parse(&to_args(&waiting)).unwrap();
+        let wait = parsed.wait.unwrap();
+        assert_eq!((wait.session.as_str(), wait.rows), ("s", 4));
+        assert_eq!(parsed.model.as_deref(), Some("m"));
+        let mut lonely = base.to_vec();
+        lonely.push("--wait");
+        assert!(parse(&to_args(&lonely)).is_err());
+        assert!(parse(&to_args(&base[..4])).is_err());
+    }
+}

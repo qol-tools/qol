@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, PromptAutocompleteSuggestion, PromptDecoration, Register, UiOpenResult } from 'claude-code'
 
-import type { ActionKind, Check, CheckResult, Doing, Entry, Kind, Lit, LivePage, ModelChoice, ModelSeen, Page, PageAnswer, PageBlock, Pull, PullDetail, PullState, RunState, StrayPull, Tone, Verdict } from '../types'
+import type { Account, Accounts, ActionKind, Check, CheckResult, Doing, Entry, Kind, Lit, LivePage, ModelChoice, ModelSeen, Page, PageAnswer, PageBlock, Pull, PullDetail, PullState, RunState, StrayPull, Tone, Verdict } from '../types'
 
 const PROJECT = /^\s*Project:\s*(.+?)\s*$/
 const MODEL_LINE = /^\s*Model:\s*([A-Za-z0-9][\w.[\]-]*)\s*$/
@@ -76,6 +76,17 @@ const SEEN_KEY = 'models-seen'
 const DETAIL_MS = 60_000
 const GH_TIMEOUT_MS = 20_000
 const LABEL_WIDTH = 11
+const ACCOUNTS_TIMEOUT_MS = 5_000
+const ACCOUNTS_MS = 60_000
+const ACCOUNTS_OPEN_MS = 5_000
+const ACCOUNT_NAME = /^[A-Za-z0-9_.-]{1,64}$/
+const ACCOUNT_PALETTE = ['suggestion', 'cyan', 'warning', 'success']
+const ACCOUNT_TEXT_MAX = 14
+const PULLS_TEXT = 12
+const STATE_TEXT = 16
+const COLUMN_GAP = 2
+const NAME_MIN = 24
+const DASH = '-'
 const TASK_CELLS = 6
 const NEEDS_YOU_WORD = 'needs you'
 const TARGET_BAND = '#1a1b20'
@@ -173,6 +184,8 @@ const strayPulls = atom({ plugin: 'qol-switchboard', key: 'strayPulls' } as cons
 const modelChoices = atom({ plugin: 'qol-switchboard', key: 'modelChoices' } as const, {} as Record<string, ModelChoice>)
 const modelsSeen = atom({ plugin: 'qol-switchboard', key: 'modelsSeen' } as const, {} as Record<string, ModelSeen>)
 const forkStates = atom({ plugin: 'qol-switchboard', key: 'forkStates' } as const, {} as Record<string, RunState>)
+const accountList = atom({ plugin: 'qol-switchboard', key: 'accounts' } as const, { switchboard: '', newForks: '', accounts: [] } as Accounts)
+const forkAccounts = atom({ plugin: 'qol-switchboard', key: 'forkAccounts' } as const, {} as Record<string, string>)
 const idleShown = atom({ plugin: 'qol-switchboard', key: 'idleShown' } as const, false)
 const closedShown = atom({ plugin: 'qol-switchboard', key: 'closedShown' } as const, false)
 const pages = atom({ plugin: 'qol-switchboard', key: 'pages' } as const, [] as LivePage[])
@@ -571,6 +584,7 @@ let escArmed = false
 const KEPT_OPEN = { deny: 'Esc leaves the current fork and keeps the board open.' }
 
 const openBoard = async ($: EngineInterface, armed: boolean, focus?: true): Promise<UiOpenResult> => {
+  refreshAccounts($, await $.clock.now(), ACCOUNTS_OPEN_MS)
   const opened = await $.ui.open({ id: PANE, title: TITLE, ...(focus === undefined ? {} : { focus }), ...(armed ? { closeOnEscape: true } : {}) })
   escArmed = armed
   $.ui.invalidate('ui.render')
@@ -2312,6 +2326,110 @@ const typedName = (models: string[], id: string): string => (models.filter(one =
 
 const modelsOf = async ($: EngineInterface): Promise<string[]> => forkModels(await $.env.get('QOL_SWITCHBOARD_MODELS').catch(() => undefined))
 
+export const accountsOf = (text: string): Accounts | undefined => {
+  try {
+    const parsed = JSON.parse(text) as { switchboard?: unknown; new_forks?: unknown; accounts?: unknown } | null
+    if (typeof parsed?.switchboard !== 'string' || !ACCOUNT_NAME.test(parsed.switchboard) || !Array.isArray(parsed.accounts)) return undefined
+    const accounts = (parsed.accounts as { name?: unknown; label?: unknown }[]).flatMap((one): Account[] => {
+      if (typeof one?.name !== 'string' || !ACCOUNT_NAME.test(one.name)) return []
+      const label = typeof one.label === 'string' ? printable(one.label).replace(/\s+/g, ' ').trim() : ''
+      return [{ name: one.name, label: label === '' ? one.name : label }]
+    })
+    if (accounts.length === 0) return undefined
+    const newForks = typeof parsed.new_forks === 'string' && accounts.some(one => one.name === parsed.new_forks) ? parsed.new_forks : parsed.switchboard
+    return { switchboard: parsed.switchboard, newForks, accounts }
+  } catch {
+    return undefined
+  }
+}
+
+export const fitted = (text: string, width: number): string => (text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}…`)
+
+export const pullsFit = (labels: readonly string[], width: number): number => {
+  let used = 0
+  let count = 0
+  for (const label of labels) {
+    const next = used + (count === 0 ? 0 : 1) + label.length
+    if (next > width) break
+    used = next
+    count += 1
+  }
+  while (count > 0 && count < labels.length && used + 1 + `+${labels.length - count}`.length > width) {
+    count -= 1
+    used -= (labels[count]?.length ?? 0) + (count === 0 ? 0 : 1)
+  }
+  return count
+}
+
+export const rowWidths = (bodyColumns: number, accountText: number): { name: number; account: number; pulls: number; state: number } => {
+  const account = accountText === 0 ? 0 : accountText + COLUMN_GAP
+  const pulls = PULLS_TEXT + COLUMN_GAP
+  return { name: Math.max(NAME_MIN, bodyColumns - account - pulls - STATE_TEXT), account, pulls, state: STATE_TEXT }
+}
+
+let accountsAt = 0
+let isReadingAccounts = false
+
+const metaAccount = async ($: EngineInterface, agentId: string): Promise<string | undefined> => {
+  const path = await subagentFile($, agentId, '.meta.json')
+  if (path === undefined) return undefined
+  const meta = JSON.parse(String(await $.fs.read(path))) as { account?: unknown }
+  return typeof meta.account === 'string' && ACCOUNT_NAME.test(meta.account) ? meta.account : undefined
+}
+
+const readForkAccounts = async ($: EngineInterface): Promise<boolean> => {
+  const known = await read($, forkAccounts)
+  const rows = (await read($, board)).filter(entry => !entry.isDismissed && ID.test(entry.agentId) && known[entry.agentId] === undefined)
+  const found = await Promise.all(rows.map(async entry => [entry.agentId, await metaAccount($, entry.agentId).catch(() => undefined)] as const))
+  const named = found.flatMap(([agentId, account]) => (account === undefined ? [] : [[agentId, account] as const]))
+  if (named.length === 0) return false
+  await update($, forkAccounts, all => ({ ...all, ...Object.fromEntries(named) }))
+  return true
+}
+
+const loadAccounts = async ($: EngineInterface): Promise<void> => {
+  if (isReadingAccounts) return
+  isReadingAccounts = true
+  try {
+    let isChanged = false
+    const program = await recordProgram($)
+    if (program !== undefined) {
+      const ran = await $.process.run([program, 'sessions', 'switchboard', 'hook', 'accounts'], { cwd: folderOf(program), timeoutMs: ACCOUNTS_TIMEOUT_MS }).catch(() => undefined)
+      const answer = ran === undefined || ran.exitCode !== 0 ? undefined : accountsOf(ran.stdout)
+      if (answer !== undefined && JSON.stringify(answer) !== JSON.stringify(await read($, accountList))) {
+        await update($, accountList, () => answer)
+        isChanged = true
+      }
+    }
+    if (await readForkAccounts($)) isChanged = true
+    if (isChanged) $.ui.invalidate('ui.render')
+  } catch {
+  } finally {
+    isReadingAccounts = false
+  }
+}
+
+const refreshAccounts = ($: EngineInterface, now: number, maxAge: number): void => {
+  if (now - accountsAt < maxAge) return
+  accountsAt = now
+  $.clock.after(0, () => void loadAccounts($).catch(() => undefined))
+}
+
+const pickNewForks = async ($: EngineInterface, name: string): Promise<void> => {
+  const was = await read($, accountList)
+  const chosen = was.accounts.find(one => one.name === name)
+  if (chosen === undefined || name === was.newForks) return
+  const program = await recordProgram($)
+  const ran = program === undefined ? undefined : await $.process.run([program, 'sessions', 'switchboard', 'hook', 'new-forks-account', name], { cwd: folderOf(program), timeoutMs: ACCOUNTS_TIMEOUT_MS }).catch(() => undefined)
+  if (ran === undefined || ran.exitCode !== 0) {
+    $.ui.toast(`New forks stay on ${was.accounts.find(one => one.name === was.newForks)?.label ?? was.newForks}: the account was not changed.`)
+    return
+  }
+  await update($, accountList, all => ({ ...all, newForks: name }))
+  accountsAt = 0
+  $.ui.invalidate('ui.render')
+}
+
 type Admitted = { model: string } | { refused: string }
 
 export const admittedOf = (text: string): Admitted | undefined => {
@@ -3607,6 +3725,7 @@ export const register: Register = on => {
   })
 
   on('session.start', async ($, e, next) => {
+    accountsAt = 0
     await update($, starting, () => STARTING).catch(() => undefined)
     const started = await next(e)
     isAutoOpenPending = false
@@ -4436,6 +4555,18 @@ export const register: Register = on => {
     const seen = await read($, modelsSeen)
     if (modelsLoading === undefined) $.clock.after(0, () => void loadModels($))
     const now = await $.clock.now()
+    refreshAccounts($, now, ACCOUNTS_MS)
+    const known = await read($, accountList)
+    const forkOn = await read($, forkAccounts)
+    const hasAccounts = known.accounts.length > 0
+    const accountText = hasAccounts ? Math.min(ACCOUNT_TEXT_MAX, Math.max(...known.accounts.map(one => one.label.length))) : 0
+    const widths = rowWidths(e.props.bodyColumns ?? 60, accountText)
+    const labelOf = (name: string) => known.accounts.find(one => one.name === name)?.label ?? name
+    const accountTone = (name: string) => {
+      if (name === known.switchboard) return { dimColor: true }
+      const at = known.accounts.findIndex(one => one.name === name)
+      return { color: ACCOUNT_PALETTE[Math.max(0, at) % ACCOUNT_PALETTE.length] as string }
+    }
     const viewed = e.props.view?.agentId
     viewedFork = viewed
     const target = list.find(entry => entry.agentId === (viewed ?? writing))
@@ -4592,24 +4723,41 @@ export const register: Register = on => {
         </Text>
       </Text>
     )
+    const accountOf = (entry: Entry): string => {
+      const parent = parentOf(list, entry)
+      return forkOn[entry.agentId] ?? (parent === undefined ? undefined : forkOn[parent.agentId]) ?? known.switchboard
+    }
+    const accountCell = (name: string | undefined) =>
+      name === undefined ? <Text dimColor>{DASH}</Text> : <Text {...accountTone(name)}>{fitted(labelOf(name), accountText)}</Text>
     const forkRow = (entry: Entry, parent?: Entry) => {
       const key: { hotkey?: string } = shownPage !== undefined ? {} : parent === undefined ? hotkey() : letter()
       if (parent !== undefined && key.hotkey !== undefined) lettered.set(entry.agentId, key.hotkey)
       const tags = rowPulls(entry, parent)
+      const fits = pullsFit(tags.map(pull => `#${pull.number ?? '?'}`), PULLS_TEXT)
       return (
         <Box key={`row-${entry.agentId}`} flexDirection="row" backgroundColor={isPicked(entry) ? TARGET_BAND : FORK_GROUND}>
-          {parent !== undefined && <Text dimColor>{'   └ '}</Text>}
-          <Button key={`open-${entry.agentId}`} plain {...key} onPress={open(entry)}>
-            {key.hotkey === undefined ? '   ' : ''}
-            {dot(entry)} <Text bold={isPicked(entry)}>{parent === undefined ? keyName(entry.name) : subName(parent, entry)}</Text>
-            {unread(entry)}
-          </Button>
-          {pageTail(entry) !== undefined && <Text>{'  '}</Text>}
-          {pageTail(entry)}
-          <Box flexGrow={1} />
-          {tags.map(pullTag)}
-          {tags.length > 0 && <Text>{'  '}</Text>}
-          {stateText(entry, tags.length > 0)}
+          <Box width={widths.name} flexShrink={0}>
+            {parent !== undefined && <Text dimColor>{'   └ '}</Text>}
+            <Button key={`open-${entry.agentId}`} plain {...key} onPress={open(entry)}>
+              {key.hotkey === undefined ? '   ' : ''}
+              {dot(entry)} <Text bold={isPicked(entry)}>{parent === undefined ? keyName(entry.name) : subName(parent, entry)}</Text>
+              {unread(entry)}
+            </Button>
+            {pageTail(entry) !== undefined && <Text>{'  '}</Text>}
+            {pageTail(entry)}
+          </Box>
+          {hasAccounts && (
+            <Box width={widths.account} flexShrink={0}>
+              {accountCell(accountOf(entry))}
+            </Box>
+          )}
+          <Box width={widths.pulls} flexShrink={0}>
+            {tags.slice(0, fits).map(pullTag)}
+            {fits < tags.length && <Text dimColor>{`${fits === 0 ? '' : ' '}+${tags.length - fits}`}</Text>}
+          </Box>
+          <Box width={widths.state} flexShrink={0}>
+            {stateText(entry, tags.length > 0)}
+          </Box>
         </Box>
       )
     }
@@ -4619,14 +4767,23 @@ export const register: Register = on => {
         const isFailing = one.detail.failed > 0
         return (
           <Box key={`stray-${one.url}`} flexDirection="row" backgroundColor={FORK_GROUND}>
-            <Text dimColor>{'   ○ '}</Text>
-            <Text color="warning">{'no fork  '}</Text>
-            <Text color={blue}>
-              <Link href={one.url}>{`#${one.number}`}</Link>
-            </Text>
-            <Text {...(isFailing ? { color: 'error' } : one.detail.state === 'draft' ? { color: 'warning' } : { dimColor: true })}>{` ${isFailing ? 'failing' : one.detail.state}`}</Text>
-            <Box flexGrow={1} />
-            {one.author !== '' && <Text dimColor>{one.author}</Text>}
+            <Box width={widths.name} flexShrink={0}>
+              <Text dimColor>{'   ○ '}</Text>
+              <Text color="warning">{'no fork  '}</Text>
+              <Text color={blue}>
+                <Link href={one.url}>{`#${one.number}`}</Link>
+              </Text>
+              <Text {...(isFailing ? { color: 'error' } : one.detail.state === 'draft' ? { color: 'warning' } : { dimColor: true })}>{` ${isFailing ? 'failing' : one.detail.state}`}</Text>
+            </Box>
+            {hasAccounts && (
+              <Box width={widths.account} flexShrink={0}>
+                {accountCell(undefined)}
+              </Box>
+            )}
+            <Box width={widths.pulls} flexShrink={0} />
+            <Box width={widths.state} flexShrink={0}>
+              {one.author !== '' && <Text dimColor>{fitted(one.author, STATE_TEXT)}</Text>}
+            </Box>
           </Box>
         )
       }),
@@ -4736,6 +4893,7 @@ export const register: Register = on => {
         </Box>
       )
     }
+    const dashed = <Text key="missing" dimColor>{DASH}</Text>
     const labelled = (label: string, rows: JSX.Children[], prefix = label) =>
       rows.map((row, index) => (
         <Box key={`${prefix}-${index}`} flexDirection="row">
@@ -4799,7 +4957,7 @@ export const register: Register = on => {
     }
     const subForkLine = (entry: Entry) => {
       const subs = subsOf(entry)
-      if (subs.length === 0) return []
+      if (subs.length === 0) return labelled('sub-forks', [dashed])
       const live = subs.filter(sub => !isAtRest(sub))
       const resting = subs.filter(isAtRest)
       return labelled('sub-forks', [
@@ -4830,6 +4988,16 @@ export const register: Register = on => {
             })
           : []),
       ])
+    }
+    const accountDetail = (entry: Entry) => {
+      if (!hasAccounts) return dashed
+      const name = accountOf(entry)
+      return (
+        <Text>
+          <Text {...(name === known.switchboard ? {} : accountTone(name))}>{`${labelOf(name)} ▾`}</Text>
+          <Text dimColor>{`  ${name}${name === known.newForks ? ', the default' : ''}`}</Text>
+        </Text>
+      )
     }
     const detailOf = (entry: Entry) => {
       const isWriting = entry.agentId === target?.agentId
@@ -4867,33 +5035,43 @@ export const register: Register = on => {
           <Box flexDirection="column" marginTop={1}>
             {!isWriting && needsYou(list, entry) && askLines(entry)}
             {!isWriting && cut.includes(entry) && cutLines(entry)}
-            {doingNow !== undefined && labelled('now', [<Text color="claude" wrap="truncate">{doingNow}</Text>])}
-            {taskOf(entry) !== '' && labelled('goal', [<Text wrap="wrap">{taskOf(entry)}</Text>])}
-            {entry.doneWhen !== undefined && labelled('done when', [<Text wrap="wrap">{entry.doneWhen}</Text>])}
-            {tasks !== undefined &&
-              labelled('tasks', [
+            {labelled('now', [doingNow === undefined ? dashed : <Text color="claude" wrap="truncate">{doingNow}</Text>])}
+            {labelled('goal', [taskOf(entry) === '' ? dashed : <Text wrap="wrap">{taskOf(entry)}</Text>])}
+            {labelled('done when', [entry.doneWhen === undefined ? dashed : <Text wrap="wrap">{entry.doneWhen}</Text>])}
+            {labelled('tasks', [
+              tasks === undefined ? (
+                dashed
+              ) : (
                 <Text>
                   <Text color={green}>{taskBar(tasks.done, tasks.total).done}</Text>
                   <Text dimColor>{`${taskBar(tasks.done, tasks.total).rest}  `}</Text>
                   {`${tasks.done} of ${tasks.total}`}
-                </Text>,
-              ])}
-            {model !== undefined && labelled('model', [model])}
+                </Text>
+              ),
+            ])}
+            {labelled('model', [model === undefined ? dashed : model])}
             {isWriting && shownModel.isPending && labelled('', [<Text color="suggestion">applies at its next model call</Text>])}
-            {folder !== undefined &&
-              labelled('folder', [
+            {labelled('account', [accountDetail(entry)])}
+            {labelled('folder', [
+              folder === undefined ? (
+                dashed
+              ) : (
                 <Text>
                   <Text dimColor>{folder.parent}</Text>
                   <Text color="cyan">{folder.last}</Text>
-                </Text>,
-              ])}
-            {tokens !== undefined &&
-              labelled('used', [
+                </Text>
+              ),
+            ])}
+            {labelled('used', [
+              tokens === undefined ? (
+                dashed
+              ) : (
                 <Text>
                   {tokensText(tokens)}
                   <Text dimColor>{` tokens, active ${age(now - active)} ago`}</Text>
-                </Text>,
-              ])}
+                </Text>
+              ),
+            ])}
             {subForkLine(entry)}
           </Box>
         </Box>
@@ -5073,10 +5251,32 @@ export const register: Register = on => {
       )
     }
 
+    const newForksLine = hasAccounts && (
+      <Box key="new-forks" flexDirection="row">
+        <Text dimColor>{'new forks on '}</Text>
+        <Select
+          key="new-forks-account"
+          options={known.accounts.map(one => ({ value: one.name, label: one.label }))}
+          value={known.newForks}
+          onSelect={value => void pickNewForks($, value)}
+        />
+        <Box flexGrow={1} />
+        <Text>
+          {known.accounts.map((one, at) => (
+            <Text key={`count-${one.name}`}>
+              {at === 0 ? '' : '   '}
+              <Text {...accountTone(one.name)}>{one.label}</Text>
+              {` ${top.filter(entry => accountOf(entry) === one.name).length}`}
+            </Text>
+          ))}
+        </Text>
+      </Box>
+    )
     if (list.length === 0 && recent.length === 0)
       return (
         <Box flexDirection="column">
           <Text dimColor>No forks yet. Each fork's report lands here as one line.</Text>
+          {newForksLine}
           {help}
         </Box>
       )
@@ -5098,6 +5298,7 @@ export const register: Register = on => {
         {strayLines}
         {closedFold}
         {closedRows.map(entry => forkRow(entry))}
+        {newForksLine}
       </Box>
     )
   })
