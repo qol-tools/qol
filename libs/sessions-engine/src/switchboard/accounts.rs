@@ -121,7 +121,12 @@ fn find_in(accounts: Vec<Account>, name: &str) -> Result<Account> {
 }
 
 fn same_dir(left: &Path, right: &Path, user_home: &Path) -> bool {
-    let normal = |dir: &Path| qol_agent_homes::normalize(&dir.to_string_lossy(), user_home);
+    let normal = |dir: &Path| {
+        PathBuf::from(qol_agent_homes::normalize(
+            &dir.to_string_lossy(),
+            user_home,
+        ))
+    };
     normal(left) == normal(right)
 }
 
