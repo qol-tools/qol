@@ -347,12 +347,28 @@ impl McpSessionServer {
         if let Some(key) = self.acting_key(tool, arguments)? {
             return Ok(key);
         }
-        let taken = self.live_keys()?;
-        super::adopt::adopt_caller(self.terminals.as_ref(), &self.interpreter, &taken).map_err(
-            |error| {
-                format!("{tool} needs a calling terminal with a spawn key, and this terminal could not be given one: {error}")
-            },
-        )
+        self.adopting(|claimed| {
+            super::adopt::adopt_caller(self.terminals.as_ref(), &self.interpreter, claimed)
+        })
+        .map_err(|error| {
+            format!("{tool} needs a calling terminal with a spawn key, and this terminal could not be given one: {error}")
+        })
+    }
+
+    fn adopting<T>(
+        &self,
+        adopt: impl FnOnce(&dyn Fn(&str) -> bool) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _lock = super::adopt::AdoptLock::acquire(&self.reports_dir.join("adopt.lock"))?;
+        let live = self.live_keys()?;
+        let claimed = |key: &str| {
+            super::adopt::RESERVED_KEYS.contains(&key)
+                || live.iter().any(|live| live == key)
+                || self.mail.exists(key)
+                || self.lineage.knows(key)
+                || qol_terminal_sessions::park::wakeable(&self.parked_dir, key).is_some()
+        };
+        adopt(&claimed)
     }
 
     fn prs(&self) -> super::prs::PrStore {
@@ -411,9 +427,14 @@ impl McpSessionServer {
         }
         let mut live_keys = self.live_keys()?;
         if !live_keys.iter().any(|key| key == to) {
-            if let Some(adopted) =
-                super::adopt::adopt_recipient(self.terminals.as_ref(), &self.interpreter, to)?
-            {
+            if let Some(adopted) = self.adopting(|claimed| {
+                super::adopt::adopt_recipient(
+                    self.terminals.as_ref(),
+                    &self.interpreter,
+                    to,
+                    claimed,
+                )
+            })? {
                 live_keys.push(adopted);
             }
         }
@@ -7162,6 +7183,39 @@ mod tests {
             "names 2 terminals without a key",
         );
         assert!(backend.tags.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_unkeyed_tab_named_like_a_reserved_key_gets_a_numbered_key() {
+        let (server, backend, _root) = keyed_server(&["lane"]);
+        backend.set_current(untagged_claude("hand", "Switchboard"));
+        let sent = tool_json(&tool_call(
+            &server,
+            "session_send",
+            json!({"to": "lane", "text": "hi", "kind": "note"}),
+        ));
+        assert_eq!(sent["from"], "switchboard-2");
+    }
+
+    #[test]
+    fn a_closed_session_key_is_never_handed_to_a_tab_of_that_name() {
+        let (server, backend, _root) = keyed_server(&["lead"]);
+        server.lineage.record("old", Some("lead")).unwrap();
+        act_as(&backend, "lead");
+        backend.add_lane(untagged_claude("other", "Old"));
+        let _ = tool_call(
+            &server,
+            "session_send",
+            json!({"to": "old", "text": "hi", "kind": "note"}),
+        );
+        assert!(backend.tags.lock().unwrap().is_empty());
+        backend.set_current(untagged_claude("hand", "Old"));
+        let sent = tool_json(&tool_call(
+            &server,
+            "session_send",
+            json!({"to": "lead", "text": "hi", "kind": "note"}),
+        ));
+        assert_eq!(sent["from"], "old-2");
     }
 
     #[test]

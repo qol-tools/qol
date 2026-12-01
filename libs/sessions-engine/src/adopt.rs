@@ -1,7 +1,36 @@
+use std::fs::{self, File, OpenOptions};
+use std::path::Path;
+
 use qol_terminal_sessions::cli::{CliSessionInterpreter, GENERIC_TOOL_ID};
 use qol_terminal_sessions::{
     SessionFacts, SessionInventory, SpawnIdentity, SpawnKey, SpawnSurface, TerminalSessionService,
 };
+
+pub(super) const RESERVED_KEYS: [&str; 3] = [
+    super::switchboard::SWITCHBOARD_KEY,
+    super::mailbox::PARENT_ALIAS,
+    super::mailbox::USER_SENDER,
+];
+
+pub(super) struct AdoptLock(File);
+
+impl AdoptLock {
+    pub(super) fn acquire(path: &Path) -> Result<Self, String> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)
+                .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
+        file.lock()
+            .map_err(|error| format!("cannot lock {}: {error}", path.display()))?;
+        Ok(Self(file))
+    }
+}
 
 pub(super) fn key_slug(name: &str) -> Option<String> {
     let mut slug = String::new();
@@ -16,16 +45,14 @@ pub(super) fn key_slug(name: &str) -> Option<String> {
     (!slug.is_empty()).then(|| slug.to_owned())
 }
 
-pub(super) fn unique_key(base: &str, taken: &[String]) -> String {
-    let free = |candidate: &String| !taken.contains(candidate);
-    let first = base.to_owned();
-    if free(&first) {
-        return first;
+pub(super) fn unique_key(base: &str, claimed: &dyn Fn(&str) -> bool) -> String {
+    if !claimed(base) {
+        return base.to_owned();
     }
     let mut suffix = 2;
     loop {
         let candidate = format!("{base}-{suffix}");
-        if free(&candidate) {
+        if !claimed(&candidate) {
             return candidate;
         }
         suffix += 1;
@@ -62,7 +89,7 @@ fn tag(
 pub(super) fn adopt_caller(
     terminals: &TerminalSessionService,
     interpreter: &CliSessionInterpreter,
-    taken: &[String],
+    claimed: &dyn Fn(&str) -> bool,
 ) -> Result<String, String> {
     let sessions = terminals
         .discover()
@@ -82,14 +109,18 @@ pub(super) fn adopt_caller(
     let base = key_slug(&name).ok_or_else(|| {
         format!("the terminal's name `{name}` has no letters or digits to make a key from")
     })?;
-    tag(terminals, interpreter, caller, unique_key(&base, taken))
+    tag(terminals, interpreter, caller, unique_key(&base, claimed))
 }
 
 pub(super) fn adopt_recipient(
     terminals: &TerminalSessionService,
     interpreter: &CliSessionInterpreter,
     to: &str,
+    claimed: &dyn Fn(&str) -> bool,
 ) -> Result<Option<String>, String> {
+    if claimed(to) {
+        return Ok(None);
+    }
     let sessions = terminals
         .discover()
         .map_err(|error| format!("discovery failed: {error}"))?;
@@ -133,8 +164,16 @@ mod tests {
 
     #[test]
     fn a_taken_key_gets_the_next_free_number() {
-        let taken = ["soul-gambit".to_owned(), "soul-gambit-2".to_owned()];
+        let taken = |key: &str| matches!(key, "soul-gambit" | "soul-gambit-2");
         assert_eq!(unique_key("soul-gambit", &taken), "soul-gambit-3");
         assert_eq!(unique_key("map", &taken), "map");
+    }
+
+    #[test]
+    fn a_reserved_name_is_never_a_free_key() {
+        let claimed = |key: &str| RESERVED_KEYS.contains(&key);
+        assert_eq!(unique_key("switchboard", &claimed), "switchboard-2");
+        assert_eq!(unique_key("parent", &claimed), "parent-2");
+        assert_eq!(unique_key("user", &claimed), "user-2");
     }
 }
