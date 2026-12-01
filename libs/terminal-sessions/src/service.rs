@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::{
     BackendId, Chord, DeliveryMode, SessionBinding, SessionFacts, SessionId, SessionSpawner,
-    SpawnRequest, TerminalError, TerminalSnapshot,
+    SpawnIdentity, SpawnRequest, TerminalError, TerminalSnapshot,
 };
 
 pub trait SessionInventory {
@@ -47,6 +47,14 @@ pub trait SessionCloser {
 
 pub trait TabTitler {
     fn set_tab_title(&self, target: &SessionBinding, title: &str) -> Result<(), TerminalError>;
+}
+
+pub trait IdentityTagger {
+    fn tag_identity(
+        &self,
+        target: &SessionBinding,
+        identity: &SpawnIdentity,
+    ) -> Result<(), TerminalError>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +106,10 @@ pub trait TerminalBackend:
     }
 
     fn tab_titler(&self) -> Option<&dyn TabTitler> {
+        None
+    }
+
+    fn identity_tagger(&self) -> Option<&dyn IdentityTagger> {
         None
     }
 
@@ -287,6 +299,21 @@ impl TerminalSessionService {
                 capability: "tab title",
             })?;
         titler.set_tab_title(target, title)
+    }
+
+    pub fn tag_identity(
+        &self,
+        target: &SessionBinding,
+        identity: &SpawnIdentity,
+    ) -> Result<(), TerminalError> {
+        let backend = self.backend_for(target.session_id())?;
+        let tagger = backend
+            .identity_tagger()
+            .ok_or_else(|| TerminalError::Unsupported {
+                target: target.session_id().clone(),
+                capability: "identity tag",
+            })?;
+        tagger.tag_identity(target, identity)
     }
 
     pub fn pass_chords(
