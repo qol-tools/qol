@@ -6551,7 +6551,7 @@ dependencies = [
 
 [[package]]
 name = "qol-cli-sessions"
-version = "0.183.0"
+version = "0.183.1"
 dependencies = [
  "anyhow",
  "gpui",
