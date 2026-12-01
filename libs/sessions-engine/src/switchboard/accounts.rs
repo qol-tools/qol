@@ -384,7 +384,7 @@ mod tests {
             json!({
                 "name": "claudedd",
                 "label": "DeepMind Teams",
-                "config_dir": "/Users/me/.claude-deepmind"
+                "config_dir": Path::new("/Users/me").join(".claude-deepmind")
             })
         );
         assert_eq!(value["accounts"].as_array().unwrap().len(), 3);
