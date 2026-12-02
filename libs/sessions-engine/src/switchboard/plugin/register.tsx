@@ -1,11 +1,21 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, PromptAutocompleteSuggestion, PromptDecoration, Register, UiOpenResult } from 'claude-code'
 
-import type { ActionKind, Check, CheckResult, Doing, Entry, Kind, Lit, LivePage, ModelChoice, ModelSeen, Page, PageAnswer, PageBlock, Pull, PullDetail, PullState, RunState, StrayPull, Tone, Verdict } from '../types'
+import type { Account, Accounts, ActionKind, Check, CheckResult, Doing, Entry, Kind, Lit, LivePage, ModelChoice, ModelSeen, Page, PageAnswer, PageBlock, Pull, PullDetail, PullState, RunState, StrayPull, Tone, Verdict } from '../types'
 
 const PROJECT = /^\s*Project:\s*(.+?)\s*$/
 const MODEL_LINE = /^\s*Model:\s*([A-Za-z0-9][\w.[\]-]*)\s*$/
+const ACCOUNT_LINE = /^\s*Account:\s*(.+?)\s*$/
 const MODEL_ID = /^[A-Za-z0-9][\w.[\]-]*$/
+const TURN_POLL_MS = 2_000
+const TURN_START_MS = 30_000
+const TURN_CHECK_MS = 15_000
+const TURN_STOPPED = 'the turn process stopped without finishing'
+const TURNS_KEY = 'headless-turns'
+const QUEUE_KEY = 'headless-queue'
+const HEADLESS_KEY = 'headless-forks'
+const TURN_NO_REPLY = 'The turn ended without a reply.'
+const ERROR_LINE = /error|failed|denied|invalid|refused|unauthorized|limit/i
 const ADMIT_MODEL_TIMEOUT_MS = 5_000
 const USED_IDS_MAX = 6
 const FORK = 'project-fork'
@@ -76,6 +86,17 @@ const SEEN_KEY = 'models-seen'
 const DETAIL_MS = 60_000
 const GH_TIMEOUT_MS = 20_000
 const LABEL_WIDTH = 11
+const ACCOUNTS_TIMEOUT_MS = 5_000
+const ACCOUNTS_MS = 60_000
+const ACCOUNTS_OPEN_MS = 5_000
+const ACCOUNT_NAME = /^[A-Za-z0-9_.-]{1,64}$/
+const ACCOUNT_PALETTE = ['suggestion', 'cyan', 'warning', 'success']
+const ACCOUNT_TEXT_MAX = 14
+const PULLS_TEXT = 12
+const STATE_TEXT = 16
+const COLUMN_GAP = 2
+const NAME_MIN = 24
+const DASH = '-'
 const TASK_CELLS = 6
 const NEEDS_YOU_WORD = 'needs you'
 const TARGET_BAND = '#1a1b20'
@@ -173,6 +194,7 @@ const strayPulls = atom({ plugin: 'qol-switchboard', key: 'strayPulls' } as cons
 const modelChoices = atom({ plugin: 'qol-switchboard', key: 'modelChoices' } as const, {} as Record<string, ModelChoice>)
 const modelsSeen = atom({ plugin: 'qol-switchboard', key: 'modelsSeen' } as const, {} as Record<string, ModelSeen>)
 const forkStates = atom({ plugin: 'qol-switchboard', key: 'forkStates' } as const, {} as Record<string, RunState>)
+const accountList = atom({ plugin: 'qol-switchboard', key: 'accounts' } as const, { switchboard: undefined, newForks: '', accounts: [] } as Accounts)
 const idleShown = atom({ plugin: 'qol-switchboard', key: 'idleShown' } as const, false)
 const closedShown = atom({ plugin: 'qol-switchboard', key: 'closedShown' } as const, false)
 const pages = atom({ plugin: 'qol-switchboard', key: 'pages' } as const, [] as LivePage[])
@@ -212,7 +234,7 @@ const field = (block: string, tag: string): string | undefined =>
 
 const firstLine = (text: string): string => text.split('\n').find(line => line.trim() !== '')?.trim() ?? ''
 
-const clip = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text)
+export const clip = (text: string, length: number): string => (text.length > length ? `${text.slice(0, Math.max(0, length - 1))}…` : text)
 
 export const headlineOf = (report: string): string => clip(firstLine(report).replace(MARKUP, '') || 'no report', HEADLINE_CHARS)
 
@@ -503,20 +525,24 @@ const isPluginNote = (text: string): boolean => {
 const pointAt = async ($: EngineInterface, entry: Entry | undefined): Promise<boolean> => {
   const agentId = entry?.agentId ?? ''
   if ((await read($, writingTo)) === agentId) return false
-  await update($, writingTo, () => agentId)
-  await lightRows($, await read($, board), agentId)
-  await update($, writingSaid, () => [])
+  writingFetch += 1
+  saidFor = agentId
+  await update($, writingSaid, () => saidCache.get(agentId)?.slice(-SAID_KEPT) ?? [])
   await update($, focusDoing, () => doing.get(agentId) ?? NOTHING_DONE)
   await update($, freshReply, () => '')
+  await update($, writingTo, () => agentId)
+  await lightRows($, await read($, board), agentId)
   if (agentId === '') await update($, focusShown, () => ({ id: '', prevId: '', agentId: '', key: '', rows: [] }))
   return true
 }
 
 const loadWriting = async ($: EngineInterface, entry: Entry | undefined): Promise<void> => {
   const agentId = entry?.agentId ?? ''
-  if (entry !== undefined && (await read($, writingTo)) === agentId && hasUnread(await read($, board), entry)) await seen($, agentId, true)
+  if (entry !== undefined && (await read($, writingTo)) === agentId && hasUnread(await read($, board), entry)) void seen($, agentId, true).catch(() => {})
+  const isCached = agentId !== '' && saidCache.has(agentId)
+  if (isCached) await placeFocus($)
   await refreshWriting($, agentId)
-  if (agentId !== '' && (await read($, writingTo)) === agentId) await placeFocus($)
+  if (!isCached && agentId !== '' && (await read($, writingTo)) === agentId) await placeFocus($)
 }
 
 const writeTo = async ($: EngineInterface, entry: Entry | undefined): Promise<void> => {
@@ -571,6 +597,7 @@ let escArmed = false
 const KEPT_OPEN = { deny: 'Esc leaves the current fork and keeps the board open.' }
 
 const openBoard = async ($: EngineInterface, armed: boolean, focus?: true): Promise<UiOpenResult> => {
+  if (areAccountsDue(await $.clock.now(), ACCOUNTS_OPEN_MS)) void loadAccounts($).catch(() => undefined)
   const opened = await $.ui.open({ id: PANE, title: TITLE, ...(focus === undefined ? {} : { focus }), ...(armed ? { closeOnEscape: true } : {}) })
   escArmed = armed
   $.ui.invalidate('ui.render')
@@ -588,6 +615,7 @@ const sameSaid = (a: Said[], b: Said[]): boolean =>
   a.length === b.length && a.every((one, at) => one.isUser === b[at]?.isUser && one.text === b[at]?.text)
 
 let writingFetch = 0
+let saidFor = ''
 
 const SAID_ROWS = 80
 const saidRead = new Map<string, { stamp: string; rows: unknown[] }>()
@@ -633,22 +661,76 @@ export const withoutHidden = (held: readonly unknown[]): unknown[] =>
 const messagesOf = async ($: EngineInterface, agentId: string): Promise<unknown[] | undefined> => {
   const saved = await saidOnDisk($, agentId).catch(() => undefined)
   if (saved !== undefined && recentWords(saved, 1).length > 0) return saved
+  if ((await headlessAccount($, agentId)) !== undefined) return saved ?? []
   const held: unknown = await $.session.messages({ agentId }).catch(() => undefined)
   return Array.isArray(held) && held.length > 0 ? withoutHidden(held) : saved
 }
 
+const SAID_CACHED = 40
+const PREFETCH_MAX = 3
+const saidCache = new Map<string, Said[]>()
+const warming = new Map<string, Promise<Said[] | undefined>>()
+
+const saidRows = async ($: EngineInterface, agentId: string): Promise<Said[] | undefined> => {
+  const found = await messagesOf($, agentId)
+  if (found === undefined) return undefined
+  const entry = (await read($, board)).find(one => one.agentId === agentId)
+  const logged = entry === undefined ? [] : sentNotes(await $.store.get(`${SENT_PREFIX}${keyOf(entry)}`).catch(() => undefined))
+  const all = withUnseen(agentId, withSent(recentWords(found, Infinity), logged), await $.clock.now())
+  saidCache.set(agentId, all.slice(-SAID_CACHED))
+  return all
+}
+
+const warmSaid = ($: EngineInterface, agentId: string): void => {
+  if (agentId === '' || saidCache.has(agentId) || warming.has(agentId)) return
+  const run = saidRows($, agentId)
+    .catch(() => undefined)
+    .finally(() => warming.delete(agentId))
+  warming.set(agentId, run)
+}
+
+const PARTIAL_KEY = /^[a-z0-9][a-z0-9-]*$/
+
+export const keysStartingWith = (list: Entry[], text: string): Entry[] => (PARTIAL_KEY.test(text) ? reachable(list).filter(entry => keyOf(entry).startsWith(text)) : [])
+
+const warmTyped = ($: EngineInterface, list: Entry[], text: string): void => {
+  const hits = keysStartingWith(list, text)
+  if (hits.length <= PREFETCH_MAX) for (const entry of hits) warmSaid($, entry.agentId)
+}
+
+let writingRun: { target: string; isAgain: boolean; run: Promise<void> } | undefined
+
 const refreshWriting = async ($: EngineInterface, agentId?: string): Promise<void> => {
   const target = await read($, writingTo)
   if (agentId !== undefined && agentId !== target) return
+  const running = writingRun
+  if (running?.target === target) {
+    running.isAgain = true
+    return running.run
+  }
+  const state = { target, isAgain: false, run: Promise.resolve() }
+  state.run = (async () => {
+    do {
+      state.isAgain = false
+      await refreshOnce($, target)
+    } while (state.isAgain && (await read($, writingTo)) === target)
+  })().finally(() => {
+    if (writingRun === state) writingRun = undefined
+  })
+  writingRun = state
+  return state.run
+}
+
+const refreshOnce = async ($: EngineInterface, target: string): Promise<void> => {
   const fetch = ++writingFetch
-  const found = target === '' ? [] : await messagesOf($, target)
-  if (found === undefined || fetch !== writingFetch || (await read($, writingTo)) !== target) return
-  const entry = (await read($, board)).find(one => one.agentId === target)
-  const logged = entry === undefined ? [] : sentNotes(await $.store.get(`${SENT_PREFIX}${keyOf(entry)}`).catch(() => undefined))
-  if (fetch !== writingFetch || (await read($, writingTo)) !== target) return
-  const all = withUnseen(target, withSent(recentWords(found, Infinity), logged), await $.clock.now())
+  const warm = warming.get(target)
+  const all = target === '' ? [] : ((warm === undefined ? undefined : await warm) ?? (await saidRows($, target)))
+  if (all === undefined || fetch !== writingFetch || (await read($, writingTo)) !== target) return
   const said = all.slice(-SAID_KEPT)
-  if (!sameSaid(said, await read($, writingSaid))) await update($, writingSaid, () => said)
+  if (saidFor !== target || !sameSaid(said, await read($, writingSaid))) {
+    saidFor = target
+    await update($, writingSaid, () => said)
+  }
   focusRows = { agentId: target, rows: all.slice(-FOCUS_KEPT) }
   const shown = await read($, focusShown)
   if (shown.agentId === target && !sameSaid(focusRows.rows, shown.rows)) await update($, focusShown, one => ({ ...one, rows: focusRows.rows }))
@@ -698,7 +780,27 @@ let focusPlaced = 0
 let focusWait = 0
 let isPlacingFocus = false
 
-const placeFocus = async ($: EngineInterface): Promise<void> => {
+let focusRun: { isAgain: boolean; run: Promise<void> } | undefined
+
+const placeFocus = ($: EngineInterface): Promise<void> => {
+  if (focusRun !== undefined) {
+    focusRun.isAgain = true
+    return focusRun.run
+  }
+  const state = { isAgain: false, run: Promise.resolve() }
+  state.run = (async () => {
+    do {
+      state.isAgain = false
+      await placeFocusOnce($)
+    } while (state.isAgain)
+  })().finally(() => {
+    if (focusRun === state) focusRun = undefined
+  })
+  focusRun = state
+  return state.run
+}
+
+const placeFocusOnce = async ($: EngineInterface): Promise<void> => {
   const target = await read($, writingTo)
   const entry = target === '' || viewedFork !== undefined ? undefined : (await read($, board)).find(one => one.agentId === target)
   if (entry === undefined) return
@@ -715,7 +817,7 @@ const placeFocus = async ($: EngineInterface): Promise<void> => {
     if ((await read($, focusShown)).id !== '') await update($, focusShown, () => ({ id: '', prevId: '', agentId: '', key: '', rows: [] }))
     return
   }
-  const rows = focusRows.agentId === target ? focusRows.rows : []
+  const rows = focusRows.agentId === target ? focusRows.rows : (saidCache.get(target)?.slice(-FOCUS_KEPT) ?? [])
   await update($, focusShown, shown => ({ id, prevId: shown.agentId === target ? shown.id : '', agentId: target, key: keyOf(entry), rows }))
 }
 
@@ -824,6 +926,12 @@ const followFocus = async ($: EngineInterface): Promise<void> => {
 let loading: Promise<void> | undefined
 let held = { session: '', rows: 0 }
 let viewedFork: string | undefined
+
+const seeView = ($: EngineInterface, agentId: string | undefined): void => {
+  const wasViewing = viewedFork
+  viewedFork = agentId
+  if (wasViewing !== undefined && agentId === undefined) void followFocus($).catch(() => {})
+}
 let tree: SbTree = { commands: [] }
 let updateCheckedAt = Number.NEGATIVE_INFINITY
 
@@ -845,6 +953,7 @@ const holdRows = async ($: EngineInterface, count: number): Promise<void> => {
 }
 
 const loadSaved = async ($: EngineInterface): Promise<void> => {
+  await loadTurns($).catch(() => undefined)
   const live = await read($, board)
   if (live.length > 0) return holdRows($, live.length)
   const rows = await savedRows($)
@@ -921,7 +1030,7 @@ const queueMarks = ($: EngineInterface, list?: Entry[]): void => {
 }
 
 const suggestFork = ($: EngineInterface, list: Entry[]): void => {
-  const first = reachable(list)[0]
+  const first = viewedFork === undefined ? reachable(list)[0] : undefined
   if (first !== undefined) void $.prompt.suggest({ text: `${keyOf(first)} ` }).catch(() => {})
 }
 
@@ -1092,6 +1201,75 @@ export const litBody = (body: string, id: string, lit: Lit): string => {
   return mark === undefined ? body : body.replace(ROW_LEAD, `${LIT_LOOK}${mark}${LIT_OFF} `)
 }
 
+export type Run = { text: string; color?: string; isBold?: boolean; isDim?: boolean }
+
+const SGR = /\x1b\[([0-9;]*)m/g
+
+const withSgr = (look: Omit<Run, 'text'>, params: string): Omit<Run, 'text'> => {
+  const codes = params === '' ? [0] : params.split(';').map(Number)
+  let next = { ...look }
+  for (let at = 0; at < codes.length; at += 1) {
+    const code = codes[at] ?? 0
+    if (code === 0) next = {}
+    else if (code === 1) next.isBold = true
+    else if (code === 2) next.isDim = true
+    else if (code === 22) {
+      delete next.isBold
+      delete next.isDim
+    } else if (code === 39) delete next.color
+    else if (code >= 30 && code <= 37) next.color = `ansi256(${code - 30})`
+    else if (code >= 90 && code <= 97) next.color = `ansi256(${code - 82})`
+    else if (code === 38 && codes[at + 1] === 5) {
+      next.color = `ansi256(${codes[at + 2] ?? 0})`
+      at += 2
+    } else if (code === 38 && codes[at + 1] === 2) {
+      next.color = `rgb(${codes[at + 2] ?? 0},${codes[at + 3] ?? 0},${codes[at + 4] ?? 0})`
+      at += 4
+    }
+  }
+  return next
+}
+
+const sameLook = (a: Omit<Run, 'text'>, b: Omit<Run, 'text'>): boolean => a.color === b.color && a.isBold === b.isBold && a.isDim === b.isDim
+
+export const sgrRuns = (body: string): Run[] => {
+  const runs: Run[] = []
+  let look: Omit<Run, 'text'> = {}
+  let at = 0
+  const push = (raw: string) => {
+    const text = printable(raw)
+    if (text === '') return
+    const last = runs.at(-1)
+    if (last !== undefined && sameLook(last, look)) last.text += text
+    else runs.push({ text, ...look })
+  }
+  for (const match of body.matchAll(SGR)) {
+    push(body.slice(at, match.index))
+    at = match.index + match[0].length
+    look = withSgr(look, match[1] ?? '')
+  }
+  push(body.slice(at))
+  return runs
+}
+
+const ROW_PREFIX = 'row-'
+
+const pressRow = async ($: EngineInterface, agentId: string): Promise<void> => {
+  const list = await read($, board)
+  const entry = reachable(list).find(one => one.agentId === agentId)
+  if (viewedFork !== undefined || entry === undefined) {
+    await $.ui.view({ agentId })
+    return
+  }
+  const key = keyOf(entry)
+  const { text } = await $.prompt.read()
+  const typed = typedTarget(list, text)
+  const rest = typed !== undefined ? text.slice(keyOf(typed).length).replace(/^[:\s]+/, '') : keysStartingWith(list, text.trim()).length > 0 ? '' : text
+  const filled = `${key} ${rest}`
+  await $.prompt.fill({ text: filled, mode: 'replace', cursor: filled.length, decorations: [{ start: 0, end: key.length, bold: true }] })
+  await writeToTyped($, entry)
+}
+
 const writeMarks = async ($: EngineInterface, list: Entry[]): Promise<void> => {
   const folder = await $.env.get('QOL_SWITCHBOARD_MARKS')
   if (folder === undefined || folder === '' || !folder.startsWith('/')) return
@@ -1223,10 +1401,30 @@ export const withLauncher = (prompt: string, parentAgentId: string | undefined):
   return [first, launcherLine(parentAgentId), ...body].join('\n')
 }
 
-export const modelLineOf = (prompt: string): string | undefined => {
-  const [, second, third] = prompt.split('\n')
-  const line = second?.startsWith(LAUNCHER) ? third : second
-  return line === undefined ? undefined : MODEL_LINE.exec(line)?.[1]
+const optionLines = (prompt: string): { at: number; line: string }[] => {
+  const lines = prompt.split('\n')
+  const first = lines[1]?.startsWith(LAUNCHER) ? 2 : 1
+  const found: { at: number; line: string }[] = []
+  for (let at = first; at < first + 2; at += 1) {
+    const line = lines[at]
+    if (line === undefined || (!MODEL_LINE.test(line) && !ACCOUNT_LINE.test(line))) break
+    found.push({ at, line })
+  }
+  return found
+}
+
+export const modelLineOf = (prompt: string): string | undefined => optionLines(prompt).flatMap(one => MODEL_LINE.exec(one.line)?.[1] ?? [])[0]
+
+export const accountLineOf = (prompt: string): string | undefined => optionLines(prompt).flatMap(one => ACCOUNT_LINE.exec(one.line)?.[1] ?? [])[0]
+
+export const withoutAccountLine = (prompt: string): string => {
+  const at = optionLines(prompt).find(one => ACCOUNT_LINE.test(one.line))?.at
+  return at === undefined ? prompt : prompt.split('\n').filter((_, index) => index !== at).join('\n')
+}
+
+export const accountNamed = (known: Accounts, wanted: string): Account | undefined => {
+  const typed = wanted.trim().toLowerCase()
+  return known.accounts.find(one => one.name.toLowerCase() === typed) ?? known.accounts.find(one => one.label.toLowerCase() === typed)
 }
 
 const recipientId = (to: unknown): string | undefined =>
@@ -1510,6 +1708,18 @@ export const recordOwners = (records: readonly SessionRecord[]): Map<string, str
 const lastFork = (record: SessionRecord): string | undefined => {
   const agentIds = (record.parts ?? []).map(part => (typeof part === 'object' && part !== null ? (part as { agent_id?: unknown }).agent_id : undefined))
   return agentIds.filter((one): one is string => typeof one === 'string' && ID.test(one)).at(-1)
+}
+
+export const relinked = (rows: Entry[], records: readonly SessionRecord[]): Entry[] => {
+  const listed = new Set(rows.map(row => row.agentId))
+  const owners = recordOwners(records)
+  const newest = new Map(records.map(record => [record.key, lastFork(record)] as const))
+  return rows.map(row => {
+    if (row.launcher === undefined || listed.has(row.launcher)) return row
+    const key = owners.get(row.launcher)
+    const current = key === undefined ? undefined : newest.get(key)
+    return current === undefined || current === row.agentId || !listed.has(current) ? row : { ...row, launcher: current }
+  })
 }
 
 export const missingForks = (rows: readonly Entry[], records: readonly SessionRecord[], now: number): Entry[] => {
@@ -2038,7 +2248,7 @@ const withRecords = async ($: EngineInterface, rows: Entry[]): Promise<Entry[]> 
     return { ...row, name: recordName(record), ...(record.done === undefined ? {} : { isDone: true }), ...(typeof record.stopped_ms === 'number' ? { isStoppedByUser: true } : {}) }
   })
   return Promise.all(
-    named.map(async row => {
+    relinked(named, [...records.values()]).map(async row => {
       const record = row.key === undefined ? undefined : records.get(row.key)
       if (row.launcher !== undefined || row.isDismissed || row.isDone === true || record === undefined) return row
       const launcher = await recordedLauncher($, record, row.agentId).catch(() => undefined)
@@ -2311,6 +2521,116 @@ export const forkModels = (text: string | undefined): string[] => {
 const typedName = (models: string[], id: string): string => (models.filter(one => wordOf(one) === wordOf(id)).length === 1 ? wordOf(id) : id)
 
 const modelsOf = async ($: EngineInterface): Promise<string[]> => forkModels(await $.env.get('QOL_SWITCHBOARD_MODELS').catch(() => undefined))
+
+export const accountsOf = (text: string): Accounts | undefined => {
+  try {
+    const parsed = JSON.parse(text) as { switchboard?: unknown; new_forks?: unknown; accounts?: unknown } | null
+    const own = parsed?.switchboard
+    const switchboard = typeof own === 'string' && ACCOUNT_NAME.test(own) ? own : undefined
+    if (switchboard === undefined && own !== null) return undefined
+    const listed: unknown = parsed?.accounts
+    if (!Array.isArray(listed)) return undefined
+    const accounts = (listed as { name?: unknown; label?: unknown }[]).flatMap((one): Account[] => {
+      if (typeof one?.name !== 'string' || !ACCOUNT_NAME.test(one.name)) return []
+      const label = typeof one.label === 'string' ? printable(one.label).replace(/\s+/g, ' ').trim() : ''
+      return [{ name: one.name, label: label === '' ? one.name : label }]
+    })
+    if (accounts.length === 0) return undefined
+    const recorded = parsed?.new_forks
+    const newForks = typeof recorded === 'string' && accounts.some(one => one.name === recorded) ? recorded : (switchboard ?? '')
+    return { switchboard, newForks, accounts }
+  } catch {
+    return undefined
+  }
+}
+
+export const pullsFit = (labels: readonly string[], width: number): number => {
+  let used = 0
+  let count = 0
+  for (const label of labels) {
+    const next = used + (count === 0 ? 0 : 1) + label.length
+    if (next > width) break
+    used = next
+    count += 1
+  }
+  while (count > 0 && count < labels.length && used + 1 + `+${labels.length - count}`.length > width) {
+    count -= 1
+    used -= (labels[count]?.length ?? 0) + (count === 0 ? 0 : 1)
+  }
+  return count
+}
+
+export const rowWidths = (bodyColumns: number, accountText: number): { name: number; account: number; pulls: number; state: number } => {
+  const account = accountText === 0 ? 0 : accountText + COLUMN_GAP
+  const pulls = PULLS_TEXT + COLUMN_GAP
+  return { name: Math.max(NAME_MIN, bodyColumns - account - pulls - STATE_TEXT), account, pulls, state: STATE_TEXT }
+}
+
+let accountsAt = 0
+let routeReadAt = 0
+let accountsSeq = 0
+let accountsWhy = ''
+let accountsRead: Promise<void> | undefined
+
+const readForkAccounts = async ($: EngineInterface): Promise<boolean> => {
+  const known = await savedAccounts($)
+  const rows = (await read($, board)).filter(entry => !entry.isDismissed && ID.test(entry.agentId) && known[entry.agentId] === undefined)
+  const found = await Promise.all(rows.map(entry => headlessAccount($, entry.agentId)))
+  return found.some(account => account !== undefined)
+}
+
+const readAccounts = async ($: EngineInterface): Promise<void> => {
+  const seq = accountsSeq
+  try {
+    let isChanged = false
+    const program = await recordProgram($)
+    if (program === undefined) accountsWhy = 'the switchboard was started without CLI Sessions'
+    else {
+      const ran = await $.process.run([program, 'sessions', 'switchboard', 'hook', 'accounts'], { cwd: folderOf(program), timeoutMs: ACCOUNTS_TIMEOUT_MS }).catch((error: unknown) => ({ exitCode: 1, stdout: '', stderr: String(error) }))
+      const answer = ran.exitCode !== 0 ? undefined : accountsOf(ran.stdout)
+      accountsWhy = answer !== undefined ? '' : clip(oneLine(ran.exitCode !== 0 ? ran.stderr || ran.stdout || `the accounts hook exited ${ran.exitCode}` : 'the accounts hook printed no usable account list'), 200)
+      const shown = await read($, accountList)
+      if (seq !== accountsSeq) accountsAt = 0
+      else if (answer !== undefined && JSON.stringify(answer) !== JSON.stringify(shown)) {
+        await update($, accountList, () => answer)
+        isChanged = true
+      }
+    }
+    if (await readForkAccounts($)) isChanged = true
+    if (isChanged) $.ui.invalidate('ui.render')
+  } catch {
+  }
+}
+
+const loadAccounts = ($: EngineInterface): Promise<void> => {
+  accountsRead ??= readAccounts($).finally(() => {
+    accountsRead = undefined
+  })
+  return accountsRead
+}
+
+const areAccountsDue = (now: number, maxAge: number): boolean => {
+  if (now - accountsAt < maxAge) return false
+  accountsAt = now
+  return true
+}
+
+const pickNewForks = async ($: EngineInterface, name: string): Promise<void> => {
+  accountsSeq += 1
+  const was = await read($, accountList)
+  const chosen = was.accounts.find(one => one.name === name)
+  if (chosen === undefined || name === was.newForks) return
+  const program = await recordProgram($)
+  const ran = program === undefined ? undefined : await $.process.run([program, 'sessions', 'switchboard', 'hook', 'new-forks-account', name], { cwd: folderOf(program), timeoutMs: ACCOUNTS_TIMEOUT_MS }).catch(() => undefined)
+  if (ran === undefined || ran.exitCode !== 0) {
+    $.ui.toast(`New forks stay on ${was.accounts.find(one => one.name === was.newForks)?.label ?? was.newForks}: the account was not changed.`)
+    return
+  }
+  accountsSeq += 1
+  await update($, accountList, all => ({ ...all, newForks: name }))
+  accountsAt = 0
+  $.ui.invalidate('ui.render')
+}
 
 type Admitted = { model: string } | { refused: string }
 
@@ -2949,18 +3269,20 @@ export const reopenForks = async ($: EngineInterface, dropped: readonly string[]
     const agents: unknown = await $.agent.list().catch(() => [])
     const held = listedAgents(agents)
     const rows = await read($, board)
+    const headless = new Set<string>()
+    for (const agentId of pending) if ((await headlessAccount($, agentId)) !== undefined) headless.add(agentId)
     await Promise.all(
       pending
         .filter(agentId => {
           const entry = rows.find(one => one.agentId === agentId)
-          return entry !== undefined && !held.has(agentId) && !entry.isWorking && isUnfinished(entry)
+          return entry !== undefined && !headless.has(agentId) && !held.has(agentId) && !entry.isWorking && isUnfinished(entry)
         })
         .map(agentId => bringBack($, agentId).catch(() => undefined)),
     )
     const again: string[] = []
     for (const [index, agentId] of pending.entries()) {
       const entry = (await read($, board)).find(one => one.agentId === agentId)
-      const skip = entry === undefined ? 'no board row' : held.has(agentId) ? 'in the agent list' : entry.isWorking ? 'working' : !isUnfinished(entry) ? 'finished' : undefined
+      const skip = entry === undefined ? 'no board row' : headless.has(agentId) ? 'headless' : held.has(agentId) ? 'in the agent list' : entry.isWorking ? 'working' : !isUnfinished(entry) ? 'finished' : undefined
       const sent = entry === undefined || skip !== undefined ? undefined : await (isCut(entry) ? sendTo($, entry, CONTINUE, viaBand($, true)) : sendTo($, entry, BACK, holdingVia($, viaBand($, true), RESTARTED_REPLY))).catch((error: unknown) => ({ isDelivered: false, reason: String(error), agentId }))
       await noteReopen($, { agentId, at: await $.clock.now(), ...(skip === undefined ? {} : { skip }), ...(sent === undefined ? {} : { isDelivered: sent.isDelivered, to: sent.agentId, reason: printable(String(sent.reason ?? '')) }) })
       if (sent !== undefined && !sent.isDelivered) again.push(sent.agentId)
@@ -3001,7 +3323,330 @@ export const drainOutbox = async ($: EngineInterface): Promise<void> => {
   )
 }
 
+type Turn = { done: string; log: string }
+type TurnDone = { exitCode: number | undefined; error?: string }
+type Launch = { isDelivered: boolean; isStarted?: true; reason?: string }
+
+const turns = new Map<string, Turn>()
+const queued = new Map<string, string[]>()
+const startingTurns = new Set<string>()
+const checks = new Map<string, number>()
+const headlessStarted = new Set<string>()
+const promptSlots = new Map<string, number>()
+let isPollArmed = false
+let areTurnsLoaded = false
+let accountWrites: Promise<unknown> = Promise.resolve()
+
+const savedAccounts = async ($: EngineInterface): Promise<Record<string, string>> => {
+  const saved: unknown = await $.store.get(HEADLESS_KEY).catch(() => undefined)
+  if (typeof saved !== 'object' || saved === null) return {}
+  return Object.fromEntries(Object.entries(saved).filter(([agentId, account]) => ID.test(agentId) && typeof account === 'string' && ACCOUNT_NAME.test(account)))
+}
+
+const rememberAccount = ($: EngineInterface, agentId: string, account: string): Promise<void> => {
+  const write = accountWrites
+    .then(async () => {
+      const all = await savedAccounts($)
+      if (all[agentId] !== account) await $.store.set(HEADLESS_KEY, { ...all, [agentId]: account })
+    })
+    .catch(() => undefined)
+  accountWrites = write
+  return write
+}
+
+const headlessAccount = async ($: EngineInterface, agentId: string): Promise<string | undefined> => {
+  if (!ID.test(agentId)) return undefined
+  const known = (await savedAccounts($))[agentId]
+  if (known !== undefined) return known
+  try {
+    const path = await subagentFile($, agentId, '.meta.json')
+    if (path === undefined) return undefined
+    const meta = JSON.parse(String(await $.fs.read(path))) as { account?: unknown; headlessSession?: unknown }
+    if (typeof meta.headlessSession !== 'string' || typeof meta.account !== 'string' || !ACCOUNT_NAME.test(meta.account)) return undefined
+    await rememberAccount($, agentId, meta.account)
+    return meta.account
+  } catch {
+    return undefined
+  }
+}
+
+const mintAgentId = async ($: EngineInterface): Promise<string> => {
+  const taken = new Set([...(await read($, board)).map(one => one.agentId), ...Object.keys(await savedAccounts($))])
+  for (;;) {
+    const id = `a${Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`
+    if (!taken.has(id)) return id
+  }
+}
+
+const promptDir = async ($: EngineInterface): Promise<string | undefined> => {
+  const marks = await $.env.get('QOL_SWITCHBOARD_MARKS').catch(() => undefined)
+  return marks === undefined || marks === '' ? undefined : folderOf(marks)
+}
+
+const keepTurns = ($: EngineInterface): Promise<void> =>
+  Promise.all([$.store.set(TURNS_KEY, Object.fromEntries(turns)), $.store.set(QUEUE_KEY, Object.fromEntries(queued))]).then(() => undefined, () => undefined)
+
+const queueMessage = async ($: EngineInterface, agentId: string, text: string): Promise<void> => {
+  queued.set(agentId, [...(queued.get(agentId) ?? []), text])
+  await keepTurns($)
+}
+
+const armPoll = ($: EngineInterface): void => {
+  if (isPollArmed || turns.size === 0) return
+  isPollArmed = true
+  try {
+    $.clock.after(TURN_POLL_MS, () => void tickTurns($).catch(() => undefined))
+  } catch {
+    isPollArmed = false
+  }
+}
+
+const loadTurns = async ($: EngineInterface): Promise<void> => {
+  if (areTurnsLoaded) return
+  areTurnsLoaded = true
+  const saved: unknown = await $.store.get(TURNS_KEY).catch(() => undefined)
+  const waiting: unknown = await $.store.get(QUEUE_KEY).catch(() => undefined)
+  if (typeof saved === 'object' && saved !== null) {
+    for (const [agentId, turn] of Object.entries(saved)) {
+      const one = turn as Partial<Turn> | null
+      if (ID.test(agentId) && typeof one?.done === 'string' && typeof one.log === 'string' && !turns.has(agentId)) turns.set(agentId, { done: one.done, log: one.log })
+    }
+  }
+  if (typeof waiting === 'object' && waiting !== null) {
+    for (const [agentId, list] of Object.entries(waiting)) {
+      const texts = Array.isArray(list) ? list.filter((one): one is string => typeof one === 'string') : []
+      if (turns.has(agentId) && texts.length > 0 && !queued.has(agentId)) queued.set(agentId, texts)
+    }
+  }
+  armPoll($)
+}
+
+const readDone = async ($: EngineInterface, turn: Turn): Promise<TurnDone | undefined> => {
+  if (!(await $.fs.exists(turn.done).catch(() => false))) return undefined
+  try {
+    const parsed = JSON.parse(String(await $.fs.read(turn.done))) as { exit_code?: unknown; error?: unknown }
+    return { exitCode: typeof parsed.exit_code === 'number' ? parsed.exit_code : undefined, ...(typeof parsed.error === 'string' && parsed.error !== '' ? { error: parsed.error } : {}) }
+  } catch {
+    return { exitCode: undefined, error: 'the done file could not be read' }
+  }
+}
+
+const stoppedTurn = async ($: EngineInterface, agentId: string): Promise<TurnDone | undefined> => {
+  const now = await $.clock.now()
+  const last = checks.get(agentId)
+  if (last !== undefined && now - last < TURN_CHECK_MS) return undefined
+  checks.set(agentId, now)
+  const program = await recordProgram($)
+  if (program === undefined) return undefined
+  const ran = await $.process.run([program, 'sessions', 'switchboard', 'hook', 'fork-turn', '--check', '--fork', agentId], { cwd: folderOf(program), timeoutMs: ACCOUNTS_TIMEOUT_MS }).catch(() => undefined)
+  if (ran === undefined || ran.exitCode !== 0) return undefined
+  try {
+    const parsed = JSON.parse(ran.stdout) as { running?: unknown; done?: unknown } | null
+    return parsed?.running === false && parsed.done === false ? { exitCode: undefined, error: TURN_STOPPED } : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const resultText = (line: string): string | undefined => {
+  try {
+    const row = JSON.parse(line) as { type?: unknown; result?: unknown }
+    return row.type === 'result' && typeof row.result === 'string' && row.result.trim() !== '' ? row.result : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const failureLine = async ($: EngineInterface, turn: Turn, done: TurnDone): Promise<string> => {
+  if (done.error !== undefined) return clip(oneLine(done.error), 200)
+  const text = await Promise.resolve($.fs.read(turn.log)).then(String, () => '')
+  const lines: string[] = oneLine(text) === '' ? [] : text.split('\n').map(oneLine).filter(line => line !== '')
+  const line = [...lines].reverse().map(resultText).find(one => one !== undefined) ?? [...lines].reverse().find(one => ERROR_LINE.test(one)) ?? lines.at(-1) ?? `the turn exited with ${done.exitCode ?? 'no exit code'}`
+  return clip(oneLine(line), 200)
+}
+
+const lastReply = async ($: EngineInterface, agentId: string): Promise<string | undefined> => {
+  const rows = await saidOnDisk($, agentId).catch(() => undefined)
+  return recentWords(rows ?? [], Infinity).filter(one => !one.isUser).at(-1)?.text
+}
+
+const reportToLauncher = async ($: EngineInterface, agentId: string): Promise<void> => {
+  const list = await read($, board)
+  const entry = list.find(one => one.agentId === agentId)
+  const parent = entry === undefined ? undefined : parentOf(list, entry)
+  if (entry === undefined || parent === undefined || entry.report === '') return
+  await $.session.send({ to: { agentId: parent.agentId }, text: `${keyOf(entry)} finished its turn on another account and reports:\n\n${entry.report}` })
+}
+
+const fileTurn = async ($: EngineInterface, agentId: string, turn: Turn, done: TurnDone): Promise<void> => {
+  if (done.exitCode !== 0 || done.error !== undefined) {
+    const why = await failureLine($, turn, done)
+    await file($, {
+      agentId,
+      status: 'failed',
+      filing: { kind: 'failed', headline: clip(`The headless turn failed: ${why}`, HEADLINE_CHARS) },
+      report: `The headless turn failed: ${why}\n\nIts log is ${turn.log}.`,
+    })
+  } else {
+    await file($, { agentId, status: 'completed', report: (await lastReply($, agentId)) ?? TURN_NO_REPLY })
+  }
+  await reportToLauncher($, agentId).catch(() => undefined)
+  await refreshWriting($, agentId).catch(() => undefined)
+  $.ui.invalidate('ui.render')
+}
+
+const finishTurn = async ($: EngineInterface, agentId: string, turn: Turn, done: TurnDone): Promise<void> => {
+  await fileTurn($, agentId, turn, done).catch(() => undefined)
+  const target = (await read($, board)).find(one => one.agentId === agentId)
+  const account = await headlessAccount($, agentId)
+  const waiting = queued.get(agentId)
+  const text = waiting?.join('\n\n')
+  queued.delete(agentId)
+  turns.delete(agentId)
+  const launching = text === undefined || target === undefined || account === undefined ? undefined : startHeadless($, target, account, text)
+  await keepTurns($)
+  if (launching === undefined || text === undefined || target === undefined) return
+  const launched = await launching
+  if (!launched.isDelivered) await undelivered($, agentId, target.name, launched.reason ?? 'not delivered', text)
+  else if (launched.isStarted === true) await markWorking($, agentId, undefined)
+}
+
+const tickTurns = async ($: EngineInterface): Promise<void> => {
+  try {
+    for (const [agentId, turn] of [...turns]) {
+      if (turns.get(agentId) !== turn) continue
+      const done = (await readDone($, turn)) ?? (await stoppedTurn($, agentId))
+      if (done === undefined || turns.get(agentId) !== turn) continue
+      await finishTurn($, agentId, turn, done).catch(() => undefined)
+      checks.delete(agentId)
+      if (turns.get(agentId) === turn) {
+        turns.delete(agentId)
+        await keepTurns($)
+      }
+    }
+  } finally {
+    isPollArmed = false
+    armPoll($)
+  }
+}
+
+const turnOf = (text: string): { turn: Turn; isBusy: boolean } | undefined => {
+  try {
+    const parsed = JSON.parse(text) as { busy?: unknown; log?: unknown; done?: unknown } | null
+    if (typeof parsed?.log !== 'string' || parsed.log === '' || typeof parsed.done !== 'string' || parsed.done === '') return undefined
+    return { turn: { log: parsed.log, done: parsed.done }, isBusy: parsed.busy === true }
+  } catch {
+    return undefined
+  }
+}
+
+const launchTurn = async ($: EngineInterface, target: Entry, account: string, text: string, description?: string): Promise<Launch> => {
+  const agentId = target.agentId
+  const program = await recordProgram($)
+  const conversations = await $.env.get('QOL_SWITCHBOARD_CONVERSATIONS').catch(() => undefined)
+  const dir = await promptDir($)
+  if (program === undefined || conversations === undefined || conversations === '' || dir === undefined) {
+    return { isDelivered: false, reason: 'The switchboard was started without CLI Sessions, so a headless fork cannot run a turn.' }
+  }
+  const slot = ((promptSlots.get(agentId) ?? 1) + 1) % 2
+  promptSlots.set(agentId, slot)
+  const prompt = `${dir}/fork-prompt-${agentId}-${slot}.txt`
+  try {
+    await $.fs.write(prompt, text)
+  } catch (error) {
+    return { isDelivered: false, reason: `the prompt file could not be written: ${printable(String(error))}` }
+  }
+  const choice = (await read($, modelChoices))[keyOf(target)]
+  const cwd = target.project ?? (await $.session.cwd())
+  const argv = [
+    program, 'sessions', 'switchboard', 'hook', 'fork-turn', '--conversations', conversations, '--conversation', await $.session.id(),
+    '--fork', agentId, '--account', account, '--cwd', cwd, '--prompt-file', prompt,
+    ...(choice?.model === undefined ? [] : ['--model', choice.model]),
+    ...(choice?.effort === undefined ? [] : ['--effort', choice.effort]),
+    ...(description === undefined ? [] : ['--description', description]),
+  ]
+  const ran = await $.process.run(argv, { cwd: folderOf(program), timeoutMs: TURN_START_MS }).catch((error: unknown) => ({ exitCode: 1, stdout: '', stderr: String(error) }))
+  if (ran.exitCode !== 0) return { isDelivered: false, reason: oneLine(ran.stderr || ran.stdout || `fork-turn exited ${ran.exitCode}`) }
+  const started = turnOf(ran.stdout)
+  if (started === undefined) return { isDelivered: false, reason: 'fork-turn did not print the paths of its log and done file.' }
+  await rememberAccount($, agentId, account)
+  turns.set(agentId, started.turn)
+  if (started.isBusy) await queueMessage($, agentId, text)
+  else await keepTurns($)
+  armPoll($)
+  return { isDelivered: true, isStarted: true }
+}
+
+const startHeadless = async ($: EngineInterface, target: Entry, account: string, text: string, description?: string): Promise<Launch> => {
+  const agentId = target.agentId
+  if (turns.has(agentId) || startingTurns.has(agentId)) {
+    await queueMessage($, agentId, text)
+    armPoll($)
+    return { isDelivered: true }
+  }
+  startingTurns.add(agentId)
+  let launched: Launch
+  try {
+    launched = await launchTurn($, target, account, text, description)
+  } finally {
+    startingTurns.delete(agentId)
+  }
+  const waiting = launched.isDelivered ? undefined : queued.get(agentId)
+  if (waiting !== undefined) {
+    queued.delete(agentId)
+    await keepTurns($)
+    await undelivered($, agentId, target.name, launched.reason ?? 'not delivered', waiting.join('\n\n'))
+  }
+  return launched
+}
+
+const sendHeadless = async ($: EngineInterface, target: Entry, account: string, text: string, isQuiet: boolean): Promise<Sent> => {
+  if (isQuiet) return { isDelivered: true, agentId: target.agentId }
+  const launched = await startHeadless($, target, account, text)
+  if (!launched.isDelivered) return { isDelivered: false, reason: launched.reason, agentId: target.agentId }
+  if (launched.isStarted === true) await markWorking($, target.agentId, undefined)
+  return { isDelivered: true, agentId: target.agentId }
+}
+
+type HeadlessStart = { description: string; prompt: string; parentAgentId?: string }
+
+const headlessFork = async ($: EngineInterface, e: HeadlessStart, cwd: string, claimed: Claimed | undefined, model: string | undefined, account: Account): Promise<{ deny: string }> => {
+  const description = claimed?.description ?? e.description
+  const agentId = await mintAgentId($)
+  const target: Entry = { ...stand(agentId, description, cwd), isDismissed: false, ...(claimed === undefined ? {} : { key: claimed.key }) }
+  if (model !== undefined) await choose($, keyOf(target), { model })
+  const launched = await startHeadless($, target, account.name, withLauncher(withoutAccountLine(e.prompt), e.parentAgentId), keyName(description))
+  if (!launched.isDelivered) return { deny: `The fork ${keyName(description)} could not start on ${account.label}: ${printable(launched.reason ?? 'fork-turn failed')}. Nothing was started.` }
+  await markWorking($, agentId, description, cwd, e.parentAgentId, claimed?.key)
+  if (claimed !== undefined) await recordPart($, claimed.key, agentId)
+  headlessStarted.add(e.description)
+  return { deny: `The fork ${keyName(description)} started on ${account.label} as a headless fork, and its report comes to the board like any fork's.` }
+}
+
+type Route = { account: Account } | { refused: string } | undefined
+
+const routeOf = async ($: EngineInterface, prompt: string): Promise<Route> => {
+  const line = accountLineOf(prompt)
+  let known = await read($, accountList)
+  const now = await $.clock.now()
+  if (known.accounts.length === 0 && (line !== undefined || accountsRead !== undefined || now - routeReadAt >= ACCOUNTS_MS)) {
+    routeReadAt = now
+    await loadAccounts($).catch(() => undefined)
+    known = await read($, accountList)
+  }
+  if (known.accounts.length === 0) return line === undefined ? undefined : { refused: `The accounts could not be read${accountsWhy === '' ? '' : ` (${accountsWhy})`}, so the Account line cannot be used. Start the fork without it.` }
+  if (line !== undefined) {
+    const account = accountNamed(known, line)
+    if (account === undefined) return { refused: `No account is named ${printable(oneLine(line))}. The accounts are ${known.accounts.map(one => `${one.name} (${one.label})`).join(', ')}.` }
+    return account.name === known.switchboard ? undefined : { account }
+  }
+  const account = known.accounts.find(one => one.name === known.newForks)
+  return account === undefined || account.name === known.switchboard ? undefined : { account }
+}
+
 export const sendTo = async ($: EngineInterface, target: Entry, text: string, send: Sender = direct($)): Promise<Sent> => {
+  const account = await headlessAccount($, target.agentId)
+  if (account !== undefined) return sendHeadless($, target, account, text, quiet.has(send))
   await bringBack($, target.agentId)
   const sent = await send(target.agentId, text)
   const isQuiet = quiet.has(send)
@@ -3083,6 +3728,7 @@ export const resumeFork = async ($: EngineInterface, fork: string, isContinued =
     if (!sent.isDelivered) return { isResumed: false, reason: `The fork ${sent.agentId} did not take the message: ${printable(String(sent.reason ?? 'not delivered'))}` }
     return { isResumed: true, text: `Resumed as ${keyName(target.name)}, agent id ${sent.agentId}: it carries on its work from where it stopped.` }
   }
+  if ((await headlessAccount($, target.agentId)) !== undefined) return { isResumed: true, text: `${keyName(target.name)} runs headless on another account, so it has no agent list entry: nothing was sent, and a message to it runs its next turn.` }
   const agents: unknown = await $.agent.list().catch(() => [])
   const isHeld = listedAgents(agents).has(target.agentId)
   if (isHeld) return { isResumed: true, text: `${keyName(target.name)} is already in the agent list, agent id ${target.agentId}: nothing was sent.` }
@@ -3529,7 +4175,7 @@ const startHandoff = async ($: EngineInterface, { caller, description, project, 
     reach($, caller.agentId, caller.name, caller.project, `The switchboard could not start ${keyName(description)}, the fork you handed a problem over to: ${printable(why)}\n\nNothing was started. Fix what it names and call fork_handoff again, or tell the user in one line what blocks it.`)
   try {
     const started = await $.agent.spawn(handoffSpawn(keyOf(caller), description, project, problem))
-    if (started.agentId === undefined) await refuse(String(started.deny ?? 'no agent started'))
+    if (started.agentId === undefined && !headlessStarted.delete(description)) await refuse(String(started.deny ?? 'no agent started'))
   } catch (error) {
     await refuse(error instanceof Error ? error.message : String(error)).catch(() => undefined)
   } finally {
@@ -3559,6 +4205,12 @@ export const register: Register = on => {
     if (e.resume !== undefined) {
       const list = await read($, board)
       if (e.parentAgentId !== undefined && !mayMessage(list, e.parentAgentId, e.resume.agentId)) return { deny: FORK_TO_FORK }
+      const account = await headlessAccount($, e.resume.agentId)
+      const row = account === undefined ? undefined : addressed(list, e.resume.agentId)
+      if (account !== undefined && row !== undefined) {
+        const sent = await sendTo($, row, e.prompt)
+        return { deny: sent.isDelivered ? `${keyOf(row)} runs headless on another account, so the message went to its own turn and no resume ran.` : `${keyOf(row)} runs headless on another account and did not take the message: ${printable(String(sent.reason ?? 'not delivered'))}` }
+      }
       return next(e)
     }
     if (claimsUser(e.prompt)) return { deny: NOT_THE_USER }
@@ -3567,6 +4219,8 @@ export const register: Register = on => {
       return { deny: "A project-fork's prompt must start with the line `Project: <absolute path of an existing project folder>`." }
     }
     const cwd = project[1] as string
+    const route = e.parentAgentId === undefined || accountLineOf(e.prompt) !== undefined ? await routeOf($, e.prompt) : undefined
+    if (route !== undefined && 'refused' in route) return { deny: route.refused }
     const prompt = withLauncher(e.prompt, e.parentAgentId)
     const model = modelLineOf(e.prompt)
     const spawnAs = { ...e, cwd, prompt, ...(model === undefined ? {} : { model }) }
@@ -3574,6 +4228,7 @@ export const register: Register = on => {
     if (e.parentAgentId !== undefined && parent === undefined && (await recordProgram($)) !== undefined) return { deny: NO_PARENT_KEY }
     const claimed = (e.parentAgentId === undefined ? handoffClaims.get(e.description) : undefined) ?? (await recordClaim($, e.description, cwd, parent))
     if (claimed !== undefined && 'refused' in claimed) return { deny: claimed.refused }
+    if (route !== undefined) return headlessFork($, e, cwd, claimed, model, route.account)
     if (claimed === undefined) {
       if ((await recordProgram($)) !== undefined) await logEvent($, { fork: keyName(e.description), said: 'The session record could not be claimed for this fork.' }).catch(() => undefined)
       return next(spawnAs)
@@ -3607,6 +4262,7 @@ export const register: Register = on => {
   })
 
   on('session.start', async ($, e, next) => {
+    accountsAt = 0
     await update($, starting, () => STARTING).catch(() => undefined)
     const started = await next(e)
     isAutoOpenPending = false
@@ -3641,7 +4297,10 @@ export const register: Register = on => {
       for (const key of (await $.store.keys()).filter(one => one.startsWith(OLD_LOG_PREFIX))) await $.store.delete(key)
       if (live.length === 0) for (const key of (await $.store.keys()).filter(one => one.startsWith(HOLD_PREFIX))) await $.store.delete(key)
       const placed = await read($, board)
-      const pending = e.isInteractive && live.length === 0 ? backAtRestart(placed.filter(row => merged.some(one => one.agentId === row.agentId))) : []
+      const restartable = e.isInteractive && live.length === 0 ? backAtRestart(placed.filter(row => merged.some(one => one.agentId === row.agentId))) : []
+      const pending: string[] = []
+      for (const agentId of restartable) if ((await headlessAccount($, agentId)) === undefined) pending.push(agentId)
+      await loadTurns($).catch(() => undefined)
       reopenTries = 0
       await noteReopen($, { at: await $.clock.now(), start: id, boards: others.length, carried: earlier.length, own: own.length, rows: merged.map(one => one.agentId), pending })
       if (pending.length > 0) await $.store.set(REOPEN_PREFIX + id, pending)
@@ -3739,7 +4398,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    viewedFork = e.props.view?.agentId
+    seeView($, e.props.view?.agentId)
     await drainOutbox($).catch(() => undefined)
     const docks = e.viewport?.isFullscreen
     if (isAutoOpenPending && docks !== undefined) {
@@ -3763,8 +4422,9 @@ export const register: Register = on => {
           <Text dimColor> · esc on an empty prompt leaves</Text>
         </Box>
       )
-      const isChatHere = (await read($, rowsCapped)) && (await read($, writingTo)) === shown?.agentId
-      const doingNow = isChatHere && shown?.isWorking === true ? (await read($, focusDoing)).recent.at(-1) : undefined
+      const isChatHere = (await read($, rowsCapped)) && (await read($, writingTo)) === shown?.agentId && saidFor === shown?.agentId
+      await read($, focusDoing)
+      const doingNow = isChatHere && shown?.isWorking === true ? (doing.get(shown.agentId)?.recent.at(-1) ?? '…') : undefined
       const spare = BAND_SPARE + (doingNow === undefined ? 0 : 1)
       const said = isChatHere ? chatTail(await read($, writingSaid), e.props.maxRows - spare, e.props.bodyColumns) : []
       if (said.length === 0) return writing
@@ -3779,7 +4439,7 @@ export const register: Register = on => {
             </Box>
           ))}
           {doingNow !== undefined && (
-            <Text dimColor wrap="truncate">{`● working · ${doingNow}`}</Text>
+            <Text dimColor wrap="truncate">{doingNow === '…' ? '● working…' : `● working · ${doingNow}`}</Text>
           )}
           {writing}
         </Box>
@@ -3804,7 +4464,8 @@ export const register: Register = on => {
       $.clock.after(FOCUS_SWAP_MS, () => void update($, focusShown, one => (one.id === id ? { ...one, prevId: '' } : one)).catch(() => {}))
     }
     const entry = (await read($, board)).find(one => one.agentId === shown.agentId)
-    const activity = await read($, focusDoing)
+    await read($, focusDoing)
+    const activity = doing.get(shown.agentId) ?? NOTHING_DONE
     const working = (await looksOf($)).get(WORKING_STATE)
     const state = entry === undefined ? '' : ` · ${entry.isWorking ? 'working' : isCut(entry) ? 'stopped mid-turn' : (entry.kind ?? 'note')} · ${age((await $.clock.now()) - entry.at)}`
     return (
@@ -3840,10 +4501,26 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
     const body = e.props.body
+    const list = await read($, board)
     const lit = body === undefined ? body : litBody(body, e.props.id, await read($, litRows))
-    const isOnBoard = (await read($, board)).some(entry => entry.agentId === e.props.id) && (await isBoardShown($))
-    if (lit === body && !isOnBoard) return next(e)
-    return next({ ...e, props: { ...e.props, ...(lit === undefined ? {} : { body: lit }), ...(isOnBoard ? { isHidden: true } : {}) } })
+    const isOnBoard = list.some(entry => entry.agentId === e.props.id) && (await isBoardShown($))
+    const drawn = lit === body && !isOnBoard ? await next(e) : await next({ ...e, props: { ...e.props, ...(lit === undefined ? {} : { body: lit }), ...(isOnBoard ? { isHidden: true } : {}) } })
+    const isPressable = e.surface === 'terminal' && !isOnBoard && !e.props.isHidden && lit !== undefined && lit !== '' && drawn.type === 'engine' && reachable(list).some(entry => entry.agentId === e.props.id)
+    if (!isPressable) return drawn
+    const { Button, Text } = $.ui.resolve(e)
+    const runs = sgrRuns(lit)
+    const pad = Math.max(0, (e.props.columns ?? 0) - runs.reduce((sum, run) => sum + [...run.text].length, 0))
+    const agentId = e.props.id
+    return (
+      <Button key={`${ROW_PREFIX}${agentId}`} plain onPress={() => void pressRow($, agentId).catch(() => {})}>
+        {runs.map((run, index) => (
+          <Text key={`run-${index}`} {...(run.color === undefined ? {} : { color: run.color })} {...(run.isBold === true ? { bold: true } : {})} {...(run.isDim === true ? { dimColor: true } : {})}>
+            {run.text}
+          </Text>
+        ))}
+        {pad > 0 ? ' '.repeat(pad) : ''}
+      </Button>
+    )
   }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'Placed' }, async ($, e, next) => {
@@ -4072,6 +4749,9 @@ export const register: Register = on => {
       const key = isKeyOnly && isMain ? nextKey(list, current, e.key?.shift === true ? -1 : 1) : undefined
       if (key !== undefined) {
         await writeToSoon($, reachable(list).find(entry => keyOf(entry) === key))
+        const coming = nextKey(list, key, e.key?.shift === true ? -1 : 1)
+        const upcoming = reachable(list).find(entry => keyOf(entry) === coming)
+        if (upcoming !== undefined) warmSaid($, upcoming.agentId)
         return { text: `${key} `, cursor: key.length + 1, decorations: [{ start: 0, end: key.length, bold: true }] }
       }
     }
@@ -4088,7 +4768,9 @@ export const register: Register = on => {
         }
         return after
       }
-      const target = typedTarget(await read($, board), after.text)
+      const list = await read($, board)
+      const target = typedTarget(list, after.text)
+      if (isMain && target === undefined) warmTyped($, list, after.text)
       if (isMain) await writeToTyped($, target)
       if (target === undefined) return after
       return { ...after, decorations: [...(after.decorations ?? []), { start: 0, end: keyOf(target).length, bold: true }] }
@@ -4227,6 +4909,10 @@ export const register: Register = on => {
       if (adopted === undefined) return next(e)
       target = await placed($, adopted.agentId, adopted.name ?? adopted.agentId, adopted.cwd)
     } else {
+      if ((await headlessAccount($, target.agentId)) !== undefined) {
+        const sent = await sendTo($, target, e.message)
+        return { deny: sent.isDelivered ? `${keyOf(target)} runs headless on another account: the message went to its own turn, and its report comes to the board.` : `Not sent to ${keyOf(target)}: ${printable(String(sent.reason ?? 'not delivered'))}` }
+      }
       await bringBack($, target.agentId)
     }
       const answer = await next(target.agentId === e.to ? e : { ...e, to: target.agentId })
@@ -4250,8 +4936,13 @@ export const register: Register = on => {
 
   on('session.send', async ($, e, next) => {
     if (isForgedUser(e.text, next.origin.plugin === NAME)) return { isDelivered: false, reason: NOT_THE_USER }
-    if (e.agentId === undefined) return next(e)
-    return mayMessage(await read($, board), e.agentId, e.to) ? next(e) : { isDelivered: false, reason: FORK_TO_FORK }
+    const list = await read($, board)
+    if (e.agentId !== undefined && !mayMessage(list, e.agentId, e.to)) return { isDelivered: false, reason: FORK_TO_FORK }
+    const to = recipientId(e.to)
+    const row = to === undefined ? undefined : addressed(list, to)
+    if (row === undefined || (await headlessAccount($, row.agentId)) === undefined) return next(e)
+    const sent = await sendTo($, row, e.text)
+    return sent.isDelivered ? { isDelivered: true } : { isDelivered: false, reason: printable(String(sent.reason ?? 'not delivered')) }
   }).catch(($, e, next) => (e.agentId === undefined ? next(e) : { isDelivered: false, reason: FORK_TO_FORK }))
 
   on('tool.call', async ($, e, next) => {
@@ -4436,8 +5127,20 @@ export const register: Register = on => {
     const seen = await read($, modelsSeen)
     if (modelsLoading === undefined) $.clock.after(0, () => void loadModels($))
     const now = await $.clock.now()
+    if (areAccountsDue(now, ACCOUNTS_MS)) $.clock.after(0, () => void loadAccounts($).catch(() => undefined))
+    const known = await read($, accountList)
+    const forkOn = await savedAccounts($)
+    const hasAccounts = known.accounts.length > 0
+    const accountText = hasAccounts ? Math.min(ACCOUNT_TEXT_MAX, Math.max(...known.accounts.map(one => one.label.length))) : 0
+    const widths = rowWidths(e.props.bodyColumns ?? 60, accountText)
+    const labelOf = (name: string) => known.accounts.find(one => one.name === name)?.label ?? name
+    const accountTone = (name: string) => {
+      if (name === known.switchboard) return { dimColor: true }
+      const at = known.accounts.findIndex(one => one.name === name)
+      return { color: ACCOUNT_PALETTE[Math.max(0, at) % ACCOUNT_PALETTE.length] as string }
+    }
     const viewed = e.props.view?.agentId
-    viewedFork = viewed
+    seeView($, viewed)
     const target = list.find(entry => entry.agentId === (viewed ?? writing))
     const stateOfPull = (pull: Pull) => (pull.mergeCommit !== undefined ? 'merged' : (details[pull.pullRequest]?.state ?? 'open'))
     const isOpen = (pull: Pull) => ['open', 'draft'].includes(stateOfPull(pull))
@@ -4550,6 +5253,10 @@ export const register: Register = on => {
           $.ui.toast(`${keyName(entry.name)} could not be opened: ${printable(String(viewed.deny))}`)
           return
         }
+        if ((await headlessAccount($, entry.agentId)) !== undefined) {
+          $.ui.toast(`${keyName(entry.name)} runs headless on another account: write to it from the switchboard prompt.`)
+          return
+        }
         const sent = await sendTo($, entry, REOPENED, holdingVia($, direct($), RESTARTED_REPLY, isCut(entry)))
         if (!sent.isDelivered) {
           $.ui.toast(`${keyName(entry.name)} did not come back: ${printable(String(sent.reason ?? 'not delivered'))}`)
@@ -4592,24 +5299,41 @@ export const register: Register = on => {
         </Text>
       </Text>
     )
+    const accountOf = (entry: Entry): string | undefined => {
+      const parent = parentOf(list, entry)
+      return forkOn[entry.agentId] ?? (parent === undefined ? undefined : forkOn[parent.agentId]) ?? known.switchboard
+    }
+    const accountCell = (name: string | undefined) =>
+      name === undefined ? <Text dimColor>{DASH}</Text> : <Text {...accountTone(name)}>{clip(labelOf(name), accountText)}</Text>
     const forkRow = (entry: Entry, parent?: Entry) => {
       const key: { hotkey?: string } = shownPage !== undefined ? {} : parent === undefined ? hotkey() : letter()
       if (parent !== undefined && key.hotkey !== undefined) lettered.set(entry.agentId, key.hotkey)
       const tags = rowPulls(entry, parent)
+      const fits = pullsFit(tags.map(pull => `#${pull.number ?? '?'}`), PULLS_TEXT)
       return (
         <Box key={`row-${entry.agentId}`} flexDirection="row" backgroundColor={isPicked(entry) ? TARGET_BAND : FORK_GROUND}>
-          {parent !== undefined && <Text dimColor>{'   └ '}</Text>}
-          <Button key={`open-${entry.agentId}`} plain {...key} onPress={open(entry)}>
-            {key.hotkey === undefined ? '   ' : ''}
-            {dot(entry)} <Text bold={isPicked(entry)}>{parent === undefined ? keyName(entry.name) : subName(parent, entry)}</Text>
-            {unread(entry)}
-          </Button>
-          {pageTail(entry) !== undefined && <Text>{'  '}</Text>}
-          {pageTail(entry)}
-          <Box flexGrow={1} />
-          {tags.map(pullTag)}
-          {tags.length > 0 && <Text>{'  '}</Text>}
-          {stateText(entry, tags.length > 0)}
+          <Box width={widths.name} flexShrink={0}>
+            {parent !== undefined && <Text dimColor>{'   └ '}</Text>}
+            <Button key={`open-${entry.agentId}`} plain {...key} onPress={open(entry)}>
+              {key.hotkey === undefined ? '   ' : ''}
+              {dot(entry)} <Text bold={isPicked(entry)}>{parent === undefined ? keyName(entry.name) : subName(parent, entry)}</Text>
+              {unread(entry)}
+            </Button>
+            {pageTail(entry) !== undefined && <Text>{'  '}</Text>}
+            {pageTail(entry)}
+          </Box>
+          {hasAccounts && (
+            <Box width={widths.account} flexShrink={0}>
+              {accountCell(accountOf(entry))}
+            </Box>
+          )}
+          <Box width={widths.pulls} flexShrink={0}>
+            {tags.slice(0, fits).map(pullTag)}
+            {fits < tags.length && <Text dimColor>{`${fits === 0 ? '' : ' '}+${tags.length - fits}`}</Text>}
+          </Box>
+          <Box width={widths.state} flexShrink={0}>
+            {stateText(entry, tags.length > 0)}
+          </Box>
         </Box>
       )
     }
@@ -4619,14 +5343,23 @@ export const register: Register = on => {
         const isFailing = one.detail.failed > 0
         return (
           <Box key={`stray-${one.url}`} flexDirection="row" backgroundColor={FORK_GROUND}>
-            <Text dimColor>{'   ○ '}</Text>
-            <Text color="warning">{'no fork  '}</Text>
-            <Text color={blue}>
-              <Link href={one.url}>{`#${one.number}`}</Link>
-            </Text>
-            <Text {...(isFailing ? { color: 'error' } : one.detail.state === 'draft' ? { color: 'warning' } : { dimColor: true })}>{` ${isFailing ? 'failing' : one.detail.state}`}</Text>
-            <Box flexGrow={1} />
-            {one.author !== '' && <Text dimColor>{one.author}</Text>}
+            <Box width={widths.name} flexShrink={0}>
+              <Text dimColor>{'   ○ '}</Text>
+              <Text color="warning">{'no fork  '}</Text>
+              <Text color={blue}>
+                <Link href={one.url}>{`#${one.number}`}</Link>
+              </Text>
+              <Text {...(isFailing ? { color: 'error' } : one.detail.state === 'draft' ? { color: 'warning' } : { dimColor: true })}>{` ${isFailing ? 'failing' : one.detail.state}`}</Text>
+            </Box>
+            {hasAccounts && (
+              <Box width={widths.account} flexShrink={0}>
+                {accountCell(undefined)}
+              </Box>
+            )}
+            <Box width={widths.pulls} flexShrink={0} />
+            <Box width={widths.state} flexShrink={0}>
+              {one.author !== '' && <Text dimColor>{clip(one.author, STATE_TEXT)}</Text>}
+            </Box>
           </Box>
         )
       }),
@@ -4736,6 +5469,7 @@ export const register: Register = on => {
         </Box>
       )
     }
+    const dashed = <Text key="missing" dimColor>{DASH}</Text>
     const labelled = (label: string, rows: JSX.Children[], prefix = label) =>
       rows.map((row, index) => (
         <Box key={`${prefix}-${index}`} flexDirection="row">
@@ -4799,7 +5533,7 @@ export const register: Register = on => {
     }
     const subForkLine = (entry: Entry) => {
       const subs = subsOf(entry)
-      if (subs.length === 0) return []
+      if (subs.length === 0) return labelled('sub-forks', [dashed])
       const live = subs.filter(sub => !isAtRest(sub))
       const resting = subs.filter(isAtRest)
       return labelled('sub-forks', [
@@ -4830,6 +5564,17 @@ export const register: Register = on => {
             })
           : []),
       ])
+    }
+    const accountDetail = (entry: Entry) => {
+      if (!hasAccounts) return dashed
+      const name = accountOf(entry)
+      if (name === undefined) return dashed
+      return (
+        <Text>
+          <Text {...(name === known.switchboard ? {} : accountTone(name))}>{`${labelOf(name)} ▾`}</Text>
+          <Text dimColor>{`  ${name}${name === known.newForks ? ', the default' : ''}`}</Text>
+        </Text>
+      )
     }
     const detailOf = (entry: Entry) => {
       const isWriting = entry.agentId === target?.agentId
@@ -4867,33 +5612,43 @@ export const register: Register = on => {
           <Box flexDirection="column" marginTop={1}>
             {!isWriting && needsYou(list, entry) && askLines(entry)}
             {!isWriting && cut.includes(entry) && cutLines(entry)}
-            {doingNow !== undefined && labelled('now', [<Text color="claude" wrap="truncate">{doingNow}</Text>])}
-            {taskOf(entry) !== '' && labelled('goal', [<Text wrap="wrap">{taskOf(entry)}</Text>])}
-            {entry.doneWhen !== undefined && labelled('done when', [<Text wrap="wrap">{entry.doneWhen}</Text>])}
-            {tasks !== undefined &&
-              labelled('tasks', [
+            {labelled('now', [doingNow === undefined ? dashed : <Text color="claude" wrap="truncate">{doingNow}</Text>])}
+            {labelled('goal', [taskOf(entry) === '' ? dashed : <Text wrap="wrap">{taskOf(entry)}</Text>])}
+            {labelled('done when', [entry.doneWhen === undefined ? dashed : <Text wrap="wrap">{entry.doneWhen}</Text>])}
+            {labelled('tasks', [
+              tasks === undefined ? (
+                dashed
+              ) : (
                 <Text>
                   <Text color={green}>{taskBar(tasks.done, tasks.total).done}</Text>
                   <Text dimColor>{`${taskBar(tasks.done, tasks.total).rest}  `}</Text>
                   {`${tasks.done} of ${tasks.total}`}
-                </Text>,
-              ])}
-            {model !== undefined && labelled('model', [model])}
+                </Text>
+              ),
+            ])}
+            {labelled('model', [model === undefined ? dashed : model])}
             {isWriting && shownModel.isPending && labelled('', [<Text color="suggestion">applies at its next model call</Text>])}
-            {folder !== undefined &&
-              labelled('folder', [
+            {labelled('account', [accountDetail(entry)])}
+            {labelled('folder', [
+              folder === undefined ? (
+                dashed
+              ) : (
                 <Text>
                   <Text dimColor>{folder.parent}</Text>
                   <Text color="cyan">{folder.last}</Text>
-                </Text>,
-              ])}
-            {tokens !== undefined &&
-              labelled('used', [
+                </Text>
+              ),
+            ])}
+            {labelled('used', [
+              tokens === undefined ? (
+                dashed
+              ) : (
                 <Text>
                   {tokensText(tokens)}
                   <Text dimColor>{` tokens, active ${age(now - active)} ago`}</Text>
-                </Text>,
-              ])}
+                </Text>
+              ),
+            ])}
             {subForkLine(entry)}
           </Box>
         </Box>
@@ -5073,10 +5828,32 @@ export const register: Register = on => {
       )
     }
 
+    const newForksLine = hasAccounts && (
+      <Box key="new-forks" flexDirection="row">
+        <Text dimColor>{'new forks on '}</Text>
+        <Select
+          key="new-forks-account"
+          options={known.accounts.map(one => ({ value: one.name, label: one.label }))}
+          value={known.newForks}
+          onSelect={value => void pickNewForks($, value)}
+        />
+        <Box flexGrow={1} />
+        <Text>
+          {known.accounts.map((one, at) => (
+            <Text key={`count-${one.name}`}>
+              {at === 0 ? '' : '   '}
+              <Text {...accountTone(one.name)}>{one.label}</Text>
+              {` ${top.filter(entry => accountOf(entry) === one.name).length}`}
+            </Text>
+          ))}
+        </Text>
+      </Box>
+    )
     if (list.length === 0 && recent.length === 0)
       return (
         <Box flexDirection="column">
           <Text dimColor>No forks yet. Each fork's report lands here as one line.</Text>
+          {newForksLine}
           {help}
         </Box>
       )
@@ -5098,6 +5875,7 @@ export const register: Register = on => {
         {strayLines}
         {closedFold}
         {closedRows.map(entry => forkRow(entry))}
+        {newForksLine}
       </Box>
     )
   })

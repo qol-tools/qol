@@ -12,9 +12,9 @@ use super::adopt::{
 };
 use super::resume::{AGENT_PREFIX, FORK_AGENT};
 
-type Row = Map<String, Value>;
+pub(super) type Row = Map<String, Value>;
 
-const KEPT_TYPES: [&str; 4] = ["user", "assistant", "attachment", "system"];
+pub(super) const KEPT_TYPES: [&str; 4] = ["user", "assistant", "attachment", "system"];
 const COMPACT_BOUNDARY: &str = "compact_boundary";
 const PROJECTS: &str = "projects";
 const TITLE_CHARS: usize = 200;
@@ -29,7 +29,7 @@ pub(super) struct ClosedSession<'a> {
     pub(super) launcher: Option<&'a str>,
 }
 
-fn text_of<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
+pub(super) fn text_of<'a>(row: &'a Row, key: &str) -> Option<&'a str> {
     row.get(key).and_then(Value::as_str)
 }
 
@@ -41,7 +41,7 @@ fn is_reply(row: &Row) -> bool {
     text_of(row, "type") == Some("assistant")
 }
 
-fn is_boundary(row: &Row) -> bool {
+pub(super) fn is_boundary(row: &Row) -> bool {
     text_of(row, "type") == Some("system") && text_of(row, "subtype") == Some(COMPACT_BOUNDARY)
 }
 
@@ -117,7 +117,7 @@ pub(super) fn chain(text: &str) -> Vec<Row> {
     }
 }
 
-fn fresh_uuid(seed: &str) -> String {
+pub(super) fn fresh_uuid(seed: &str) -> String {
     let hex: String = Sha256::digest(fresh_id(seed).as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -164,6 +164,15 @@ pub(super) fn head_text(session: &ClosedSession, context: &str) -> String {
     )
 }
 
+pub(super) fn mark_sidechain(row: &mut Row, agent_id: &str, conversation: &str) {
+    row.insert("isSidechain".to_owned(), Value::Bool(true));
+    row.insert("agentId".to_owned(), Value::String(agent_id.to_owned()));
+    row.insert(
+        "sessionId".to_owned(),
+        Value::String(conversation.to_owned()),
+    );
+}
+
 pub(super) fn fork_rows(
     chain: Vec<Row>,
     agent_id: &str,
@@ -198,12 +207,7 @@ pub(super) fn fork_rows(
             continue;
         };
         row.insert("parentUuid".to_owned(), Value::String(parent));
-        row.insert("isSidechain".to_owned(), Value::Bool(true));
-        row.insert("agentId".to_owned(), Value::String(agent_id.to_owned()));
-        row.insert(
-            "sessionId".to_owned(),
-            Value::String(conversation.to_owned()),
-        );
+        mark_sidechain(&mut row, agent_id, conversation);
         row.remove("logicalParentUuid");
         rows.push(Value::Object(row));
         parent = uuid;
@@ -211,9 +215,8 @@ pub(super) fn fork_rows(
     Ok(rows)
 }
 
-fn fork_meta(cwd: &Path, description: &str, agent_id: &str, source: &Path) -> Value {
+pub(super) fn new_fork_meta(cwd: &Path, description: &str, agent_id: &str) -> Value {
     json!({
-        RESUMED_FROM: source.to_string_lossy(),
         "agentType": FORK_AGENT,
         "isBuiltIn": false,
         "cwd": cwd.to_string_lossy(),
@@ -223,6 +226,12 @@ fn fork_meta(cwd: &Path, description: &str, agent_id: &str, source: &Path) -> Va
         "requestShape": "background",
         "requestNonInteractive": true,
     })
+}
+
+fn fork_meta(cwd: &Path, description: &str, agent_id: &str, source: &Path) -> Value {
+    let mut meta = new_fork_meta(cwd, description, agent_id);
+    meta[RESUMED_FROM] = json!(source.to_string_lossy());
+    meta
 }
 
 fn write_rows(rows: &[Value], destination: &Path, agent_id: &str) -> Result<()> {

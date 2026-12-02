@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use qol_terminal_sessions::cli::{CliLaunchProgram, CliToolId};
 
-use crate::setup::{ClaudeAccount, Setup};
+use crate::setup::{expand_home, ClaudeAccount, Setup};
 
 pub const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 const DEFAULT_TOKEN_ENV: &str = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -298,13 +298,6 @@ fn wrap(
     launch.args = args;
 }
 
-fn expand_home(dir: &str, home: Option<&Path>) -> PathBuf {
-    match (dir.strip_prefix("~/"), home) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ => PathBuf::from(dir),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -559,6 +552,7 @@ mod tests {
         ClaudeAccount {
             name: name.to_owned(),
             home: home.to_owned(),
+            purpose: None,
             spec: key.map(|key| account(key, None)),
         }
     }

@@ -110,6 +110,28 @@ jobs:
       - name: Plugin manifest versions agree
         run: python3 .github/scripts/plugin_version.py --check-manifests
 
+      - name: Fetch the pinned qol-skills
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          pin="$(tr -d '[:space:]' < .github/qol-skills.ref)"
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/qol-tools/qol-skills "$RUNNER_TEMP/qol-skills"
+          git -C "$RUNNER_TEMP/qol-skills" checkout --quiet "$pin"
+          [[ "$GITHUB_EVENT_NAME" == push ]] && exit 0
+          base="${BASE_SHA:-$(git rev-parse HEAD^1)}"
+          base_pin="$(git show "$base:.github/qol-skills.ref" 2>/dev/null | tr -d '[:space:]' || true)"
+          [[ -n "$base_pin" ]] || exit 0
+          if ! git -C "$RUNNER_TEMP/qol-skills" merge-base --is-ancestor "$base_pin" "$pin"; then
+            echo "::error file=.github/qol-skills.ref::the pin $pin does not descend from the base pin $base_pin"
+            exit 1
+          fi
+
+      - name: qol-skills agrees with this repository
+        run: python3 .github/scripts/qol_skills_contracts.py . "$RUNNER_TEMP/qol-skills"
+
+      - name: Crate lints keep the workspace lints
+        run: python3 .github/scripts/workspace_lints.py .
+
       # qac lint runs the qol-project edit-time hooks over the whole repository.
       # Rules about the code as it stands hold on every file. Rules about added
       # code compare each file with the base, so they judge only this change.
@@ -125,7 +147,6 @@ jobs:
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           base="${BASE_SHA:-$(git rev-parse HEAD^1)}"
-          git clone --quiet --depth 1 https://github.com/qol-tools/qol-skills "$RUNNER_TEMP/qol-skills"
           git worktree add --quiet --detach "$RUNNER_TEMP/qol-monorepo" HEAD
           node "$RUNNER_TEMP/qol-skills/plugins/qol-project/scripts/qac.mjs" lint "--cwd=$RUNNER_TEMP/qol-monorepo" "--base=$base" > "$RUNNER_TEMP/qac.json" || true
           node -e '
