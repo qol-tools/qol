@@ -9,8 +9,11 @@ const ACCOUNT_LINE = /^\s*Account:\s*(.+?)\s*$/
 const MODEL_ID = /^[A-Za-z0-9][\w.[\]-]*$/
 const TURN_POLL_MS = 2_000
 const TURN_START_MS = 30_000
-const TURN_BUSY = /already runs|done file|lock/i
+const TURN_CHECK_MS = 15_000
+const TURN_STOPPED = 'the turn process stopped without finishing'
 const TURNS_KEY = 'headless-turns'
+const QUEUE_KEY = 'headless-queue'
+const HEADLESS_KEY = 'headless-forks'
 const TURN_NO_REPLY = 'The turn ended without a reply.'
 const ERROR_LINE = /error|failed|denied|invalid|refused|unauthorized|limit/i
 const ADMIT_MODEL_TIMEOUT_MS = 5_000
@@ -191,8 +194,7 @@ const strayPulls = atom({ plugin: 'qol-switchboard', key: 'strayPulls' } as cons
 const modelChoices = atom({ plugin: 'qol-switchboard', key: 'modelChoices' } as const, {} as Record<string, ModelChoice>)
 const modelsSeen = atom({ plugin: 'qol-switchboard', key: 'modelsSeen' } as const, {} as Record<string, ModelSeen>)
 const forkStates = atom({ plugin: 'qol-switchboard', key: 'forkStates' } as const, {} as Record<string, RunState>)
-const accountList = atom({ plugin: 'qol-switchboard', key: 'accounts' } as const, { switchboard: '', newForks: '', accounts: [] } as Accounts)
-const forkAccounts = atom({ plugin: 'qol-switchboard', key: 'forkAccounts' } as const, {} as Record<string, string>)
+const accountList = atom({ plugin: 'qol-switchboard', key: 'accounts' } as const, { switchboard: undefined, newForks: '', accounts: [] } as Accounts)
 const idleShown = atom({ plugin: 'qol-switchboard', key: 'idleShown' } as const, false)
 const closedShown = atom({ plugin: 'qol-switchboard', key: 'closedShown' } as const, false)
 const pages = atom({ plugin: 'qol-switchboard', key: 'pages' } as const, [] as LivePage[])
@@ -232,7 +234,7 @@ const field = (block: string, tag: string): string | undefined =>
 
 const firstLine = (text: string): string => text.split('\n').find(line => line.trim() !== '')?.trim() ?? ''
 
-const clip = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text)
+export const clip = (text: string, length: number): string => (text.length > length ? `${text.slice(0, Math.max(0, length - 1))}…` : text)
 
 export const headlineOf = (report: string): string => clip(firstLine(report).replace(MARKUP, '') || 'no report', HEADLINE_CHARS)
 
@@ -591,7 +593,7 @@ let escArmed = false
 const KEPT_OPEN = { deny: 'Esc leaves the current fork and keeps the board open.' }
 
 const openBoard = async ($: EngineInterface, armed: boolean, focus?: true): Promise<UiOpenResult> => {
-  refreshAccounts($, await $.clock.now(), ACCOUNTS_OPEN_MS)
+  if (areAccountsDue(await $.clock.now(), ACCOUNTS_OPEN_MS)) void loadAccounts($).catch(() => undefined)
   const opened = await $.ui.open({ id: PANE, title: TITLE, ...(focus === undefined ? {} : { focus }), ...(armed ? { closeOnEscape: true } : {}) })
   escArmed = armed
   $.ui.invalidate('ui.render')
@@ -867,6 +869,7 @@ const holdRows = async ($: EngineInterface, count: number): Promise<void> => {
 }
 
 const loadSaved = async ($: EngineInterface): Promise<void> => {
+  await loadTurns($).catch(() => undefined)
   const live = await read($, board)
   if (live.length > 0) return holdRows($, live.length)
   const rows = await savedRows($)
@@ -2357,21 +2360,24 @@ const modelsOf = async ($: EngineInterface): Promise<string[]> => forkModels(awa
 export const accountsOf = (text: string): Accounts | undefined => {
   try {
     const parsed = JSON.parse(text) as { switchboard?: unknown; new_forks?: unknown; accounts?: unknown } | null
-    if (typeof parsed?.switchboard !== 'string' || !ACCOUNT_NAME.test(parsed.switchboard) || !Array.isArray(parsed.accounts)) return undefined
-    const accounts = (parsed.accounts as { name?: unknown; label?: unknown }[]).flatMap((one): Account[] => {
+    const own = parsed?.switchboard
+    const switchboard = typeof own === 'string' && ACCOUNT_NAME.test(own) ? own : undefined
+    if (switchboard === undefined && own !== null) return undefined
+    const listed: unknown = parsed?.accounts
+    if (!Array.isArray(listed)) return undefined
+    const accounts = (listed as { name?: unknown; label?: unknown }[]).flatMap((one): Account[] => {
       if (typeof one?.name !== 'string' || !ACCOUNT_NAME.test(one.name)) return []
       const label = typeof one.label === 'string' ? printable(one.label).replace(/\s+/g, ' ').trim() : ''
       return [{ name: one.name, label: label === '' ? one.name : label }]
     })
     if (accounts.length === 0) return undefined
-    const newForks = typeof parsed.new_forks === 'string' && accounts.some(one => one.name === parsed.new_forks) ? parsed.new_forks : parsed.switchboard
-    return { switchboard: parsed.switchboard, newForks, accounts }
+    const recorded = parsed?.new_forks
+    const newForks = typeof recorded === 'string' && accounts.some(one => one.name === recorded) ? recorded : (switchboard ?? '')
+    return { switchboard, newForks, accounts }
   } catch {
     return undefined
   }
 }
-
-export const fitted = (text: string, width: number): string => (text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}…`)
 
 export const pullsFit = (labels: readonly string[], width: number): number => {
   let used = 0
@@ -2396,35 +2402,31 @@ export const rowWidths = (bodyColumns: number, accountText: number): { name: num
 }
 
 let accountsAt = 0
-let isReadingAccounts = false
-
-const metaAccount = async ($: EngineInterface, agentId: string): Promise<string | undefined> => {
-  const path = await subagentFile($, agentId, '.meta.json')
-  if (path === undefined) return undefined
-  const meta = JSON.parse(String(await $.fs.read(path))) as { account?: unknown }
-  return typeof meta.account === 'string' && ACCOUNT_NAME.test(meta.account) ? meta.account : undefined
-}
+let routeReadAt = 0
+let accountsSeq = 0
+let accountsWhy = ''
+let accountsRead: Promise<void> | undefined
 
 const readForkAccounts = async ($: EngineInterface): Promise<boolean> => {
-  const known = await read($, forkAccounts)
+  const known = await savedAccounts($)
   const rows = (await read($, board)).filter(entry => !entry.isDismissed && ID.test(entry.agentId) && known[entry.agentId] === undefined)
-  const found = await Promise.all(rows.map(async entry => [entry.agentId, await metaAccount($, entry.agentId).catch(() => undefined)] as const))
-  const named = found.flatMap(([agentId, account]) => (account === undefined ? [] : [[agentId, account] as const]))
-  if (named.length === 0) return false
-  await update($, forkAccounts, all => ({ ...all, ...Object.fromEntries(named) }))
-  return true
+  const found = await Promise.all(rows.map(entry => headlessAccount($, entry.agentId)))
+  return found.some(account => account !== undefined)
 }
 
-const loadAccounts = async ($: EngineInterface): Promise<void> => {
-  if (isReadingAccounts) return
-  isReadingAccounts = true
+const readAccounts = async ($: EngineInterface): Promise<void> => {
+  const seq = accountsSeq
   try {
     let isChanged = false
     const program = await recordProgram($)
-    if (program !== undefined) {
-      const ran = await $.process.run([program, 'sessions', 'switchboard', 'hook', 'accounts'], { cwd: folderOf(program), timeoutMs: ACCOUNTS_TIMEOUT_MS }).catch(() => undefined)
-      const answer = ran === undefined || ran.exitCode !== 0 ? undefined : accountsOf(ran.stdout)
-      if (answer !== undefined && JSON.stringify(answer) !== JSON.stringify(await read($, accountList))) {
+    if (program === undefined) accountsWhy = 'the switchboard was started without CLI Sessions'
+    else {
+      const ran = await $.process.run([program, 'sessions', 'switchboard', 'hook', 'accounts'], { cwd: folderOf(program), timeoutMs: ACCOUNTS_TIMEOUT_MS }).catch((error: unknown) => ({ exitCode: 1, stdout: '', stderr: String(error) }))
+      const answer = ran.exitCode !== 0 ? undefined : accountsOf(ran.stdout)
+      accountsWhy = answer !== undefined ? '' : clip(oneLine(ran.exitCode !== 0 ? ran.stderr || ran.stdout || `the accounts hook exited ${ran.exitCode}` : 'the accounts hook printed no usable account list'), 200)
+      const shown = await read($, accountList)
+      if (seq !== accountsSeq) accountsAt = 0
+      else if (answer !== undefined && JSON.stringify(answer) !== JSON.stringify(shown)) {
         await update($, accountList, () => answer)
         isChanged = true
       }
@@ -2432,18 +2434,24 @@ const loadAccounts = async ($: EngineInterface): Promise<void> => {
     if (await readForkAccounts($)) isChanged = true
     if (isChanged) $.ui.invalidate('ui.render')
   } catch {
-  } finally {
-    isReadingAccounts = false
   }
 }
 
-const refreshAccounts = ($: EngineInterface, now: number, maxAge: number): void => {
-  if (now - accountsAt < maxAge) return
+const loadAccounts = ($: EngineInterface): Promise<void> => {
+  accountsRead ??= readAccounts($).finally(() => {
+    accountsRead = undefined
+  })
+  return accountsRead
+}
+
+const areAccountsDue = (now: number, maxAge: number): boolean => {
+  if (now - accountsAt < maxAge) return false
   accountsAt = now
-  $.clock.after(0, () => void loadAccounts($).catch(() => undefined))
+  return true
 }
 
 const pickNewForks = async ($: EngineInterface, name: string): Promise<void> => {
+  accountsSeq += 1
   const was = await read($, accountList)
   const chosen = was.accounts.find(one => one.name === name)
   if (chosen === undefined || name === was.newForks) return
@@ -2453,6 +2461,7 @@ const pickNewForks = async ($: EngineInterface, name: string): Promise<void> => 
     $.ui.toast(`New forks stay on ${was.accounts.find(one => one.name === was.newForks)?.label ?? was.newForks}: the account was not changed.`)
     return
   }
+  accountsSeq += 1
   await update($, accountList, all => ({ ...all, newForks: name }))
   accountsAt = 0
   $.ui.invalidate('ui.render')
@@ -3155,22 +3164,41 @@ type Launch = { isDelivered: boolean; isStarted?: true; reason?: string }
 
 const turns = new Map<string, Turn>()
 const queued = new Map<string, string[]>()
-const headlessOf = new Map<string, string>()
+const startingTurns = new Set<string>()
+const checks = new Map<string, number>()
 const headlessStarted = new Set<string>()
 const promptSlots = new Map<string, number>()
 let isPollArmed = false
 let areTurnsLoaded = false
+let accountWrites: Promise<unknown> = Promise.resolve()
+
+const savedAccounts = async ($: EngineInterface): Promise<Record<string, string>> => {
+  const saved: unknown = await $.store.get(HEADLESS_KEY).catch(() => undefined)
+  if (typeof saved !== 'object' || saved === null) return {}
+  return Object.fromEntries(Object.entries(saved).filter(([agentId, account]) => ID.test(agentId) && typeof account === 'string' && ACCOUNT_NAME.test(account)))
+}
+
+const rememberAccount = ($: EngineInterface, agentId: string, account: string): Promise<void> => {
+  const write = accountWrites
+    .then(async () => {
+      const all = await savedAccounts($)
+      if (all[agentId] !== account) await $.store.set(HEADLESS_KEY, { ...all, [agentId]: account })
+    })
+    .catch(() => undefined)
+  accountWrites = write
+  return write
+}
 
 const headlessAccount = async ($: EngineInterface, agentId: string): Promise<string | undefined> => {
-  const known = headlessOf.get(agentId)
-  if (known !== undefined) return known
   if (!ID.test(agentId)) return undefined
+  const known = (await savedAccounts($))[agentId]
+  if (known !== undefined) return known
   try {
     const path = await subagentFile($, agentId, '.meta.json')
     if (path === undefined) return undefined
     const meta = JSON.parse(String(await $.fs.read(path))) as { account?: unknown; headlessSession?: unknown }
     if (typeof meta.headlessSession !== 'string' || typeof meta.account !== 'string' || !ACCOUNT_NAME.test(meta.account)) return undefined
-    headlessOf.set(agentId, meta.account)
+    await rememberAccount($, agentId, meta.account)
     return meta.account
   } catch {
     return undefined
@@ -3178,22 +3206,24 @@ const headlessAccount = async ($: EngineInterface, agentId: string): Promise<str
 }
 
 const mintAgentId = async ($: EngineInterface): Promise<string> => {
-  const taken = new Set((await read($, board)).map(one => one.agentId))
+  const taken = new Set([...(await read($, board)).map(one => one.agentId), ...Object.keys(await savedAccounts($))])
   for (;;) {
     const id = `a${Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`
-    if (!taken.has(id) && !headlessOf.has(id)) return id
+    if (!taken.has(id)) return id
   }
 }
 
-const sessionsDir = async ($: EngineInterface): Promise<string | undefined> => {
+const promptDir = async ($: EngineInterface): Promise<string | undefined> => {
   const marks = await $.env.get('QOL_SWITCHBOARD_MARKS').catch(() => undefined)
-  return marks === undefined || marks === '' ? undefined : folderOf(folderOf(marks))
+  return marks === undefined || marks === '' ? undefined : folderOf(marks)
 }
 
-const keepTurns = ($: EngineInterface): Promise<void> => $.store.set(TURNS_KEY, Object.fromEntries(turns)).then(() => undefined, () => undefined)
+const keepTurns = ($: EngineInterface): Promise<void> =>
+  Promise.all([$.store.set(TURNS_KEY, Object.fromEntries(turns)), $.store.set(QUEUE_KEY, Object.fromEntries(queued))]).then(() => undefined, () => undefined)
 
-const queueMessage = (agentId: string, text: string): void => {
+const queueMessage = async ($: EngineInterface, agentId: string, text: string): Promise<void> => {
   queued.set(agentId, [...(queued.get(agentId) ?? []), text])
+  await keepTurns($)
 }
 
 const armPoll = ($: EngineInterface): void => {
@@ -3210,10 +3240,18 @@ const loadTurns = async ($: EngineInterface): Promise<void> => {
   if (areTurnsLoaded) return
   areTurnsLoaded = true
   const saved: unknown = await $.store.get(TURNS_KEY).catch(() => undefined)
-  if (typeof saved !== 'object' || saved === null) return
-  for (const [agentId, turn] of Object.entries(saved)) {
-    const one = turn as Partial<Turn> | null
-    if (ID.test(agentId) && typeof one?.done === 'string' && typeof one.log === 'string' && !turns.has(agentId)) turns.set(agentId, { done: one.done, log: one.log })
+  const waiting: unknown = await $.store.get(QUEUE_KEY).catch(() => undefined)
+  if (typeof saved === 'object' && saved !== null) {
+    for (const [agentId, turn] of Object.entries(saved)) {
+      const one = turn as Partial<Turn> | null
+      if (ID.test(agentId) && typeof one?.done === 'string' && typeof one.log === 'string' && !turns.has(agentId)) turns.set(agentId, { done: one.done, log: one.log })
+    }
+  }
+  if (typeof waiting === 'object' && waiting !== null) {
+    for (const [agentId, list] of Object.entries(waiting)) {
+      const texts = Array.isArray(list) ? list.filter((one): one is string => typeof one === 'string') : []
+      if (turns.has(agentId) && texts.length > 0 && !queued.has(agentId)) queued.set(agentId, texts)
+    }
   }
   armPoll($)
 }
@@ -3228,6 +3266,23 @@ const readDone = async ($: EngineInterface, turn: Turn): Promise<TurnDone | unde
   }
 }
 
+const stoppedTurn = async ($: EngineInterface, agentId: string): Promise<TurnDone | undefined> => {
+  const now = await $.clock.now()
+  const last = checks.get(agentId)
+  if (last !== undefined && now - last < TURN_CHECK_MS) return undefined
+  checks.set(agentId, now)
+  const program = await recordProgram($)
+  if (program === undefined) return undefined
+  const ran = await $.process.run([program, 'sessions', 'switchboard', 'hook', 'fork-turn', '--check', '--fork', agentId], { cwd: folderOf(program), timeoutMs: ACCOUNTS_TIMEOUT_MS }).catch(() => undefined)
+  if (ran === undefined || ran.exitCode !== 0) return undefined
+  try {
+    const parsed = JSON.parse(ran.stdout) as { running?: unknown; done?: unknown } | null
+    return parsed?.running === false && parsed.done === false ? { exitCode: undefined, error: TURN_STOPPED } : undefined
+  } catch {
+    return undefined
+  }
+}
+
 const resultText = (line: string): string | undefined => {
   try {
     const row = JSON.parse(line) as { type?: unknown; result?: unknown }
@@ -3238,9 +3293,10 @@ const resultText = (line: string): string | undefined => {
 }
 
 const failureLine = async ($: EngineInterface, turn: Turn, done: TurnDone): Promise<string> => {
+  if (done.error !== undefined) return clip(oneLine(done.error), 200)
   const text = await Promise.resolve($.fs.read(turn.log)).then(String, () => '')
   const lines: string[] = oneLine(text) === '' ? [] : text.split('\n').map(oneLine).filter(line => line !== '')
-  const line = [...lines].reverse().map(resultText).find(one => one !== undefined) ?? [...lines].reverse().find(one => ERROR_LINE.test(one)) ?? lines.at(-1) ?? done.error ?? `the turn exited with ${done.exitCode ?? 'no exit code'}`
+  const line = [...lines].reverse().map(resultText).find(one => one !== undefined) ?? [...lines].reverse().find(one => ERROR_LINE.test(one)) ?? lines.at(-1) ?? `the turn exited with ${done.exitCode ?? 'no exit code'}`
   return clip(oneLine(line), 200)
 }
 
@@ -3257,7 +3313,7 @@ const reportToLauncher = async ($: EngineInterface, agentId: string): Promise<vo
   await $.session.send({ to: { agentId: parent.agentId }, text: `${keyOf(entry)} finished its turn on another account and reports:\n\n${entry.report}` })
 }
 
-const finishTurn = async ($: EngineInterface, agentId: string, turn: Turn, done: TurnDone): Promise<void> => {
+const fileTurn = async ($: EngineInterface, agentId: string, turn: Turn, done: TurnDone): Promise<void> => {
   if (done.exitCode !== 0 || done.error !== undefined) {
     const why = await failureLine($, turn, done)
     await file($, {
@@ -3272,43 +3328,58 @@ const finishTurn = async ($: EngineInterface, agentId: string, turn: Turn, done:
   await reportToLauncher($, agentId).catch(() => undefined)
   await refreshWriting($, agentId).catch(() => undefined)
   $.ui.invalidate('ui.render')
-  const waiting = queued.get(agentId)
-  if (waiting === undefined) return
-  queued.delete(agentId)
+}
+
+const finishTurn = async ($: EngineInterface, agentId: string, turn: Turn, done: TurnDone): Promise<void> => {
+  await fileTurn($, agentId, turn, done).catch(() => undefined)
   const target = (await read($, board)).find(one => one.agentId === agentId)
-  const account = headlessOf.get(agentId)
-  if (target === undefined || account === undefined) return
-  const text = waiting.join('\n\n')
-  const launched = await startHeadless($, target, account, text)
+  const account = await headlessAccount($, agentId)
+  const waiting = queued.get(agentId)
+  const text = waiting?.join('\n\n')
+  queued.delete(agentId)
+  turns.delete(agentId)
+  const launching = text === undefined || target === undefined || account === undefined ? undefined : startHeadless($, target, account, text)
+  await keepTurns($)
+  if (launching === undefined || text === undefined || target === undefined) return
+  const launched = await launching
   if (!launched.isDelivered) await undelivered($, agentId, target.name, launched.reason ?? 'not delivered', text)
   else if (launched.isStarted === true) await markWorking($, agentId, undefined)
 }
 
 const tickTurns = async ($: EngineInterface): Promise<void> => {
-  isPollArmed = false
   try {
     for (const [agentId, turn] of [...turns]) {
-      const done = await readDone($, turn)
-      if (done === undefined) continue
-      turns.delete(agentId)
-      await keepTurns($)
+      if (turns.get(agentId) !== turn) continue
+      const done = (await readDone($, turn)) ?? (await stoppedTurn($, agentId))
+      if (done === undefined || turns.get(agentId) !== turn) continue
       await finishTurn($, agentId, turn, done).catch(() => undefined)
+      checks.delete(agentId)
+      if (turns.get(agentId) === turn) {
+        turns.delete(agentId)
+        await keepTurns($)
+      }
     }
   } finally {
+    isPollArmed = false
     armPoll($)
   }
 }
 
-const startHeadless = async ($: EngineInterface, target: Entry, account: string, text: string, description?: string): Promise<Launch> => {
-  const agentId = target.agentId
-  if (turns.has(agentId)) {
-    queueMessage(agentId, text)
-    armPoll($)
-    return { isDelivered: true }
+const turnOf = (text: string): { turn: Turn; isBusy: boolean } | undefined => {
+  try {
+    const parsed = JSON.parse(text) as { busy?: unknown; log?: unknown; done?: unknown } | null
+    if (typeof parsed?.log !== 'string' || parsed.log === '' || typeof parsed.done !== 'string' || parsed.done === '') return undefined
+    return { turn: { log: parsed.log, done: parsed.done }, isBusy: parsed.busy === true }
+  } catch {
+    return undefined
   }
+}
+
+const launchTurn = async ($: EngineInterface, target: Entry, account: string, text: string, description?: string): Promise<Launch> => {
+  const agentId = target.agentId
   const program = await recordProgram($)
   const conversations = await $.env.get('QOL_SWITCHBOARD_CONVERSATIONS').catch(() => undefined)
-  const dir = await sessionsDir($)
+  const dir = await promptDir($)
   if (program === undefined || conversations === undefined || conversations === '' || dir === undefined) {
     return { isDelivered: false, reason: 'The switchboard was started without CLI Sessions, so a headless fork cannot run a turn.' }
   }
@@ -3330,28 +3401,38 @@ const startHeadless = async ($: EngineInterface, target: Entry, account: string,
     ...(description === undefined ? [] : ['--description', description]),
   ]
   const ran = await $.process.run(argv, { cwd: folderOf(program), timeoutMs: TURN_START_MS }).catch((error: unknown) => ({ exitCode: 1, stdout: '', stderr: String(error) }))
-  const files = { done: `${dir}/fork-turns/${agentId}.done.json`, log: `${dir}/fork-turns/${agentId}.log` }
-  if (ran.exitCode !== 0) {
-    const reason = oneLine(ran.stderr || ran.stdout || `fork-turn exited ${ran.exitCode}`)
-    if (!TURN_BUSY.test(reason)) return { isDelivered: false, reason }
-    headlessOf.set(agentId, account)
-    turns.set(agentId, files)
-    queueMessage(agentId, text)
-    await keepTurns($)
-    armPoll($)
-    return { isDelivered: true, isStarted: true }
-  }
-  let log: string | undefined
-  try {
-    const parsed = JSON.parse(ran.stdout) as { log?: unknown }
-    log = typeof parsed.log === 'string' && parsed.log !== '' ? parsed.log : undefined
-  } catch {}
-  headlessOf.set(agentId, account)
-  turns.set(agentId, log === undefined ? files : { log, done: `${log.replace(/\.log$/, '')}.done.json` })
-  await keepTurns($)
-  await update($, forkAccounts, all => ({ ...all, [agentId]: account }))
+  if (ran.exitCode !== 0) return { isDelivered: false, reason: oneLine(ran.stderr || ran.stdout || `fork-turn exited ${ran.exitCode}`) }
+  const started = turnOf(ran.stdout)
+  if (started === undefined) return { isDelivered: false, reason: 'fork-turn did not print the paths of its log and done file.' }
+  await rememberAccount($, agentId, account)
+  turns.set(agentId, started.turn)
+  if (started.isBusy) await queueMessage($, agentId, text)
+  else await keepTurns($)
   armPoll($)
   return { isDelivered: true, isStarted: true }
+}
+
+const startHeadless = async ($: EngineInterface, target: Entry, account: string, text: string, description?: string): Promise<Launch> => {
+  const agentId = target.agentId
+  if (turns.has(agentId) || startingTurns.has(agentId)) {
+    await queueMessage($, agentId, text)
+    armPoll($)
+    return { isDelivered: true }
+  }
+  startingTurns.add(agentId)
+  let launched: Launch
+  try {
+    launched = await launchTurn($, target, account, text, description)
+  } finally {
+    startingTurns.delete(agentId)
+  }
+  const waiting = launched.isDelivered ? undefined : queued.get(agentId)
+  if (waiting !== undefined) {
+    queued.delete(agentId)
+    await keepTurns($)
+    await undelivered($, agentId, target.name, launched.reason ?? 'not delivered', waiting.join('\n\n'))
+  }
+  return launched
 }
 
 const sendHeadless = async ($: EngineInterface, target: Entry, account: string, text: string, isQuiet: boolean): Promise<Sent> => {
@@ -3382,11 +3463,13 @@ type Route = { account: Account } | { refused: string } | undefined
 const routeOf = async ($: EngineInterface, prompt: string): Promise<Route> => {
   const line = accountLineOf(prompt)
   let known = await read($, accountList)
-  if (known.switchboard === '' && line !== undefined) {
+  const now = await $.clock.now()
+  if (known.accounts.length === 0 && (line !== undefined || accountsRead !== undefined || now - routeReadAt >= ACCOUNTS_MS)) {
+    routeReadAt = now
     await loadAccounts($).catch(() => undefined)
     known = await read($, accountList)
   }
-  if (known.switchboard === '') return line === undefined ? undefined : { refused: 'The accounts could not be read, so the Account line cannot be used. Start the fork without it.' }
+  if (known.accounts.length === 0) return line === undefined ? undefined : { refused: `The accounts could not be read${accountsWhy === '' ? '' : ` (${accountsWhy})`}, so the Account line cannot be used. Start the fork without it.` }
   if (line !== undefined) {
     const account = accountNamed(known, line)
     if (account === undefined) return { refused: `No account is named ${printable(oneLine(line))}. The accounts are ${known.accounts.map(one => `${one.name} (${one.label})`).join(', ')}.` }
@@ -4856,9 +4939,9 @@ export const register: Register = on => {
     const seen = await read($, modelsSeen)
     if (modelsLoading === undefined) $.clock.after(0, () => void loadModels($))
     const now = await $.clock.now()
-    refreshAccounts($, now, ACCOUNTS_MS)
+    if (areAccountsDue(now, ACCOUNTS_MS)) $.clock.after(0, () => void loadAccounts($).catch(() => undefined))
     const known = await read($, accountList)
-    const forkOn = await read($, forkAccounts)
+    const forkOn = await savedAccounts($)
     const hasAccounts = known.accounts.length > 0
     const accountText = hasAccounts ? Math.min(ACCOUNT_TEXT_MAX, Math.max(...known.accounts.map(one => one.label.length))) : 0
     const widths = rowWidths(e.props.bodyColumns ?? 60, accountText)
@@ -5028,12 +5111,12 @@ export const register: Register = on => {
         </Text>
       </Text>
     )
-    const accountOf = (entry: Entry): string => {
+    const accountOf = (entry: Entry): string | undefined => {
       const parent = parentOf(list, entry)
       return forkOn[entry.agentId] ?? (parent === undefined ? undefined : forkOn[parent.agentId]) ?? known.switchboard
     }
     const accountCell = (name: string | undefined) =>
-      name === undefined ? <Text dimColor>{DASH}</Text> : <Text {...accountTone(name)}>{fitted(labelOf(name), accountText)}</Text>
+      name === undefined ? <Text dimColor>{DASH}</Text> : <Text {...accountTone(name)}>{clip(labelOf(name), accountText)}</Text>
     const forkRow = (entry: Entry, parent?: Entry) => {
       const key: { hotkey?: string } = shownPage !== undefined ? {} : parent === undefined ? hotkey() : letter()
       if (parent !== undefined && key.hotkey !== undefined) lettered.set(entry.agentId, key.hotkey)
@@ -5087,7 +5170,7 @@ export const register: Register = on => {
             )}
             <Box width={widths.pulls} flexShrink={0} />
             <Box width={widths.state} flexShrink={0}>
-              {one.author !== '' && <Text dimColor>{fitted(one.author, STATE_TEXT)}</Text>}
+              {one.author !== '' && <Text dimColor>{clip(one.author, STATE_TEXT)}</Text>}
             </Box>
           </Box>
         )
@@ -5297,6 +5380,7 @@ export const register: Register = on => {
     const accountDetail = (entry: Entry) => {
       if (!hasAccounts) return dashed
       const name = accountOf(entry)
+      if (name === undefined) return dashed
       return (
         <Text>
           <Text {...(name === known.switchboard ? {} : accountTone(name))}>{`${labelOf(name)} ▾`}</Text>

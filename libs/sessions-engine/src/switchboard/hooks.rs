@@ -337,7 +337,7 @@ fn read_payload() -> Result<Payload> {
 pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec<String>> {
     let name = args.first().and_then(|arg| arg.to_str()).ok_or_else(|| {
         anyhow!(
-            "usage: switchboard hook <{PRE_AGENT}|{FORK_CONTEXT} N|{ROLE_REFRESH} N|{AGENT_ROWS}|{FORK_STATES}|{FORK_SAID}|{FOLD_TRANSCRIPTS} DIR|{RELEASE_CHORDS} LAUNCH|{ADMIT_MODEL} MODEL|{} |{} NAME|{} ...>",
+            "usage: switchboard hook <{PRE_AGENT}|{FORK_CONTEXT} N|{ROLE_REFRESH} N|{AGENT_ROWS}|{FORK_STATES}|{FORK_SAID}|{FOLD_TRANSCRIPTS} DIR|{RELEASE_CHORDS} LAUNCH|{ADMIT_MODEL} MODEL|{}|{} NAME|{} ...>",
             super::accounts::ACCOUNTS,
             super::accounts::NEW_FORKS_ACCOUNT,
             super::turn::FORK_TURN
@@ -855,9 +855,13 @@ mod tests {
             FOLD_TRANSCRIPTS,
             RELEASE_CHORDS,
             ADMIT_MODEL,
+            super::super::accounts::ACCOUNTS,
+            super::super::accounts::NEW_FORKS_ACCOUNT,
+            super::super::turn::FORK_TURN,
         ] {
             assert!(error.contains(verb), "{verb}: {error}");
         }
+        assert!(!error.contains(" |"), "{error}");
     }
 
     #[test]

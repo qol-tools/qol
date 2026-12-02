@@ -1,9 +1,8 @@
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 
 use super::paths;
@@ -11,7 +10,6 @@ use super::paths;
 pub(super) const ACCOUNTS: &str = "accounts";
 pub(super) const NEW_FORKS_ACCOUNT: &str = "new-forks-account";
 const NEW_FORKS_RECORD: &str = "new-forks-account";
-const CLAUDE_HARNESS: &str = "claude";
 const PURPOSE_SUFFIX: &str = " account";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -19,20 +17,6 @@ pub(super) struct Account {
     pub(super) name: String,
     pub(super) label: String,
     pub(super) config_dir: PathBuf,
-}
-
-#[derive(Deserialize)]
-struct SetupFile {
-    version: Option<u64>,
-    #[serde(default)]
-    accounts: BTreeMap<String, SetupEntry>,
-}
-
-#[derive(Deserialize)]
-struct SetupEntry {
-    harness: Option<String>,
-    home: Option<String>,
-    purpose: Option<String>,
 }
 
 pub(super) fn all() -> Result<Vec<Account>> {
@@ -55,34 +39,13 @@ fn user_home() -> Result<PathBuf> {
 }
 
 fn read_accounts(path: &Path, user_home: &Path) -> Result<Vec<Account>> {
-    let encoded = std::fs::read_to_string(path).with_context(|| {
-        format!(
-            "failed to read {}; `qol agents setup-path` names this file",
-            path.display()
-        )
-    })?;
-    let file: SetupFile = serde_json::from_str(&encoded)
-        .with_context(|| format!("{} is not a valid agent setup file", path.display()))?;
-    match file.version {
-        Some(qol_agent_launch::setup::VERSION) => {}
-        Some(version) => bail!(
-            "{} is version {version}, and this qol reads version {}",
-            path.display(),
-            qol_agent_launch::setup::VERSION
-        ),
-        None => bail!("{} has no version", path.display()),
-    }
-    Ok(file
-        .accounts
+    let homes = qol_agent_launch::setup::claude_account_homes(path, user_home)?;
+    Ok(homes
         .into_iter()
-        .filter(|(_, entry)| entry.harness.as_deref() == Some(CLAUDE_HARNESS))
-        .filter_map(|(name, entry)| {
-            let home = entry.home.filter(|home| !home.trim().is_empty())?;
-            Some(Account {
-                label: label(&name, entry.purpose.as_deref()),
-                config_dir: PathBuf::from(qol_agent_homes::normalize(&home, user_home)),
-                name,
-            })
+        .map(|account| Account {
+            label: label(&account.name, account.purpose.as_deref()),
+            config_dir: account.home,
+            name: account.name,
         })
         .collect())
 }
@@ -211,14 +174,14 @@ fn current_report() -> Result<String> {
 
 pub(super) fn run_accounts(args: &[OsString]) -> Result<Vec<String>> {
     if !args.is_empty() {
-        bail!("usage: qol sessions switchboard {ACCOUNTS}");
+        bail!("usage: qol sessions switchboard hook {ACCOUNTS}");
     }
     Ok(vec![current_report()?])
 }
 
 pub(super) fn run_new_forks_account(args: &[OsString]) -> Result<Vec<String>> {
     let [name] = args else {
-        bail!("usage: qol sessions switchboard {NEW_FORKS_ACCOUNT} <account>");
+        bail!("usage: qol sessions switchboard hook {NEW_FORKS_ACCOUNT} <account>");
     };
     let name = name
         .to_str()

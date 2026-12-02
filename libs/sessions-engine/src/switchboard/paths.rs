@@ -18,6 +18,28 @@ pub(super) fn claude_homes() -> Vec<PathBuf> {
         .collect()
 }
 
+pub(super) fn gather_homes() -> Vec<PathBuf> {
+    let accounts = super::accounts::all()
+        .map(|accounts| {
+            accounts
+                .into_iter()
+                .map(|account| account.config_dir)
+                .collect()
+        })
+        .unwrap_or_default();
+    merged_homes(claude_homes(), accounts)
+}
+
+fn merged_homes(known: Vec<PathBuf>, accounts: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut homes: Vec<PathBuf> = Vec::new();
+    for home in known.into_iter().chain(accounts) {
+        if !homes.contains(&home) {
+            homes.push(home);
+        }
+    }
+    homes
+}
+
 pub(super) fn caller_config_dir() -> Option<PathBuf> {
     std::env::var_os(qol_agent_launch::account::CONFIG_DIR_ENV)
         .filter(|dir| !dir.is_empty())
@@ -81,8 +103,12 @@ pub(super) fn project_dir_name(path: &Path) -> String {
         .collect()
 }
 
+pub(super) fn projects_dir(config_home: &Path) -> PathBuf {
+    config_home.join("projects")
+}
+
 pub(super) fn conversations_dir(config_home: &Path, project: &Path) -> PathBuf {
-    config_home.join("projects").join(project_dir_name(project))
+    projects_dir(config_home).join(project_dir_name(project))
 }
 
 pub(super) fn gather_conversations(
@@ -232,6 +258,24 @@ mod tests {
         assert_eq!(config_dir(switchboard.path(), None, &mut |_| {}), None);
         std::fs::write(&record, switchboard.path().join("gone").to_str().unwrap()).unwrap();
         assert_eq!(config_dir(switchboard.path(), None, &mut |_| {}), None);
+    }
+
+    #[test]
+    fn the_gather_homes_merge_the_known_homes_with_the_setup_accounts_without_repeats() {
+        let known = vec![PathBuf::from("/h/.claude"), PathBuf::from("/h/.claude-dd")];
+        let accounts = vec![
+            PathBuf::from("/h/.claude-dd"),
+            PathBuf::from("/srv/claude-work"),
+            PathBuf::from("/h/.claude/"),
+        ];
+        assert_eq!(
+            merged_homes(known, accounts),
+            [
+                PathBuf::from("/h/.claude"),
+                PathBuf::from("/h/.claude-dd"),
+                PathBuf::from("/srv/claude-work"),
+            ]
+        );
     }
 
     #[test]
