@@ -209,7 +209,7 @@ mod tests {
             "if (last !== undefined && last.turnId !== turnId) return",
             "if (e.agentId !== undefined && !isHeld && !isKilledOnly(e.text)) {",
             "await fillLaunchers($).catch(() => undefined)",
-            "await messagesOf($, target)",
+            "await messagesOf($, agentId)",
             "...missingForks(rows, [...records.values()], await $.clock.now())",
             "<Text dimColor>{'writing to  '}</Text>",
             "on('prompt.change', async ($, e, next) => {",

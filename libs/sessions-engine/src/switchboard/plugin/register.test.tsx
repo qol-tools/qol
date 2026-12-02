@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked } from '../hooks/register'
+import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -6294,4 +6294,182 @@ test('a sub-fork whose parent row the board lost sits under the newest fork of t
   expect(parentOf(rows, rows[0] as any)).toBeUndefined()
   expect(parentOf(linked, linked[0] as any)?.agentId).toBe('new1')
   expect(linked[1]).toBe(rows[1])
+})
+
+test('a row body keeps its colours, bold and dim as text runs, and drops other terminal codes', () => {
+  expect(sgrRuns('  \x1b[36mfork-a\x1b[39m  \x1b[38;5;208mOpus\x1b[39m \x1b[2m~/qol\x1b[22m \x1b[1m\x1b[33myour turn\x1b[22m\x1b[39m\x1b]0;x\x07')).toEqual([
+    { text: '  ' },
+    { text: 'fork-a', color: 'ansi256(6)' },
+    { text: '  ' },
+    { text: 'Opus', color: 'ansi256(208)' },
+    { text: ' ' },
+    { text: '~/qol', isDim: true },
+    { text: ' ' },
+    { text: 'your turn', color: 'ansi256(3)', isBold: true },
+  ])
+  expect(sgrRuns('plain')).toEqual([{ text: 'plain' }])
+})
+
+test('a partial key warms only the forks whose keys start with it', () => {
+  const at = (agentId: string, name: string) => ({ agentId, name, headline: '', report: '', at: 1, isWorking: false, isDismissed: false }) as any
+  const list = [at('k1', 'board-click: one'), at('k2', 'board-speed: two'), at('k3', 'other: three')]
+  expect(keysStartingWith(list, 'board').map(one => one.agentId)).toEqual(['k1', 'k2'])
+  expect(keysStartingWith(list, 'board-c').map(one => one.agentId)).toEqual(['k1'])
+  expect(keysStartingWith(list, 'board ')).toEqual([])
+  expect(keysStartingWith(list, '')).toEqual([])
+})
+
+test('a click on a fork row in the agent list writes to that fork as typing its key does, and in a fork view it opens the clicked fork', async ($, on) => {
+  const panes: string[] = []
+  const viewed: string[] = []
+  let box = 'hello there'
+  engine(on, [], panes)
+  on('clock.after', () => ({ value: undefined }))
+  on('session.messages', (_: unknown, e: { agentId: string }) => ({ value: [{ role: 'assistant', text: `Report of ${e.agentId}.` }] }))
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_: unknown, e: { text: string }) => {
+    box = e.text
+    return { isFilled: true }
+  })
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  on('ui.view', (_: unknown, e: { agentId?: string }) => {
+    viewed.push(e.agentId ?? '')
+    return { value: {} }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'r1', 'row-fork: a fork')
+  await spawn($, 'r2', 'other-fork: another fork')
+  await settle()
+
+  const row = await $.ui.mount(agentRow('r1', '  \x1b[36mrow-fork\x1b[39m  \x1b[32mworking\x1b[39m'))
+  expect((await row.find({ type: 'Text', text: 'row-fork' }))?.props.color).toBe('ansi256(6)')
+  await row.press({ key: 'row-r1' })
+  await settle()
+  await row.unmount()
+  expect(box).toBe('row-fork hello there')
+  expect(viewed).toEqual([])
+  const band = await $.ui.mount(promptBand(false))
+  expect(await band.find({ type: 'Text', text: 'row-fork' })).toBeDefined()
+  await band.unmount()
+  expect(await forkChat($, panes)).toEqual(['Report of r1.'])
+
+  const other = await $.ui.mount(agentRow('r2', '  other-fork  idle'))
+  await other.press({ key: 'row-r2' })
+  await settle()
+  await other.unmount()
+  expect(box).toBe('other-fork hello there')
+  box = 'row-fo'
+  const partial = await $.ui.mount(agentRow('r1', '  row-fork  idle'))
+  await partial.press({ key: 'row-r1' })
+  await partial.unmount()
+  expect(box).toBe('row-fork ')
+  expect(viewed).toEqual([])
+
+  const inView = await $.ui.mount({ ...promptBand(false), props: { ...promptBand(false).props, view: { agentId: 'r1' } } })
+  await inView.unmount()
+  const again = await $.ui.mount(agentRow('r2', '  other-fork  idle'))
+  await again.press({ key: 'row-r2' })
+  await again.unmount()
+  expect(viewed).toEqual(['r2'])
+  expect(box).toBe('row-fork ')
+})
+
+test('a row the board shows, a row of an agent that is no fork and a desktop row keep the engine drawing with no press', async ($, on) => {
+  engine(on)
+  on('clock.after', () => ({ value: undefined }))
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'd1', 'desk-fork: a fork')
+  await settle()
+  const lane = await $.ui.mount(agentRow('lane-1', '  lane-1  work'))
+  expect(await lane.find({ type: 'Button' })).toBeUndefined()
+  await lane.unmount()
+  const desktop = await $.ui.mount({ ...agentRow('d1', '  desk-fork  work'), surface: 'desktop' })
+  expect(await desktop.find({ type: 'Button' })).toBeUndefined()
+  await desktop.unmount()
+  expect((await typed($, 'qols board')).drop).toContain('Fork board opened.')
+  const shown = await $.ui.mount(agentRow('d1', '  desk-fork  work'))
+  expect(await shown.find({ type: 'Button' })).toBeUndefined()
+  await shown.unmount()
+})
+
+test('a fork seen before is placed with its chat at once, before the fresh read comes back, and only once', async ($, on) => {
+  const panes: string[] = []
+  engine(on, [], panes)
+  on('clock.after', () => ({ value: undefined }))
+  let isHanging = false
+  const held: Array<() => void> = []
+  const words = { value: [{ role: 'assistant', text: 'Cached words.' }] }
+  on('session.messages', () => (isHanging ? new Promise(resolve => held.push(() => resolve(words))) : words))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'w1', 'warm-fork: a fork')
+  await settle()
+  await $.prompt.change({ origin: { kind: 'composer' }, text: 'warm-fork ', cursor: 10 })
+  await settle()
+  expect(await forkChat($, panes)).toEqual(['Cached words.'])
+  await $.prompt.change({ origin: { kind: 'composer' }, text: '', cursor: 0 })
+  await settle()
+  isHanging = true
+  const placed = focusIds(panes).length
+  await $.prompt.change({ origin: { kind: 'composer' }, text: 'warm-fork ', cursor: 10 })
+  await settle()
+  expect(held.length).toBeGreaterThan(0)
+  expect(focusIds(panes).length).toBe(placed + 1)
+  isHanging = false
+  held.splice(0).forEach(release => release())
+  await settle()
+  expect(focusIds(panes).length).toBe(placed + 1)
+  expect(await forkChat($, panes)).toEqual(['Cached words.'])
+})
+
+test('a fork that starts working holds its working row in the band before its first tool call, and the next fork written to shows none of its tools', async ($, on) => {
+  const panes: string[] = []
+  const rows = { isCapped: true }
+  engine(on, [], panes, [], new Map(), () => ({ isDelivered: true }), new Set(), rows)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', (_: unknown, e: { agentId?: string }) => ({ value: [{ role: 'assistant', text: e.agentId === 'a8' ? 'Amber or teal?' : 'Build is green.' }] }))
+  on('tool.call', () => ({ result: 'ok' }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'a9', 'build-fork: builds')
+  await typed($, 'qols board')
+  await typed($, 'build-fork')
+  await settle()
+  const tall = { ...promptBand(true), props: { ...promptBand(true).props, maxRows: 24 } }
+  const band = await $.ui.mount(tall)
+  await settle()
+  expect(await band.find({ type: 'Text', text: '● working…' })).toBeDefined()
+  await $.tool.call({ tool: 'Bash', agentId: 'a9', command: 'make', description: 'Build it' })
+  expect(await band.find({ type: 'Text', text: '● working · Bash: Build it' })).toBeDefined()
+  await typed($, 'asking-fork')
+  await settle()
+  expect(await band.find({ type: 'Text', text: 'asking-fork' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /Build it/ })).toBeUndefined()
+  expect(await band.find({ type: 'Text', text: '● working…' })).toBeDefined()
+  await band.unmount()
+})
+
+test('leaving a fork view for the main chat places the written-to fork\'s chat below what that view added', async ($, on) => {
+  const panes: string[] = []
+  engine(on, [], panes)
+  const timers: Array<() => void> = []
+  on('clock.after', () => new Promise(resolve => timers.push(() => resolve({ value: undefined }))))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await typed($, 'asking-fork teal')
+  expect(focusIds(panes).length).toBe(1)
+  const inFork = await $.ui.mount({ ...promptBand(false), props: { ...promptBand(false).props, view: { agentId: 'a8' } } })
+  await settle()
+  await inFork.unmount()
+  timers.splice(0).forEach(resolve => resolve())
+  await new Promise(resolve => setTimeout(resolve, 10))
+  expect(focusIds(panes).length).toBe(1)
+  const inMain = await $.ui.mount(promptBand(false))
+  await settle()
+  timers.splice(0).forEach(resolve => resolve())
+  await new Promise(resolve => setTimeout(resolve, 10))
+  expect(focusIds(panes).length).toBe(2)
+  await inMain.unmount()
 })
