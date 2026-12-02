@@ -525,12 +525,12 @@ mod tests {
 
     #[test]
     fn the_switchboard_starts_only_forks_and_a_fork_starts_lanes_on_an_admitted_model() {
-        let from_lead = call("qol-code-review:review-finder", "no project line");
+        let from_lead = call("qol-code-review:correctness-reviewer", "no project line");
         assert!(denied(pre_agent(&from_lead, &admit_all)).contains("starts only project-forks"));
         assert!(denied(pre_agent(&Payload::default(), &admit_all))
             .contains("starts only project-forks"));
         let mut from_fork = call(
-            "qol-code-review:review-finder",
+            "qol-code-review:correctness-reviewer",
             "Model: opus\nno project line",
         );
         from_fork.agent_id = Some("p1".to_owned());
@@ -642,7 +642,7 @@ mod tests {
             assert_eq!(pre_agent(&passing, &only_opus), Verdict::Pass);
         }
         let mut lane = call(
-            "qol-code-review:review-finder",
+            "qol-code-review:correctness-reviewer",
             "Project: /work\nModel: gpt-9-turbo",
         );
         lane.agent_id = Some("p1".to_owned());
