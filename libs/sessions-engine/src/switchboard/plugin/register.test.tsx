@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns } from '../hooks/register'
+import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -3025,6 +3025,18 @@ test('a fork whose run ended before its report was filed stays working on the bo
   await typed($, notification('a8', 'asking-fork: asks', 'Teal it is.'), 'task-notification')
   await settle()
   expect(rows().find(row => row.agentId === 'a8')?.isRunOver).toBeUndefined()
+})
+
+test('the board keeps at most 100 rows by dropping its oldest closed forks first, so a fork still open never loses its row', () => {
+  const row = (n: number, isDismissed: boolean) => ({ agentId: `a${n}`, name: `fork-${n}: task`, kind: 'note', headline: '', report: '', at: n, isWorking: false, ...(isDismissed ? { isDismissed: true } : {}) }) as any
+  const open = [0, 1, 2].map(n => row(n, false))
+  const closed = Array.from({ length: 110 }, (_, n) => row(n + 3, true))
+  const kept = withinKeep([...open, ...closed])
+  expect(kept.length).toBe(100)
+  expect(kept.slice(0, 3).map(one => one.agentId)).toEqual(['a0', 'a1', 'a2'])
+  expect(kept.at(3)?.agentId).toBe('a16')
+  expect(withinKeep(Array.from({ length: 120 }, (_, n) => row(n, false))).length).toBe(120)
+  expect(mergeBoards([], [...open, ...closed]).slice(0, 3).map(one => one.agentId)).toEqual(['a0', 'a1', 'a2'])
 })
 
 test('the fork chat shows the reply a fork gives while its key stays in the prompt', async ($, on) => {
