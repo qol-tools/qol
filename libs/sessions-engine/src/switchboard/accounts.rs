@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
+use qol_agent_launch::defaults::{self, Resolved, Role, Scope, Source};
 use serde::Serialize;
 use serde_json::json;
 
@@ -10,12 +11,10 @@ use super::paths;
 pub(super) const ACCOUNTS: &str = "accounts";
 pub(super) const NEW_FORKS_ACCOUNT: &str = "new-forks-account";
 const NEW_FORKS_RECORD: &str = "new-forks-account";
-const PURPOSE_SUFFIX: &str = " account";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Account {
     pub(super) name: String,
-    pub(super) label: String,
     pub(super) config_dir: PathBuf,
 }
 
@@ -43,24 +42,10 @@ fn read_accounts(path: &Path, user_home: &Path) -> Result<Vec<Account>> {
     Ok(homes
         .into_iter()
         .map(|account| Account {
-            label: label(&account.name, account.purpose.as_deref()),
             config_dir: account.home,
             name: account.name,
         })
         .collect())
-}
-
-fn label(name: &str, purpose: Option<&str>) -> String {
-    let purpose = purpose.map(str::trim).unwrap_or_default();
-    let label = purpose
-        .strip_suffix(PURPOSE_SUFFIX)
-        .unwrap_or(purpose)
-        .trim();
-    if label.is_empty() {
-        name.to_owned()
-    } else {
-        label.to_owned()
-    }
 }
 
 fn find_in(accounts: Vec<Account>, name: &str) -> Result<Account> {
@@ -83,65 +68,28 @@ fn find_in(accounts: Vec<Account>, name: &str) -> Result<Account> {
         })
 }
 
-fn same_dir(left: &Path, right: &Path, user_home: &Path) -> bool {
-    let normal = |dir: &Path| {
-        PathBuf::from(qol_agent_homes::normalize(
-            &dir.to_string_lossy(),
-            user_home,
-        ))
-    };
-    normal(left) == normal(right)
-}
-
-fn own_config_dir(switchboard: &Path, user_home: &Path) -> PathBuf {
-    paths::caller_config_dir()
-        .or_else(|| paths::config_dir(switchboard, None, &mut |_| {}))
-        .unwrap_or_else(|| user_home.join(".claude"))
-}
-
-fn own_account<'a>(
-    accounts: &'a [Account],
-    own_dir: &Path,
-    user_home: &Path,
-) -> Option<&'a Account> {
-    accounts
-        .iter()
-        .find(|account| same_dir(&account.config_dir, own_dir, user_home))
-}
-
 fn recorded_name(switchboard: &Path) -> Option<String> {
     let text = std::fs::read_to_string(switchboard.join(NEW_FORKS_RECORD)).ok()?;
     let name = text.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-fn record_name(switchboard: &Path, name: &str) -> Result<()> {
-    std::fs::create_dir_all(switchboard)
-        .with_context(|| format!("failed to create {}", switchboard.display()))?;
+fn seed_recorded_forks(switchboard: &Path, accounts: &[Account]) -> Result<()> {
     let record = switchboard.join(NEW_FORKS_RECORD);
-    qol_fs::atomic_write(&record, name.as_bytes())
-        .with_context(|| format!("failed to write {}", record.display()))
+    if let Some(name) = recorded_name(switchboard) {
+        let forks = defaults::resolve(Role::Forks, None)?;
+        if forks.source != Source::ThisPc && accounts.iter().any(|account| account.name == name) {
+            defaults::set(Role::Forks, Some(&name), Scope::ThisPc)?;
+        }
+    }
+    match std::fs::remove_file(&record) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("failed to remove {}", record.display())),
+    }
 }
 
-fn new_forks_name<'a>(
-    accounts: &'a [Account],
-    own: Option<&'a Account>,
-    recorded: Option<&str>,
-) -> Option<&'a str> {
-    recorded
-        .and_then(|name| accounts.iter().find(|account| account.name == name))
-        .or(own)
-        .map(|account| account.name.as_str())
-}
-
-fn report(
-    accounts: &[Account],
-    switchboard: &Path,
-    own_dir: &Path,
-    user_home: &Path,
-) -> Result<String> {
-    let own = own_account(accounts, own_dir, user_home);
-    let recorded = recorded_name(switchboard);
+fn report(accounts: &[Account], own: &Resolved, forks: &Resolved) -> Result<String> {
     let listed = accounts
         .iter()
         .map(|account| {
@@ -150,14 +98,15 @@ fn report(
             })?;
             Ok(json!({
                 "name": account.name,
-                "label": account.label,
                 "config_dir": config_dir,
             }))
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({
-        "switchboard": own.map(|account| account.name.as_str()),
-        "new_forks": new_forks_name(accounts, own, recorded.as_deref()),
+        "switchboard": own.name,
+        "switchboard_from": own.source.label(),
+        "new_forks": forks.name,
+        "new_forks_from": forks.source.label(),
         "accounts": listed,
     })
     .to_string())
@@ -166,10 +115,13 @@ fn report(
 fn current_report() -> Result<String> {
     let switchboard =
         paths::switchboard_dir().ok_or_else(|| anyhow!("the sessions data folder is not known"))?;
-    let user_home = user_home()?;
     let accounts = all()?;
-    let own_dir = own_config_dir(&switchboard, &user_home);
-    report(&accounts, &switchboard, &own_dir, &user_home)
+    seed_recorded_forks(&switchboard, &accounts)?;
+    report(
+        &accounts,
+        &defaults::resolve(Role::Account, None)?,
+        &defaults::resolve(Role::Forks, None)?,
+    )
 }
 
 pub(super) fn run_accounts(args: &[OsString]) -> Result<Vec<String>> {
@@ -187,9 +139,7 @@ pub(super) fn run_new_forks_account(args: &[OsString]) -> Result<Vec<String>> {
         .to_str()
         .ok_or_else(|| anyhow!("the account name must be valid UTF-8"))?;
     let account = find(name)?;
-    let switchboard =
-        paths::switchboard_dir().ok_or_else(|| anyhow!("the sessions data folder is not known"))?;
-    record_name(&switchboard, &account.name)?;
+    defaults::set(Role::Forks, Some(&account.name), Scope::ThisPc)?;
     Ok(vec![current_report()?])
 }
 
@@ -200,10 +150,9 @@ mod tests {
     const SETUP: &str = r#"{
         "version": 1,
         "accounts": {
-            "clauded": {"harness": "claude", "home": "~/.claude", "purpose": "Personal account"},
-            "claudedd": {"harness": "claude", "home": "~/.claude-deepmind/",
-                         "purpose": "DeepMind Teams account"},
-            "claudedw": {"harness": "claude", "home": "/srv/claude-work"},
+            "personal": {"harness": "claude", "home": "~/.claude", "purpose": "Personal account"},
+            "team": {"harness": "claude", "home": "~/.claude-team/", "purpose": "Team account"},
+            "work": {"harness": "claude", "home": "/srv/claude-work"},
             "homeless": {"harness": "claude", "home": " "},
             "pi": {"harness": "pi", "home": "~/.pi/agent", "purpose": "Pi account"}
         }
@@ -221,6 +170,15 @@ mod tests {
         read_accounts(&path, Path::new("/Users/me")).unwrap()
     }
 
+    fn resolved(name: &str, source: Source) -> Resolved {
+        Resolved {
+            name: Some(name.to_owned()),
+            purpose: None,
+            home: PathBuf::from("/unused"),
+            source,
+        }
+    }
+
     #[test]
     fn claude_accounts_list_in_store_order_with_expanded_homes() {
         let accounts = accounts();
@@ -229,44 +187,21 @@ mod tests {
             .iter()
             .map(|account| account.name.as_str())
             .collect();
-        assert_eq!(names, ["clauded", "claudedd", "claudedw"]);
+        assert_eq!(names, ["personal", "team", "work"]);
         assert_eq!(accounts[0].config_dir, Path::new("/Users/me/.claude"));
-        assert_eq!(
-            accounts[1].config_dir,
-            Path::new("/Users/me/.claude-deepmind")
-        );
+        assert_eq!(accounts[1].config_dir, Path::new("/Users/me/.claude-team"));
         assert_eq!(accounts[2].config_dir, Path::new("/srv/claude-work"));
     }
 
     #[test]
-    fn a_label_is_the_purpose_without_its_trailing_account_word() {
-        let accounts = accounts();
-
-        assert_eq!(accounts[0].label, "Personal");
-        assert_eq!(accounts[1].label, "DeepMind Teams");
-        assert_eq!(label("x", Some("  Billing account  ")), "Billing");
-        assert_eq!(label("x", Some("account")), "account");
-        assert_eq!(label("x", Some("Accounting")), "Accounting");
-    }
-
-    #[test]
-    fn an_account_without_a_purpose_is_labelled_by_its_name() {
-        let accounts = accounts();
-
-        assert_eq!(accounts[2].label, "claudedw");
-        assert_eq!(label("x", Some("   ")), "x");
-    }
-
-    #[test]
-    fn an_unknown_account_names_the_known_ones() {
+    fn an_account_is_found_only_by_its_exact_name() {
         let error = find_in(accounts(), "nope").unwrap_err().to_string();
 
         assert!(error.contains("`nope`"), "{error}");
-        assert!(error.contains("clauded, claudedd, claudedw"), "{error}");
-        assert_eq!(
-            find_in(accounts(), "claudedd").unwrap().label,
-            "DeepMind Teams"
-        );
+        assert!(error.contains("personal, team, work"), "{error}");
+        assert_eq!(find_in(accounts(), "team").unwrap().name, "team");
+        assert!(find_in(accounts(), "Team account").is_err());
+        assert!(find_in(accounts(), "Team").is_err());
     }
 
     #[test]
@@ -287,69 +222,26 @@ mod tests {
     }
 
     #[test]
-    fn the_switchboards_own_account_is_the_one_on_its_config_dir() {
-        let accounts = accounts();
-        let home = Path::new("/Users/me");
-
-        let own = own_account(&accounts, Path::new("/Users/me/.claude-deepmind"), home);
-        assert_eq!(own.unwrap().name, "claudedd");
-        let own = own_account(&accounts, Path::new("/Users/me/.claude/"), home);
-        assert_eq!(own.unwrap().name, "clauded");
-        assert!(own_account(&accounts, Path::new("/elsewhere"), home).is_none());
-    }
-
-    #[test]
-    fn new_forks_default_to_the_switchboards_account_until_one_is_recorded() {
-        let accounts = accounts();
-        let home = Path::new("/Users/me");
-        let own = own_account(&accounts, Path::new("/Users/me/.claude-deepmind"), home);
-        let switchboard = tempfile::tempdir().unwrap();
-
-        assert_eq!(recorded_name(switchboard.path()), None);
-        assert_eq!(new_forks_name(&accounts, own, None), Some("claudedd"));
-
-        record_name(switchboard.path(), "claudedw").unwrap();
-        let recorded = recorded_name(switchboard.path());
-        assert_eq!(recorded.as_deref(), Some("claudedw"));
-        assert_eq!(
-            new_forks_name(&accounts, own, recorded.as_deref()),
-            Some("claudedw")
-        );
-
-        assert_eq!(
-            new_forks_name(&accounts, own, Some("removed")),
-            Some("claudedd"),
-            "a recorded account that left the store is ignored"
-        );
-        assert_eq!(new_forks_name(&accounts, None, None), None);
-    }
-
-    #[test]
-    fn the_report_has_the_switchboard_the_new_fork_default_and_every_account() {
-        let accounts = accounts();
-        let home = Path::new("/Users/me");
-        let switchboard = tempfile::tempdir().unwrap();
-        record_name(switchboard.path(), "clauded").unwrap();
-
+    fn the_report_names_both_defaults_with_where_they_came_from_and_every_account_by_name() {
         let text = report(
-            &accounts,
-            switchboard.path(),
-            Path::new("/Users/me/.claude-deepmind"),
-            home,
+            &accounts(),
+            &resolved("team", Source::ThisPc),
+            &resolved("personal", Source::AllPcs),
         )
         .unwrap();
 
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(value["switchboard"], "claudedd");
-        assert_eq!(value["new_forks"], "clauded");
+        assert_eq!(value["switchboard"], "team");
+        assert_eq!(value["switchboard_from"], "this PC");
+        assert_eq!(value["new_forks"], "personal");
+        assert_eq!(value["new_forks_from"], "all PCs");
         let listed = &value["accounts"][1];
-        assert_eq!(listed["name"], "claudedd");
-        assert_eq!(listed["label"], "DeepMind Teams");
+        assert_eq!(listed["name"], "team");
         assert_eq!(
             Path::new(listed["config_dir"].as_str().unwrap()),
-            Path::new("/Users/me/.claude-deepmind")
+            Path::new("/Users/me/.claude-team")
         );
-        assert_eq!(listed.as_object().unwrap().len(), 3);
+        assert_eq!(listed.as_object().unwrap().len(), 2);
         assert_eq!(value["accounts"].as_array().unwrap().len(), 3);
     }
 

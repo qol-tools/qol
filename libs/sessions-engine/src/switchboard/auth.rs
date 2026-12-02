@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use qol_agent_homes::{Harness, Registry};
 use qol_agent_launch::account::LaneExecCommand;
+use qol_agent_launch::defaults::{self, Role, Scope};
 use qol_terminal_sessions::cli::{CliLaunchProgram, CliSessionInterpreter, CliToolId};
 use serde::{Deserialize, Serialize};
 
 use super::commands::CommandNode;
-use super::{live_switchboard, open_on, paths, Profile, LANE_EXEC_PREFIX, SWITCHBOARD_SURFACE};
+use super::{live_switchboard, open_on, Profile, LANE_EXEC_PREFIX, SWITCHBOARD_SURFACE};
 
 pub(super) const AUTH: &str = "auth";
 const REOPEN: &str = "--reopen";
@@ -67,7 +68,7 @@ pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec
     match words.as_slice() {
         [] | ["--list"] => list(),
         [REOPEN] => reopen(warn).map(|()| Vec::new()),
-        [name] if !name.starts_with('-') => switch(name, warn),
+        [name] if !name.starts_with('-') => switch(name),
         _ => bail!("usage: qol sessions switchboard auth [--list | <profile>]"),
     }
 }
@@ -79,7 +80,7 @@ pub(super) struct Offered {
 
 pub(super) fn offered() -> Offered {
     let registry = Registry::load();
-    let current = current(&registry);
+    let current = current();
     let rows = shown(candidates(&registry), current.as_deref());
     let status = rows.iter().find(|row| row.current).map(status_line);
     Offered {
@@ -135,7 +136,7 @@ fn status_line(row: &Row) -> String {
 
 fn list() -> Result<Vec<String>> {
     let registry = Registry::load();
-    let current = current(&registry);
+    let current = current();
     let rows = shown(candidates(&registry), current.as_deref());
     let listing = Listing {
         current: rows
@@ -147,7 +148,7 @@ fn list() -> Result<Vec<String>> {
     Ok(vec![serde_json::to_string(&listing)?])
 }
 
-fn switch(name: &str, warn: &mut dyn FnMut(String)) -> Result<Vec<String>> {
+fn switch(name: &str) -> Result<Vec<String>> {
     let registry = Registry::load();
     let all = candidates(&registry);
     let Some(target) = all.iter().find(|candidate| candidate.name == name) else {
@@ -160,23 +161,18 @@ fn switch(name: &str, warn: &mut dyn FnMut(String)) -> Result<Vec<String>> {
             names.join(", ")
         );
     };
-    let switchboard = super::neutral_cwd()?;
-    let previous = paths::config_dir(&switchboard, None, warn);
-    if current(&registry) == target.config_dir && previous == target.config_dir {
+    if current() == target.config_dir {
         bail!("the switchboard already runs on `{name}`");
     }
-    paths::set_recorded_config_dir(&switchboard, target.config_dir.as_deref())?;
+    let pick = account_for(target)?;
+    defaults::set(Role::Account, pick.as_deref(), Scope::ThisPc)?;
     let mut reopen = Command::new(std::env::current_exe().context("failed to locate this binary")?);
     qol_agent_homes::scrub_claude_session_env(&mut reopen);
     reopen.args(["sessions", "switchboard", AUTH, REOPEN]);
-    match &target.config_dir {
-        Some(dir) => reopen.env(qol_agent_launch::account::CONFIG_DIR_ENV, dir),
-        None => reopen.env_remove(qol_agent_launch::account::CONFIG_DIR_ENV),
-    };
-    if let Err(error) = qol_process::spawn_detached(&mut reopen) {
-        paths::set_recorded_config_dir(&switchboard, previous.as_deref())?;
-        return Err(error).context("failed to start the switchboard on the new profile");
-    }
+    reopen.env_remove(qol_agent_launch::account::CONFIG_DIR_ENV);
+    qol_process::spawn_detached(&mut reopen).context(
+        "this PC's default account is saved, and the switchboard opens on it next time, but it could not be restarted now",
+    )?;
     let switching = serde_json::json!({
         "switching": name,
         "message": format!("Switching the switchboard to {name}: it closes and opens again on that login."),
@@ -211,9 +207,33 @@ fn reopen(warn: &mut dyn FnMut(String)) -> Result<()> {
     open_on(&Profile::default(), Some(SWITCHBOARD_SURFACE), warn).map(drop)
 }
 
-fn current(registry: &Registry) -> Option<PathBuf> {
-    paths::caller_config_dir()
-        .map(|dir| PathBuf::from(registry.resolve_caller(Some(dir.to_string_lossy().as_ref()))))
+fn current() -> Option<PathBuf> {
+    defaults::resolve(Role::Account, None)
+        .ok()
+        .and_then(|account| account.config_dir())
+}
+
+fn account_for(target: &Candidate) -> Result<Option<String>> {
+    let folder = target.config_dir.as_deref().unwrap_or(&target.folder);
+    let accounts = match super::accounts::all() {
+        Ok(accounts) => accounts,
+        Err(_) if target.config_dir.is_none() => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if let Some(account) = accounts
+        .iter()
+        .find(|account| account.config_dir.as_path() == folder)
+    {
+        return Ok(Some(account.name.clone()));
+    }
+    if target.config_dir.is_none() {
+        return Ok(None);
+    }
+    bail!(
+        "`{}` ({}) is not a Claude account in agent-setup.json, so it cannot be this PC's default; add it there first",
+        target.name,
+        folder.display()
+    )
 }
 
 fn candidates(registry: &Registry) -> Vec<Candidate> {

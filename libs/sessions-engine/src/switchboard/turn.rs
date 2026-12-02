@@ -1356,7 +1356,6 @@ mod tests {
         .unwrap();
         let account = Account {
             name: "claudedw".to_owned(),
-            label: "Work".to_owned(),
             config_dir: root.path().to_path_buf(),
         };
         assert!(ensure_trusted(&account, Path::new("/work/trusted/sub")).is_ok());

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use qol_agent_homes::{normalize, AgentHome, Harness, Registry, REGISTRY_FILE_NAME};
+use qol_agent_launch::defaults::{self, Resolved, Role, Scope};
 use qol_headless::PlainTextOutput;
 use serde_json::Value;
 use toml_edit::{value, ArrayOfTables, DocumentMut, Item, Table};
@@ -105,6 +106,50 @@ pub(crate) fn setup_path_json(args: &[String]) -> Result<Value> {
         "profile": location.profile,
         "exists": location.path.is_file(),
     }))
+}
+
+pub(crate) fn default_plain(args: &[String]) -> Result<PlainTextOutput> {
+    let (account, forks) = default_change(args)?;
+    Ok(PlainTextOutput::text(format!(
+        "account  {}\nforks    {}",
+        account.describe(),
+        forks.describe()
+    )))
+}
+
+pub(crate) fn default_json(args: &[String]) -> Result<Value> {
+    let (account, forks) = default_change(args)?;
+    Ok(serde_json::json!({ "account": account, "forks": forks }))
+}
+
+const DEFAULT_USAGE: &str =
+    "usage: qol agents default [<account>] [--forks] [--all-pcs] [--unset] [--json]";
+
+fn default_change(args: &[String]) -> Result<(Resolved, Resolved)> {
+    let (mut role, mut scope, mut is_unset, mut names) =
+        (Role::Account, Scope::ThisPc, false, Vec::new());
+    for arg in filter_delimiter(args) {
+        match arg {
+            "--forks" => role = Role::Forks,
+            "--all-pcs" => scope = Scope::AllPcs,
+            "--unset" => is_unset = true,
+            flag if flag.starts_with('-') => bail!("unknown flag `{flag}`; {DEFAULT_USAGE}"),
+            name => names.push(name),
+        }
+    }
+    let pick = match (names.as_slice(), is_unset) {
+        ([], false) => None,
+        ([], true) => Some(None),
+        ([name], false) => Some(Some(*name)),
+        _ => bail!("{DEFAULT_USAGE}"),
+    };
+    if let Some(name) = pick {
+        defaults::set(role, name, scope)?;
+    }
+    Ok((
+        defaults::resolve(Role::Account, None)?,
+        defaults::resolve(Role::Forks, None)?,
+    ))
 }
 
 struct SetupLocation {
@@ -368,6 +413,7 @@ Usage:
   qol agents add <claude|codex|kimi|pi> <path> [--shared] [--default]
   qol agents remove <path>
   qol agents setup-path [--json]
+  qol agents default [<account>] [--forks] [--all-pcs] [--unset] [--json]
   qol agents help
 
 Details:
@@ -386,6 +432,13 @@ Details:
   synced profile's core folder, whether or not the file exists yet; --json
   prints {"path", "profile", "exists"}. Other programs call it instead of
   copying qol's profile path rules.
+  default prints the Claude account new sessions start on and the one new
+  switchboard forks start on, each with where it came from: this PC, all
+  PCs, or built in (the account whose home is ~/.claude). With an account
+  name it saves that account for this PC, or for every PC with --all-pcs;
+  --forks sets the forks account instead, which otherwise follows the
+  session account; --unset removes the saved pick at that scope. Picks live
+  in the synced agent-setup.json, this PC's under its device id.
 
 See docs/agent-homes.md for the file format and the implicit defaults,
 and docs/agent-setup.md for the synced accounts file.

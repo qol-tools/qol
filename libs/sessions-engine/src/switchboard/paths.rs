@@ -40,60 +40,22 @@ fn merged_homes(known: Vec<PathBuf>, accounts: Vec<PathBuf>) -> Vec<PathBuf> {
     homes
 }
 
-pub(super) fn caller_config_dir() -> Option<PathBuf> {
-    std::env::var_os(qol_agent_launch::account::CONFIG_DIR_ENV)
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-}
-
-pub(super) fn config_dir(
+pub(super) fn launch_config_dir(
     switchboard: &Path,
-    caller: Option<PathBuf>,
     warn: &mut dyn FnMut(String),
-) -> Option<PathBuf> {
+) -> Result<Option<PathBuf>> {
     let record = switchboard.join(CONFIG_DIR_RECORD);
-    match caller {
-        Some(caller) => {
-            if let Err(error) = remember_config_dir(&record, &caller) {
-                warn(format!(
-                    "the switchboard will not remember its Claude account for the next launch from the tray: {error:#}"
-                ));
-            }
-            Some(caller)
-        }
-        None => recorded_config_dir(&record),
+    match std::fs::remove_file(&record) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => warn(format!(
+            "the retired switchboard account record {} stays on disk and is not read: {error}",
+            record.display()
+        )),
     }
-}
-
-pub(super) fn set_recorded_config_dir(switchboard: &Path, config_dir: Option<&Path>) -> Result<()> {
-    let record = switchboard.join(CONFIG_DIR_RECORD);
-    match config_dir {
-        Some(dir) => remember_config_dir(&record, dir),
-        None => match std::fs::remove_file(&record) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => {
-                Err(error).with_context(|| format!("failed to remove {}", record.display()))
-            }
-        },
-    }
-}
-
-fn remember_config_dir(record: &Path, config_dir: &Path) -> Result<()> {
-    let text = config_dir
-        .to_str()
-        .with_context(|| format!("{} is not valid UTF-8", config_dir.display()))?;
-    if std::fs::read_to_string(record).is_ok_and(|current| current == text) {
-        return Ok(());
-    }
-    qol_fs::atomic_write(record, text.as_bytes())
-        .with_context(|| format!("failed to write {}", record.display()))
-}
-
-fn recorded_config_dir(record: &Path) -> Option<PathBuf> {
-    let text = std::fs::read_to_string(record).ok()?;
-    let dir = PathBuf::from(text.trim());
-    (!text.trim().is_empty() && dir.is_dir()).then_some(dir)
+    let account =
+        qol_agent_launch::defaults::resolve(qol_agent_launch::defaults::Role::Account, None)?;
+    Ok(account.config_dir())
 }
 
 pub(super) fn project_dir_name(path: &Path) -> String {
@@ -185,79 +147,6 @@ mod tests {
             "-media-kmrh47-WD-SN850X-Git-qol-monorepo"
         );
         assert_eq!(project_dir_name(Path::new("/a b/ü.c")), "-a-b---c");
-    }
-
-    #[test]
-    fn a_launch_from_a_terminal_names_the_account_a_later_launch_from_the_tray_reuses() {
-        let switchboard = tempfile::tempdir().unwrap();
-        let account = tempfile::tempdir().unwrap();
-        assert_eq!(config_dir(switchboard.path(), None, &mut |_| {}), None);
-        assert_eq!(
-            config_dir(
-                switchboard.path(),
-                Some(account.path().to_path_buf()),
-                &mut |_| {}
-            ),
-            Some(account.path().to_path_buf())
-        );
-        assert_eq!(
-            config_dir(switchboard.path(), None, &mut |_| {}),
-            Some(account.path().to_path_buf()),
-            "a caller without CLAUDE_CONFIG_DIR, such as the tray, reuses the recorded account"
-        );
-        let other = tempfile::tempdir().unwrap();
-        assert_eq!(
-            config_dir(
-                switchboard.path(),
-                Some(other.path().to_path_buf()),
-                &mut |_| {}
-            ),
-            Some(other.path().to_path_buf())
-        );
-        assert_eq!(
-            config_dir(switchboard.path(), None, &mut |_| {}),
-            Some(other.path().to_path_buf()),
-            "the newest terminal launch replaces the record"
-        );
-    }
-
-    #[test]
-    fn an_account_that_cannot_be_recorded_comes_back_as_a_warning() {
-        let account = tempfile::tempdir().unwrap();
-        let blocker = tempfile::NamedTempFile::new().unwrap();
-        let mut warnings = Vec::new();
-        let found = config_dir(
-            blocker.path(),
-            Some(account.path().to_path_buf()),
-            &mut |text| warnings.push(text),
-        );
-        assert_eq!(found, Some(account.path().to_path_buf()));
-        assert_eq!(warnings.len(), 1, "warnings: {warnings:?}");
-        assert!(warnings[0].starts_with("the switchboard will not remember its Claude account"));
-    }
-
-    #[test]
-    fn switching_to_the_default_profile_forgets_the_recorded_account() {
-        let switchboard = tempfile::tempdir().unwrap();
-        let account = tempfile::tempdir().unwrap();
-        set_recorded_config_dir(switchboard.path(), Some(account.path())).unwrap();
-        assert_eq!(
-            config_dir(switchboard.path(), None, &mut |_| {}),
-            Some(account.path().to_path_buf())
-        );
-        set_recorded_config_dir(switchboard.path(), None).unwrap();
-        assert_eq!(config_dir(switchboard.path(), None, &mut |_| {}), None);
-        set_recorded_config_dir(switchboard.path(), None).unwrap();
-    }
-
-    #[test]
-    fn a_recorded_account_whose_folder_is_gone_or_blank_is_ignored() {
-        let switchboard = tempfile::tempdir().unwrap();
-        let record = switchboard.path().join(CONFIG_DIR_RECORD);
-        std::fs::write(&record, "  \n").unwrap();
-        assert_eq!(config_dir(switchboard.path(), None, &mut |_| {}), None);
-        std::fs::write(&record, switchboard.path().join("gone").to_str().unwrap()).unwrap();
-        assert_eq!(config_dir(switchboard.path(), None, &mut |_| {}), None);
     }
 
     #[test]

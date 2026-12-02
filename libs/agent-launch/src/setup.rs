@@ -103,8 +103,11 @@ pub fn claude_account_homes(path: &Path, user_home: &Path) -> Result<Vec<ClaudeA
             path.display()
         )
     })?;
-    let accounts = parse(&encoded).map_err(|error| anyhow!("{}: {error:#}", path.display()))?;
-    Ok(accounts
+    account_homes_in(&encoded, user_home).map_err(|error| anyhow!("{}: {error:#}", path.display()))
+}
+
+pub(crate) fn account_homes_in(encoded: &str, user_home: &Path) -> Result<Vec<ClaudeAccountHome>> {
+    Ok(parse(encoded)?
         .into_iter()
         .map(|account| ClaudeAccountHome {
             home: expand_home(&account.home, Some(user_home)),
