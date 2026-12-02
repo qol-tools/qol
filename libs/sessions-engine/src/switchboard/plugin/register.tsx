@@ -1264,6 +1264,10 @@ const pressRow = async ($: EngineInterface, agentId: string): Promise<void> => {
     await $.ui.view({ agentId })
     return
   }
+  await fillWriting($, list, entry)
+}
+
+const fillWriting = async ($: EngineInterface, list: Entry[], entry: Entry): Promise<void> => {
   const key = keyOf(entry)
   const { text } = await $.prompt.read()
   const typed = typedTarget(list, text)
@@ -5285,6 +5289,12 @@ export const register: Register = on => {
     }
     const open = (entry: Entry) => async () => {
       try {
+        const rows = await read($, board)
+        const live = viewedFork === undefined ? reachable(rows).find(one => one.agentId === entry.agentId) : undefined
+        if (live !== undefined && listedAgents(await $.agent.list().catch(() => [])).has(live.agentId)) {
+          await fillWriting($, rows, live)
+          return
+        }
         const viewed = await $.ui.view({ agentId: entry.agentId })
         if (viewed.deny === undefined) return
         if (entry.isWorking) {
