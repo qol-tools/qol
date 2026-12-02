@@ -5901,6 +5901,9 @@ test('the switchboard reads and sets the account new forks start on with fork_ac
   expect(runs.filter(run => run[0] === 'new-forks-account')).toEqual([['new-forks-account', 'clauded'], ['new-forks-account', 'claudedw']])
   hook.fails = true
   expect((await call({ new_forks: 'personal' })).deny).toBe('New forks stay on work: the account was not changed.')
+  hook.answer = undefined
+  expect((await call({ new_forks: 'work' })).deny).toMatch(/^The accounts could not be read/)
+  expect(runs.filter(run => run[0] === 'new-forks-account')).toHaveLength(3)
 })
 
 test('the accounts hook is read again when the board opens and once a minute, and the last good answer stays when a later read fails', async ($, on) => {

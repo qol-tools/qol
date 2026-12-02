@@ -4852,7 +4852,7 @@ export const register: Register = on => {
     const wanted = textField((e as unknown as Record<string, unknown>).new_forks)
     await loadAccounts($)
     const known = await read($, accountList)
-    if (known.accounts.length === 0) return { deny: `The accounts could not be read${accountsWhy === '' ? '' : ` (${accountsWhy})`}.` }
+    if (known.accounts.length === 0 || accountsWhy !== '') return { deny: `The accounts could not be read${accountsWhy === '' ? '' : ` (${accountsWhy})`}.` }
     if (wanted !== undefined) {
       const account = accountNamed(known, wanted)
       if (account === undefined) return { deny: `No account is named ${printable(oneLine(wanted))}. The accounts are ${known.accounts.map(one => `${one.name} (${one.label})`).join(', ')}.` }
