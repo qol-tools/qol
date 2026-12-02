@@ -6,12 +6,13 @@ use anyhow::{Context, Result};
 pub(super) const NAME: &str = "qol-switchboard";
 pub(super) const BOARD_TOOL: &str = "mcp__qol-switchboard__fork_board";
 pub(super) const RESUME_TOOL: &str = "mcp__qol-switchboard__resume_session";
+pub(super) const ACCOUNTS_TOOL: &str = "mcp__qol-switchboard__fork_accounts";
 pub(super) const BOARD_COMMAND: &str = "/board";
 const FOLDER: &str = "plugin";
 const MANIFEST: &str = r#"{
   "name": "qol-switchboard",
-  "version": "1.16.2",
-  "description": "Starts each switchboard fork in its project folder, files each fork's final report on the fork board beside the chat and logs it as a row in the chat without a switchboard turn, keeps the notice that the user resumed a fork out of the switchboard's context, runs each fork's pull request watcher under CLI Sessions, files a merged result without waking its fork, gives each fork any other watcher result, keeps each fork's identity, done mark and stop in one session record, brings each unfinished fork back into the agent list when the switchboard opens, hides each fork's agent list row while the board shows it, and draws a fork's workflow page above the fork list, in place of its detail, while that fork or one of its sub-forks is the one viewed or written to, sending a failed check's note to its fork as the user's words, and hands a problem a fork found outside its task to the fork that owns the topic or to a new fork of the switchboard's own.",
+  "version": "1.17.0",
+  "description": "Starts each switchboard fork in its project folder, files each fork's final report on the fork board beside the chat and logs it as a row in the chat without a switchboard turn, keeps the notice that the user resumed a fork out of the switchboard's context, runs each fork's pull request watcher under CLI Sessions, files a merged result without waking its fork, gives each fork any other watcher result, keeps each fork's identity, done mark and stop in one session record, brings each unfinished fork back into the agent list when the switchboard opens, hides each fork's agent list row while the board shows it, and draws a fork's workflow page above the fork list, in place of its detail, while that fork or one of its sub-forks is the one viewed or written to, sending a failed check's note to its fork as the user's words, hands a problem a fork found outside its task to the fork that owns the topic or to a new fork of the switchboard's own, and lets the switchboard read and set the Claude account new forks start on.",
   "types": "./types/index.d.ts"
 }
 "#;
@@ -229,6 +230,12 @@ mod tests {
         assert!(MODULE.contains(&format!("const RESUME = '{resume}'")));
         assert!(MODULE.contains("'adopt', '--conversations', conversations"));
         assert!(MODULE_TESTS.contains(RESUME_TOOL));
+        assert!(MODULE.contains(&format!("const ACCOUNTS_NAME = '{ACCOUNTS_TOOL}'")));
+        let accounts = ACCOUNTS_TOOL
+            .strip_prefix(&format!("mcp__{NAME}__"))
+            .unwrap();
+        assert!(MODULE.contains(&format!("const ACCOUNTS = '{accounts}'")));
+        assert!(MODULE_TESTS.contains(ACCOUNTS_TOOL));
         for needle in [
             "const HANDOFF_NAME = 'mcp__qol-switchboard__fork_handoff'",
             "on('tool.call', { tool: HANDOFF_NAME }, async ($, e) => {",

@@ -33,6 +33,9 @@ const NOT_STATED = 'not stated yet'
 const TASK_OWN = 'Only a fork states its own task: fork_task takes no fork to speak for.'
 const TASK_NO_ROW = 'The fork board has no row for this fork yet, so nothing was noted: call fork_task again after your next tool call.'
 const TASK_NEEDS = 'fork_task needs working_on and done_when, one plain sentence each.'
+const ACCOUNTS = 'fork_accounts'
+const ACCOUNTS_NAME = 'mcp__qol-switchboard__fork_accounts'
+const ACCOUNTS_OWN = 'Only the switchboard reads or sets the account new forks start on.'
 const HANDOFF = 'fork_handoff'
 const HANDOFF_NAME = 'mcp__qol-switchboard__fork_handoff'
 const HANDOFF_KEY_MAX = 24
@@ -2615,22 +2618,33 @@ const areAccountsDue = (now: number, maxAge: number): boolean => {
   return true
 }
 
-const pickNewForks = async ($: EngineInterface, name: string): Promise<void> => {
+const unchangedText = (was: Accounts): string => `New forks stay on ${was.accounts.find(one => one.name === was.newForks)?.label ?? was.newForks}: the account was not changed.`
+
+const setNewForks = async ($: EngineInterface, name: string): Promise<'set' | 'unknown' | 'failed'> => {
   accountsSeq += 1
   const was = await read($, accountList)
   const chosen = was.accounts.find(one => one.name === name)
-  if (chosen === undefined || name === was.newForks) return
+  if (chosen === undefined) return 'unknown'
+  if (name === was.newForks) return 'set'
   const program = await recordProgram($)
   const ran = program === undefined ? undefined : await $.process.run([program, 'sessions', 'switchboard', 'hook', 'new-forks-account', name], { cwd: folderOf(program), timeoutMs: ACCOUNTS_TIMEOUT_MS }).catch(() => undefined)
-  if (ran === undefined || ran.exitCode !== 0) {
-    $.ui.toast(`New forks stay on ${was.accounts.find(one => one.name === was.newForks)?.label ?? was.newForks}: the account was not changed.`)
-    return
-  }
+  if (ran === undefined || ran.exitCode !== 0) return 'failed'
   accountsSeq += 1
   await update($, accountList, all => ({ ...all, newForks: name }))
   accountsAt = 0
   $.ui.invalidate('ui.render')
+  return 'set'
 }
+
+const pickNewForks = async ($: EngineInterface, name: string): Promise<void> => {
+  const was = await read($, accountList)
+  if ((await setNewForks($, name)) === 'failed') $.ui.toast(unchangedText(was))
+}
+
+export const accountsText = (known: Accounts): string =>
+  known.accounts
+    .map(one => `${one.name} (${one.label})${one.name === known.newForks ? ': new forks start on it' : ''}${one.name === known.switchboard ? `${one.name === known.newForks ? ', and' : ':'} the switchboard runs on it` : ''}`)
+    .join('\n')
 
 type Admitted = { model: string } | { refused: string }
 
@@ -4335,6 +4349,16 @@ export const register: Register = on => {
         isDeferred: false,
       }),
         $.tool.register({
+        name: ACCOUNTS,
+        description:
+          "Lists the Claude accounts forks can run on, one per line as `<name> (<label>)`, and marks the one new forks start on when their prompt has no Account line and the one the switchboard itself runs on. With new_forks set, new forks start on that account from then on; the reply is the list after the change. Only the switchboard calls it.",
+        inputSchema: {
+          type: 'object',
+          properties: { new_forks: { type: 'string', description: 'The account new forks should start on, its name or its label exactly as the user wrote it, letter for letter; leave it out to only read the list.' } },
+        },
+        isDeferred: false,
+      }),
+        $.tool.register({
         name: HANDOFF,
         description:
           "Hands a problem the calling fork ran into outside its own task to the fork that owns its topic, once the user agreed in the calling fork's view to have it fixed. Only a fork the switchboard started calls it. The first call in a turn starts nothing: it answers with the open forks the switchboard started and what each works on. With to set to one of their key-names, that fork gets the problem in its own conversation. With key_name, friendly and project, in a later message of that turn once you read that answer, the switchboard starts a new fork of its own for the problem, not a sub-fork of the caller, so its pull requests are listed under its own row; a second call sent in the same message as another starts nothing, and the reply names the key-name the new fork got, which differs from key_name when an earlier fork used it. The receiving fork reads the problem as the calling fork's account, never as the user's words.",
@@ -4822,6 +4846,20 @@ export const register: Register = on => {
     const resumed = await resumeSession($, session)
     return resumed.isResumed ? { result: resumed.text } : { deny: resumed.reason }
   }).catch(() => ({ deny: 'The session could not be brought back as a fork.' }))
+
+  on('tool.call', { tool: ACCOUNTS_NAME }, async ($, e) => {
+    if (e.agentId !== undefined) return { deny: ACCOUNTS_OWN }
+    const wanted = textField((e as unknown as Record<string, unknown>).new_forks)
+    await loadAccounts($)
+    const known = await read($, accountList)
+    if (known.accounts.length === 0 || accountsWhy !== '') return { deny: `The accounts could not be read${accountsWhy === '' ? '' : ` (${accountsWhy})`}.` }
+    if (wanted !== undefined) {
+      const account = accountNamed(known, wanted)
+      if (account === undefined) return { deny: `No account is named ${printable(oneLine(wanted))}. The accounts are ${known.accounts.map(one => `${one.name} (${one.label})`).join(', ')}.` }
+      if ((await setNewForks($, account.name)) !== 'set') return { deny: unchangedText(known) }
+    }
+    return { result: accountsText(await read($, accountList)) }
+  }).catch(() => ({ deny: 'The accounts could not be read.' }))
 
   on('tool.call', { tool: TASK_NAME }, async ($, e) => {
     const agentId = e.agentId
