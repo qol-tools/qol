@@ -3228,10 +3228,19 @@ const readDone = async ($: EngineInterface, turn: Turn): Promise<TurnDone | unde
   }
 }
 
+const resultText = (line: string): string | undefined => {
+  try {
+    const row = JSON.parse(line) as { type?: unknown; result?: unknown }
+    return row.type === 'result' && typeof row.result === 'string' && row.result.trim() !== '' ? row.result : undefined
+  } catch {
+    return undefined
+  }
+}
+
 const failureLine = async ($: EngineInterface, turn: Turn, done: TurnDone): Promise<string> => {
   const text = await Promise.resolve($.fs.read(turn.log)).then(String, () => '')
   const lines: string[] = oneLine(text) === '' ? [] : text.split('\n').map(oneLine).filter(line => line !== '')
-  const line = [...lines].reverse().find(one => ERROR_LINE.test(one)) ?? lines.at(-1) ?? done.error ?? `the turn exited with ${done.exitCode ?? 'no exit code'}`
+  const line = [...lines].reverse().map(resultText).find(one => one !== undefined) ?? [...lines].reverse().find(one => ERROR_LINE.test(one)) ?? lines.at(-1) ?? done.error ?? `the turn exited with ${done.exitCode ?? 'no exit code'}`
   return clip(oneLine(line), 200)
 }
 

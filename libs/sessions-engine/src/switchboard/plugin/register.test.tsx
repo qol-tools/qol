@@ -6108,7 +6108,7 @@ test('a message to a headless fork runs another turn with fork-turn and never re
   expect(rig.sent).toEqual([])
 })
 
-test('done.json files the last reply of the fork as its report with the Haiku sort and leaves the fork idle, and a failed turn needs the user with the last error line of its log', async ($, on) => {
+test('done.json files the last reply of the fork as its report with the Haiku sort and leaves the fork idle, and a failed turn needs the user with its result text or else the last error line of its log', async ($, on) => {
   const rig = headlessRig(on)
   const { id } = await startOnWork($, rig)
   expect(rig.timers.length).toBeGreaterThan(0)
@@ -6123,6 +6123,10 @@ test('done.json files the last reply of the fork as its report with the Haiku so
   rig.files[`/data/sessions/fork-turns/${id}.log`] = 'starting\nError: not logged in on this account\n'
   await finishTurnWith(rig, id, { exit_code: 1, rows_added: 0 })
   expect(await boardOf($)).toContain(`work-fork: The headless turn failed: Error: not logged in on this account (needs the user, agent id ${id})`)
+  await $.tool.call({ tool: 'SendMessage', to: id, message: 'Once more.' })
+  rig.files[`/data/sessions/fork-turns/${id}.log`] = 'starting\n{"type":"result","is_error":true,"api_error_status":429,"result":"You\'ve hit your weekly limit · resets 1am"}\n'
+  await finishTurnWith(rig, id, { exit_code: 1, rows_added: 1 })
+  expect(await boardOf($)).toContain(`work-fork: The headless turn failed: You've hit your weekly limit · resets 1am (needs the user, agent id ${id})`)
 })
 
 test('a message sent while a headless turn runs is queued and sent when done.json appears, also when fork-turn refuses with its lock error', async ($, on) => {

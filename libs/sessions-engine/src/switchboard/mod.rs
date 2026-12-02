@@ -597,6 +597,12 @@ fn prepare(plan: &LaunchPlan, warn: &mut dyn FnMut(String)) -> Result<()> {
     std::fs::create_dir_all(&marks)
         .with_context(|| format!("failed to create {}", marks.display()))?;
     plugin::write(&plugin::dir(&plan.cwd))?;
+    for failure in paths::gather_conversations(&plan.config_home, &plan.cwd, &paths::claude_homes())
+    {
+        warn(format!(
+            "a switchboard conversation stays with another Claude account, so its forks are missing here: {failure}"
+        ));
+    }
     for failure in resume::unpin_forks(&plan.config_home, &plan.cwd) {
         warn(format!(
             "a fork keeps its worktree pin, so it cannot be resumed: {failure}"
