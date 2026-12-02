@@ -851,7 +851,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("    environment: versioning\n", prepare.split("    steps:", 1)[0])
         mint = named_step(prepare, "Mint the versioning app token", "      ")
         for contract in [
-            "uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510",
+            "uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
             "client-id: ${{ vars.VERSIONING_APP_CLIENT_ID }}",
             "private-key: ${{ secrets.VERSIONING_APP_PRIVATE_KEY }}",
             "permission-contents: write",
@@ -876,7 +876,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("persist-credentials: false", checkout)
         mint = named_step(job, "Mint the versioning app token", "      ")
         for contract in [
-            "uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510",
+            "uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
             "client-id: ${{ vars.VERSIONING_APP_CLIENT_ID }}",
             "private-key: ${{ secrets.VERSIONING_APP_PRIVATE_KEY }}",
         ]:

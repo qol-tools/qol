@@ -657,7 +657,7 @@ class WorkflowContractTests(unittest.TestCase):
         mint = WORKFLOW.split("- name: Mint the main gate app token\n", 1)[1].split("\n\n", 1)[0]
         for contract in [
             "if: vars.MAIN_GATE_APP_CLIENT_ID != ''",
-            "uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510",
+            "uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
             "client-id: ${{ vars.MAIN_GATE_APP_CLIENT_ID }}",
             "private-key: ${{ secrets.MAIN_GATE_APP_PRIVATE_KEY }}",
         ]:
