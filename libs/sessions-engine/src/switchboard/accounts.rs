@@ -342,14 +342,14 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["switchboard"], "claudedd");
         assert_eq!(value["new_forks"], "clauded");
+        let listed = &value["accounts"][1];
+        assert_eq!(listed["name"], "claudedd");
+        assert_eq!(listed["label"], "DeepMind Teams");
         assert_eq!(
-            value["accounts"][1],
-            json!({
-                "name": "claudedd",
-                "label": "DeepMind Teams",
-                "config_dir": Path::new("/Users/me").join(".claude-deepmind")
-            })
+            Path::new(listed["config_dir"].as_str().unwrap()),
+            Path::new("/Users/me/.claude-deepmind")
         );
+        assert_eq!(listed.as_object().unwrap().len(), 3);
         assert_eq!(value["accounts"].as_array().unwrap().len(), 3);
     }
 
