@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use super::hooks::{
     AGENT_ROWS, FORK_CONTEXT, PRE_AGENT, ROLE_REFRESH, ROLE_REFRESH_SLOTS, ROLE_REFRESH_SOURCES,
 };
-use super::plugin::{BOARD_TOOL, RESUME_TOOL};
+use super::plugin::{ACCOUNTS_TOOL, BOARD_TOOL, RESUME_TOOL};
 use super::resume::FORK_AGENT;
 use crate::agent_policy::{enforce_allowed_model, enforce_tool_model, DispatchPolicy};
 use crate::launch::LaunchDefaults;
@@ -150,7 +150,8 @@ fn definitions(fork: &ForkAgent) -> Map<String, Value> {
             "ToolSearch",
             SESSIONS_TOOLS,
             BOARD_TOOL,
-            RESUME_TOOL
+            RESUME_TOOL,
+            ACCOUNTS_TOOL
         ]),
     );
     let mut project_fork = Map::new();
@@ -474,7 +475,8 @@ mod tests {
                 "ToolSearch",
                 "mcp__sessions__*",
                 "mcp__qol-switchboard__fork_board",
-                "mcp__qol-switchboard__resume_session"
+                "mcp__qol-switchboard__resume_session",
+                "mcp__qol-switchboard__fork_accounts"
             ])
         );
         let worker = &agents["project-fork"];

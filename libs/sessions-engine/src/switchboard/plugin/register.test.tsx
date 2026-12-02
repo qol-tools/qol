@@ -5886,6 +5886,23 @@ test('under the list one line names the account new forks start on, which a choi
   await ui.unmount()
 })
 
+test('the switchboard reads and sets the account new forks start on with fork_accounts, by name or label, and a fork cannot', async ($, on) => {
+  const runs: string[][] = []
+  const hook: Hook = { answer: { ...ACCOUNTS, switchboard: 'claudedd', new_forks: 'claudedd' }, fails: false }
+  accountsEngine(on, runs, hook)
+  await accountsSession($)
+  const call = async (input: Record<string, unknown>) => (await $.tool.call({ tool: 'mcp__qol-switchboard__fork_accounts', ...input } as any)) as { result?: string; deny?: string }
+  expect((await call({})).result).toBe('clauded (personal)\nclaudedd (DeepMind Teams): new forks start on it, and the switchboard runs on it\nclaudedw (work)')
+  expect((await call({ agentId: 'f1', new_forks: 'clauded' })).deny).toBe('Only the switchboard reads or sets the account new forks start on.')
+  expect((await call({ new_forks: 'nobody' })).deny).toBe('No account is named nobody. The accounts are clauded (personal), claudedd (DeepMind Teams), claudedw (work).')
+  expect(runs.filter(run => run[0] === 'new-forks-account')).toEqual([])
+  expect((await call({ new_forks: 'clauded' })).result).toBe('clauded (personal): new forks start on it\nclaudedd (DeepMind Teams): the switchboard runs on it\nclaudedw (work)')
+  expect((await call({ new_forks: 'Work' })).result).toBe('clauded (personal)\nclaudedd (DeepMind Teams): the switchboard runs on it\nclaudedw (work): new forks start on it')
+  expect(runs.filter(run => run[0] === 'new-forks-account')).toEqual([['new-forks-account', 'clauded'], ['new-forks-account', 'claudedw']])
+  hook.fails = true
+  expect((await call({ new_forks: 'personal' })).deny).toBe('New forks stay on work: the account was not changed.')
+})
+
 test('the accounts hook is read again when the board opens and once a minute, and the last good answer stays when a later read fails', async ($, on) => {
   const runs: string[][] = []
   const clock = { now: 1_800_000_000_000 }
