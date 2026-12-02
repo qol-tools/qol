@@ -6551,7 +6551,7 @@ dependencies = [
 
 [[package]]
 name = "qol-cli-sessions"
-version = "0.184.0"
+version = "0.185.0"
 dependencies = [
  "anyhow",
  "gpui",
@@ -7065,7 +7065,7 @@ dependencies = [
 
 [[package]]
 name = "qol-lights"
-version = "1.88.0"
+version = "1.89.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
