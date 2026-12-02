@@ -511,7 +511,7 @@ mod tests {
             "{lead}"
         );
         assert!(
-            lead.contains(&format!("\ntools: [\"{}\",\"SendMessage\",\"TaskStop\",\"ToolSearch\",\"mcp__sessions__*\",\"mcp__qol-switchboard__fork_board\",\"mcp__qol-switchboard__resume_session\"]\n", agent_tool_for_forks())),
+            lead.contains(&format!("\ntools: [\"{}\",\"SendMessage\",\"TaskStop\",\"ToolSearch\",\"mcp__sessions__*\",\"mcp__qol-switchboard__fork_board\",\"mcp__qol-switchboard__resume_session\",\"mcp__qol-switchboard__fork_accounts\"]\n", agent_tool_for_forks())),
             "{lead}"
         );
         assert!(!lead.contains("prompt:"), "{lead}");
