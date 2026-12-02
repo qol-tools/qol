@@ -994,7 +994,7 @@ const persist = async ($: EngineInterface): Promise<void> => {
 const change = async ($: EngineInterface, fn: (list: Entry[]) => Entry[]): Promise<void> => {
   await ensureLoaded($)
   await regainRows($).catch(() => undefined)
-  await update($, board, list => fn(list ?? []).slice(-KEEP))
+  await update($, board, list => withinKeep(fn(list ?? [])))
   await persist($)
   await refreshStatus($)
 }
@@ -1356,7 +1356,16 @@ export const mergeBoards = (earlier: readonly unknown[], own: readonly unknown[]
     })
     .map(cutIfWorking)
     .reverse()
-  return [...carried, ...kept].slice(-KEEP)
+  return withinKeep([...carried, ...kept])
+}
+
+export const withinKeep = (rows: readonly Entry[]): Entry[] => {
+  let over = rows.length - KEEP
+  return rows.filter(row => {
+    if (over <= 0 || row.isDismissed !== true) return true
+    over -= 1
+    return false
+  })
 }
 
 const unstopped = ({ isStoppedByUser: _, isInterrupted: __, isDone: ___, isRunOver: ____, isClosed: _____, ...entry }: Entry): Entry => entry
