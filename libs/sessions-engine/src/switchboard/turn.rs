@@ -252,14 +252,31 @@ fn transcript_path(args: &TurnArgs) -> Result<PathBuf> {
     if !super::adopt::is_id(&args.conversation) {
         bail!("a conversation is named by letters, digits, - and _");
     }
+    let conversations = gathered_conversations(
+        &args.conversations,
+        &args.conversation,
+        &super::paths::claude_homes(),
+    );
     let transcript = fork_state::transcript_of(
-        &args
-            .conversations
-            .join(format!("{}.jsonl", args.conversation)),
+        &conversations.join(format!("{}.jsonl", args.conversation)),
         &args.fork,
     )
     .with_context(|| format!("`{}` is not an agent id", args.fork))?;
     Ok(transcript)
+}
+
+fn gathered_conversations(conversations: &Path, conversation: &str, homes: &[PathBuf]) -> PathBuf {
+    if conversations.join(conversation).is_dir() {
+        return conversations.to_path_buf();
+    }
+    let Some(name) = conversations.file_name() else {
+        return conversations.to_path_buf();
+    };
+    homes
+        .iter()
+        .map(|home| home.join("projects").join(name))
+        .find(|dir| dir.join(conversation).is_dir())
+        .unwrap_or_else(|| conversations.to_path_buf())
 }
 
 fn locate(args: &TurnArgs) -> Result<PathBuf> {
@@ -693,6 +710,7 @@ fn wait_for_turn(args: &TurnArgs, wait: &Wait) -> Result<()> {
         Ok(code) => (code, None),
         Err(error) => (None, Some(format!("{error:#}"))),
     };
+    let transcript = locate(args).unwrap_or(transcript);
     let (rows_added, fold_error) =
         match fold_back(&transcript, &account.config_dir, &cwd, wait, args) {
             Ok(added) => (added, None),
@@ -1001,5 +1019,20 @@ mod tests {
         lonely.push("--wait");
         assert!(parse(&to_args(&lonely)).is_err());
         assert!(parse(&to_args(&base[..4])).is_err());
+    }
+
+    #[test]
+    fn a_conversation_moved_to_another_account_is_found_there() {
+        let root = tempfile::tempdir().unwrap();
+        let personal = root.path().join("personal");
+        let deepmind = root.path().join("deepmind");
+        let named = root.path().join("personal/projects/-sb");
+        let moved = root.path().join("deepmind/projects/-sb");
+        fs::create_dir_all(moved.join("c1/subagents")).unwrap();
+        let homes = [personal, deepmind];
+        assert_eq!(gathered_conversations(&named, "c1", &homes), moved);
+        fs::create_dir_all(named.join("c1")).unwrap();
+        assert_eq!(gathered_conversations(&named, "c1", &homes), named);
+        assert_eq!(gathered_conversations(&named, "c2", &homes), named);
     }
 }
