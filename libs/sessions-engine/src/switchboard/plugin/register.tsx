@@ -1434,6 +1434,11 @@ export const withoutAccountLine = (prompt: string): string => {
   return at === undefined ? prompt : prompt.split('\n').filter((_, index) => index !== at).join('\n')
 }
 
+export const accountNote = (name: string | undefined, isDefault: boolean): string => {
+  const parts = [name, isDefault ? 'the default' : undefined].filter((part): part is string => part !== undefined)
+  return parts.length === 0 ? '' : `  ${parts.join(', ')}`
+}
+
 export const accountNamed = (known: Accounts, wanted: string): Account | undefined => {
   const typed = wanted.trim().toLowerCase()
   return known.accounts.find(one => one.name.toLowerCase() === typed) ?? known.accounts.find(one => one.label.toLowerCase() === typed)
@@ -5619,7 +5624,7 @@ export const register: Register = on => {
       return (
         <Text>
           <Text {...(name === known.switchboard ? {} : accountTone(name))}>{`${labelOf(name)} ▾`}</Text>
-          <Text dimColor>{`  ${name}${name === known.newForks ? ', the default' : ''}`}</Text>
+          <Text dimColor>{accountNote(labelOf(name) === name ? undefined : name, name === known.newForks)}</Text>
         </Text>
       )
     }

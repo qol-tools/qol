@@ -437,7 +437,7 @@ fn app() -> HeadlessApp {
             command(
                 "agents",
                 "Inspect and manage the agent home registry.",
-                "qol agents <list|current|add|remove|setup-path>",
+                "qol agents <list|current|add|remove|setup-path|default>",
                 "One registry file (agents.toml in the qol config directory) declares the agent homes this machine knows; see docs/agent-homes.md. The synced agent-setup.json declares the accounts; see docs/agent-setup.md.",
                 "Home rows, home ids, or confirmation lines on stdout; diagnostics on stderr.",
                 "Exits non-zero when a harness name or path is invalid or the registry file cannot be read or written.",
@@ -500,6 +500,18 @@ fn app() -> HeadlessApp {
                 )
                 .run_plain_text(|context| agents::setup_path_plain(context.args()))
                 .run_json(|context| agents::setup_path_json(context.args())),
+            )
+            .subcommand(
+                command(
+                    "default",
+                    "Print or set the Claude account new sessions and new forks start on.",
+                    "qol agents default [<account>] [--forks] [--all-pcs] [--unset] [--json]",
+                    "Without an account it prints both defaults and where each came from: this PC, all PCs, or built in, the account whose home is ~/.claude. A launch that names an account uses that one for itself only and saves nothing. With an account it saves that account for this PC, under this PC's device id in the synced agent-setup.json, or for every PC with --all-pcs, which another PC's own pick still overrides; --forks sets the account new switchboard forks start on, which otherwise follows the session account; --unset removes the saved pick at that scope. The account must be a Claude account in agent-setup.json, matched by its exact name; see docs/agent-setup.md.",
+                    "Two lines, `account  <name> (<purpose>) · <where>` and `forks    ...`, or {\"account\", \"forks\"} with --json, each holding name, purpose, home and source.",
+                    "Exits non-zero when the account is not a Claude account in agent-setup.json, a saved default names one that is gone, this PC's device id cannot be read for a this-PC pick, or the file cannot be read or written.",
+                )
+                .run_plain_text(|context| agents::default_plain(context.args()))
+                .run_json(|context| agents::default_json(context.args())),
             ),
         )
         .command(secrets::command())

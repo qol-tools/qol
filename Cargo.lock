@@ -6365,6 +6365,8 @@ dependencies = [
  "dirs 6.0.0",
  "log",
  "qol-config",
+ "qol-fs",
+ "qol-host-fixes",
  "qol-plugin-api",
  "qol-runtime",
  "qol-secrets",

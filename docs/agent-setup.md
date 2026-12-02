@@ -77,6 +77,8 @@ Sync rewrites a merged file with its keys sorted, so no reader may depend on the
 | `purpose` | account-profiles | Optional. A line describing the account; account-profiles asks for it when a person adds an account, and every reader accepts an account without one. |
 | `marketplaces` | account-profiles | The marketplace names the account uses; today the kitty marketplace refresh helper reads them. |
 | `launch.<harness>.env`, `.args` | account-profiles | Variables and argument words every launch of that harness gets. Sessions that qol starts do not get them yet. |
+| `defaults.claude.account`, `.forks` | qol | The account names new sessions and new switchboard forks start on, on every PC. See "Default account". |
+| `defaults.claude.devices.<device id>.account`, `.forks` | qol | The same picks for one PC only, which win over the shared ones on that PC. |
 
 Two accounts of one harness must not share a home.
 qol refuses to launch a home that two accounts name, and names both.
@@ -116,6 +118,34 @@ For each launch of claude with a config dir, qol takes the first of these that n
 
 During the move, `profiles.json` becomes output that account-profiles generates from this file, like its `init.sh`, for qol builds that do not read this file yet.
 Its first install creates this file from `profiles.json` when the file is missing, so every home that had a key keeps it.
+
+## Default account
+
+`defaults.claude` says which account a launch uses when it names none:
+
+```json
+"defaults": {
+  "claude": {
+    "account": "personal",
+    "forks": "personal",
+    "devices": { "<this PC's device id>": { "account": "work" } }
+  }
+}
+```
+
+A launch takes the first of these:
+
+1. An account the launch itself names, such as an `Account:` line on a fork. It counts for that launch only and is never saved.
+2. This PC's pick, under `devices` and this PC's device id, the same id `residency/residency.json` uses.
+3. The pick for all PCs.
+4. Built in: the account whose home is `~/.claude`, or that folder alone when no account names it.
+
+`forks` is the account new switchboard forks start on; without one, forks take the `account` chain above.
+A value is an account name, matched exactly; a name that is not a Claude account in this file refuses the launch and says where it was saved.
+A terminal's `CLAUDE_CONFIG_DIR` never changes a saved pick.
+
+`qol agents default` prints both picks with where each came from, and `qol agents default <name>` saves one for this PC; `--all-pcs` saves it for every PC, `--forks` sets the forks pick and `--unset` removes one.
+Picks go under this PC's device id by default because two PCs that change the same field before they sync stop the whole profile's sync, while each PC's own entry merges cleanly.
 
 ## Homes and keys per system
 

@@ -118,7 +118,7 @@ fn config_root() -> Option<PathBuf> {
         .or_else(qol_config::config_dir)
 }
 
-fn current_device_id() -> Result<String> {
+pub fn current_device_id() -> Result<String> {
     if let Some(raw) = std::env::var_os(DEVICE_ID_REMAP) {
         let id = raw.to_string_lossy().into_owned();
         if id.is_empty() {
