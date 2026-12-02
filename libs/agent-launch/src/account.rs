@@ -111,17 +111,23 @@ pub fn apply(
         return Ok(());
     }
     let login_file = crate::login::file_for(config_dir).filter(|path| path.is_file());
-    let configured: Vec<(String, ClaudeAccountSpec)> =
-        config_claude_accounts()?.into_iter().collect();
     let setup = crate::setup::path().map_or(Setup::Missing, |path| crate::setup::read(&path));
-    let caller = match login_file.as_deref() {
-        Some(file) => CallerLogin::File(file),
-        None if has_accounts(&configured, &setup) => CallerLogin::Cleared,
-        None => CallerLogin::Inherited,
-    };
     let Some(config_dir) = config_dir else {
+        let caller = match (login_file.as_deref(), config_claude_accounts()) {
+            (Some(file), _) => CallerLogin::File(file),
+            (None, Ok(configured)) => {
+                caller_login(None, &configured.into_iter().collect::<Vec<_>>(), &setup)
+            }
+            (None, Err(error)) => {
+                log::warn!("this launch keeps the login it inherited, because the Claude accounts in sessions.toml cannot be read: {error:#}");
+                CallerLogin::Inherited
+            }
+        };
         return wrap_caller_login(launch, lane_exec, caller);
     };
+    let configured: Vec<(String, ClaudeAccountSpec)> =
+        config_claude_accounts()?.into_iter().collect();
+    let caller = caller_login(login_file.as_deref(), &configured, &setup);
     let home = dirs::home_dir();
     let accounts = accounts_for(
         config_dir,
@@ -146,6 +152,18 @@ enum CallerLogin<'a> {
     File(&'a Path),
     Cleared,
     Inherited,
+}
+
+fn caller_login<'a>(
+    login_file: Option<&'a Path>,
+    configured: &[(String, ClaudeAccountSpec)],
+    setup: &Setup,
+) -> CallerLogin<'a> {
+    match login_file {
+        Some(file) => CallerLogin::File(file),
+        None if has_accounts(configured, setup) => CallerLogin::Cleared,
+        None => CallerLogin::Inherited,
+    }
 }
 
 fn has_accounts(configured: &[(String, ClaudeAccountSpec)], setup: &Setup) -> bool {
@@ -442,6 +460,23 @@ mod tests {
                 "abc"
             ]
         );
+    }
+
+    #[test]
+    fn a_recorded_caller_login_wins_and_otherwise_known_accounts_clear_the_inherited_one() {
+        let file = Path::new("/data/lane-logins/_");
+        assert!(matches!(
+            caller_login(Some(file), &accounts(), &Setup::Missing),
+            CallerLogin::File(path) if path == file
+        ));
+        assert!(matches!(
+            caller_login(None, &accounts(), &Setup::Missing),
+            CallerLogin::Cleared
+        ));
+        assert!(matches!(
+            caller_login(None, &[], &Setup::Missing),
+            CallerLogin::Inherited
+        ));
     }
 
     #[test]
