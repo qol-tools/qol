@@ -6,12 +6,13 @@ use anyhow::{Context, Result};
 pub(super) const NAME: &str = "qol-switchboard";
 pub(super) const BOARD_TOOL: &str = "mcp__qol-switchboard__fork_board";
 pub(super) const RESUME_TOOL: &str = "mcp__qol-switchboard__resume_session";
+pub(super) const ACCOUNTS_TOOL: &str = "mcp__qol-switchboard__fork_accounts";
 pub(super) const BOARD_COMMAND: &str = "/board";
 const FOLDER: &str = "plugin";
 const MANIFEST: &str = r#"{
   "name": "qol-switchboard",
-  "version": "1.14.0",
-  "description": "Starts each switchboard fork in its project folder, files each fork's final report on the fork board beside the chat and logs it as a row in the chat without a switchboard turn, keeps the notice that the user resumed a fork out of the switchboard's context, runs each fork's pull request watcher under CLI Sessions, files a merged result without waking its fork, gives each fork any other watcher result, keeps each fork's identity, done mark and stop in one session record, brings each unfinished fork back into the agent list when the switchboard opens, hides each fork's agent list row while the board shows it, and draws a fork's workflow page above the fork list, in place of its detail, while that fork or one of its sub-forks is the one viewed or written to, sending a failed check's note to its fork as the user's words.",
+  "version": "1.17.0",
+  "description": "Starts each switchboard fork in its project folder, files each fork's final report on the fork board beside the chat and logs it as a row in the chat without a switchboard turn, keeps the notice that the user resumed a fork out of the switchboard's context, runs each fork's pull request watcher under CLI Sessions, files a merged result without waking its fork, gives each fork any other watcher result, keeps each fork's identity, done mark and stop in one session record, brings each unfinished fork back into the agent list when the switchboard opens, hides each fork's agent list row while the board shows it, and draws a fork's workflow page above the fork list, in place of its detail, while that fork or one of its sub-forks is the one viewed or written to, sending a failed check's note to its fork as the user's words, hands a problem a fork found outside its task to the fork that owns the topic or to a new fork of the switchboard's own, and lets the switchboard read and set the Claude account new forks start on.",
   "types": "./types/index.d.ts"
 }
 "#;
@@ -84,6 +85,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn no_event_is_hooked_twice_without_a_matcher() {
+        let mut seen = std::collections::HashSet::new();
+        for line in MODULE.lines() {
+            let Some(rest) = line.trim_start().strip_prefix("on('") else {
+                continue;
+            };
+            let Some((event, after)) = rest.split_once('\'') else {
+                continue;
+            };
+            if after.starts_with(", async") || after.starts_with(", (") {
+                assert!(seen.insert(event), "on('{event}') is hooked twice without a matcher, which Claude Code refuses to load");
+            }
+        }
+        assert!(seen.contains("session.send"));
+    }
+
+    #[test]
     fn the_plugin_lives_in_the_switchboard_folder_and_names_itself() {
         assert_eq!(
             dir(Path::new("/data/sessions/switchboard")),
@@ -106,13 +124,13 @@ mod tests {
             "if (e.parentAgentId !== undefined && !mayMessage(list, e.parentAgentId, e.resume.agentId)) return { deny: FORK_TO_FORK }",
             "if (e.agentId !== undefined && CROSS_SESSION.test(e.tool)) return { deny: FORK_RESUME }",
             "const prompt = withLauncher(e.prompt, e.parentAgentId)",
-            "const claimed = await recordClaim($, e.description, cwd, parent)",
+            "(e.parentAgentId === undefined ? handoffClaims.get(e.description) : undefined) ?? (await recordClaim($, e.description, cwd, parent))",
             "if (claimed !== undefined && 'refused' in claimed) return { deny: claimed.refused }",
             "const spawnAs = { ...e, cwd, prompt, ...(model === undefined ? {} : { model }) }",
             "return next({ ...spawnAs, description: claimed.description })",
             "if (key !== undefined) await recordPart($, key, agentId)",
             "on('session.send', async ($, e, next) => {",
-            "mayMessage(await read($, board), e.agentId, e.to) ? next(e) : { isDelivered: false, reason: FORK_TO_FORK }",
+            "if (e.agentId !== undefined && !mayMessage(list, e.agentId, e.to)) return { isDelivered: false, reason: FORK_TO_FORK }",
             "next.called ? next(e) : { deny:",
             "const PROJECT = /^\\s*Project:\\s*(.+?)\\s*$/",
         ] {
@@ -192,7 +210,7 @@ mod tests {
             "if (last !== undefined && last.turnId !== turnId) return",
             "if (e.agentId !== undefined && !isHeld && !isKilledOnly(e.text)) {",
             "await fillLaunchers($).catch(() => undefined)",
-            "await messagesOf($, target)",
+            "await messagesOf($, agentId)",
             "...missingForks(rows, [...records.values()], await $.clock.now())",
             "<Text dimColor>{'writing to  '}</Text>",
             "on('prompt.change', async ($, e, next) => {",
@@ -212,6 +230,25 @@ mod tests {
         assert!(MODULE.contains(&format!("const RESUME = '{resume}'")));
         assert!(MODULE.contains("'adopt', '--conversations', conversations"));
         assert!(MODULE_TESTS.contains(RESUME_TOOL));
+        assert!(MODULE.contains(&format!("const ACCOUNTS_NAME = '{ACCOUNTS_TOOL}'")));
+        let accounts = ACCOUNTS_TOOL
+            .strip_prefix(&format!("mcp__{NAME}__"))
+            .unwrap();
+        assert!(MODULE.contains(&format!("const ACCOUNTS = '{accounts}'")));
+        assert!(MODULE_TESTS.contains(ACCOUNTS_TOOL));
+        for needle in [
+            "const HANDOFF_NAME = 'mcp__qol-switchboard__fork_handoff'",
+            "on('tool.call', { tool: HANDOFF_NAME }, async ($, e) => {",
+            "if (caller.launcher !== undefined) return { deny: HANDOFF_TOP_ONLY }",
+            "if (!wasShownEarlier(agentId)) {",
+            "if (e.agentId !== undefined) stepsStarted.set(e.agentId, { turnId: e.turnId, index: e.index })",
+            "const claimed = await recordClaim($, `${key}: ${words}`, project).catch(() => undefined)",
+            "const started = await $.agent.spawn(handoffSpawn(keyOf(caller), description, project, problem))",
+            "for (const handoff of handoffsWaiting.splice(0)) await startHandoff($, handoff)",
+        ] {
+            assert!(MODULE.contains(needle), "{needle}");
+        }
+        assert!(MODULE_TESTS.contains("mcp__qol-switchboard__fork_handoff"));
         for retired in [
             "Recommend(?:ed)?",
             "<kind>: <headline>",

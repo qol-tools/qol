@@ -3,13 +3,11 @@ use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, App, Context, ElementId, IntoElement, RenderOnce, Task, Window};
 
-pub const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 30);
-
 #[derive(IntoElement)]
 pub struct ActivityAnimation {
     id: ElementId,
     active: bool,
-    interval: Duration,
+    interval: Option<Duration>,
     child: AnyElement,
 }
 
@@ -18,31 +16,32 @@ impl ActivityAnimation {
         Self {
             id: id.into(),
             active,
-            interval: FRAME_INTERVAL,
+            interval: None,
             child: child.into_any_element(),
         }
     }
 
     pub fn interval(mut self, interval: Duration) -> Self {
-        self.interval = interval;
+        self.interval = Some(interval);
         self
     }
 }
 
 #[derive(Default)]
-struct FrameClock {
+struct StepClock {
     pending: bool,
     task: Option<Task<()>>,
 }
 
-impl FrameClock {
-    fn schedule(&mut self, interval: Duration, cx: &mut Context<Self>) {
+impl StepClock {
+    fn schedule(&mut self, pace: Duration, cx: &mut Context<Self>) {
         if self.pending {
             return;
         }
         self.pending = true;
+        let delay = until_next_slot(origin().elapsed(), pace);
         self.task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(interval).await;
+            cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |clock, cx| {
                 clock.pending = false;
                 cx.notify();
@@ -54,24 +53,39 @@ impl FrameClock {
 impl RenderOnce for ActivityAnimation {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         if self.active {
-            let interval = if crate::motion::moving() {
+            let pace = if crate::motion::moving() {
                 self.interval
             } else {
-                crate::motion::RECHECK
+                Some(crate::motion::RECHECK)
             };
-            let clock = window.use_keyed_state(self.id, cx, |_, _| FrameClock::default());
-            clock.update(cx, |clock, cx| clock.schedule(interval, cx));
+            match pace {
+                None => window.request_animation_frame(),
+                Some(pace) => {
+                    let clock = window.use_keyed_state(self.id, cx, |_, _| StepClock::default());
+                    clock.update(cx, |clock, cx| clock.schedule(pace, cx));
+                }
+            }
         }
         self.child
     }
+}
+
+fn origin() -> Instant {
+    static START: OnceLock<Instant> = OnceLock::new();
+    *START.get_or_init(Instant::now)
+}
+
+fn until_next_slot(elapsed: Duration, pace: Duration) -> Duration {
+    let pace = pace.as_nanos().max(1);
+    let left = pace - elapsed.as_nanos() % pace;
+    Duration::from_nanos(u64::try_from(left).unwrap_or(u64::MAX))
 }
 
 pub(crate) fn progress_of(cycle: Duration) -> f32 {
     if !crate::motion::moving() {
         return 0.0;
     }
-    static START: OnceLock<Instant> = OnceLock::new();
-    cycle_progress(START.get_or_init(Instant::now).elapsed(), cycle)
+    cycle_progress(origin().elapsed(), cycle)
 }
 
 fn cycle_progress(elapsed: Duration, cycle: Duration) -> f32 {
@@ -91,5 +105,32 @@ mod tests {
                     < 0.001
             );
         }
+    }
+
+    #[test]
+    fn a_step_waits_until_the_next_slot_boundary() {
+        let pace = Duration::from_millis(150);
+        for (millis, wait) in [
+            (0, 150),
+            (1, 149),
+            (149, 1),
+            (150, 150),
+            (299, 1),
+            (1205, 145),
+        ] {
+            assert_eq!(
+                until_next_slot(Duration::from_millis(millis), pace),
+                Duration::from_millis(wait),
+                "at {millis} ms"
+            );
+        }
+    }
+
+    #[test]
+    fn a_zero_pace_waits_one_nanosecond() {
+        assert_eq!(
+            until_next_slot(Duration::from_millis(5), Duration::ZERO),
+            Duration::from_nanos(1)
+        );
     }
 }

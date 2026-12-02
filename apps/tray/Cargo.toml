@@ -1,6 +1,6 @@
 [package]
 name = "qol-tray"
-version = "3.156.0"
+version = "3.161.0"
 edition = "2021"
 description = "Quality of Life Tray - Pluggable system tray daemon for utility scripts"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -135,8 +135,10 @@ qol-theme.workspace = true
 workspace-hack.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+qol-host-session.workspace = true
 gtk = "0.18"
 qol-desktop-settings.workspace = true
+qol-windowing.workspace = true
 x11rb = { workspace = true, features = ["allow-unsafe-code"] }
 evdev = "0.13"
 # Git sync (libgit2 bindings; vendored so the host needs no system git)

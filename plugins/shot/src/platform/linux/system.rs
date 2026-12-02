@@ -3,9 +3,6 @@ use anyhow::Result;
 use qol_audio::devices::{self, Device, Direction};
 use qol_config::contract::{audio_device_picture, AudioDirection};
 use qol_headless::DoctorCheckResult;
-use std::env;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
 use x11rb::connection::Connection;
 
 pub fn platform_supported_check() -> DoctorCheckResult {
@@ -20,7 +17,7 @@ pub fn required_binaries_check() -> DoctorCheckResult {
     let missing = required
         .iter()
         .copied()
-        .filter(|name| resolve_command(name).is_none())
+        .filter(|name| qol_process::locate(name).is_err())
         .collect::<Vec<_>>();
 
     if missing.is_empty() {
@@ -72,32 +69,6 @@ fn external_services_result(
         .with_fix("Run qol-shot in an authorized X11 or XWayland graphical session.")
         .with_details(details),
     }
-}
-
-pub(super) fn resolve_command(command: &str) -> Option<PathBuf> {
-    command_search_dirs()
-        .into_iter()
-        .map(|dir| dir.join(command))
-        .find(|path| is_executable_file(path))
-}
-
-fn command_search_dirs() -> Vec<PathBuf> {
-    let mut dirs = env::var_os("PATH")
-        .map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
-        .unwrap_or_default();
-    dirs.extend([
-        PathBuf::from("/usr/bin"),
-        PathBuf::from("/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ]);
-    dirs
-}
-
-fn is_executable_file(path: &Path) -> bool {
-    let Ok(metadata) = path.metadata() else {
-        return false;
-    };
-    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
 }
 
 pub fn list_audio_sources() -> Vec<AudioDevice> {

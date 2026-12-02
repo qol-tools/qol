@@ -175,6 +175,7 @@ pub(crate) fn run() -> Result<()> {
     hotkeys::release_held_keys();
     if owns_host_surface {
         features::host_defaults::release_portable_on_exit();
+        features::compositor_sync::release_on_exit();
         log_binding_restore("shutdown", hotkeys::restore_desktop_bindings());
     }
     if let Err(error) = &outcome {
@@ -384,6 +385,7 @@ async fn async_init_inner(
     };
     if !shadow_generation && !rolling_restart {
         run_startup_doctor();
+        qol_tray::features::compositor_sync::spawn_startup_report();
     }
     let launch_pull_factory = if !shadow_generation && !rolling_restart {
         let sync_for_pull = Arc::clone(&sync_service);

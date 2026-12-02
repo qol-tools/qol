@@ -1,12 +1,13 @@
 use anyhow::{Context, Result};
 use qol_profile_sync::{
     backup_file_path, build_status, ensure_sync_dirs, filename_string, list_backup_entries,
-    load_state_file, load_toggles, merge_profile, merge_profile_with, mergeable_path, now_rfc3339,
+    load_state_file, load_toggles, merge_profile, merge_profile_with, mergeable_path,
+    migrate_profile_schema, now_rfc3339,
     promote::{promote_clone_git_dir, promotion_scope, promotion_scope_label, PromotionScope},
-    reconcile, repair_profile_schema, retry_while_remote_moves, save_state_file, save_toggles,
-    ConflictChoice, FieldConflict, GitRepo, ProfileSnapshot, PullOutcome, ResolvableConflict, Side,
-    SignatureSpec, SyncActionResult, SyncBackupEntry, SyncBackupPreview, SyncConnectRequest,
-    SyncIncident, SyncIncidentKind, SyncLock, SyncPaths, SyncStateFile, SyncStatus, SyncToggles,
+    reconcile, retry_while_remote_moves, save_state_file, save_toggles, ConflictChoice,
+    FieldConflict, GitRepo, ProfileSnapshot, PullOutcome, ResolvableConflict, Side, SignatureSpec,
+    SyncActionResult, SyncBackupEntry, SyncBackupPreview, SyncConnectRequest, SyncIncident,
+    SyncIncidentKind, SyncLock, SyncPaths, SyncStateFile, SyncStatus, SyncToggles,
 };
 use qol_sync::Mutex;
 use std::path::{Path, PathBuf};
@@ -906,7 +907,7 @@ fn push_profile_changes(
     let repo = GitRepo::open(repo_path)?;
     qol_profile_sync::ensure_gitignore(repo_path)
         .with_context(|| format!("write {}/.gitignore", repo_path.display()))?;
-    repair_profile_schema_under_guard(repo_path)?;
+    migrate_profile_under_guard(repo_path)?;
     repo.commit_all(reason, &SignatureSpec::default_for_app())?;
     let mut applied_remote = false;
     retry_while_remote_moves(|| {
@@ -1077,7 +1078,7 @@ fn write_merged_profile(repo_path: &Path, merged: &BTreeMap<String, Value>) -> R
         std::fs::write(&path, format!("{text}\n"))
             .with_context(|| format!("write merged {}", path.display()))?;
     }
-    repair_profile_schema(repo_path)?;
+    migrate_profile_schema(repo_path)?;
     Ok(())
 }
 
@@ -1110,7 +1111,7 @@ fn commit_profile_schema_repair(
     repo: &GitRepo,
     token: Option<&str>,
 ) -> Result<()> {
-    if !repair_profile_schema_under_guard(repo_path)? {
+    if !migrate_profile_under_guard(repo_path)? {
         return Ok(());
     }
     let commit = repo.commit_all("repair profile schema", &SignatureSpec::default_for_app())?;
@@ -1120,11 +1121,11 @@ fn commit_profile_schema_repair(
     Ok(())
 }
 
-fn repair_profile_schema_under_guard(repo_path: &Path) -> Result<bool> {
+fn migrate_profile_under_guard(repo_path: &Path) -> Result<bool> {
     let schema_changed = {
         let profile_guard = crate::plugins::config::profile_config_write_guard_unmarked();
         let _mutation = crate::plugins::config::begin_runtime_config_global_mutation();
-        let changed = repair_profile_schema(repo_path)?;
+        let changed = migrate_profile_schema(repo_path)?;
         if changed {
             let generation =
                 profile_guard.mark_changed(crate::plugins::config::ProfileConfigInvalidation::All);

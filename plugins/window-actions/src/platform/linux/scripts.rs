@@ -147,37 +147,15 @@ pub fn center_script(config: &crate::config::WindowActionsConfig) -> String {
 }
 
 pub fn move_monitor_left_script() -> String {
-    focused_window_script(
-        r#"
-        const beforeRect = win.get_frame_rect();
-        const beforeWorkArea = win.get_work_area_current_monitor();
-        const beforeMonitor = win.get_monitor();
-
-        const widthRatio = beforeRect.width / beforeWorkArea.width;
-        const heightRatio = beforeRect.height / beforeWorkArea.height;
-        const xRatio = (beforeRect.x - beforeWorkArea.x) / beforeWorkArea.width;
-        const yRatio = (beforeRect.y - beforeWorkArea.y) / beforeWorkArea.height;
-
-        const numMonitors = global.display.get_n_monitors();
-        const prevMonitor = (beforeMonitor - 1 + numMonitors) % numMonitors;
-
-        win.move_to_monitor(prevMonitor);
-
-        const afterWorkArea = win.get_work_area_current_monitor();
-        const newWidth = Math.floor(afterWorkArea.width * widthRatio);
-        const newHeight = Math.floor(afterWorkArea.height * heightRatio);
-        const newX = afterWorkArea.x + Math.floor(afterWorkArea.width * xRatio);
-        const newY = afterWorkArea.y + Math.floor(afterWorkArea.height * yRatio);
-
-        win.move_resize_frame(true, newX, newY, newWidth, newHeight);
-
-        'Moved from monitor ' + beforeMonitor + ' to ' + prevMonitor + ' | fullscreen=' + win.is_fullscreen();
-"#,
-    )
+    move_monitor_script(-1)
 }
 
 pub fn move_monitor_right_script() -> String {
-    focused_window_script(
+    move_monitor_script(1)
+}
+
+fn move_monitor_script(delta: i32) -> String {
+    let body = format!(
         r#"
         const beforeRect = win.get_frame_rect();
         const beforeWorkArea = win.get_work_area_current_monitor();
@@ -189,9 +167,19 @@ pub fn move_monitor_right_script() -> String {
         const yRatio = (beforeRect.y - beforeWorkArea.y) / beforeWorkArea.height;
 
         const numMonitors = global.display.get_n_monitors();
-        const nextMonitor = (beforeMonitor + 1) % numMonitors;
+        const leftToRight = [];
+        for (let index = 0; index < numMonitors; index++) {{
+            leftToRight.push(index);
+        }}
+        leftToRight.sort((a, b) => {{
+            const first = global.display.get_monitor_geometry(a);
+            const second = global.display.get_monitor_geometry(b);
+            return first.x - second.x || first.y - second.y;
+        }});
+        const beforePlace = leftToRight.indexOf(beforeMonitor);
+        const targetMonitor = leftToRight[(beforePlace + {delta} + numMonitors) % numMonitors];
 
-        win.move_to_monitor(nextMonitor);
+        win.move_to_monitor(targetMonitor);
 
         const afterWorkArea = win.get_work_area_current_monitor();
         const newWidth = Math.floor(afterWorkArea.width * widthRatio);
@@ -201,9 +189,10 @@ pub fn move_monitor_right_script() -> String {
 
         win.move_resize_frame(true, newX, newY, newWidth, newHeight);
 
-        'Moved from monitor ' + beforeMonitor + ' to ' + nextMonitor + ' | fullscreen=' + win.is_fullscreen();
-"#,
-    )
+        'Moved from monitor ' + beforeMonitor + ' to ' + targetMonitor + ' | fullscreen=' + win.is_fullscreen();
+"#
+    );
+    focused_window_script(&body)
 }
 
 #[cfg(test)]
@@ -261,6 +250,36 @@ mod tests {
             ("move_monitor_left_script", move_monitor_left_script()),
             ("move_monitor_right_script", move_monitor_right_script()),
         ]
+    }
+
+    #[test]
+    fn monitor_moves_step_through_monitors_in_screen_order() {
+        let cases = [
+            (
+                "left",
+                move_monitor_left_script(),
+                "(beforePlace + -1 + numMonitors)",
+            ),
+            (
+                "right",
+                move_monitor_right_script(),
+                "(beforePlace + 1 + numMonitors)",
+            ),
+        ];
+        for (direction, script, step) in cases {
+            assert!(
+                script.contains("return first.x - second.x || first.y - second.y;"),
+                "{direction}: monitors must be ordered by where they sit on the desktop\n{script}",
+            );
+            assert!(
+                script.contains(step),
+                "{direction}: the step must be taken in that order, not in Muffin's index order\n{script}",
+            );
+            assert!(
+                script.contains("win.move_to_monitor(targetMonitor);"),
+                "{direction}: the window must move to the monitor picked from that order\n{script}",
+            );
+        }
     }
 
     #[test]

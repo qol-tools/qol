@@ -25,7 +25,7 @@ pub use registry::{
     VERIFIED_IMAGE_PROVENANCE,
 };
 pub use report::{
-    parse_report, read_report, read_report_checked, repair_legacy_cleanup_report, CleanupState,
+    migrate_legacy_cleanup_report, parse_report, read_report, read_report_checked, CleanupState,
     LegacyCleanupRepair, ReportKind, ReportStatus, RunConcern, RunReport, RunSummary,
 };
 pub use resources::validate_run_id;

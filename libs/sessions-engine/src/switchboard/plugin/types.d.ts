@@ -50,6 +50,12 @@ export type PullDetail = {
   title?: string
 }
 
+export type Account = { name: string; label: string }
+
+export type Accounts = { switchboard: string | undefined; newForks: string; accounts: Account[] }
+
+export type StrayPull = { url: string; number: number; author: string; detail: PullDetail }
+
 export type ModelChoice = { model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; at: number }
 
 export type ModelSeen = { model: string; effort?: string; at: number }
@@ -94,6 +100,7 @@ declare module 'claude-code' {
       modelChoices: Record<string, ModelChoice>
       modelsSeen: Record<string, ModelSeen>
       forkStates: Record<string, RunState>
+      accounts: Accounts
       idleShown: boolean
       closedShown: boolean
       focusDoing: Doing

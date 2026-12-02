@@ -13,7 +13,7 @@ use qol_gpui::kit::kit;
 use qol_gpui::theme::{translucent, Alpha, LINE};
 
 use super::drag::{self, Carry};
-use super::{ExplorerView, PUMP};
+use super::ExplorerView;
 use crate::listing::Entry;
 use crate::ui::browse::{Browser, Selection};
 use crate::ui::gesture::{
@@ -59,6 +59,7 @@ struct Press {
     base: Option<Selection>,
     carry: Option<Carry>,
     touched: Option<Vec<usize>>,
+    edged_at: Cell<Option<Instant>>,
 }
 
 impl Press {
@@ -133,6 +134,7 @@ impl ExplorerView {
             base: None,
             carry: None,
             touched: None,
+            edged_at: Cell::new(None),
         });
         if on_row {
             self.after(serial, CHARGE_FROM, |view, cx| view.begin_charge(cx), cx);
@@ -159,7 +161,6 @@ impl ExplorerView {
                 press.keep_base(&self.browser);
                 self.browser.end_range();
                 self.update_box(cx);
-                self.scroll_at_edges(cx);
             }
             (Move::Stay, Phase::Boxing) => self.update_box(cx),
             (Move::Stay, Phase::Lifted) => {
@@ -250,7 +251,7 @@ impl ExplorerView {
         }
     }
 
-    pub(super) fn animate_press(&self, window: &mut Window) {
+    pub(super) fn animate_press(&self, window: &mut Window, cx: &mut Context<Self>) {
         let charging = self
             .pressing
             .active
@@ -259,6 +260,35 @@ impl ExplorerView {
         if charging {
             window.request_animation_frame();
         }
+        if let Some(serial) = self.edge_scrolling() {
+            window.request_animation_frame();
+            let view = cx.weak_entity();
+            window.on_next_frame(move |_, cx| {
+                let _ = view.update(cx, |view, cx| view.edge_scrolled(serial, cx));
+            });
+        }
+    }
+
+    fn edge_scrolling(&self) -> Option<u64> {
+        let press = self
+            .pressing
+            .active
+            .as_ref()
+            .filter(|press| press.hold.phase() == Phase::Boxing)?;
+        let outside = self.edge_distance(press) != 0.0;
+        if !outside {
+            press.edged_at.set(None);
+        }
+        outside.then_some(press.serial)
+    }
+
+    fn edge_distance(&self, press: &Press) -> f32 {
+        let area = self.pressing.area.get();
+        gesture::outside(
+            f32::from(press.pointer.y),
+            f32::from(area.top()),
+            f32::from(area.bottom()),
+        )
     }
 
     pub(super) fn marquee_box(&self) -> Option<Div> {
@@ -411,41 +441,19 @@ impl ExplorerView {
         cx.notify();
     }
 
-    fn scroll_at_edges(&self, cx: &mut Context<Self>) {
-        let Some(serial) = self.pressing.active.as_ref().map(|press| press.serial) else {
-            return;
-        };
-        cx.spawn(async move |view: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let mut last = Instant::now();
-            loop {
-                cx.background_executor().timer(PUMP).await;
-                let now = Instant::now();
-                let elapsed = now.saturating_duration_since(last);
-                last = now;
-                let kept = view.update(cx, |view, cx| view.edge_scrolled(serial, elapsed, cx));
-                if !matches!(kept, Ok(true)) {
-                    return;
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn edge_scrolled(&mut self, serial: u64, elapsed: Duration, cx: &mut Context<Self>) -> bool {
+    fn edge_scrolled(&mut self, serial: u64, cx: &mut Context<Self>) {
         let Some(press) = self
             .pressing
             .active
             .as_ref()
             .filter(|press| press.serial == serial && press.hold.phase() == Phase::Boxing)
         else {
-            return false;
+            return;
         };
-        let area = self.pressing.area.get();
-        let distance = gesture::outside(
-            f32::from(press.pointer.y),
-            f32::from(area.top()),
-            f32::from(area.bottom()),
-        );
+        let distance = self.edge_distance(press);
+        let now = Instant::now();
+        let last = press.edged_at.replace(Some(now));
+        let elapsed = last.map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
         let step = gesture::edge_step(distance, elapsed.as_secs_f32());
         let scroll = self.scroll_offset();
         let next = (scroll + step).clamp(0.0, self.max_scroll());
@@ -453,7 +461,6 @@ impl ExplorerView {
             self.set_scroll(next);
             self.update_box(cx);
         }
-        true
     }
 }
 

@@ -25,9 +25,12 @@ pub(super) enum ForkState {
     Idle,
 }
 
+pub(super) fn is_agent_id(agent_id: &str) -> bool {
+    !agent_id.is_empty() && agent_id.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
 pub(super) fn transcript_of(conversation: &Path, agent_id: &str) -> Option<PathBuf> {
-    let plain = !agent_id.is_empty() && agent_id.chars().all(|c| c.is_ascii_alphanumeric());
-    plain.then(|| {
+    is_agent_id(agent_id).then(|| {
         conversation
             .with_extension("")
             .join(SUBAGENTS)
@@ -77,7 +80,7 @@ pub(super) fn meta_of(transcript: &Path) -> Option<serde_json::Value> {
     serde_json::from_slice(&fs::read(meta_path(transcript)).ok()?).ok()
 }
 
-fn meta_path(transcript: &Path) -> PathBuf {
+pub(super) fn meta_path(transcript: &Path) -> PathBuf {
     transcript.with_extension(META_SUFFIX.trim_start_matches('.'))
 }
 

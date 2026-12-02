@@ -18,6 +18,7 @@ use crate::deck;
 use crate::key::Key;
 use crate::kit::kit;
 use crate::scrollbar::{ScrollSource, OVERFLOW_FADE_HEIGHT};
+use crate::surface::SurfaceDismisser;
 
 use super::components::{
     qr_block, qr_heights, settings_busy_message, settings_destroy_label_group, settings_message,
@@ -54,13 +55,14 @@ pub(super) fn factory(
 ) -> CustomPanelFactory {
     Rc::new(move |context: CustomPanelContext, cx: &mut App| {
         let CustomPanelContext {
+            dismisser,
             on_back,
             notify,
             on_change,
-            ..
         } = context;
         let (heading, spec, runtime) = (heading.clone(), spec.clone(), runtime.clone());
-        let view = cx.new(|cx| PagesView::new(heading, spec, runtime, on_back, notify, cx));
+        let view =
+            cx.new(|cx| PagesView::new(heading, spec, runtime, dismisser, on_back, notify, cx));
         CustomPanelView::new(view, on_change, cx)
     })
 }
@@ -70,6 +72,7 @@ pub(super) struct PagesView {
     heading: String,
     spec: PagesSpec,
     runtime: SettingsRuntime,
+    dismisser: SurfaceDismisser,
     on_back: CustomPanelCallback,
     notify: CustomPanelNotifier,
     pages: Option<Pages>,
@@ -97,6 +100,7 @@ impl PagesView {
         heading: String,
         spec: PagesSpec,
         runtime: SettingsRuntime,
+        dismisser: SurfaceDismisser,
         on_back: CustomPanelCallback,
         notify: CustomPanelNotifier,
         cx: &mut Context<Self>,
@@ -116,6 +120,7 @@ impl PagesView {
             heading,
             spec,
             runtime,
+            dismisser,
             on_back,
             notify,
             pages: None,
@@ -241,7 +246,7 @@ impl PagesView {
     }
 
     fn start_polling(&mut self, cx: &mut Context<Self>) {
-        if self.poller.is_some() {
+        if self.poller.is_some() || !self.dismisser.is_visible() {
             return;
         }
         let interval = self.runtime.query_interval(&self.spec.query);
@@ -250,7 +255,15 @@ impl PagesView {
             async move {
                 loop {
                     cx.background_executor().timer(interval).await;
-                    if this.update(&mut cx, |view, cx| view.load(cx)).is_err() {
+                    let shown = this.update(&mut cx, |view, cx| {
+                        if !view.dismisser.is_visible() {
+                            view.poller = None;
+                            return false;
+                        }
+                        view.load(cx);
+                        true
+                    });
+                    if !matches!(shown, Ok(true)) {
                         break;
                     }
                 }
@@ -605,7 +618,7 @@ impl PagesView {
         let selected = front && place.selected.is_some() && place.index == index;
         let ground = RowGround::of(selected, focused);
         if let Some(Control::Qr(url)) = &row.control {
-            return self.render_qr(row, url, index, selected && focused, front, spinner_id);
+            return self.render_qr(row, url, index, selected && focused, front, cx);
         }
         let busy = row.busy
             || self
@@ -653,7 +666,20 @@ impl PagesView {
             ),
             Some(Control::Check) => values.child(SettingsTick::new(ground, kit)),
             Some(Control::Feature { on, .. }) => {
-                values.child(SettingsFeature::new(*on, None, ground, kit))
+                let now = *on;
+                let feature = SettingsFeature::new(now, None, ground, kit);
+                values.child(if front {
+                    feature.on_toggle(
+                        ("settings-pages-switch", index),
+                        cx.listener(move |view, _, _, cx| {
+                            view.select(index);
+                            view.switch(!now, cx);
+                            cx.notify();
+                        }),
+                    )
+                } else {
+                    feature
+                })
             }
             Some(Control::Qr(_)) | None => values,
         };
@@ -671,11 +697,12 @@ impl PagesView {
             .destroys(destroys)
             .attention(row.attention)
             .dimmed(row.dim)
+            .on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)))
+            .clickable(front)
             .child(label)
             .child(values);
         if front {
             element = element.child(deck::bounds_recorder(Rc::clone(&self.row_bounds), index));
-            element = element.on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)));
         }
         element.into_any_element()
     }
@@ -687,8 +714,9 @@ impl PagesView {
         index: usize,
         highlighted: bool,
         front: bool,
-        spinner_id: &'static str,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
+        let [_, _, spinner_id, _] = if front { FRONT_IDS } else { CLOSING_IDS };
         let (modules, error) = match self.codes.get(url) {
             Some(Ok(modules)) => (modules.as_slice(), None),
             Some(Err(error)) => (&[][..], Some(error.as_str())),
@@ -714,6 +742,8 @@ impl PagesView {
         let block = block.relative();
         if front {
             block
+                .id(("settings-pages-qr", index))
+                .on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)))
                 .child(deck::bounds_recorder(Rc::clone(&self.row_bounds), index))
                 .into_any_element()
         } else {
@@ -953,20 +983,19 @@ impl Render for PagesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.subscriptions.is_empty() {
             self.subscriptions
-                .push(cx.on_blur(&self.focus, window, |view, _, cx| view.suspend(cx)));
-            self.subscriptions
-                .push(cx.observe_window_activation(window, |view, window, cx| {
-                    if !window.is_window_active() {
+                .push(cx.on_blur(&self.focus, window, |view, window, cx| {
+                    if window.is_window_active() {
                         view.suspend(cx);
                     }
-                    cx.notify();
                 }));
+            self.subscriptions
+                .push(cx.observe_window_activation(window, |_, _, cx| cx.notify()));
         }
         let focused = self.focus.is_focused(window);
         if !self.asked {
             self.load(cx);
         }
-        if focused && window.is_window_active() {
+        if focused {
             self.start_polling(cx);
         }
         self.sync_selection();

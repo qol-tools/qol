@@ -1,6 +1,4 @@
-use std::env;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use qol_headless::DoctorCheckResult;
 use serde_json::json;
@@ -25,7 +23,7 @@ pub(crate) fn required_binaries_check() -> DoctorCheckResult {
         .filter(|path| !Path::new(path).is_dir())
         .copied()
         .collect::<Vec<_>>();
-    let ps = resolve_command("ps");
+    let ps = qol_process::locate("ps").ok();
     let details = json!({
         "frameworks": REQUIRED_FRAMEWORKS,
         "missing_frameworks": missing_frameworks,
@@ -47,25 +45,4 @@ pub(crate) fn required_binaries_check() -> DoctorCheckResult {
         "Required macOS frameworks and ps are available",
     )
     .with_details(details)
-}
-
-fn resolve_command(command: &str) -> Option<PathBuf> {
-    let mut dirs = env::var_os("PATH")
-        .map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
-        .unwrap_or_default();
-    dirs.extend([
-        PathBuf::from("/bin"),
-        PathBuf::from("/usr/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ]);
-    dirs.into_iter()
-        .map(|dir| dir.join(command))
-        .find(|path| is_executable_file(path))
-}
-
-fn is_executable_file(path: &Path) -> bool {
-    let Ok(metadata) = path.metadata() else {
-        return false;
-    };
-    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
 }

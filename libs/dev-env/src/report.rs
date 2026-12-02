@@ -294,7 +294,7 @@ pub fn read_report(path: &Path) -> Result<Option<RunReport>> {
     parse_report(path, &content).map(Some)
 }
 
-pub fn repair_legacy_cleanup_report(path: &Path) -> Result<LegacyCleanupRepair> {
+pub fn migrate_legacy_cleanup_report(path: &Path) -> Result<LegacyCleanupRepair> {
     let initial = match fs::read(path) {
         Ok(content) => content,
         Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -1206,7 +1206,7 @@ mod tests {
         let original = format!("{}\n", serde_json::to_string_pretty(&legacy).unwrap());
         fs::write(&report_path, &original).unwrap();
 
-        let result = repair_legacy_cleanup_report(&report_path).unwrap();
+        let result = migrate_legacy_cleanup_report(&report_path).unwrap();
         let LegacyCleanupRepair::Repaired { backup_path } = result else {
             panic!("legacy report was not repaired");
         };
@@ -1218,7 +1218,7 @@ mod tests {
             "qol-emu-legacy-lifecycle-v1"
         );
         assert_eq!(
-            repair_legacy_cleanup_report(&report_path).unwrap(),
+            migrate_legacy_cleanup_report(&report_path).unwrap(),
             LegacyCleanupRepair::NotApplicable
         );
     }
@@ -1261,7 +1261,7 @@ mod tests {
         )
         .unwrap();
 
-        let result = repair_legacy_cleanup_report(&report_path).unwrap();
+        let result = migrate_legacy_cleanup_report(&report_path).unwrap();
 
         assert!(matches!(result, LegacyCleanupRepair::Repaired { .. }));
         let repaired = read_report(&report_path).unwrap().unwrap();
@@ -1306,7 +1306,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                repair_legacy_cleanup_report(&report_path).unwrap(),
+                migrate_legacy_cleanup_report(&report_path).unwrap(),
                 LegacyCleanupRepair::NotApplicable
             );
         }

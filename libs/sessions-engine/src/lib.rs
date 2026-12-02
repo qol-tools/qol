@@ -14,6 +14,7 @@ use qol_terminal_sessions::{
 
 use agent_policy::{AgentDispatch, AgentRole, AgentStatus, AssignmentRequest};
 
+mod adopt;
 mod agent_policy;
 pub mod attention;
 mod board;

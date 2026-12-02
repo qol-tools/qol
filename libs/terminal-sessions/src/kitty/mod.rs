@@ -19,10 +19,10 @@ use endpoint::LegacyEndpointSource;
 use endpoint::{Endpoint, EndpointSource, SystemEndpointSource};
 
 use crate::{
-    BackendId, Chord, ChordPassage, ChordPassageChange, DeliveryMode, ScreenReader, SessionBinding,
-    SessionCloser, SessionFacts, SessionFocus, SessionId, SessionInventory, SessionSpawner,
-    SpawnIdentity, SpawnRequest, SpawnSurface, TabTitler, TerminalBackend, TerminalError,
-    TerminalSnapshot, TextInput,
+    BackendId, Chord, ChordPassage, ChordPassageChange, DeliveryMode, IdentityTagger, ScreenReader,
+    SessionBinding, SessionCloser, SessionFacts, SessionFocus, SessionId, SessionInventory,
+    SessionSpawner, SpawnIdentity, SpawnRequest, SpawnSurface, TabTitler, TerminalBackend,
+    TerminalError, TerminalSnapshot, TextInput,
 };
 
 const BACKEND_ID: &str = "kitty";
@@ -222,6 +222,10 @@ impl TerminalBackend for KittyBackend {
         Some(self)
     }
 
+    fn identity_tagger(&self) -> Option<&dyn IdentityTagger> {
+        Some(self)
+    }
+
     fn chord_passage(&self) -> Option<&dyn ChordPassage> {
         Some(self)
     }
@@ -326,6 +330,26 @@ impl TabTitler for KittyBackend {
             None,
         )
         .map(drop)
+    }
+}
+
+impl IdentityTagger for KittyBackend {
+    fn tag_identity(
+        &self,
+        target: &SessionBinding,
+        identity: &SpawnIdentity,
+    ) -> Result<(), TerminalError> {
+        self.ensure_capability(target, crate::SessionCapabilities::NONE, "identity tag")?;
+        let (endpoint, window_id) = self.route_target(target)?;
+        let mut args = strings([
+            "@",
+            "set-user-vars",
+            "--match",
+            &format!("window_id:{window_id}"),
+        ]);
+        args.extend(spawn::identity_vars(identity));
+        self.run_at(&endpoint, "tag session identity", &args, None)
+            .map(drop)
     }
 }
 

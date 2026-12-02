@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use gpui::{Keystroke, Modifiers};
 use qol_hotkeys::chord::{self, Cap, Chord, Glyph, ModifierToken};
 use qol_hotkeys::grammar::{self, NamedKey};
 
@@ -97,6 +98,56 @@ impl Key {
         self.with(ModifierToken::Secondary)
     }
 
+    pub fn keystroke(self) -> Option<Keystroke> {
+        let Press::Key(key) = self.press else {
+            return None;
+        };
+        Some(self.strike(key_name(key)))
+    }
+
+    pub fn cap_keystrokes(self) -> Vec<Option<Keystroke>> {
+        let arrows: &[NamedKey] = match self.press {
+            Press::UpDown => &[NamedKey::Up, NamedKey::Down],
+            Press::LeftRight => &[NamedKey::Left, NamedKey::Right],
+            Press::Arrows => &[
+                NamedKey::Left,
+                NamedKey::Right,
+                NamedKey::Up,
+                NamedKey::Down,
+            ],
+            Press::Key(_) | Press::Type | Press::Drag | Press::Held => return Vec::new(),
+        };
+        let lead = self.caps().len().saturating_sub(arrows.len());
+        std::iter::repeat_with(|| None)
+            .take(lead)
+            .chain(
+                arrows
+                    .iter()
+                    .map(|arrow| Some(self.strike(key_name(grammar::Key::Named(*arrow))))),
+            )
+            .collect()
+    }
+
+    fn strike(self, key: String) -> Keystroke {
+        let has = |modifier: ModifierToken| self.mods & bit(modifier) != 0;
+        let secondary = if has(ModifierToken::Secondary) {
+            Modifiers::secondary_key()
+        } else {
+            Modifiers::default()
+        };
+        Keystroke {
+            modifiers: Modifiers {
+                control: has(ModifierToken::Ctrl) || secondary.control,
+                alt: has(ModifierToken::Alt),
+                shift: has(ModifierToken::Shift),
+                platform: has(ModifierToken::Platform) || secondary.platform,
+                function: false,
+            },
+            key,
+            key_char: None,
+        }
+    }
+
     pub fn caps(self) -> Vec<Cap> {
         let mods = MODIFIERS
             .into_iter()
@@ -116,6 +167,35 @@ impl Key {
             Press::Drag => vec![Cap::Text("drag".to_owned())],
             Press::Held => chord::held_caps(&mods),
         }
+    }
+}
+
+fn key_name(key: grammar::Key) -> String {
+    match key {
+        grammar::Key::Letter(index) => char::from(b'a' + index).to_string(),
+        grammar::Key::Digit(index) => char::from(b'0' + index).to_string(),
+        grammar::Key::Function(number) => format!("f{number}"),
+        grammar::Key::Symbol(symbol) => symbol.to_string(),
+        grammar::Key::Named(named) => match named {
+            NamedKey::Space => "space",
+            NamedKey::Enter => "enter",
+            NamedKey::Escape => "escape",
+            NamedKey::Tab => "tab",
+            NamedKey::Backspace => "backspace",
+            NamedKey::Delete => "delete",
+            NamedKey::Insert => "insert",
+            NamedKey::Home => "home",
+            NamedKey::End => "end",
+            NamedKey::PageUp => "pageup",
+            NamedKey::PageDown => "pagedown",
+            NamedKey::Up => "up",
+            NamedKey::Down => "down",
+            NamedKey::Left => "left",
+            NamedKey::Right => "right",
+            NamedKey::PrintScreen => "printscreen",
+            NamedKey::Pause => "pause",
+        }
+        .to_owned(),
     }
 }
 
@@ -140,6 +220,7 @@ const fn bit(modifier: ModifierToken) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::Key;
+    use gpui::{Keystroke, Modifiers};
     use qol_hotkeys::chord::{Cap, Glyph};
 
     #[test]
@@ -174,5 +255,127 @@ mod tests {
             ]
         );
         assert_eq!(Key::CTRL.caps(), [Cap::Text("ctrl".into())]);
+    }
+
+    fn stroke(key: &str, modifiers: Modifiers) -> Keystroke {
+        Keystroke {
+            modifiers,
+            key: key.to_owned(),
+            key_char: None,
+        }
+    }
+
+    #[test]
+    fn a_concrete_key_becomes_the_keystroke_it_names() {
+        let cases = [
+            (Key::ENTER, "enter"),
+            (Key::ESC, "escape"),
+            (Key::TAB, "tab"),
+            (Key::BACKSPACE, "backspace"),
+            (Key::SPACE, "space"),
+            (Key::DELETE, "delete"),
+            (Key::HOME, "home"),
+            (Key::END, "end"),
+            (Key::UP, "up"),
+            (Key::DOWN, "down"),
+            (Key::LEFT, "left"),
+            (Key::RIGHT, "right"),
+            (Key::letter('R'), "r"),
+            (Key::symbol('/'), "/"),
+        ];
+        for (key, name) in cases {
+            assert_eq!(
+                key.keystroke(),
+                Some(stroke(name, Modifiers::default())),
+                "key: {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn modifiers_ride_on_the_keystroke() {
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(Key::ENTER.shift().keystroke(), Some(stroke("enter", shift)));
+        assert_eq!(Key::letter('s').alt().keystroke(), Some(stroke("s", alt)));
+        assert_eq!(Key::UP.ctrl().keystroke(), Some(stroke("up", ctrl)));
+        assert_eq!(
+            Key::ENTER.secondary().keystroke(),
+            Some(stroke("enter", Modifiers::secondary_key()))
+        );
+        assert_eq!(
+            Key::parse("ctrl+shift+f5").and_then(Key::keystroke),
+            Some(stroke(
+                "f5",
+                Modifiers {
+                    control: true,
+                    shift: true,
+                    ..Modifiers::default()
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn typing_dragging_and_held_keys_have_no_keystroke() {
+        for key in [Key::TYPE, Key::DRAG, Key::CTRL, Key::UP_DOWN, Key::ARROWS] {
+            assert_eq!(key.keystroke(), None, "key: {key:?}");
+        }
+    }
+
+    #[test]
+    fn a_composite_key_clicks_per_arrow() {
+        let none = Modifiers::default();
+        assert_eq!(
+            Key::UP_DOWN.cap_keystrokes(),
+            [Some(stroke("up", none)), Some(stroke("down", none))]
+        );
+        assert_eq!(
+            Key::LEFT_RIGHT.cap_keystrokes(),
+            [Some(stroke("left", none)), Some(stroke("right", none))]
+        );
+        assert_eq!(
+            Key::ARROWS.cap_keystrokes(),
+            [
+                Some(stroke("left", none)),
+                Some(stroke("right", none)),
+                Some(stroke("up", none)),
+                Some(stroke("down", none)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_composite_with_a_modifier_keeps_it_on_every_arrow() {
+        let held = Key::UP_DOWN.ctrl();
+        let strokes = held.cap_keystrokes();
+        assert_eq!(strokes.len(), held.caps().len());
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let lead = strokes.len() - 2;
+        assert_eq!(
+            &strokes[lead..],
+            [Some(stroke("up", ctrl)), Some(stroke("down", ctrl))]
+        );
+        assert!(strokes[..lead].iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_plain_key_has_no_per_arrow_keystrokes() {
+        for key in [Key::ENTER, Key::TYPE, Key::DRAG, Key::CTRL] {
+            assert!(key.cap_keystrokes().is_empty(), "key: {key:?}");
+        }
     }
 }

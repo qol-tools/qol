@@ -18,10 +18,10 @@ use bluer::{
 use futures::future::pending;
 use futures::stream::{LocalBoxStream, SelectAll};
 use futures::{Stream, StreamExt};
-use qol_audio::attempts::{AudioWatchState, RepairDecision};
 use qol_audio::control::{self, Card, Sink, Source, SourceOutput};
 use qol_audio::devices::{AudioDevice, Direction, Identity, State};
 use qol_headless::DoctorCheckResult;
+use qol_host_fixes::heal::{Budget, RepairDecision};
 use qol_host_fixes::{findings_payload, HostFixes};
 use qol_plugin_daemon::notification::send_notification;
 use qol_runtime::protocol::DaemonRequest;
@@ -45,6 +45,7 @@ pub const CAPABILITIES: BackendCapabilities = BackendCapabilities {
     audio_reclaim: crate::audio_claim::RECLAIM_SUPPORTED,
     settings_pairing: None,
     settings_pane: None,
+    pairs_low_energy: false,
 };
 
 static ADAPTER_SOURCE: OnceLock<fn() -> String> = OnceLock::new();
@@ -937,7 +938,7 @@ async fn ensure_audio_playback_profile(
         }
         PipewireActivation::Stale => {}
     }
-    heal_stale_pipewire_transport(device, address, mode).await?;
+    reset_a2dp_profile(device, address, mode).await?;
     let _ = connect_audio_profile(device, address, mode).await;
     match activate_pipewire_a2dp(address, mode).await? {
         PipewireActivation::Active => Ok(()),
@@ -950,11 +951,7 @@ async fn ensure_audio_playback_profile(
     }
 }
 
-async fn heal_stale_pipewire_transport(
-    device: &Device,
-    address: Address,
-    mode: ConnectionMode,
-) -> Result<()> {
+async fn reset_a2dp_profile(device: &Device, address: Address, mode: ConnectionMode) -> Result<()> {
     let profile = Uuid::from_u16(AUDIO_SINK_PROFILE);
     device.disconnect_profile(&profile).await.with_context(|| {
         format!(
@@ -1597,7 +1594,7 @@ async fn daemon_loop(
     let mut discovery: Option<DiscoverySession> = None;
     let mut subscribed = HashSet::new();
     let mut retries = retry_map(config);
-    let mut watch_states: HashMap<Address, AudioWatchState> = HashMap::new();
+    let mut watch_states: HashMap<Address, Budget> = HashMap::new();
     let mut operations = operations::DaemonOperations::default();
     let mut manager_reconcile = tokio::time::interval(Duration::from_secs(5));
     manager_reconcile.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -2524,7 +2521,7 @@ async fn adopt_reconnected_output(
 
 async fn audio_watch_tick(
     adapter: &Adapter,
-    states: &mut HashMap<Address, AudioWatchState>,
+    states: &mut HashMap<Address, Budget>,
     set_default_output: bool,
 ) {
     for address in expire_adoption_retries() {

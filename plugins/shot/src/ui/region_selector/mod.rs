@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
 
 use crate::capture::frozen_frame::FrozenFrame;
 use crate::capture::geometry::rect_label;
@@ -14,7 +13,7 @@ use crate::capture::space::{self, CaptureKind, Level};
 use crate::{Monitor, Rect};
 use qol_gpui::dead_zone::{native_dead_zones, DeadZone};
 use qol_gpui::placement::{intersect_bounds, monitor_at_point, project_bounds, MonitorPlacement};
-use qol_gpui::theme::runtime_theme;
+use qol_gpui::selection_frame;
 use qol_gpui::toast::{Toast, ToastLayout, ToastTone};
 use qol_gpui::window_options::PopupWindowOptions;
 
@@ -33,7 +32,6 @@ const CAPTURE_AREA_LABEL: &str = "Capture area";
 const CHIP_W: f32 = 300.0;
 const CHIP_H: f32 = 30.0;
 const CHIP_TOP: f32 = qol_gpui::theme::SPACE_CELL;
-const SELECTOR_STATE_POLL_MS: u64 = 16;
 const MIN_DRAG_DISTANCE_PX: f64 = 12.0;
 static SELECTOR_SEQ: AtomicU64 = AtomicU64::new(0);
 pub type RectMapper = Rc<dyn Fn(Rect) -> Option<Rect>>;
@@ -226,7 +224,9 @@ pub fn open_all(
         let _ = handle.update(cx, |view, _window, _cx| view.handle = Some(handle));
     }
     if let Some(handle) = handles.first().cloned() {
-        let _ = handle.update(cx, |view, _window, cx| view.start_active_monitor_poll(cx));
+        let _ = handle.update(cx, |view, window, cx| {
+            view.start_active_monitor_poll(window, cx)
+        });
     }
     true
 }
@@ -643,8 +643,7 @@ impl RegionSelector {
         let guide = self.guide_bounds();
         trace_drag_anchor(&self.title, event.position, position, cg, monitor, guide);
         self.notify_all(cx);
-        self.start_global_drag(cx);
-        self.follow_pointer_each_frame(window, cx);
+        self.start_global_drag(window, cx);
     }
 
     fn follow_pointer_each_frame(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -654,28 +653,19 @@ impl RegionSelector {
         let this = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             let _ = this.update(cx, |view, cx| {
-                if view.apply_frame_pointer_sample(pointer.position(), cx) {
+                let result = view.apply_global_pointer_sample(
+                    pointer.position(),
+                    pointer.primary_button_down(),
+                    cx,
+                );
+                if matches!(result, SelectorPollResult::Continue) {
+                    cx.notify();
                     view.follow_pointer_each_frame(window, cx);
+                } else {
+                    settle_pointer_poll(result, cx);
                 }
             });
         });
-    }
-
-    fn apply_frame_pointer_sample(
-        &mut self,
-        position: Option<Point<Pixels>>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.state.borrow().drag_in_progress() {
-            return false;
-        }
-        let tracked = position.map(|cg| self.tracked_point(cg));
-        let moved =
-            tracked.is_some_and(|tracked| self.state.borrow_mut().follow_global_pointer(tracked));
-        if moved {
-            self.notify_all(cx);
-        }
-        true
     }
 
     fn on_mouse_move(
@@ -736,10 +726,10 @@ impl RegionSelector {
         }
     }
 
-    fn start_global_drag(&self, cx: &mut Context<Self>) {
-        let Some(pointer) = self.global_pointer.clone() else {
+    fn start_global_drag(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.global_pointer.is_none() {
             return;
-        };
+        }
         {
             let mut state = self.state.borrow_mut();
             if state.polling {
@@ -747,30 +737,10 @@ impl RegionSelector {
             }
             state.polling = true;
         }
-        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let mut cx = cx.clone();
-            async move {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(16))
-                        .await;
-                    let position = pointer.position();
-                    let pressed = pointer.primary_button_down();
-                    let result = this
-                        .update(&mut cx, |view, cx| {
-                            view.apply_global_pointer_sample(position, pressed, cx)
-                        })
-                        .unwrap_or(SelectorPollResult::Stop);
-                    if !continue_selector_poll(result, &mut cx).await {
-                        break;
-                    }
-                }
-            }
-        })
-        .detach();
+        self.follow_pointer_each_frame(window, cx);
     }
 
-    pub(crate) fn start_active_monitor_poll(&self, cx: &mut Context<Self>) {
+    pub(crate) fn start_active_monitor_poll(&self, window: &mut Window, cx: &mut Context<Self>) {
         {
             let mut state = self.state.borrow_mut();
             if state.active_monitor_polling {
@@ -778,23 +748,21 @@ impl RegionSelector {
             }
             state.active_monitor_polling = true;
         }
-        cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let mut cx = cx.clone();
-            async move {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(SELECTOR_STATE_POLL_MS))
-                        .await;
-                    let result = this
-                        .update(&mut cx, |view, cx| view.apply_active_monitor_poll(cx))
-                        .unwrap_or(SelectorPollResult::Stop);
-                    if !continue_selector_poll(result, &mut cx).await {
-                        break;
-                    }
+        self.poll_active_monitor_each_frame(window, cx);
+    }
+
+    fn poll_active_monitor_each_frame(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        window.on_next_frame(move |window, cx| {
+            let _ = this.update(cx, |view, cx| {
+                let result = view.apply_active_monitor_poll(cx);
+                if matches!(result, SelectorPollResult::Continue) {
+                    view.poll_active_monitor_each_frame(window, cx);
+                } else {
+                    settle_pointer_poll(result, cx);
                 }
-            }
-        })
-        .detach();
+            });
+        });
     }
 
     fn apply_active_monitor_poll(&mut self, cx: &mut Context<Self>) -> SelectorPollResult {
@@ -1124,6 +1092,24 @@ async fn finish_after_selector_hide(completion: SelectionCompletion, cx: &mut As
     let _ = cx.update(move |cx| cx.defer(move |cx| completion.finish(cx)));
 }
 
+fn settle_pointer_poll(result: SelectorPollResult, cx: &mut Context<RegionSelector>) {
+    if matches!(
+        result,
+        SelectorPollResult::Continue | SelectorPollResult::Stop
+    ) {
+        return;
+    }
+    cx.spawn(
+        move |_this: WeakEntity<RegionSelector>, cx: &mut AsyncApp| {
+            let mut cx = cx.clone();
+            async move {
+                continue_selector_poll(result, &mut cx).await;
+            }
+        },
+    )
+    .detach();
+}
+
 async fn continue_selector_poll(result: SelectorPollResult, cx: &mut AsyncApp) -> bool {
     match result {
         SelectorPollResult::Continue => true,
@@ -1212,23 +1198,13 @@ impl Render for RegionSelector {
         }
 
         if let Some(bounds) = selection {
-            root = root.child(selection_frame(bounds));
+            root = root.child(selection_frame::frame(bounds));
             if guide_bounds.is_some()
                 && bounds.size.width >= px(LABEL_MIN_W)
                 && bounds.size.height >= px(LABEL_MIN_H)
             {
-                let label_top =
-                    f32::from(bounds.origin.y) + f32::from(bounds.size.height) / 2.0 - 13.0;
                 root = root.child(
-                    SelectionLabel {
-                        title: self.selection_label_title().into(),
-                    }
-                    .positioned(
-                        f32::from(bounds.origin.x) + 12.0,
-                        label_top,
-                        f32::from(bounds.size.width) - 24.0,
-                        26.0,
-                    ),
+                    selection_frame::Label::new(self.selection_label_title()).centered_in(bounds),
                 );
             }
         }
@@ -1454,34 +1430,6 @@ fn format_duration(seconds: u64) -> String {
     }
 }
 
-fn selection_frame(bounds: Bounds<Pixels>) -> Div {
-    let system = runtime_theme().system;
-    let mut frame = div()
-        .absolute()
-        .left(bounds.origin.x)
-        .top(bounds.origin.y)
-        .w(bounds.size.width)
-        .h(bounds.size.height)
-        .border_1()
-        .border_color(rgb(system.accent));
-
-    if bounds.size.width <= px(4.0) || bounds.size.height <= px(4.0) {
-        return frame;
-    }
-
-    frame = frame.child(
-        div()
-            .absolute()
-            .left(px(1.0))
-            .top(px(1.0))
-            .w(bounds.size.width - px(2.0))
-            .h(bounds.size.height - px(2.0))
-            .border_1()
-            .border_color(rgb(system.surface_raised)),
-    );
-    frame
-}
-
 fn backdrop_segments(
     window_size: Size<Pixels>,
     selection: Option<Bounds<Pixels>>,
@@ -1526,37 +1474,6 @@ impl Drop for RegionSelector {
         if let Some(tx) = self.state.borrow_mut().tx.take() {
             let _ = tx.send(None);
         }
-    }
-}
-
-struct SelectionLabel {
-    title: SharedString,
-}
-
-impl SelectionLabel {
-    fn positioned(self, left: f32, top: f32, width: f32, height: f32) -> impl IntoElement {
-        let system = runtime_theme().system;
-        div()
-            .absolute()
-            .left(px(left))
-            .top(px(top))
-            .w(px(width))
-            .h(px(height))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .text_center()
-                    .text(TextStyle::Code)
-                    .text_color(rgb(system.accent_ink))
-                    .bg(rgb(system.surface_raised))
-                    .border_1()
-                    .border_color(rgb(system.accent))
-                    .child(self.title),
-            )
     }
 }
 

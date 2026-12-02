@@ -29,6 +29,14 @@ pub(super) fn surface_from_tag(tag: &str) -> Option<SpawnSurface> {
     }
 }
 
+pub(super) fn identity_vars(identity: &SpawnIdentity) -> [String; 3] {
+    [
+        format!("{SESSION_KEY_TAG}={}", identity.key),
+        format!("{SESSION_TOOL_TAG}={}", identity.tool),
+        format!("{SESSION_SURFACE_TAG}={}", surface_tag(identity.surface)),
+    ]
+}
+
 pub(super) fn identity_from_user_vars(vars: &HashMap<String, String>) -> Option<SpawnIdentity> {
     let key = SpawnKey::new(vars.get(SESSION_KEY_TAG)?).ok()?;
     let tool = CliToolId::new(vars.get(SESSION_TOOL_TAG)?).ok()?;
@@ -81,15 +89,10 @@ pub(super) fn launch_argv(
         argv.push("--title".to_owned());
         argv.push(title.clone());
     }
-    argv.push("--var".to_owned());
-    argv.push(format!("{SESSION_KEY_TAG}={}", request.identity.key));
-    argv.push("--var".to_owned());
-    argv.push(format!("{SESSION_TOOL_TAG}={}", request.identity.tool));
-    argv.push("--var".to_owned());
-    argv.push(format!(
-        "{SESSION_SURFACE_TAG}={}",
-        surface_tag(request.identity.surface)
-    ));
+    for var in identity_vars(&request.identity) {
+        argv.push("--var".to_owned());
+        argv.push(var);
+    }
     argv.push("--".to_owned());
     argv.push(request.launch.program.clone());
     argv.extend(request.launch.args.iter().cloned());

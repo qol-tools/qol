@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::Launch;
 use qol_gpui::settings_panel::SettingsValueTone;
 use serde_json::Value as Json;
@@ -487,7 +488,7 @@ pub(super) fn review_rows(review: Option<&Review>, picks: &[Side]) -> Vec<Row> {
             "Both sides are saved as a backup first",
             Some(Action::Resolve),
         )
-        .chip("apply"),
+        .chip(words::USE_PICKS),
     );
     rows
 }
@@ -964,7 +965,7 @@ mod tests {
         assert_eq!(rows[1].verb, Some("switch"));
         assert_eq!(rows[2].detail, "This computer 0.9 (newer) · GitHub 0.75");
         assert_eq!(rows[3].action, Some(Action::Resolve));
-        assert_eq!(rows[3].verb, Some("apply"));
+        assert_eq!(rows[3].verb, Some(words::USE_PICKS));
     }
 
     #[test]

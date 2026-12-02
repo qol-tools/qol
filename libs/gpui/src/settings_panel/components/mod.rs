@@ -580,33 +580,6 @@ pub fn settings_filter_overlay(kit: Kit) -> gpui::Div {
         .bg(rgb(kit.grounds.pane.bg))
 }
 
-pub fn settings_slider_track(fill: f32, ground: Ground) -> gpui::Div {
-    div()
-        .relative()
-        .w(px(72.))
-        .h(px(qol_theme::SPACE_TIGHT))
-        .rounded_full()
-        .overflow_hidden()
-        .bg(rgba(ground.well.packed()))
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .top_0()
-                .h_full()
-                .w(px(fill))
-                .rounded_full()
-                .bg(rgb(ground.mark)),
-        )
-}
-
-pub fn settings_slider_percent(text: impl Into<SharedString>, kit: Kit) -> gpui::Div {
-    div()
-        .text(TextStyle::Code)
-        .text_color(rgb(kit.grounds.pane.soft))
-        .child(text.into())
-}
-
 pub fn settings_arrow(ink: u32) -> gpui::Div {
     div()
         .flex_none()

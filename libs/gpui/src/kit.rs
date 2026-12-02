@@ -478,6 +478,36 @@ impl Kit {
             .child(self.key_name(&[key], ink))
     }
 
+    pub fn key_chip_with(
+        &self,
+        key: Key,
+        ground: Ground,
+        mut wrap: impl FnMut(usize, Div) -> gpui::AnyElement,
+    ) -> Div {
+        let size = TextStyle::Key.spec().size;
+        let mut name = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .h_full()
+            .text(TextStyle::Key)
+            .text_color(rgb(ground.soft));
+        for (index, part) in key.caps().into_iter().enumerate() {
+            let cell = div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .h_full();
+            let cell = match part {
+                Cap::Text(text) => cell.child(text),
+                Cap::Glyph(glyph) => cell.child(icon(glyph.into(), size, ground.soft)),
+            };
+            name = name.child(wrap(index, cell));
+        }
+        self.key_frame(ground).child(name)
+    }
+
     pub fn key_name(&self, keys: &[Key], ink: u32) -> Div {
         let size = TextStyle::Key.spec().size;
         let mut name = div()
@@ -561,17 +591,31 @@ impl Kit {
         label: impl Into<SharedString>,
         on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
+        self.hint_press(
+            self.hint(key, label).px(px(qol_theme::SPACE_SNUG)),
+            id,
+            move |event, window, cx| {
+                if event.click_count() <= 1 {
+                    on_click(event, window, cx);
+                }
+            },
+        )
+    }
+
+    pub fn hint_press(
+        &self,
+        part: Div,
+        id: impl Into<gpui::ElementId>,
+        on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> gpui::Stateful<Div> {
         self.pointable(
-            self.hint(key, label)
-                .id(id)
-                .px(px(qol_theme::SPACE_SNUG))
+            part.id(id)
                 .cursor(gpui::CursorStyle::PointingHand)
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |event, window, cx| {
-                    if event.click_count() <= 1 {
-                        on_click(event, window, cx);
-                    }
-                }),
+                .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_click(on_click),
             rgba(self.washes.fill_hover.packed()),
         )
     }

@@ -20,13 +20,13 @@ mod rename;
 mod slider;
 mod targets;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
@@ -40,6 +40,7 @@ use gpui::{
 use qol_gpui::icon::icon;
 use qol_gpui::kit::kit;
 use qol_gpui::scroll_list::SelectionScroll;
+use qol_gpui::settings_panel::number_slider::NumberSlider;
 use qol_gpui::surface::{DragGestureState, SurfaceDismisser};
 use qol_gpui::text_edit::{self, TextField};
 use qol_gpui::theme::{Ground, TextStyle, HEIGHT_CONTROL, HEIGHT_INLINE, LINE, RADIUS_CONTROL};
@@ -71,7 +72,6 @@ const RAIL_MIN: f32 = 168.0;
 const RAIL_MAX: f32 = 264.0;
 const RAIL_GROWTH: f32 = 8.0;
 const ICON: f32 = 16.0;
-const PUMP: Duration = Duration::from_millis(16);
 const DRAG_THRESHOLD: f32 = 4.0;
 const WHEEL_STEP: f32 = HEIGHT_CONTROL;
 
@@ -105,8 +105,8 @@ pub struct ExplorerView {
     rail_width: f32,
     stop: ViewSize,
     wheeled: f32,
-    slider_hovered: bool,
-    slider_dragging: bool,
+    size_slider: NumberSlider<()>,
+    size_drag: Option<()>,
     waiting: VecDeque<Keystroke>,
     history_key: keys::Repeat,
     drag_gesture: Rc<RefCell<DragGestureState>>,
@@ -125,6 +125,7 @@ impl ExplorerView {
         home: PathBuf,
         config: ExplorerConfig,
         dismisser: SurfaceDismisser,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.on_release(|_, cx| cx.quit()).detach();
@@ -159,8 +160,8 @@ impl ExplorerView {
             rail_width: RAIL,
             stop: config.view_size,
             wheeled: 0.0,
-            slider_hovered: false,
-            slider_dragging: false,
+            size_slider: NumberSlider::default(),
+            size_drag: None,
             waiting: VecDeque::new(),
             history_key: keys::Repeat::default(),
             drag_gesture: Rc::new(RefCell::new(DragGestureState::new(DRAG_THRESHOLD))),
@@ -172,7 +173,7 @@ impl ExplorerView {
             saver: ConfigSaver::start(save_settings_keys),
             previews,
         };
-        view.listen(cx);
+        view.listen(window, cx);
         Self::listen_previews(readies, cx);
         view.refresh_places(cx);
         view
@@ -711,26 +712,33 @@ impl ExplorerView {
         .detach();
     }
 
-    fn listen(&mut self, cx: &mut Context<Self>) {
+    fn listen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut wakes) = self.browser.take_wakes() else {
             return;
         };
-        cx.spawn(async move |view: WeakEntity<Self>, cx: &mut AsyncApp| {
-            while wakes.next().await.is_some() {
-                cx.background_executor().timer(PUMP).await;
-                while wakes.try_recv().is_ok() {}
-                if view.update(cx, |view, cx| view.drain(cx)).is_err() {
-                    return;
+        let view = cx.weak_entity();
+        window
+            .spawn(cx, async move |cx| {
+                let pending = Rc::new(Cell::new(false));
+                while wakes.next().await.is_some() {
+                    while wakes.try_recv().is_ok() {}
+                    if pending.replace(true) {
+                        continue;
+                    }
+                    let view = view.clone();
+                    let pending = pending.clone();
+                    cx.on_next_frame(move |_, cx| {
+                        pending.set(false);
+                        let _ = view.update(cx, |view, cx| view.drain(cx));
+                    });
                 }
-            }
-        })
-        .detach();
+            })
+            .detach();
     }
 
     fn listen_previews(mut readies: UnboundedReceiver<()>, cx: &mut Context<Self>) {
         cx.spawn(async move |view: WeakEntity<Self>, cx: &mut AsyncApp| {
             while readies.next().await.is_some() {
-                cx.background_executor().timer(PUMP).await;
                 while readies.try_recv().is_ok() {}
                 if view.update(cx, |_, cx| cx.notify()).is_err() {
                     return;
@@ -1165,7 +1173,7 @@ impl Render for ExplorerView {
         self.rail_width = rail_width(f32::from(viewport.width));
         self.list_width = inner_width - self.rail_width;
         self.follow_title(window);
-        self.animate_press(window);
+        self.animate_press(window, cx);
         if self.hover.is_some() && !cx.has_active_drag() {
             self.hover = None;
         }

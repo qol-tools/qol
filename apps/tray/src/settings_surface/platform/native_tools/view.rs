@@ -10,6 +10,7 @@ use gpui::*;
 use qol_gpui::deck;
 use qol_gpui::pictures::PictureContext;
 use qol_gpui::scroll_list::{wheel_steps, ListHeight, ScrollList};
+use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::{
     choose_hints, choose_step, settings_busy_message, settings_description, settings_label,
     settings_label_group, settings_message, settings_page, settings_tag,
@@ -1511,6 +1512,7 @@ impl NativeToolsView {
     ) -> AnyElement {
         let kit = qol_gpui::kit::kit();
         SettingsRow::rule(("native-tools-readonly", index), kit)
+            .readout()
             .child(field_label(
                 label,
                 RowGround::of(false, self.body_focused),
@@ -1682,6 +1684,7 @@ impl NativeToolsView {
                 dragging: self.hold_drag == Some(HOLD_FIELD),
                 unit: Some(HOLD_UNIT.into()),
                 zero: Some(HOLD_OFF.into()),
+                stops: None,
             },
             interact,
             row,
@@ -2162,7 +2165,7 @@ impl NativeToolsView {
         if self.capture_recording() {
             return CustomHints {
                 left: Vec::new(),
-                right: vec![SettingsHint::new(Key::ESC, "cancel")],
+                right: vec![words::cancel()],
             };
         }
         let mut left = vec![
@@ -2204,7 +2207,7 @@ impl NativeToolsView {
             return "record";
         }
         if self.hold_editing() {
-            return "apply";
+            return words::TYPED_DONE;
         }
         if matches!(&self.mode, Mode::Hotkey(draft) if draft.selected == HOLD_FIELD) {
             return "edit";
@@ -2328,7 +2331,7 @@ impl CustomSettingsBreadcrumbs for NativeToolsView {
         }
         if self.pending {
             return Some(CustomHints {
-                left: vec![SettingsHint::busy("saving")],
+                left: vec![words::saving()],
                 right: vec![SettingsHint::new(Key::ESC, "back")],
             });
         }

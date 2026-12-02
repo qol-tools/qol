@@ -7,12 +7,21 @@ use qol_sync::Mutex;
 use serde_json::{json, Value};
 
 use crate::ask::{AskRequest, LogOptions};
+use crate::config::Config;
 use crate::warm::WarmState;
 
 const DEFAULT_ASK_K: usize = 5;
 const DEFAULT_LOG_SOURCE: &str = "daemon";
 
 pub fn handle(state: &mut Arc<Mutex<WarmState>>, request: &DaemonRequest) -> ReadResult<()> {
+    handle_with(state, request, crate::config::load)
+}
+
+pub(super) fn handle_with(
+    state: &mut Arc<Mutex<WarmState>>,
+    request: &DaemonRequest,
+    load_config: impl FnOnce() -> Config,
+) -> ReadResult<()> {
     let result = match request.action.as_str() {
         "ping" | "kill" => return ReadResult::Handled,
         "ask" => ask(state, &request.input),
@@ -24,6 +33,7 @@ pub fn handle(state: &mut Arc<Mutex<WarmState>>, request: &DaemonRequest) -> Rea
         "rows" => rows(state, &request.input),
         "feedback" => feedback(state, &request.input),
         "reindex" => reindex(state),
+        "reload" => reload(state, &load_config()),
         _ => return ReadResult::Fallback,
     };
     match result {
@@ -70,6 +80,15 @@ fn ask(state: &Arc<Mutex<WarmState>>, input: &Value) -> Result<Value> {
         started.elapsed().as_millis() as u64,
     );
     serde_json::to_value(output).context("failed to encode the qol-memory ask response")
+}
+
+fn reload(state: &Arc<Mutex<WarmState>>, config: &Config) -> Result<Value> {
+    let change = super::reload::apply_config(state, config);
+    qol_runtime::probe!(
+        "QOL_MEMORY_DAEMON",
+        "event=config_reloaded change={change:?}"
+    );
+    Ok(json!(change))
 }
 
 fn status(state: &Arc<Mutex<WarmState>>) -> Result<Value> {

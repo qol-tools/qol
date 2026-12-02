@@ -1,4 +1,6 @@
+mod card_slider;
 mod choose_card;
+mod display_frame;
 mod display_layout_card;
 mod entries_carry;
 mod list_card;
@@ -73,7 +75,8 @@ use crate::surface::{DragGestureState, PanelDragArea, SurfaceDismisser};
 type QueryResult = Result<serde_json::Value, String>;
 type SampledQueryResults = std::sync::Arc<qol_sync::Mutex<Vec<(String, QueryResult)>>>;
 
-const FRAME_PACED_QUERY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const FAST_QUERY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const HIDDEN_RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const LEVEL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const FILTER_OVERLAY_HEIGHT: f32 = super::PANEL_FILTER_HEIGHT + qol_theme::SPACE_GUTTER;
 const LIST_FIT_MIN_VISIBLE: usize = 3;
@@ -307,6 +310,7 @@ pub(super) struct SettingsPanelView {
     slider_dispatch_generation: std::collections::HashMap<(usize, String), u64>,
     slider_drag: Option<(usize, String)>,
     number_slider: NumberSlider<(usize, String)>,
+    card_slider: NumberSlider<(usize, String)>,
     slider_pending: std::collections::HashSet<(usize, String)>,
     slider_holds: std::collections::HashMap<(usize, String), SliderHold>,
     slider_flights: SliderFlights<(usize, String), SliderDispatch>,
@@ -336,6 +340,11 @@ pub(super) struct SettingsPanelView {
     placement_drag: Option<placement_card::PlacementDrag>,
     placement_presses: u64,
     display_layout_motion: display_layout_card::DisplayLayoutMotion,
+    display_settle: super::commit::Settle,
+    display_layout_left: Option<display_layout_card::DisplayLayoutLeft>,
+    monitor_frame: Option<crate::monitor_frame::MonitorFrame>,
+    frame_asked: Option<crate::MonitorBounds>,
+    frame_warned: bool,
     attention: std::collections::HashSet<String>,
     attention_error_logged: bool,
     values_generation: u64,
@@ -406,6 +415,8 @@ struct WheelControl {
     value: String,
     popup: WindowHandle<ColorWheelPopup>,
 }
+
+const FILTER_KEY: Key = Key::symbol('/');
 
 fn closes_window(keystroke: &gpui::Keystroke) -> bool {
     let modifiers = &keystroke.modifiers;
@@ -544,6 +555,7 @@ impl SettingsPanelView {
             slider_dispatch_generation: std::collections::HashMap::new(),
             slider_drag: None,
             number_slider: NumberSlider::default(),
+            card_slider: NumberSlider::default(),
             slider_pending: std::collections::HashSet::new(),
             slider_holds: std::collections::HashMap::new(),
             slider_flights: SliderFlights::default(),
@@ -572,10 +584,19 @@ impl SettingsPanelView {
             placement_drag: None,
             placement_presses: 0,
             display_layout_motion: Default::default(),
+            display_settle: super::commit::Settle::default(),
+            display_layout_left: None,
+            monitor_frame: None,
+            frame_asked: None,
+            frame_warned: false,
             attention: std::collections::HashSet::new(),
             attention_error_logged: false,
             values_generation: 0,
         };
+        let hidden = cx.weak_entity();
+        dismisser.on_dismiss(move |app| {
+            let _ = hidden.update(app, |view, cx| view.window_left(cx));
+        });
         let change_link = Rc::clone(&parent_link);
         let on_change: CustomPanelInvalidator = Rc::new(move |app| {
             let parent = change_link.borrow().clone();
@@ -923,6 +944,9 @@ impl SettingsPanelView {
 
     fn pop_card(&mut self, cx: &mut Context<Self>) {
         self.drop_slider_press();
+        if self.level().display_layout.is_some() {
+            self.close_display_layout(cx);
+        }
         self.put_down();
         if self.closing {
             self.closing = false;
@@ -1041,7 +1065,7 @@ impl SettingsPanelView {
         else {
             return false;
         };
-        self.forget_last_visit();
+        self.forget_last_visit(cx);
         self.select_source(source_index, cx);
         self.materialize_source(cx);
         if self.current_source_is_custom() {
@@ -1149,8 +1173,9 @@ impl SettingsPanelView {
         cx.notify();
     }
 
-    fn forget_last_visit(&mut self) {
+    fn forget_last_visit(&mut self, cx: &mut Context<Self>) {
         self.drop_slider_press();
+        self.close_display_layout(cx);
         self.stack.truncate(1);
         self.card_marks.clear();
         self.filter.clear();
@@ -1182,6 +1207,7 @@ impl SettingsPanelView {
         }
         #[cfg(debug_assertions)]
         let switch_started = std::time::Instant::now();
+        self.close_display_layout(cx);
         self.selected_source = next;
         self.materialize_source(cx);
         if self.materialized_source_answered() {
@@ -1333,6 +1359,8 @@ impl SettingsPanelView {
         self.restore_number_drag();
         self.slider_drag = None;
         self.number_slider.clear();
+        self.card_slider.clear();
+        self.card_slider.take_drag_start();
     }
 
     fn restore_number_drag(&mut self) {
@@ -1449,8 +1477,7 @@ impl SettingsPanelView {
             .min()
             .unwrap_or(runtime.poll_interval);
         let samples = SampledQueryResults::default();
-        self.frame_paced_samples =
-            (apply_tick <= FRAME_PACED_QUERY_INTERVAL).then(|| samples.clone());
+        self.frame_paced_samples = (apply_tick <= FAST_QUERY_INTERVAL).then(|| samples.clone());
         let frame_paced = self.frame_paced_samples.is_some();
         if frame_paced {
             let signal = std::sync::Arc::new(SampleSignal::default());
@@ -1528,7 +1555,7 @@ impl SettingsPanelView {
                     if !visible.load(std::sync::atomic::Ordering::Relaxed) {
                         async_cx
                             .background_executor()
-                            .timer(FRAME_PACED_QUERY_INTERVAL)
+                            .timer(HIDDEN_RECHECK_INTERVAL)
                             .await;
                         continue;
                     }
@@ -1906,6 +1933,12 @@ impl SettingsPanelView {
         self.height_revision += 1;
     }
 
+    pub(super) fn window_left(&mut self, cx: &mut Context<Self>) {
+        self.leave_display_layout(cx);
+        self.drop_monitor_frame();
+        cx.notify();
+    }
+
     pub(super) fn pause_runtime_poll(&mut self) {
         self.runtime_poll_generation = self.runtime_poll_generation.wrapping_add(1);
         if let Some(stop) = self.sampler_stop.take() {
@@ -1960,7 +1993,7 @@ impl SettingsPanelView {
         let mut due = vec![std::time::Instant::now(); queries.len()];
         while !stop.load(std::sync::atomic::Ordering::Relaxed) {
             if !visible.load(std::sync::atomic::Ordering::Relaxed) {
-                executor.timer(FRAME_PACED_QUERY_INTERVAL).await;
+                executor.timer(HIDDEN_RECHECK_INTERVAL).await;
                 continue;
             }
             let started = std::time::Instant::now();
@@ -3865,6 +3898,7 @@ impl SettingsPanelView {
                 dragging,
                 unit: number_unit(&self.level_rows()[index]),
                 zero: None,
+                stops: None,
             },
             FieldLook {
                 style,
@@ -3996,13 +4030,13 @@ impl SettingsPanelView {
             .opens(opens)
             .destroys(danger)
             .child(label_group)
-            .child(self.row_bounds_canvas(index));
-        line = line.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            if !event.standard_click() {
-                return;
-            }
-            this.click_row(index, window, cx);
-        }));
+            .child(self.row_bounds_canvas(index))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if !event.standard_click() {
+                    return;
+                }
+                this.click_row(index, window, cx);
+            }));
         if !in_item_card || member || control {
             line = line.child(value_cell);
         }
@@ -4096,7 +4130,7 @@ impl SettingsPanelView {
                 cx.notify();
                 return;
             }
-            this.forget_last_visit();
+            this.forget_last_visit(cx);
             this.select_source(index, cx);
             this.move_rail(false, true);
             this.descend_source_menu(window, cx);
@@ -4351,10 +4385,12 @@ impl Render for SettingsPanelView {
                         view.reload_stored_values(cx);
                     } else {
                         view.put_down();
+                        view.leave_display_layout(cx);
                         cx.notify();
                     }
                 }));
         }
+        self.reconcile_monitor_frame(cx);
         if !self.frame_pump_armed {
             self.pump_frame_paced_samples(window, cx);
         }
@@ -5163,6 +5199,24 @@ impl SettingsPanelView {
                 .left(vec![SettingsHint::new(Key::UP_DOWN, "move")])
                 .right(vec![SettingsHint::new(Key::ESC, "back")]);
         }
+        if self.rail_has_key_focus() && !self.filter_open {
+            return bar
+                .left(vec![
+                    SettingsHint::new(Key::ENTER, "open"),
+                    SettingsHint::new(Key::UP_DOWN, "move"),
+                    SettingsHint::new(Key::TYPE, "search every plugin"),
+                    SettingsHint::new(FILTER_KEY, "filter"),
+                ])
+                .right(vec![SettingsHint::new(Key::ESC, "close")]);
+        }
+        if self.number_or_text_editing() {
+            let mut left = vec![super::commit::words::confirm()];
+            if self.selected_number_spec().is_some() {
+                left.push(SettingsHint::new(Key::LEFT_RIGHT, "step"));
+            }
+            left.push(SettingsHint::new(Key::TYPE, "edit"));
+            return bar.left(left).right(vec![super::commit::words::cancel()]);
+        }
         if let Some(question) = self.level().question.as_ref().filter(|_| !self.filter_open) {
             let hints = question.hints();
             return bar.left(hints.left).right(hints.right);
@@ -5182,6 +5236,9 @@ impl SettingsPanelView {
             }
             left.push(SettingsHint::new(Key::UP_DOWN, "move"));
             left.push(SettingsHint::new(Key::TYPE, "filter"));
+            if !self.filter_open {
+                left.push(SettingsHint::new(FILTER_KEY, "filter"));
+            }
             let escape = if self.filtering() { "clear" } else { "back" };
             return bar
                 .left(left)
@@ -5206,6 +5263,12 @@ impl SettingsPanelView {
             return bar.left(left).right(right);
         }
         let mut left = Vec::new();
+        if let Some(state) = self.level().display_layout.as_ref() {
+            left.extend(display_layout_card::busy_hint(
+                self.display_settle.phase(),
+                state.writing(),
+            ));
+        }
         if let Some(label) = self.enter_hint() {
             left.push(SettingsHint::new(Key::ENTER, label));
         }
@@ -5213,26 +5276,45 @@ impl SettingsPanelView {
             left.push(SettingsHint::new(Key::LEFT, "off"));
             left.push(SettingsHint::new(Key::RIGHT, "on"));
         }
+        let mut moves = true;
         if let Some(state) = self.level().display_layout.as_ref() {
-            if let Some(label) =
-                display_layout_card::arrows_hint(self.level().selected, state.editing())
-            {
-                left.push(SettingsHint::new(Key::LEFT_RIGHT, label));
-            }
+            let selected = self.level().selected;
+            left.extend(display_layout_card::arrow_hints(selected, state.editing()));
+            moves = display_layout_card::moves_selection(selected, state.editing());
         }
-        left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+        if self.level().list_card && self.card_list_has_slider() {
+            left.push(SettingsHint::new(Key::LEFT_RIGHT, "adjust"));
+        }
+        if moves {
+            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+        }
+        if self.filter_open {
+            left.push(SettingsHint::new(Key::TYPE, "filter"));
+        } else if self.level().active_control.is_none() {
+            left.push(SettingsHint::new(FILTER_KEY, "filter"));
+        }
         let mut right = Vec::new();
         if self.inside_a_device() {
             left.push(SettingsHint::new(Key::LEFT, "devices"));
+        } else if self.filter_open {
+            right.push(SettingsHint::new(Key::ESC, "clear"));
         } else if self.filtering() {
             left.push(SettingsHint::new(Key::ESC, "back to plugins"));
         } else if self.stack.len() == 1 {
             left.push(SettingsHint::new(Key::TYPE, "search every plugin"));
             right.push(SettingsHint::new(Key::ESC, "close"));
+        } else if self.level().display_layout.is_some()
+            && self.display_settle.has_something_to_put_back()
+        {
+            right.push(super::commit::words::put_back());
         } else {
             right.push(SettingsHint::new(Key::ESC, "back"));
         }
         bar.left(left).right(right)
+    }
+
+    fn number_or_text_editing(&self) -> bool {
+        !self.filter_open && matches!(self.level().active_control, Some(ActiveControl::Edit(..)))
     }
 
     fn render_failure_bar(&self, message: String) -> impl IntoElement {

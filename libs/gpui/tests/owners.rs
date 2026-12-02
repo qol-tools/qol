@@ -210,3 +210,251 @@ fn every_scroll_geometry_exception_says_why() {
         );
     }
 }
+
+fn entry(name: &str) -> Value {
+    let text = std::fs::read_to_string(workspace().join(".qac/owners.json")).unwrap();
+    let mut owners: Value = serde_json::from_str(&text).unwrap();
+    owners[name].take()
+}
+
+fn names(source: &str, word: &str) -> bool {
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    source.match_indices(word).any(|(at, _)| {
+        let before = source[..at].chars().next_back();
+        let after = source[at + word.len()..].chars().next();
+        !part(before) && !part(after)
+    })
+}
+
+fn folder_sources(folder: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    rust_sources(&workspace().join(folder), &mut found);
+    found
+}
+
+fn read(relative: &str) -> String {
+    std::fs::read_to_string(workspace().join(relative)).unwrap()
+}
+
+fn every_exception_is_kept_honest(entry: &Value, word_of: impl Fn(&Value) -> String) {
+    for item in entry["allow"].as_array().unwrap() {
+        let path = item["path"].as_str().unwrap();
+        let word = word_of(item);
+        assert!(
+            names(&read(path), &word),
+            "{path} no longer names {word}, so drop its exception"
+        );
+        assert!(
+            item["why"].as_str().is_some_and(|why| !why.is_empty()),
+            "{path} needs a why"
+        );
+    }
+}
+
+#[test]
+fn window_input_is_owned_by_the_kit_sources() {
+    let window_input = entry("window input");
+    assert_eq!(window_input["owner"].as_str(), Some("libs/gpui/src/"));
+    assert!(workspace().join("libs/gpui/src/lib.rs").is_file());
+    assert_eq!(window_input["scope"].as_str(), Some("production"));
+}
+
+#[test]
+fn every_window_input_path_is_still_used_by_the_kit() {
+    let sources = folder_sources("libs/gpui/src/");
+    for path in strings(&entry("window input")["paths"]) {
+        assert!(
+            sources.iter().any(|source| names(source, &path)),
+            "{path} is not used in libs/gpui/src, so drop it from the window input entry"
+        );
+    }
+}
+
+#[test]
+fn window_input_names_kit_items_that_exist() {
+    let window_input = entry("window input");
+    let named = window_input["use"].as_str().unwrap();
+    for (file, shape, item) in [
+        (
+            "libs/gpui/src/monitor_frame/mod.rs",
+            "pub struct MonitorFrame",
+            "MonitorFrame",
+        ),
+        (
+            "libs/gpui/src/toast/shape.rs",
+            "set_input_region",
+            "input region",
+        ),
+    ] {
+        assert!(named.contains(item), "the use text does not name {item}");
+        assert!(read(file).contains(shape), "{item} is not in {file}");
+    }
+}
+
+#[test]
+fn every_window_adapter_can_show_a_window_that_lets_clicks_through() {
+    let folder = workspace().join("libs/gpui/src/popup_window/platform");
+    let adapters: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+        .filter(|path| path.file_name().is_some_and(|name| name != "mod.rs"))
+        .collect();
+    assert_eq!(adapters.len(), 4);
+    for adapter in adapters {
+        let source = std::fs::read_to_string(&adapter).unwrap();
+        assert!(
+            defines(&source, "show_window_passive_by_title"),
+            "{} has no passive show",
+            adapter.display()
+        );
+    }
+}
+
+#[test]
+fn every_window_input_exception_says_why() {
+    every_exception_is_kept_honest(&entry("window input"), |item| {
+        item["text"].as_str().unwrap().to_string()
+    });
+}
+
+#[test]
+fn the_system_palette_is_owned_by_the_kit_and_the_theme() {
+    let palette = entry("system palette");
+    assert_eq!(
+        strings(&palette["owner"]),
+        ["libs/gpui/src/", "libs/theme/src/"]
+    );
+    for folder in strings(&palette["owner"]) {
+        assert!(
+            workspace().join(&folder).join("lib.rs").is_file(),
+            "{folder}"
+        );
+    }
+    assert_eq!(palette["scope"].as_str(), Some("production"));
+}
+
+#[test]
+fn the_system_palette_path_is_the_theme_reader_the_theme_defines() {
+    let palette = entry("system palette");
+    let paths = strings(&palette["paths"]);
+    assert_eq!(paths, ["runtime_theme"]);
+    assert!(defines(&read("libs/theme/src/lib.rs"), &paths[0]));
+}
+
+#[test]
+fn the_kit_reads_the_runtime_theme_for_every_window() {
+    let named = entry("system palette")["use"].as_str().unwrap().to_string();
+    for (file, shape, item) in [
+        (
+            "libs/gpui/src/kit.rs",
+            "pub fn kit()",
+            "qol_gpui::kit::kit()",
+        ),
+        (
+            "libs/gpui/src/selection_frame.rs",
+            "pub fn frame(",
+            "qol_gpui::selection_frame",
+        ),
+    ] {
+        assert!(named.contains(item), "the use text does not name {item}");
+        let source = read(file);
+        assert!(source.contains(shape), "{item} is not in {file}");
+        assert!(
+            names(&source, "runtime_theme"),
+            "{file} no longer reads the runtime theme"
+        );
+    }
+}
+
+#[test]
+fn every_system_palette_exception_says_why() {
+    every_exception_is_kept_honest(&entry("system palette"), |item| {
+        item["text"].as_str().unwrap().to_string()
+    });
+}
+
+#[test]
+fn the_apply_step_is_owned_by_the_commit_module() {
+    let apply = entry("apply step");
+    assert_eq!(
+        apply["owner"].as_str(),
+        Some("libs/gpui/src/settings_panel/commit/")
+    );
+    assert!(workspace()
+        .join("libs/gpui/src/settings_panel/commit/mod.rs")
+        .is_file());
+    assert_eq!(apply["scope"].as_str(), Some("production"));
+}
+
+#[test]
+fn the_apply_step_guards_the_retired_words_and_every_word_the_module_owns() {
+    use qol_gpui::settings_panel::commit::words;
+
+    let texts = strings(&entry("apply step")["texts"]);
+    for retired in ["Apply", "apply", "Apply changes", "Save", "save"] {
+        assert!(
+            texts.iter().any(|text| text == retired),
+            "{retired} is not guarded"
+        );
+    }
+    for owned in [
+        words::CONFIRM,
+        words::SAVE_QUESTION_TITLE,
+        words::SAVE_ANSWER,
+        words::SAVE_VERB,
+        words::DISCARD_ANSWER,
+    ] {
+        assert!(
+            texts.iter().any(|text| text == owned),
+            "{owned} is owned by commit::words but not guarded"
+        );
+    }
+}
+
+#[test]
+fn the_apply_step_owner_folder_keeps_every_owned_word_as_a_literal() {
+    let sources = folder_sources("libs/gpui/src/settings_panel/commit/");
+    for text in [
+        "save",
+        "Save changes",
+        "save changes",
+        "Discard changes",
+        "Apply",
+        "apply",
+        "Apply changes",
+    ] {
+        let literal = format!("\"{text}\"");
+        assert!(
+            sources.iter().any(|source| source.contains(&literal)),
+            "{literal} is not in the commit folder, so drop it from the apply step entry"
+        );
+    }
+}
+
+#[test]
+fn the_apply_step_use_text_names_the_commit_items_that_exist() {
+    let named = entry("apply step")["use"].as_str().unwrap().to_string();
+    for (file, shape, item) in [
+        (
+            "libs/gpui/src/settings_panel/commit/settle.rs",
+            "pub struct Settle",
+            "Settle",
+        ),
+        (
+            "libs/gpui/src/settings_panel/commit/words.rs",
+            "pub const CONFIRM",
+            "commit::words",
+        ),
+    ] {
+        assert!(named.contains(item), "the use text does not name {item}");
+        assert!(read(file).contains(shape), "{item} is not in {file}");
+    }
+}
+
+#[test]
+fn every_apply_step_exception_still_names_its_text_and_says_why() {
+    every_exception_is_kept_honest(&entry("apply step"), |item| {
+        format!("\"{}\"", item["text"].as_str().unwrap())
+    });
+}

@@ -294,7 +294,7 @@ pub(super) fn install(
         grabbed_keyboards.push(keyboard);
     }
 
-    heal::heal_stuck_keys(&virtual_device, &physical_down, &key_caps.lock());
+    heal::run_startup_heal(&virtual_device, &physical_down, &key_caps.lock());
 
     if grabbed_keyboards.is_empty() {
         anyhow::bail!(

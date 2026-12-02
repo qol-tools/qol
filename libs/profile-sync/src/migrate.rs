@@ -1,4 +1,4 @@
-//! Profile schema repairs applied on the sync path.
+//! Profile schema migrations applied on the sync path.
 //!
 //! Both sync entry points must run the same migrations before pushing so a
 //! profile that still carries legacy plugin ids is normalized identically no
@@ -8,27 +8,27 @@ use anyhow::{anyhow, Result};
 use qol_migrations::FileMigration;
 use std::path::Path;
 
-/// Runs the plugin schema repairs the tray applies on every sync. Returns
-/// whether a repair was actually applied.
-pub fn repair_profile_schema(profile_root: &Path) -> Result<bool> {
+/// Runs the plugin schema migrations the tray applies on every sync. Returns
+/// whether a migration was actually applied.
+pub fn migrate_profile_schema(profile_root: &Path) -> Result<bool> {
     let config_dir = profile_root.parent().ok_or_else(|| {
         anyhow!(
             "profile repo {} has no config parent",
             profile_root.display()
         )
     })?;
-    let mut repaired = false;
+    let mut migrated = false;
     let uid = qol_migrations::V3_19ToV3_20PluginUid::default_for_production();
     if uid.applies(config_dir)? {
         uid.migrate(config_dir, config_dir)?;
-        repaired = true;
+        migrated = true;
     }
     let rename = qol_migrations::V3_21ToV3_22PluginIdRename::new();
     if rename.applies(config_dir)? {
         rename.migrate(config_dir, config_dir)?;
-        repaired = true;
+        migrated = true;
     }
-    Ok(repaired)
+    Ok(migrated)
 }
 
 #[cfg(test)]
@@ -68,12 +68,12 @@ mod tests {
             json!([{"uid": LIGHTS_UID, "id": "plugin-lights", "version": "1.0.0"}]),
         );
 
-        assert!(repair_profile_schema(&root).unwrap());
+        assert!(migrate_profile_schema(&root).unwrap());
 
         let lock = read_lock(&root);
         assert_eq!(lock["plugins"][0]["id"], "qol-lights");
         assert_eq!(lock["plugins"][0]["uid"], LIGHTS_UID);
-        assert!(!repair_profile_schema(&root).unwrap());
+        assert!(!migrate_profile_schema(&root).unwrap());
     }
 
     #[test]
@@ -82,12 +82,12 @@ mod tests {
         let root = profile_root(dir.path());
         write_lock(&root, json!([{"id": "qol-lights", "version": "1.0.0"}]));
 
-        assert!(repair_profile_schema(&root).unwrap());
+        assert!(migrate_profile_schema(&root).unwrap());
 
         let lock = read_lock(&root);
         assert_eq!(lock["plugins"][0]["uid"], "qol-lights");
         assert_eq!(lock["plugins"][0]["id"], "qol-lights");
-        assert!(!repair_profile_schema(&root).unwrap());
+        assert!(!migrate_profile_schema(&root).unwrap());
     }
 
     #[test]
@@ -99,6 +99,6 @@ mod tests {
             json!([{"uid": LIGHTS_UID, "id": "qol-lights", "version": "1.0.0"}]),
         );
 
-        assert!(!repair_profile_schema(&root).unwrap());
+        assert!(!migrate_profile_schema(&root).unwrap());
     }
 }

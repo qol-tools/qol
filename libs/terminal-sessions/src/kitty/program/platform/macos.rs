@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-pub(super) use super::unix::is_executable;
-
 const BUNDLE_KITTEN: &str = "kitty.app/Contents/MacOS/kitten";
 
 pub(super) fn install_candidates(home: Option<&Path>) -> Vec<PathBuf> {

@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-pub(super) use super::unix::is_executable;
-
 pub(super) fn install_candidates(home: Option<&Path>) -> Vec<PathBuf> {
     home.map(|home| home.join(".local/kitty.app/bin/kitten"))
         .into_iter()

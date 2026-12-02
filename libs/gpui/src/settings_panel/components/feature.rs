@@ -1,10 +1,15 @@
 use gpui::prelude::*;
-use gpui::{div, px, rgba, App, RenderOnce, Window};
+use gpui::{
+    div, px, rgba, AnyElement, App, ClickEvent, CursorStyle, ElementId, MouseButton, RenderOnce,
+    Window,
+};
 
 use crate::kit::Kit;
 
 use super::choice_value::SettingsChevron;
 use super::{ChoiceArt, RowGround, SettingsToggle, SettingsWell};
+
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct SettingsFeature {
@@ -12,11 +17,27 @@ pub struct SettingsFeature {
     art: Option<ChoiceArt>,
     row: RowGround,
     kit: Kit,
+    on_toggle: Option<(ElementId, ClickHandler)>,
 }
 
 impl SettingsFeature {
     pub fn new(on: bool, art: Option<ChoiceArt>, row: RowGround, kit: Kit) -> Self {
-        Self { on, art, row, kit }
+        Self {
+            on,
+            art,
+            row,
+            kit,
+            on_toggle: None,
+        }
+    }
+
+    pub fn on_toggle(
+        mut self,
+        id: impl Into<ElementId>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_toggle = Some((id.into(), Box::new(handler)));
+        self
     }
 }
 
@@ -27,13 +48,29 @@ impl RenderOnce for SettingsFeature {
             RowGround::Pane => self.kit.washes.hairline_strong.packed(),
             RowGround::Band => ground.edge.packed(),
         };
+        let switch = SettingsToggle::new(self.on, self.row, self.kit);
+        let toggle: AnyElement = match self.on_toggle {
+            Some((id, handler)) => div()
+                .id(id)
+                .flex_none()
+                .cursor(CursorStyle::PointingHand)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |event, window, cx| {
+                    if event.standard_click() {
+                        handler(event, window, cx);
+                    }
+                })
+                .child(switch)
+                .into_any_element(),
+            None => switch.into_any_element(),
+        };
         div()
             .flex_none()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(qol_theme::SPACE_CELL))
-            .child(SettingsToggle::new(self.on, self.row, self.kit))
+            .child(toggle)
             .child(
                 div()
                     .flex_none()

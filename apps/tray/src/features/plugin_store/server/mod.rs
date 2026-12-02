@@ -163,7 +163,7 @@ fn complete_promotion_in_background(app_state: AppState) {
                 lifecycle_cancellation.cancel();
                 return;
             }
-            result = tokio::task::spawn_blocking(repair_startup_state_after_promotion) => {
+            result = tokio::task::spawn_blocking(run_startup_fixes_after_promotion) => {
                 result.unwrap_or_else(|error| {
                     log::error!("promoted startup repair task failed: {}", error);
                     false
@@ -197,8 +197,8 @@ fn complete_promotion_in_background(app_state: AppState) {
 }
 
 #[cfg(feature = "dev")]
-fn repair_startup_state_after_promotion() -> bool {
-    repair_boot_selection_after_promotion();
+fn run_startup_fixes_after_promotion() -> bool {
+    run_boot_selection_heal_after_promotion();
     let report = crate::doctor::auto_fix_startup();
     log::info!(
         "Promoted dev generation: startup repairs attempted={} applied={} failures={}",
@@ -217,25 +217,29 @@ fn repair_startup_state_after_promotion() -> bool {
 }
 
 #[cfg(feature = "dev")]
-fn repair_boot_selection_after_promotion() {
+fn run_boot_selection_heal_after_promotion() {
     let Ok(config_dir) = crate::paths::shared_config_dir() else {
         return;
     };
     let env = crate::installer::boot_environment::default_boot_environment();
     let lister = crate::dev::boot_contract::GitWorktreeLister;
     let probe = crate::dev::boot_contract::FsBinaryProbe;
-    match crate::dev::boot_contract::repair_autostart_for_selection(
+    let report = crate::dev::boot_contract::heal_drift_after_promotion(
         env.as_ref(),
         &config_dir,
         &lister,
         &probe,
-    ) {
-        Ok(report) if report.wrote_autostart => log::info!(
-            "[boot-contract] promoted generation re-aligned autostart to {}",
-            report.target.binary().display()
-        ),
-        Ok(_) => {}
-        Err(error) => log::error!("[boot-contract] promoted autostart repair failed: {error:#}"),
+    );
+    for action in &report.actions {
+        if let crate::dev::boot_contract::HealAction::WroteAutostart { binary } = action {
+            log::info!(
+                "[boot-contract] promoted generation re-aligned autostart to {}",
+                binary.display()
+            );
+        }
+    }
+    for failure in &report.failures {
+        log::error!("[boot-contract] promoted autostart repair failed: {failure:?}");
     }
 }
 

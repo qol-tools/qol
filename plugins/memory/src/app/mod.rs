@@ -10,8 +10,11 @@ use crate::ingest::{self, IngestRoots};
 use crate::store::{Store, STALE_TEMP_AGE};
 use crate::warm::WarmState;
 
+pub mod reload;
 pub mod request;
 
+#[cfg(test)]
+mod reload_tests;
 #[cfg(test)]
 mod verification_tests;
 
@@ -24,28 +27,17 @@ pub fn run_daemon() -> Result<()> {
     let store = Store::resolve(None)?;
     let aliases = crate::aliases::embedded();
     let config = crate::config::load();
-    let mut warm = WarmState::open(store, aliases)?;
-    if config.verify_answers {
-        let enabled = crate::verification::ollama::Ollama::new(
-            warm.store().root().join("verification"),
-            &config.verifier_endpoint,
-        )
-        .and_then(|provider| warm.enable_verification(provider));
-        if let Err(error) = enabled {
-            log::warn!("answer verification unavailable: {error:#}");
-        }
-    }
+    let warm = WarmState::open(store, aliases)?;
     let state = Arc::new(Mutex::new(warm));
-    let notes_runs_kept = config.notes_runs_kept as usize;
-    let watch_handle =
-        match crate::watch::spawn(IngestRoots::resolve(), Arc::clone(&state), notes_runs_kept) {
-            Ok(handle) => Some(handle),
-            Err(error) => {
-                log::warn!("transcript watch unavailable: {error}");
-                qol_runtime::probe!("QOL_MEMORY_DAEMON", "event=watch_unavailable error={error}");
-                None
-            }
-        };
+    reload::apply_config(&state, &config);
+    let watch_handle = match crate::watch::spawn(IngestRoots::resolve(), Arc::clone(&state)) {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            log::warn!("transcript watch unavailable: {error}");
+            qol_runtime::probe!("QOL_MEMORY_DAEMON", "event=watch_unavailable error={error}");
+            None
+        }
+    };
     let readiness = ReadinessGate::starting();
     let warm_state = Arc::clone(&state);
     let warm_readiness = readiness.clone();
@@ -54,7 +46,7 @@ pub fn run_daemon() -> Result<()> {
         .spawn(move || {
             let progress = warm_readiness.clone();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-                run_initial_warm(warm_state, progress, notes_runs_kept);
+                run_initial_warm(warm_state, progress);
             }));
             if result.is_err() {
                 log::warn!("initial warm thread panicked");
@@ -71,10 +63,11 @@ pub fn run_daemon() -> Result<()> {
     )
     .context("qol-memory daemon listener failed");
     drop(watch_handle);
+    crate::watch::flush_ingest_state(&state);
     listen_result
 }
 
-fn run_initial_warm(state: Arc<Mutex<WarmState>>, warming: ReadinessGate, notes_runs_kept: usize) {
+fn run_initial_warm(state: Arc<Mutex<WarmState>>, warming: ReadinessGate) {
     let roots = IngestRoots::resolve();
     let paths = ingest::walk_roots(&roots);
     let total = paths.len();
@@ -84,17 +77,12 @@ fn run_initial_warm(state: Arc<Mutex<WarmState>>, warming: ReadinessGate, notes_
         Some(format!("ingesting transcripts 0/{total}")),
     );
     for chunk in paths.chunks(16) {
-        let mut warm = state.lock();
-        let store = warm.store().clone();
-        match ingest::ingest_paths(&store, &roots, chunk, warm.keys()) {
-            Ok(_) => {}
-            Err(error) => {
-                log::warn!("initial ingest failed: {error:#}");
-                qol_runtime::probe!(
-                    "QOL_MEMORY_DAEMON",
-                    "event=initial_ingest_failed error={error}"
-                );
-            }
+        if let Err(error) = state.lock().ingest(&roots, chunk) {
+            log::warn!("initial ingest failed: {error:#}");
+            qol_runtime::probe!(
+                "QOL_MEMORY_DAEMON",
+                "event=initial_ingest_failed error={error}"
+            );
         }
         ingested += chunk.len();
         warming.set_phase(
@@ -102,10 +90,11 @@ fn run_initial_warm(state: Arc<Mutex<WarmState>>, warming: ReadinessGate, notes_
             Some(format!("ingesting transcripts {ingested}/{total}")),
         );
     }
+    crate::watch::flush_ingest_state(&state);
     warming.set_phase(ReadinessPhase::Warming, Some("distilling notes".to_owned()));
-    let store = {
+    let (store, notes_runs_kept) = {
         let warm = state.lock();
-        warm.store().clone()
+        (warm.store().clone(), warm.notes_runs_kept())
     };
     match crate::distill::run(&store, notes_runs_kept) {
         Ok(report) if !report.unchanged => {
@@ -122,6 +111,7 @@ fn run_initial_warm(state: Arc<Mutex<WarmState>>, warming: ReadinessGate, notes_
             );
         }
     }
+    let notes_runs_kept = state.lock().notes_runs_kept();
     prune_notes_runs_at_warm(&store, notes_runs_kept);
     hygiene_sweep_at_warm(&store);
     warming.set_phase(

@@ -28,7 +28,6 @@ pub use recording::{
     capture_screenshot, recording_format, recording_started, recording_stopped, start_capture,
     stop_capture,
 };
-use system::resolve_command;
 pub use system::{
     external_services_check, list_audio_apps, list_audio_sinks, list_audio_sources,
     platform_supported_check, required_binaries_check,
@@ -317,7 +316,7 @@ fn xdotool_active_window_target(selector_bounds: Bounds<Pixels>) -> Option<Rect>
 }
 
 fn run_xdotool(args: &[&str]) -> Option<String> {
-    let program = resolve_command("xdotool")?;
+    let program = qol_process::locate("xdotool").ok()?;
     let output = Command::new(program)
         .args(args)
         .stdin(Stdio::null())

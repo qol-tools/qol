@@ -62,7 +62,7 @@ pub use merge::{
     merge_json, merge_json_resolved, merge_profile, merge_profile_with, ConflictResolver,
     FieldConflict, FileMerge, ProfileMerge, ProfileSnapshot,
 };
-pub use migrate::repair_profile_schema;
+pub use migrate::migrate_profile_schema;
 pub use promote::{promote_allowlisted_clone, promote_clone_git_dir, PromotionScope};
 pub use reconcile::reconcile;
 pub use scope::{

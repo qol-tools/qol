@@ -37,7 +37,6 @@ use state::LauncherState;
 pub use input::key_to_input_char;
 
 const BLUR_GUARD_MS: u64 = 400;
-const TRAIL_DECAY_TICK: Duration = Duration::from_millis(20);
 const LAUNCHER_APP_ID: &str = qol_conventions::launcher::APP_ID;
 pub(crate) const LAUNCHER_WINDOW_TITLE: &str = qol_conventions::launcher::WINDOW_TITLE;
 
@@ -354,23 +353,19 @@ impl LauncherView {
         }
 
         self.trail_decay_task_running = true;
-        cx.spawn(|this: WeakEntity<LauncherView>, cx: &mut AsyncApp| {
+        let level = self.state.decayed_momentum();
+        cx.spawn(move |this: WeakEntity<LauncherView>, cx: &mut AsyncApp| {
             let async_cx = cx.clone();
             async move {
-                Self::trail_decay_loop(this, async_cx).await;
+                Self::trail_decay_loop(this, async_cx, level).await;
             }
         })
         .detach();
     }
 
-    async fn trail_decay_loop(this: WeakEntity<Self>, mut async_cx: AsyncApp) {
-        let mut last_level = u8::MAX;
-
-        loop {
-            async_cx.background_executor().timer(TRAIL_DECAY_TICK).await;
-            if !Self::run_trail_decay_step(&this, &mut async_cx, &mut last_level) {
-                break;
-            }
+    async fn trail_decay_loop(this: WeakEntity<Self>, mut async_cx: AsyncApp, mut last_level: u8) {
+        while let Some(wait) = Self::run_trail_decay_step(&this, &mut async_cx, &mut last_level) {
+            async_cx.background_executor().timer(wait).await;
         }
     }
 
@@ -378,29 +373,32 @@ impl LauncherView {
         this: &WeakEntity<Self>,
         async_cx: &mut AsyncApp,
         last_level: &mut u8,
-    ) -> bool {
+    ) -> Option<Duration> {
         this.update(async_cx, |view, cx| {
             view.apply_trail_decay_update(last_level, cx)
         })
-        .unwrap_or(false)
+        .unwrap_or(None)
     }
 
-    fn apply_trail_decay_update(&mut self, last_level: &mut u8, cx: &mut Context<Self>) -> bool {
+    fn apply_trail_decay_update(
+        &mut self,
+        last_level: &mut u8,
+        cx: &mut Context<Self>,
+    ) -> Option<Duration> {
         let level = self.state.decayed_momentum();
-        if level == 0 {
+        let next = self.state.next_decay_in();
+        if level == 0 || next.is_none() {
             self.state.previous_selected = None;
             self.state.nav_direction = None;
             self.trail_decay_task_running = false;
             cx.notify();
-            return false;
+            return None;
         }
 
-        if level == *last_level {
-            return true;
+        if level != *last_level {
+            *last_level = level;
+            cx.notify();
         }
-
-        *last_level = level;
-        cx.notify();
-        true
+        next
     }
 }

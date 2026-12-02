@@ -12,12 +12,12 @@ use qol_hotkeys::macos_keycode::PhysicalLayout;
 
 use super::peer_signature::{client_requirement, is_cdhash};
 use super::protocol::SOCKET_PATH;
-use crate::platform::macos::doctor::INPUT_MONITORING_FIX;
+use crate::platform::macos::doctor::{Probe, INPUT_MONITORING_FIX};
 use crate::platform::macos::virtual_hid::client::request::{
     VIRTUAL_KEYBOARD_PRODUCT_ID, VIRTUAL_KEYBOARD_VENDOR_ID,
 };
 use crate::platform::macos::virtual_hid::{
-    OWN_DAEMON_LABEL, PQRS_DAEMON_BINARY, PQRS_DAEMON_LABEL, PQRS_MANAGER_BINARY,
+    driver, OWN_DAEMON_LABEL, PQRS_DAEMON_BINARY, PQRS_DAEMON_LABELS, PQRS_MANAGER_BINARY,
 };
 
 pub(crate) const HELPER_LABEL: &str = "com.qol-tools.keyremap.hid-helper";
@@ -69,8 +69,10 @@ pub(crate) fn install() -> Result<String> {
         }
     }
     write_file(HELPER_PLIST, &helper_plist(), 0o644)?;
-    if launchd_loaded(PQRS_DAEMON_LABEL) {
-        steps.push(format!("Left {PQRS_DAEMON_LABEL} running the pqrs daemon."));
+    if !launchd_loaded(OWN_DAEMON_LABEL) && pqrs_daemon_present() {
+        steps.push(format!(
+            "Left the running pqrs daemon alone: {PQRS_DAEMON_BINARY}."
+        ));
     } else {
         write_file(OWN_DAEMON_PLIST, &daemon_plist(), 0o644)?;
         reload(OWN_DAEMON_LABEL, OWN_DAEMON_PLIST)?;
@@ -107,6 +109,11 @@ pub(crate) fn uninstall() -> Result<String> {
     }
     steps.push("Left the driver package installed.".to_string());
     Ok(steps.join("\n"))
+}
+
+fn pqrs_daemon_present() -> bool {
+    driver::daemon_running() != Probe::Known(false)
+        || PQRS_DAEMON_LABELS.into_iter().any(launchd_loaded)
 }
 
 pub(crate) fn launchd_loaded(label: &str) -> bool {

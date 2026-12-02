@@ -257,6 +257,10 @@ impl<T: Copy> SyncAck<T> {
     fn refreshed(&mut self) -> Option<T> {
         self.drawn.take()
     }
+
+    pub(crate) fn pending(&self) -> bool {
+        self.resized.is_some() || self.drawn.is_some()
+    }
 }
 
 fn device_min_size(min_size: Size<Pixels>, scale_factor: f32) -> Size<DevicePixels> {
@@ -459,6 +463,27 @@ pub(crate) struct X11WindowStatePtr {
     pub(crate) callbacks: Rc<RefCell<Callbacks>>,
     xcb: Rc<XCBConnection>,
     pub(crate) x_window: xproto::Window,
+    pub(crate) frame_wake: Rc<FrameWake>,
+}
+
+pub(crate) struct FrameWake {
+    pub(crate) demand: qol_frame_pacing::FrameDemand,
+    ping: calloop::ping::Ping,
+}
+
+impl FrameWake {
+    pub(crate) fn new(ping: calloop::ping::Ping) -> Self {
+        Self {
+            demand: qol_frame_pacing::FrameDemand::new(),
+            ping,
+        }
+    }
+
+    pub(crate) fn request(&self) {
+        if self.demand.request() {
+            self.ping.ping();
+        }
+    }
 }
 
 impl rwh::HasWindowHandle for RawWindow {
@@ -1047,6 +1072,7 @@ impl X11Window {
         scale_factor: f32,
         appearance: WindowAppearance,
         parent_window: Option<xproto::Window>,
+        frame_wake: Rc<FrameWake>,
     ) -> anyhow::Result<Self> {
         let ptr = X11WindowStatePtr {
             state: Rc::new(RefCell::new(X11WindowState::new(
@@ -1067,6 +1093,7 @@ impl X11Window {
             callbacks: Rc::new(RefCell::new(Callbacks::default())),
             xcb: xcb.clone(),
             x_window,
+            frame_wake,
         };
 
         let state = ptr.state.borrow_mut();
@@ -1189,6 +1216,15 @@ impl X11Window {
 }
 
 impl X11WindowStatePtr {
+    pub(crate) fn device_size(&self) -> (u32, u32) {
+        let state = self.state.borrow();
+        let size = state.bounds.size;
+        (
+            (size.width.0 * state.scale_factor).max(0.0) as u32,
+            (size.height.0 * state.scale_factor).max(0.0) as u32,
+        )
+    }
+
     pub fn drag_out_pressed(&self) {
         let mut state = self.state.borrow_mut();
         if !state.drag_out.as_ref().is_some_and(DragOut::is_dropped) {
@@ -1926,6 +1962,15 @@ impl PlatformWindow for X11Window {
         let mut inner = self.0.state.borrow_mut();
         inner.renderer.draw(scene);
         inner.sync.drawn();
+    }
+
+    fn frame_requester(&self) -> Option<Rc<dyn Fn()>> {
+        let frame_wake = self.0.frame_wake.clone();
+        Some(Rc::new(move || frame_wake.request()))
+    }
+
+    fn report_frame_idle(&self, idle: bool) {
+        self.0.frame_wake.demand.frame(idle);
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

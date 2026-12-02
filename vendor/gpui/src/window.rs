@@ -100,29 +100,32 @@ struct WindowInvalidatorInner {
 #[derive(Clone)]
 pub(crate) struct WindowInvalidator {
     inner: Rc<RefCell<WindowInvalidatorInner>>,
+    frame_requester: Option<Rc<dyn Fn()>>,
 }
 
 impl WindowInvalidator {
-    pub fn new() -> Self {
+    pub fn new(frame_requester: Option<Rc<dyn Fn()>>) -> Self {
         WindowInvalidator {
             inner: Rc::new(RefCell::new(WindowInvalidatorInner {
                 dirty: true,
                 draw_phase: DrawPhase::None,
                 dirty_views: FxHashSet::default(),
             })),
+            frame_requester,
         }
     }
 
     pub fn invalidate_view(&self, entity: EntityId, cx: &mut App) -> bool {
         let mut inner = self.inner.borrow_mut();
         inner.dirty_views.insert(entity);
-        if inner.draw_phase == DrawPhase::None {
-            inner.dirty = true;
-            cx.push_effect(Effect::Notify { emitter: entity });
-            true
-        } else {
-            false
+        if inner.draw_phase != DrawPhase::None {
+            return false;
         }
+        inner.dirty = true;
+        drop(inner);
+        cx.push_effect(Effect::Notify { emitter: entity });
+        self.request_frame();
+        true
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -130,7 +133,16 @@ impl WindowInvalidator {
     }
 
     pub fn set_dirty(&self, dirty: bool) {
-        self.inner.borrow_mut().dirty = dirty
+        self.inner.borrow_mut().dirty = dirty;
+        if dirty {
+            self.request_frame();
+        }
+    }
+
+    pub fn request_frame(&self) {
+        if let Some(frame_requester) = &self.frame_requester {
+            frame_requester();
+        }
     }
 
     pub fn set_phase(&self, phase: DrawPhase) {
@@ -1057,7 +1069,7 @@ impl Window {
         let scale_factor = platform_window.scale_factor();
         let appearance = platform_window.appearance();
         let text_system = Arc::new(WindowTextSystem::new(cx.text_system().clone()));
-        let invalidator = WindowInvalidator::new();
+        let invalidator = WindowInvalidator::new(platform_window.frame_requester());
         let active = Rc::new(Cell::new(platform_window.is_active()));
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
@@ -1117,7 +1129,8 @@ impl Window {
                     || (active.get()
                         && last_input_timestamp.get().elapsed() < Duration::from_secs(1));
 
-                if invalidator.is_dirty() || request_frame_options.force_render {
+                let draws = invalidator.is_dirty() || request_frame_options.force_render;
+                if draws {
                     measure("frame duration", || {
                         handle
                             .update(&mut cx, |_, window, cx| {
@@ -1137,6 +1150,12 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, _| {
                         window.complete_frame();
+                        let idle = !draws
+                            && !needs_present
+                            && !window.needs_present.get()
+                            && !window.invalidator.is_dirty()
+                            && RefCell::borrow(&window.next_frame_callbacks).is_empty();
+                        window.platform_window.report_frame_idle(idle);
                     })
                     .log_err();
             }
@@ -1713,6 +1732,7 @@ impl Window {
     /// Schedule the given closure to be run directly after the current frame is rendered.
     pub fn on_next_frame(&self, callback: impl FnOnce(&mut Window, &mut App) + 'static) {
         RefCell::borrow_mut(&self.next_frame_callbacks).push(Box::new(callback));
+        self.invalidator.request_frame();
     }
 
     /// Schedule a frame to be drawn on the next animation frame.
@@ -2066,6 +2086,7 @@ impl Window {
         self.refreshing = false;
         self.invalidator.set_phase(DrawPhase::None);
         self.needs_present.set(true);
+        self.invalidator.request_frame();
 
         ArenaClearNeeded
     }
