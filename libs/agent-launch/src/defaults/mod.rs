@@ -415,7 +415,10 @@ mod tests {
         assert!(resolved.is_default_home(&home()));
         assert_eq!(
             resolved.describe(),
-            "the account in /home/me/.claude · built in"
+            format!(
+                "the account in {} · built in",
+                home().join(".claude").display()
+            )
         );
     }
 

@@ -80,7 +80,7 @@ pub(super) struct Offered {
 
 pub(super) fn offered() -> Offered {
     let registry = Registry::load();
-    let current = current();
+    let current = current().ok().flatten();
     let rows = shown(candidates(&registry), current.as_deref());
     let status = rows.iter().find(|row| row.current).map(status_line);
     Offered {
@@ -136,7 +136,7 @@ fn status_line(row: &Row) -> String {
 
 fn list() -> Result<Vec<String>> {
     let registry = Registry::load();
-    let current = current();
+    let current = current()?;
     let rows = shown(candidates(&registry), current.as_deref());
     let listing = Listing {
         current: rows
@@ -161,11 +161,18 @@ fn switch(name: &str) -> Result<Vec<String>> {
             names.join(", ")
         );
     };
-    if current() == target.config_dir {
+    let folder = target.config_dir.as_deref().unwrap_or(&target.folder);
+    if defaults::resolve(Role::Account, None).is_ok_and(|account| account.home == folder) {
         bail!("the switchboard already runs on `{name}`");
     }
     let pick = account_for(target)?;
-    defaults::set(Role::Account, pick.as_deref(), Scope::ThisPc)?;
+    let now = defaults::set(Role::Account, pick.as_deref(), Scope::ThisPc)?;
+    if now.home != folder {
+        bail!(
+            "this PC's pick is cleared, but the switchboard still opens on {}; change that with `qol agents default --all-pcs --unset` or `qol agents default <account> --all-pcs`",
+            now.describe()
+        );
+    }
     let mut reopen = Command::new(std::env::current_exe().context("failed to locate this binary")?);
     qol_agent_homes::scrub_claude_session_env(&mut reopen);
     reopen.args(["sessions", "switchboard", AUTH, REOPEN]);
@@ -207,10 +214,8 @@ fn reopen(warn: &mut dyn FnMut(String)) -> Result<()> {
     open_on(&Profile::default(), Some(SWITCHBOARD_SURFACE), warn).map(drop)
 }
 
-fn current() -> Option<PathBuf> {
-    defaults::resolve(Role::Account, None)
-        .ok()
-        .and_then(|account| account.config_dir())
+fn current() -> Result<Option<PathBuf>> {
+    Ok(defaults::resolve(Role::Account, None)?.config_dir())
 }
 
 fn account_for(target: &Candidate) -> Result<Option<String>> {

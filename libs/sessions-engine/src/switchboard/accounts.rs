@@ -89,7 +89,12 @@ fn seed_recorded_forks(switchboard: &Path, accounts: &[Account]) -> Result<()> {
     }
 }
 
-fn report(accounts: &[Account], own: &Resolved, forks: &Resolved) -> Result<String> {
+fn report(
+    accounts: &[Account],
+    own: Option<&Resolved>,
+    forks: Option<&Resolved>,
+    problems: &[String],
+) -> Result<String> {
     let listed = accounts
         .iter()
         .map(|account| {
@@ -103,11 +108,12 @@ fn report(accounts: &[Account], own: &Resolved, forks: &Resolved) -> Result<Stri
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({
-        "switchboard": own.name,
-        "switchboard_from": own.source.label(),
-        "new_forks": forks.name,
-        "new_forks_from": forks.source.label(),
+        "switchboard": own.and_then(|own| own.name.as_deref()),
+        "switchboard_from": own.map(|own| own.source.label()),
+        "new_forks": forks.and_then(|forks| forks.name.as_deref()),
+        "new_forks_from": forks.map(|forks| forks.source.label()),
         "accounts": listed,
+        "problems": problems,
     })
     .to_string())
 }
@@ -116,12 +122,18 @@ fn current_report() -> Result<String> {
     let switchboard =
         paths::switchboard_dir().ok_or_else(|| anyhow!("the sessions data folder is not known"))?;
     let accounts = all()?;
-    seed_recorded_forks(&switchboard, &accounts)?;
-    report(
-        &accounts,
-        &defaults::resolve(Role::Account, None)?,
-        &defaults::resolve(Role::Forks, None)?,
-    )
+    let mut problems = Vec::new();
+    if let Err(error) = seed_recorded_forks(&switchboard, &accounts) {
+        problems.push(format!("{error:#}"));
+    }
+    let mut resolved = |role| {
+        defaults::resolve(role, None)
+            .map_err(|error| problems.push(format!("{error:#}")))
+            .ok()
+    };
+    let own = resolved(Role::Account);
+    let forks = resolved(Role::Forks);
+    report(&accounts, own.as_ref(), forks.as_ref(), &problems)
 }
 
 pub(super) fn run_accounts(args: &[OsString]) -> Result<Vec<String>> {
@@ -225,8 +237,9 @@ mod tests {
     fn the_report_names_both_defaults_with_where_they_came_from_and_every_account_by_name() {
         let text = report(
             &accounts(),
-            &resolved("team", Source::ThisPc),
-            &resolved("personal", Source::AllPcs),
+            Some(&resolved("team", Source::ThisPc)),
+            Some(&resolved("personal", Source::AllPcs)),
+            &[],
         )
         .unwrap();
 
@@ -242,6 +255,18 @@ mod tests {
             Path::new("/Users/me/.claude-team")
         );
         assert_eq!(listed.as_object().unwrap().len(), 2);
+        assert_eq!(value["accounts"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_default_that_cannot_be_resolved_leaves_the_report_readable_with_the_problem() {
+        let problem = "`gone` is not a Claude account".to_owned();
+        let text = report(&accounts(), None, None, std::slice::from_ref(&problem)).unwrap();
+
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(value["switchboard"].is_null());
+        assert!(value["new_forks"].is_null());
+        assert_eq!(value["problems"][0], problem.as_str());
         assert_eq!(value["accounts"].as_array().unwrap().len(), 3);
     }
 

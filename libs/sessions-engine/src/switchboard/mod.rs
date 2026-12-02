@@ -1253,7 +1253,7 @@ mod tests {
             "a description written `<key-name>: <friendly description>`",
             "Pass model or effort only when the user names one",
             "put the line `Model: <full model id",
-            "put the line `Account: <the account as the user named it",
+            "put the line `Account: <the account's exact name from fork_accounts",
             "never start a fork for it: call fork_accounts",
             "never add push, pull request or merge conditions of your own",
             "the user's restriction stands",
@@ -1447,7 +1447,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("opening it from the tray or the launcher, which have no account of their own, uses the same account"),
+            text.contains("whether a terminal, the tray or the launcher opens it; a terminal's CLAUDE_CONFIG_DIR changes nothing"),
             "{text}"
         );
         assert!(!text.contains("It starts blank"), "{text}");
