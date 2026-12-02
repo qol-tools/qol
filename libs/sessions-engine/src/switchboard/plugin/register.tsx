@@ -1557,6 +1557,18 @@ const lastFork = (record: SessionRecord): string | undefined => {
   return agentIds.filter((one): one is string => typeof one === 'string' && ID.test(one)).at(-1)
 }
 
+export const relinked = (rows: Entry[], records: readonly SessionRecord[]): Entry[] => {
+  const listed = new Set(rows.map(row => row.agentId))
+  const owners = recordOwners(records)
+  const newest = new Map(records.map(record => [record.key, lastFork(record)] as const))
+  return rows.map(row => {
+    if (row.launcher === undefined || listed.has(row.launcher)) return row
+    const key = owners.get(row.launcher)
+    const current = key === undefined ? undefined : newest.get(key)
+    return current === undefined || current === row.agentId || !listed.has(current) ? row : { ...row, launcher: current }
+  })
+}
+
 export const missingForks = (rows: readonly Entry[], records: readonly SessionRecord[], now: number): Entry[] => {
   const listed = new Set(rows.map(row => row.agentId))
   return records.flatMap(record => {
@@ -2083,7 +2095,7 @@ const withRecords = async ($: EngineInterface, rows: Entry[]): Promise<Entry[]> 
     return { ...row, name: recordName(record), ...(record.done === undefined ? {} : { isDone: true }), ...(typeof record.stopped_ms === 'number' ? { isStoppedByUser: true } : {}) }
   })
   return Promise.all(
-    named.map(async row => {
+    relinked(named, [...records.values()]).map(async row => {
       const record = row.key === undefined ? undefined : records.get(row.key)
       if (row.launcher !== undefined || row.isDismissed || row.isDone === true || record === undefined) return row
       const launcher = await recordedLauncher($, record, row.agentId).catch(() => undefined)

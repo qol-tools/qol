@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths } from '../hooks/register'
+import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -6279,4 +6279,19 @@ test('the fork list columns keep their widths: the state takes 16 columns, the p
   expect(rowWidths(100, 14)).toEqual({ name: 54, account: 16, pulls: 14, state: 16 })
   expect(rowWidths(40, 14)).toEqual({ name: 24, account: 16, pulls: 14, state: 16 })
   expect(rowText('1: ● one-fork', '#21', 'working', 'personal', 100, 14)).toBe(`1: ● one-fork${' '.repeat(41)}personal${' '.repeat(8)}#21${' '.repeat(11)}working`)
+})
+
+test('a sub-fork whose parent row the board lost sits under the newest fork of the session record that held its parent', () => {
+  const row = (agentId: string, name: string, launcher?: string) => ({ agentId, name, headline: '', report: '', at: 1, isWorking: false, isDismissed: false, ...(launcher === undefined ? {} : { launcher }) })
+  const records = [
+    { key: 'eco', created_ms: 1, parts: [{ agent_id: 'old1' }, { agent_id: 'new1' }] },
+    { key: 'eco-steady', created_ms: 2, parts: [{ agent_id: 's1' }] },
+    { key: 'gone-fork', created_ms: 3, parts: [{ agent_id: 'old2' }, { agent_id: 'new2' }] },
+  ] as any
+  const rows = [row('s1', 'eco-steady: steady', 'old1'), row('s2', 'eco-ui: ui', 'new1'), row('s3', 'other-sub: other', 'unknown'), row('s4', 'gone-fork-sub: sub', 'old2'), row('new1', 'eco: parent')]
+  const linked = relinked(rows, records)
+  expect(linked.map(one => one.launcher)).toEqual(['new1', 'new1', 'unknown', 'old2', undefined])
+  expect(parentOf(rows, rows[0] as any)).toBeUndefined()
+  expect(parentOf(linked, linked[0] as any)?.agentId).toBe('new1')
+  expect(linked[1]).toBe(rows[1])
 })
