@@ -111,18 +111,23 @@ pub fn apply(
         return Ok(());
     }
     let login_file = crate::login::file_for(config_dir).filter(|path| path.is_file());
+    let configured: Vec<(String, ClaudeAccountSpec)> =
+        config_claude_accounts()?.into_iter().collect();
+    let setup = crate::setup::path().map_or(Setup::Missing, |path| crate::setup::read(&path));
+    let caller = match login_file.as_deref() {
+        Some(file) => CallerLogin::File(file),
+        None if has_accounts(&configured, &setup) => CallerLogin::Cleared,
+        None => CallerLogin::Inherited,
+    };
     let Some(config_dir) = config_dir else {
-        return match login_file {
-            Some(file) => wrap_with_login_file(launch, lane_exec, &file),
-            None => Ok(()),
-        };
+        return wrap_caller_login(launch, lane_exec, caller);
     };
     let home = dirs::home_dir();
     let accounts = accounts_for(
         config_dir,
         home.as_deref(),
-        config_claude_accounts()?.into_iter().collect(),
-        || crate::setup::path().map_or(Setup::Missing, |path| crate::setup::read(&path)),
+        configured,
+        || setup,
         || readable_registered_accounts(home.as_deref()),
     )?;
     apply_with(
@@ -131,9 +136,20 @@ pub fn apply(
         &accounts,
         home.as_deref(),
         lane_exec,
-        login_file.as_deref(),
+        caller,
         |secret| qol_secrets::read(secret).map(drop),
     )
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CallerLogin<'a> {
+    File(&'a Path),
+    Cleared,
+    Inherited,
+}
+
+fn has_accounts(configured: &[(String, ClaudeAccountSpec)], setup: &Setup) -> bool {
+    !configured.is_empty() || matches!(setup, Setup::Accounts(accounts) if !accounts.is_empty())
 }
 
 fn readable_registered_accounts(home: Option<&Path>) -> Vec<(String, ClaudeAccountSpec)> {
@@ -223,7 +239,7 @@ fn apply_with(
     accounts: &[(String, ClaudeAccountSpec)],
     home: Option<&Path>,
     lane_exec: &LaneExecCommand,
-    login_file: Option<&Path>,
+    caller: CallerLogin<'_>,
     check_secret: impl Fn(&str) -> Result<()>,
 ) -> Result<()> {
     let config_dir_text = config_dir
@@ -237,10 +253,7 @@ fn apply_with(
         .find(|(dir, _)| expand_home(dir, home) == config_dir)
         .map(|(_, account)| account)
     else {
-        return match login_file {
-            Some(file) => wrap_with_login_file(launch, lane_exec, file),
-            None => Ok(()),
-        };
+        return wrap_caller_login(launch, lane_exec, caller);
     };
     let token_env = account.token_env.as_deref().unwrap_or(DEFAULT_TOKEN_ENV);
     if token_env.is_empty() || token_env.contains('=') {
@@ -263,6 +276,21 @@ fn apply_with(
         ],
     );
     Ok(())
+}
+
+fn wrap_caller_login(
+    launch: &mut CliLaunchProgram,
+    lane_exec: &LaneExecCommand,
+    caller: CallerLogin<'_>,
+) -> Result<()> {
+    match caller {
+        CallerLogin::File(file) => wrap_with_login_file(launch, lane_exec, file),
+        CallerLogin::Cleared => {
+            wrap(launch, lane_exec, ["--no-login".to_owned()]);
+            Ok(())
+        }
+        CallerLogin::Inherited => Ok(()),
+    }
 }
 
 fn wrap_with_login_file(
@@ -338,7 +366,7 @@ mod tests {
             &accounts(),
             Some(Path::new("/Users/me")),
             &qol(),
-            None,
+            CallerLogin::Inherited,
             |_| Ok(()),
         )
         .unwrap();
@@ -377,7 +405,7 @@ mod tests {
             &accounts(),
             Some(Path::new("/Users/me")),
             &qol(),
-            None,
+            CallerLogin::Inherited,
             |_| panic!("no secret is read for an unmapped account"),
         )
         .unwrap();
@@ -385,6 +413,46 @@ mod tests {
         assert_eq!(launch.program, "claude");
         assert_eq!(launch.args, ["--resume", "abc"]);
         assert_eq!(launch.env.len(), 1);
+    }
+
+    #[test]
+    fn a_config_dir_without_a_key_or_a_caller_login_starts_with_no_inherited_login() {
+        let mut launch = claude_launch();
+        apply_with(
+            &mut launch,
+            Path::new("/Users/me/.claude-work"),
+            &accounts(),
+            Some(Path::new("/Users/me")),
+            &qol(),
+            CallerLogin::Cleared,
+            |_| panic!("no secret is read for an unmapped account"),
+        )
+        .unwrap();
+
+        assert_eq!(launch.program, "/bin/qol");
+        assert_eq!(
+            launch.args,
+            [
+                "sessions",
+                "lane-exec",
+                "--no-login",
+                "--",
+                "claude",
+                "--resume",
+                "abc"
+            ]
+        );
+    }
+
+    #[test]
+    fn inherited_logins_are_cleared_only_once_qol_knows_claude_accounts() {
+        assert!(!has_accounts(&[], &Setup::Missing));
+        assert!(!has_accounts(&[], &Setup::Accounts(Vec::new())));
+        assert!(has_accounts(&accounts(), &Setup::Missing));
+        assert!(has_accounts(
+            &[],
+            &Setup::Accounts(vec![synced("work", "~/.claude-work", None)])
+        ));
     }
 
     #[test]
@@ -396,7 +464,7 @@ mod tests {
             &accounts(),
             Some(Path::new("/Users/me")),
             &qol(),
-            Some(Path::new("/data/lane-logins/_Users_me_.claude-work")),
+            CallerLogin::File(Path::new("/data/lane-logins/_Users_me_.claude-work")),
             |_| panic!("no secret is read for an unmapped account"),
         )
         .unwrap();
@@ -426,7 +494,7 @@ mod tests {
             &accounts(),
             Some(Path::new("/Users/me")),
             &qol(),
-            Some(Path::new("/data/lane-logins/_Users_me_.claude-personal")),
+            CallerLogin::File(Path::new("/data/lane-logins/_Users_me_.claude-personal")),
             |_| Ok(()),
         )
         .unwrap();
@@ -443,7 +511,7 @@ mod tests {
             &accounts(),
             Some(Path::new("/Users/me")),
             &qol(),
-            None,
+            CallerLogin::Inherited,
             |_| bail!("no such item"),
         )
         .unwrap_err();
@@ -467,7 +535,7 @@ mod tests {
             &accounts,
             None,
             &qol(),
-            None,
+            CallerLogin::Inherited,
             |_| Ok(()),
         )
         .unwrap();
@@ -494,7 +562,7 @@ mod tests {
             &accounts,
             Some(Path::new("/Users/me")),
             &qol(),
-            None,
+            CallerLogin::Inherited,
             |_| Ok(()),
         )
         .unwrap();
@@ -540,7 +608,7 @@ mod tests {
             &registered_accounts(Some(home.path())),
             Some(home.path()),
             &qol(),
-            None,
+            CallerLogin::Inherited,
             |_| Ok(()),
         )
         .unwrap();
@@ -667,7 +735,7 @@ mod tests {
             &accounts,
             Some(Path::new("/Users/me")),
             &qol(),
-            None,
+            CallerLogin::Inherited,
             |_| Ok(()),
         )
         .unwrap();

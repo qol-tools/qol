@@ -6,12 +6,14 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
-const USAGE: &str = "lane-exec (--secret NAME --env VAR | --login-file PATH) -- PROGRAM [ARGS...]";
+const USAGE: &str =
+    "lane-exec (--secret NAME --env VAR | --login-file PATH | --no-login) -- PROGRAM [ARGS...]";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Login {
     Secret { secret: String, env: String },
     File(PathBuf),
+    Cleared,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -25,6 +27,9 @@ pub fn run(args: &[OsString]) -> Result<()> {
     let lane = parse(args)?;
     let mut command = Command::new(&lane.program);
     command.args(&lane.args);
+    for name in crate::login::LOGIN_ENVS {
+        command.env_remove(name);
+    }
     match &lane.login {
         Login::Secret { secret, env } => {
             let token = qol_secrets::read(secret)
@@ -32,11 +37,9 @@ pub fn run(args: &[OsString]) -> Result<()> {
             command.env(env, token);
         }
         Login::File(path) => {
-            for name in crate::login::LOGIN_ENVS {
-                command.env_remove(name);
-            }
             command.envs(crate::login::read(path)?);
         }
+        Login::Cleared => {}
     }
     platform::run_in_place(command).with_context(|| {
         format!(
@@ -48,6 +51,7 @@ pub fn run(args: &[OsString]) -> Result<()> {
 
 fn parse(args: &[OsString]) -> Result<LaneExec> {
     let (mut secret, mut env, mut login_file) = (None, None, None);
+    let mut is_cleared = false;
     let mut rest = args.iter();
     loop {
         let Some(flag) = rest.next() else {
@@ -55,6 +59,10 @@ fn parse(args: &[OsString]) -> Result<LaneExec> {
         };
         let slot = match flag.to_str() {
             Some("--") => break,
+            Some("--no-login") => {
+                is_cleared = true;
+                continue;
+            }
             Some("--secret") => &mut secret,
             Some("--env") => &mut env,
             Some("--login-file") => &mut login_file,
@@ -70,10 +78,13 @@ fn parse(args: &[OsString]) -> Result<LaneExec> {
             .with_context(|| format!("{} needs a value; usage: {USAGE}", flag.to_string_lossy()))?;
         *slot = Some(value.to_owned());
     }
-    let login = match (secret, env, login_file) {
-        (Some(secret), Some(env), None) => Login::Secret { secret, env },
-        (None, None, Some(file)) => Login::File(PathBuf::from(file)),
-        _ => bail!("lane-exec needs --secret with --env, or --login-file alone; usage: {USAGE}"),
+    let login = match (secret, env, login_file, is_cleared) {
+        (Some(secret), Some(env), None, false) => Login::Secret { secret, env },
+        (None, None, Some(file), false) => Login::File(PathBuf::from(file)),
+        (None, None, None, true) => Login::Cleared,
+        _ => bail!(
+            "lane-exec needs --secret with --env, --login-file alone or --no-login alone; usage: {USAGE}"
+        ),
     };
     let Some(program) = rest.next().cloned() else {
         bail!("lane-exec needs a program after `--`; usage: {USAGE}");
@@ -120,6 +131,8 @@ mod tests {
             argv(&["--secret", "--env", "TOKEN", "--", "claude"]),
             argv(&["--secret", "s", "--env", "TOKEN", "claude"]),
             argv(&["--secret", "s", "--login-file", "/l", "--", "claude"]),
+            argv(&["--no-login", "--login-file", "/l", "--", "claude"]),
+            argv(&["--secret", "s", "--env", "T", "--no-login", "--", "claude"]),
             argv(&[
                 "--secret",
                 "s",
@@ -139,6 +152,13 @@ mod tests {
     fn a_login_file_alone_starts_the_lane() {
         let lane = parse(&argv(&["--login-file", "/l", "--", "claude", "-p"])).unwrap();
         assert_eq!(lane.login, Login::File(PathBuf::from("/l")));
+        assert_eq!(lane.args, argv(&["-p"]));
+    }
+
+    #[test]
+    fn no_login_alone_starts_the_lane_with_no_login_of_its_own() {
+        let lane = parse(&argv(&["--no-login", "--", "claude", "-p"])).unwrap();
+        assert_eq!(lane.login, Login::Cleared);
         assert_eq!(lane.args, argv(&["-p"]));
     }
 }
