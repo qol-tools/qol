@@ -2559,7 +2559,15 @@ test('waiting comes from what a fork runs, and a fork that started forks counts 
   expect(shownState(parent, quiet, { k2: { state: 'waiting' } })).toEqual({ label: 'waits on 2', state: 'waiting' })
   expect(shownState(parent, quiet.filter(one => one.agentId !== 'k1'), { k2: { state: 'your turn' } })).toEqual({ label: 'idle' })
   expect(shownState(row('p1', { isWorking: true }), list)).toEqual({ label: 'working', state: 'working' })
-  expect(shownState(row('p1', { kind: 'test' }), list)).toEqual({ label: 'test', state: 'your turn' })
+  expect(shownState(row('p1', { kind: 'test' }), list)).toEqual({ label: 'waits on 1', state: 'waiting' })
+  expect(shownState(row('p1', { kind: 'test' }), quiet.filter(one => one.agentId !== 'k1'))).toEqual({ label: 'test', state: 'your turn' })
+  const asking = [row('p1', { kind: 'ask' }), row('k1', { launcher: 'p1', isWorking: true }), row('k2', { launcher: 'p1', isWorking: true }), row('k3', { launcher: 'p1', kind: 'note' })]
+  expect(shownState(asking[0], asking)).toEqual({ label: 'waits on 2', state: 'waiting' })
+  expect(needYouCount(asking)).toBe(0)
+  expect(marksOf(asking).asks).toEqual([])
+  const answered = asking.map(one => (one.launcher === 'p1' ? { ...one, isWorking: false, kind: 'note' } : one))
+  expect(shownState(answered[0], answered)).toEqual({ label: 'ask', state: 'your turn' })
+  expect(needYouCount(answered)).toBe(1)
   expect(parentOf(list, row('k9', { launcher: 'gone' }))).toBeUndefined()
   expect(parentOf(list, row('k5', { launcher: 'p1', kind: 'note', isInterrupted: true }))?.agentId).toBe('p1')
   const stopped = [parent, row('k5', { launcher: 'p1', kind: 'note', isInterrupted: true }), row('c1', { kind: 'note', isInterrupted: true }), row('a2', { kind: 'ask' }), row('a3', { kind: 'note' }), row('k6', { launcher: 'a3', kind: 'ask' }), row('k7', { launcher: 'a3', kind: 'note', isInterrupted: true })]
@@ -3430,6 +3438,35 @@ const forkChat = async ($: any, panes: string[]): Promise<string[]> => {
   await block.unmount()
   return rows
 }
+
+test('a fork that asks while its sub-fork still works waits on it, and needs you once the sub-fork reports', async ($, on) => {
+  const written: Record<string, string> = {}
+  engine(on)
+  on('clock.after', () => ({ value: undefined }))
+  on('session.messages', () => ({ value: [] }))
+  on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'QOL_SWITCHBOARD_MARKS' ? '/data/marks' : undefined }))
+  on('fs.write', (_: unknown, e: { path: string; text: string }) => {
+    written[e.path] = e.text
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'p1', 'parent-fork: parent')
+  await spawn($, 'k2', 'helper-fork: helper', 'p1')
+  await deliver($, notification('p1', 'parent-fork: parent', 'Which colour should it be?'))
+  await settle()
+  const busy = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
+  expect(await boardLines(busy)).toEqual([rowText('1: ● parent-fork ◉', '', 'waits on 1'), rowText('   └ a: ● helper-fork', '', 'working')])
+  expect(await busy.find({ type: 'Text', text: NEEDS_YOU })).toBeUndefined()
+  expect(JSON.parse(written['/data/marks/switchboard-session.json'] ?? '{}').asks).toEqual([])
+  await busy.unmount()
+
+  await deliver($, notification('k2', 'helper-fork: helper', 'Checked the skills.'))
+  await settle()
+  const asking = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
+  expect((await boardLines(asking)).some(line => line.includes('parent-fork') && line.includes(NEEDS_YOU))).toBe(true)
+  expect(JSON.parse(written['/data/marks/switchboard-session.json'] ?? '{}').asks).toEqual(['p1'])
+  await asking.unmount()
+})
 
 test('a fork that started forks holds them under its row: their questions stay with it and never count as needing you, the busy ones sit under it by letter, and writing to it folds one that only asked it under closed and reads their replies', async ($, on) => {
   const sent: any[] = []

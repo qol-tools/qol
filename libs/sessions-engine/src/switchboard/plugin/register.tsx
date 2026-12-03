@@ -1043,7 +1043,7 @@ export const isUnfinished = (entry: Entry): boolean =>
   !entry.isDismissed && entry.successor === undefined && entry.isDone !== true
 
 const needsYou = (list: Entry[], entry: Entry): boolean =>
-  parentOf(list, entry) === undefined && !entry.isDismissed && !entry.isWorking && !isCut(entry) && entry.isDone !== true && entry.kind !== undefined && NEEDS_YOU.includes(entry.kind)
+  parentOf(list, entry) === undefined && !entry.isDismissed && !entry.isWorking && !isCut(entry) && entry.isDone !== true && entry.kind !== undefined && NEEDS_YOU.includes(entry.kind) && !forksUnder(list, entry).some(sub => sub.isWorking)
 
 type StateLook = { color: string; isBold: boolean }
 type PullPart = { text: string; color?: string; isDim?: boolean }
