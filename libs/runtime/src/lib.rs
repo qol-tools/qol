@@ -8,8 +8,8 @@ pub mod pane_field;
 pub mod probe;
 pub mod protocol;
 
-pub mod broker;
 pub mod local_ipc;
+pub mod peer_cred;
 
 mod client;
 pub mod plugin_config;

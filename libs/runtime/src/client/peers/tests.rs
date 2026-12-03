@@ -35,12 +35,6 @@ impl platform::Connection for ScriptedConnection {
     fn set_write_timeout(&self, _: Option<Duration>) -> io::Result<()> {
         Ok(())
     }
-    fn try_clone(&self) -> io::Result<Box<dyn platform::Connection>> {
-        Err(io::Error::from(io::ErrorKind::Unsupported))
-    }
-    fn shutdown(&self, _: std::net::Shutdown) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 #[test]

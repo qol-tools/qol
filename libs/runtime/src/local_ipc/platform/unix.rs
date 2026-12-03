@@ -2,7 +2,7 @@ use std::io::{self, ErrorKind};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use crate::broker::{is_same_uid, peer_cred};
+use crate::peer_cred::{is_same_uid, peer_cred};
 
 pub type LocalListener = std::os::unix::net::UnixListener;
 pub type LocalStream = std::os::unix::net::UnixStream;

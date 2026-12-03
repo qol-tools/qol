@@ -7,9 +7,8 @@
 //!   and (optionally) which `PaneSnapshot` fields it needs access to.
 //! - `pane-fields`: granular pull-API access control. Declared as a
 //!   list of `PaneField` variants under `restore-rule.pane-fields`. The
-//!   `PaneField` enum itself is re-exported from `qol_runtime`, where
-//!   the runtime broker enforces the same wire vocabulary; one source
-//!   of truth, no drift.
+//!   `PaneField` enum itself is re-exported from `qol_runtime`; one
+//!   source of truth, no drift.
 //!
 //! All declaration types use `#[serde(deny_unknown_fields)]` so a forged
 //! or future manifest field cannot silently extend the contract.

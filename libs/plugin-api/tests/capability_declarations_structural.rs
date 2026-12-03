@@ -14,7 +14,7 @@ use qol_plugin_api::capability::{PaneField, RestoreRuleCapability};
 #[test]
 fn restore_rule_capability_requires_at_least_one_template() {
     // A plugin advertising `restore-rule = true` but listing zero templates
-    // it can claim is a malformed manifest: the broker would dispatch to
+    // it can claim is a malformed manifest: the host would dispatch to
     // it on every pane and the plugin would always 204. Require
     // `templates` to be present and non-empty.
     let with_empty: Result<RestoreRuleCapability, _> = toml::from_str(r#"templates = []"#);

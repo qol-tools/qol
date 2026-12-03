@@ -23,12 +23,11 @@ Source ownership and the `ui/` versus `src/ui/` distinction are defined in
 4. Action dispatch (hotkey / dashboard / launcher to effect)
 5. Process lifecycle and ownership (daemon protocol + the host-death watchdog)
 6. The platform-state socket
-7. The broker event bus (plugin to plugin)
-8. The `gpui` capability
-9. Other channels (config reload, logging, notifications)
-10. Environment variables qol-tray injects
-11. Footgun index
-12. Recipe: add a hotkey-triggered action
+7. The `gpui` capability
+8. Other channels (config reload, logging, notifications)
+9. Environment variables qol-tray injects
+10. Footgun index
+11. Recipe: add a hotkey-triggered action
 
 ---
 
@@ -62,7 +61,6 @@ watchdog + wire protocol), `libs/gpui` (gpui plugin building blocks), and
 | Lifeline (watchdog) | plugin and host | state socket, held open until EOF | `libs/runtime/src/watchdog.rs` + `requests.rs` |
 | Logging | plugin to host | piped stderr/stdout relay | `apps/tray/src/logging/relay.rs` |
 | OS notification (fallback) | plugin to OS | `osascript` / `notify-send` / a Windows toast, used by `qol_plugin_daemon::notification::send` when no tray takes the push, unless notifications are switched off | `libs/plugin-daemon/src/notification/` |
-| Inter-plugin event bus | plugin to plugin | broker UDS, publish/subscribe (same socket as the pane-field pull API) | `libs/runtime/src/broker/{bus,client,protocol,topic}.rs` |
 
 ---
 
@@ -422,7 +420,7 @@ Source: `libs/config/src/lib.rs` (`load_plugin_config_from_env`,
   errors are logged, not raised), so a schema/struct mismatch degrades to defaults
   rather than erroring. Define `T: Deserialize + Default`.
 - The host writes that file from the editor form (`PUT /api/plugins/{id}/config`),
-  merging on write to preserve daemon-owned fields, then signals reload (section 9.1).
+  merging on write to preserve daemon-owned fields, then signals reload (section 8.1).
 - `list`/`status`/`qr_code`/`action`/`display_layout` fields are never serialized into `config.json`;
   they are driven live over the daemon socket (sections 4 and 9.1).
 
@@ -613,13 +611,13 @@ stream of `RuntimeEvent`; kinds include `active_monitor_changed`, `cursor_moved`
 `lifeline {plugin_id}`
 (the watchdog), `armed_lifelines` (host-internal audit),
 `get_plugin_config`/`set_plugin_config {plugin_id, config}` (host-side config store),
-and the push requests `push_notification` / `push_status` (section 9.3).
+and the push requests `push_notification` / `push_status` (section 8.3).
 
 **Direction invariant**: the socket is host-authoritative for *state* - plugins
 read state and consume events, and no plugin request mutates host state. The
 plugin-to-host writes are `set_focus`, opening a `subscribe`/`lifeline` stream,
 the `armed_lifelines` query, the config get/set requests, and the
-`push_notification`/`push_status` display requests (section 9.3), which are
+`push_notification`/`push_status` display requests (section 8.3), which are
 one-shot request/ack and change nothing on the host except what the user sees.
 The event publisher is qol-tray-internal. Unknown verbs get no response and the
 connection is dropped.
@@ -629,87 +627,7 @@ gpui plugins consume this via `qol_gpui::MonitorTracker` (placement) and
 
 ---
 
-## 7. The broker event bus (plugin to plugin)
-
-> Status: not yet served. The bus state machine, the capability gate, the wire
-> protocol and the plugin client all exist, but nothing binds the broker socket
-> in qol-tray yet, so `EventBusClient::publish` returns `false` and
-> `subscribe` returns `None` on a real system (both log a warning saying so).
-> The same is true of the pane-field pull API this bus sits beside. Treat this
-> section as the contract a host implementation must satisfy, not as a channel
-> plugins can use today.
-
-The per-uid broker socket hosts a publish/subscribe bus beside the pane-field
-pull API (design: `libs/runtime/docs/adr/RUNTIME-1-af-unix-broker-with-peer-cred-auth-and-pull-pane-f.md`).
-Same transport, same identity model as the pull API: the socket file is mode
-`0600` inside a `0700` parent (`libs/runtime/src/broker/path.rs`), and
-peer credentials are verified at accept (`peer_cred.rs`), so only same-uid
-processes connect. A plugin can therefore only publish to, and only receive
-events from, peers on its own uid - there is no cross-uid delivery.
-
-Source of truth: `libs/runtime/src/broker/` - `bus.rs` (core), `topic.rs`
-(gate), `protocol.rs` (wire types), `client.rs` (plugin API).
-
-### 7.1 Topics and the naming convention
-
-A topic is an open-set string, matched exactly (no wildcards, no prefix
-grants). Convention: dotted `producer.event` in snake_case, ASCII lowercase -
-the producer namespaces its events, e.g. `kitty.session_opened`,
-`kitty.session_closed`. A subscriber must declare and name the full topic;
-declaring `kitty` grants nothing.
-
-### 7.2 Capability gating (default-deny)
-
-`check_topic_access` (`topic.rs`) runs against the plugin's declared topic set,
-mirroring `check_field_access` for pane fields, with one difference: pane
-fields have an always-allowed subset (`foreground.exe`, `foreground.pid`), the
-bus has none. Nothing on the bus is implicitly public. Both directions are
-gated: a plugin may neither publish to nor subscribe to a topic outside its
-declared set, and a refused subscribe registers nothing. The socket layer
-resolves the declared set from the plugin manifest, following the
-`pane-fields` declaration pattern; the manifest key is not wired yet, and the
-gate plus the wire protocol are the V1 scope.
-
-### 7.3 Delivery guarantees
-
-- **Fire-and-forget.** `publish` never blocks and never acks. A full
-  subscriber queue silently drops the event (bounded, `BUS_QUEUE_CAPACITY`).
-  The client `publish` returns `true` when the request was written to the
-  socket, not when it was delivered.
-- **Subscribers only.** Events reach exactly the current subscribers, with no
-  history: a subscription sees only events published after it was made.
-  Unsubscribe (connection close) stops delivery and closes the subscription
-  queue, so the drainer sees the channel end.
-- **Same-uid only.** The socket identity model above bounds the whole bus to
-  one uid.
-
-### 7.4 Wire protocol and client API
-
-Newline-delimited JSON on the broker socket, additive beside the pane-field
-pull API, which keeps its own request shape and is untouched (`protocol.rs`).
-Messages: `Subscribe {topic}` and `Publish {topic, payload}` requests, one
-`SubscribeAck` line per subscribe, and `BrokerEvent {topic, payload}` lines
-to each subscriber.
-
-Plugin API (`client.rs`), one call each, no async setup:
-
-```rust
-let bus = qol_runtime::broker::EventBusClient::from_env(); // None where the platform has no broker socket
-bus.publish("kitty.session_opened", &serde_json::json!({ "pane_id": "p1" }));
-let sub = bus.subscribe("kitty.session_opened", |topic, payload| {
-    // runs on the subscription's reader thread; keep it cheap
-});
-// dropping `sub` shuts the subscription down
-```
-
-`subscribe` returns `None` when the broker is unreachable or the topic is not
-in the plugin's declared set. Composition with the pull API: a connection is
-authenticated once and may both pull pane fields and take part in the bus; the
-two gates are separate checks over separate declarations (fields vs topics).
-
----
-
-## 8. The `gpui` capability
+## 7. The `gpui` capability
 
 `capabilities.gpui = true` opts a plugin into GPUI lifecycle behavior. The host
 broadcasts ghost-debug runtime-config reloads to these plugins and restarts their
@@ -761,7 +679,7 @@ a live session.
 
 ---
 
-## 9. Other channels
+## 8. Other channels
 
 ### 8.1 Config reload (host to plugin)
 
@@ -872,7 +790,7 @@ inventing a socket.
 
 ---
 
-## 10. Environment variables qol-tray injects
+## 9. Environment variables qol-tray injects
 
 Set when spawning daemon and/or runtime processes (`daemon_lifecycle/spawn.rs`,
 `action_executor/execution.rs`):
@@ -888,7 +806,7 @@ Set when spawning daemon and/or runtime processes (`daemon_lifecycle/spawn.rs`,
 
 ---
 
-## 11. Footgun index
+## 10. Footgun index
 
 - Config is JSON on disk (`config.json`); the editor schema is TOML
   (`qol-config.toml`). Two different files.
@@ -912,9 +830,6 @@ Set when spawning daemon and/or runtime processes (`daemon_lifecycle/spawn.rs`,
   requests (`push_notification`/`push_status`) but cannot mutate host state.
   Prefer the push channel over shelling out to `notify-send`/`osascript`; keep
   the shell-out fallback for standalone runs when the tray is unreachable.
-- The broker bus is default-deny and fire-and-forget: a plugin without declared
-  topics can neither publish nor subscribe, and a slow subscriber silently
-  loses events (bounded queue, section 7.3).
 - `ActionType::Run`/`Settings` are executable; `ToggleConfig` is not a direct
   dispatch target.
 - The native tray menu does not surface plugin actions; the dashboard does.
@@ -927,7 +842,7 @@ Set when spawning daemon and/or runtime processes (`daemon_lifecycle/spawn.rs`,
 
 ---
 
-## 12. Recipe: add a hotkey-triggered action to a plugin
+## 11. Recipe: add a hotkey-triggered action to a plugin
 
 The exact "basics" that get re-learned. To add an action `foo` that a user can bind
 a global hotkey to:

@@ -1,14 +1,13 @@
-//! Structural invariants for peer-credential extraction on the broker
-//! socket.
+//! Structural invariants for peer-credential extraction on local IPC
+//! sockets.
 //!
-//! The broker authorizes a connection by reading the peer's uid (and
+//! Local IPC authorizes a connection by reading the peer's uid (and
 //! pid where the kernel exposes it) from the connected stream. This
 //! lifts authorization from "anyone who can reach the socket" to
 //! "only processes running as the same uid as the daemon", the
 //! structural collapse that replaces bearer-token-only auth.
 //!
 //! Refs: workspace/docs/plans/2026-05-12-terminal-workspace-restore-security-plan.md (card 06)
-//! Closes: RUNTIME-1.4.
 
 #![cfg(unix)]
 
@@ -17,7 +16,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::thread;
 
-use qol_runtime::broker::{self, PeerCred};
+use qol_runtime::peer_cred::{self, PeerCred};
 
 #[test]
 fn peer_cred_exposes_uid_field() {
@@ -64,7 +63,7 @@ fn peer_cred_round_trip_via_socketpair_reports_current_uid() {
     };
 
     let (server_stream, _addr) = listener.accept().expect("server accept");
-    let cred = broker::peer_cred(&server_stream).expect("peer_cred succeeds on local stream");
+    let cred = peer_cred::peer_cred(&server_stream).expect("peer_cred succeeds on local stream");
 
     let self_uid = current_uid();
     assert_eq!(
@@ -85,21 +84,21 @@ fn peer_cred_round_trip_via_socketpair_reports_current_uid() {
 
 #[test]
 fn is_same_uid_accepts_self_and_rejects_others() {
-    // The check the broker runs after extracting peer_cred. Same-uid
+    // The check local IPC runs after extracting peer_cred. Same-uid
     // returns true; foreign uid returns false. This is a pure function
     // so the test does not need a live socket.
     let self_uid = current_uid();
     assert!(
-        broker::is_same_uid(&PeerCred {
+        peer_cred::is_same_uid(&PeerCred {
             uid: self_uid,
             pid: None,
         }),
         "is_same_uid rejected the daemon's own uid; \
-         this would lock the broker out of its own socket"
+         this would lock the daemon out of its own socket"
     );
     let other_uid = self_uid.wrapping_add(1);
     assert!(
-        !broker::is_same_uid(&PeerCred {
+        !peer_cred::is_same_uid(&PeerCred {
             uid: other_uid,
             pid: None,
         }),
