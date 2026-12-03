@@ -382,6 +382,7 @@ fn resume_clears_done_and_stopped_and_is_a_no_op_when_neither_is_set() {
     let (untouched, code) = run(&store, 5, &["resume", "--key", "work"]);
     assert_eq!(code, 0);
     assert!(untouched.get("done").is_none() && untouched.get("stopped_ms").is_none());
+    assert!(untouched.get("resumed_ms").is_none(), "{untouched}");
 
     type Marks = fn(&RecordStore);
     let cases: [(&str, Marks); 3] = [
@@ -407,6 +408,7 @@ fn resume_clears_done_and_stopped_and_is_a_no_op_when_neither_is_set() {
         assert_eq!(code, 0, "{name}");
         assert!(resumed.get("done").is_none(), "{name}: {resumed}");
         assert!(resumed.get("stopped_ms").is_none(), "{name}: {resumed}");
+        assert_eq!(resumed["resumed_ms"], json!(20), "{name}");
         assert_eq!(resumed["parts"].as_array().unwrap().len(), 1, "{name}");
         let (stored, _) = run(&store, 0, &["show", "--key", "work"]);
         assert_eq!(stored, resumed, "{name}");

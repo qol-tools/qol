@@ -1708,7 +1708,7 @@ const opensAsUser = (text: string): boolean => lettersOf(text).startsWith(USER_L
 export const isForgedUser = (text: unknown, isOwnSend = false): boolean =>
   typeof text === 'string' && !typedHere.has(text) && (isOwnSend ? opensAsUser(text) : claimsUser(text))
 
-type SessionRecord = { key: string; friendly?: string; cwd?: string; created_ms?: number; parts?: unknown[]; done?: { at_ms?: number; reason?: string }; stopped_ms?: number }
+type SessionRecord = { key: string; friendly?: string; cwd?: string; created_ms?: number; parts?: unknown[]; done?: { at_ms?: number; reason?: string }; stopped_ms?: number; resumed_ms?: number }
 
 export const recordOwners = (records: readonly SessionRecord[]): Map<string, string> => {
   const owners = new Map<string, string>()
@@ -2270,7 +2270,7 @@ const withRecords = async ($: EngineInterface, rows: Entry[]): Promise<Entry[]> 
       if (row.isDismissed || row.isDone === true || record === undefined) return row
       const launcher = row.launcher ?? (await recordedLauncher($, record, row.agentId).catch(() => undefined))
       if (launcher === undefined) return row
-      if (!(await closedAbove($, launcher, owners, records))) return row.launcher === undefined ? { ...row, launcher } : row
+      if (!(await closedAbove($, record, launcher, owners, records))) return row.launcher === undefined ? { ...row, launcher } : row
       await recordRun($, 'done', ['--key', record.key, '--reason', CLOSED_ABOVE_REASON])
       return { ...row, launcher, isDone: true }
     }),
@@ -2279,15 +2279,19 @@ const withRecords = async ($: EngineInterface, rows: Entry[]): Promise<Entry[]> 
 
 const ANCESTOR_DEPTH_MAX = 8
 
-const closedAbove = async ($: EngineInterface, launcher: string, owners: ReadonlyMap<string, string>, records: ReadonlyMap<string, SessionRecord>): Promise<boolean> => {
+const timeOf = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+
+const closedAbove = async ($: EngineInterface, below: SessionRecord, launcher: string, owners: ReadonlyMap<string, string>, records: ReadonlyMap<string, SessionRecord>): Promise<boolean> => {
   const seen = new Set<string>()
+  let reopened = timeOf(below.resumed_ms)
   let agentId: string | undefined = launcher
   while (agentId !== undefined && !seen.has(agentId) && seen.size < ANCESTOR_DEPTH_MAX) {
     seen.add(agentId)
     const key = owners.get(agentId)
     const record = key === undefined ? undefined : records.get(key)
     if (record === undefined) return false
-    if (record.done !== undefined) return true
+    if (record.done !== undefined && timeOf(record.done.at_ms) > reopened) return true
+    reopened = Math.max(reopened, timeOf(record.resumed_ms))
     agentId = await recordedLauncher($, record, agentId).catch(() => undefined)
   }
   return false
@@ -2319,17 +2323,19 @@ const recordedLauncher = async ($: EngineInterface, record: SessionRecord, agent
   return metaLauncher($, agentId).catch(() => undefined)
 }
 
-export const closedUnder = (closed: ReadonlySet<string>, open: readonly { key: string; parent: string | undefined }[], owners: ReadonlyMap<string, string>): string[] => {
+type RecordLink = { key: string; parent: string | undefined; isDone?: boolean }
+
+export const closedUnder = (closed: ReadonlySet<string>, links: readonly RecordLink[], owners: ReadonlyMap<string, string>): string[] => {
   const shut = new Set(closed)
   const found: string[] = []
   for (let grew = true; grew; ) {
     grew = false
-    for (const one of open) {
+    for (const one of links) {
       if (shut.has(one.key) || one.parent === undefined) continue
       const above = owners.get(one.parent)
       if (above === undefined || !shut.has(above)) continue
       shut.add(one.key)
-      found.push(one.key)
+      if (one.isDone !== true) found.push(one.key)
       grew = true
     }
   }
@@ -2341,15 +2347,32 @@ const closeRecordedUnder = async ($: EngineInterface, agentIds: readonly string[
   if (!Array.isArray(listed?.records)) return 0
   const records = (listed.records as unknown[]).filter((one): one is SessionRecord => typeof one === 'object' && one !== null && typeof (one as { key?: unknown }).key === 'string')
   const owners = recordOwners(records)
+  const byKey = new Map(records.map(record => [record.key, record]))
   const closed = new Set(agentIds.flatMap(agentId => owners.get(agentId) ?? []))
-  const open: { key: string; parent: string | undefined }[] = []
+  const links: RecordLink[] = []
+  const linked = new Set<string>()
+  const link = async (record: SessionRecord, agentId: string): Promise<string | undefined> => {
+    linked.add(record.key)
+    const parent = await recordedLauncher($, record, agentId).catch(() => undefined)
+    links.push({ key: record.key, parent, ...(record.done === undefined ? {} : { isDone: true }) })
+    return parent
+  }
   for (const record of records) {
     const agentId = record.done === undefined ? lastFork(record) : undefined
-    if (agentId !== undefined && !closed.has(record.key)) open.push({ key: record.key, parent: await recordedLauncher($, record, agentId).catch(() => undefined) })
+    if (agentId === undefined || closed.has(record.key) || linked.has(record.key)) continue
+    let parent = await link(record, agentId)
+    for (let depth = 0; parent !== undefined && depth < ANCESTOR_DEPTH_MAX; depth += 1) {
+      const above = byKey.get(owners.get(parent) ?? '')
+      const aboveFork = above === undefined ? undefined : lastFork(above)
+      if (above?.done === undefined || aboveFork === undefined || closed.has(above.key) || linked.has(above.key)) break
+      parent = await link(above, aboveFork)
+    }
   }
-  const found = closedUnder(closed, open, owners)
-  for (const key of found) await recordRun($, 'done', ['--key', key, '--reason', CLOSED_REASON])
-  return found.length
+  let marked = 0
+  for (const key of closedUnder(closed, links, owners)) {
+    if ((await recordRun($, 'done', ['--key', key, '--reason', CLOSED_REASON])) !== undefined) marked += 1
+  }
+  return marked
 }
 
 const subagentFile = async ($: EngineInterface, agentId: string, suffix: string): Promise<string | undefined> => {

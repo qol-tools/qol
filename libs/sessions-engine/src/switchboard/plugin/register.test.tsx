@@ -842,6 +842,7 @@ const recordReply = (argv: string[], records: any[]) => {
     return found === undefined ? { exitCode: 3, stderr: '', stdout: JSON.stringify({ error: 'no record' }) } : ok(found)
   }
   if (verb === 'part') return ok({ key: flag('--key'), part: 1 })
+  if (verb === 'done' && flag('--key').endsWith('-stuck')) return { exitCode: 1, stderr: '', stdout: JSON.stringify({ error: 'the record cannot be written' }) }
   return ok({ key: flag('--key') })
 }
 
@@ -2954,6 +2955,40 @@ test('closedUnder closes every recorded fork below a closed one, also one whose 
   ]
   expect(closedUnder(new Set(['polish']), open, owners)).toEqual(['final', 'final-rec1'])
   expect(closedUnder(new Set(['nobody']), open, owners)).toEqual([])
+  const throughDone = [{ key: 'below-done', parent: 'd1' }, { key: 'done-sub', parent: 'p1', isDone: true }]
+  expect(closedUnder(new Set(['polish']), throughDone, new Map([...owners, ['d1', 'done-sub']]))).toEqual(['below-done'])
+})
+
+test('a restart closes a row that names its launcher under a closed fork, in its record too, finds the parent under the conversations folder, and keeps a sub-fork reopened after that close open', async ($, on) => {
+  const store = new Map<string, unknown>()
+  const calls: string[][] = []
+  const row = (agentId: string, key: string) => ({ agentId, key, name: `${key}: words`, kind: 'ask', headline: 'h', report: 'r', at: 1, isWorking: false, isDismissed: false, launcher: 'p9' })
+  store.set('board:earlier-session', [row('h1', 'held-sub'), row('r1', 'reopened-sub')])
+  engine(on, [], [], [], store)
+  recordEngine(on, calls, [
+    { key: 'closed-parent', friendly: 'closed words', cwd: '/', created_ms: 1, parts: [{ n: 1, agent_id: 'p9' }], done: { at_ms: 10, reason: 'Closed by the user.' } },
+    { key: 'held-sub', friendly: 'words', cwd: '/', created_ms: 2, parts: [{ n: 1, agent_id: 'h1' }] },
+    { key: 'reopened-sub', friendly: 'words', cwd: '/', created_ms: 3, parts: [{ n: 1, agent_id: 'r1' }], resumed_ms: 20 },
+    { key: 'moved-sub', friendly: 'moved words', cwd: '/', created_ms: 4, parts: [{ n: 1, agent_id: 'm1', transcript: '/other-account/sw/2c6b/subagents/agent-m1.jsonl' }] },
+  ])
+  on('fs.read', (_: unknown, e: { path: string }) => (e.path === '/conv/2c6b/subagents/agent-m1.meta.json' ? { value: JSON.stringify({ parentAgentId: 'p9' }) } : { value: undefined }))
+  on('agent.list', () => ({ value: [] }))
+  const timers: Array<() => void> = []
+  on('clock.after', () => new Promise(resolve => timers.push(() => resolve({ value: undefined }))))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  for (let round = 0; round < 4; round += 1) {
+    await renderBand($)
+    for (const fire of timers.splice(0)) fire()
+    await settle()
+  }
+  const board = String((await $.tool.call({ tool: 'mcp__qol-switchboard__fork_board' })).result)
+  expect(board).toMatch(/held-sub: h +\(done, agent id h1/)
+  expect(board).toMatch(/moved-sub: +\(done, agent id m1/)
+  expect(board).toMatch(/reopened-sub: h +\(needs the user, agent id r1/)
+  expect(verbs(calls, 'done').map(call => [call[2], call[4]]).sort()).toEqual([
+    ['held-sub', 'Closed with the fork that started it.'],
+    ['moved-sub', 'Closed with the fork that started it.'],
+  ])
 })
 
 test('metaPaths reads a fork meta file where the record names it, then under the conversations folder it moved to', () => {
@@ -4371,6 +4406,44 @@ test('the close command stops the fork you write to and drops it from the board,
   await settle()
   expect(rows().find(row => row.agentId === 'a8')).toMatchObject({ isDismissed: false, isWorking: true })
   expect(rows().find(row => row.agentId === 'a8')?.isClosed).toBeUndefined()
+})
+
+test('closing a fork also closes the recorded forks below it that have no board row, also below a fork closed before, and counts only the ones it closed', async ($, on) => {
+  const store = new Map<string, unknown>()
+  const calls: string[][] = []
+  const records: any[] = [{ key: 'solo-fork', friendly: 'words', cwd: '/', created_ms: 0, parts: [{ n: 1, agent_id: 'p1' }] }]
+  engine(on, [], [], [], store)
+  recordEngine(on, calls, records)
+  const metas: Record<string, string> = {
+    '/old/subagents/agent-t1.meta.json': JSON.stringify({ parentAgentId: 'p1' }),
+    '/old/subagents/agent-d1.meta.json': JSON.stringify({ parentAgentId: 'p1' }),
+    '/old/subagents/agent-u1.meta.json': JSON.stringify({ parentAgentId: 'd1' }),
+    '/old/subagents/agent-s1.meta.json': JSON.stringify({ parentAgentId: 'p1' }),
+  }
+  on('fs.read', (_: unknown, e: { path: string }) => ({ value: metas[e.path] }))
+  on('clock.after', () => new Promise(() => {}))
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
+  on('session.messages', () => ({ value: [] }))
+  on('agent.list', () => ({ value: [{ id: 'p1', status: 'running' }] }))
+  on('tool.call', () => ({ result: { message: 'stopped' } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'p1', 'solo-fork: words')
+  await deliver($, notification('p1', 'solo-fork: words', 'Split the work.'))
+  await settle()
+  const sub = (key: string, agentId: string, more: object = {}) => ({ key, friendly: 'words', cwd: '/', created_ms: 2, parts: [{ n: 1, agent_id: agentId, transcript: `/old/subagents/agent-${agentId}.jsonl` }], ...more })
+  records.push(sub('solo-fork-trimmed', 't1'), sub('solo-fork-done', 'd1', { done: { at_ms: 1, reason: 'Closed by the user.' } }), sub('solo-fork-done-below', 'u1'), sub('solo-fork-stuck', 's1'), { key: 'other', friendly: 'words', cwd: '/', created_ms: 3, parts: [{ n: 1, agent_id: 'o9' }] })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'solo-fork hi' })
+  const closed = String((await $.command.run({ command: 'close-fork', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })).text)
+  expect(closed).toContain('Closed solo-fork and its 2 sub-forks.')
+  expect(verbs(calls, 'done').map(call => [call[2], call[4]]).sort()).toEqual([
+    ['solo-fork', 'Closed by the user.'],
+    ['solo-fork-done-below', 'Closed by the user.'],
+    ['solo-fork-stuck', 'Closed by the user.'],
+    ['solo-fork-trimmed', 'Closed by the user.'],
+  ])
 })
 
 test('closing a fork closes the sub-forks it started before it, and a busy sub-fork holds the close until it is pressed again', async ($, on) => {

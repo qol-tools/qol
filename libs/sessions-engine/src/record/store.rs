@@ -39,6 +39,8 @@ pub(crate) struct Record {
     pub(crate) done: Option<Done>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) stopped_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resumed_ms: Option<u64>,
 }
 
 impl Record {
@@ -155,6 +157,7 @@ impl RecordStore {
                 parts: Vec::new(),
                 done: None,
                 stopped_ms: None,
+                resumed_ms: None,
             };
             self.save(&record)?;
             return Ok(record);
@@ -211,11 +214,12 @@ impl RecordStore {
         })
     }
 
-    pub(crate) fn resume(&self, key: &str) -> Result<Record> {
+    pub(crate) fn resume(&self, key: &str, now_ms: u64) -> Result<Record> {
         self.locked(key, |mut record| {
             if record.done.is_some() || record.stopped_ms.is_some() {
                 record.done = None;
                 record.stopped_ms = None;
+                record.resumed_ms = Some(now_ms);
                 self.save(&record)?;
             }
             Ok(record)

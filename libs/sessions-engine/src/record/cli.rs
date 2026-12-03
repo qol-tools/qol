@@ -73,7 +73,9 @@ fn run_verb(
         }
         "resume" => {
             flags.only(&["key"])?;
-            Ok(record_outcome(store.resume(flags.required("key")?)?))
+            Ok(record_outcome(
+                store.resume(flags.required("key")?, now_ms)?,
+            ))
         }
         "show" => {
             flags.only(&["key", "agent-id"])?;
