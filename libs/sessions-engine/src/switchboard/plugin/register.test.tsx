@@ -3439,6 +3439,35 @@ const forkChat = async ($: any, panes: string[]): Promise<string[]> => {
   return rows
 }
 
+test('a fork that asks while its sub-fork still works waits on it, and needs you once the sub-fork reports', async ($, on) => {
+  const written: Record<string, string> = {}
+  engine(on)
+  on('clock.after', () => ({ value: undefined }))
+  on('session.messages', () => ({ value: [] }))
+  on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'QOL_SWITCHBOARD_MARKS' ? '/data/marks' : undefined }))
+  on('fs.write', (_: unknown, e: { path: string; text: string }) => {
+    written[e.path] = e.text
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'p1', 'parent-fork: parent')
+  await spawn($, 'k2', 'helper-fork: helper', 'p1')
+  await deliver($, notification('p1', 'parent-fork: parent', 'Which colour should it be?'))
+  await settle()
+  const busy = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
+  expect(await boardLines(busy)).toEqual([rowText('1: ● parent-fork ◉', '', 'waits on 1'), rowText('   └ a: ● helper-fork', '', 'working')])
+  expect(await busy.find({ type: 'Text', text: NEEDS_YOU })).toBeUndefined()
+  expect(JSON.parse(written['/data/marks/switchboard-session.json'] ?? '{}').asks).toEqual([])
+  await busy.unmount()
+
+  await deliver($, notification('k2', 'helper-fork: helper', 'Checked the skills.'))
+  await settle()
+  const asking = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
+  expect((await boardLines(asking)).some(line => line.includes('parent-fork') && line.includes(NEEDS_YOU))).toBe(true)
+  expect(JSON.parse(written['/data/marks/switchboard-session.json'] ?? '{}').asks).toEqual(['p1'])
+  await asking.unmount()
+})
+
 test('a fork that started forks holds them under its row: their questions stay with it and never count as needing you, the busy ones sit under it by letter, and writing to it folds one that only asked it under closed and reads their replies', async ($, on) => {
   const sent: any[] = []
   const viewed: string[] = []
