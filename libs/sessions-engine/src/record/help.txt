@@ -56,8 +56,9 @@ Verbs:
 
   stopped   Set the time the session was stopped.
 
-  resume    Clear done and stopped_ms, for a session that was done or stopped
-            and works again. A record with neither set stays as it is.
+  resume    Clear done and stopped_ms and set resumed_ms, for a session that
+            was done or stopped and works again. A record with neither set
+            stays as it is.
 
   show      Print the record for a key, or the one whose parts include the
             agent id.
@@ -84,7 +85,8 @@ Output:
               the record itself
   A record is {key, friendly, cwd, created_ms,
   parts: [{n, agent_id, transcript, started_ms}], done: {at_ms, reason},
-  stopped_ms}; done and stopped_ms are absent until set.
+  stopped_ms, resumed_ms}; done, stopped_ms and resumed_ms are absent until
+  set.
   An error prints {"error": text}. Times are milliseconds since the Unix
   epoch. The session_records tool searches these records and their archived
   chats.
