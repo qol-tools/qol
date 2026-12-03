@@ -2267,11 +2267,12 @@ const withRecords = async ($: EngineInterface, rows: Entry[]): Promise<Entry[]> 
   return Promise.all(
     relinked(named, [...records.values()]).map(async row => {
       const record = row.key === undefined ? undefined : records.get(row.key)
-      if (row.launcher !== undefined || row.isDismissed || row.isDone === true || record === undefined) return row
-      const launcher = await recordedLauncher($, record, row.agentId).catch(() => undefined)
+      if (row.isDismissed || row.isDone === true || record === undefined) return row
+      const launcher = row.launcher ?? (await recordedLauncher($, record, row.agentId).catch(() => undefined))
       if (launcher === undefined) return row
-      const isAncestorClosed = await closedAbove($, launcher, owners, records)
-      return { ...row, launcher, ...(isAncestorClosed ? { isDone: true } : {}) }
+      if (!(await closedAbove($, launcher, owners, records))) return row.launcher === undefined ? { ...row, launcher } : row
+      await recordRun($, 'done', ['--key', record.key, '--reason', CLOSED_ABOVE_REASON])
+      return { ...row, launcher, isDone: true }
     }),
   )
 }
@@ -2297,9 +2298,58 @@ const transcriptOf = (record: SessionRecord, agentId: string): string | undefine
   return typeof part?.transcript === 'string' && part.transcript.endsWith('.jsonl') ? part.transcript : undefined
 }
 
+const SUBAGENT_TAIL = /[\\/]([^\\/]+[\\/]subagents[\\/]agent-[^\\/]+)\.jsonl$/
+
+export const metaPaths = (transcript: string, conversations: string | undefined): string[] => {
+  const tail = SUBAGENT_TAIL.exec(transcript)?.[1]
+  const moved = conversations === undefined || conversations === '' || tail === undefined ? [] : [`${conversations}/${tail}.meta.json`]
+  return [transcript.replace(/\.jsonl$/, '.meta.json'), ...moved.filter(path => path !== transcript.replace(/\.jsonl$/, '.meta.json'))]
+}
+
 const recordedLauncher = async ($: EngineInterface, record: SessionRecord, agentId: string): Promise<string | undefined> => {
   const transcript = transcriptOf(record, agentId)
-  return transcript === undefined ? undefined : parentIn(String(await $.fs.read(transcript.replace(/\.jsonl$/, '.meta.json'))))
+  const conversations = await $.env.get('QOL_SWITCHBOARD_CONVERSATIONS').catch(() => undefined)
+  for (const path of transcript === undefined ? [] : metaPaths(transcript, conversations)) {
+    const parent = await $.fs
+      .read(path)
+      .then(text => parentIn(String(text)))
+      .catch(() => undefined)
+    if (parent !== undefined) return parent
+  }
+  return metaLauncher($, agentId).catch(() => undefined)
+}
+
+export const closedUnder = (closed: ReadonlySet<string>, open: readonly { key: string; parent: string | undefined }[], owners: ReadonlyMap<string, string>): string[] => {
+  const shut = new Set(closed)
+  const found: string[] = []
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const one of open) {
+      if (shut.has(one.key) || one.parent === undefined) continue
+      const above = owners.get(one.parent)
+      if (above === undefined || !shut.has(above)) continue
+      shut.add(one.key)
+      found.push(one.key)
+      grew = true
+    }
+  }
+  return found
+}
+
+const closeRecordedUnder = async ($: EngineInterface, agentIds: readonly string[]): Promise<number> => {
+  const listed = await recordRun($, 'list', [])
+  if (!Array.isArray(listed?.records)) return 0
+  const records = (listed.records as unknown[]).filter((one): one is SessionRecord => typeof one === 'object' && one !== null && typeof (one as { key?: unknown }).key === 'string')
+  const owners = recordOwners(records)
+  const closed = new Set(agentIds.flatMap(agentId => owners.get(agentId) ?? []))
+  const open: { key: string; parent: string | undefined }[] = []
+  for (const record of records) {
+    const agentId = record.done === undefined ? lastFork(record) : undefined
+    if (agentId !== undefined && !closed.has(record.key)) open.push({ key: record.key, parent: await recordedLauncher($, record, agentId).catch(() => undefined) })
+  }
+  const found = closedUnder(closed, open, owners)
+  for (const key of found) await recordRun($, 'done', ['--key', key, '--reason', CLOSED_REASON])
+  return found.length
 }
 
 const subagentFile = async ($: EngineInterface, agentId: string, suffix: string): Promise<string | undefined> => {
@@ -2861,6 +2911,7 @@ const CUT_NOTE = 'The user interrupted this turn from the switchboard: stop here
 const CUT_REPLY = 'Interrupted from the switchboard.'
 const CUT_SAID = 'interrupted, waiting for you'
 const CLOSED_REASON = 'Closed by the user.'
+const CLOSED_ABOVE_REASON = 'Closed with the fork that started it.'
 const RECENT_MAX = 5
 export const CLOSE_AGAIN_MS = 10_000
 let closeArmed = { agentId: '', at: 0 }
@@ -2954,14 +3005,16 @@ export const closeFork = async ($: EngineInterface): Promise<string> => {
     if (failed !== undefined) return failed
   }
   const closed = new Set([agentId, ...subs.map(sub => sub.agentId)])
+  const offBoard = await closeRecordedUnder($, [...closed]).catch(() => 0)
   if (closed.has(await read($, writingTo))) await writeTo($, undefined)
   if (viewedFork === agentId) await $.ui.view({}).catch(() => undefined)
   const key = keyOf(entry)
   await dropTypedKey($, key)
   const [later] = CLEAR_TYPED_MS
   if (later !== undefined) $.clock.after(later, () => void dropTypedKey($, key))
-  if (subs.length === 0) return `Closed ${name}. The board counts it under closed, and ${CLOSED_KEY} there lists it; its row in the agent list turns red until Claude Code drops it, within half a minute.`
-  return `Closed ${name} and its ${subForksText(subs.length)}. The board counts them under closed, and ${CLOSED_KEY} there lists them; their rows in the agent list turn red until Claude Code drops them, within half a minute.`
+  const subCount = subs.length + offBoard
+  if (subCount === 0) return `Closed ${name}. The board counts it under closed, and ${CLOSED_KEY} there lists it; its row in the agent list turns red until Claude Code drops it, within half a minute.`
+  return `Closed ${name} and its ${subForksText(subCount)}. The board counts them under closed, and ${CLOSED_KEY} there lists them; their rows in the agent list turn red until Claude Code drops them, within half a minute.`
 }
 
 const dropTypedKey = async ($: EngineInterface, key: string): Promise<void> => {

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns } from '../hooks/register'
+import { backAtRestart, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -2942,6 +2942,25 @@ test('missingForks adds an unfinished record whose last fork has no board row, o
     { key: 'done', parts: [{ agent_id: 'c1' }], done: {} },
   ]
   expect(missingForks([row], records, 9)).toEqual([{ agentId: 'b1', name: 'lost: words', key: 'lost', headline: '', report: '', at: 7, isWorking: false, isDismissed: false, project: '/w' }])
+})
+
+test('closedUnder closes every recorded fork below a closed one, also one whose board row was trimmed, and nothing beside it', () => {
+  const owners = new Map([['p1', 'polish'], ['f1', 'final'], ['r1', 'final-rec1'], ['o1', 'other'], ['x1', 'other-sub']])
+  const open = [
+    { key: 'final-rec1', parent: 'f1' },
+    { key: 'final', parent: 'p1' },
+    { key: 'other-sub', parent: 'o1' },
+    { key: 'lost', parent: undefined },
+  ]
+  expect(closedUnder(new Set(['polish']), open, owners)).toEqual(['final', 'final-rec1'])
+  expect(closedUnder(new Set(['nobody']), open, owners)).toEqual([])
+})
+
+test('metaPaths reads a fork meta file where the record names it, then under the conversations folder it moved to', () => {
+  const moved = '/home/u/.claude-deepmind/projects/sw/2c6b/subagents/agent-acab.jsonl'
+  expect(metaPaths(moved, '/home/u/.claude/projects/sw')).toEqual(['/home/u/.claude-deepmind/projects/sw/2c6b/subagents/agent-acab.meta.json', '/home/u/.claude/projects/sw/2c6b/subagents/agent-acab.meta.json'])
+  expect(metaPaths('/home/u/.claude/projects/sw/2c6b/subagents/agent-acab.jsonl', '/home/u/.claude/projects/sw')).toEqual(['/home/u/.claude/projects/sw/2c6b/subagents/agent-acab.meta.json'])
+  expect(metaPaths(moved, undefined)).toEqual(['/home/u/.claude-deepmind/projects/sw/2c6b/subagents/agent-acab.meta.json'])
 })
 
 test('the board shows the fork whose key starts the prompt as the fork written to, and drops it when the key goes', async ($, on) => {
