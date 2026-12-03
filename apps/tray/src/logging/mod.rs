@@ -6,6 +6,7 @@ mod error_capture;
 pub mod file_logger;
 #[cfg(feature = "dev")]
 mod filter;
+pub(crate) mod output_tail;
 pub(crate) mod rate_limiter;
 mod redaction;
 pub(crate) mod relay;
