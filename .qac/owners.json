@@ -60,8 +60,8 @@
       { "path": "libs/dev-env/src/session.rs", "text": "XDG_SESSION_TYPE", "why": "lists host session variables to remove from a child's environment; it decides nothing" },
       { "path": "plugins/alt-tab/src/runtime/doctor/platform/linux.rs", "text": "WAYLAND_DISPLAY", "why": "the doctor reports the raw session variable for diagnosis; it decides nothing" },
       { "path": "plugins/alt-tab/src/runtime/doctor/platform/linux.rs", "text": "XDG_SESSION_TYPE", "why": "the doctor reports the raw session variable for diagnosis; it decides nothing" },
-      { "path": "plugins/os-themes/src/doctor/platform/linux.rs", "text": "XDG_SESSION_TYPE", "why": "the doctor reports the raw session variable for diagnosis; it decides nothing" },
-      { "path": "plugins/os-themes/src/doctor/platform/linux.rs", "text": "WAYLAND_DISPLAY", "why": "the doctor reports the raw session variable for diagnosis; it decides nothing" },
+      { "path": "plugins/os-themes/src/doctor/platform/linux/mod.rs", "text": "XDG_SESSION_TYPE", "why": "the doctor reports the raw session variable for diagnosis; it decides nothing" },
+      { "path": "plugins/os-themes/src/doctor/platform/linux/mod.rs", "text": "WAYLAND_DISPLAY", "why": "the doctor reports the raw session variable for diagnosis; it decides nothing" },
       { "path": "plugins/window-actions/src/platform/linux/doctor.rs", "text": "XDG_SESSION_TYPE", "why": "the doctor reports the raw session variable for diagnosis; it decides nothing" },
       { "path": "tools/guest-runner/src/platform/linux/mod.rs", "text": "XDG_SESSION_TYPE", "why": "reports the guest session's raw variables to the host's dev tools; it decides nothing" }
     ]
@@ -74,7 +74,7 @@
       { "path": "apps/tray/src/hotkeys/takeover/platform/fallback.rs", "text": "gsettings", "why": "names the tool in the unsupported-platform error; nothing runs" },
       { "path": "apps/tray/src/hotkeys/takeover/platform/macos.rs", "text": "gsettings", "why": "names the tool in the unsupported-platform error; nothing runs" },
       { "path": "apps/tray/src/hotkeys/takeover/platform/windows.rs", "text": "gsettings", "why": "names the tool in the unsupported-platform error; nothing runs" },
-      { "path": "plugins/os-themes/src/doctor/platform/linux.rs", "text": "gsettings", "why": "the doctor reports where the gsettings binary is; it never runs it" },
+      { "path": "plugins/os-themes/src/doctor/platform/linux/mod.rs", "text": "gsettings", "why": "the doctor reports where the gsettings binary is; it never runs it" },
       { "path": "plugins/os-themes/src/theme/platform/linux/mod.rs", "text": "gsettings", "why": "a test puts a fake gsettings on PATH to record the owner's calls" }
     ]
   },
