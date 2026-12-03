@@ -190,7 +190,7 @@ fn list_in(dir: &Path) -> Vec<Summary> {
             summarize(path, &text)
         })
         .collect();
-    summaries.sort_by(|left, right| right.last_ms.cmp(&left.last_ms));
+    summaries.sort_by_key(|summary| std::cmp::Reverse(summary.last_ms));
     summaries
 }
 
