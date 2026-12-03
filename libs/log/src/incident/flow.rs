@@ -109,8 +109,12 @@ impl Board {
 }
 
 impl Open {
+    fn has_reached(&self, step: &str) -> bool {
+        self.reached.iter().any(|(reached, _)| *reached == step)
+    }
+
     fn expect(&mut self, step: &'static str, budget: Duration, now: Instant) {
-        if self.reached.iter().any(|(reached, _)| *reached == step) {
+        if self.has_reached(step) {
             return;
         }
         self.expected.retain(|expected| expected.step != step);
@@ -123,7 +127,7 @@ impl Open {
 
     fn reach(&mut self, step: &'static str, now: Instant) {
         self.expected.retain(|expected| expected.step != step);
-        if self.reached.len() < REACHED_KEPT && !self.reached.iter().any(|(s, _)| *s == step) {
+        if self.reached.len() < REACHED_KEPT && !self.has_reached(step) {
             self.reached
                 .push((step, now.saturating_duration_since(self.started)));
         }
@@ -164,6 +168,13 @@ pub fn reached(name: &str, step: &'static str) {
     cvar.notify_all();
 }
 
+pub fn has_reached(name: &str, step: &'static str) -> bool {
+    let (lock, _) = board();
+    lock.lock()
+        .by_name(name)
+        .is_some_and(|open| open.has_reached(step))
+}
+
 pub fn wait_reached(name: &str, step: &'static str, timeout: Duration) -> bool {
     let (lock, cvar) = board();
     let deadline = Instant::now() + timeout;
@@ -171,7 +182,7 @@ pub fn wait_reached(name: &str, step: &'static str, timeout: Duration) -> bool {
     loop {
         let done = board
             .by_name(name)
-            .is_none_or(|open| open.reached.iter().any(|(reached, _)| *reached == step));
+            .is_none_or(|open| open.has_reached(step));
         if done {
             return true;
         }

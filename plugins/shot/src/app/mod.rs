@@ -275,15 +275,15 @@ async fn capture_and_preview(cx: &AsyncApp, state: &State, area: CaptureArea) {
     let Some(_flow) = begin_shot_flow(state, action) else {
         return;
     };
-    let incident_flow = crate::capture::flow::start(
-        crate::capture::space::CaptureKind::Screenshot,
-        area == CaptureArea::Selection,
-    );
     park_preview_before_capture(cx, state, action).await;
     let _ = cx.update(|cx| crate::ui::preview::pre_create(&state.windows, &state.tracker, cx));
     let frozen_frame = cx
         .background_spawn(async { crate::capture::screenshot::freeze_frame() })
         .await;
+    let incident_flow = crate::capture::flow::start(
+        crate::capture::space::CaptureKind::Screenshot,
+        area == CaptureArea::Selection,
+    );
     let Some(selected) = resolve_screenshot_area(cx, state, area, frozen_frame.clone()).await
     else {
         incident_flow.cancel();
@@ -356,8 +356,9 @@ async fn capture_area_and_preview(
     let file_start = capture.file_start.clone();
     let completion = capture.completion.clone();
     let presented = present(cx, state, capture);
-    if !presented {
-        crate::capture::flow::preview_unavailable(incident_flow);
+    if presented {
+        crate::capture::flow::preview_presented(incident_flow);
+    } else {
         file_start.start();
     }
     let status = state.capture_status.clone();
@@ -871,11 +872,11 @@ async fn toggle_recording(cx: &AsyncApp, state: &State, area: CaptureArea) {
     let Some(_flow) = begin_shot_flow(state, action) else {
         return;
     };
+    park_preview_before_capture(cx, state, action).await;
     let incident_flow = crate::capture::flow::start(
         crate::capture::space::CaptureKind::Recording,
         area == CaptureArea::Selection,
     );
-    park_preview_before_capture(cx, state, action).await;
     let Some(selected) = resolve_recording_area(cx, state, area).await else {
         incident_flow.cancel();
         qol_runtime::probe!("SHOT_RECORD_TOGGLE", "source=daemon result=select-cancel");

@@ -4,7 +4,7 @@ mod report;
 
 use std::sync::OnceLock;
 
-pub use flow::{reached, start, start_with_heal, wait_reached, Flow, Heal, Miss};
+pub use flow::{has_reached, reached, start, start_with_heal, wait_reached, Flow, Heal, Miss};
 pub use recorder::{record, Step};
 pub use report::{dir, list, Summary};
 

@@ -10,13 +10,16 @@ pub(crate) fn attach(
     stdout: Option<impl Read + Send + 'static>,
     stderr: Option<impl Read + Send + 'static>,
     suppress_patterns: Vec<String>,
+    tail: Option<Arc<super::output_tail::OutputTail>>,
 ) {
     let patterns = active_patterns(suppress_patterns);
     if let Some(stdout) = stdout {
-        spawn_relay(label.to_owned(), stdout, patterns.clone(), false);
+        let feed = tail.as_ref().map(|tail| tail.feed());
+        spawn_relay(label.to_owned(), stdout, patterns.clone(), false, feed);
     }
     if let Some(stderr) = stderr {
-        spawn_relay(label.to_owned(), stderr, patterns, true);
+        let feed = tail.as_ref().map(|tail| tail.feed());
+        spawn_relay(label.to_owned(), stderr, patterns, true, feed);
     }
 }
 
@@ -35,15 +38,17 @@ fn spawn_relay<R: Read + Send + 'static>(
     reader: R,
     suppress_patterns: Option<Arc<Vec<String>>>,
     to_stderr: bool,
+    feed: Option<super::output_tail::Feed>,
 ) {
     std::thread::spawn(move || {
         let mut sink = DaemonSink;
         let file = Some(&mut sink as &mut dyn Write);
         let suppress = suppress_patterns.as_deref().map(Vec::as_slice);
+        let feed = feed.as_ref();
         if to_stderr {
-            relay_lines(reader, &label, suppress, std::io::stderr(), file);
+            relay_lines(reader, &label, suppress, std::io::stderr(), file, feed);
         } else {
-            relay_lines(reader, &label, suppress, std::io::stdout(), file);
+            relay_lines(reader, &label, suppress, std::io::stdout(), file, feed);
         }
     });
 }
@@ -106,6 +111,7 @@ fn relay_lines(
     suppress: Option<&[String]>,
     mut console: impl Write,
     mut file: Option<&mut dyn Write>,
+    feed: Option<&super::output_tail::Feed>,
 ) {
     let mut buf = BufReader::new(reader);
     let mut line = String::new();
@@ -122,7 +128,9 @@ fn relay_lines(
             continue;
         }
         let redacted = super::redaction::redact_secrets(&line);
-        remember_output(label, redacted.trim_end());
+        if let Some(feed) = feed {
+            feed.remember(redacted.trim_end());
+        }
         let _ = console.write_all(redacted.as_bytes());
         let _ = console.flush();
         if let Some(file) = file.as_deref_mut() {
@@ -146,8 +154,10 @@ pub(crate) fn attach_with_prod_log(
     plugin_version: &str,
     plugin_commit: Option<&str>,
     stderr: Option<impl Read + Send + 'static>,
+    tail: &std::sync::Arc<super::output_tail::OutputTail>,
 ) {
     let Some(stderr) = stderr else { return };
+    let feed = tail.feed();
     let source = build_source(plugin_id, plugin_version, plugin_commit);
     let key = format!("plugin.{}.daemon_stderr", plugin_id);
     let id = plugin_id.to_string();
@@ -161,7 +171,7 @@ pub(crate) fn attach_with_prod_log(
                 break;
             }
             let trimmed = line.trim_end();
-            remember_output(&id, &super::redaction::redact_secrets(trimmed));
+            feed.remember(&super::redaction::redact_secrets(trimmed));
             if is_error_line(trimmed) {
                 let redacted = super::redaction::redact_secrets(trimmed);
                 crate::log_error!(&key, source = source, "[{}] {}", id, redacted);
@@ -171,33 +181,6 @@ pub(crate) fn attach_with_prod_log(
             }
         }
     });
-}
-
-const OUTPUT_TAIL_LINES: usize = 200;
-
-type OutputTails =
-    qol_sync::Mutex<std::collections::HashMap<String, std::collections::VecDeque<String>>>;
-
-fn output_tails() -> &'static OutputTails {
-    static TAILS: std::sync::OnceLock<OutputTails> = std::sync::OnceLock::new();
-    TAILS.get_or_init(Default::default)
-}
-
-fn remember_output(plugin_id: &str, line: &str) {
-    let mut tails = output_tails().lock();
-    let tail = tails.entry(plugin_id.to_owned()).or_default();
-    if tail.len() >= OUTPUT_TAIL_LINES {
-        tail.pop_front();
-    }
-    tail.push_back(line.to_owned());
-}
-
-pub(crate) fn take_output_tail(plugin_id: &str) -> Vec<String> {
-    output_tails()
-        .lock()
-        .remove(plugin_id)
-        .map(Vec::from)
-        .unwrap_or_default()
 }
 
 #[cfg(not(feature = "dev"))]
@@ -232,6 +215,7 @@ mod tests {
             None,
             &mut console,
             Some(&mut file),
+            None,
         );
 
         assert_eq!(String::from_utf8(console).unwrap(), "alpha\nbeta\n");
@@ -253,6 +237,7 @@ mod tests {
             Some(&patterns),
             &mut console,
             Some(&mut file),
+            None,
         );
 
         assert_eq!(String::from_utf8(console).unwrap(), "alpha\n");
@@ -284,6 +269,7 @@ mod tests {
             None,
             DeadPipe,
             Some(&mut file),
+            None,
         );
 
         assert_eq!(

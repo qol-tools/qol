@@ -186,6 +186,7 @@ fn execute_via_runtime(
         None::<std::process::ChildStdout>,
         child.stderr.take(),
         relay_patterns,
+        None,
     );
     let pid = child.id();
     if resolved.dedupe_runtime_spawn {

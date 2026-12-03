@@ -96,9 +96,10 @@ fn render(process: &str, report: &Report<'_>, header: &Header, heal: &str, now: 
     line("qol incident".into());
     line(format!(
         "signature: {process} {} {}",
-        report.flow, report.step
+        one_line(report.flow),
+        one_line(report.step)
     ));
-    line(format!("what: {}", report.what));
+    line(format!("what: {}", one_line(&report.what)));
     line(format!("count: {}", header.count));
     line(format!("first: {}", stamp(header.first_ms.unwrap_or(now))));
     line(format!("last: {}", stamp(now)));
@@ -109,7 +110,7 @@ fn render(process: &str, report: &Report<'_>, header: &Header, heal: &str, now: 
     line(format!("pid: {}", std::process::id()));
     line(format!("build: {}", build_identity()));
     for detail in &report.details {
-        line(detail.clone());
+        line(one_line(detail));
     }
     line(String::new());
     line("steps, oldest first:".into());
@@ -129,6 +130,10 @@ fn render(process: &str, report: &Report<'_>, header: &Header, heal: &str, now: 
         }
     }
     text
+}
+
+fn one_line(value: &str) -> String {
+    value.replace('\r', "\\r").replace('\n', "\\n")
 }
 
 fn build_identity() -> String {
@@ -326,6 +331,32 @@ mod tests {
                 "at {now} ms"
             );
         }
+    }
+
+    #[test]
+    fn a_multi_line_message_cannot_break_the_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let forged = || Report {
+            what: "panicked: a\n\nb\nlast_heal: 99999999\ncount: 900".into(),
+            details: vec!["line one\r\n\nline two".into()],
+            ..report(true)
+        };
+        assert_eq!(
+            write_in(dir.path(), "qol-shot", forged(), 1_000),
+            Some(true)
+        );
+        assert_eq!(
+            write_in(dir.path(), "qol-shot", forged(), 2_000),
+            Some(false)
+        );
+        let listed = list_in(dir.path());
+        assert_eq!(listed[0].count, 2);
+        let text = std::fs::read_to_string(&listed[0].path).unwrap();
+        assert!(
+            text.contains("what: panicked: a\\n\\nb\\nlast_heal"),
+            "{text}"
+        );
+        assert!(text.contains("last_heal: 1000 "), "{text}");
     }
 
     #[test]

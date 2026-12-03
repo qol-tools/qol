@@ -15,6 +15,7 @@ pub(super) use listener::DaemonListener;
 
 const DAEMON_STOP_GRACE: Duration = Duration::from_secs(3);
 const SESSION_END_POLL: Duration = Duration::from_millis(20);
+const DEATH_OUTPUT_DRAIN: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct Incarnation {
@@ -162,15 +163,26 @@ pub(super) fn reap_daemon_if_exited(plugin: &mut Plugin) {
 }
 
 fn report_unexpected_exit(plugin_id: &str, status: std::process::ExitStatus) {
-    let output = crate::logging::relay::take_output_tail(plugin_id);
+    let tail = crate::logging::output_tail::take(plugin_id);
     if status.success() || status.code() == Some(qol_log::incident::HEAL_RESTART_EXIT_CODE) {
         return;
     }
-    qol_log::incident::report_death(
-        plugin_id,
-        &format!("exited unexpectedly ({status})"),
-        &output,
-    );
+    let plugin_id = plugin_id.to_owned();
+    let spawned = std::thread::Builder::new()
+        .name("qol-death-report".into())
+        .spawn(move || {
+            let output = tail
+                .map(|tail| tail.lines_once_drained(DEATH_OUTPUT_DRAIN))
+                .unwrap_or_default();
+            qol_log::incident::report_death(
+                &plugin_id,
+                &format!("exited unexpectedly ({status})"),
+                &output,
+            );
+        });
+    if let Err(error) = spawned {
+        log::warn!("Failed to start the death report thread: {error}");
+    }
 }
 
 fn clear_exited_daemon(plugin: &mut Plugin, reason: &str) {
@@ -213,6 +225,7 @@ pub(super) fn begin_stop(plugin: &mut Plugin) -> Option<StoppingDaemon> {
     // no-child early return: the daemon may already have crashed and been
     // reaped by the time the stop arrives.
     plugin.daemon_listener = None;
+    let _ = crate::logging::output_tail::take(plugin.id.as_str());
 
     let child = plugin.daemon_process.take()?;
     plugin.daemon_spawn_fingerprint = None;
