@@ -6512,3 +6512,37 @@ test('leaving a fork view for the main chat places the written-to fork\'s chat b
   expect(focusIds(panes).length).toBe(2)
   await inMain.unmount()
 })
+
+test('a click on a fork row on the board writes to that fork as typing its key does, and a fork view or a fork the agent list lost still opens', async ($, on) => {
+  const panes: string[] = []
+  const viewed: string[] = []
+  const listed = new Set(['b1', 'b2'])
+  engine(on, [], panes)
+  on('clock.after', () => new Promise(() => {}))
+  on('agent.list', () => ({ value: [...listed].map(id => ({ id, status: 'running' })) }))
+  on('ui.view', (_: unknown, e: { agentId?: string }) => {
+    if (e.agentId !== undefined) viewed.push(e.agentId)
+    return { value: {} }
+  })
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Board words.' }] }))
+  let box = 'hello there'
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_: unknown, e: { text: string }) => {
+    box = e.text
+    return { isFilled: true }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'b1', 'board-fork: a fork')
+  await spawn($, 'b2', 'gone-fork: a fork')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'open-b1' })
+  await settle()
+  expect(viewed).toEqual([])
+  expect(box).toBe('board-fork hello there')
+  expect(await forkChat($, panes)).toEqual(['Board words.'])
+  listed.delete('b2')
+  await ui.press({ key: 'open-b2' })
+  await settle()
+  expect(viewed).toEqual(['b2'])
+  await ui.unmount()
+})
