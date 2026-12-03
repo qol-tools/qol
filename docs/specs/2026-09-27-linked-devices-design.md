@@ -81,7 +81,7 @@ The source audit found these boundaries:
 | Concern | Current owner |
 | --- | --- |
 | Local host/plugin requests, replies, and subscriptions | [qol-runtime](../../libs/runtime/src/protocol.rs) and the [tray runtime handler](../../apps/tray/src/runtime/server/socket/platform/unix/requests.rs) |
-| Reusable local process-credential and event-broker primitives | [Runtime broker](../../libs/runtime/src/broker/mod.rs); production host integration was not established by this source audit |
+| Local process-credential checks | [Runtime peer credentials](../../libs/runtime/src/peer_cred/mod.rs), used by [local IPC](../../libs/runtime/src/local_ipc/platform/unix.rs) |
 | Plugin identity, activation actions, and runtime invocation | [PluginManifest](../../libs/plugin-api/src/manifest/schema.rs), populated from `plugin.toml` |
 | Parameterized action APIs, queries, and streams | [RuntimeSpec](../../libs/config/src/contract/runtime.rs), populated from `qol-runtime.toml` where present |
 | Plugin execution | [Host action executor](../../apps/tray/src/plugins/action_executor/mod.rs) |
@@ -97,10 +97,8 @@ PointZ trust moved into core as described in the
 [PointZ migration contract](2026-09-28-peer-pointz-migration-v1.md); the plugin
 keeps command decoding and input execution.
 
-The tray socket handles `RuntimeRequest`. The broker library's existence does
-not establish that the running host authenticates processes or routes events
-through that broker. Any design relying on its enforcement must first establish
-the integration and verify the security boundary.
+The tray socket handles `RuntimeRequest`. There is no plugin-to-plugin event
+broker.
 
 ## Core boundary
 
@@ -385,7 +383,7 @@ not make that crate the owner of each consumer's preferences or observed state.
 | [qol-plugin-daemon](../../libs/plugin-daemon/src/lib.rs) | Plugin daemon/listener and notification integration |
 | [qol-process](../../libs/process/src/lib.rs) | Owned process trees, identity, cancellation and bounded execution |
 | [qol-profile-sync](../../libs/profile-sync/src/lib.rs) | Profile scope model, locking, merge, reconciliation and synchronization |
-| [qol-runtime](../../libs/runtime/src/lib.rs) | Local runtime protocols/clients, broker primitives, state observations, watchdog and probes; primitives alone do not establish production broker enforcement |
+| [qol-runtime](../../libs/runtime/src/lib.rs) | Local runtime protocols/clients, peer credentials, state observations, watchdog and probes |
 | [qol-search](../../libs/search/src/lib.rs) | Shared fuzzy matching algorithms |
 | [qol-terminal-sessions](../../libs/terminal-sessions/src/lib.rs) | Live terminal identity, inventory, interpretation and terminal operations |
 | [qol-theme](../../libs/theme/src/lib.rs) | QoL theme values, typography, motion and emitted style tokens |

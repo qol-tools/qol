@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Shipped to restore-rule plugins as part of the per-pane RPC; plugins may
 /// only read the fields their manifest declared via the `pane-fields`
-/// capability (see `qol-runtime` broker).
+/// capability.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PaneSnapshot {

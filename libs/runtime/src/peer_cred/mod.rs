@@ -14,7 +14,7 @@ pub use platform::PeerStream;
 
 /// Identity of the peer process attached to a connected `UnixStream`.
 ///
-/// `uid` is the structural-authn field: the broker rejects any peer
+/// `uid` is the structural-authn field: local IPC rejects any peer
 /// whose `uid` differs from the daemon's own. `pid` is provided where
 /// the kernel exposes it and is used by higher layers to look the peer
 /// up in the supervised-plugin registry.

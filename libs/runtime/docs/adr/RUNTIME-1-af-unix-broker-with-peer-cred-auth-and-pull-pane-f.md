@@ -1,6 +1,6 @@
 # RUNTIME-1 Af-unix Broker With Peer-cred Auth And Pull Pane-fields Api
 
-- **Status:** Proposed
+- **Status:** Superseded by the removal of the unused broker (2026-12-03): plugins have no plugin-to-plugin channel. Peer-credential checks stay in `libs/runtime/src/peer_cred/` for local IPC.
 - **Issue:** #1
 - **Date:** 2026-05-12
 - **Related:** none yet
