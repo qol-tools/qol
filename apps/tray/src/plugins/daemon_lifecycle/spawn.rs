@@ -31,6 +31,7 @@ pub(super) fn spawn_daemon(
     let artifact = qol_artifact::inspect_path(&daemon_path).ok();
     let mut command = daemon_command(plugin, daemon_config, &daemon_path, daemon_listener);
     command.env(qol_conventions::ENV_DAEMON_INSTANCE, instance_token);
+    let output_tail = crate::logging::output_tail::open(plugin.id.as_str());
     #[cfg(feature = "dev")]
     let relay_patterns = configure_log_relay(plugin, &mut command);
     #[cfg(not(feature = "dev"))]
@@ -45,6 +46,7 @@ pub(super) fn spawn_daemon(
             &version,
             commit.as_deref(),
             child.stderr.take(),
+            &output_tail,
         );
         Ok((child, consumed_generation, spawn_fingerprint, artifact))
     }
@@ -56,6 +58,7 @@ pub(super) fn spawn_daemon(
             child.stdout.take(),
             child.stderr.take(),
             relay_patterns,
+            Some(output_tail),
         );
         Ok((child, consumed_generation, spawn_fingerprint, artifact))
     }

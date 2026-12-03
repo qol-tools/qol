@@ -1073,6 +1073,7 @@ impl PreviewView {
         self.file_start.start();
         FOCUS_REASSERT_GEN.store(seq, Ordering::SeqCst);
         qol_gpui::popup_window::reassert_focus_until_held(&reveal.title, &FOCUS_REASSERT_GEN, seq);
+        crate::capture::flow::preview_drawn();
     }
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {

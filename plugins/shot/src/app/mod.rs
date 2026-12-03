@@ -127,6 +127,7 @@ pub fn run() {
             capture_status: crate::ui::capture_status::CaptureStatusUi::new(tracker.clone()),
         };
         spawn_active_monitor_cache(cx);
+        spawn_ui_heartbeat(cx);
         crate::ui::preview::pre_create(&state.windows, &state.tracker, cx);
         if state.windows.borrow().is_empty() {
             spawn_prewarm_retry(state.windows.clone(), state.tracker.clone(), cx);
@@ -279,11 +280,17 @@ async fn capture_and_preview(cx: &AsyncApp, state: &State, area: CaptureArea) {
     let frozen_frame = cx
         .background_spawn(async { crate::capture::screenshot::freeze_frame() })
         .await;
+    let incident_flow = crate::capture::flow::start(
+        crate::capture::space::CaptureKind::Screenshot,
+        area == CaptureArea::Selection,
+    );
     let Some(selected) = resolve_screenshot_area(cx, state, area, frozen_frame.clone()).await
     else {
+        incident_flow.cancel();
         return;
     };
-    capture_area_and_preview(cx, state, selected, frozen_frame).await;
+    crate::capture::flow::area_chosen(incident_flow);
+    capture_area_and_preview(cx, state, selected, frozen_frame, incident_flow).await;
 }
 
 async fn resolve_screenshot_area(
@@ -321,6 +328,7 @@ async fn capture_area_and_preview(
     state: &State,
     selected: crate::Rect,
     frozen_frame: Option<crate::capture::frozen_frame::FrozenFrame>,
+    incident_flow: qol_log::incident::Flow,
 ) {
     let captured = cx
         .background_spawn(async move {
@@ -335,6 +343,7 @@ async fn capture_area_and_preview(
         Ok(capture) => capture,
         Err(error) => {
             log::warn!("capture failed: {error:#}");
+            incident_flow.cancel();
             show_screenshot_failure(
                 cx,
                 &state.capture_status,
@@ -347,12 +356,14 @@ async fn capture_area_and_preview(
     let file_start = capture.file_start.clone();
     let completion = capture.completion.clone();
     let presented = present(cx, state, capture);
-    if !presented {
+    if presented {
+        crate::capture::flow::preview_presented(incident_flow);
+    } else {
         file_start.start();
     }
     let status = state.capture_status.clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
-        complete_screenshot(file_ready, completion, presented, status, cx).await;
+        complete_screenshot(file_ready, completion, presented, status, incident_flow, cx).await;
     })
     .detach();
 }
@@ -362,14 +373,17 @@ async fn complete_screenshot(
     completion: Option<crate::capture::completion::PreviewCompletion>,
     presented: bool,
     status: crate::ui::capture_status::CaptureStatusUi,
+    incident_flow: qol_log::incident::Flow,
     cx: &mut AsyncApp,
 ) {
     let result = cx.background_spawn(async move { file_ready.wait() }).await;
     if let Err(error) = result {
         log::warn!("screenshot completion failed: {error:#}");
+        incident_flow.cancel();
         show_screenshot_failure(cx, &status, "Could not save the selected area");
         return;
     }
+    crate::capture::flow::file_saved();
     if let Some(completion) = completion {
         announce_saved_feedback(&completion);
         if !presented {
@@ -643,6 +657,20 @@ fn spawn_active_monitor_cache(cx: &mut App) {
     );
 }
 
+fn spawn_ui_heartbeat(cx: &mut App) {
+    let flow = crate::capture::flow::start_ui_heartbeat();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while cx.update(|_| ()).is_ok() {
+            crate::capture::flow::beat(flow);
+            cx.background_executor()
+                .timer(crate::capture::flow::BEAT_INTERVAL)
+                .await;
+        }
+        flow.cancel();
+    })
+    .detach();
+}
+
 fn spawn_prewarm_retry(windows: PreviewWindows, tracker: MonitorTracker, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         let started = std::time::Instant::now();
@@ -845,10 +873,16 @@ async fn toggle_recording(cx: &AsyncApp, state: &State, area: CaptureArea) {
         return;
     };
     park_preview_before_capture(cx, state, action).await;
+    let incident_flow = crate::capture::flow::start(
+        crate::capture::space::CaptureKind::Recording,
+        area == CaptureArea::Selection,
+    );
     let Some(selected) = resolve_recording_area(cx, state, area).await else {
+        incident_flow.cancel();
         qol_runtime::probe!("SHOT_RECORD_TOGGLE", "source=daemon result=select-cancel");
         return;
     };
+    crate::capture::flow::area_chosen(incident_flow);
     match prepare_recording_start(cx, &state.recording_action, &state.capture_status).await {
         RecordingStartPreparation::Ready => {}
         RecordingStartPreparation::Cancelled => {

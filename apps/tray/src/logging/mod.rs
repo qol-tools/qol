@@ -6,6 +6,7 @@ mod error_capture;
 pub mod file_logger;
 #[cfg(feature = "dev")]
 mod filter;
+pub(crate) mod output_tail;
 pub(crate) mod rate_limiter;
 mod redaction;
 pub(crate) mod relay;
@@ -56,6 +57,7 @@ pub fn init_logger() -> CoreControlsHandle {
     }
 
     file_logger::init();
+    qol_log::incident::install_panic_hook();
 
     let dev_controls = handle.clone();
     let stderr_layer = tracing_subscriber::fmt::layer()
@@ -82,6 +84,7 @@ pub fn init_logger() {
     }
 
     file_logger::init();
+    qol_log::incident::install_panic_hook();
 
     let stderr_layer = tracing_subscriber::fmt::layer().with_filter(rust_log_targets());
 
