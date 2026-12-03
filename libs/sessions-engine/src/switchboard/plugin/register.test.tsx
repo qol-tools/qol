@@ -2559,7 +2559,15 @@ test('waiting comes from what a fork runs, and a fork that started forks counts 
   expect(shownState(parent, quiet, { k2: { state: 'waiting' } })).toEqual({ label: 'waits on 2', state: 'waiting' })
   expect(shownState(parent, quiet.filter(one => one.agentId !== 'k1'), { k2: { state: 'your turn' } })).toEqual({ label: 'idle' })
   expect(shownState(row('p1', { isWorking: true }), list)).toEqual({ label: 'working', state: 'working' })
-  expect(shownState(row('p1', { kind: 'test' }), list)).toEqual({ label: 'test', state: 'your turn' })
+  expect(shownState(row('p1', { kind: 'test' }), list)).toEqual({ label: 'waits on 1', state: 'waiting' })
+  expect(shownState(row('p1', { kind: 'test' }), quiet.filter(one => one.agentId !== 'k1'))).toEqual({ label: 'test', state: 'your turn' })
+  const asking = [row('p1', { kind: 'ask' }), row('k1', { launcher: 'p1', isWorking: true }), row('k2', { launcher: 'p1', isWorking: true }), row('k3', { launcher: 'p1', kind: 'note' })]
+  expect(shownState(asking[0], asking)).toEqual({ label: 'waits on 2', state: 'waiting' })
+  expect(needYouCount(asking)).toBe(0)
+  expect(marksOf(asking).asks).toEqual([])
+  const answered = asking.map(one => (one.launcher === 'p1' ? { ...one, isWorking: false, kind: 'note' } : one))
+  expect(shownState(answered[0], answered)).toEqual({ label: 'ask', state: 'your turn' })
+  expect(needYouCount(answered)).toBe(1)
   expect(parentOf(list, row('k9', { launcher: 'gone' }))).toBeUndefined()
   expect(parentOf(list, row('k5', { launcher: 'p1', kind: 'note', isInterrupted: true }))?.agentId).toBe('p1')
   const stopped = [parent, row('k5', { launcher: 'p1', kind: 'note', isInterrupted: true }), row('c1', { kind: 'note', isInterrupted: true }), row('a2', { kind: 'ask' }), row('a3', { kind: 'note' }), row('k6', { launcher: 'a3', kind: 'ask' }), row('k7', { launcher: 'a3', kind: 'note', isInterrupted: true })]
