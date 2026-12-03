@@ -57,6 +57,7 @@ pub(crate) fn run(args: Vec<OsString>) -> Result<()> {
             },
         ),
         "mcp" => commands::mcp::run(rest),
+        "incidents" => commands::incidents::run(rest),
         "trace" => commands::trace::run(rest),
         "trace-rs" => commands::trace_rs::run(rest),
         "doctor" => commands::doctor::run(

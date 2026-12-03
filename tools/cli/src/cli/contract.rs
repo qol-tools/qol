@@ -557,6 +557,40 @@ fn app() -> HeadlessApp {
                 "Exits non-zero when the harness name is unknown or the config file does not exist.",
             )),
         )
+        .command(
+            command(
+                "incidents",
+                "List, show and clear the incident files qol processes write when something stalls, panics or dies.",
+                "qol incidents [list | show [name] | clear]",
+                "Every qol process keeps its last 4096 trace steps in memory and writes them to one file per incident in the incidents folder of the qol log folder: when a step of a watched flow misses its time budget, when the process panics, or when the tray sees a plugin daemon exit with a failure. A repeat of the same incident updates its file and count. Nothing is written while everything works.",
+                "Incident summaries, an incident file, or the number removed on stdout; diagnostics on stderr.",
+                "Exits non-zero when no incident matches show or the arguments are unknown.",
+            )
+            .subcommand(command(
+                "list",
+                "List incidents, newest first.",
+                "qol incidents list",
+                "Prints how long ago each incident last happened, how often, what happened and its file path. Also the default with no subcommand.",
+                "One summary per incident on stdout.",
+                "Exits zero, also when there are no incidents.",
+            ))
+            .subcommand(command(
+                "show",
+                "Print one incident file.",
+                "qol incidents show [name]",
+                "Prints the newest incident, or the first whose file name or signature contains name, case ignored.",
+                "The incident file on stdout.",
+                "Exits non-zero when no incident matches.",
+            ))
+            .subcommand(command(
+                "clear",
+                "Remove every incident file.",
+                "qol incidents clear",
+                "Removes the incident files, which also resets their counts and the restart cooldown they hold.",
+                "The number of files removed on stdout.",
+                "Exits zero.",
+            )),
+        )
         .command(command(
             "trace",
             "Inspect a named runtime trace target.",

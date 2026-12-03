@@ -36,6 +36,7 @@ impl log::Log for StderrLogger {
 /// qol-tray calls it first thing in `main`; the tray relays plugin stderr into
 /// its daemon log. A second call is a no-op.
 pub fn init_stderr() {
+    crate::incident::install_panic_hook();
     if log::set_logger(&LOGGER).is_ok() {
         log::set_max_level(if cfg!(debug_assertions) {
             log::LevelFilter::Debug

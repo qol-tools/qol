@@ -144,6 +144,7 @@ pub(super) fn reap_daemon_if_exited(plugin: &mut Plugin) {
     };
     match child.try_wait() {
         Ok(Some(status)) => {
+            report_unexpected_exit(plugin.id.as_str(), status);
             clear_exited_daemon(plugin, &format!("exited unexpectedly ({})", status))
         }
         Ok(None) => {}
@@ -158,6 +159,18 @@ pub(super) fn reap_daemon_if_exited(plugin: &mut Plugin) {
             );
         }
     }
+}
+
+fn report_unexpected_exit(plugin_id: &str, status: std::process::ExitStatus) {
+    let output = crate::logging::relay::take_output_tail(plugin_id);
+    if status.success() || status.code() == Some(qol_log::incident::HEAL_RESTART_EXIT_CODE) {
+        return;
+    }
+    qol_log::incident::report_death(
+        plugin_id,
+        &format!("exited unexpectedly ({status})"),
+        &output,
+    );
 }
 
 fn clear_exited_daemon(plugin: &mut Plugin, reason: &str) {

@@ -31,6 +31,7 @@ pub(super) fn spawn_daemon(
     let artifact = qol_artifact::inspect_path(&daemon_path).ok();
     let mut command = daemon_command(plugin, daemon_config, &daemon_path, daemon_listener);
     command.env(qol_conventions::ENV_DAEMON_INSTANCE, instance_token);
+    let _ = crate::logging::relay::take_output_tail(plugin.id.as_str());
     #[cfg(feature = "dev")]
     let relay_patterns = configure_log_relay(plugin, &mut command);
     #[cfg(not(feature = "dev"))]

@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 use std::time::SystemTime;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 
+pub mod incident;
 mod platform;
 mod stderr;
 

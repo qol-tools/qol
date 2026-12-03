@@ -3,13 +3,8 @@ const MAX_LOG_BYTES: u64 = 16 * 1024 * 1024;
 
 pub fn probe(tag: &str, msg: &str) {
     #[cfg(debug_assertions)]
-    {
-        emit(sink(), tag, msg);
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        let _ = (tag, msg);
-    }
+    emit(sink(), tag, msg);
+    qol_log::incident::record(tag, msg.to_owned());
 }
 
 #[cfg(debug_assertions)]
@@ -189,16 +184,7 @@ pub fn compact(value: &str, max_chars: usize) -> String {
 #[macro_export]
 macro_rules! probe {
     ($tag:expr, $($arg:tt)+) => {{
-        #[cfg(debug_assertions)]
-        {
-            $crate::probe::probe($tag, &::std::format!($($arg)+));
-        }
-        #[cfg(not(debug_assertions))]
-        {
-            if false {
-                $crate::probe::probe($tag, &::std::format!($($arg)+));
-            }
-        }
+        $crate::probe::probe($tag, &::std::format!($($arg)+));
     }};
 }
 

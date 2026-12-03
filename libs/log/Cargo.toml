@@ -8,6 +8,9 @@ description = "Log directory resolution and bounded file retention for qol-tools
 [dependencies]
 log.workspace = true
 qol-config = { workspace = true }
+qol-conventions.workspace = true
+qol-fs.workspace = true
+qol-sync.workspace = true
 tracing-appender = "0.2"
 workspace-hack.workspace = true
 

@@ -507,6 +507,7 @@ pub(crate) struct RegionSelector {
     pub(crate) reveal_generation: u64,
     pub(crate) scheduled_reveal_generation: Option<u64>,
     pub(crate) pending_reveal: Option<SelectorReveal>,
+    drawn_generation: Option<u64>,
 }
 
 impl RegionSelector {
@@ -548,6 +549,7 @@ impl RegionSelector {
             reveal_generation: 0,
             scheduled_reveal_generation: None,
             pending_reveal: None,
+            drawn_generation: None,
         }
     }
 
@@ -619,6 +621,15 @@ impl RegionSelector {
             self.title
         );
         reveal(self.title.clone());
+        self.mark_drawn();
+    }
+
+    fn mark_drawn(&mut self) {
+        if self.drawn_generation == Some(self.reveal_generation) {
+            return;
+        }
+        self.drawn_generation = Some(self.reveal_generation);
+        crate::capture::flow::selector_drawn(self.state.borrow().chip.kind);
     }
 
     fn on_mouse_down(
@@ -1156,6 +1167,9 @@ impl Render for RegionSelector {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         qol_gpui::kit::enter_window(qol_gpui::kit::WindowLook::Live);
         self.schedule_reveal_after_present(window, cx);
+        if self.pending_reveal.is_none() {
+            self.mark_drawn();
+        }
         let overlays = self.state.borrow().shows_overlays();
         let guide_bounds = self.guide_bounds().filter(|_| overlays);
         let selection = self.selection_bounds();

@@ -10,6 +10,7 @@ pub(crate) mod doctor;
 pub(crate) mod emu;
 pub(crate) mod env;
 pub(crate) mod flow;
+pub(crate) mod incidents;
 pub(crate) mod install;
 pub(crate) mod mcp;
 pub(crate) mod peers;

@@ -56,6 +56,7 @@ pub fn init_logger() -> CoreControlsHandle {
     }
 
     file_logger::init();
+    qol_log::incident::install_panic_hook();
 
     let dev_controls = handle.clone();
     let stderr_layer = tracing_subscriber::fmt::layer()
@@ -82,6 +83,7 @@ pub fn init_logger() {
     }
 
     file_logger::init();
+    qol_log::incident::install_panic_hook();
 
     let stderr_layer = tracing_subscriber::fmt::layer().with_filter(rust_log_targets());
 

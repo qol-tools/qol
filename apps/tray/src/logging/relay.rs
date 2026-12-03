@@ -122,6 +122,7 @@ fn relay_lines(
             continue;
         }
         let redacted = super::redaction::redact_secrets(&line);
+        remember_output(label, redacted.trim_end());
         let _ = console.write_all(redacted.as_bytes());
         let _ = console.flush();
         if let Some(file) = file.as_deref_mut() {
@@ -160,6 +161,7 @@ pub(crate) fn attach_with_prod_log(
                 break;
             }
             let trimmed = line.trim_end();
+            remember_output(&id, &super::redaction::redact_secrets(trimmed));
             if is_error_line(trimmed) {
                 let redacted = super::redaction::redact_secrets(trimmed);
                 crate::log_error!(&key, source = source, "[{}] {}", id, redacted);
@@ -169,6 +171,33 @@ pub(crate) fn attach_with_prod_log(
             }
         }
     });
+}
+
+const OUTPUT_TAIL_LINES: usize = 200;
+
+type OutputTails =
+    qol_sync::Mutex<std::collections::HashMap<String, std::collections::VecDeque<String>>>;
+
+fn output_tails() -> &'static OutputTails {
+    static TAILS: std::sync::OnceLock<OutputTails> = std::sync::OnceLock::new();
+    TAILS.get_or_init(Default::default)
+}
+
+fn remember_output(plugin_id: &str, line: &str) {
+    let mut tails = output_tails().lock();
+    let tail = tails.entry(plugin_id.to_owned()).or_default();
+    if tail.len() >= OUTPUT_TAIL_LINES {
+        tail.pop_front();
+    }
+    tail.push_back(line.to_owned());
+}
+
+pub(crate) fn take_output_tail(plugin_id: &str) -> Vec<String> {
+    output_tails()
+        .lock()
+        .remove(plugin_id)
+        .map(Vec::from)
+        .unwrap_or_default()
 }
 
 #[cfg(not(feature = "dev"))]
