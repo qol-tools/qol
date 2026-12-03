@@ -236,7 +236,6 @@ mod tests {
             config_dir: dir.path(),
             github_token: None,
             http: None,
-            host_version: "3.15.1",
         };
         assert!(!migration.applies(&ctx).await.unwrap());
     }
@@ -252,7 +251,6 @@ mod tests {
             config_dir: dir.path(),
             github_token: Some("tok"),
             http: None,
-            host_version: "3.15.1",
         };
         assert!(!migration.applies(&ctx).await.unwrap());
     }
@@ -268,7 +266,6 @@ mod tests {
             config_dir: dir.path(),
             github_token: Some("tok"),
             http: None,
-            host_version: "3.15.1",
         };
         assert!(migration.applies(&ctx).await.unwrap());
     }
@@ -286,7 +283,6 @@ mod tests {
             config_dir: dir.path(),
             github_token: Some("tok"),
             http: None,
-            host_version: "3.15.1",
         };
         assert!(!migration.applies(&ctx).await.unwrap());
     }
@@ -299,7 +295,6 @@ mod tests {
             config_dir: dir.path(),
             github_token: Some("tok"),
             http: None,
-            host_version: "3.15.1",
         };
         assert!(migration.applies(&ctx).await.unwrap());
     }
@@ -320,7 +315,6 @@ mod tests {
             config_dir: dir.path(),
             github_token: Some("tok"),
             http: None,
-            host_version: "3.15.1",
         };
         let err = migration.applies(&ctx).await.unwrap_err();
         let msg = format!("{err:#}");
@@ -340,7 +334,6 @@ mod tests {
             config_dir: dir.path(),
             github_token: Some("tok"),
             http: None,
-            host_version: "3.15.1",
         };
         let report = migration
             .migrate(&ctx, &archive_dir, &crate::DirectProfileMutationBoundary)
@@ -402,7 +395,6 @@ mod tests {
             config_dir: dir.path(),
             github_token: Some("tok"),
             http: None,
-            host_version: "3.15.1",
         };
         migration
             .migrate(&ctx, &archive_dir, &crate::DirectProfileMutationBoundary)
@@ -428,7 +420,6 @@ mod tests {
             config_dir: dir.path(),
             github_token: Some("tok"),
             http: None,
-            host_version: "3.15.1",
         };
         migration
             .migrate(&ctx, &archive_dir, &crate::DirectProfileMutationBoundary)
@@ -459,7 +450,6 @@ mod tests {
             config_dir: dir.path(),
             github_token: Some("tok"),
             http: None,
-            host_version: "3.15.1",
         };
 
         let error = migration

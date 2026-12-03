@@ -31,7 +31,6 @@ pub async fn run_post_auth_if_authed(config_dir: &Path) -> anyhow::Result<bool> 
         config_dir,
         github_token: Some(&token),
         http: None,
-        host_version: env!("CARGO_PKG_VERSION"),
     };
     let reports =
         qol_migrations::run_post_auth_guarded(&ctx, &ProfileConfigMutationBoundary).await?;

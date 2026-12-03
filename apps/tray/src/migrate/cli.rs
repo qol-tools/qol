@@ -15,8 +15,7 @@ pub(super) fn run_migrations(args: impl IntoIterator<Item = String>) -> Result<(
         return Ok(());
     }
 
-    let pre_flight_reports =
-        qol_migrations::run_pre_flight(&config_dir, env!("CARGO_PKG_VERSION"))?;
+    let pre_flight_reports = qol_migrations::run_pre_flight(&config_dir)?;
     print_reports("pre-flight", &pre_flight_reports);
 
     if args.post_auth {

@@ -93,7 +93,7 @@ pub(crate) fn run() -> Result<()> {
         }
 
         if let Ok(config_dir) = qol_tray::paths::shared_config_dir() {
-            match qol_migrations::run_pre_flight(&config_dir, env!("CARGO_PKG_VERSION")) {
+            match qol_migrations::run_pre_flight(&config_dir) {
                 Ok(reports) if reports.is_empty() => {}
                 Ok(reports) => {
                     for report in reports {
