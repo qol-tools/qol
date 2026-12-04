@@ -212,6 +212,28 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         report = (ROOT / ".github/workflows/ci.yml").read_text().split("  queue-report:\n", 1)[1]
         self.assertIn("contents: write", report.split("    steps:", 1)[0])
 
+    def test_a_failed_versioning_run_reruns_only_jobs_github_never_started(self):
+        workflow = (ROOT / ".github/workflows/release-rerun.yml").read_text()
+        for contract in [
+            "workflow_run:\n    workflows: [Versioning]\n    types: [completed]\n    branches: [main]",
+            "permissions:\n  contents: read",
+            "if: github.event.workflow_run.conclusion == 'failure'",
+            "actions: write",
+            "RUN_ID: ${{ github.event.workflow_run.id }}",
+            "RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}",
+            "python .github/scripts/release_candidate.py rerun-unstarted",
+            "            .github/scripts\n            libs/conventions/src\n",
+            "persist-credentials: false",
+        ]:
+            with self.subTest(contract=contract):
+                self.assertIn(contract, workflow)
+        self.assertNotIn("ref:", workflow)
+        self.assertNotIn("cargo", workflow)
+        self.assertNotIn("${{ github.event.workflow_run", workflow.split("    steps:", 1)[1].split("        run: |", 1)[1])
+        versioning = (ROOT / ".github/workflows/plugin-version.yml").read_text()
+        self.assertIn("name: Versioning\n", versioning)
+        self.assertIn(f"    name: {rc.TAG_JOB}\n", versioning)
+
     def test_one_gate_job_carries_the_merge_verdict(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         gate = workflow.split("  gate:\n", 1)[1].split("  queue-report:\n", 1)[0]

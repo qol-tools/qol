@@ -1,0 +1,54 @@
+name: release rerun
+
+# GitHub sometimes never starts a job of a Versioning run, such as a macOS
+# candidate when no hosted runner is free, and the whole release then fails
+# without a tag. After a failed Versioning run this reruns its failed jobs, at
+# most twice, only when every failed job is one GitHub cancelled before a
+# runner took it. A job that ran and failed is left for a person.
+# It runs from main's definition, so a branch cannot change what it reruns.
+
+on:
+  workflow_run:
+    workflows: [Versioning]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-rerun-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Rerun jobs no runner started
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/scripts
+            libs/conventions/src
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Rerun the jobs GitHub never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          python .github/scripts/release_candidate.py rerun-unstarted \
+            --repo "${GITHUB_REPOSITORY}" \
+            --run-id "${RUN_ID}" \
+            --attempt "${RUN_ATTEMPT}"

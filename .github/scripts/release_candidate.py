@@ -48,6 +48,10 @@ QUEUE_BUILD_CI_JOBS = {
 BATCH_CI_JOB = "batch role"
 TRUSTED_PLAN_STEP = "Pull request results cover this entry"
 BATCH_BUILD_CHECK = "batch release build"
+TAG_JOB = "Attest, tag, and dispatch"
+NO_RUNNER_MESSAGE = "was not acquired by Runner"
+MAX_RERUNS = 2
+PASSED_JOB_CONCLUSIONS = {"success", "skipped", "neutral"}
 GPUI_FONT_LICENSE = "libs/gpui/assets/fonts/OFL.txt"
 UPLOAD_SLOTS = 32
 
@@ -646,6 +650,84 @@ def commit_statuses(repo: str, sha: str) -> list[dict]:
     )
 
 
+def attempt_jobs(repo: str, run_id: int, attempt: int) -> list[dict]:
+    payload = gh_json(
+        [
+            "--method",
+            "GET",
+            f"/repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs",
+            "-f",
+            "per_page=100",
+        ]
+    )
+    return list(payload.get("jobs", []))
+
+
+def job_annotations(repo: str, job_id: int) -> list[dict]:
+    payload = gh_json(["--method", "GET", f"/repos/{repo}/check-runs/{job_id}/annotations"])
+    return list(payload) if isinstance(payload, list) else []
+
+
+def main_holds_only_version_bumps_after(repo: str, sha: str) -> bool:
+    compare = gh_json(["--method", "GET", f"/repos/{repo}/compare/{sha}...main"])
+    if compare.get("status") not in ("identical", "ahead"):
+        return False
+    return all(
+        (commit.get("commit") or {}).get("message", "").split("\n", 1)[0].strip()
+        == plugin_version.VERSION_BUMP_SUBJECT
+        for commit in compare.get("commits") or []
+    )
+
+
+def unstarted_by_github(job: dict, annotations_of) -> bool:
+    return (
+        job.get("conclusion") == "cancelled"
+        and not job.get("steps")
+        and not job.get("runner_id")
+        and any(NO_RUNNER_MESSAGE in str(note.get("message", "")) for note in annotations_of(job))
+    )
+
+
+def unstarted_rerun_plan(
+    run: dict, attempt: int, jobs: list[dict], annotations_of, main_unmoved
+) -> tuple[list[str], str]:
+    if run.get("status") != "completed" or run.get("conclusion") != "failure":
+        return [], f"the run ended {run.get('conclusion')}, not failure"
+    if run.get("run_attempt") != attempt:
+        return [], f"attempt {attempt} is not the run's latest, {run.get('run_attempt')}"
+    if attempt > MAX_RERUNS:
+        return [], f"the run was rerun {attempt - 1} times already"
+    failed = [job for job in jobs if job.get("conclusion") not in PASSED_JOB_CONCLUSIONS]
+    if not failed:
+        return [], "no job failed"
+    ran = [job["name"] for job in failed if not unstarted_by_github(job, annotations_of)]
+    if ran:
+        return [], f"{', '.join(ran)} ran and failed, which a rerun does not fix"
+    tagged = any(job.get("name") == TAG_JOB and job.get("conclusion") == "success" for job in jobs)
+    if not tagged and not main_unmoved():
+        return [], (
+            "main moved past this run's source, so the Versioning run of the next "
+            "commit that passes CI releases what this run left untagged"
+        )
+    names = [job["name"] for job in failed]
+    return names, f"GitHub never started {', '.join(names)}: rerunning"
+
+
+def rerun_unstarted(repo: str, run_id: int, attempt: int) -> str:
+    run = exact_ci_run(repo, run_id)
+    require_candidate_run(run, run_id, repo)
+    names, reason = unstarted_rerun_plan(
+        run,
+        attempt,
+        attempt_jobs(repo, run_id, attempt),
+        lambda job: job_annotations(repo, job["id"]),
+        lambda: main_holds_only_version_bumps_after(repo, run["head_sha"]),
+    )
+    if names:
+        gh_json(["--method", "POST", f"/repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs"])
+    return reason
+
+
 def attest(
     repo: str,
     sha: str,
@@ -942,6 +1024,11 @@ def release_files_command(args: argparse.Namespace) -> None:
     print(f"{tag.value} has every candidate file: {', '.join(files)}")
 
 
+def rerun_unstarted_command(args: argparse.Namespace) -> None:
+    repo = validate_repo(args.repo)
+    print(f"Versioning run {args.run_id} attempt {args.attempt}: {rerun_unstarted(repo, args.run_id, args.attempt)}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -999,6 +1086,12 @@ def build_parser() -> argparse.ArgumentParser:
     release_files.add_argument("--files", required=True)
     release_files.add_argument("--report")
     release_files.set_defaults(handler=release_files_command)
+
+    rerun = commands.add_parser("rerun-unstarted")
+    rerun.add_argument("--repo", required=True)
+    rerun.add_argument("--run-id", type=int, required=True)
+    rerun.add_argument("--attempt", type=int, required=True)
+    rerun.set_defaults(handler=rerun_unstarted_command)
 
     build = commands.add_parser("build")
     build.add_argument(

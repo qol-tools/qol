@@ -972,6 +972,122 @@ class AttestationTests(unittest.TestCase):
         self.assertNotIn("--slurp", command)
 
 
+class RerunUnstartedTests(unittest.TestCase):
+    NO_RUNNER = [{"message": "The job was not acquired by Runner of type hosted even after multiple attempts"}]
+
+    def run_record(self, **changes):
+        return {"status": "completed", "conclusion": "failure", "run_attempt": 1, "head_sha": "a" * 40, **changes}
+
+    def job(self, name, conclusion="success", steps=3, runner_id=7):
+        return {"id": hash(name), "name": name, "conclusion": conclusion, "steps": [{}] * steps, "runner_id": runner_id}
+
+    def unstarted(self, name):
+        return self.job(name, "cancelled", steps=0, runner_id=0)
+
+    def plan(self, run, jobs, annotations=None, main_unmoved=True, attempt=1):
+        notes = self.NO_RUNNER if annotations is None else annotations
+        return rc.unstarted_rerun_plan(run, attempt, jobs, lambda job: notes, lambda: main_unmoved)
+
+    def test_reruns_only_when_every_failed_job_never_started(self):
+        macos = self.unstarted("Candidate qol-tray (macos)")
+        linux = self.job("Candidate qol-tray (linux)")
+        tag = self.job(rc.TAG_JOB, "skipped", steps=0, runner_id=None)
+        names, reason = self.plan(self.run_record(), [linux, macos, tag])
+        self.assertEqual(names, ["Candidate qol-tray (macos)"])
+        self.assertIn("never started", reason)
+
+    def test_leaves_a_run_alone_when_a_job_ran_and_failed(self):
+        cases = [
+            ("a build failed", self.job("Candidate qol-tray (linux)", "failure")),
+            ("a running job was cancelled", self.job("Candidate qol-tray (linux)", "cancelled")),
+            ("a job timed out", self.job("Candidate qol-tray (linux)", "timed_out")),
+        ]
+        for name, failed in cases:
+            with self.subTest(name):
+                names, reason = self.plan(self.run_record(), [self.unstarted("Candidate qol-tray (macos)"), failed])
+                self.assertEqual(names, [])
+                self.assertIn("ran and failed", reason)
+
+    def test_a_cancel_without_githubs_no_runner_note_is_not_rerun(self):
+        names, _ = self.plan(self.run_record(), [self.unstarted("Candidate qol-tray (macos)")], annotations=[])
+        self.assertEqual(names, [])
+
+    def test_reruns_at_most_twice_and_only_the_latest_failed_attempt(self):
+        jobs = [self.unstarted("Candidate qol-tray (macos)")]
+        cases = [
+            ("first attempt", self.run_record(), 1, True),
+            ("second attempt", self.run_record(run_attempt=2), 2, True),
+            ("third attempt", self.run_record(run_attempt=3), 3, False),
+            ("a newer attempt exists", self.run_record(run_attempt=2), 1, False),
+            ("run cancelled", self.run_record(conclusion="cancelled"), 1, False),
+            ("run still going", self.run_record(status="in_progress", conclusion=None), 1, False),
+        ]
+        for name, run, attempt, rerun in cases:
+            with self.subTest(name):
+                names, _ = self.plan(run, jobs, attempt=attempt)
+                self.assertEqual(bool(names), rerun)
+
+    def test_an_untagged_run_is_not_rerun_once_main_moved_past_its_source(self):
+        jobs = [self.unstarted("Candidate qol-tray (macos)"), self.job(rc.TAG_JOB, "skipped", 0, None)]
+        names, reason = self.plan(self.run_record(), jobs, main_unmoved=False)
+        self.assertEqual(names, [])
+        self.assertIn("main moved", reason)
+        tagged = [self.job(rc.TAG_JOB), self.unstarted("Publish qol-tray (macos) to the plugin index / Push to the registry")]
+        names, _ = self.plan(self.run_record(), tagged, main_unmoved=False)
+        self.assertEqual(len(names), 1)
+
+    @patch.object(rc, "gh_json")
+    def test_main_counts_as_unmoved_while_it_holds_only_version_bumps(self, gh_json):
+        bump = {"commit": {"message": "chore(plugins): bump plugin versions\n"}}
+        change = {"commit": {"message": "fix(qol-tray): something"}}
+        cases = [
+            ("identical", {"status": "identical", "commits": []}, True),
+            ("bump on top", {"status": "ahead", "commits": [bump]}, True),
+            ("a change landed", {"status": "ahead", "commits": [bump, change]}, False),
+            ("diverged", {"status": "diverged", "commits": [bump]}, False),
+        ]
+        for name, compare, expected in cases:
+            with self.subTest(name):
+                gh_json.return_value = compare
+                self.assertEqual(rc.main_holds_only_version_bumps_after("qol-tools/qol", "a" * 40), expected)
+
+    @patch.object(rc, "gh_json")
+    @patch.object(rc, "exact_ci_run")
+    def test_the_command_reruns_the_failed_jobs_of_a_versioning_run(self, exact_run, gh_json):
+        repository = {"full_name": "qol-tools/qol"}
+        exact_run.return_value = {
+            **self.run_record(),
+            "id": 77,
+            "path": ".github/workflows/plugin-version.yml",
+            "event": "workflow_run",
+            "head_branch": "main",
+            "repository": repository,
+            "head_repository": repository,
+        }
+        macos = {**self.unstarted("Candidate qol-tray (macos)"), "id": 5}
+        gh_json.side_effect = [{"jobs": [macos]}, self.NO_RUNNER, {"status": "identical", "commits": []}, {}]
+        args = rc.build_parser().parse_args(
+            ["rerun-unstarted", "--repo", "qol-tools/qol", "--run-id", "77", "--attempt", "1"]
+        )
+        with patch("sys.stdout"):
+            args.handler(args)
+        calls = [call.args[0] for call in gh_json.call_args_list]
+        self.assertIn("/repos/qol-tools/qol/actions/runs/77/attempts/1/jobs", calls[0])
+        self.assertIn("/repos/qol-tools/qol/check-runs/5/annotations", calls[1])
+        self.assertEqual(calls[3], ["--method", "POST", "/repos/qol-tools/qol/actions/runs/77/rerun-failed-jobs"])
+
+    @patch.object(rc, "gh_json")
+    @patch.object(rc, "exact_ci_run")
+    def test_the_command_refuses_a_run_that_is_not_versioning_on_main(self, exact_run, gh_json):
+        exact_run.return_value = {**self.run_record(), "id": 77, "path": ".github/workflows/ci.yml"}
+        args = rc.build_parser().parse_args(
+            ["rerun-unstarted", "--repo", "qol-tools/qol", "--run-id", "77", "--attempt", "1"]
+        )
+        with self.assertRaisesRegex(RuntimeError, "not a Versioning run"):
+            args.handler(args)
+        gh_json.assert_not_called()
+
+
 class BuildNodeTests(unittest.TestCase):
     def test_build_commands_preserve_release_profile_parity(self):
         verify = [
