@@ -1,4 +1,6 @@
-use super::{Context, Detection, Evidence, Heal, Placement, Repaired, Reversible, Tier, Trigger};
+use super::{
+    Blocker, Context, Detection, Evidence, Heal, Placement, Repaired, Reversible, Tier, Trigger,
+};
 use anyhow::Result;
 use qol_host_session::{HostMutation, Lifetime, MutationId, SessionSnapshot};
 use qol_runtime::protocol::RuntimeEventKind;
@@ -76,6 +78,7 @@ pub(super) struct Scripted {
     pub repair_fails: bool,
     pub mutation: Option<FakeMutation>,
     pub repairs: Cell<usize>,
+    pub blocker_title: &'static str,
 }
 
 impl Scripted {
@@ -89,6 +92,7 @@ impl Scripted {
             repair_fails: false,
             mutation: None,
             repairs: Cell::new(0),
+            blocker_title: "A key is stuck",
         }
     }
 
@@ -133,6 +137,14 @@ impl Heal for Scripted {
         })
     }
 
+    fn blocker(&self, evidence: &Evidence) -> Blocker {
+        Blocker::new(
+            self.id,
+            self.blocker_title,
+            format!("Press and release it once ({}).", evidence.reason),
+        )
+    }
+
     fn reversible(&self) -> Option<&dyn Reversible> {
         self.mutation
             .as_ref()
@@ -175,7 +187,10 @@ mod tests {
         let mut no_triggers = Scripted::new(Tier::Automatic, broken());
         no_triggers.triggers = &[];
         let reversible_without_mutation = Scripted::new(Tier::Reversible, broken());
+        let mut says_nothing = Scripted::new(Tier::Automatic, broken());
+        says_nothing.blocker_title = " ";
         let cases = [
+            ("no blocker text", says_nothing),
             ("unregistered id", unregistered),
             ("empty id", empty_id),
             ("no triggers", no_triggers),

@@ -114,7 +114,13 @@ fn bind_state_socket(shared: Arc<SharedState>, path: &std::path::Path) -> StateS
 fn spawn_poll_thread(shared: Arc<SharedState>, channels: RuntimeChannels) {
     std::thread::Builder::new()
         .name("runtime-poll".into())
-        .spawn(move || poll::run(shared, channels))
+        .spawn(move || {
+            poll::run(
+                shared,
+                channels,
+                crate::features::compositor_sync::recheck_after_monitor_change,
+            )
+        })
         .expect("failed to spawn runtime poll thread");
 }
 

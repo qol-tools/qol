@@ -6,13 +6,12 @@ pub mod tone;
 use crate::daemon::EventBus;
 use crate::features::FeatureRegistry;
 use crate::plugins::SharedPluginManager;
-use qol_runtime::protocol::{NotificationLevel, NotificationMeta};
+use qol_host_fixes::heal::Blocker;
 use std::sync::Arc;
-use std::time::Duration;
 use tokio::sync::broadcast;
 
+const MISSING_ICON_BLOCKER: &str = "tray.missing_icon";
 const MISSING_ICON_TITLE: &str = "QoL Tray is running without its icon";
-const MISSING_ICON_NOTICE_WAIT: Duration = Duration::from_secs(30);
 
 pub struct TrayManager {
     _tray: Option<platform::PlatformTray>,
@@ -94,21 +93,11 @@ impl TrayManager {
 
 fn report_missing_icon(error: &anyhow::Error) {
     log::warn!("Running without the tray icon: {error:#}");
-    let body = missing_icon_body(error);
-    std::thread::spawn(move || {
-        let _ = crate::settings_surface::wait_until_ready(MISSING_ICON_NOTICE_WAIT);
-        crate::surfaces::show_plugin_notification(
-            None,
-            MISSING_ICON_TITLE,
-            &body,
-            NotificationLevel::Warn,
-            None,
-            None,
-            None,
-            None,
-            NotificationMeta::default(),
-        );
-    });
+    crate::features::host_blockers::raise(Blocker::new(
+        MISSING_ICON_BLOCKER,
+        MISSING_ICON_TITLE,
+        missing_icon_body(error),
+    ));
 }
 
 fn missing_icon_body(error: &anyhow::Error) -> String {

@@ -1,3 +1,4 @@
+mod blocker;
 mod budget;
 mod conformance;
 #[cfg(test)]
@@ -7,6 +8,7 @@ mod registry;
 mod reversible;
 mod runner;
 
+pub use blocker::{report_to, Blocker, Ledger, Reporter};
 pub use budget::{Budget, RepairDecision};
 pub use conformance::conformance;
 pub use record::{HealRecord, Outcome, SkipReason};
@@ -143,6 +145,7 @@ pub trait Heal {
     fn residency(&self) -> Placement;
     fn detect(&self, why: &Trigger) -> Detection;
     fn repair(&self, evidence: &Evidence) -> Result<Repaired>;
+    fn blocker(&self, evidence: &Evidence) -> Blocker;
 
     fn reversible(&self) -> Option<&dyn Reversible> {
         None

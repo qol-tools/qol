@@ -1,5 +1,6 @@
 use qol_host_fixes::heal::{
-    Context, Detection, Evidence, Heal, Placement, Policy, Repaired, Runner, Subject, Tier, Trigger,
+    Blocker, Context, Detection, Evidence, Heal, Placement, Policy, Repaired, Runner, Subject,
+    Tier, Trigger,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -450,6 +451,14 @@ impl Heal for BootSelectionHeal<'_> {
                 Err(error)
             }
         }
+    }
+
+    fn blocker(&self, _evidence: &Evidence) -> Blocker {
+        Blocker::new(
+            self.id(),
+            "Autostart does not start the selected qol build",
+            "qol could not rewrite its autostart entry, so the next login starts another build than the one selected. Check that the autostart folder is writable, then select the build again.",
+        )
     }
 }
 

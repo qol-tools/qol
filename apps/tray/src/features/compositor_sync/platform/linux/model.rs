@@ -1,3 +1,5 @@
+use super::login_config::FILE as LOGIN_FILE;
+
 pub(super) const SYNC_DISPLAY: &str = "__GL_SYNC_DISPLAY_DEVICE";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +30,7 @@ pub(super) struct Probe {
     pub(super) compositor: Option<Compositor>,
     pub(super) outputs: Vec<Output>,
     pub(super) flipping: Flipping,
+    pub(super) returns_at_login: bool,
 }
 
 impl Default for Probe {
@@ -36,6 +39,7 @@ impl Default for Probe {
             compositor: None,
             outputs: Vec::new(),
             flipping: Flipping::Unreadable("not read".into()),
+            returns_at_login: false,
         }
     }
 }
@@ -50,6 +54,7 @@ pub(super) enum Verdict {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Cause {
     Flipping,
+    FlippingAtLogin,
     FlippingUnreadable(String),
     SlowSyncDisplay(String),
 }
@@ -115,6 +120,9 @@ pub(super) fn classify(probe: &Probe) -> Verdict {
     if let Some(name) = slow_sync {
         return capped(Cause::SlowSyncDisplay(name.to_string()));
     }
+    if probe.returns_at_login {
+        return capped(Cause::FlippingAtLogin);
+    }
     Verdict::Healthy(format!(
         "NVIDIA flipping is off, so the {} Hz display no longer holds {} to its rate",
         slowest.refresh_hz, compositor.name
@@ -143,12 +151,33 @@ impl Finding {
     }
 
     pub(super) fn qol_can_repair(&self) -> bool {
-        self.cause == Cause::Flipping
+        matches!(self.cause, Cause::Flipping | Cause::FlippingAtLogin)
+    }
+
+    pub(super) fn title(&self) -> String {
+        format!(
+            "{} can hold windows to {} Hz",
+            self.display_name(),
+            self.slowest.refresh_hz
+        )
+    }
+
+    pub(super) fn notice(&self) -> String {
+        let remedy = self.remedy_text();
+        let mut chars = remedy.chars();
+        let remedy: String = chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect())
+            .unwrap_or_default();
+        format!("{}.\n\n{remedy}.", self.summary())
     }
 
     pub(super) fn summary(&self) -> String {
         let why = match &self.cause {
             Cause::Flipping => "NVIDIA page flipping is on, and a flip across displays waits for the slowest one".to_string(),
+            Cause::FlippingAtLogin => format!(
+                "NVIDIA page flipping is off now, but ~/{LOGIN_FILE} turns it back on at the next login, and a flip across displays waits for the slowest one"
+            ),
             Cause::FlippingUnreadable(why) => format!(
                 "qol could not read whether NVIDIA page flipping is on ({why}), and a flip across displays waits for the slowest one"
             ),
@@ -167,6 +196,9 @@ impl Finding {
     pub(super) fn remedy_text(&self) -> String {
         match &self.cause {
             Cause::Flipping => "run `nvidia-settings -a AllowFlipping=0`, or clear Allow Flipping under OpenGL Settings in NVIDIA X Server Settings".to_string(),
+            Cause::FlippingAtLogin => format!(
+                "set AllowFlipping to 0 in ~/{LOGIN_FILE}, or clear Allow Flipping under OpenGL Settings in NVIDIA X Server Settings and quit it so it saves"
+            ),
             Cause::FlippingUnreadable(_) => "install nvidia-settings so qol can turn flipping off, or clear Allow Flipping under OpenGL Settings in NVIDIA X Server Settings".to_string(),
             Cause::SlowSyncDisplay(name) => format!(
                 "remove {SYNC_DISPLAY}={name} from your session environment, or set it to {}, then log out and back in",
@@ -211,7 +243,13 @@ mod tests {
             compositor,
             outputs,
             flipping,
+            returns_at_login: false,
         }
+    }
+
+    fn stored(mut probe: Probe) -> Probe {
+        probe.returns_at_login = true;
+        probe
     }
 
     fn capped(cause: Cause) -> Verdict {
@@ -279,6 +317,24 @@ mod tests {
                 ),
                 capped(Cause::SlowSyncDisplay("HDMI-0".into())),
             ),
+            (
+                "flipping off now, stored on for the next login",
+                stored(probe(
+                    Some(compositor(true, true, Some("DP-2"))),
+                    mixed(),
+                    Flipping::Off,
+                )),
+                capped(Cause::FlippingAtLogin),
+            ),
+            (
+                "flipping on now and stored on",
+                stored(probe(
+                    Some(compositor(true, true, None)),
+                    mixed(),
+                    Flipping::Allowed,
+                )),
+                capped(Cause::Flipping),
+            ),
         ];
         for (name, probe, expected) in cases {
             assert_eq!(classify(&probe), expected, "{name}");
@@ -323,6 +379,14 @@ mod tests {
                     vec![output("DP-2", 165, true), output("DP-0", 165, false)],
                     Flipping::Allowed,
                 ),
+            ),
+            (
+                "one rate everywhere, stored on for the next login",
+                stored(probe(
+                    Some(compositor(true, true, None)),
+                    vec![output("DP-2", 165, true), output("DP-0", 165, false)],
+                    Flipping::Off,
+                )),
             ),
         ];
         for (name, probe) in cases {
@@ -373,9 +437,39 @@ mod tests {
             unreachable!()
         };
         assert!(!slow.qol_can_repair());
+        let Verdict::Capped(at_login) = capped(Cause::FlippingAtLogin) else {
+            unreachable!()
+        };
+        assert!(at_login.qol_can_repair());
+        assert!(
+            at_login
+                .summary()
+                .contains("~/.nvidia-settings-rc turns it back on at the next login"),
+            "{}",
+            at_login.summary()
+        );
         assert_eq!(
             slow.remedy_text(),
             "remove __GL_SYNC_DISPLAY_DEVICE=HDMI-0 from your session environment, or set it to DP-2, then log out and back in"
+        );
+    }
+
+    #[test]
+    fn the_notice_leads_with_the_cap_and_ends_with_the_remedy() {
+        let Verdict::Capped(finding) = capped(Cause::Flipping) else {
+            unreachable!()
+        };
+        assert_eq!(finding.title(), "Cinnamon can hold windows to 60 Hz");
+        let notice = finding.notice();
+        assert!(
+            notice.starts_with("Cinnamon draws every window"),
+            "{notice}"
+        );
+        assert!(
+            notice.ends_with(
+                "Run `nvidia-settings -a AllowFlipping=0`, or clear Allow Flipping under OpenGL Settings in NVIDIA X Server Settings."
+            ),
+            "{notice}"
         );
     }
 }

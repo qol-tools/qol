@@ -1,11 +1,13 @@
 mod heal;
+mod login_config;
 mod model;
 mod nvidia_settings;
 mod probe;
-mod report;
 
 use super::super::Diagnosis;
 use model::{classify, Probe, Verdict};
+use qol_host_fixes::heal::Trigger;
+use qol_runtime::protocol::RuntimeEventKind;
 use std::time::Duration;
 
 const COMPOSITOR_SETTLE_ATTEMPTS: u32 = 12;
@@ -31,9 +33,16 @@ pub(crate) fn diagnosis() -> Diagnosis {
 pub(crate) fn spawn_startup_report() {
     std::thread::spawn(|| {
         heal::recover_after_unclean_exit();
-        if let Some(finding) = heal::run_at_startup(settled_probe()) {
-            report::report_once(&finding);
-        }
+        heal::run(settled_probe(), Trigger::Startup);
+    });
+}
+
+pub(crate) fn recheck_after_monitor_change() {
+    std::thread::spawn(|| {
+        heal::run(
+            probe::probe(),
+            Trigger::Event(RuntimeEventKind::MonitorsChanged),
+        );
     });
 }
 

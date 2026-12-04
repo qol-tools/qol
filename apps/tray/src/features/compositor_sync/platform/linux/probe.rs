@@ -1,5 +1,6 @@
 use super::model::{Compositor, Flipping, Output, Probe, SYNC_DISPLAY};
-use super::nvidia_settings;
+use super::{login_config, nvidia_settings};
+use qol_host_fixes::residency::HostResidency;
 use qol_windowing::{DisplayEnumerator, Platform};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -42,10 +43,14 @@ pub(super) fn probe() -> Probe {
     } else {
         Flipping::Unreadable("the compositor does not draw through the NVIDIA GL driver".into())
     };
+    let returns_at_login = compositor.nvidia_gl
+        && HostResidency::current().is_resident()
+        && login_config::allow_flipping() == Some(true);
     Probe {
         compositor: Some(compositor),
         outputs: outputs(),
         flipping,
+        returns_at_login,
     }
 }
 

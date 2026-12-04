@@ -133,16 +133,24 @@ pub fn log_entry(key: &str, source: &str, message: &str, file: &str, line: u32) 
 }
 
 pub fn log_startup(info: &str) {
+    log_kept("startup", info);
+}
+
+pub fn log_host_fix(info: &str) {
+    log_kept("host_fix", info);
+}
+
+fn log_kept(kind: &str, info: &str) {
     let Some(state) = STATE.get() else {
         return;
     };
     let entry = LogEntry {
         ts: now_iso(),
-        level: "startup",
+        level: kind,
         v: &state.version,
         commit: &state.commit,
         src: "core",
-        key: "startup",
+        key: kind,
         msg: info,
         count: 1,
         suppressed: false,

@@ -1,10 +1,11 @@
 use super::{
-    Budget, Detection, Evidence, Heal, HealRecord, Outcome, Placement, RepairDecision, Reversible,
-    SkipReason, Subject, Tier, Trigger,
+    blocker, Budget, Detection, Evidence, Heal, HealRecord, Outcome, Placement, RepairDecision,
+    Reporter, Reversible, SkipReason, Subject, Tier, Trigger,
 };
 use crate::residency::HostResidency;
 use qol_host_session::{RestoreReport, SessionStore};
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +27,7 @@ pub struct Runner {
     policy: Policy,
     store: Option<SessionStore>,
     budgets: HashMap<&'static str, Budget>,
+    reporter: Option<Arc<dyn Reporter>>,
 }
 
 struct LiveResidency<'a> {
@@ -45,7 +47,14 @@ impl Runner {
             policy,
             store: None,
             budgets: HashMap::new(),
+            reporter: blocker::reporter(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn reporting_to(mut self, reporter: Arc<dyn Reporter>) -> Self {
+        self.reporter = Some(reporter);
+        self
     }
 
     pub fn with_store(mut self, store: SessionStore) -> Self {
@@ -131,31 +140,50 @@ impl Runner {
         now: Instant,
         read_residency: &dyn Fn() -> HostResidency,
     ) -> Vec<Entry> {
+        if !heal.triggers().contains(why) {
+            return vec![entry(
+                heal,
+                Outcome::Skipped(SkipReason::Trigger),
+                String::new(),
+            )];
+        }
+        let evidence = match heal.detect(why) {
+            Detection::Broken(evidence) => evidence,
+            Detection::Healthy | Detection::NotApplicable => {
+                if let Some(reporter) = self.reporter.as_ref() {
+                    reporter.cleared(heal.id());
+                }
+                return Vec::new();
+            }
+        };
         let mut residency = LiveResidency {
             read: read_residency,
             value: None,
         };
-        let evidence = match self.detect(heal, why) {
-            Ok(evidence) => evidence,
-            Err(records) => return records,
-        };
         let mut records = Vec::new();
         records.extend(self.attempt(heal, &evidence, now, &mut residency));
         records.extend(escalation(heal, &evidence));
+        self.report(heal, &evidence, &records);
         records
     }
 
-    fn detect(&self, heal: &dyn Heal, why: &Trigger) -> Result<Evidence, Vec<Entry>> {
-        if !heal.triggers().contains(why) {
-            return Err(vec![entry(
-                heal,
-                Outcome::Skipped(SkipReason::Trigger),
-                String::new(),
-            )]);
+    fn report(&self, heal: &dyn Heal, evidence: &Evidence, entries: &[Entry]) {
+        let Some(reporter) = self.reporter.as_ref() else {
+            return;
+        };
+        for (record, detail) in entries {
+            reporter.recorded(record, detail);
         }
-        match heal.detect(why) {
-            Detection::Healthy | Detection::NotApplicable => Err(Vec::new()),
-            Detection::Broken(evidence) => Ok(evidence),
+        if entries.is_empty() {
+            return;
+        }
+        if entries
+            .iter()
+            .all(|(record, _)| record.outcome == Outcome::Healed)
+        {
+            reporter.cleared(heal.id());
+        } else {
+            reporter.blocked(heal.blocker(evidence));
         }
     }
 
@@ -288,6 +316,7 @@ mod tests {
     use super::*;
     use crate::heal::fixtures::{Scripted, MUTATION_ID, OWNER, STARTUP_AND_HOTKEYS};
     use qol_runtime::protocol::RuntimeEventKind;
+    use std::sync::Mutex;
 
     const COOLDOWN: Duration = Duration::from_secs(60);
 
@@ -454,6 +483,104 @@ mod tests {
         let records = run_once(&heal, true);
         assert_eq!(outcomes(&records), vec![Outcome::Healed]);
         assert_eq!(heal.repairs.get(), 1);
+    }
+
+    #[derive(Default)]
+    struct Told {
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl Told {
+        fn tell(&self, call: String) {
+            self.calls.lock().unwrap().push(call);
+        }
+    }
+
+    impl Reporter for Told {
+        fn recorded(&self, record: &HealRecord, _detail: &str) {
+            self.tell(format!("recorded {}", record.outcome.name()));
+        }
+
+        fn blocked(&self, blocker: crate::heal::Blocker) {
+            self.tell(format!("blocked {}", blocker.id));
+        }
+
+        fn cleared(&self, id: &'static str) {
+            self.tell(format!("cleared {id}"));
+        }
+    }
+
+    #[test]
+    fn every_detection_reaches_the_reporter_as_blocked_or_cleared() {
+        let mut failing = Scripted::new(Tier::Automatic, broken(&[1], &[]));
+        failing.repair_fails = true;
+        let mut off_trigger = Scripted::new(Tier::Automatic, broken(&[1], &[]));
+        off_trigger.triggers = &[Trigger::Promoted];
+        let cases = vec![
+            (
+                "healthy",
+                Scripted::new(Tier::Automatic, Detection::Healthy),
+                vec!["cleared input.stuck_keys"],
+            ),
+            (
+                "not applicable",
+                Scripted::new(Tier::Automatic, Detection::NotApplicable),
+                vec!["cleared input.stuck_keys"],
+            ),
+            (
+                "healed",
+                Scripted::new(Tier::Automatic, broken(&[1], &[])),
+                vec!["recorded healed", "cleared input.stuck_keys"],
+            ),
+            (
+                "healed, and one needs the user",
+                Scripted::new(Tier::Automatic, broken(&[1], &[2])),
+                vec![
+                    "recorded healed",
+                    "recorded needs_user",
+                    "blocked input.stuck_keys",
+                ],
+            ),
+            (
+                "failed",
+                failing,
+                vec!["recorded failed", "blocked input.stuck_keys"],
+            ),
+            (
+                "needs the user",
+                Scripted::new(Tier::NeedsUser, broken(&[1], &[])),
+                vec!["recorded needs_user", "blocked input.stuck_keys"],
+            ),
+            ("not its trigger", off_trigger, Vec::new()),
+        ];
+        for (name, heal, expected) in cases {
+            let told = Arc::new(Told::default());
+            Runner::new(POLICY).reporting_to(told.clone()).run_with(
+                &heal,
+                &Trigger::Startup,
+                Instant::now(),
+                &portable,
+            );
+            assert_eq!(*told.calls.lock().unwrap(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_fix_the_host_undid_is_a_blocker_once_the_budget_is_spent() {
+        let heal = Scripted::new(Tier::Automatic, broken(&[1], &[]));
+        let told = Arc::new(Told::default());
+        let mut runner = Runner::new(Policy::once()).reporting_to(told.clone());
+        runner.run_with(&heal, &Trigger::Startup, Instant::now(), &portable);
+        runner.run_with(&heal, &Trigger::Startup, Instant::now(), &portable);
+        assert_eq!(
+            *told.calls.lock().unwrap(),
+            vec![
+                "recorded healed",
+                "cleared input.stuck_keys",
+                "recorded skipped",
+                "blocked input.stuck_keys",
+            ]
+        );
     }
 
     #[test]
