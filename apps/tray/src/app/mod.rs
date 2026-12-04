@@ -310,6 +310,7 @@ fn app_init_inner(
 async fn async_init_inner(
     #[cfg(feature = "dev")] core_log_controls: qol_tray::logging::CoreControlsHandle,
 ) -> Result<InitResult> {
+    qol_tray::features::host_blockers::install();
     qol_tray::updates::note_tray_start();
     let shadow_generation = qol_tray::dev_generation::is_shadow();
     let rolling_restart = qol_tray::dev_generation::is_rolling_restart();

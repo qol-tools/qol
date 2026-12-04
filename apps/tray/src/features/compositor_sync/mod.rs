@@ -14,6 +14,10 @@ pub fn spawn_startup_report() {
     platform::spawn_startup_report();
 }
 
+pub fn recheck_after_monitor_change() {
+    platform::recheck_after_monitor_change();
+}
+
 pub fn release_on_exit() {
     platform::release_on_exit();
 }

@@ -4,7 +4,8 @@ use anyhow::Result;
 use evdev::raw_stream::RawDevice;
 use evdev::{AttributeSet, KeyCode};
 use qol_host_fixes::heal::{
-    Context, Detection, Evidence, Heal, Placement, Policy, Repaired, Runner, Subject, Tier, Trigger,
+    Blocker, Context, Detection, Evidence, Heal, Placement, Policy, Repaired, Runner, Subject,
+    Tier, Trigger,
 };
 use qol_sync::Mutex;
 use std::collections::HashSet;
@@ -134,6 +135,23 @@ impl Heal for StuckKeyHeal<'_> {
         let subjects = codes.len();
         (self.release)(codes);
         Ok(Repaired { subjects })
+    }
+
+    fn blocker(&self, evidence: &Evidence) -> Blocker {
+        let keys: Vec<&str> = evidence
+            .unrepairable
+            .iter()
+            .chain(&evidence.repairable)
+            .map(|subject| subject.label.as_str())
+            .collect();
+        Blocker::new(
+            self.id(),
+            "A key is stuck down",
+            format!(
+                "The X server holds these keys down and no keyboard reports them: {}. qol could not release them, so shortcuts that use them can misfire. Press and release each one once.",
+                keys.join(", ")
+            ),
+        )
     }
 }
 

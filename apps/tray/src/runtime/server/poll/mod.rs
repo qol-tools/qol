@@ -41,8 +41,10 @@ impl RuntimeChannels {
     }
 }
 
-pub(super) fn run(shared: Arc<SharedState>, channels: RuntimeChannels) {
-    PollRuntime::new(shared, channels).run();
+pub(super) fn run(shared: Arc<SharedState>, channels: RuntimeChannels, on_monitors_changed: fn()) {
+    let mut runtime = PollRuntime::new(shared, channels);
+    runtime.on_monitors_changed = on_monitors_changed;
+    runtime.run();
 }
 
 struct PollRuntime {
@@ -57,6 +59,7 @@ struct PollRuntime {
     last_focus_poll: Instant,
     focus_interval: Duration,
     event_tracker: EventTracker,
+    on_monitors_changed: fn(),
 }
 
 impl PollRuntime {
@@ -81,6 +84,7 @@ impl PollRuntime {
             last_focus_poll: now - focus_interval,
             focus_interval,
             event_tracker: EventTracker::new(),
+            on_monitors_changed: || {},
         }
     }
 
@@ -199,6 +203,9 @@ impl PollRuntime {
         }
         let mon_list = self.shared.monitors();
         let monitors_changed = self.refresh_monitors();
+        if monitors_changed {
+            (self.on_monitors_changed)();
+        }
         let (input_changed, cursor_moved) = self.poll_inputs(&mon_list);
         self.emit_events(&mon_list, monitors_changed, cursor_moved);
         self.poller.tick(input_changed)

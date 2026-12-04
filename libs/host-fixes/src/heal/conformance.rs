@@ -1,4 +1,4 @@
-use super::{Heal, Tier, Trigger, REGISTERED_IDS};
+use super::{Evidence, Heal, Tier, Trigger, REGISTERED_IDS};
 
 fn is_clock(trigger: &Trigger) -> bool {
     match trigger {
@@ -22,6 +22,12 @@ pub fn conformance(heal: &impl Heal) {
     assert!(
         !triggers.iter().any(is_clock),
         "heal {id} lists a clock trigger"
+    );
+    let blocker = heal.blocker(&Evidence::default());
+    assert_eq!(blocker.id, id, "heal {id} names its blocker {}", blocker.id);
+    assert!(
+        !blocker.title.trim().is_empty() && !blocker.body.trim().is_empty(),
+        "heal {id} does not say what it tells the user when it cannot fix the host"
     );
     if heal.tier() != Tier::Reversible {
         return;

@@ -1,13 +1,14 @@
-use super::model::{classify, Finding, Probe, Verdict};
-use super::nvidia_settings;
+use super::model::{classify, Finding, Flipping, Probe, Verdict};
+use super::{login_config, nvidia_settings};
 use anyhow::{Context as _, Result};
 use qol_host_fixes::heal::{
-    Context, Detection, Evidence, Heal, HealRecord, Outcome, Placement, Policy, Repaired,
-    Reversible, Runner, Subject, Tier, Trigger,
+    Blocker, Context, Detection, Evidence, Heal, Placement, Policy, Repaired, Reversible, Runner,
+    Subject, Tier, Trigger,
 };
 use qol_host_session::{
     HostMutation, Lifetime, MutationId, RestoreReport, SessionSnapshot, SessionStore,
 };
+use qol_runtime::protocol::RuntimeEventKind;
 use qol_sync::Mutex;
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +16,11 @@ pub(super) const ID: &str = "display.compositor_sync";
 const OWNER: &str = "compositor-sync";
 const LEDGER: &str = "host-session";
 const MUTATION: &str = "allow_flipping";
+const LOGIN_MUTATION: &str = "login_allow_flipping";
+const TRIGGERS: &[Trigger] = &[
+    Trigger::Startup,
+    Trigger::Event(RuntimeEventKind::MonitorsChanged),
+];
 const RECORD_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +43,20 @@ impl SessionSnapshot for FlippingRecord {
     }
 }
 
-struct FlippingClaim;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FlippingClaim {
+    Session,
+    Login,
+}
+
+impl FlippingClaim {
+    fn setting(self) -> &'static str {
+        match self {
+            Self::Session => MUTATION,
+            Self::Login => LOGIN_MUTATION,
+        }
+    }
+}
 
 impl HostMutation for FlippingClaim {
     type Snapshot = FlippingRecord;
@@ -47,22 +66,33 @@ impl HostMutation for FlippingClaim {
     }
 
     fn id(&self) -> MutationId {
-        MUTATION.to_string()
+        self.setting().to_string()
     }
 
     fn lifetime(&self) -> Lifetime {
-        Lifetime::PortableSession
+        match self {
+            Self::Session => Lifetime::PortableSession,
+            Self::Login => Lifetime::ResidentPolicy,
+        }
     }
 
     fn capture(&self) -> Result<FlippingRecord> {
+        let allowed = match self {
+            Self::Session => nvidia_settings::allow_flipping()?,
+            Self::Login => login_config::allow_flipping()
+                .with_context(|| format!("~/{} stores no flipping value", login_config::FILE))?,
+        };
         Ok(FlippingRecord {
             schema_version: RECORD_SCHEMA_VERSION,
-            setting: MUTATION.to_string(),
-            allowed: nvidia_settings::allow_flipping()?,
+            setting: self.setting().to_string(),
+            allowed,
         })
     }
 
     fn restore(record: FlippingRecord) -> Result<()> {
+        if record.setting == LOGIN_MUTATION {
+            return login_config::set_allow_flipping(record.allowed);
+        }
         nvidia_settings::set_allow_flipping(record.allowed)
     }
 }
@@ -114,7 +144,7 @@ impl Heal for CompositorSyncHeal {
     }
 
     fn triggers(&self) -> &'static [Trigger] {
-        &[Trigger::Startup]
+        TRIGGERS
     }
 
     fn tier(&self) -> Tier {
@@ -130,12 +160,29 @@ impl Heal for CompositorSyncHeal {
     }
 
     fn repair(&self, _evidence: &Evidence) -> Result<Repaired> {
-        nvidia_settings::set_allow_flipping(false)?;
+        if self.probe.flipping != Flipping::Off {
+            nvidia_settings::set_allow_flipping(false)?;
+        }
+        if self.probe.returns_at_login {
+            store()?.claim(&FlippingClaim::Login)?;
+            login_config::set_allow_flipping(false)?;
+        }
         Ok(Repaired { subjects: 1 })
     }
 
+    fn blocker(&self, _evidence: &Evidence) -> Blocker {
+        match self.finding() {
+            Some(finding) => Blocker::new(ID, finding.title(), finding.notice()),
+            None => Blocker::new(
+                ID,
+                "A slower display can hold windows to its refresh rate",
+                "qol could not tell what holds the compositor to the slower display. Clear Allow Flipping under OpenGL Settings in NVIDIA X Server Settings.",
+            ),
+        }
+    }
+
     fn reversible(&self) -> Option<&dyn Reversible> {
-        Some(&FlippingClaim)
+        Some(&FlippingClaim::Session)
     }
 }
 
@@ -157,15 +204,15 @@ fn runner() -> Runner {
 }
 
 static TRAY_EXITED: Mutex<bool> = Mutex::new(false);
+static RUNNER: Mutex<Option<Runner>> = Mutex::new(None);
 
-pub(super) fn run_at_startup(probe: Probe) -> Option<Finding> {
+pub(super) fn run(probe: Probe, why: Trigger) {
     let exited = TRAY_EXITED.lock();
     if *exited {
-        return None;
+        return;
     }
     let heal = CompositorSyncHeal::new(probe);
-    let records = runner().run(&heal, &Trigger::Startup);
-    needs_user(&records).then(|| heal.finding()).flatten()
+    RUNNER.lock().get_or_insert_with(runner).run(&heal, &why);
 }
 
 pub(super) fn recover_after_unclean_exit() {
@@ -195,18 +242,9 @@ fn log_restore(moment: &str, report: &RestoreReport) {
     }
 }
 
-fn needs_user(records: &[HealRecord]) -> bool {
-    records.iter().any(|record| {
-        matches!(
-            record.outcome,
-            Outcome::NeedsUser | Outcome::Failed | Outcome::Skipped(_)
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::model::{Compositor, Flipping, Output};
+    use super::super::model::{Compositor, Output};
     use super::*;
 
     fn probe(flipping: Flipping, sync_display: Option<&str>) -> Probe {
@@ -231,6 +269,7 @@ mod tests {
                 },
             ],
             flipping,
+            returns_at_login: false,
         }
     }
 
@@ -245,6 +284,42 @@ mod tests {
     #[test]
     fn the_heal_meets_the_contract() {
         qol_host_fixes::heal::conformance(&CompositorSyncHeal::new(Probe::default()));
+        qol_host_fixes::heal::conformance(&CompositorSyncHeal::new(probe(Flipping::Allowed, None)));
+    }
+
+    #[test]
+    fn a_monitor_change_checks_the_host_again() {
+        let heal = CompositorSyncHeal::new(probe(Flipping::Allowed, None));
+        assert!(heal
+            .triggers()
+            .contains(&Trigger::Event(RuntimeEventKind::MonitorsChanged)));
+    }
+
+    #[test]
+    fn the_blocker_says_what_holds_the_windows_and_what_to_do() {
+        let heal = CompositorSyncHeal::new(probe(Flipping::Off, Some("HDMI-0")));
+        let blocker = heal.blocker(&Evidence::default());
+        assert_eq!(blocker.id, ID);
+        assert_eq!(blocker.title, "Cinnamon can hold windows to 60 Hz");
+        assert!(
+            blocker.body.contains("__GL_SYNC_DISPLAY_DEVICE=HDMI-0")
+                && blocker.body.ends_with("then log out and back in."),
+            "{}",
+            blocker.body
+        );
+    }
+
+    #[test]
+    fn flipping_stored_for_the_next_login_is_repaired_by_qol() {
+        let mut stored = probe(Flipping::Off, None);
+        stored.returns_at_login = true;
+        let at_login = evidence(stored);
+        assert_eq!(at_login.repairable, vec![Subject::new(1785, "cinnamon")]);
+        assert!(
+            at_login.reason.contains("at the next login"),
+            "{}",
+            at_login.reason
+        );
     }
 
     #[test]
@@ -286,7 +361,6 @@ mod tests {
             CompositorSyncHeal::new(probe(Flipping::Off, None)).detect(&Trigger::Startup),
             Detection::Healthy
         );
-        assert!(run_at_startup(Probe::default()).is_none());
     }
 
     #[test]
@@ -301,7 +375,14 @@ mod tests {
             serde_json::from_str::<FlippingRecord>(&text).unwrap(),
             record
         );
-        assert_eq!(FlippingClaim.lifetime(), Lifetime::PortableSession);
-        assert_eq!(FlippingClaim.id(), MUTATION);
+        assert_eq!(FlippingClaim::Session.lifetime(), Lifetime::PortableSession);
+        assert_eq!(FlippingClaim::Session.id(), MUTATION);
+    }
+
+    #[test]
+    fn the_stored_login_value_is_a_resident_claim_of_its_own() {
+        assert_eq!(FlippingClaim::Login.lifetime(), Lifetime::ResidentPolicy);
+        assert_eq!(FlippingClaim::Login.id(), LOGIN_MUTATION);
+        assert_ne!(FlippingClaim::Login.id(), FlippingClaim::Session.id());
     }
 }

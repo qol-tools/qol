@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
 use qol_apps::tray_install::InstallProfile;
 use qol_host_fixes::heal::{
-    self, Detection, Evidence, Heal, Outcome, Placement, Policy, Repaired, Runner, Subject, Tier,
-    Trigger,
+    self, Blocker, Detection, Evidence, Heal, Outcome, Placement, Policy, Repaired, Runner,
+    Subject, Tier, Trigger,
 };
 use std::path::{Path, PathBuf};
 
@@ -191,6 +191,17 @@ impl Heal for IconHeal {
         Ok(Repaired {
             subjects: evidence.repairable.len(),
         })
+    }
+
+    fn blocker(&self, _evidence: &Evidence) -> Blocker {
+        Blocker::new(
+            self.id(),
+            "QoL Tray has no icon in the app menu",
+            format!(
+                "qol could not write its icons under {}. Make that folder writable, then restart QoL Tray.",
+                self.data_dir.join("icons").display()
+            ),
+        )
     }
 }
 

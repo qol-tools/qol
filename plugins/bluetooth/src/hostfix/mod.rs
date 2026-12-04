@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use qol_host_fixes::heal::{
-    Context as HealContext, Detection, Evidence, Heal, Outcome, Placement, Policy, Repaired,
-    Runner, Subject, Tier, Trigger,
+    Blocker, Context as HealContext, Detection, Evidence, Heal, Outcome, Placement, Policy,
+    Repaired, Runner, Subject, Tier, Trigger,
 };
 use qol_host_fixes::residency::HostResidency;
 use qol_host_fixes::{elevation, takeover, Finding, FixState, HostFixes};
@@ -539,6 +539,14 @@ impl Heal for OrphanedAutostartHeal {
         Ok(Repaired {
             subjects: evidence.repairable.len(),
         })
+    }
+
+    fn blocker(&self, _evidence: &Evidence) -> Blocker {
+        Blocker::new(
+            self.id(),
+            "Blueman is not back in charge of Bluetooth",
+            "qol could not remove its autostart override for Blueman or start Blueman again. Start Blueman from the app menu, or log out and back in.",
+        )
     }
 }
 
