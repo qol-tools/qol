@@ -1343,6 +1343,12 @@ const cutIfWorking = ({ isRunOver, ...entry }: Entry): Entry => ({ ...entry, isW
 
 const CUTS_HEALED = 'cuts-healed-2'
 
+export const withoutStoredNotice = (row: Entry): Entry => {
+  if (!AUTHORED_NOTICE.test(row.report)) return row
+  const report = withoutNotice(row.report)
+  return { ...row, report, headline: headlineOf(report) }
+}
+
 export const withoutCut = (row: unknown): unknown => {
   if (!isEntry(row) || row.isInterrupted !== true || row.isWorking) return row
   const { isInterrupted: _, ...healed } = row
@@ -4390,8 +4396,8 @@ export const register: Register = on => {
       }
       const own = (Array.isArray(saved) ? saved : []).filter(isEntry)
       const isHealed = live.length > 0 || (await $.store.get(CUTS_HEALED)) === true
-      const healed = (rows: readonly unknown[]): Entry[] => (isHealed ? rows : rows.map(withoutCut)).filter(isEntry)
-      const merged = await withRecords($, mergeBoards(healed(earlier), live.length === 0 ? healed(own).map(cutIfWorking) : own))
+      const healed = (rows: readonly unknown[]): Entry[] => (isHealed ? rows : rows.map(withoutCut)).filter(isEntry).map(withoutStoredNotice)
+      const merged = await withRecords($, mergeBoards(healed(earlier), live.length === 0 ? healed(own).map(cutIfWorking) : own.map(withoutStoredNotice)))
       if (!isHealed) await $.store.set(CUTS_HEALED, true)
       if (merged.length > 0) await update($, board, list => [...merged, ...(list ?? []).filter(one => !merged.some(row => row.agentId === one.agentId))])
       loading = Promise.resolve()

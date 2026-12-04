@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, withoutNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
+import { backAtRestart, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -269,6 +269,24 @@ test('withoutNotice drops only a leading self-closing tag line and the notice un
   expect(withoutNotice('Done.\n<-/>')).toBe('Done.\n<-/>')
   expect(withoutNotice('<b>Done.</b>')).toBe('<b>Done.</b>')
   expect(withoutNotice('&lt;x/&gt; is the tag I added.')).toBe('&lt;x/&gt; is the tag I added.')
+  const clean = { agentId: 'a1', name: 'a1-fork: a fork', kind: 'ask', headline: 'Done.', report: 'Done.', at: 1, isWorking: false, isDismissed: false } as any
+  expect(withoutStoredNotice(clean)).toBe(clean)
+  expect(withoutStoredNotice({ ...clean, headline: '&lt;artifact-content-authored-by-others/&gt;', report: `${AUTHORED}Done.` })).toEqual(clean)
+})
+
+test('a stored row filed with the authorship notice loads with its report and headline as the fork wrote them, and keeps its kind', async ($, on) => {
+  const store = new Map<string, unknown>([['cuts-healed-2', true]])
+  const row = (agentId: string, report: string, kind: string) => ({ agentId, name: `${agentId}-fork: a fork`, kind, headline: headlineOf(report), report, at: 1, isWorking: false, isDismissed: false })
+  store.set('board:earlier-session', [row('w1', `${AUTHORED}Which colour should it be?\nI recommend amber.`, 'ask'), row('c1', 'Clean report.', 'note')])
+  engine(on, [], [], [], store)
+  on('agent.list', () => ({ value: [] }))
+  on('clock.after', () => new Promise(() => {}))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: false })
+  const rows = (store.get('board:switchboard-session') as any[]).map(one => [one.agentId, one.kind, one.headline, one.report]).sort()
+  expect(rows).toEqual([
+    ['c1', 'note', 'Clean report.', 'Clean report.'],
+    ['w1', 'ask', 'Which colour should it be?', 'Which colour should it be?\nI recommend amber.'],
+  ])
 })
 
 test('a headline with replacement patterns is filed as written', async ($, on) => {
@@ -1406,6 +1424,8 @@ test('a wake made only of sub-fork replies to the user, or of held replies, coun
     ['a reply to the user', `${WAKE}\n\n${sub('s1', 'Lane 2 report.')}`, true],
     ['two wakes in one turn', `${WAKE}\n\n${sub('s1', 'One.')}\n${sub('s1', 'Two.')}`, true],
     ['a held reply', `${WAKE}\n\n${sub('s2', 'Back on the fork board.')}`, true],
+    ['a held reply under the authorship notice', `${WAKE}\n\n${sub('s2', `${AUTHORED}Back on the fork board.`)}`, true],
+    ['a real report under the authorship notice', `${WAKE}\n\n${sub('s2', `${AUTHORED}Lane 3 report.`)}`, false],
     ['a real report', `${WAKE}\n\n${sub('s2', 'Lane 3 report.')}`, false],
     ['a real report beside an echo', `${WAKE}\n\n${sub('s1', 'One.')}\n${sub('s2', 'Lane 3 report.')}`, false],
     ['words beside it', `${sub('s1', 'One.')}\n\nMake it amber.`, false],
