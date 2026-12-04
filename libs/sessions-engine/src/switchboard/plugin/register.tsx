@@ -130,6 +130,7 @@ const MARKUP = /^[\s*_`#>-]+|[\s*_`]+$/g
 const HANDBACK = /^(Another Claude session sent a message:\n<agent-message from="([A-Za-z0-9_-]+)">\n\[Subagent hand-back\][^\n]*?The report follows:\n)((?:(?: {2}[^\n]*)?\n)*?)(<\/agent-message>\n)/
 const NOTIFICATION = /^<task-notification>\n[\s\S]*<\/task-notification>$/
 const RESULT = /(<result>)([\s\S]*?)(<\/result>)/
+const AUTHORED_NOTICE = /^\s*(?:<|&lt;)[a-z-]*\/(?:>|&gt;)[ \t]*(?:\n[^\n]*\bother than you\b[^\n]*)?(?=\n|$)/
 const HANDED_BACK = /delivered to you as a message from/
 const AGENT_SUMMARY = /^Agent "([\s\S]*)" /
 const DROP_NOTICE = 'Prompt dropped by a hook: '
@@ -174,7 +175,7 @@ const COLOR: Record<Kind, string> = {
   merged: 'success',
   note: 'inactive',
 }
-const HAIKU_SYSTEM = `You sort a coding agent's final report on a board by what it needs from the user. The report sits between <report> tags; the agent wrote it to the user, so in it I, me and we are the agent, and you is the user. Answer with one of these words on the first line and nothing else on it: ${KINDS.join(', ')}. ask: the report asks the user a question, or waits for the user's answer, decision or approval. test: the report asks the user to try or check something by hand. failed or blocked: something broke or stops the work, and the agent cannot go on without the user. merged: the report says a pull request merged. note: anything else, such as the agent saying what it does now or that it waits on its own build, test or checks. For ask, when the report recommends an answer to its question, write that answer on the second line, in the words the user would send back; otherwise write nothing more.`
+const HAIKU_SYSTEM = `You sort a coding agent's final report on a board by what it needs from the user. The report sits between <report> tags; the agent wrote it to the user, so in it I, me and we are the agent, and you is the user. Answer with one of these words on the first line and nothing else on it: ${KINDS.join(', ')}. ask: the report asks the user a question, or waits for the user's answer, decision or approval. test: the report asks the user to try or check by hand something the agent built or changed, such as a live test of its pull request; steps for the user's own use of a program, with nothing of the agent's to confirm, are note. failed or blocked: something broke or stops the work, and the agent cannot go on without the user. merged: the report says a pull request merged. note: anything else, such as the agent saying what it does now or that it waits on its own build, test or checks. For ask, when the report recommends an answer to its question, write that answer on the second line, in the words the user would send back; otherwise write nothing more.`
 
 const board = atom({ plugin: 'qol-switchboard', key: 'board' } as const, [], { shape: 'board-1' })
 const writingTo = atom({ plugin: 'qol-switchboard', key: 'writingTo' } as const, '')
@@ -238,6 +239,8 @@ const field = (block: string, tag: string): string | undefined =>
 const firstLine = (text: string): string => text.split('\n').find(line => line.trim() !== '')?.trim() ?? ''
 
 export const clip = (text: string, length: number): string => (text.length > length ? `${text.slice(0, Math.max(0, length - 1))}…` : text)
+
+export const withoutNotice = (report: string): string => report.replace(AUTHORED_NOTICE, '').trim()
 
 export const headlineOf = (report: string): string => clip(firstLine(report).replace(MARKUP, '') || 'no report', HEADLINE_CHARS)
 
@@ -518,7 +521,7 @@ const COMPACTED = 'This session is being continued from a previous conversation'
 
 const HARNESS_NOTES = ['[CLI Sessions]', '[Request interrupted by user', COMPACTED, '[SYSTEM NOTIFICATION', 'Another Claude session sent a message']
 
-const isHeldReply = (text: string): boolean => [RESTARTED_REPLY, READY, CUT_REPLY].includes(text.trim())
+const isHeldReply = (text: string): boolean => [RESTARTED_REPLY, READY, CUT_REPLY].includes(withoutNotice(text))
 
 const isPluginNote = (text: string): boolean => {
   const said = text.replace(MID_TURN_NOTE, '').trim()
@@ -1339,6 +1342,12 @@ const isEntry = (entry: unknown): entry is Entry =>
 const cutIfWorking = ({ isRunOver, ...entry }: Entry): Entry => ({ ...entry, isWorking: false, ...(entry.isWorking && isRunOver !== true ? { isInterrupted: true } : {}) })
 
 const CUTS_HEALED = 'cuts-healed-2'
+
+export const withoutStoredNotice = (row: Entry): Entry => {
+  if (!AUTHORED_NOTICE.test(row.report)) return row
+  const report = withoutNotice(row.report)
+  return { ...row, report, headline: headlineOf(report) }
+}
 
 export const withoutCut = (row: unknown): unknown => {
   if (!isEntry(row) || row.isInterrupted !== true || row.isWorking) return row
@@ -4030,7 +4039,7 @@ export const intake = async (
     const [whole, head, agentId, body, tail] = HANDBACK.exec(text) ?? []
     if (whole === undefined || head === undefined || agentId === undefined || body === undefined || tail === undefined) return undefined
     if (!isFork(agentId)) return undefined
-    const entry = await file($, { agentId, status: 'completed', report: dedent(body).trim() })
+    const entry = await file($, { agentId, status: 'completed', report: withoutNotice(dedent(body)) })
     return { text: `${head}  ${boardLine(entry).split('\n').join('\n  ')}\n${tail}${text.slice(whole.length)}`, entry }
   }
   const block = text.trim()
@@ -4052,7 +4061,7 @@ export const intake = async (
   const name = AGENT_SUMMARY.exec(field(block, 'summary') ?? '')?.[1]
   const result = RESULT.exec(block)
   if (result !== null && (!once(block, '<result>') || !once(block, '</result>'))) return undefined
-  const report = result?.[2]?.trim() ?? ''
+  const report = withoutNotice(result?.[2] ?? '')
   if (HANDED_BACK.test(report)) return undefined
   if (report === RESTARTED_REPLY) keeping.delete(agentId)
   const cut = report === CUT_REPLY ? (await read($, board)).find(one => one.agentId === agentId) : undefined
@@ -4387,8 +4396,8 @@ export const register: Register = on => {
       }
       const own = (Array.isArray(saved) ? saved : []).filter(isEntry)
       const isHealed = live.length > 0 || (await $.store.get(CUTS_HEALED)) === true
-      const healed = (rows: readonly unknown[]): Entry[] => (isHealed ? rows : rows.map(withoutCut)).filter(isEntry)
-      const merged = await withRecords($, mergeBoards(healed(earlier), live.length === 0 ? healed(own).map(cutIfWorking) : own))
+      const healed = (rows: readonly unknown[]): Entry[] => (isHealed ? rows : rows.map(withoutCut)).filter(isEntry).map(withoutStoredNotice)
+      const merged = await withRecords($, mergeBoards(healed(earlier), live.length === 0 ? healed(own).map(cutIfWorking) : own.map(withoutStoredNotice)))
       if (!isHealed) await $.store.set(CUTS_HEALED, true)
       if (merged.length > 0) await update($, board, list => [...merged, ...(list ?? []).filter(one => !merged.some(row => row.agentId === one.agentId))])
       loading = Promise.resolve()
