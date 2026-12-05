@@ -11,8 +11,8 @@ pub(super) const BOARD_COMMAND: &str = "/board";
 const FOLDER: &str = "plugin";
 const MANIFEST: &str = r#"{
   "name": "qol-switchboard",
-  "version": "1.17.0",
-  "description": "Starts each switchboard fork in its project folder, files each fork's final report on the fork board beside the chat and logs it as a row in the chat without a switchboard turn, keeps the notice that the user resumed a fork out of the switchboard's context, runs each fork's pull request watcher under CLI Sessions, files a merged result without waking its fork, gives each fork any other watcher result, keeps each fork's identity, done mark and stop in one session record, brings each unfinished fork back into the agent list when the switchboard opens, hides each fork's agent list row while the board shows it, and draws a fork's workflow page above the fork list, in place of its detail, while that fork or one of its sub-forks is the one viewed or written to, sending a failed check's note to its fork as the user's words, hands a problem a fork found outside its task to the fork that owns the topic or to a new fork of the switchboard's own, and lets the switchboard read and set the Claude account new forks start on.",
+  "version": "1.18.0",
+  "description": "Starts each switchboard fork in its project folder, files each fork's final report on the fork board beside the chat and logs it as a row in the chat without a switchboard turn, files a fork under needs you from what the fork itself states with fork_needs and never from a model's reading of its report, holds a fork's turn open once until it has stated that, keeps the notice that the user resumed a fork out of the switchboard's context, runs each fork's pull request watcher under CLI Sessions, files a merged result without waking its fork, gives each fork any other watcher result, keeps each fork's identity, done mark and stop in one session record, brings each unfinished fork back into the agent list when the switchboard opens, hides each fork's agent list row while the board shows it, and draws a fork's workflow page above the fork list, in place of its detail, while that fork or one of its sub-forks is the one viewed or written to, sending a failed check's note to its fork as the user's words, hands a problem a fork found outside its task to the fork that owns the topic or to a new fork of the switchboard's own, and lets the switchboard read and set the Claude account new forks start on.",
   "types": "./types/index.d.ts"
 }
 "#;
@@ -182,10 +182,16 @@ mod tests {
             "const NOTIFICATION = /^<task-notification>\\n[\\s\\S]*<\\/task-notification>$/",
             "if (agentId === undefined || !isFork(agentId)) return undefined",
             "Send \"{entry.recommend}\" to {keyName(entry.name)}?",
-            "const KINDS: readonly Kind[] = ['ask', 'test', 'failed', 'blocked', 'merged', 'note']",
+            "const STATED_KINDS: Record<string, Kind> = { answer: 'ask', test: 'test', unblock: 'blocked', nothing: 'note' }",
+            "const NEEDS_NAME = 'mcp__qol-switchboard__fork_needs'",
+            "on('tool.call', { tool: NEEDS_NAME }, async ($, e) =>",
+            "on('classic.SubagentStop', async ($, e, next) => {",
+            "return standingOf(entry) ?? { kind: 'ask', isAssumed: true }",
+            "if (!isKilledOnly(e.text)) await openTurn($, forkId, e.turnId, startedByUser(e.text))",
+            "!(entry.isAssumed === true && runsOwnWork(entry, states)) &&",
+            "await answered($, sent.agentId).catch(() => undefined)",
             "const boardLine = (entry: Entry): string => `[fork board] ${keyName(entry.name)}: ${entry.headline}`",
             "headline: headlineOf(report)",
-            "model: 'haiku'",
             "on('ui.render', { component: 'Pane', requestId: PANE }",
             "$.ui.view({ agentId: entry.agentId })",
             "const text = entry.recommend ?? ''",
@@ -255,8 +261,19 @@ mod tests {
             "const HEADER",
             "fork_done",
             "isDoneOpen",
+            "model.complete",
+            "HAIKU",
+            "parseSorting",
         ] {
             assert!(!MODULE.contains(retired), "{retired}");
+        }
+        for name in [
+            "a fork that asked the user still needs you after turns the user did not start end without the ask",
+            "a turn that ends with nothing stated needs you for a fork the switchboard started and never for a sub-fork",
+            "cannot end a turn before it stated what it needs",
+            "no model sorts a report",
+        ] {
+            assert!(MODULE_TESTS.contains(name), "{name}");
         }
     }
 

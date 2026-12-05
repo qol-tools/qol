@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, PromptAutocompleteSuggestion, PromptDecoration, Register, UiOpenResult } from 'claude-code'
 
-import type { Account, Accounts, ActionKind, Check, CheckResult, Doing, Entry, Kind, Lit, LivePage, ModelChoice, ModelSeen, Page, PageAnswer, PageBlock, Pull, PullDetail, PullState, RunState, StrayPull, Tone, Verdict } from '../types'
+import type { Account, Accounts, ActionKind, Check, CheckResult, Doing, Entry, Kind, Lit, LivePage, ModelChoice, ModelSeen, Page, PageAnswer, PageBlock, Pull, PullDetail, PullState, RunState, Stated, StrayPull, Tone, Verdict } from '../types'
 
 const PROJECT = /^\s*Project:\s*(.+?)\s*$/
 const MODEL_LINE = /^\s*Model:\s*([A-Za-z0-9][\w.[\]-]*)\s*$/
@@ -33,6 +33,15 @@ const NOT_STATED = 'not stated yet'
 const TASK_OWN = 'Only a fork states its own task: fork_task takes no fork to speak for.'
 const TASK_NO_ROW = 'The fork board has no row for this fork yet, so nothing was noted: call fork_task again after your next tool call.'
 const TASK_NEEDS = 'fork_task needs working_on and done_when, one plain sentence each.'
+const NEEDS = 'fork_needs'
+const NEEDS_NAME = 'mcp__qol-switchboard__fork_needs'
+const NEEDS_TEXT = 300
+const NEEDS_OWN = 'Only a fork states what it needs: fork_needs takes no fork to speak for.'
+const NEEDS_NO_ROW = 'The fork board has no row for this fork yet, so nothing was stated: call fork_needs again after your next tool call.'
+const NEEDS_USAGE = 'fork_needs takes needs, one of answer, test, unblock or nothing, and with answer, test or unblock also ask: one sentence that says what the user must answer, try or clear.'
+const NEEDS_YOU_STATED = 'Stated: the fork board files you under needs you when this turn ends. Open your final message with the same ask.'
+const NOTHING_STATED = 'Stated: when this turn ends the fork board files you as idle, or as waiting while a pull request watcher or CI wait of yours runs.'
+const NEEDS_FIRST = `Your turn cannot end yet: you have not told the fork board what you need from the user. Call the fork_needs tool (${NEEDS_NAME}) now, with needs set to answer, test, unblock or nothing. Then end your turn with the first line of your last message alone.`
 const ACCOUNTS = 'fork_accounts'
 const ACCOUNTS_NAME = 'mcp__qol-switchboard__fork_accounts'
 const ACCOUNTS_OWN = 'Only the switchboard reads or sets the account new forks start on.'
@@ -65,7 +74,6 @@ const INTAKE_DOORS: readonly string[] = ['prompt', 'delivery', 'attachment']
 const TYPED_ORIGINS: readonly string[] = ['composer', 'bridge', 'person']
 const KEEP = 100
 const REPORT_CHARS = 16_000
-const HAIKU_MS = 20_000
 const MINUTE = 60_000
 const DELIVER_MS = 2_000
 const DELIVER_TIMEOUT_MS = 20_000
@@ -123,9 +131,10 @@ const ID = /^[A-Za-z0-9_-]{1,128}$/
 const WATCH_ID = /^watch-[0-9]{1,20}-[0-9]{1,10}$/
 const TERMINAL_CODE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|[\]P^_X][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[\s\S])?|\u009b[0-?]*[ -/]*[@-~]|[\u009d\u0090\u009e\u009f\u0098][^\u0007\u001b\u009c]*(?:\u0007|\u009c|\u001b\\)?/g
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
-const KINDS: readonly Kind[] = ['ask', 'test', 'failed', 'blocked', 'merged', 'note']
 const NEEDS_YOU: readonly Kind[] = ['ask', 'test', 'failed', 'blocked']
-const REPORT_TAG = /<\s*\/?\s*report\s*>/gi
+const STANDING: readonly Kind[] = ['ask', 'test', 'blocked']
+const NEED_LABELS: Partial<Record<Kind, string>> = { ask: 'asks', test: 'test', blocked: 'blocked' }
+const STATED_KINDS: Record<string, Kind> = { answer: 'ask', test: 'test', unblock: 'blocked', nothing: 'note' }
 const MARKUP = /^[\s*_`#>-]+|[\s*_`]+$/g
 const HANDBACK = /^(Another Claude session sent a message:\n<agent-message from="([A-Za-z0-9_-]+)">\n\[Subagent hand-back\][^\n]*?The report follows:\n)((?:(?: {2}[^\n]*)?\n)*?)(<\/agent-message>\n)/
 const NOTIFICATION = /^<task-notification>\n[\s\S]*<\/task-notification>$/
@@ -175,7 +184,6 @@ const COLOR: Record<Kind, string> = {
   merged: 'success',
   note: 'inactive',
 }
-const HAIKU_SYSTEM = `You sort a coding agent's final report on a board by what it needs from the user. The report sits between <report> tags; the agent wrote it to the user, so in it I, me and we are the agent, and you is the user. Answer with one of these words on the first line and nothing else on it: ${KINDS.join(', ')}. ask: the report asks the user a question, or waits for the user's answer, decision or approval. test: the report asks the user to try or check by hand something the agent built or changed, such as a live test of its pull request; steps for the user's own use of a program, with nothing of the agent's to confirm, are note. failed or blocked: something broke or stops the work, and the agent cannot go on without the user. merged: the report says a pull request merged. note: anything else, such as the agent saying what it does now or that it waits on its own build, test or checks. For ask, when the report recommends an answer to its question, write that answer on the second line, in the words the user would send back; otherwise write nothing more.`
 
 const board = atom({ plugin: 'qol-switchboard', key: 'board' } as const, [], { shape: 'board-1' })
 const writingTo = atom({ plugin: 'qol-switchboard', key: 'writingTo' } as const, '')
@@ -206,7 +214,7 @@ const pageCursor = atom({ plugin: 'qol-switchboard', key: 'pageCursor' } as cons
 const pageNoting = atom({ plugin: 'qol-switchboard', key: 'pageNoting' } as const, '')
 
 type Filing = { kind: Kind; headline: string; recommend?: string }
-type Sorting = { kind: Kind; recommend?: string }
+type Needs = Pick<Entry, 'kind' | 'ask' | 'recommend' | 'isAssumed'>
 type Report = { agentId: string; name?: string; status: string; report: string; filing?: Filing }
 type Delivery = { id: string; agent_id: string; conversation: string; name?: string | null; cwd: string; pull_request?: string | null; exit_code?: number; message: string }
 type ForkRecord = { agentId: string; name: string; cwd?: string; transcript?: string; isCurrent: boolean }
@@ -216,8 +224,6 @@ type ClosedSession = { transcript: string; cwd: string; description: string; tit
 type Resumed = { isResumed: true; text: string } | { isResumed: false; reason: string }
 type Quiet = { fork: string; said: string }
 type LedgerRow = { agent_id: string; pull_request: string; number?: number | null; merge_commit?: string | null; is_watched: boolean }
-
-const pending = new Map<string, Promise<Sorting>>()
 
 const textOf = (content: unknown): string =>
   Array.isArray(content)
@@ -244,43 +250,6 @@ export const withoutNotice = (report: string): string => report.replace(AUTHORED
 
 export const headlineOf = (report: string): string => clip(firstLine(report).replace(MARKUP, '') || 'no report', HEADLINE_CHARS)
 
-export const parseSorting = (reply: string): Sorting | undefined => {
-  const [first = '', ...rest] = reply.split('\n').map(line => line.replace(MARKUP, '')).filter(line => line !== '')
-  const kind = KINDS.find(one => one === first.toLowerCase().replace(/[.:]$/, ''))
-  if (kind === undefined) return undefined
-  const recommend = kind === 'ask' ? rest[0] : undefined
-  return { kind, ...(recommend === undefined ? {} : { recommend }) }
-}
-
-const fallback: Sorting = { kind: 'note' }
-
-const sort = async ($: EngineInterface, report: string): Promise<Sorting> => {
-  try {
-    const reply = await $.model.complete({
-      model: 'haiku',
-      system: HAIKU_SYSTEM,
-      prompt: `<report>\n${report.slice(0, 12_000).replace(REPORT_TAG, '[report]')}\n</report>`,
-      maxTokens: 200,
-      timeoutMs: HAIKU_MS,
-    })
-    return (reply.isAnswered ? parseSorting(reply.text) : undefined) ?? fallback
-  } catch {
-    return fallback
-  }
-}
-
-const sortingOf = ($: EngineInterface, report: string): Promise<Sorting> => {
-  const known = pending.get(report)
-  if (known !== undefined) return known
-  const asked = sort($, report).finally(() => {
-    pending.delete(report)
-  })
-  pending.set(report, asked)
-  return asked
-}
-
-const filingOf = async ($: EngineInterface, report: string): Promise<Filing> => ({ ...(await sortingOf($, report)), headline: headlineOf(report) })
-
 const boardLine = (entry: Entry): string => `[fork board] ${keyName(entry.name)}: ${entry.headline}`
 
 const isEnded = (entry: Entry): boolean => entry.isDone === true || entry.isClosed === true
@@ -289,8 +258,9 @@ const stateOf = (entry: Entry, list: Entry[] = [], states: Record<string, RunSta
   if (isCut(entry)) return 'stopped by a restart'
   if (entry.isWorking) return 'working'
   if (isEnded(entry)) return 'done'
-  if (entry.kind !== undefined && NEEDS_YOU.includes(entry.kind)) return parentOf(list, entry) === undefined ? 'needs the user' : 'asks the fork that started it'
   const live = forksUnder(list, entry).filter(sub => isBusy(sub, states)).length
+  const isAsking = entry.kind !== undefined && NEEDS_YOU.includes(entry.kind) && !(entry.isAssumed === true && (live > 0 || runsOwnWork(entry, states)))
+  if (isAsking) return parentOf(list, entry) === undefined ? 'needs the user' : 'asks the fork that started it'
   if (live > 0) return `waits on ${live} sub-fork${live === 1 ? '' : 's'}`
   if (isWaiting(entry, states)) return 'waiting on its pull request'
   if (isMerging(entry, states)) return 'merging, its pull request is in the merge queue, counted done'
@@ -526,6 +496,15 @@ const isHeldReply = (text: string): boolean => [RESTARTED_REPLY, READY, CUT_REPL
 const isPluginNote = (text: string): boolean => {
   const said = text.replace(MID_TURN_NOTE, '').trim()
   return [BACK, REOPENED, WAIT_FOR_USER, CONTINUE, ...HARNESS_NOTES].some(note => said.startsWith(note))
+}
+
+const MACHINE_START = /^(?:<task-notification>|\[qol session\] |The fork \S+ ran into the problem below |\S+ finished its turn on another account and reports:)/
+
+export const startedByUser = (text: string): boolean => {
+  const said = text.replace(MID_TURN_NOTE, '').trim()
+  if (said === '') return false
+  if (said.startsWith(FROM_USER.trim())) return true
+  return !isPluginNote(said) && !MACHINE_START.test(said) && ![RESUMED, KEPT].some(note => said.startsWith(note))
 }
 
 const pointAt = async ($: EngineInterface, entry: Entry | undefined): Promise<boolean> => {
@@ -1009,19 +988,24 @@ const ready = async ($: EngineInterface): Promise<void> => {
 
 export const cutIn = (list: Entry[], entry: Entry): Entry[] => [entry, ...forksUnder(list, entry)].filter(isCut)
 
-export const stoppedFamilies = (list: Entry[]): Entry[] =>
-  list.filter(entry => parentOf(list, entry) === undefined && !needsYou(list, entry) && cutIn(list, entry).length > 0)
+export const stoppedFamilies = (list: Entry[], states: Record<string, RunState> = runStates): Entry[] =>
+  list.filter(entry => parentOf(list, entry) === undefined && !needsYou(list, entry, states) && cutIn(list, entry).length > 0)
 
-export const needYouCount = (list: Entry[]): number => list.filter(entry => needsYou(list, entry)).length + stoppedFamilies(list).length
+export const needYouCount = (list: Entry[], states: Record<string, RunState> = runStates): number =>
+  list.filter(entry => needsYou(list, entry, states)).length + stoppedFamilies(list, states).length
 
-const refreshStatus = async ($: EngineInterface): Promise<void> => {
-  const list = await read($, board)
+const refreshCount = async ($: EngineInterface, list: Entry[]): Promise<void> => {
   const count = needYouCount(list)
   const loading = await read($, starting)
   const parts = [loading === '' ? undefined : loading, tree.status, count === 0 ? undefined : `Fork board · ${count} need${count === 1 ? 's' : ''} you · /board`].filter(one => one !== undefined)
   $.ui.status(parts.length === 0 ? undefined : parts.join(' │ '))
-  suggestFork($, list)
   queueMarks($, list)
+}
+
+const refreshStatus = async ($: EngineInterface): Promise<void> => {
+  const list = await read($, board)
+  await refreshCount($, list)
+  suggestFork($, list)
   await lightRows($, list, await read($, writingTo))
 }
 
@@ -1045,8 +1029,20 @@ const isCut = (entry: Entry): boolean => entry.isInterrupted === true && !entry.
 export const isUnfinished = (entry: Entry): boolean =>
   !entry.isDismissed && entry.successor === undefined && entry.isDone !== true
 
-const needsYou = (list: Entry[], entry: Entry): boolean =>
-  parentOf(list, entry) === undefined && !entry.isDismissed && !entry.isWorking && !isCut(entry) && entry.isDone !== true && entry.kind !== undefined && NEEDS_YOU.includes(entry.kind) && !forksUnder(list, entry).some(sub => sub.isWorking)
+let runStates: Record<string, RunState> = {}
+
+const runsOwnWork = (entry: Entry, states: Record<string, RunState>): boolean => [WAITING_STATE, MERGING_STATE].includes(states[entry.agentId]?.state ?? '')
+
+const needsYou = (list: Entry[], entry: Entry, states: Record<string, RunState> = runStates): boolean =>
+  parentOf(list, entry) === undefined &&
+  !entry.isDismissed &&
+  !entry.isWorking &&
+  !isCut(entry) &&
+  entry.isDone !== true &&
+  entry.kind !== undefined &&
+  NEEDS_YOU.includes(entry.kind) &&
+  !(entry.isAssumed === true && runsOwnWork(entry, states)) &&
+  !forksUnder(list, entry).some(sub => sub.isWorking)
 
 type StateLook = { color: string; isBold: boolean }
 type PullPart = { text: string; color?: string; isDim?: boolean }
@@ -1142,7 +1138,7 @@ export const backAtRestart = (list: Entry[]): string[] =>
 
 const isBusy = (entry: Entry, states: Record<string, RunState>): boolean => entry.isWorking || isWaiting(entry, states)
 
-const isLive = (list: Entry[], entry: Entry, states: Record<string, RunState>): boolean => isBusy(entry, states) || needsYou(list, entry)
+const isLive = (list: Entry[], entry: Entry, states: Record<string, RunState>): boolean => isBusy(entry, states) || needsYou(list, entry, states)
 
 export type Shown = { label: string; state?: string }
 
@@ -1150,7 +1146,7 @@ export const shownState = (entry: Entry, list: Entry[] = [], states: Record<stri
   if (entry.isWorking) return { label: 'working', state: WORKING_STATE }
   if (isEnded(entry)) return { label: 'closed' }
   if (isCut(entry)) return { label: 'stopped mid-turn' }
-  if (needsYou(list, entry)) return { label: entry.kind ?? 'ask', state: YOUR_TURN_STATE }
+  if (needsYou(list, entry, states)) return { label: entry.kind ?? 'ask', state: YOUR_TURN_STATE }
   const live = forksUnder(list, entry).filter(sub => isBusy(sub, states)).length
   if (live > 0) return { label: `waits on ${live}`, state: WAITING_STATE }
   if (isWaiting(entry, states)) return { label: [WAITING_STATE, pullTags(states, entry.agentId)].filter(part => part !== '').join(' '), state: WAITING_STATE }
@@ -1163,9 +1159,9 @@ export const sessionState = (entry: Entry, list: Entry[] = [], states: Record<st
 
 export const hasUnread = (list: Entry[], entry: Entry): boolean => entry.hasNewReply === true || forksUnder(list, entry).some(sub => sub.hasNewReply === true)
 
-export const marksOf = (list: Entry[]): { fresh: string[]; asks: string[] } => ({
+export const marksOf = (list: Entry[], states: Record<string, RunState> = runStates): { fresh: string[]; asks: string[] } => ({
   fresh: list.filter(entry => !entry.isDismissed && entry.hasNewReply === true).map(entry => entry.agentId),
-  asks: list.filter(entry => needsYou(list, entry)).map(entry => entry.agentId),
+  asks: list.filter(entry => needsYou(list, entry, states)).map(entry => entry.agentId),
 })
 
 let marksWritten = ''
@@ -1319,8 +1315,10 @@ export const refreshStates = async ($: EngineInterface): Promise<void> => {
             timeoutMs: STATES_TIMEOUT_MS,
           })
     if (ran.exitCode !== 0) return
-    await update($, forkStates, () => runStatesOf(ran.stdout))
+    runStates = runStatesOf(ran.stdout)
+    await update($, forkStates, () => runStates)
     statesRead = listing
+    await refreshCount($, await read($, board)).catch(() => undefined)
     $.ui.invalidate('ui.render')
   } catch {
   } finally {
@@ -1413,6 +1411,61 @@ const markWorking = async ($: EngineInterface, agentId: string, name: string | u
     }),
   )
   if (marked !== undefined) await recordRun($, 'resume', ['--key', marked])
+}
+
+const needsDue = new Map<string, string>()
+const pushedBack = new Map<string, string>()
+
+const unstated = ({ stated: _, ...entry }: Entry): Entry => entry
+
+const isStanding = (entry: Entry): boolean => entry.kind !== undefined && STANDING.includes(entry.kind)
+
+const withoutAsk = ({ stated: _, ask: __, recommend: ___, isAssumed: ____, ...entry }: Entry): Entry => (isStanding(entry) ? { ...entry, kind: 'note' } : entry)
+
+const openTurn = async ($: EngineInterface, agentId: string, turnId: string, isByUser: boolean): Promise<void> => {
+  heldBack.delete(agentId)
+  pushedBack.delete(agentId)
+  needsDue.set(agentId, turnId)
+  if (isByUser) return answered($, agentId)
+  const entry = (await read($, board)).find(one => one.agentId === agentId)
+  if (entry?.stated === undefined) return
+  await change($, list => list.map(one => (one.agentId === agentId ? unstated(one) : one)))
+}
+
+const answered = async ($: EngineInterface, agentId: string): Promise<void> => {
+  const entry = (await read($, board)).find(one => one.agentId === agentId)
+  if (entry === undefined || (entry.stated === undefined && !isStanding(entry))) return
+  await change($, list => list.map(one => (one.agentId === agentId ? withoutAsk(one) : one)))
+}
+
+const statedOnTurn = (input: Record<string, unknown>): Stated | string => {
+  const needs = textField(input.needs)?.trim().toLowerCase()
+  const kind = needs !== undefined && Object.hasOwn(STATED_KINDS, needs) ? STATED_KINDS[needs] : undefined
+  if (kind === undefined) return NEEDS_USAGE
+  if (kind === 'note') return { kind }
+  const ask = textField(input.ask)
+  if (ask === undefined) return NEEDS_USAGE
+  const recommend = kind === 'ask' ? textField(input.recommend) : undefined
+  return { kind, ask: clip(oneLine(ask), NEEDS_TEXT), ...(recommend === undefined ? {} : { recommend: clip(oneLine(recommend), NEEDS_TEXT) }) }
+}
+
+const standsUnanswered = (ask: string): string =>
+  `Not stated yet. The fork board still shows what you asked the user before, and the user has not answered it: "${ask}". If you still need it, call fork_needs with that ask again. If it no longer needs the user, call fork_needs with needs nothing once more and the board drops it.`
+
+const stateNeeds = async ($: EngineInterface, agentId: string, input: Record<string, unknown>): Promise<{ result: string } | { deny: string }> => {
+  const stated = statedOnTurn(input)
+  if (typeof stated === 'string') return { deny: stated }
+  await ensureLoaded($)
+  const entry = (await read($, board)).find(one => one.agentId === agentId)
+  if (entry === undefined) return { deny: NEEDS_NO_ROW }
+  const turnId = turnsStarted.get(agentId) ?? ''
+  const standing = entry.stated === undefined && entry.launcher === undefined ? standingOf(entry) : undefined
+  if (stated.kind === 'note' && standing?.ask !== undefined && pushedBack.get(agentId) !== turnId) {
+    pushedBack.set(agentId, turnId)
+    return { result: standsUnanswered(standing.ask) }
+  }
+  await change($, list => list.map(one => (one.agentId === agentId ? { ...one, stated, ...(stated.kind === 'test' && stated.ask !== undefined ? { test: stated.ask } : {}) } : one)))
+  return { result: stated.kind === 'note' ? NOTHING_STATED : NEEDS_YOU_STATED }
 }
 
 export const launcherLine = (parentAgentId: string | undefined): string =>
@@ -2400,6 +2453,16 @@ const statedOf = (entry: Entry | undefined): Pick<Entry, 'task' | 'doneWhen'> =>
   ...(entry?.doneWhen === undefined ? {} : { doneWhen: entry.doneWhen }),
 })
 
+const reportOf = (entry: Entry): Pick<Entry, 'kind' | 'headline' | 'report' | 'recommend' | 'ask' | 'test' | 'isAssumed'> => ({
+  headline: entry.headline,
+  report: entry.report,
+  ...(entry.test === undefined ? {} : { test: entry.test }),
+  ...(entry.kind === undefined ? {} : { kind: entry.kind }),
+  ...(entry.recommend === undefined ? {} : { recommend: entry.recommend }),
+  ...(entry.ask === undefined ? {} : { ask: entry.ask }),
+  ...(entry.isAssumed === true ? { isAssumed: true as const } : {}),
+})
+
 const succeed = async ($: EngineInterface, stopped: string, successor: string): Promise<void> => {
   if (stopped === successor) return
   await change($, list => {
@@ -2460,7 +2523,7 @@ const revive = async ($: EngineInterface, stopped: Entry): Promise<Entry | undef
   const known = (await read($, board)).find(one => one.agentId === copy.agentId)
   if (known !== undefined) return known
   const project = stopped.project ?? copy.cwd
-  const revived: Entry = { ...stand(copy.agentId, stopped.name, project), isDismissed: false, at: await $.clock.now(), ...(stopped.key === undefined ? {} : { key: stopped.key }) }
+  const revived: Entry = { ...stand(copy.agentId, stopped.name, project), ...reportOf(stopped), isDismissed: false, at: await $.clock.now(), ...(stopped.key === undefined ? {} : { key: stopped.key }) }
   await change($, list => upsert(list, copy.agentId, () => revived))
   await succeed($, stopped.agentId, copy.agentId)
   if (stopped.key !== undefined) await recordPart($, stopped.key, copy.agentId)
@@ -2513,31 +2576,72 @@ const isMidTurn = async ($: EngineInterface, agentId: string): Promise<boolean> 
   return Array.isArray(agents) && (agents as AgentInfo[]).some(one => one?.id === agentId && one.taskStatus === 'running')
 }
 
+const standingOf = (entry: Entry | undefined): Needs | undefined => {
+  if (entry === undefined || entry.kind === undefined || !STANDING.includes(entry.kind)) return undefined
+  return {
+    kind: entry.kind,
+    ...(entry.ask === undefined ? {} : { ask: entry.ask }),
+    ...(entry.recommend === undefined ? {} : { recommend: entry.recommend }),
+    ...(entry.isAssumed === true ? { isAssumed: true as const } : {}),
+  }
+}
+
+export const needsOf = (entry: Entry | undefined): Needs => {
+  if (entry?.stated !== undefined) return entry.stated
+  if (entry?.launcher !== undefined) return { kind: 'note' }
+  return standingOf(entry) ?? { kind: 'ask', isAssumed: true }
+}
+
+const sortOf = (report: Report, text: string, entry: Entry | undefined): Needs => {
+  if (report.filing !== undefined) {
+    const standing = report.filing.kind === 'merged' ? standingOf(entry) : undefined
+    if (standing !== undefined && standing.isAssumed !== true) return standing
+    return { kind: report.filing.kind, ...(report.filing.recommend === undefined ? {} : { recommend: report.filing.recommend }) }
+  }
+  if (report.status === 'failed') return { kind: 'failed' }
+  if (report.status === USER_STOP || isHeldReply(text) || (report.status !== 'completed' && text === '')) return { kind: 'note' }
+  return needsOf(entry)
+}
+
+const headlineFor = (report: Report, text: string): string =>
+  report.filing?.headline ?? (report.status === 'completed' || text !== '' ? headlineOf(text) : report.status === 'failed' ? 'The fork failed.' : 'Stopped.')
+
+const heldBack = new Map<string, string>()
+
 const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
-  const isStillWorking = report.status === 'completed' && (await isMidTurn($, report.agentId))
-  const filing: Filing =
-    report.filing ??
-    (report.status === 'completed' || report.report !== ''
-      ? await filingOf($, report.report)
-      : { kind: report.status === 'failed' ? 'failed' : 'note', headline: report.status === 'failed' ? 'The fork failed.' : 'Stopped.' })
+  const kept = report.status === 'completed' ? heldBack.get(report.agentId) : undefined
+  const text = kept !== undefined && firstLine(kept) === firstLine(report.report) ? kept : report.report
   const now = await $.clock.now()
   const isShown = viewedFork === report.agentId || (await read($, writingTo)) === report.agentId
+  const isStillWorking = report.status === 'completed' && (await isMidTurn($, report.agentId))
   let filed: Entry | undefined
   let isNew = true
+  let isCarried = false
   await change($, list =>
     upsert(list, report.agentId, entry => {
-      const isSame = entry !== undefined && entry.kind !== undefined && entry.report === clip(report.report, REPORT_CHARS)
+      if (report.status === USER_STOP && report.filing === undefined && entry !== undefined && !entry.isWorking && entry.kind !== undefined) {
+        isNew = false
+        filed = { ...entry, isStoppedByUser: true }
+        return filed
+      }
+      const isSame = entry !== undefined && entry.kind !== undefined && entry.report === clip(text, REPORT_CHARS)
       isNew = !isSame
+      const needs = sortOf(report, text, entry)
+      const test = entry?.stated !== undefined && needs === entry.stated ? (needs.kind === 'test' ? needs.ask : undefined) : entry?.test
+      isCarried = report.filing === undefined && report.status === 'completed' && entry?.stated === undefined && standingOf(entry) !== undefined
       filed = {
         ...placementOf(entry),
         agentId: report.agentId,
         name: entry?.key !== undefined ? entry.name : report.name || entry?.name || report.agentId,
-        ...filing,
-        report: clip(report.report, REPORT_CHARS),
+        ...needs,
+        headline: headlineFor(report, text),
+        report: clip(text, REPORT_CHARS),
         at: isSame ? entry.at : now,
         isWorking: isStillWorking,
         isDismissed: isSame ? entry.isDismissed : entry?.isClosed === true,
         hasNewReply: isSame ? entry.hasNewReply === true : !isShown && report.status !== USER_STOP,
+        ...(entry?.stated === undefined ? {} : { stated: entry.stated }),
+        ...(test === undefined ? {} : { test }),
         ...(report.status === USER_STOP ? { isStoppedByUser: true } : {}),
         ...(entry?.isClosed === true ? { isClosed: true } : {}),
       }
@@ -2546,8 +2650,9 @@ const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
   )
   const entry = filed as Entry
   if (entry.key !== undefined) void recordRun($, 'archive', ['--key', entry.key])
-  if (isNew && !isShown && needsYou(await read($, board), entry)) {
-    void $.ui.notify(entry.headline, { title: keyName(entry.name) }).catch(() => {})
+  if (isNew && !isShown && !isCarried) {
+    if (entry.isAssumed === true) await refreshStates($).catch(() => undefined)
+    if (needsYou(await read($, board), entry)) void $.ui.notify(entry.headline, { title: keyName(entry.name) }).catch(() => {})
   }
   return entry
 }
@@ -3794,6 +3899,7 @@ const sayAsUser = async ($: EngineInterface, entry: Entry, said: string, onLost:
   holdTyped(said)
   const sent = await sendTo($, entry, said, direct($)).catch(() => undefined)
   if (sent?.isDelivered === true) {
+    await answered($, sent.agentId).catch(() => undefined)
     dropTyped(said)
     return true
   }
@@ -4452,6 +4558,21 @@ export const register: Register = on => {
         isDeferred: false,
       }),
         $.tool.register({
+        name: NEEDS,
+        description:
+          "States what the calling fork needs from the user as it ends its turn. The fork board files the fork under needs you or idle from this call alone and never reads it out of the final message, so a fork calls it in every turn, as its last tool call before its final message. Each call replaces the last, and a turn that ends without one is filed under needs you. needs is answer when only the user can answer a question, decide or approve; test when the user must try or check by hand something the fork built or changed; unblock when something broke or stops the work and only the user can clear it; nothing when the fork only reports, its work is done, or it waits on its own pull request watcher, CI wait or sub-fork. What a fork still needs from an earlier turn is stated again in every turn until the user answers it. A test stays marked on the fork's row, also while the fork works on something else, until a turn of that fork ends with another need stated.",
+        inputSchema: {
+          type: 'object',
+          properties: {
+            needs: { type: 'string', enum: Object.keys(STATED_KINDS), description: 'answer, test, unblock or nothing.' },
+            ask: { type: 'string', description: 'With answer, test or unblock: one sentence that says what the user must answer, try or clear. The board shows it beside the fork. Leave it out with nothing.' },
+            recommend: { type: 'string', description: 'With answer, when you recommend one: that answer in the words the user would send back. The board offers to send it for the user.' },
+          },
+          required: ['needs'],
+        },
+        isDeferred: false,
+      }),
+        $.tool.register({
         name: ACCOUNTS,
         description:
           "Lists the Claude accounts forks can run on, one per line as `<name> (<label>)`, and marks the one new forks start on when their prompt has no Account line and the one the switchboard itself runs on. With new_forks set, new forks start on that account from then on; the reply is the list after the change. Only the switchboard calls it.",
@@ -4779,6 +4900,7 @@ export const register: Register = on => {
         clearBox($, typedSince(e.text))
         return dropAs(printable(hooked.block))
       }
+      await answered($, own.agentId).catch(() => undefined)
       return next({ ...e, text, ...(hooked.context.length === 0 ? {} : { context: [...(e.context ?? []), ...hooked.context] }) })
     }
     if (viewing !== undefined && typed !== undefined && typed.message === '') {
@@ -4977,6 +5099,22 @@ export const register: Register = on => {
     return { result: 'The fork board shows it beside your row.' }
   }).catch(() => ({ deny: 'The task could not be noted.' }))
 
+  on('tool.call', { tool: NEEDS_NAME }, async ($, e) => (e.agentId === undefined ? { deny: NEEDS_OWN } : stateNeeds($, e.agentId, e as unknown as Record<string, unknown>))).catch(() => ({
+    deny: 'What the fork needs could not be stated.',
+  }))
+
+  on('classic.SubagentStop', async ($, e, next) => {
+    const below = await next(e)
+    if (below.block !== undefined || cutting.has(e.agent_id)) return below
+    const turnId = needsDue.get(e.agent_id)
+    if (turnId === undefined || turnId !== turnsStarted.get(e.agent_id)) return below
+    needsDue.delete(e.agent_id)
+    const entry = (await read($, board)).find(one => one.agentId === e.agent_id)
+    if (entry === undefined || entry.launcher !== undefined || entry.stated !== undefined) return below
+    if (typeof e.last_assistant_message === 'string' && e.last_assistant_message.trim() !== '') heldBack.set(e.agent_id, withoutNotice(e.last_assistant_message))
+    return { ...below, block: NEEDS_FIRST }
+  }).catch(($, e, next) => (next.called ? {} : next(e)))
+
   on('tool.call', { tool: HANDOFF_NAME }, async ($, e) => {
     const agentId = e.agentId
     if (agentId === undefined) return { deny: HANDOFF_FORKS_ONLY }
@@ -5124,6 +5262,7 @@ export const register: Register = on => {
         return next(e)
       }
       answersUser.set(forkId, e.text.includes(FROM_USER))
+      if (!isKilledOnly(e.text)) await openTurn($, forkId, e.turnId, startedByUser(e.text))
     }
     if (e.agentId !== undefined && (isHeld || [BACK, WAIT_FOR_USER, REOPENED].some(one => e.text.includes(one)))) {
       await noteReopen($, { turnStart: e.turnId, agentId: e.agentId, isHeld, text: printable(e.text).slice(0, 120), at: await $.clock.now() })
@@ -5299,6 +5438,7 @@ export const register: Register = on => {
       if (total === 0) return undefined
       return <Text color="warning">{failed > 0 ? `${left} left · ${failed} failed` : `${left} of ${total} left`}</Text>
     }
+    const testTail = (entry: Entry) => pageTail(entry) ?? (entry.test === undefined ? undefined : <Text color="warning">test</Text>)
     const top = list.filter(entry => parentOf(list, entry) === undefined)
     const subsOf = (entry: Entry) => subForksOf(list, entry).sort((a, b) => a.at - b.at)
     const familyIn = (entry: Entry) => forksUnder(list, entry)
@@ -5341,7 +5481,7 @@ export const register: Register = on => {
     const wordOfState = (entry: Entry, isTagged: boolean): string => {
       if (isLostOnly(entry)) return isTagged ? 'unwatched' : `#${lostOf(entry)?.number ?? '?'} unwatched`
       const label = shownState(entry, list, states).label
-      if (label === 'ask') return NEEDS_YOU_WORD
+      if (label === 'ask' || (STANDING.includes(label as Kind) && needsYou(list, entry, states))) return NEEDS_YOU_WORD
       return isTagged ? label.replace(/ #[0-9?][0-9?,#]*$/, '') : label
     }
     const isWatchedAny = (pull: Pull) => ledger.some(other => other.pullRequest === pull.pullRequest && other.isWatched)
@@ -5466,8 +5606,8 @@ export const register: Register = on => {
               {dot(entry)} <Text bold={isPicked(entry)}>{parent === undefined ? keyName(entry.name) : subName(parent, entry)}</Text>
               {unread(entry)}
             </Button>
-            {pageTail(entry) !== undefined && <Text>{'  '}</Text>}
-            {pageTail(entry)}
+            {testTail(entry) !== undefined && <Text>{'  '}</Text>}
+            {testTail(entry)}
           </Box>
           {hasAccounts && (
             <Box width={widths.account} flexShrink={0}>
@@ -5632,7 +5772,7 @@ export const register: Register = on => {
       </Box>
     )
     const askLines = (entry: Entry) => [
-      ...labelled(entry.kind === 'ask' ? 'asks' : 'report', [<Text wrap="wrap">{entry.headline}</Text>]),
+      ...labelled(entry.isAssumed === true ? 'report' : (NEED_LABELS[entry.kind ?? 'note'] ?? 'report'), [<Text wrap="wrap">{entry.ask ?? entry.headline}</Text>]),
       ...(entry.recommend === undefined ? [] : labelled('answer', [<Text wrap="wrap">{entry.recommend}</Text>])),
       ...(entry.recommend !== undefined && asking === entry.agentId
         ? [
@@ -5757,7 +5897,8 @@ export const register: Register = on => {
             </Box>
           )}
           <Box flexDirection="column" marginTop={1}>
-            {!isWriting && needsYou(list, entry) && askLines(entry)}
+            {!isWriting && needsYou(list, entry, states) && askLines(entry)}
+            {entry.test !== undefined && (isWriting || !(entry.kind === 'test' && needsYou(list, entry, states))) && labelled('test', [<Text wrap="wrap">{entry.test}</Text>])}
             {!isWriting && cut.includes(entry) && cutLines(entry)}
             {labelled('now', [doingNow === undefined ? dashed : <Text color="claude" wrap="truncate">{doingNow}</Text>])}
             {labelled('goal', [taskOf(entry) === '' ? dashed : <Text wrap="wrap">{taskOf(entry)}</Text>])}
