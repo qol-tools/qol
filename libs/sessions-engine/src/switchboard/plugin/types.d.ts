@@ -1,11 +1,17 @@
 export type Kind = 'ask' | 'test' | 'failed' | 'blocked' | 'waiting' | 'merged' | 'note'
 
+export type Stated = { kind: Kind; ask?: string; recommend?: string }
+
 export type Entry = {
   agentId: string
   name: string
   kind?: Kind
   headline: string
   recommend?: string
+  ask?: string
+  isAssumed?: true
+  isAnswered?: true
+  stated?: Stated
   report: string
   at: number
   isWorking: boolean
