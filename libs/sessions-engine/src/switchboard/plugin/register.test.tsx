@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
+import { backAtRestart, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -258,7 +258,7 @@ test('a fork that asked the user still needs you after turns the user did not st
   const ask = 'Take two more screenshots, then say done and whether they felt slow.'
   await spawn($, 'q1', name)
   await $.turn.start({ turnId: 'q1-1', agentId: 'q1', text: 'Project: /work\nLauncher: the switchboard.\n\nmake the screenshots fast' })
-  await states($, 'q1', 'test', ask)
+  await states($, 'q1', 'answer', ask)
   await deliver($, notification('q1', name, `I was wrong about the tray: it passes the hotkey on in milliseconds.\n${ask}`))
   expect(await boardText($)).toContain('(needs the user, agent id q1)')
   const wakes = [BACKGROUND, 'Another Claude session sent a message:\n<agent-message from="k9">\nreport\n</agent-message>', `${BACKGROUND}\n\n<task-notification>\n<task-id>b7</task-id>\n<status>completed</status>\n<summary>Background command "timing" completed</summary>\n</task-notification>`, '[qol session] Message from other-fork: done on my side', '']
@@ -268,14 +268,14 @@ test('a fork that asked the user still needs you after turns the user did not st
     expect(await boardText($)).toContain(`shot-fork: I was wrong about the tray: it passes the hotkey on in milliseconds. (${at}) (needs the user, agent id q1)`)
   }
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
-  expect((await boardLines(ui)).filter(line => /^test|^1: /.test(line))).toEqual([`test       ${ask}`, rowText('1: ● shot-fork ◉  test', '', 'needs you')])
+  expect((await boardLines(ui)).filter(line => /^asks|^test|^1: /.test(line))).toEqual([`asks       ${ask}`, rowText('1: ● shot-fork ◉', '', 'needs you')])
   await ui.unmount()
   expect(needYouCount(store.get('board:switchboard-session') as any[])).toBe(1)
   await $.turn.start({ turnId: 'q1-user', agentId: 'q1', text: fromUser('why is the tray not the slow part?') })
   const working = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
-  expect((await boardLines(working)).filter(line => /^test|^1: /.test(line))).toEqual([rowText('1: ● shot-fork ◉  test', '', 'working')])
+  expect((await boardLines(working)).filter(line => /^asks|^test|^1: /.test(line))).toEqual([rowText('1: ● shot-fork ◉', '', 'working')])
   await working.unmount()
-  await states($, 'q1', 'test', ask)
+  await states($, 'q1', 'answer', ask)
   await deliver($, notification('q1', name, 'The tray passes the key on within 3 ms.'))
   expect(await boardText($)).toContain('(needs the user, agent id q1)')
   await $.turn.start({ turnId: 'q1-done', agentId: 'q1', text: fromUser('done, they were fast') })
@@ -286,6 +286,72 @@ test('a fork that asked the user still needs you after turns the user did not st
   const rested = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
   expect((await boardLines(rested)).filter(line => /^test|^1: /.test(line))).toEqual([rowText('1: ● shot-fork ◉', '', 'idle')])
   await rested.unmount()
+  expect(sorted).toEqual([])
+})
+
+test('a fork whose turn ends on a test by hand after its work merged reads idle with test after its name, and never needs you on the board, in the board tool, the count or the agent list marks', async ($, on) => {
+  const store = new Map<string, unknown>()
+  const written: Record<string, string> = {}
+  const env: Record<string, string> = { QOL_SWITCHBOARD_MARKS: '/data/marks', QOL_SWITCHBOARD_STATE_LOOKS: LOOKS }
+  engine(on, [], [], [], store)
+  on('clock.after', () => ({ value: undefined }))
+  on('session.messages', () => ({ value: [] }))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  on('env.get', (_: unknown, e: { name: string }) => ({ value: env[e.name] }))
+  on('fs.write', (_: unknown, e: { path: string; text: string }) => {
+    written[e.path] = e.text
+    return { value: undefined }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const name = 'economy-fork: economy page'
+  const check = 'Reload the page and open your bank accounts: Superløn should show "1,060.06 reserved, not booked yet" underneath it.'
+  const rows = () => store.get('board:switchboard-session') as any[]
+  const asks = () => JSON.parse(written['/data/marks/switchboard-session.json'] ?? '{}').asks
+  const unfocused = { ...PANE, surface: 'terminal' as const, props: { ...PANE.props, isFocused: false } }
+  await spawn($, 'e1', name)
+  await $.turn.start({ turnId: 'e1-1', agentId: 'e1', text: fromUser('here is the live page, what do you want') })
+  await states($, 'e1', 'nothing')
+  await deliver($, notification('e1', name, 'Pull request #59 fixes both, and I merge and deploy it once CI passes.'))
+  await $.turn.start({ turnId: 'e1-2', agentId: 'e1', text: BACKGROUND })
+  expect(String((await states($, 'e1', 'test', check)).result)).toMatch(/^Stated: when this turn ends the fork board marks your test after your name and files you as idle/)
+  await deliver($, notification('e1', name, `${check}\nPull request #59 is merged and deployed. That row stays until AL Sydbank books the Amazon purchase as a transaction.`))
+  await settle()
+  const concluded = await $.ui.mount(unfocused)
+  expect(await listLines(concluded)).toEqual([rowText('1: ● economy-fork ◉  test', '', 'idle')])
+  expect(await concluded.find({ type: 'Text', text: NEEDS_YOU })).toBeUndefined()
+  expect((await concluded.find({ type: 'Text', text: 'idle' }))?.props).toMatchObject({ dimColor: true })
+  expect((await concluded.findAll({ type: 'Text', text: '●' })).map((one: any) => one.props.color)).toEqual(['inactive'])
+  await concluded.unmount()
+  expect(await boardText($)).toContain('(idle, test open, agent id e1)')
+  expect(await boardText($)).not.toContain('needs the user')
+  expect(needYouCount(rows())).toBe(0)
+  expect(asks()).toEqual([])
+  expect(rows().find(one => one.agentId === 'e1')).toMatchObject({ kind: 'test', test: check })
+  await $.turn.start({ turnId: 'e1-3', agentId: 'e1', text: fromUser('also show the Danske card') })
+  const working = await $.ui.mount(unfocused)
+  expect(await listLines(working)).toEqual([rowText('1: ● economy-fork ◉  test', '', 'working')])
+  await working.unmount()
+  expect(await boardText($)).toContain('(working, test open, agent id e1)')
+  await states($, 'e1', 'nothing')
+  await deliver($, notification('e1', name, 'The Danske card shows its reserved payments too.'))
+  await settle()
+  const rested = await $.ui.mount(unfocused)
+  expect(await listLines(rested)).toEqual([rowText('1: ● economy-fork ◉', '', 'idle')])
+  await rested.unmount()
+  expect(await boardText($)).toContain('(idle, agent id e1)')
+  await $.prompt.change({ origin: { kind: 'composer' }, text: 'economy-fork ', cursor: 13 })
+  await $.turn.start({ turnId: 'e1-4', agentId: 'e1', text: fromUser('and the AL card?') })
+  await states($, 'e1', 'test', check)
+  await deliver($, notification('e1', name, check))
+  await settle()
+  const writing = await $.ui.mount(unfocused)
+  const detail = await boardLines(writing)
+  expect(detail[0]).toMatch(/^writing to  ● economy-fork( ◉)?  idle$/)
+  expect(detail).toContain(`test       ${check}`)
+  expect(detail.filter(line => /^asks|^report/.test(line))).toEqual([])
+  await writing.unmount()
+  expect(needYouCount(rows())).toBe(0)
+  expect(asks()).toEqual([])
   expect(sorted).toEqual([])
 })
 
@@ -484,8 +550,9 @@ test('needs you reads from what a fork stated: an assumed ask gives way to a run
   expect(count({ kind: 'ask', isAssumed: true }, { a1: { state: 'idle' } })).toBe(1)
   expect(count({ kind: 'ask', isAssumed: true }, waiting)).toBe(0)
   expect(count({ kind: 'ask', isAssumed: true }, merging)).toBe(0)
-  for (const kind of ['ask', 'test', 'blocked', 'failed']) expect(count({ kind, ask: 'Do it.' }, waiting)).toBe(1)
+  for (const kind of ['ask', 'blocked', 'failed']) expect(count({ kind, ask: 'Do it.' }, waiting)).toBe(1)
   for (const kind of ['note', 'merged', 'waiting', undefined]) expect(count({ kind })).toBe(0)
+  for (const runs of [{}, waiting, merging]) expect(count({ kind: 'test', ask: 'Try it.', test: 'Try it.' }, runs)).toBe(0)
   expect(marksOf([row({ kind: 'ask', isAssumed: true })], waiting).asks).toEqual([])
   expect(marksOf([row({ kind: 'ask', isAssumed: true })], {}).asks).toEqual(['a1'])
   expect(shownState(row({ kind: 'ask', isAssumed: true }), [], waiting)).toEqual({ label: 'waiting #7', state: 'waiting' })
@@ -2921,7 +2988,9 @@ test('the state colors come from CLI Sessions, and a board state takes the agent
   const row = (extra: Record<string, unknown>) => ({ agentId: 'a1', name: 'a1-fork: a fork', headline: '', report: '', at: 1, isWorking: false, isDismissed: false, ...extra })
   expect(sessionState(row({ isWorking: true }))).toBe('working')
   expect(sessionState(row({ kind: 'note' }), [], { a1: { state: 'waiting' } })).toBe('waiting')
-  for (const kind of ['ask', 'test', 'failed', 'blocked']) expect(sessionState(row({ kind }), [], { a1: { state: 'waiting' } })).toBe('your turn')
+  for (const kind of ['ask', 'failed', 'blocked']) expect(sessionState(row({ kind }), [], { a1: { state: 'waiting' } })).toBe('your turn')
+  expect(sessionState(row({ kind: 'test', test: 'Try it.' }), [], { a1: { state: 'waiting' } })).toBe('waiting')
+  expect(sessionState(row({ kind: 'test', test: 'Try it.' }))).toBeUndefined()
   for (const extra of [{ kind: 'note' }, { kind: 'merged' }, { kind: 'waiting' }, { kind: 'ask', isClosed: true }, { kind: 'ask', isDone: true }, { kind: 'note', isInterrupted: true }]) expect(sessionState(row(extra))).toBeUndefined()
   expect(sessionState(row({ kind: 'note', isDone: true }), [], { a1: { state: 'waiting' } })).toBeUndefined()
 })
@@ -2941,26 +3010,31 @@ test('waiting comes from what a fork runs, and a fork that started forks counts 
   const list = [parent, row('k1', { launcher: 'p1', isWorking: true }), row('k2', { launcher: 'p1', kind: 'note' }), row('k3', { launcher: 'p1', kind: 'ask' }), row('k4', { launcher: 'p1', isDismissed: true }), row('s1')]
   expect(subForksOf(list, parent).map(one => one.agentId)).toEqual(['k1', 'k2', 'k3'])
   expect(shownState(parent, list)).toEqual({ label: 'waits on 1', state: 'waiting' })
-  expect(shownState(list[3], list)).toEqual({ label: 'ask' })
+  expect(shownState(list[3], list)).toEqual({ label: 'idle' })
   expect(needYouCount(list)).toBe(0)
   const orphans = [row('p1', { kind: 'note', isDismissed: true }), row('k3', { launcher: 'p1', kind: 'ask' }), row('k9', { launcher: 'gone', kind: 'test' })]
-  expect(needYouCount(orphans)).toBe(2)
-  expect(marksOf(orphans).asks).toEqual(['k3', 'k9'])
+  expect(needYouCount(orphans)).toBe(1)
+  expect(marksOf(orphans).asks).toEqual(['k3'])
   expect(shownState(orphans[1], orphans)).toEqual({ label: 'ask', state: 'your turn' })
+  expect(shownState(orphans[2], orphans)).toEqual({ label: 'idle' })
   const quiet = list.filter(one => one.agentId !== 'k3')
   expect(shownState(parent, quiet)).toEqual({ label: 'waits on 1', state: 'waiting' })
   expect(shownState(parent, quiet, { k2: { state: 'waiting' } })).toEqual({ label: 'waits on 2', state: 'waiting' })
   expect(shownState(parent, quiet.filter(one => one.agentId !== 'k1'), { k2: { state: 'your turn' } })).toEqual({ label: 'idle' })
   expect(shownState(row('p1', { isWorking: true }), list)).toEqual({ label: 'working', state: 'working' })
   expect(shownState(row('p1', { kind: 'test' }), list)).toEqual({ label: 'waits on 1', state: 'waiting' })
-  expect(shownState(row('p1', { kind: 'test' }), quiet.filter(one => one.agentId !== 'k1'))).toEqual({ label: 'test', state: 'your turn' })
-  const asking = [row('p1', { kind: 'ask' }), row('k1', { launcher: 'p1', isWorking: true }), row('k2', { launcher: 'p1', isWorking: true }), row('k3', { launcher: 'p1', kind: 'note' })]
+  expect(shownState(row('p1', { kind: 'test' }), quiet.filter(one => one.agentId !== 'k1'))).toEqual({ label: 'idle' })
+  const asking = [row('p1', { kind: 'ask', isAssumed: true }), row('k1', { launcher: 'p1', isWorking: true }), row('k2', { launcher: 'p1', isWorking: true }), row('k3', { launcher: 'p1', kind: 'note' })]
   expect(shownState(asking[0], asking)).toEqual({ label: 'waits on 2', state: 'waiting' })
   expect(needYouCount(asking)).toBe(0)
   expect(marksOf(asking).asks).toEqual([])
   const answered = asking.map(one => (one.launcher === 'p1' ? { ...one, isWorking: false, kind: 'note' } : one))
   expect(shownState(answered[0], answered)).toEqual({ label: 'ask', state: 'your turn' })
   expect(needYouCount(answered)).toBe(1)
+  const stated = asking.map(one => (one.agentId === 'p1' ? row('p1', { kind: 'ask', ask: 'Which colour?' }) : one))
+  expect(shownState(stated[0], stated)).toEqual({ label: 'ask', state: 'your turn' })
+  expect(needYouCount(stated)).toBe(1)
+  expect(marksOf(stated).asks).toEqual(['p1'])
   expect(parentOf(list, row('k9', { launcher: 'gone' }))).toBeUndefined()
   expect(parentOf(list, row('k5', { launcher: 'p1', kind: 'note', isInterrupted: true }))?.agentId).toBe('p1')
   const stopped = [parent, row('k5', { launcher: 'p1', kind: 'note', isInterrupted: true }), row('c1', { kind: 'note', isInterrupted: true }), row('a2', { kind: 'ask' }), row('a3', { kind: 'note' }), row('k6', { launcher: 'a3', kind: 'ask' }), row('k7', { launcher: 'a3', kind: 'note', isInterrupted: true })]
@@ -2982,6 +3056,51 @@ test('waiting comes from what a fork runs, and a fork that started forks counts 
   expect(writingMarks(deep, '')).toEqual({})
   expect(forksUnder([row('a1', { launcher: 'b1' }), row('b1', { launcher: 'a1' })], row('a1', { launcher: 'b1' })).map(one => one.agentId)).toEqual(['b1'])
   expect(hasUnread(list.map(one => (one.agentId === 'k2' ? { ...one, hasNewReply: true } : one)), parent)).toBe(true)
+})
+
+test('every fork state reads one word on the board and the same state in the board tool, and only a fork that waits on the user counts as needing you', () => {
+  const row = (agentId: string, extra: Record<string, unknown> = {}): any => ({ agentId, name: `${agentId}-fork: a fork`, headline: 'h', report: 'h', at: 1, isWorking: false, isDismissed: false, ...extra })
+  const pull = 'https://github.com/o/r/pull/7'
+  const waiting = (agentId: string) => ({ [agentId]: { state: 'waiting', pulls: [pull] } })
+  const merging = (agentId: string) => ({ [agentId]: { state: 'merging', pulls: [pull] } })
+  const tested = { kind: 'test', ask: 'Reload the page.', test: 'Reload the page.' }
+  const asked = { kind: 'ask', ask: 'Which colour should it be?' }
+  const unstated = { kind: 'ask', isAssumed: true }
+  const queued = 'merging, its pull request is in the merge queue, counted done'
+  const cases: [string, any[], Record<string, any>, string, string, number, string[]][] = [
+    ['working', [row('f1', { isWorking: true })], {}, 'working', 'working', 0, []],
+    ['working with its test still open', [row('f1', { isWorking: true, kind: 'note', test: 'Reload the page.' })], {}, 'working', 'working, test open', 0, []],
+    ['stated answer', [row('f1', asked)], {}, NEEDS_YOU, 'needs the user', 1, ['f1']],
+    ['stated unblock', [row('f1', { kind: 'blocked', ask: 'Log in to GitHub.' })], {}, NEEDS_YOU, 'needs the user', 1, ['f1']],
+    ['failed turn', [row('f1', { kind: 'failed' })], {}, 'failed', 'needs the user', 1, ['f1']],
+    ['turn ended unstated', [row('f1', unstated)], {}, NEEDS_YOU, 'needs the user', 1, ['f1']],
+    ['stated test with its work done', [row('f1', tested)], {}, 'idle', 'idle, test open', 0, []],
+    ['stated test while its watcher runs', [row('f1', tested)], waiting('f1'), 'waiting #7', 'waiting on its pull request, test open', 0, []],
+    ['stated test while its pull request merges', [row('f1', tested)], merging('f1'), 'merging #7', `${queued}, test open`, 0, []],
+    ['stated test while a sub-fork works', [row('f1', tested), row('k1', { launcher: 'f1', isWorking: true })], {}, 'waits on 1', 'waits on 1 sub-fork, test open', 0, []],
+    ['stated nothing', [row('f1', { kind: 'note' })], {}, 'idle', 'idle', 0, []],
+    ['stated answer while its watcher runs', [row('f1', asked)], waiting('f1'), NEEDS_YOU, 'needs the user', 1, ['f1']],
+    ['stated answer while a sub-fork works', [row('f1', asked), row('k1', { launcher: 'f1', isWorking: true })], {}, NEEDS_YOU, 'needs the user', 1, ['f1']],
+    ['turn ended unstated while its watcher runs', [row('f1', unstated)], waiting('f1'), 'waiting #7', 'waiting on its pull request', 0, []],
+    ['turn ended unstated while its pull request merges', [row('f1', unstated)], merging('f1'), 'merging #7', queued, 0, []],
+    ['turn ended unstated while a sub-fork works', [row('f1', unstated), row('k1', { launcher: 'f1', isWorking: true })], {}, 'waits on 1', 'waits on 1 sub-fork', 0, []],
+    ['turn ended unstated while a sub-fork waits on its pull request', [row('f1', unstated), row('k1', { launcher: 'f1', kind: 'note' })], waiting('k1'), 'waits on 1', 'waits on 1 sub-fork', 0, []],
+    ['stated nothing while two sub-forks work', [row('f1', { kind: 'note' }), row('k1', { launcher: 'f1', isWorking: true }), row('k2', { launcher: 'f1', isWorking: true })], {}, 'waits on 2', 'waits on 2 sub-forks', 0, []],
+    ['stopped by the user', [row('f1', { kind: 'note', isStoppedByUser: true })], {}, 'stopped', 'stopped', 0, []],
+    ['stopped by the user with its answer still open', [row('f1', { ...asked, isStoppedByUser: true })], {}, NEEDS_YOU, 'needs the user', 1, ['f1']],
+    ['cut by a restart', [row('f1', { kind: 'note', isInterrupted: true })], {}, 'stopped mid-turn', 'stopped by a restart', 1, []],
+    ['cut by a restart with its answer still open', [row('f1', { ...asked, isInterrupted: true })], {}, 'stopped mid-turn', 'stopped by a restart', 1, []],
+    ['closed by the user', [row('f1', { ...asked, isDone: true })], {}, 'closed', 'done', 0, []],
+    ['merged while it was idle', [row('f1', { kind: 'merged' })], {}, 'merged', 'idle', 0, []],
+    ['a sub-fork that asks the fork that started it', [row('k1', { launcher: 'p1', ...asked }), row('p1', { kind: 'note' })], {}, 'idle', 'asks the fork that started it', 0, []],
+    ['a sub-fork blocked on something only the user clears', [row('k1', { launcher: 'p1', kind: 'blocked', ask: 'Log in.' }), row('p1', { kind: 'note' })], {}, 'idle', 'asks the fork that started it', 0, []],
+    ['a sub-fork whose turn failed', [row('k1', { launcher: 'p1', kind: 'failed' }), row('p1', { kind: 'note' })], {}, 'failed', 'failed', 0, []],
+    ['a sub-fork with a test by hand', [row('k1', { launcher: 'p1', ...tested }), row('p1', { kind: 'note' })], {}, 'idle', 'idle, test open', 0, []],
+    ['a sub-fork whose parent is gone, asking', [row('k9', { launcher: 'gone', ...asked })], {}, NEEDS_YOU, 'needs the user', 1, ['k9']],
+  ]
+  const toolState = (line: string): string => / \((.*?), agent id /.exec(line)?.[1] ?? line
+  const seen = cases.map(([what, list, runs]) => [what, stateWord(list[0], list, runs), toolState(readText(list, undefined, [], runs).split('\n')[0] ?? ''), needYouCount(list, runs), marksOf(list, runs).asks, sessionState(list[0], list, runs) === 'your turn'])
+  expect(seen).toEqual(cases.map(([what, list, , word, tool, count, asks]) => [what, word, tool, count, asks, asks.includes(list[0].agentId)]))
 })
 
 test('the board paints each state in the color the agent list gives it, and keeps its own look without them', async ($, on) => {
