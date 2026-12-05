@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use super::recorder::Step;
 
 const KEEP_PER_PROCESS: usize = 20;
+pub(crate) const WRITTEN_TARGET: &str = "qol_incident";
 const HEAL_COOLDOWN_MS: u128 = 10 * 60 * 1000;
 
 pub(crate) struct Report<'a> {
@@ -77,7 +78,7 @@ fn write_in(dir: &Path, process: &str, report: Report<'_>, now: u128) -> Option<
     qol_fs::atomic_write_private(&path, text.as_bytes()).ok()?;
     let _ = crate::prune_matching(dir, &format!("{process}-"), KEEP_PER_PROCESS);
     log::error!(
-        target: "qol_incident",
+        target: WRITTEN_TARGET,
         "{process} {} {}: {} (incident {}, heal: {heal_line})",
         report.flow,
         report.step,
@@ -114,14 +115,22 @@ fn render(process: &str, report: &Report<'_>, header: &Header, heal: &str, now: 
     }
     line(String::new());
     line("steps, oldest first:".into());
-    for step in &report.steps {
+    for step_line in step_lines(&report.steps) {
+        line(step_line);
+    }
+    text
+}
+
+pub(crate) fn step_lines(steps: &[Step]) -> Vec<String> {
+    let mut lines = Vec::with_capacity(steps.len());
+    for step in steps {
         if step.at_ms == 0 {
-            line(format!("{} {}", step.tag, step.msg));
+            lines.push(format!("{} {}", step.tag, step.msg));
         } else {
-            line(format!("{} {} {}", utc(step.at_ms), step.tag, step.msg));
+            lines.push(format!("{} {} {}", utc(step.at_ms), step.tag, step.msg));
         }
         if step.repeats > 0 {
-            line(format!(
+            lines.push(format!(
                 "    repeated {} more times until {}, last: {}",
                 step.repeats,
                 utc(step.last_at_ms),
@@ -129,7 +138,16 @@ fn render(process: &str, report: &Report<'_>, header: &Header, heal: &str, now: 
             ));
         }
     }
-    text
+    lines
+}
+
+pub(crate) fn live_header() -> Vec<String> {
+    vec![
+        format!("process: {}", super::process_name()),
+        format!("pid: {}", std::process::id()),
+        format!("build: {}", build_identity()),
+        format!("read: {}", stamp(super::now_ms())),
+    ]
 }
 
 fn one_line(value: &str) -> String {

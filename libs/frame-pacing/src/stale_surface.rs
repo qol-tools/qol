@@ -1,6 +1,17 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub const SURFACE_REBUILD_RETRY: Duration = Duration::from_secs(1);
+
+static UNPRESENTED_FRAMES: AtomicU64 = AtomicU64::new(0);
+
+pub fn note_unpresented_frame() {
+    UNPRESENTED_FRAMES.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn unpresented_frames() -> u64 {
+    UNPRESENTED_FRAMES.load(Ordering::Relaxed)
+}
 
 const FRAME_WITHOUT_IMAGE: &str = "image_index: None";
 
@@ -10,6 +21,7 @@ pub fn names_out_of_date_frame(frame_debug: &str) -> bool {
 
 #[derive(Debug, Default)]
 pub struct SurfaceRebuild {
+    first_failed_at: Option<Instant>,
     failed_at: Option<Instant>,
 }
 
@@ -24,10 +36,21 @@ impl SurfaceRebuild {
     }
 
     pub fn rebuilt(&mut self, still_out_of_date: bool, now: Instant) {
-        self.failed_at = still_out_of_date.then_some(now);
+        if !still_out_of_date {
+            self.clear();
+            return;
+        }
+        self.first_failed_at.get_or_insert(now);
+        self.failed_at = Some(now);
+    }
+
+    pub fn stuck(&self, now: Instant) -> bool {
+        self.first_failed_at
+            .is_some_and(|first| now.duration_since(first) >= SURFACE_REBUILD_RETRY)
     }
 
     pub fn clear(&mut self) {
+        self.first_failed_at = None;
         self.failed_at = None;
     }
 }
@@ -59,6 +82,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn each_unpresented_frame_is_counted() {
+        let before = unpresented_frames();
+        note_unpresented_frame();
+        note_unpresented_frame();
+        assert!(unpresented_frames() >= before + 2);
+    }
+
     #[derive(Clone, Copy, Debug)]
     enum Step {
         Rebuilt { still_out_of_date: bool },
@@ -66,7 +97,7 @@ mod tests {
         Wait(Duration),
     }
 
-    fn due_after(steps: &[Step]) -> bool {
+    fn due_and_stuck_after(steps: &[Step]) -> (bool, bool) {
         let mut rebuild = SurfaceRebuild::new();
         let mut now = Instant::now();
         for step in steps {
@@ -76,33 +107,35 @@ mod tests {
                 Step::Wait(time) => now += time,
             }
         }
-        rebuild.due(now)
+        (rebuild.due(now), rebuild.stuck(now))
     }
 
     #[test]
-    fn a_failed_rebuild_waits_out_the_retry_period_and_a_cured_one_does_not() {
+    fn a_failed_rebuild_waits_out_the_retry_period_and_is_stuck_once_it_fails_again() {
         let failed = Step::Rebuilt {
             still_out_of_date: true,
         };
         let cured = Step::Rebuilt {
             still_out_of_date: false,
         };
-        let almost = SURFACE_REBUILD_RETRY - Duration::from_millis(1);
-        let cases: &[(&[Step], bool)] = &[
-            (&[], true),
-            (&[cured], true),
-            (&[failed], false),
-            (&[failed, Step::Wait(almost)], false),
-            (&[failed, Step::Wait(SURFACE_REBUILD_RETRY)], true),
-            (
-                &[failed, Step::Wait(almost), failed, Step::Wait(almost)],
-                false,
-            ),
-            (&[failed, Step::Clear], true),
-            (&[failed, cured], true),
+        let almost = Step::Wait(SURFACE_REBUILD_RETRY - Duration::from_millis(1));
+        let retry = Step::Wait(SURFACE_REBUILD_RETRY);
+        let cases: &[(&[Step], (bool, bool))] = &[
+            (&[], (true, false)),
+            (&[cured], (true, false)),
+            (&[failed], (false, false)),
+            (&[failed, almost], (false, false)),
+            (&[failed, retry], (true, true)),
+            (&[failed, retry, failed], (false, true)),
+            (&[failed, retry, failed, almost], (false, true)),
+            (&[failed, almost, failed, almost], (false, true)),
+            (&[failed, Step::Clear], (true, false)),
+            (&[failed, retry, failed, Step::Clear], (true, false)),
+            (&[failed, retry, cured], (true, false)),
+            (&[failed, retry, cured, failed], (false, false)),
         ];
-        for (steps, due) in cases {
-            assert_eq!(due_after(steps), *due, "{steps:?}");
+        for (steps, expected) in cases {
+            assert_eq!(due_and_stuck_after(steps), *expected, "{steps:?}");
         }
     }
 }

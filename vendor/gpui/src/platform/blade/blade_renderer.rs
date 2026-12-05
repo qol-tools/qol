@@ -505,6 +505,9 @@ impl BladeRenderer {
         }
         let now = std::time::Instant::now();
         if !self.surface_rebuild.due(now) {
+            if self.surface_rebuild.stuck(now) {
+                qol_frame_pacing::note_unpresented_frame();
+            }
             return frame;
         }
         log::warn!("the surface is out of date, rebuilding its swapchain");
@@ -514,6 +517,12 @@ impl BladeRenderer {
         let frame = self.surface.acquire_frame();
         self.surface_rebuild
             .rebuilt(frame_is_out_of_date(&frame), now);
+        if self.surface_rebuild.stuck(now) {
+            log::error!(
+                "the surface is still out of date after its swapchain was rebuilt again, so this window's frames are not shown"
+            );
+            qol_frame_pacing::note_unpresented_frame();
+        }
         frame
     }
 

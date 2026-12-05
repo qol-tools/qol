@@ -659,9 +659,11 @@ fn spawn_active_monitor_cache(cx: &mut App) {
 
 fn spawn_ui_heartbeat(cx: &mut App) {
     let flow = crate::capture::flow::start_ui_heartbeat();
+    let mut unpresented = crate::capture::flow::UnpresentedFrames::new();
     cx.spawn(async move |cx: &mut AsyncApp| {
         while cx.update(|_| ()).is_ok() {
             crate::capture::flow::beat(flow);
+            unpresented.check();
             cx.background_executor()
                 .timer(crate::capture::flow::BEAT_INTERVAL)
                 .await;

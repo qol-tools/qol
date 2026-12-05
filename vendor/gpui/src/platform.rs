@@ -88,6 +88,25 @@ pub(crate) use windows::*;
 #[cfg(any(test, feature = "test-support"))]
 pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};
 
+/// How many frames this process could not show since it started, because a window's swapchain
+/// stayed out of date after it was rebuilt. Only Linux counts them; elsewhere this is zero.
+pub fn unpresented_frames() -> u64 {
+    #[cfg(all(
+        any(target_os = "linux", target_os = "freebsd"),
+        any(feature = "x11", feature = "wayland")
+    ))]
+    {
+        qol_frame_pacing::unpresented_frames()
+    }
+    #[cfg(not(all(
+        any(target_os = "linux", target_os = "freebsd"),
+        any(feature = "x11", feature = "wayland")
+    )))]
+    {
+        0
+    }
+}
+
 /// Returns a background executor for the current platform.
 pub fn background_executor() -> BackgroundExecutor {
     current_platform(true).background_executor()

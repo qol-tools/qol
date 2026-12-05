@@ -7320,6 +7320,7 @@ dependencies = [
  "qol-config",
  "qol-conventions",
  "qol-desktop-settings",
+ "qol-log",
  "qol-platform",
  "qol-runtime",
  "qol-sync",

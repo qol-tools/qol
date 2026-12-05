@@ -538,6 +538,77 @@ fn readiness_gated_listener_answers_not_ready_until_ready() {
 }
 
 #[test]
+fn a_starting_daemon_still_answers_a_trace_request() {
+    let _lock = daemon_listener_fd_env_lock();
+    let socket_name = temp_socket_name("live-trace");
+    let config = fallback_config(socket_name);
+    let listener_config = fallback_config(socket_name);
+    let path = socket_path(&config).unwrap();
+    remove_socket_file(&path);
+
+    let readiness = ReadinessGate::starting();
+    let gate = readiness.clone();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let listener_thread = std::thread::spawn(move || {
+        let result = run_stateful_request_listener_with_readiness(
+            &listener_config,
+            &gate,
+            (),
+            |_state: &mut (), request: &DaemonRequest| match request.action.as_str() {
+                "ping" | "kill" => ReadResult::Handled,
+                _ => ReadResult::Fallback,
+            },
+        );
+        let _ = done_tx.send(result);
+    });
+    wait_for_socket(&path);
+
+    qol_log::incident::record("LIVE_TRACE_TEST", "step=recorded".to_string());
+    let trace = read_trace(&config).unwrap();
+    assert!(trace.contains("steps, oldest first:"), "{trace}");
+    assert!(trace.contains("LIVE_TRACE_TEST step=recorded"), "{trace}");
+
+    readiness.mark_ready();
+    assert!(matches!(
+        send_kill_and_read(&path),
+        DaemonResponse::Handled { .. }
+    ));
+    await_listener_exit(done_rx);
+    listener_thread.join().unwrap();
+    remove_socket_file(path);
+}
+
+#[test]
+fn only_a_handled_answer_with_a_trace_is_a_trace() {
+    let cases = [
+        (
+            DaemonResponse::Handled {
+                data: Some(serde_json::json!({ "trace": "steps" })),
+            },
+            Some("steps"),
+        ),
+        (
+            DaemonResponse::Handled {
+                data: Some(serde_json::json!({ "trace": 4 })),
+            },
+            None,
+        ),
+        (DaemonResponse::Handled { data: None }, None),
+        (DaemonResponse::Fallback, None),
+        (
+            DaemonResponse::Error {
+                message: "unknown action".into(),
+            },
+            None,
+        ),
+    ];
+    for (response, expected) in cases {
+        let label = format!("{response:?}");
+        assert_eq!(trace_of(response).as_deref(), expected, "{label}");
+    }
+}
+
+#[test]
 fn theme_override_args_parses_theme_lines_only() {
     let cases = [
         ("ping", None),

@@ -560,11 +560,11 @@ fn app() -> HeadlessApp {
         .command(
             command(
                 "incidents",
-                "List, show and clear the incident files qol processes write when something stalls, panics or dies.",
-                "qol incidents [list | show [name] | clear]",
-                "Every qol process keeps its last 4096 trace steps in memory and writes them to one file per incident in the incidents folder of the qol log folder: when a step of a watched flow misses its time budget, when the process panics, or when the tray sees a plugin daemon exit with a failure. A repeat of the same incident updates its file and count. Nothing is written while everything works.",
-                "Incident summaries, an incident file, or the number removed on stdout; diagnostics on stderr.",
-                "Exits non-zero when no incident matches show or the arguments are unknown.",
+                "List, show and clear the incident files qol processes write when something stalls, panics or dies, and read the trace of a running plugin daemon.",
+                "qol incidents [list | show [name] | live [plugin] | clear]",
+                "Every qol process keeps its last 4096 trace steps in memory, and a warning or error it logs is a step too. It writes the steps to one file per incident in the incidents folder of the qol log folder: when a step of a watched flow misses its time budget, when a plugin reports a failure it found itself, when the process panics, or when the tray sees a plugin daemon exit with a failure. A repeat of the same incident updates its file and count. Nothing is written while everything works; live reads the steps of a running plugin daemon without an incident.",
+                "Incident summaries, an incident file, a live trace, or the number removed on stdout; diagnostics on stderr.",
+                "Exits non-zero when no incident matches show, no daemon answers live, or the arguments are unknown.",
             )
             .subcommand(command(
                 "list",
@@ -581,6 +581,14 @@ fn app() -> HeadlessApp {
                 "Prints the newest incident, or the first whose file name or signature contains name, case ignored.",
                 "The incident file on stdout.",
                 "Exits non-zero when no incident matches.",
+            ))
+            .subcommand(command(
+                "live",
+                "Print the trace steps a running plugin daemon holds in memory.",
+                "qol incidents live [plugin]",
+                "Asks the plugin daemon over its own socket for its newest trace steps, up to 48 KiB, and prints them with its process, pid and build. The daemon answers from its listener thread, so a daemon whose window thread hangs or is still starting answers too, and nothing is restarted. plugin is the socket name or a part of it, case ignored, and an exact name wins. Without plugin it lists the daemon sockets. A daemon built before live traces is refused with a message that says so.",
+                "The live trace, or one socket name per line, on stdout.",
+                "Exits non-zero when no socket matches plugin or the daemon does not answer.",
             ))
             .subcommand(command(
                 "clear",
