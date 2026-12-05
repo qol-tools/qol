@@ -9,6 +9,7 @@ export type Entry = {
   headline: string
   recommend?: string
   ask?: string
+  test?: string
   isAssumed?: true
   stated?: Stated
   report: string

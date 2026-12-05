@@ -1464,7 +1464,7 @@ const stateNeeds = async ($: EngineInterface, agentId: string, input: Record<str
     pushedBack.set(agentId, turnId)
     return { result: standsUnanswered(standing.ask) }
   }
-  await change($, list => list.map(one => (one.agentId === agentId ? { ...one, stated } : one)))
+  await change($, list => list.map(one => (one.agentId === agentId ? { ...one, stated, ...(stated.kind === 'test' && stated.ask !== undefined ? { test: stated.ask } : {}) } : one)))
   return { result: stated.kind === 'note' ? NOTHING_STATED : NEEDS_YOU_STATED }
 }
 
@@ -2453,9 +2453,10 @@ const statedOf = (entry: Entry | undefined): Pick<Entry, 'task' | 'doneWhen'> =>
   ...(entry?.doneWhen === undefined ? {} : { doneWhen: entry.doneWhen }),
 })
 
-const reportOf = (entry: Entry): Pick<Entry, 'kind' | 'headline' | 'report' | 'recommend' | 'ask' | 'isAssumed'> => ({
+const reportOf = (entry: Entry): Pick<Entry, 'kind' | 'headline' | 'report' | 'recommend' | 'ask' | 'test' | 'isAssumed'> => ({
   headline: entry.headline,
   report: entry.report,
+  ...(entry.test === undefined ? {} : { test: entry.test }),
   ...(entry.kind === undefined ? {} : { kind: entry.kind }),
   ...(entry.recommend === undefined ? {} : { recommend: entry.recommend }),
   ...(entry.ask === undefined ? {} : { ask: entry.ask }),
@@ -2626,6 +2627,7 @@ const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
       const isSame = entry !== undefined && entry.kind !== undefined && entry.report === clip(text, REPORT_CHARS)
       isNew = !isSame
       const needs = sortOf(report, text, entry)
+      const test = entry?.stated !== undefined && needs === entry.stated ? (needs.kind === 'test' ? needs.ask : undefined) : entry?.test
       isCarried = report.filing === undefined && report.status === 'completed' && entry?.stated === undefined && standingOf(entry) !== undefined
       filed = {
         ...placementOf(entry),
@@ -2639,6 +2641,7 @@ const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
         isDismissed: isSame ? entry.isDismissed : entry?.isClosed === true,
         hasNewReply: isSame ? entry.hasNewReply === true : !isShown && report.status !== USER_STOP,
         ...(entry?.stated === undefined ? {} : { stated: entry.stated }),
+        ...(test === undefined ? {} : { test }),
         ...(report.status === USER_STOP ? { isStoppedByUser: true } : {}),
         ...(entry?.isClosed === true ? { isClosed: true } : {}),
       }
@@ -4557,7 +4560,7 @@ export const register: Register = on => {
         $.tool.register({
         name: NEEDS,
         description:
-          "States what the calling fork needs from the user as it ends its turn. The fork board files the fork under needs you or idle from this call alone and never reads it out of the final message, so a fork calls it in every turn, as its last tool call before its final message. Each call replaces the last, and a turn that ends without one is filed under needs you. needs is answer when only the user can answer a question, decide or approve; test when the user must try or check by hand something the fork built or changed; unblock when something broke or stops the work and only the user can clear it; nothing when the fork only reports, its work is done, or it waits on its own pull request watcher, CI wait or sub-fork. What a fork still needs from an earlier turn is stated again in every turn until the user answers it.",
+          "States what the calling fork needs from the user as it ends its turn. The fork board files the fork under needs you or idle from this call alone and never reads it out of the final message, so a fork calls it in every turn, as its last tool call before its final message. Each call replaces the last, and a turn that ends without one is filed under needs you. needs is answer when only the user can answer a question, decide or approve; test when the user must try or check by hand something the fork built or changed; unblock when something broke or stops the work and only the user can clear it; nothing when the fork only reports, its work is done, or it waits on its own pull request watcher, CI wait or sub-fork. What a fork still needs from an earlier turn is stated again in every turn until the user answers it. A test stays marked on the fork's row, also while the fork works on something else, until a turn of that fork ends with another need stated.",
         inputSchema: {
           type: 'object',
           properties: {
@@ -5435,6 +5438,7 @@ export const register: Register = on => {
       if (total === 0) return undefined
       return <Text color="warning">{failed > 0 ? `${left} left · ${failed} failed` : `${left} of ${total} left`}</Text>
     }
+    const testTail = (entry: Entry) => pageTail(entry) ?? (entry.test === undefined ? undefined : <Text color="warning">test</Text>)
     const top = list.filter(entry => parentOf(list, entry) === undefined)
     const subsOf = (entry: Entry) => subForksOf(list, entry).sort((a, b) => a.at - b.at)
     const familyIn = (entry: Entry) => forksUnder(list, entry)
@@ -5602,8 +5606,8 @@ export const register: Register = on => {
               {dot(entry)} <Text bold={isPicked(entry)}>{parent === undefined ? keyName(entry.name) : subName(parent, entry)}</Text>
               {unread(entry)}
             </Button>
-            {pageTail(entry) !== undefined && <Text>{'  '}</Text>}
-            {pageTail(entry)}
+            {testTail(entry) !== undefined && <Text>{'  '}</Text>}
+            {testTail(entry)}
           </Box>
           {hasAccounts && (
             <Box width={widths.account} flexShrink={0}>
@@ -5894,6 +5898,7 @@ export const register: Register = on => {
           )}
           <Box flexDirection="column" marginTop={1}>
             {!isWriting && needsYou(list, entry, states) && askLines(entry)}
+            {entry.test !== undefined && (isWriting || !(entry.kind === 'test' && needsYou(list, entry, states))) && labelled('test', [<Text wrap="wrap">{entry.test}</Text>])}
             {!isWriting && cut.includes(entry) && cutLines(entry)}
             {labelled('now', [doingNow === undefined ? dashed : <Text color="claude" wrap="truncate">{doingNow}</Text>])}
             {labelled('goal', [taskOf(entry) === '' ? dashed : <Text wrap="wrap">{taskOf(entry)}</Text>])}
