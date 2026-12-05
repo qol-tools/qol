@@ -188,7 +188,7 @@ mod tests {
             "on('classic.SubagentStop', async ($, e, next) => {",
             "return standingOf(entry) ?? { kind: 'ask', isAssumed: true }",
             "if (!isKilledOnly(e.text)) await openTurn($, forkId, e.turnId, startedByUser(e.text))",
-            "!(entry.isAssumed === true && runsOwnWork(entry, states)) &&",
+            "!(entry.isAssumed === true && (runsOwnWork(entry, states) || forksUnder(list, entry).some(sub => isBusy(sub, states))))",
             "await answered($, sent.agentId).catch(() => undefined)",
             "const boardLine = (entry: Entry): string => `[fork board] ${keyName(entry.name)}: ${entry.headline}`",
             "headline: headlineOf(report)",

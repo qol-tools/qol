@@ -41,6 +41,7 @@ const NEEDS_NO_ROW = 'The fork board has no row for this fork yet, so nothing wa
 const NEEDS_USAGE = 'fork_needs takes needs, one of answer, test, unblock or nothing, and with answer, test or unblock also ask: one sentence that says what the user must answer, try or clear.'
 const NEEDS_YOU_STATED = 'Stated: the fork board files you under needs you when this turn ends. Open your final message with the same ask.'
 const NOTHING_STATED = 'Stated: when this turn ends the fork board files you as idle, or as waiting while a pull request watcher or CI wait of yours runs.'
+const TEST_STATED = 'Stated: when this turn ends the fork board marks your test after your name and files you as idle, or as waiting while a pull request watcher or CI wait of yours runs. Open your final message with the same ask. If you cannot go on until the user has tried it, call fork_needs again with needs answer.'
 const NEEDS_FIRST = `Your turn cannot end yet: you have not told the fork board what you need from the user. Call the fork_needs tool (${NEEDS_NAME}) now, with needs set to answer, test, unblock or nothing. Then end your turn with the first line of your last message alone.`
 const ACCOUNTS = 'fork_accounts'
 const ACCOUNTS_NAME = 'mcp__qol-switchboard__fork_accounts'
@@ -131,9 +132,10 @@ const ID = /^[A-Za-z0-9_-]{1,128}$/
 const WATCH_ID = /^watch-[0-9]{1,20}-[0-9]{1,10}$/
 const TERMINAL_CODE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|[\]P^_X][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[\s\S])?|\u009b[0-?]*[ -/]*[@-~]|[\u009d\u0090\u009e\u009f\u0098][^\u0007\u001b\u009c]*(?:\u0007|\u009c|\u001b\\)?/g
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
-const NEEDS_YOU: readonly Kind[] = ['ask', 'test', 'failed', 'blocked']
+const NEEDS_YOU: readonly Kind[] = ['ask', 'failed', 'blocked']
 const STANDING: readonly Kind[] = ['ask', 'test', 'blocked']
-const NEED_LABELS: Partial<Record<Kind, string>> = { ask: 'asks', test: 'test', blocked: 'blocked' }
+const NEED_LABELS: Partial<Record<Kind, string>> = { ask: 'asks', blocked: 'blocked' }
+const OUTCOMES: readonly Kind[] = ['failed', 'merged']
 const STATED_KINDS: Record<string, Kind> = { answer: 'ask', test: 'test', unblock: 'blocked', nothing: 'note' }
 const MARKUP = /^[\s*_`#>-]+|[\s*_`]+$/g
 const HANDBACK = /^(Another Claude session sent a message:\n<agent-message from="([A-Za-z0-9_-]+)">\n\[Subagent hand-back\][^\n]*?The report follows:\n)((?:(?: {2}[^\n]*)?\n)*?)(<\/agent-message>\n)/
@@ -255,16 +257,18 @@ const boardLine = (entry: Entry): string => `[fork board] ${keyName(entry.name)}
 const isEnded = (entry: Entry): boolean => entry.isDone === true || entry.isClosed === true
 
 const stateOf = (entry: Entry, list: Entry[] = [], states: Record<string, RunState> = {}): string => {
-  if (isCut(entry)) return 'stopped by a restart'
   if (entry.isWorking) return 'working'
   if (isEnded(entry)) return 'done'
+  if (isCut(entry)) return 'stopped by a restart'
+  if (needsYou(list, entry, states)) return 'needs the user'
   const live = forksUnder(list, entry).filter(sub => isBusy(sub, states)).length
-  const isAsking = entry.kind !== undefined && NEEDS_YOU.includes(entry.kind) && !(entry.isAssumed === true && (live > 0 || runsOwnWork(entry, states)))
-  if (isAsking) return parentOf(list, entry) === undefined ? 'needs the user' : 'asks the fork that started it'
   if (live > 0) return `waits on ${live} sub-fork${live === 1 ? '' : 's'}`
   if (isWaiting(entry, states)) return 'waiting on its pull request'
   if (isMerging(entry, states)) return 'merging, its pull request is in the merge queue, counted done'
-  return entry.isStoppedByUser === true ? 'stopped' : 'idle'
+  if (entry.isStoppedByUser === true) return 'stopped'
+  if (parentOf(list, entry) !== undefined && entry.kind === 'failed') return 'failed'
+  if (parentOf(list, entry) !== undefined && (entry.kind === 'ask' || entry.kind === 'blocked')) return 'asks the fork that started it'
+  return 'idle'
 }
 
 const isBoardShown = async ($: EngineInterface): Promise<boolean> => (await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown && pane.isPlaced)
@@ -1041,8 +1045,7 @@ const needsYou = (list: Entry[], entry: Entry, states: Record<string, RunState> 
   entry.isDone !== true &&
   entry.kind !== undefined &&
   NEEDS_YOU.includes(entry.kind) &&
-  !(entry.isAssumed === true && runsOwnWork(entry, states)) &&
-  !forksUnder(list, entry).some(sub => sub.isWorking)
+  !(entry.isAssumed === true && (runsOwnWork(entry, states) || forksUnder(list, entry).some(sub => isBusy(sub, states))))
 
 type StateLook = { color: string; isBold: boolean }
 type PullPart = { text: string; color?: string; isDim?: boolean }
@@ -1152,10 +1155,18 @@ export const shownState = (entry: Entry, list: Entry[] = [], states: Record<stri
   if (isWaiting(entry, states)) return { label: [WAITING_STATE, pullTags(states, entry.agentId)].filter(part => part !== '').join(' '), state: WAITING_STATE }
   if (isMerging(entry, states)) return { label: [MERGING_STATE, pullTags(states, entry.agentId)].filter(part => part !== '').join(' ') }
   if (entry.isStoppedByUser === true) return { label: 'stopped' }
-  return { label: entry.kind === undefined || entry.kind === 'waiting' || entry.kind === 'note' ? 'idle' : entry.kind }
+  return { label: entry.kind !== undefined && OUTCOMES.includes(entry.kind) ? entry.kind : 'idle' }
 }
 
 export const sessionState = (entry: Entry, list: Entry[] = [], states: Record<string, RunState> = {}): string | undefined => shownState(entry, list, states).state
+
+export const stateWord = (entry: Entry, list: Entry[] = [], states: Record<string, RunState> = {}): string =>
+  needsYou(list, entry, states) && entry.kind !== 'failed' ? NEEDS_YOU_WORD : shownState(entry, list, states).label
+
+export const dotKind = (entry: Entry, list: Entry[] = [], states: Record<string, RunState> = {}): Kind => {
+  const word = stateWord(entry, list, states)
+  return entry.kind !== undefined && (word === NEEDS_YOU_WORD || word === entry.kind) ? entry.kind : 'note'
+}
 
 export const hasUnread = (list: Entry[], entry: Entry): boolean => entry.hasNewReply === true || forksUnder(list, entry).some(sub => sub.hasNewReply === true)
 
@@ -1465,7 +1476,7 @@ const stateNeeds = async ($: EngineInterface, agentId: string, input: Record<str
     return { result: standsUnanswered(standing.ask) }
   }
   await change($, list => list.map(one => (one.agentId === agentId ? { ...one, stated, ...(stated.kind === 'test' && stated.ask !== undefined ? { test: stated.ask } : {}) } : one)))
-  return { result: stated.kind === 'note' ? NOTHING_STATED : NEEDS_YOU_STATED }
+  return { result: stated.kind === 'note' ? NOTHING_STATED : stated.kind === 'test' ? TEST_STATED : NEEDS_YOU_STATED }
 }
 
 export const launcherLine = (parentAgentId: string | undefined): string =>
@@ -4299,7 +4310,7 @@ export const readText = (list: Entry[], fork: string | undefined, all: readonly 
       const place = under === undefined ? '' : `, listed under ${under}`
       const lost = entry.isWorking || parentOf(list, entry) !== undefined ? undefined : lostPullOf(list, entry, all, details)
       const state = lost === undefined ? stateOf(entry, list, states) : `needs the user, nothing watches #${lost.number ?? '?'}`
-      return `${entry.isWorking ? `[fork board] ${keyName(entry.name)}` : boardLine(entry)} (${state}, agent id ${entry.agentId}${place})${pullNote(list, entry, all, details)}`
+      return `${entry.isWorking ? `[fork board] ${keyName(entry.name)}` : boardLine(entry)} (${state}${entry.test === undefined ? '' : ', test open'}, agent id ${entry.agentId}${place})${pullNote(list, entry, all, details)}`
     })
     .join('\n')
 }
@@ -4536,7 +4547,7 @@ export const register: Register = on => {
         $.tool.register({
         name: TOOL,
         description:
-          "Reads the fork board, where the qol-switchboard plugin files every fork's final report. With no fork, one line per fork: key-name, the first sentence of its last report, and whether it is working, needs the user, asks the fork that started it, is waiting on its pull request, is merging (its pull request sits in the merge queue, which counts as done), is idle, was stopped or is done; only a fork the user closed is done, and a merged pull request leaves its fork open. A top-level fork's line also lists the open pull requests of the sub-forks it started and reads needs the user when nothing watches one of them. With fork set to a key-name or agent id, that fork's full last report. A fork another fork started sits under that fork's row in the agent list, not at the top level, and its row names that fork.",
+          "Reads the fork board, where the qol-switchboard plugin files every fork's final report. With no fork, one line per fork: key-name, the first sentence of its last report, and whether it is working, needs the user, asks the fork that started it, is waiting on its pull request, is merging (its pull request sits in the merge queue, which counts as done), is idle, was stopped or is done; only a fork the user closed is done, and a merged pull request leaves its fork open. test open follows the state of a fork that gave the user a test by hand and has stated no other need since; a test never makes a fork need the user. A top-level fork's line also lists the open pull requests of the sub-forks it started and reads needs the user when nothing watches one of them. With fork set to a key-name or agent id, that fork's full last report. A fork another fork started sits under that fork's row in the agent list, not at the top level, and its row names that fork.",
         inputSchema: {
           type: 'object',
           properties: { fork: { type: 'string', description: "A fork's key-name or agent id; leave it out for every row." } },
@@ -4560,7 +4571,7 @@ export const register: Register = on => {
         $.tool.register({
         name: NEEDS,
         description:
-          "States what the calling fork needs from the user as it ends its turn. The fork board files the fork under needs you or idle from this call alone and never reads it out of the final message, so a fork calls it in every turn, as its last tool call before its final message. Each call replaces the last, and a turn that ends without one is filed under needs you. needs is answer when only the user can answer a question, decide or approve; test when the user must try or check by hand something the fork built or changed; unblock when something broke or stops the work and only the user can clear it; nothing when the fork only reports, its work is done, or it waits on its own pull request watcher, CI wait or sub-fork. What a fork still needs from an earlier turn is stated again in every turn until the user answers it. A test stays marked on the fork's row, also while the fork works on something else, until a turn of that fork ends with another need stated.",
+          "States what the calling fork needs from the user as it ends its turn. The fork board files the fork under needs you, or marks its test, from this call alone and never reads it out of the final message, so a fork calls it in every turn, as its last tool call before its final message. Each call replaces the last, and a turn that ends without one is filed under needs you. needs is answer when only the user can answer a question, decide or approve, also when the fork cannot go on until the user has tried something, such as a live test it waits on before it marks a pull request ready; test when the user can try or check by hand something the fork built or changed and nothing of the fork waits on it, which never files the fork under needs you: the board marks the test after the fork's name and the row keeps the fork's own state, idle once its work is done; unblock when something broke or stops the work and only the user can clear it; nothing when the fork only reports, its work is done, or it waits on its own pull request watcher, CI wait or sub-fork. What a fork still needs from an earlier turn is stated again in every turn until the user answers it. A test stays marked on the fork's row, also while the fork works on something else, until a turn of that fork ends with another need stated.",
         inputSchema: {
           type: 'object',
           properties: {
@@ -5480,9 +5491,8 @@ export const register: Register = on => {
     }
     const wordOfState = (entry: Entry, isTagged: boolean): string => {
       if (isLostOnly(entry)) return isTagged ? 'unwatched' : `#${lostOf(entry)?.number ?? '?'} unwatched`
-      const label = shownState(entry, list, states).label
-      if (label === 'ask' || (STANDING.includes(label as Kind) && needsYou(list, entry, states))) return NEEDS_YOU_WORD
-      return isTagged ? label.replace(/ #[0-9?][0-9?,#]*$/, '') : label
+      const word = stateWord(entry, list, states)
+      return isTagged ? word.replace(/ #[0-9?][0-9?,#]*$/, '') : word
     }
     const isWatchedAny = (pull: Pull) => ledger.some(other => other.pullRequest === pull.pullRequest && other.isWatched)
     const pullsShown = (entry: Entry): Pull[] => {
@@ -5501,7 +5511,7 @@ export const register: Register = on => {
     }
     const rowPulls = (entry: Entry, parent?: Entry): Pull[] => (parent !== undefined || parentOf(list, entry) !== undefined ? [] : pullsShown(entry).sort((a, b) => needOf(b).rank - needOf(a).rank))
     const lettered = new Map<string, string>()
-    const dot = (entry: Entry) => <Text color={lookOf(entry)?.color ?? (entry.isWorking ? 'claude' : isCut(entry) ? 'warning' : COLOR[entry.kind ?? 'note'])}>●</Text>
+    const dot = (entry: Entry) => <Text color={lookOf(entry)?.color ?? (entry.isWorking ? 'claude' : isCut(entry) ? 'warning' : COLOR[dotKind(entry, list, states)])}>●</Text>
     const unread = (entry: Entry) =>
       hasUnread(list, entry) && entry.agentId !== target?.agentId ? (
         <Text bold color="suggestion">
@@ -5898,7 +5908,7 @@ export const register: Register = on => {
           )}
           <Box flexDirection="column" marginTop={1}>
             {!isWriting && needsYou(list, entry, states) && askLines(entry)}
-            {entry.test !== undefined && (isWriting || !(entry.kind === 'test' && needsYou(list, entry, states))) && labelled('test', [<Text wrap="wrap">{entry.test}</Text>])}
+            {entry.test !== undefined && labelled('test', [<Text wrap="wrap">{entry.test}</Text>])}
             {!isWriting && cut.includes(entry) && cutLines(entry)}
             {labelled('now', [doingNow === undefined ? dashed : <Text color="claude" wrap="truncate">{doingNow}</Text>])}
             {labelled('goal', [taskOf(entry) === '' ? dashed : <Text wrap="wrap">{taskOf(entry)}</Text>])}
