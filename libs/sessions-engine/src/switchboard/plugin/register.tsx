@@ -1417,6 +1417,8 @@ const pushedBack = new Map<string, string>()
 
 const unstated = ({ stated: _, ...entry }: Entry): Entry => entry
 
+const unanswered = ({ isAnswered: _, ...entry }: Entry): Entry => entry
+
 const openTurn = async ($: EngineInterface, agentId: string, turnId: string, isByUser: boolean): Promise<void> => {
   heldBack.delete(agentId)
   pushedBack.delete(agentId)
@@ -1434,7 +1436,7 @@ const answered = async ($: EngineInterface, agentId: string): Promise<void> => {
 
 const statedOnTurn = (input: Record<string, unknown>): Stated | string => {
   const needs = textField(input.needs)?.trim().toLowerCase()
-  const kind = needs === undefined ? undefined : STATED_KINDS[needs]
+  const kind = needs !== undefined && Object.hasOwn(STATED_KINDS, needs) ? STATED_KINDS[needs] : undefined
   if (kind === undefined) return NEEDS_USAGE
   if (kind === 'note') return { kind }
   const ask = textField(input.ask)
@@ -1458,7 +1460,7 @@ const stateNeeds = async ($: EngineInterface, agentId: string, input: Record<str
     pushedBack.set(agentId, turnId)
     return { result: standsUnanswered(standing.ask) }
   }
-  await change($, list => list.map(one => (one.agentId === agentId ? { ...one, stated } : one)))
+  await change($, list => list.map(one => (one.agentId === agentId ? { ...unanswered(one), stated } : one)))
   return { result: stated.kind === 'note' ? NOTHING_STATED : NEEDS_YOU_STATED }
 }
 
