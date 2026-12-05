@@ -129,6 +129,10 @@ mod tests {
             (&[failed, retry, failed], (false, true)),
             (&[failed, retry, failed, almost], (false, true)),
             (&[failed, almost, failed, almost], (false, true)),
+            (
+                &[failed, Step::Wait(Duration::from_secs(3600)), failed],
+                (false, true),
+            ),
             (&[failed, Step::Clear], (true, false)),
             (&[failed, retry, failed, Step::Clear], (true, false)),
             (&[failed, retry, cured], (true, false)),

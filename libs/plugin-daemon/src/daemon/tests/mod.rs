@@ -563,8 +563,13 @@ fn a_starting_daemon_still_answers_a_trace_request() {
     });
     wait_for_socket(&path);
 
+    let quotes = "\"\\".repeat(60);
+    for step in 0..1500 {
+        qol_log::incident::record(&format!("LIVE_TRACE_QUOTES_{step}"), quotes.clone());
+    }
     qol_log::incident::record("LIVE_TRACE_TEST", "step=recorded".to_string());
     let trace = read_trace(&config).unwrap();
+    assert!(trace.contains("older lines left out: "), "{trace}");
     assert!(trace.contains("steps, oldest first:"), "{trace}");
     assert!(trace.contains("LIVE_TRACE_TEST step=recorded"), "{trace}");
 
@@ -576,6 +581,20 @@ fn a_starting_daemon_still_answers_a_trace_request() {
     await_listener_exit(done_rx);
     listener_thread.join().unwrap();
     remove_socket_file(path);
+}
+
+#[test]
+fn a_trace_line_costs_its_json_encoded_length() {
+    let cases = [
+        ("", 2),
+        ("plain", 7),
+        ("a\"b", 6),
+        ("back\\slash", 13),
+        ("two\nlines", 12),
+    ];
+    for (line, expected) in cases {
+        assert_eq!(trace_line_cost(line), expected, "{line:?}");
+    }
 }
 
 #[test]
