@@ -338,6 +338,11 @@ fn path_texture_extent(content: gpu::Extent, drawable: gpu::Extent) -> gpu::Exte
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn frame_is_out_of_date(frame: &gpu::Frame) -> bool {
+    qol_frame_pacing::names_out_of_date_frame(&format!("{frame:?}"))
+}
+
 fn device_extent(size: Size<DevicePixels>) -> gpu::Extent {
     gpu::Extent {
         width: size.width.0 as u32,
@@ -356,6 +361,8 @@ pub struct BladeRenderer {
     surface_config: gpu::SurfaceConfig,
     command_encoder: gpu::CommandEncoder,
     last_sync_point: Option<gpu::SyncPoint>,
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    surface_rebuild: qol_frame_pacing::SurfaceRebuild,
     pipelines: BladePipelines,
     instance_belt: BufferBelt,
     atlas: Arc<BladeAtlas>,
@@ -445,6 +452,8 @@ impl BladeRenderer {
             surface_config,
             command_encoder,
             last_sync_point: None,
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            surface_rebuild: qol_frame_pacing::SurfaceRebuild::new(),
             pipelines,
             instance_belt,
             atlas,
@@ -480,6 +489,32 @@ impl BladeRenderer {
             );
             while !self.gpu.wait_for(&last_sp, MAX_FRAME_TIME_MS) {}
         }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    fn acquire_frame(&mut self) -> gpu::Frame {
+        self.surface.acquire_frame()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    fn acquire_frame(&mut self) -> gpu::Frame {
+        let frame = self.surface.acquire_frame();
+        if !frame_is_out_of_date(&frame) {
+            self.surface_rebuild.clear();
+            return frame;
+        }
+        let now = std::time::Instant::now();
+        if !self.surface_rebuild.due(now) {
+            return frame;
+        }
+        log::warn!("the surface is out of date, rebuilding its swapchain");
+        self.wait_for_gpu();
+        self.gpu
+            .reconfigure_surface(&mut self.surface, self.surface_config);
+        let frame = self.surface.acquire_frame();
+        self.surface_rebuild
+            .rebuilt(frame_is_out_of_date(&frame), now);
+        frame
     }
 
     #[cfg_attr(not(feature = "wayland"), allow(dead_code))]
@@ -524,6 +559,8 @@ impl BladeRenderer {
             self.surface_config.size = gpu_size;
             self.gpu
                 .reconfigure_surface(&mut self.surface, self.surface_config);
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            self.surface_rebuild.clear();
         }
         if resize_surface || path_extent != self.path_extent {
             self.path_extent = path_extent;
@@ -565,6 +602,8 @@ impl BladeRenderer {
             self.surface_config.transparent = transparent;
             self.gpu
                 .reconfigure_surface(&mut self.surface, self.surface_config);
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            self.surface_rebuild.clear();
             self.pipelines.destroy(&self.gpu);
             self.pipelines = BladePipelines::new(
                 &self.gpu,
@@ -694,7 +733,7 @@ impl BladeRenderer {
 
         let frame = {
             profiling::scope!("acquire frame");
-            self.surface.acquire_frame()
+            self.acquire_frame()
         };
         self.command_encoder.init_texture(frame.texture());
 

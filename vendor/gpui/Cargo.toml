@@ -68,6 +68,7 @@ wayland = [
     "blade-util",
     "bytemuck",
     "ashpd/wayland",
+    "qol-frame-pacing",
     "cosmic-text",
     "font-kit",
     "calloop-wayland-source",

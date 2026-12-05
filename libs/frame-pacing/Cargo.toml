@@ -3,7 +3,7 @@ name = "qol-frame-pacing"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Which monitor's refresh rate paces a window, and when an idle window's frame loop may stop"
+description = "Which monitor's refresh rate paces a window, when an idle window's frame loop may stop, and when an out-of-date swapchain is rebuilt"
 
 [lints]
 workspace = true

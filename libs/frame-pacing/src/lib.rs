@@ -1,8 +1,10 @@
 mod demand;
+mod stale_surface;
 
 use std::time::Duration;
 
 pub use demand::{FrameDemand, IDLE_FRAMES_BEFORE_PARK};
+pub use stale_surface::{names_out_of_date_frame, SurfaceRebuild, SURFACE_REBUILD_RETRY};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
