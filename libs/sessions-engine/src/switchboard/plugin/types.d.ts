@@ -10,7 +10,6 @@ export type Entry = {
   recommend?: string
   ask?: string
   isAssumed?: true
-  isAnswered?: true
   stated?: Stated
   report: string
   at: number

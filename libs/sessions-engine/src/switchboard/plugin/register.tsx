@@ -1417,21 +1417,24 @@ const pushedBack = new Map<string, string>()
 
 const unstated = ({ stated: _, ...entry }: Entry): Entry => entry
 
-const unanswered = ({ isAnswered: _, ...entry }: Entry): Entry => entry
+const isStanding = (entry: Entry): boolean => entry.kind !== undefined && STANDING.includes(entry.kind)
+
+const withoutAsk = ({ stated: _, ask: __, recommend: ___, isAssumed: ____, ...entry }: Entry): Entry => (isStanding(entry) ? { ...entry, kind: 'note' } : entry)
 
 const openTurn = async ($: EngineInterface, agentId: string, turnId: string, isByUser: boolean): Promise<void> => {
   heldBack.delete(agentId)
   pushedBack.delete(agentId)
   needsDue.set(agentId, turnId)
+  if (isByUser) return answered($, agentId)
   const entry = (await read($, board)).find(one => one.agentId === agentId)
-  if (entry === undefined || (entry.stated === undefined && (!isByUser || entry.isAnswered === true))) return
-  await change($, list => list.map(one => (one.agentId !== agentId ? one : isByUser ? { ...unstated(one), isAnswered: true } : unstated(one))))
+  if (entry?.stated === undefined) return
+  await change($, list => list.map(one => (one.agentId === agentId ? unstated(one) : one)))
 }
 
 const answered = async ($: EngineInterface, agentId: string): Promise<void> => {
   const entry = (await read($, board)).find(one => one.agentId === agentId)
-  if (entry === undefined || (entry.stated === undefined && entry.isAnswered === true)) return
-  await change($, list => list.map(one => (one.agentId === agentId ? { ...unstated(one), isAnswered: true } : one)))
+  if (entry === undefined || (entry.stated === undefined && !isStanding(entry))) return
+  await change($, list => list.map(one => (one.agentId === agentId ? withoutAsk(one) : one)))
 }
 
 const statedOnTurn = (input: Record<string, unknown>): Stated | string => {
@@ -1460,7 +1463,7 @@ const stateNeeds = async ($: EngineInterface, agentId: string, input: Record<str
     pushedBack.set(agentId, turnId)
     return { result: standsUnanswered(standing.ask) }
   }
-  await change($, list => list.map(one => (one.agentId === agentId ? { ...unanswered(one), stated } : one)))
+  await change($, list => list.map(one => (one.agentId === agentId ? { ...one, stated } : one)))
   return { result: stated.kind === 'note' ? NOTHING_STATED : NEEDS_YOU_STATED }
 }
 
@@ -2572,7 +2575,7 @@ const isMidTurn = async ($: EngineInterface, agentId: string): Promise<boolean> 
 }
 
 const standingOf = (entry: Entry | undefined): Needs | undefined => {
-  if (entry === undefined || entry.isAnswered === true || entry.kind === undefined || !STANDING.includes(entry.kind)) return undefined
+  if (entry === undefined || entry.kind === undefined || !STANDING.includes(entry.kind)) return undefined
   return {
     kind: entry.kind,
     ...(entry.ask === undefined ? {} : { ask: entry.ask }),
