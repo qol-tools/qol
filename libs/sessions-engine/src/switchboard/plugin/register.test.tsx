@@ -268,7 +268,7 @@ test('a fork that asked the user still needs you after turns the user did not st
     expect(await boardText($)).toContain(`shot-fork: I was wrong about the tray: it passes the hotkey on in milliseconds. (${at}) (needs the user, agent id q1)`)
   }
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
-  expect((await boardLines(ui)).filter(line => /^report|^1: /.test(line))).toEqual([`report     ${ask}`, rowText('1: ● shot-fork ◉', '', 'test')])
+  expect((await boardLines(ui)).filter(line => /^test|^1: /.test(line))).toEqual([`test       ${ask}`, rowText('1: ● shot-fork ◉', '', 'needs you')])
   await ui.unmount()
   expect(needYouCount(store.get('board:switchboard-session') as any[])).toBe(1)
   await $.turn.start({ turnId: 'q1-user', agentId: 'q1', text: fromUser('done, they were fast') })

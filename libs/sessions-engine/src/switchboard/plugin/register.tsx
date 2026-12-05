@@ -133,6 +133,7 @@ const TERMINAL_CODE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|[\]P^_X][^\u0007\u001b]*(?:\
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
 const NEEDS_YOU: readonly Kind[] = ['ask', 'test', 'failed', 'blocked']
 const STANDING: readonly Kind[] = ['ask', 'test', 'blocked']
+const NEED_LABELS: Partial<Record<Kind, string>> = { ask: 'asks', test: 'test', blocked: 'blocked' }
 const STATED_KINDS: Record<string, Kind> = { answer: 'ask', test: 'test', unblock: 'blocked', nothing: 'note' }
 const MARKUP = /^[\s*_`#>-]+|[\s*_`]+$/g
 const HANDBACK = /^(Another Claude session sent a message:\n<agent-message from="([A-Za-z0-9_-]+)">\n\[Subagent hand-back\][^\n]*?The report follows:\n)((?:(?: {2}[^\n]*)?\n)*?)(<\/agent-message>\n)/
@@ -5476,7 +5477,7 @@ export const register: Register = on => {
     const wordOfState = (entry: Entry, isTagged: boolean): string => {
       if (isLostOnly(entry)) return isTagged ? 'unwatched' : `#${lostOf(entry)?.number ?? '?'} unwatched`
       const label = shownState(entry, list, states).label
-      if (label === 'ask') return NEEDS_YOU_WORD
+      if (label === 'ask' || (STANDING.includes(label as Kind) && needsYou(list, entry, states))) return NEEDS_YOU_WORD
       return isTagged ? label.replace(/ #[0-9?][0-9?,#]*$/, '') : label
     }
     const isWatchedAny = (pull: Pull) => ledger.some(other => other.pullRequest === pull.pullRequest && other.isWatched)
@@ -5767,7 +5768,7 @@ export const register: Register = on => {
       </Box>
     )
     const askLines = (entry: Entry) => [
-      ...labelled(entry.kind === 'ask' && entry.isAssumed !== true ? 'asks' : 'report', [<Text wrap="wrap">{entry.ask ?? entry.headline}</Text>]),
+      ...labelled(entry.isAssumed === true ? 'report' : (NEED_LABELS[entry.kind ?? 'note'] ?? 'report'), [<Text wrap="wrap">{entry.ask ?? entry.headline}</Text>]),
       ...(entry.recommend === undefined ? [] : labelled('answer', [<Text wrap="wrap">{entry.recommend}</Text>])),
       ...(entry.recommend !== undefined && asking === entry.agentId
         ? [
@@ -5892,7 +5893,7 @@ export const register: Register = on => {
             </Box>
           )}
           <Box flexDirection="column" marginTop={1}>
-            {!isWriting && needsYou(list, entry) && askLines(entry)}
+            {!isWriting && needsYou(list, entry, states) && askLines(entry)}
             {!isWriting && cut.includes(entry) && cutLines(entry)}
             {labelled('now', [doingNow === undefined ? dashed : <Text color="claude" wrap="truncate">{doingNow}</Text>])}
             {labelled('goal', [taskOf(entry) === '' ? dashed : <Text wrap="wrap">{taskOf(entry)}</Text>])}
