@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
+import { backAtRestart, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -3067,40 +3067,47 @@ test('every fork state reads one word on the board and the same state in the boa
   const asked = { kind: 'ask', ask: 'Which colour should it be?' }
   const unstated = { kind: 'ask', isAssumed: true }
   const queued = 'merging, its pull request is in the merge queue, counted done'
-  const cases: [string, any[], Record<string, any>, string, string, number, string[]][] = [
-    ['working', [row('f1', { isWorking: true })], {}, 'working', 'working', 0, []],
-    ['working with its test still open', [row('f1', { isWorking: true, kind: 'note', test: 'Reload the page.' })], {}, 'working', 'working, test open', 0, []],
-    ['stated answer', [row('f1', asked)], {}, NEEDS_YOU, 'needs the user', 1, ['f1']],
-    ['stated unblock', [row('f1', { kind: 'blocked', ask: 'Log in to GitHub.' })], {}, NEEDS_YOU, 'needs the user', 1, ['f1']],
-    ['failed turn', [row('f1', { kind: 'failed' })], {}, 'failed', 'needs the user', 1, ['f1']],
-    ['turn ended unstated', [row('f1', unstated)], {}, NEEDS_YOU, 'needs the user', 1, ['f1']],
-    ['stated test with its work done', [row('f1', tested)], {}, 'idle', 'idle, test open', 0, []],
-    ['stated test while its watcher runs', [row('f1', tested)], waiting('f1'), 'waiting #7', 'waiting on its pull request, test open', 0, []],
-    ['stated test while its pull request merges', [row('f1', tested)], merging('f1'), 'merging #7', `${queued}, test open`, 0, []],
-    ['stated test while a sub-fork works', [row('f1', tested), row('k1', { launcher: 'f1', isWorking: true })], {}, 'waits on 1', 'waits on 1 sub-fork, test open', 0, []],
-    ['stated nothing', [row('f1', { kind: 'note' })], {}, 'idle', 'idle', 0, []],
-    ['stated answer while its watcher runs', [row('f1', asked)], waiting('f1'), NEEDS_YOU, 'needs the user', 1, ['f1']],
-    ['stated answer while a sub-fork works', [row('f1', asked), row('k1', { launcher: 'f1', isWorking: true })], {}, NEEDS_YOU, 'needs the user', 1, ['f1']],
-    ['turn ended unstated while its watcher runs', [row('f1', unstated)], waiting('f1'), 'waiting #7', 'waiting on its pull request', 0, []],
-    ['turn ended unstated while its pull request merges', [row('f1', unstated)], merging('f1'), 'merging #7', queued, 0, []],
-    ['turn ended unstated while a sub-fork works', [row('f1', unstated), row('k1', { launcher: 'f1', isWorking: true })], {}, 'waits on 1', 'waits on 1 sub-fork', 0, []],
-    ['turn ended unstated while a sub-fork waits on its pull request', [row('f1', unstated), row('k1', { launcher: 'f1', kind: 'note' })], waiting('k1'), 'waits on 1', 'waits on 1 sub-fork', 0, []],
-    ['stated nothing while two sub-forks work', [row('f1', { kind: 'note' }), row('k1', { launcher: 'f1', isWorking: true }), row('k2', { launcher: 'f1', isWorking: true })], {}, 'waits on 2', 'waits on 2 sub-forks', 0, []],
-    ['stopped by the user', [row('f1', { kind: 'note', isStoppedByUser: true })], {}, 'stopped', 'stopped', 0, []],
-    ['stopped by the user with its answer still open', [row('f1', { ...asked, isStoppedByUser: true })], {}, NEEDS_YOU, 'needs the user', 1, ['f1']],
-    ['cut by a restart', [row('f1', { kind: 'note', isInterrupted: true })], {}, 'stopped mid-turn', 'stopped by a restart', 1, []],
-    ['cut by a restart with its answer still open', [row('f1', { ...asked, isInterrupted: true })], {}, 'stopped mid-turn', 'stopped by a restart', 1, []],
-    ['closed by the user', [row('f1', { ...asked, isDone: true })], {}, 'closed', 'done', 0, []],
-    ['merged while it was idle', [row('f1', { kind: 'merged' })], {}, 'merged', 'idle', 0, []],
-    ['a sub-fork that asks the fork that started it', [row('k1', { launcher: 'p1', ...asked }), row('p1', { kind: 'note' })], {}, 'idle', 'asks the fork that started it', 0, []],
-    ['a sub-fork blocked on something only the user clears', [row('k1', { launcher: 'p1', kind: 'blocked', ask: 'Log in.' }), row('p1', { kind: 'note' })], {}, 'idle', 'asks the fork that started it', 0, []],
-    ['a sub-fork whose turn failed', [row('k1', { launcher: 'p1', kind: 'failed' }), row('p1', { kind: 'note' })], {}, 'failed', 'failed', 0, []],
-    ['a sub-fork with a test by hand', [row('k1', { launcher: 'p1', ...tested }), row('p1', { kind: 'note' })], {}, 'idle', 'idle, test open', 0, []],
-    ['a sub-fork whose parent is gone, asking', [row('k9', { launcher: 'gone', ...asked })], {}, NEEDS_YOU, 'needs the user', 1, ['k9']],
+  const parent = row('p1', { kind: 'note' })
+  const cases: [string, any[], Record<string, any>, string, string, number, string[], string][] = [
+    ['working', [row('f1', { isWorking: true })], {}, 'working', 'working', 0, [], 'note'],
+    ['working with its test still open', [row('f1', { isWorking: true, kind: 'note', test: 'Reload the page.' })], {}, 'working', 'working, test open', 0, [], 'note'],
+    ['stated answer', [row('f1', asked)], {}, NEEDS_YOU, 'needs the user', 1, ['f1'], 'ask'],
+    ['stated unblock', [row('f1', { kind: 'blocked', ask: 'Log in to GitHub.' })], {}, NEEDS_YOU, 'needs the user', 1, ['f1'], 'blocked'],
+    ['failed turn', [row('f1', { kind: 'failed' })], {}, 'failed', 'needs the user', 1, ['f1'], 'failed'],
+    ['turn ended unstated', [row('f1', unstated)], {}, NEEDS_YOU, 'needs the user', 1, ['f1'], 'ask'],
+    ['stated test with its work done', [row('f1', tested)], {}, 'idle', 'idle, test open', 0, [], 'note'],
+    ['stated test while its watcher runs', [row('f1', tested)], waiting('f1'), 'waiting #7', 'waiting on its pull request, test open', 0, [], 'note'],
+    ['stated test while its pull request merges', [row('f1', tested)], merging('f1'), 'merging #7', `${queued}, test open`, 0, [], 'note'],
+    ['stated test while a sub-fork works', [row('f1', tested), row('k1', { launcher: 'f1', isWorking: true })], {}, 'waits on 1', 'waits on 1 sub-fork, test open', 0, [], 'note'],
+    ['stated test and then stopped by the user', [row('f1', { ...tested, isStoppedByUser: true })], {}, 'stopped', 'stopped, test open', 0, [], 'note'],
+    ['stated nothing', [row('f1', { kind: 'note' })], {}, 'idle', 'idle', 0, [], 'note'],
+    ['stated answer while its watcher runs', [row('f1', asked)], waiting('f1'), NEEDS_YOU, 'needs the user', 1, ['f1'], 'ask'],
+    ['stated answer while a sub-fork works', [row('f1', asked), row('k1', { launcher: 'f1', isWorking: true })], {}, NEEDS_YOU, 'needs the user', 1, ['f1'], 'ask'],
+    ['turn ended unstated while its watcher runs', [row('f1', unstated)], waiting('f1'), 'waiting #7', 'waiting on its pull request', 0, [], 'note'],
+    ['turn ended unstated while its pull request merges', [row('f1', unstated)], merging('f1'), 'merging #7', queued, 0, [], 'note'],
+    ['turn ended unstated while a sub-fork works', [row('f1', unstated), row('k1', { launcher: 'f1', isWorking: true })], {}, 'waits on 1', 'waits on 1 sub-fork', 0, [], 'note'],
+    ['turn ended unstated while a sub-fork waits on its pull request', [row('f1', unstated), row('k1', { launcher: 'f1', kind: 'note' })], waiting('k1'), 'waits on 1', 'waits on 1 sub-fork', 0, [], 'note'],
+    ['stated nothing while two sub-forks work', [row('f1', { kind: 'note' }), row('k1', { launcher: 'f1', isWorking: true }), row('k2', { launcher: 'f1', isWorking: true })], {}, 'waits on 2', 'waits on 2 sub-forks', 0, [], 'note'],
+    ['stopped by the user', [row('f1', { kind: 'note', isStoppedByUser: true })], {}, 'stopped', 'stopped', 0, [], 'note'],
+    ['stopped by the user with its answer still open', [row('f1', { ...asked, isStoppedByUser: true })], {}, NEEDS_YOU, 'needs the user', 1, ['f1'], 'ask'],
+    ['cut by a restart', [row('f1', { kind: 'note', isInterrupted: true })], {}, 'stopped mid-turn', 'stopped by a restart', 1, [], 'note'],
+    ['cut by a restart with its answer still open', [row('f1', { ...asked, isInterrupted: true })], {}, 'stopped mid-turn', 'stopped by a restart', 1, [], 'note'],
+    ['closed by the user', [row('f1', { ...asked, isDone: true })], {}, 'closed', 'done', 0, [], 'note'],
+    ['merged while it was idle', [row('f1', { kind: 'merged' })], {}, 'merged', 'idle', 0, [], 'merged'],
+    ['a sub-fork that asks the fork that started it', [row('k1', { launcher: 'p1', ...asked }), parent], {}, 'idle', 'asks the fork that started it', 0, [], 'note'],
+    ['a sub-fork that asks while its watcher runs', [row('k1', { launcher: 'p1', ...asked }), parent], waiting('k1'), 'waiting #7', 'waiting on its pull request', 0, [], 'note'],
+    ['a sub-fork whose turn ended unstated while its watcher runs', [row('k1', { launcher: 'p1', ...unstated }), parent], waiting('k1'), 'waiting #7', 'waiting on its pull request', 0, [], 'note'],
+    ['a sub-fork whose turn ended unstated while its pull request merges', [row('k1', { launcher: 'p1', ...unstated }), parent], merging('k1'), 'merging #7', queued, 0, [], 'note'],
+    ['a sub-fork that asks while a fork it started works', [row('k1', { launcher: 'p1', ...asked }), parent, row('g1', { launcher: 'k1', isWorking: true })], {}, 'waits on 1', 'waits on 1 sub-fork', 0, [], 'note'],
+    ['a sub-fork that asks and was stopped by the user', [row('k1', { launcher: 'p1', ...asked, isStoppedByUser: true }), parent], {}, 'stopped', 'stopped', 0, [], 'note'],
+    ['a sub-fork blocked on something only the user clears', [row('k1', { launcher: 'p1', kind: 'blocked', ask: 'Log in.' }), parent], {}, 'idle', 'asks the fork that started it', 0, [], 'note'],
+    ['a sub-fork whose turn failed', [row('k1', { launcher: 'p1', kind: 'failed' }), parent], {}, 'failed', 'failed', 0, [], 'failed'],
+    ['a sub-fork with a test by hand', [row('k1', { launcher: 'p1', ...tested }), parent], {}, 'idle', 'idle, test open', 0, [], 'note'],
+    ['a sub-fork whose parent is gone, asking', [row('k9', { launcher: 'gone', ...asked })], {}, NEEDS_YOU, 'needs the user', 1, ['k9'], 'ask'],
   ]
   const toolState = (line: string): string => / \((.*?), agent id /.exec(line)?.[1] ?? line
-  const seen = cases.map(([what, list, runs]) => [what, stateWord(list[0], list, runs), toolState(readText(list, undefined, [], runs).split('\n')[0] ?? ''), needYouCount(list, runs), marksOf(list, runs).asks, sessionState(list[0], list, runs) === 'your turn'])
-  expect(seen).toEqual(cases.map(([what, list, , word, tool, count, asks]) => [what, word, tool, count, asks, asks.includes(list[0].agentId)]))
+  const seen = cases.map(([what, list, runs]) => [what, stateWord(list[0], list, runs), toolState(readText(list, undefined, [], runs).split('\n')[0] ?? ''), needYouCount(list, runs), marksOf(list, runs).asks, sessionState(list[0], list, runs) === 'your turn', dotKind(list[0], list, runs)])
+  expect(seen).toEqual(cases.map(([what, list, , word, tool, count, asks, dot]) => [what, word, tool, count, asks, asks.includes(list[0].agentId), dot]))
 })
 
 test('the board paints each state in the color the agent list gives it, and keeps its own look without them', async ($, on) => {

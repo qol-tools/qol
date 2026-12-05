@@ -261,13 +261,14 @@ const stateOf = (entry: Entry, list: Entry[] = [], states: Record<string, RunSta
   if (isEnded(entry)) return 'done'
   if (isCut(entry)) return 'stopped by a restart'
   if (needsYou(list, entry, states)) return 'needs the user'
-  if (parentOf(list, entry) !== undefined && entry.kind === 'failed') return 'failed'
-  if (parentOf(list, entry) !== undefined && (entry.kind === 'ask' || entry.kind === 'blocked')) return 'asks the fork that started it'
   const live = forksUnder(list, entry).filter(sub => isBusy(sub, states)).length
   if (live > 0) return `waits on ${live} sub-fork${live === 1 ? '' : 's'}`
   if (isWaiting(entry, states)) return 'waiting on its pull request'
   if (isMerging(entry, states)) return 'merging, its pull request is in the merge queue, counted done'
-  return entry.isStoppedByUser === true ? 'stopped' : 'idle'
+  if (entry.isStoppedByUser === true) return 'stopped'
+  if (parentOf(list, entry) !== undefined && entry.kind === 'failed') return 'failed'
+  if (parentOf(list, entry) !== undefined && (entry.kind === 'ask' || entry.kind === 'blocked')) return 'asks the fork that started it'
+  return 'idle'
 }
 
 const isBoardShown = async ($: EngineInterface): Promise<boolean> => (await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown && pane.isPlaced)
@@ -1161,6 +1162,11 @@ export const sessionState = (entry: Entry, list: Entry[] = [], states: Record<st
 
 export const stateWord = (entry: Entry, list: Entry[] = [], states: Record<string, RunState> = {}): string =>
   needsYou(list, entry, states) && entry.kind !== 'failed' ? NEEDS_YOU_WORD : shownState(entry, list, states).label
+
+export const dotKind = (entry: Entry, list: Entry[] = [], states: Record<string, RunState> = {}): Kind => {
+  const word = stateWord(entry, list, states)
+  return entry.kind !== undefined && (word === NEEDS_YOU_WORD || word === entry.kind) ? entry.kind : 'note'
+}
 
 export const hasUnread = (list: Entry[], entry: Entry): boolean => entry.hasNewReply === true || forksUnder(list, entry).some(sub => sub.hasNewReply === true)
 
@@ -5505,7 +5511,7 @@ export const register: Register = on => {
     }
     const rowPulls = (entry: Entry, parent?: Entry): Pull[] => (parent !== undefined || parentOf(list, entry) !== undefined ? [] : pullsShown(entry).sort((a, b) => needOf(b).rank - needOf(a).rank))
     const lettered = new Map<string, string>()
-    const dot = (entry: Entry) => <Text color={lookOf(entry)?.color ?? (entry.isWorking ? 'claude' : isCut(entry) ? 'warning' : COLOR[stateWord(entry, list, states) === 'idle' ? 'note' : (entry.kind ?? 'note')])}>●</Text>
+    const dot = (entry: Entry) => <Text color={lookOf(entry)?.color ?? (entry.isWorking ? 'claude' : isCut(entry) ? 'warning' : COLOR[dotKind(entry, list, states)])}>●</Text>
     const unread = (entry: Entry) =>
       hasUnread(list, entry) && entry.agentId !== target?.agentId ? (
         <Text bold color="suggestion">
