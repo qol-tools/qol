@@ -18,6 +18,12 @@ impl log::Log for StderrLogger {
         if !self.enabled(record.metadata()) {
             return;
         }
+        if let Some(tag) = step_tag(record.level(), record.target()) {
+            crate::incident::record(
+                &format!("{tag} {}", record.target()),
+                record.args().to_string(),
+            );
+        }
         let _ = writeln!(
             std::io::stderr().lock(),
             "{} {}: {}",
@@ -29,6 +35,17 @@ impl log::Log for StderrLogger {
 
     fn flush(&self) {
         let _ = std::io::stderr().flush();
+    }
+}
+
+fn step_tag(level: log::Level, target: &str) -> Option<&'static str> {
+    if target == crate::incident::WRITTEN_TARGET {
+        return None;
+    }
+    match level {
+        log::Level::Error => Some("LOG_ERROR"),
+        log::Level::Warn => Some("LOG_WARN"),
+        log::Level::Info | log::Level::Debug | log::Level::Trace => None,
     }
 }
 
@@ -48,8 +65,27 @@ pub fn init_stderr() {
 
 #[cfg(test)]
 mod tests {
-    use super::{StderrLogger, DEPENDENCY_LEVEL};
+    use super::{step_tag, StderrLogger, DEPENDENCY_LEVEL};
     use log::{Level, Log, Metadata};
+
+    #[test]
+    fn only_warnings_and_errors_become_trace_steps() {
+        let cases = [
+            (
+                Level::Error,
+                "blade_graphics::hal::surface",
+                Some("LOG_ERROR"),
+            ),
+            (Level::Warn, "qol_shot::app", Some("LOG_WARN")),
+            (Level::Info, "qol_shot::app", None),
+            (Level::Debug, "qol_shot::app", None),
+            (Level::Trace, "qol_shot::app", None),
+            (Level::Error, crate::incident::WRITTEN_TARGET, None),
+        ];
+        for (level, target, expected) in cases {
+            assert_eq!(step_tag(level, target), expected, "{level} {target}");
+        }
+    }
 
     #[test]
     fn dependency_records_below_warn_are_dropped() {

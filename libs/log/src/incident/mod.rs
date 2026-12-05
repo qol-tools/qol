@@ -4,14 +4,49 @@ mod report;
 
 use std::sync::OnceLock;
 
-pub use flow::{has_reached, reached, start, start_with_heal, wait_reached, Flow, Heal, Miss};
+pub use flow::{
+    has_reached, raise, reached, start, start_with_heal, wait_reached, Flow, Heal, Miss,
+};
 pub use recorder::{record, Step};
+pub(crate) use report::WRITTEN_TARGET;
 pub use report::{dir, list, Summary};
 
 pub const HEAL_RESTART_EXIT_CODE: i32 = 75;
 
 pub fn restart_process() -> ! {
     std::process::exit(HEAL_RESTART_EXIT_CODE)
+}
+
+pub fn live_trace(budget: usize, cost: impl Fn(&str) -> usize) -> String {
+    let mut lines = report::live_header();
+    lines.extend(newest_that_fit(
+        report::step_lines(&recorder::snapshot()),
+        budget,
+        cost,
+    ));
+    let mut text = lines.join("\n");
+    text.push('\n');
+    text
+}
+
+fn newest_that_fit(steps: Vec<String>, budget: usize, cost: impl Fn(&str) -> usize) -> Vec<String> {
+    let mut used = 0usize;
+    let mut kept = 0;
+    for line in steps.iter().rev() {
+        used = used.saturating_add(cost(line));
+        if used > budget {
+            break;
+        }
+        kept += 1;
+    }
+    let left_out = steps.len() - kept;
+    let mut lines = vec![String::new()];
+    if left_out > 0 {
+        lines.push(format!("older lines left out: {left_out}"));
+    }
+    lines.push("steps, oldest first:".into());
+    lines.extend(steps.into_iter().skip(left_out));
+    lines
 }
 
 pub fn report_death(process: &str, cause: &str, output: &[String]) {
@@ -92,4 +127,92 @@ fn process_name() -> &'static str {
             })
             .unwrap_or_else(|| "unknown".into())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::newest_that_fit;
+
+    fn with_newline(line: &str) -> usize {
+        line.len() + 1
+    }
+
+    fn hashes_twice(line: &str) -> usize {
+        line.len() + line.matches('#').count()
+    }
+
+    #[test]
+    fn a_line_costs_what_the_caller_says_it_costs() {
+        let steps = || vec!["a##".to_string(), "bbbb".to_string(), "####".to_string()];
+        let cases: &[(usize, &[&str])] = &[
+            (17, &["", "steps, oldest first:", "a##", "bbbb", "####"]),
+            (
+                16,
+                &[
+                    "",
+                    "older lines left out: 1",
+                    "steps, oldest first:",
+                    "bbbb",
+                    "####",
+                ],
+            ),
+            (
+                11,
+                &[
+                    "",
+                    "older lines left out: 2",
+                    "steps, oldest first:",
+                    "####",
+                ],
+            ),
+            (7, &["", "older lines left out: 3", "steps, oldest first:"]),
+        ];
+        for (budget, expected) in cases {
+            assert_eq!(
+                newest_that_fit(steps(), *budget, hashes_twice),
+                *expected,
+                "{budget}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_live_trace_keeps_the_newest_lines_that_fit() {
+        let steps = || vec!["aaaa".to_string(), "bbbb".to_string(), "cccc".to_string()];
+        let cases: &[(usize, &[&str])] = &[
+            (100, &["", "steps, oldest first:", "aaaa", "bbbb", "cccc"]),
+            (15, &["", "steps, oldest first:", "aaaa", "bbbb", "cccc"]),
+            (
+                14,
+                &[
+                    "",
+                    "older lines left out: 1",
+                    "steps, oldest first:",
+                    "bbbb",
+                    "cccc",
+                ],
+            ),
+            (
+                5,
+                &[
+                    "",
+                    "older lines left out: 2",
+                    "steps, oldest first:",
+                    "cccc",
+                ],
+            ),
+            (0, &["", "older lines left out: 3", "steps, oldest first:"]),
+        ];
+        for (max_bytes, expected) in cases {
+            assert_eq!(
+                newest_that_fit(steps(), *max_bytes, with_newline),
+                *expected,
+                "{max_bytes}"
+            );
+        }
+        assert_eq!(
+            newest_that_fit(Vec::new(), 0, with_newline),
+            ["", "steps, oldest first:"]
+        );
+    }
 }

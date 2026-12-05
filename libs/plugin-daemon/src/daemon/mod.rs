@@ -22,6 +22,10 @@ use platform::{fallback_socket_dir, inherited_listener};
 pub use platform::{inherited_port_fd, inherited_primary_port_fd, restore_cloexec};
 
 const ACK_TIMEOUT_MS: u64 = 80;
+const TRACE_ACTION: &str = "trace";
+const TRACE_FIELD: &str = "trace";
+const TRACE_BYTES: usize = local_ipc::MAX_MESSAGE_BYTES * 3 / 4;
+const TRACE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 const HOST_DEATH_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 const REPLACE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 const REPLACE_POLL: std::time::Duration = std::time::Duration::from_millis(20);
@@ -198,6 +202,27 @@ fn write_request(
 
 pub fn send_kill(config: &DaemonConfig) -> bool {
     send_action(config, "kill", true)
+}
+
+pub fn read_trace(config: &DaemonConfig) -> io::Result<String> {
+    let response = send_request(config, TRACE_ACTION, serde_json::Value::Null, TRACE_TIMEOUT)?;
+    trace_of(response).ok_or_else(|| {
+        io::Error::new(
+            ErrorKind::Unsupported,
+            "the daemon does not answer trace requests; it was built before live traces",
+        )
+    })
+}
+
+fn trace_line_cost(line: &str) -> usize {
+    serde_json::to_string(line).map_or(usize::MAX, |encoded| encoded.len())
+}
+
+fn trace_of(response: DaemonResponse) -> Option<String> {
+    let DaemonResponse::Handled { data: Some(data) } = response else {
+        return None;
+    };
+    data.get(TRACE_FIELD)?.as_str().map(str::to_owned)
 }
 
 pub fn send_ping(config: &DaemonConfig) -> bool {
@@ -733,6 +758,11 @@ impl DaemonBoundary {
     where
         F: FnMut(&DaemonRequest) -> ReadResult<C>,
     {
+        if request.action == TRACE_ACTION {
+            return ReadResult::HandledWithData(serde_json::json!({
+                TRACE_FIELD: qol_log::incident::live_trace(TRACE_BYTES, trace_line_cost),
+            }));
+        }
         if request.action != "kill" {
             if let Some((phase, detail)) = readiness.and_then(ReadinessGate::snapshot) {
                 write_response(stream, &DaemonResponse::NotReady { phase, detail });

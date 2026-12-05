@@ -264,16 +264,36 @@ fn report(miss: &Miss, heal: Option<Heal>) {
             .collect::<Vec<_>>()
             .join(", ")
     };
+    let what = format!(
+        "{} step {} missed its {} ms budget",
+        miss.flow,
+        miss.step,
+        miss.budget.as_millis()
+    );
+    write_and_heal(miss, what, vec![format!("reached: {reached}")], heal);
+}
+
+pub fn raise(
+    flow: &'static str,
+    step: &'static str,
+    what: String,
+    heal: impl Fn(&Miss) + Send + Sync + 'static,
+) {
+    let miss = Miss {
+        flow,
+        step,
+        budget: Duration::ZERO,
+        reached: Vec::new(),
+    };
+    write_and_heal(&miss, what, Vec::new(), Some(Arc::new(heal)));
+}
+
+fn write_and_heal(miss: &Miss, what: String, details: Vec<String>, heal: Option<Heal>) {
     let healed = super::report::write(super::report::Report {
         flow: miss.flow,
         step: miss.step,
-        what: format!(
-            "{} step {} missed its {} ms budget",
-            miss.flow,
-            miss.step,
-            miss.budget.as_millis()
-        ),
-        details: vec![format!("reached: {reached}")],
+        what,
+        details,
         steps: super::recorder::snapshot(),
         wants_heal: heal.is_some(),
     });

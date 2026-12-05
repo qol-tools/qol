@@ -1,8 +1,9 @@
 use anyhow::{bail, Context, Result};
 use qol_log::incident::Summary;
 use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: qol incidents [list | show [name] | clear]";
+const USAGE: &str = "usage: qol incidents [list | show [name] | live [plugin] | clear]";
 
 pub(crate) fn run(args: &[OsString]) -> Result<()> {
     let args: Vec<&str> = args.iter().filter_map(|arg| arg.to_str()).collect();
@@ -10,6 +11,8 @@ pub(crate) fn run(args: &[OsString]) -> Result<()> {
         [] | ["list"] => list(),
         ["show"] => show(None),
         ["show", name] => show(Some(name)),
+        ["live"] => live(None),
+        ["live", plugin] => live(Some(plugin)),
         ["clear"] => clear(),
         _ => bail!("{USAGE}"),
     }
@@ -48,6 +51,68 @@ fn show(name: Option<&str>) -> Result<()> {
         .with_context(|| format!("reading {}", incident.path.display()))?;
     print!("{text}");
     Ok(())
+}
+
+fn live(plugin: Option<&str>) -> Result<()> {
+    let Some(dir) = qol_runtime::plugin_socket::runtime_sockets_dir() else {
+        bail!("qol has no data folder here, so no plugin daemon runs");
+    };
+    let sockets = daemon_sockets(&dir);
+    let Some(plugin) = plugin else {
+        if sockets.is_empty() {
+            println!("No plugin daemon sockets in {}", dir.display());
+        }
+        for socket in &sockets {
+            println!("{}", socket_label(socket));
+        }
+        return Ok(());
+    };
+    let Some(socket) = find_socket(&sockets, plugin) else {
+        bail!("no plugin daemon socket matches {plugin}; run qol incidents live");
+    };
+    let config = qol_plugin_daemon::daemon::DaemonConfig {
+        socket: qol_plugin_daemon::daemon::SocketSource::Path(socket.clone()),
+        support_replace_existing: false,
+    };
+    let trace = qol_plugin_daemon::daemon::read_trace(&config)
+        .with_context(|| format!("reading the live trace through {}", socket.display()))?;
+    print!("{trace}");
+    Ok(())
+}
+
+fn daemon_sockets(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut sockets: Vec<_> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "sock")
+        })
+        .collect();
+    sockets.sort();
+    sockets
+}
+
+fn socket_label(socket: &Path) -> String {
+    socket
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn find_socket<'a>(sockets: &'a [PathBuf], plugin: &str) -> Option<&'a PathBuf> {
+    let plugin = plugin.to_ascii_lowercase();
+    let label = |socket: &PathBuf| socket_label(socket).to_ascii_lowercase();
+    sockets
+        .iter()
+        .find(|socket| label(socket) == plugin)
+        .or_else(|| {
+            sockets
+                .iter()
+                .find(|socket| label(socket).contains(&plugin))
+        })
 }
 
 fn find<'a>(incidents: &'a [Summary], name: &str) -> Option<&'a Summary> {
@@ -97,7 +162,6 @@ fn age(ms: u128) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn summary(file: &str, signature: &str) -> Summary {
         Summary {
@@ -135,6 +199,27 @@ mod tests {
                     .unwrap()
             });
             assert_eq!(found, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn live_finds_a_daemon_socket_by_its_exact_name_first() {
+        let sockets = [
+            PathBuf::from("/run/sockets/plugin-bluetooth.sock"),
+            PathBuf::from("/run/sockets/qol-shot-editor.sock"),
+            PathBuf::from("/run/sockets/qol-shot.sock"),
+        ];
+        let cases = [
+            ("qol-shot", Some(2)),
+            ("QOL-SHOT", Some(2)),
+            ("shot", Some(1)),
+            ("bluetooth", Some(0)),
+            ("launcher", None),
+        ];
+        for (plugin, expected) in cases {
+            let found = find_socket(&sockets, plugin)
+                .map(|socket| sockets.iter().position(|other| other == socket).unwrap());
+            assert_eq!(found, expected, "{plugin}");
         }
     }
 
