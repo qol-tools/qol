@@ -4373,11 +4373,41 @@ test('an older row of the fork chat stays empty while the newest row follows the
   await live.unmount()
 })
 
+test('the board, the band, the fork chat and the agent list rows draw without fetching the whole board, from a revision they follow', async ($, on) => {
+  const panes: string[] = []
+  engine(on, [], panes)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
+  const reads: string[] = []
+  on('state.get', async (_: unknown, e: any, next: any) => {
+    if (e.plugin === 'qol-switchboard' && (e.key === 'board' || e.key === 'boardRev')) reads.push(e.key)
+    return next(e)
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await typed($, 'qols board')
+  await typed($, 'asking-fork teal')
+  await settle()
+  reads.length = 0
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const band = await $.ui.mount(promptBand(true))
+  const row = await $.ui.mount({ plugin: 'qol-switchboard', surface: 'terminal', component: 'AgentRow', props: { id: 'a8', body: '○ asking-fork', columns: 40 } } as any)
+  expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeDefined()
+  expect(reads.filter(one => one === 'board')).toEqual([])
+  expect(reads).toContain('boardRev')
+  await spawn($, 'b9', 'other-fork: other')
+  await settle()
+  expect(await ui.find({ type: 'Text', text: /other-fork/ })).toBeDefined()
+  await row.unmount()
+  await band.unmount()
+  await ui.unmount()
+})
+
 test("a fork's tool calls redraw the board's detail of it, never every drawing of the switchboard", async ($, on) => {
   const panes: string[] = []
   const ticks: string[] = []
   engine(on, [], panes)
-  on('clock.after', () => new Promise(() => {}))
+  on('clock.after', () => ({ value: undefined }))
   on('tool.call', () => ({ result: 'ok' }))
   on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
   on('state.set', (_: unknown, e: any, next: any) => {

@@ -122,6 +122,7 @@ declare module 'claude-code' {
       pageCursor: string
       pageNoting: string
       detailTick: number
+      boardRev: number
       typedKey: string
     }
   }
