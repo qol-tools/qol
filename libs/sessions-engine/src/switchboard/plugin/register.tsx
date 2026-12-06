@@ -2188,6 +2188,7 @@ const judgeNow = async ($: EngineInterface, pageId: string, item: string, verdic
     if ((await read($, pageNoting)) !== check.id) noteDraft = ''
     await update($, pageNoting, () => check.id)
     $.ui.invalidate('ui.render')
+    await openBoard($, escArmed, true).catch(() => undefined)
     void $.ui.focus({ requestId: PANE, key: NOTE_KEY }).catch(() => undefined)
     return
   }

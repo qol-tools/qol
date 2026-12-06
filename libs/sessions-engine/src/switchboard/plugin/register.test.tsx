@@ -104,7 +104,7 @@ type Answer = (e: any) => { isDelivered: boolean; reason?: string }
 
 const described = new Map<string, string>()
 
-const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Spawned[] = [], store = new Map<string, unknown>(), answer: Answer = () => ({ isDelivered: true }), hidden = new Set<string>(), rows = { isCapped: false }, clock = { now: 1_800_000_000_000 }) => {
+const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Spawned[] = [], store = new Map<string, unknown>(), answer: Answer = () => ({ isDelivered: true }), hidden = new Set<string>(), rows = { isCapped: false }, clock = { now: 1_800_000_000_000 }, opens: { id: string; focus?: true }[] = []) => {
   on('agent.spawn', (_: unknown, e: Spawned) => {
     spawned.push({ prompt: e.prompt, description: e.description, ...(e.model === undefined ? {} : { model: e.model }), ...(e.cwd === undefined ? {} : { cwd: e.cwd }) })
     const fork = /^Project: \/work\nLauncher: [^\n]*\nfork (\S+)$/.exec(e.prompt)
@@ -135,7 +135,8 @@ const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Sp
   on('clock.every', () => ({ value: undefined }))
   on('clock.now', () => ({ value: clock.now }))
   const open = new Set<string>()
-  on('ui.open', (_: unknown, e: { id: string; closeOnEscape?: true }) => {
+  on('ui.open', (_: unknown, e: { id: string; closeOnEscape?: true; focus?: true }) => {
+    opens.push(e)
     panes.push(`open ${e.id}${(e as { closeOnEscape?: true }).closeOnEscape === true ? ' esc' : ''}`)
     open.add(e.id)
     return { value: { isPlaced: true } }
@@ -6045,9 +6046,10 @@ const testPage = (owner: string) => ({
 
 const pagesBoard = (on: any, sent: any[], page: any, isClearRefused = false, answer: Answer = () => ({ isDelivered: true }), held?: Promise<void>) => {
   const runs: string[][] = []
+  const opens: { id: string; focus?: true }[] = []
   const live = { page, set_ms: 1, updated_ms: 1, answers: [] as any[] }
   let listing = [{ name: `${page.id}.json`, kind: 'file', size: 1, mtimeMs: 1, isLink: false }]
-  engine(on, sent, [], [], new Map(), answer)
+  engine(on, sent, [], [], new Map(), answer, undefined, undefined, undefined, opens)
   on('env.get', (_: unknown, e: { name: string }) => ({
     value: e.name === 'QOL_CLI_SESSIONS' ? '/bin/qol-cli-sessions' : e.name === 'QOL_SWITCHBOARD_PAGES' ? '/data/pages' : undefined,
   }))
@@ -6073,7 +6075,7 @@ const pagesBoard = (on: any, sent: any[], page: any, isClearRefused = false, ans
     live.answers = []
     listing = [{ ...listing[0]!, size: listing[0]!.size + 1 }]
   }
-  return Object.assign(runs, { refile })
+  return Object.assign(runs, { refile, opens })
 }
 
 test("the fork in view's page sits over the rule and the fork list, with no tab to switch, and its keys own the digits: p records a pass and moves on, f holds the note for the next message to the fork, and the fork's row carries the page's count", async ($, on) => {
@@ -6516,9 +6518,10 @@ test('a handed-over fork claims its session record in the call, so the reply nam
   expect(spawned[1]?.description).toBe('board-test-pages: Board test page fixes')
 })
 
-test('a click on pass, fail or skip in a check row answers that row, with no key and no pick first', async ($, on) => {
+test('a click on pass, fail or skip in a check row answers that row, with no key and no pick first, and a click on fail asks for the keys so the note can be typed', async ($, on) => {
   const sent: any[] = []
   const runs = pagesBoard(on, sent, testPage('t8-fork'))
+  const { opens } = runs
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 't8', 't8-fork: a fork')
   await settle()
@@ -6532,7 +6535,9 @@ test('a click on pass, fail or skip in a check row answers that row, with no key
   expect(runs).toContainEqual(['answer', '--id', 'retail-test', '--item', 'grip', '--verdict', 'skip'])
   expect(runs.some(run => run.includes('hip'))).toBe(false)
 
+  opens.length = 0
   await ui.press({ key: 'verdict-fail-hip' })
+  expect(opens.map(one => [one.id, one.focus])).toEqual([['board', true]])
   await ui.input({ key: 'note', text: 'the beam drifts', kind: 'submit' })
   expect(runs).toContainEqual(['answer', '--id', 'retail-test', '--item', 'hip', '--verdict', 'fail', '--note', 'the beam drifts'])
   expect(sent).toHaveLength(0)
