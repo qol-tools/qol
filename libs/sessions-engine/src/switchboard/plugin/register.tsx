@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, PromptAutocompleteSuggestion, PromptDecoration, Register, UiOpenResult } from 'claude-code'
 
-import type { Account, Accounts, ActionKind, Check, CheckResult, Doing, Entry, Kind, Lit, LivePage, ModelChoice, ModelSeen, Page, PageAnswer, PageBlock, Pull, PullDetail, PullState, RunState, Stated, StrayPull, Tone, Verdict } from '../types'
+import type { Account, Accounts, ActionKind, Check, CheckResult, Doing, Entry, HeldFail, Kind, Lit, LivePage, ModelChoice, ModelSeen, Page, PageAnswer, PageBlock, Pull, PullDetail, PullState, RunState, Stated, StrayPull, Tone, Verdict } from '../types'
 
 const PROJECT = /^\s*Project:\s*(.+?)\s*$/
 const MODEL_LINE = /^\s*Model:\s*([A-Za-z0-9][\w.[\]-]*)\s*$/
@@ -255,6 +255,7 @@ const closedShown = atom({ plugin: 'qol-switchboard', key: 'closedShown' } as co
 const pages = atom({ plugin: 'qol-switchboard', key: 'pages' } as const, [] as LivePage[])
 const pageCursor = atom({ plugin: 'qol-switchboard', key: 'pageCursor' } as const, '')
 const pageNoting = atom({ plugin: 'qol-switchboard', key: 'pageNoting' } as const, '')
+const heldFails = atom({ plugin: 'qol-switchboard', key: 'heldFails' } as const, [] as HeldFail[])
 
 type Filing = { kind: Kind; headline: string; recommend?: string }
 type Needs = Pick<Entry, 'kind' | 'ask' | 'recommend' | 'isAssumed'>
@@ -2002,8 +2003,8 @@ export const VERDICT_LOOK: Record<Verdict | 'untested', { icon: string; label: s
   skip: { icon: '–', label: 'skipped' },
 }
 const VERDICTS: Verdict[] = ['pass', 'fail', 'skip']
-const FAIL_NOT_SENT = 'fail · not sent'
-const STATUS_WIDTH = Math.max(FAIL_NOT_SENT.length, ...Object.values(VERDICT_LOOK).map(look => look.label.length))
+const FAIL_HELD = 'fail · held'
+const STATUS_WIDTH = Math.max(FAIL_HELD.length, ...Object.values(VERDICT_LOOK).map(look => look.label.length))
 const NOTE_LABEL = 'note ›'
 const NOTE_ROWS_MAX = 10
 
@@ -2075,16 +2076,51 @@ export const livePagesOf = (rows: readonly Entry[], all: readonly LivePage[]): L
 export const frontPageOf = (livePages: readonly LivePage[], family: ReadonlySet<string>): LivePage | undefined =>
   livePages.filter(live => family.has(live.page.owner)).reduce<LivePage | undefined>((newest, live) => (newest === undefined || live.set_ms >= newest.set_ms ? live : newest), undefined)
 
-export const failSaid = (page: Page, check: Check, note: string): string => fromUser(`${page.title}: check ${check.id} failed (${check.text})${note === '' ? '.' : `: ${note}`}`)
+export const failLine = (page: Page, check: Check, note: string): string => `${page.title}: check ${check.id} failed (${check.text})${note === '' ? '.' : `: ${note}`}`
 
-export const actionSaid = (page: Page, label: string): string => fromUser(`${page.title}: ${label}`)
 
 let pagesListed: string | undefined
 let isPaging = false
 const pagesSeen = new Set<string>()
 const seenKey = (live: LivePage): string => `${live.page.id}@${live.set_ms}`
-const unsentFails = new Set<string>()
-const failKey = (pageId: string, item: string): string => `${pageId}\n${item}`
+const HELD_KEY = 'heldFails'
+let isHeldLoaded = false
+
+const isHeldFail = (value: unknown): value is HeldFail =>
+  typeof value === 'object' && value !== null && ['owner', 'page', 'item', 'line'].every(field => typeof (value as Record<string, unknown>)[field] === 'string')
+
+const heldNow = async ($: EngineInterface): Promise<HeldFail[]> => {
+  if (!isHeldLoaded) {
+    isHeldLoaded = true
+    const saved: unknown = await $.store.get(HELD_KEY).catch(() => undefined)
+    if (Array.isArray(saved)) await update($, heldFails, () => saved.filter(isHeldFail))
+  }
+  return read($, heldFails)
+}
+
+const changeHeld = async ($: EngineInterface, change: (all: HeldFail[]) => HeldFail[]): Promise<void> => {
+  await heldNow($)
+  await update($, heldFails, change)
+  await $.store.set(HELD_KEY, await read($, heldFails)).catch(() => undefined)
+}
+
+const isHeldCheck = (one: HeldFail, page: string, item: string): boolean => one.page === page && one.item === item
+
+const dropHeld = async ($: EngineInterface, page: string, item: string): Promise<void> => {
+  if ((await heldNow($)).some(one => isHeldCheck(one, page, item))) await changeHeld($, all => all.filter(one => !isHeldCheck(one, page, item)))
+}
+
+const takeHeld = async ($: EngineInterface, owner: string): Promise<HeldFail[]> => {
+  const taken = (await heldNow($)).filter(one => one.owner === owner)
+  if (taken.length > 0) await changeHeld($, all => all.filter(one => one.owner !== owner))
+  return taken
+}
+
+const holdAgain = async ($: EngineInterface, taken: HeldFail[]): Promise<void> => {
+  if (taken.length > 0) await changeHeld($, all => [...taken.filter(one => !all.some(other => isHeldCheck(other, one.page, one.item))), ...all])
+}
+
+export const withHeld = (message: string, taken: readonly HeldFail[]): string => (taken.length === 0 ? message : `${message}\n\n${taken.map(one => one.line).join('\n')}`)
 
 export const refreshPages = async ($: EngineInterface): Promise<void> => {
   if (isPaging) return
@@ -2104,6 +2140,7 @@ export const refreshPages = async ($: EngineInterface): Promise<void> => {
     const orphans = new Set(listed.filter(live => isOrphan(rows, live, unfinished)).map(live => live.page.owner))
     let isCleared = true
     for (const owner of orphans) if ((await verbExec($, 'page', 'clear', ['--owner', owner]))?.exitCode !== 0) isCleared = false
+    if ((await heldNow($)).some(one => orphans.has(one.owner))) await changeHeld($, all => all.filter(one => !orphans.has(one.owner)))
     const all = listed.filter(live => !orphans.has(live.page.owner))
     if (isCleared) pagesListed = listing
     const fresh = all.filter(live => !pagesSeen.has(seenKey(live)))
@@ -2164,6 +2201,7 @@ const judgeNow = async ($: EngineInterface, pageId: string, item: string, verdic
     ...(next === undefined ? [] : [update($, pageCursor, () => next.id)]),
   ])
   if (next !== undefined) void $.ui.focus({ requestId: PANE, key: `${ITEM_PREFIX}${next.id}` }).catch(() => undefined)
+  await dropHeld($, live.page.id, check.id)
   const stored = await answerItem($, live, check.id, verdict)
   if (stored !== undefined) return
   await update($, pages, all => all.map(one => (one.page.id === live.page.id ? withAnswers(one, live.answers.filter(other => other.item === check.id)) : one)))
@@ -2188,23 +2226,15 @@ export const sendFail = async ($: EngineInterface, live: LivePage, check: Check,
   }
   noteDraft = ''
   await update($, pageNoting, () => '')
-  const key = failKey(stored.page.id, check.id)
-  unsentFails.delete(key)
-  const lost = () => {
-    unsentFails.add(key)
-    $.ui.toast(`${check.text}: the note did not reach ${stored.page.owner}.`)
-    $.ui.invalidate('ui.render')
-  }
-  const refused = await tellOwner($, stored, failSaid(stored.page, check, note), lost)
-  if (refused !== undefined) {
-    unsentFails.add(key)
-    $.ui.toast(refused)
-  }
+  await changeHeld($, all => [...all.filter(one => !isHeldCheck(one, stored.page.id, check.id)), { owner: stored.page.owner, page: stored.page.id, item: check.id, line: failLine(stored.page, check, note) }])
   $.ui.invalidate('ui.render')
 }
 
 export const pressAction = async ($: EngineInterface, live: LivePage, label: string): Promise<void> => {
-  const refused = await tellOwner($, live, actionSaid(live.page, label))
+  const taken = await takeHeld($, live.page.owner)
+  const lost = () => void holdAgain($, taken).then(() => $.ui.invalidate('ui.render'))
+  const refused = await tellOwner($, live, fromUser(withHeld(`${live.page.title}: ${label}`, taken)), lost)
+  if (refused !== undefined) lost()
   $.ui.toast(refused ?? `Sent to ${live.page.owner}: ${label}`)
 }
 
@@ -4070,15 +4100,17 @@ const sendTyped = async ($: EngineInterface, at: Typed, isMain: boolean): Promis
     const noted = noteSent(at.entry.agentId, clipSaid(plainText(at.message)), before, await $.clock.now())
     const note = { text: noted.text, anchor: [...before].reverse().find(row => !row.isUser)?.text ?? '' }
     const key = keyOf(at.entry)
+    const taken = await takeHeld($, key)
     forget = () => {
       forgetSent(at.entry.agentId, noted)
       void forgetSentLog($, key, note).catch(() => {})
+      void holdAgain($, taken).catch(() => {})
     }
     if (fetched !== undefined) await noteSentLog($, key, note).catch(() => {})
     if (isMain) void refreshWriting($, at.entry.agentId).catch(() => {})
     const hooked = await promptHooks($, at.entry, at.message)
     if (hooked.block !== undefined) return notSent($, at, hooked.block, forget, isMain)
-    const said = withHookContext(fromUser(at.message), hooked.context)
+    const said = withHookContext(fromUser(withHeld(at.message, taken)), hooked.context)
     await sayAsUser($, at.entry, said, forget)
   } catch (error) {
     return notSent($, at, error instanceof Error ? error.message : String(error), forget, isMain)
@@ -5079,7 +5111,8 @@ export const register: Register = on => {
         return dropAs(printable(hooked.block))
       }
       await answered($, own.agentId).catch(() => undefined)
-      return next({ ...e, text, ...(hooked.context.length === 0 ? {} : { context: [...(e.context ?? []), ...hooked.context] }) })
+      const taken = await takeHeld($, keyOf(own)).catch(() => [])
+      return next({ ...e, text: withHeld(text, taken), ...(hooked.context.length === 0 ? {} : { context: [...(e.context ?? []), ...hooked.context] }) })
     }
     if (viewing !== undefined && typed !== undefined && typed.message === '') {
       clearBox($, typedSince(e.text))
@@ -5592,6 +5625,7 @@ export const register: Register = on => {
     const shownPage = frontPageOf(livePages, focusedFamily)
     const cursor = await read($, pageCursor)
     const noting = await read($, pageNoting)
+    const held = await heldNow($)
     const pageTail = (entry: Entry) => {
       const counted = livePages.filter(live => live.page.owner === keyOf(entry)).map(pageCount)
       const total = counted.reduce((sum, one) => sum + one.total, 0)
@@ -6184,7 +6218,7 @@ export const register: Register = on => {
     const hasSubs = list.some(entry => parentOf(list, entry) !== undefined)
     const keys = `digit opens a fork${hasSubs ? ' · letter opens a sub-fork' : ''}${closedFoldable > 0 ? ` · ${CLOSED_KEY} ${isClosedShown ? 'hides' : 'shows'} the closed forks` : ''} · tab walks${target === undefined ? '' : ' · tab to model or effort, arrows and enter pick'} · x closes · esc back to the prompt`
     const shownChecks = shownPage === undefined ? [] : checksOf(shownPage.page)
-    const pageKeys = noting !== '' ? '↵ send to the fork · esc then d drops the note · x closes' : `${shownChecks.length > 0 ? 'digit or tab picks a check · ' : ''}x closes · esc back to the prompt`
+    const pageKeys = noting !== '' ? '↵ keeps the note for your next message to the fork · esc then d drops it · x closes' : `${shownChecks.length > 0 ? 'digit or tab picks a check · ' : ''}x closes · esc back to the prompt`
     const boardKeys = shownPage !== undefined ? pageKeys : keys
     const help = isFocused && (
       <Box key="help" flexDirection="row" gap={2}>
@@ -6237,7 +6271,7 @@ export const register: Register = on => {
         digit += 1
         const answer = answerOf(live, check.id)
         const verdict = answer?.verdict ?? 'untested'
-        const look = verdict === 'fail' && unsentFails.has(failKey(page.id, check.id)) ? { ...VERDICT_LOOK.fail, label: FAIL_NOT_SENT } : VERDICT_LOOK[verdict]
+        const look = verdict === 'fail' && held.some(one => isHeldCheck(one, page.id, check.id)) ? { ...VERDICT_LOOK.fail, label: FAIL_HELD } : VERDICT_LOOK[verdict]
         const isPicked = check.id === picked?.id
         const tone = look.color === undefined ? { dimColor: true } : { color: look.color }
         const note = verdict === 'fail' && noting !== check.id ? (answer?.note ?? '') : ''

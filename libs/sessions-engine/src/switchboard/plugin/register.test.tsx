@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
+import { backAtRestart, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -6076,7 +6076,7 @@ const pagesBoard = (on: any, sent: any[], page: any, isClearRefused = false, ans
   return Object.assign(runs, { refile })
 }
 
-test("the fork in view's page sits over the rule and the fork list, with no tab to switch, and its keys own the digits: p records a pass and moves on, f sends the note to the fork as the user's words, and the fork's row carries the page's count", async ($, on) => {
+test("the fork in view's page sits over the rule and the fork list, with no tab to switch, and its keys own the digits: p records a pass and moves on, f holds the note for the next message to the fork, and the fork's row carries the page's count", async ($, on) => {
   const sent: any[] = []
   const runs = pagesBoard(on, sent, testPage('t1-fork'))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -6109,12 +6109,14 @@ test("the fork in view's page sits over the rule and the fork list, with no tab 
   await ui.press({ key: 'verdict-fail' })
   await ui.input({ key: 'note', text: 'the grip floats', kind: 'submit' })
   expect(runs).toContainEqual(['answer', '--id', 'retail-test', '--item', 'grip', '--verdict', 'fail', '--note', 'the grip floats'])
-  expect(sent.map(one => one.to)).toEqual(['t1'])
-  expect(JSON.stringify(sent[0])).toContain('Retail test: check grip failed (Grip pose): the grip floats')
+  expect(sent).toHaveLength(0)
+  expect(await ui.find({ type: 'Text', text: 'fail · held' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '1 pass · 1 fail · 0 left' })).toBeDefined()
 
   await ui.press({ key: 'action-rebuild' })
-  expect(JSON.stringify(sent[1])).toContain('Retail test: Rebuild the pak')
+  expect(sent.map(one => one.to)).toEqual(['t1'])
+  expect(sent[0].text).toBe(fromUser('Retail test: Rebuild the pak\n\nRetail test: check grip failed (Grip pose): the grip floats'))
+  expect(await ui.find({ type: 'Text', text: 'fail · sent' })).toBeDefined()
 
   expect(await ui.find({ type: 'Text', text: '0 left · 1 failed' })).toBeDefined()
   expect(await boardLines(ui)).toContain(rowText('   ● t1-fork  0 left · 1 failed', '', 'working'))
@@ -6134,12 +6136,14 @@ test('a page whose owner is not an open fork on the board never shows, and the b
   await ui.unmount()
 })
 
-test('a page counts its checks, and the words a fail and an action send name the page and read as the user', () => {
+test('a page counts its checks, and a held fail names the page and its check under the message it goes with', () => {
   const page = testPage('t1-fork') as any
   const live = { page, set_ms: 1, updated_ms: 1, answers: [{ item: 'hip', verdict: 'skip', at_ms: 1 }] } as any
   expect(pageCount(live)).toEqual({ total: 2, pass: 0, fail: 0, left: 1 })
-  expect(failSaid(page, { id: 'grip', text: 'Grip pose' }, '')).toBe(fromUser('Retail test: check grip failed (Grip pose).'))
-  expect(actionSaid(page, 'Rebuild the pak')).toBe(fromUser('Retail test: Rebuild the pak'))
+  const line = failLine(page, { id: 'grip', text: 'Grip pose' }, '')
+  expect(line).toBe('Retail test: check grip failed (Grip pose).')
+  expect(withHeld('done', [])).toBe('done')
+  expect(withHeld('done', [{ owner: 't1-fork', page: 'retail-test', item: 'grip', line }, { owner: 't1-fork', page: 'retail-test', item: 'hip', line: 'second' }])).toBe(`done\n\n${line}\nsecond`)
   const open = { agentId: 'a', name: 't1-fork: a fork', key: 't1-fork' } as any
   expect(livePagesOf([open], [live])).toHaveLength(1)
   expect(livePagesOf([{ ...open, isClosed: true }], [live])).toHaveLength(0)
@@ -6167,24 +6171,68 @@ test("a page whose owner has no row or has ended is taken down, so dead pages ne
   await ui.unmount()
 })
 
-test('a fail note that does not reach its fork reads not sent on its check', async ($, on) => {
+test('a held fail note goes with the next message typed to its fork, stays held when that message is not sent, and a pass on its check takes it back', async ($, on) => {
   const sent: any[] = []
-  pagesBoard(on, sent, testPage('t6-fork'), false, () => ({ isDelivered: false, reason: "The user doesn't want to take this action right now." }))
-  const timers: (() => void)[] = []
-  on('clock.after', () => new Promise(resolve => timers.push(() => resolve({ value: undefined }))))
+  let isRefused = true
+  pagesBoard(on, sent, testPage('t6-fork'), false, () => (isRefused ? { isDelivered: false, reason: 'busy' } : { isDelivered: true }))
+  on('clock.after', () => ({ value: undefined }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 't6', 't6-fork: a fork')
   await settle()
   await refreshPages($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 't6' } } })
+  const inView = () => $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 't6' } } })
+  const toMain = async (shown: { unmount: () => Promise<void> }) => {
+    await shown.unmount()
+    await (await $.ui.mount({ ...PANE, surface: 'terminal' })).unmount()
+  }
+  const ui = await inView()
   await ui.press({ key: 'verdict-fail' })
   await ui.input({ key: 'note', text: 'the light is off', kind: 'submit' })
   await settle()
-  expect(await ui.find({ type: 'Text', text: 'fail · sent' })).toBeDefined()
-  for (const fire of timers.splice(0)) fire()
+  expect(sent).toHaveLength(0)
+  expect(await ui.find({ type: 'Text', text: 'fail · held' })).toBeDefined()
+  await toMain(ui)
+  const held = 'Retail test: check hip failed (Hip light): the light is off'
+  await typed($, 't6-fork how is it going')
   await settle()
-  expect(await ui.find({ type: 'Text', text: 'fail · not sent' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'fail · sent' })).toBeUndefined()
+  expect(sent.some(one => String(one.text).includes(held))).toBe(true)
+  const back = await inView()
+  expect(await back.find({ type: 'Text', text: 'fail · held' })).toBeDefined()
+  await toMain(back)
+  isRefused = false
+  sent.length = 0
+  await typed($, 't6-fork try again')
+  await settle()
+  expect(sent.filter(one => String(one.text).includes(held))).toHaveLength(1)
+  expect(sent.find(one => String(one.text).includes(held))?.text).toContain(fromUser(`try again\n\n${held}`))
+  sent.length = 0
+  await typed($, 't6-fork and once more')
+  expect(sent.some(one => String(one.text).includes(held))).toBe(false)
+  const again = await inView()
+  await again.press({ key: 'verdict-fail-grip' })
+  await again.input({ key: 'note', text: 'the grip floats', kind: 'submit' })
+  await again.press({ key: 'verdict-pass-grip' })
+  await settle()
+  await toMain(again)
+  sent.length = 0
+  await typed($, 't6-fork last one')
+  expect(sent.some(one => String(one.text).includes('the grip floats'))).toBe(false)
+})
+
+test('a held fail note goes with a prompt typed in its fork\'s own view, and only once', async ($, on) => {
+  const sent: any[] = []
+  pagesBoard(on, sent, testPage('t7-fork'))
+  on('clock.after', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 't7', 't7-fork: a fork')
+  await settle()
+  await refreshPages($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 't7' } } })
+  await ui.press({ key: 'verdict-fail' })
+  await ui.input({ key: 'note', text: 'the light is off', kind: 'submit' })
+  await settle()
+  expect((await typed($, 'looks fine otherwise')).text).toBe('looks fine otherwise\n\nRetail test: check hip failed (Hip light): the light is off')
+  expect((await typed($, 'next')).text).toBe('next')
   await ui.unmount()
 })
 
@@ -6487,7 +6535,8 @@ test('a click on pass, fail or skip in a check row answers that row, with no key
   await ui.press({ key: 'verdict-fail-hip' })
   await ui.input({ key: 'note', text: 'the beam drifts', kind: 'submit' })
   expect(runs).toContainEqual(['answer', '--id', 'retail-test', '--item', 'hip', '--verdict', 'fail', '--note', 'the beam drifts'])
-  expect(JSON.stringify(sent[0])).toContain('Retail test: check hip failed')
+  expect(sent).toHaveLength(0)
+  expect(await ui.find({ type: 'Text', text: 'fail · held' })).toBeDefined()
 
   await ui.press({ key: 'verdict-pass-hip' })
   expect(runs).toContainEqual(['answer', '--id', 'retail-test', '--item', 'hip', '--verdict', 'pass'])
