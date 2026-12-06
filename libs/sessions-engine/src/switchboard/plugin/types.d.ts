@@ -94,6 +94,8 @@ export type PageAnswer = { item: string; verdict: Verdict; note?: string; at_ms:
 
 export type LivePage = { page: Page; set_ms: number; updated_ms: number; answers: PageAnswer[] }
 
+export type HeldFail = { owner: string; page: string; item: string; line: string }
+
 declare module 'claude-code' {
   interface PluginState {
     'qol-switchboard': {
@@ -103,6 +105,7 @@ declare module 'claude-code' {
       writingTo: string
       writingSaid: { isUser: boolean; text: string }[]
       pullDetails: Record<string, PullDetail>
+      strayPulls: Record<string, StrayPull[]>
       modelChoices: Record<string, ModelChoice>
       modelsSeen: Record<string, ModelSeen>
       forkStates: Record<string, RunState>
@@ -120,6 +123,10 @@ declare module 'claude-code' {
       pageShown: string
       pageCursor: string
       pageNoting: string
+      heldFails: HeldFail[]
+      detailTick: number
+      boardRev: number
+      typedKey: string
     }
   }
 }

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, actionSaid, failSaid, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
+import { backAtRestart, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -68,7 +68,11 @@ const promptBand = (isFullscreen: boolean) =>
 const runBoard = ($: any) =>
   $.command.run({ command: 'board', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
 
-const typed = ($: any, text: string, kind = 'composer') => $.prompt.submit({ text, wait: false, origin: { kind } })
+const typed = async ($: any, text: string, kind = 'composer') => {
+  const result = await $.prompt.submit({ text, wait: false, origin: { kind } })
+  if (typeof result?.drop === 'string' && result.drop.startsWith('→ ')) await delivered()
+  return result
+}
 
 const notification = (agentId: string, name: string, result: string) =>
   `<task-notification>\n<task-id>${agentId}</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>Agent "${name}" finished</summary>\n<note>A task-notification fires each time this agent stops.</note>\n<result>${result}</result>\n<usage><subagent_tokens>10</subagent_tokens></usage>\n</task-notification>`
@@ -100,7 +104,7 @@ type Answer = (e: any) => { isDelivered: boolean; reason?: string }
 
 const described = new Map<string, string>()
 
-const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Spawned[] = [], store = new Map<string, unknown>(), answer: Answer = () => ({ isDelivered: true }), hidden = new Set<string>(), rows = { isCapped: false }, clock = { now: 1_800_000_000_000 }) => {
+const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Spawned[] = [], store = new Map<string, unknown>(), answer: Answer = () => ({ isDelivered: true }), hidden = new Set<string>(), rows = { isCapped: false }, clock = { now: 1_800_000_000_000 }, opens: { id: string; focus?: true }[] = []) => {
   on('agent.spawn', (_: unknown, e: Spawned) => {
     spawned.push({ prompt: e.prompt, description: e.description, ...(e.model === undefined ? {} : { model: e.model }), ...(e.cwd === undefined ? {} : { cwd: e.cwd }) })
     const fork = /^Project: \/work\nLauncher: [^\n]*\nfork (\S+)$/.exec(e.prompt)
@@ -131,7 +135,8 @@ const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Sp
   on('clock.every', () => ({ value: undefined }))
   on('clock.now', () => ({ value: clock.now }))
   const open = new Set<string>()
-  on('ui.open', (_: unknown, e: { id: string; closeOnEscape?: true }) => {
+  on('ui.open', (_: unknown, e: { id: string; closeOnEscape?: true; focus?: true }) => {
+    opens.push(e)
     panes.push(`open ${e.id}${(e as { closeOnEscape?: true }).closeOnEscape === true ? ' esc' : ''}`)
     open.add(e.id)
     return { value: { isPlaced: true } }
@@ -1554,6 +1559,10 @@ test('a terminal session comes back as a fork with its own conversation once, an
 
 const settle = async () => {
   for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setTimeout(resolve, 0))
+}
+
+const delivered = async () => {
+  for (let round = 0; round < 10; round += 1) await settle()
 }
 
 const renderBand = async ($: any) => {
@@ -4283,6 +4292,149 @@ test('the fork chat names the fork state, says what it works on, and the board m
   await ui.unmount()
 })
 
+test('a message typed to a fork leaves the prompt before the fork takes it, so the next prompt never waits behind it, and each fork gets its messages in order', async ($, on) => {
+  const sent: any[] = []
+  const held: Array<() => void> = []
+  engine(on, sent, [], [], new Map(), (() => new Promise(resolve => held.push(() => resolve({ isDelivered: true })))) as any)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'b9', 'other-fork: other')
+  sent.length = 0
+  const submit = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+  expect((await submit('asking-fork first')).drop).toBe('→ asking-fork')
+  expect((await submit('asking-fork second')).drop).toBe('→ asking-fork')
+  expect((await submit('other-fork third')).drop).toBe('→ other-fork')
+  expect((await submit('what is running?')).text).toBe('what is running?')
+  await delivered()
+  const to = (one: any) => (typeof one.to === 'string' ? one.to : one.to.agentId)
+  expect(sent.map(one => [to(one), typedByUser(one.text)])).toEqual([
+    ['a8', 'first'],
+    ['b9', 'third'],
+  ])
+  held.splice(0).forEach(release => release())
+  await delivered()
+  expect(sent.map(one => [to(one), typedByUser(one.text)])).toEqual([
+    ['a8', 'first'],
+    ['b9', 'third'],
+    ['a8', 'second'],
+  ])
+  held.splice(0).forEach(release => release())
+})
+
+test('a message whose send breaks after the prompt let it go says so in a toast and leaves no sent line in the fork chat', async ($, on) => {
+  const sent: any[] = []
+  const panes: string[] = []
+  engine(on, sent, panes)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
+  let isBroken = false
+  on('state.get', async (_: unknown, e: any, next: any) => (isBroken && e.plugin === 'qol-switchboard' && e.key === 'freshReply' ? { deny: 'the state store is gone' } : next(e)))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  expect((await typed($, 'asking-fork teal')).drop).toBe('→ asking-fork')
+  sent.length = 0
+  isBroken = true
+  expect((await typed($, 'asking-fork amber')).drop).toBe('→ asking-fork')
+  isBroken = false
+  expect(sent).toEqual([])
+  expect(panes.filter(one => one.startsWith('toast ')).join('\n')).toContain('Not sent to asking-fork: ')
+  expect(await forkChat($, panes)).not.toContain('amber')
+})
+
+test('an older row of the fork chat stays empty while the newest row follows the fork, also as new words come in', async ($, on) => {
+  const panes: string[] = []
+  engine(on, [], panes)
+  const timers: Array<() => void> = []
+  on('clock.after', () => new Promise(resolve => timers.push(() => resolve({ value: undefined }))))
+  const said = [{ role: 'assistant', text: 'Amber or teal?' }]
+  on('session.messages', () => ({ value: [...said] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await typed($, 'asking-fork teal')
+  timers.length = 0
+  await $.session.append({ message: { type: 'system', content: [{ type: 'text', text: 'Prompt dropped by a hook: x' }] }, door: 'notice', origin: { kind: 'engine' } })
+  timers.splice(0).forEach(resolve => resolve())
+  await new Promise(resolve => setTimeout(resolve, 10))
+  const [older, newest] = focusIds(panes) as [string, string]
+  expect(newest).toBeDefined()
+  const live = await $.ui.mount(placedRow(newest))
+  const old = await $.ui.mount(placedRow(older))
+  timers.splice(0).forEach(resolve => resolve())
+  await settle()
+  expect(await live.find({ type: 'Markdown', text: 'Amber or teal?' })).toBeDefined()
+  expect(await old.find({ type: 'Markdown' })).toBeUndefined()
+  said.push({ role: 'assistant', text: 'Teal it is.' })
+  await $.turn.complete({ turnId: 'reply-1', agentId: 'a8', answer: 'Teal it is.', durationMs: 1, isAborted: false, reason: 'done' })
+  await settle()
+  expect(await live.find({ type: 'Markdown', text: 'Teal it is.' })).toBeDefined()
+  expect(await old.find({ type: 'Markdown' })).toBeUndefined()
+  await old.unmount()
+  await live.unmount()
+})
+
+test('the board, the band, the fork chat and the agent list rows draw without fetching the whole board, from a revision they follow', async ($, on) => {
+  const panes: string[] = []
+  engine(on, [], panes)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
+  const reads: string[] = []
+  on('state.get', async (_: unknown, e: any, next: any) => {
+    if (e.plugin === 'qol-switchboard' && (e.key === 'board' || e.key === 'boardRev')) reads.push(e.key)
+    return next(e)
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await typed($, 'qols board')
+  await typed($, 'asking-fork teal')
+  await settle()
+  reads.length = 0
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const band = await $.ui.mount(promptBand(true))
+  const row = await $.ui.mount({ plugin: 'qol-switchboard', surface: 'terminal', component: 'AgentRow', props: { id: 'a8', body: '○ asking-fork', columns: 40 } } as any)
+  expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeDefined()
+  expect(reads.filter(one => one === 'board')).toEqual([])
+  expect(reads).toContain('boardRev')
+  await spawn($, 'b9', 'other-fork: other')
+  await settle()
+  expect(await ui.find({ type: 'Text', text: /other-fork/ })).toBeDefined()
+  await row.unmount()
+  await band.unmount()
+  await ui.unmount()
+})
+
+test("a fork's tool calls redraw the board's detail of it, never every drawing of the switchboard", async ($, on) => {
+  const panes: string[] = []
+  const ticks: string[] = []
+  engine(on, [], panes)
+  on('clock.after', () => ({ value: undefined }))
+  on('tool.call', () => ({ result: 'ok' }))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
+  on('state.set', (_: unknown, e: any, next: any) => {
+    if (e.plugin === 'qol-switchboard' && e.key === 'detailTick') ticks.push(e.key)
+    return next(e)
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'b9', 'other-fork: other')
+  await typed($, 'qols board')
+  await typed($, 'asking-fork teal')
+  await $.turn.start({ turnId: 'work-1', agentId: 'a8', text: 'teal' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await $.tool.call({ tool: 'Bash', agentId: 'a8', command: 'bun test', description: 'Run the tests' })
+  await settle()
+  ticks.length = 0
+  await $.tool.call({ tool: 'Grep', agentId: 'b9', pattern: 'amber' })
+  await settle()
+  expect(ticks).toEqual([])
+  await $.tool.call({ tool: 'Grep', agentId: 'a8', pattern: 'teal' })
+  await settle()
+  expect(ticks.length).toBeGreaterThan(0)
+  expect(await ui.find({ type: 'Text', text: 'Grep: teal' })).toBeDefined()
+  await ui.unmount()
+})
+
 test('while writing to a fork the board draws the forks and that fork, never a switchboard line, a log or the fork chat', async ($, on) => {
   const panes: string[] = []
   engine(on, [], panes)
@@ -4589,8 +4741,9 @@ const hookEngine = (on: any, runs: { argv: string[]; init: any }[], files = hook
 
 test('your prompt hooks run on the words a fork gets, typed in its view or sent from the switchboard, in its folder', async ($, on) => {
   const sent: any[] = []
+  const panes: string[] = []
   const runs: { argv: string[]; init: any }[] = []
-  engine(on, sent)
+  engine(on, sent, panes)
   hookEngine(on, runs)
   on('clock.after', () => ({ value: undefined }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -4610,8 +4763,9 @@ test('your prompt hooks run on the words a fork gets, typed in its view or sent 
   expect(sent[0].text).toContain('UserPromptSubmit hook additional context: Be terse.')
   expect(sent[0].text).toContain('UserPromptSubmit hook additional context: Design round rules.')
   expect(typedByUser(sent[0].text)).toBe('de launcher look')
-  expect((await typed($, 'asking-fork de')).drop).toBe('de <what to design>')
+  expect((await typed($, 'asking-fork de')).drop).toBe('→ asking-fork')
   expect(sent.length).toBe(1)
+  expect(panes.filter(one => one.startsWith('toast ')).join('\n')).toContain('Not sent to asking-fork: de <what to design>')
   const band = promptBand(false)
   const inFork = await $.ui.mount({ ...band, props: { ...band.props, view: { agentId: 'a9' } } })
   runs.length = 0
@@ -5892,9 +6046,10 @@ const testPage = (owner: string) => ({
 
 const pagesBoard = (on: any, sent: any[], page: any, isClearRefused = false, answer: Answer = () => ({ isDelivered: true }), held?: Promise<void>) => {
   const runs: string[][] = []
+  const opens: { id: string; focus?: true }[] = []
   const live = { page, set_ms: 1, updated_ms: 1, answers: [] as any[] }
   let listing = [{ name: `${page.id}.json`, kind: 'file', size: 1, mtimeMs: 1, isLink: false }]
-  engine(on, sent, [], [], new Map(), answer)
+  engine(on, sent, [], [], new Map(), answer, undefined, undefined, undefined, opens)
   on('env.get', (_: unknown, e: { name: string }) => ({
     value: e.name === 'QOL_CLI_SESSIONS' ? '/bin/qol-cli-sessions' : e.name === 'QOL_SWITCHBOARD_PAGES' ? '/data/pages' : undefined,
   }))
@@ -5920,10 +6075,10 @@ const pagesBoard = (on: any, sent: any[], page: any, isClearRefused = false, ans
     live.answers = []
     listing = [{ ...listing[0]!, size: listing[0]!.size + 1 }]
   }
-  return Object.assign(runs, { refile })
+  return Object.assign(runs, { refile, opens })
 }
 
-test("the fork in view's page sits over the rule and the fork list, with no tab to switch, and its keys own the digits: p records a pass and moves on, f sends the note to the fork as the user's words, and the fork's row carries the page's count", async ($, on) => {
+test("the fork in view's page sits over the rule and the fork list, with no tab to switch, and its keys own the digits: p records a pass and moves on, f holds the note for the next message to the fork, and the fork's row carries the page's count", async ($, on) => {
   const sent: any[] = []
   const runs = pagesBoard(on, sent, testPage('t1-fork'))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -5933,11 +6088,13 @@ test("the fork in view's page sits over the rule and the fork list, with no tab 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 't1' } } })
   expect(await ui.find({ type: 'Text', text: 'RETAIL TEST' })).toBeDefined()
   const drawn = await boardLines(ui)
-  const rowAt = drawn.findIndex(line => line.includes('● t1-fork'))
   const ruleAt = drawn.findIndex(line => line.startsWith('───'))
+  const rowAt = drawn.findIndex((line, at) => at > ruleAt && line.includes('● t1-fork'))
   const titleAt = drawn.findIndex(line => line.includes('RETAIL TEST'))
+  const goalAt = drawn.indexOf('Goal')
+  const sessionAt = drawn.findIndex((line, at) => at > titleAt && at < ruleAt && line.startsWith('● t1-fork'))
   expect(drawn[rowAt]).not.toMatch(/^\d: /)
-  expect([titleAt >= 0, ruleAt > titleAt, rowAt > ruleAt]).toEqual([true, true, true])
+  expect([goalAt >= 0, titleAt > goalAt, sessionAt > titleAt, ruleAt > sessionAt, rowAt > ruleAt]).toEqual([true, true, true, true, true])
   expect(drawn.some(line => line.includes('fork detail'))).toBe(false)
   expect(await ui.find({ type: 'Text', text: '0 pass · 0 fail · 2 left' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '1.4.2' })).toBeDefined()
@@ -5954,12 +6111,14 @@ test("the fork in view's page sits over the rule and the fork list, with no tab 
   await ui.press({ key: 'verdict-fail' })
   await ui.input({ key: 'note', text: 'the grip floats', kind: 'submit' })
   expect(runs).toContainEqual(['answer', '--id', 'retail-test', '--item', 'grip', '--verdict', 'fail', '--note', 'the grip floats'])
-  expect(sent.map(one => one.to)).toEqual(['t1'])
-  expect(JSON.stringify(sent[0])).toContain('Retail test: check grip failed (Grip pose): the grip floats')
+  expect(sent).toHaveLength(0)
+  expect(await ui.find({ type: 'Text', text: 'fail · held' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '1 pass · 1 fail · 0 left' })).toBeDefined()
 
   await ui.press({ key: 'action-rebuild' })
-  expect(JSON.stringify(sent[1])).toContain('Retail test: Rebuild the pak')
+  expect(sent.map(one => one.to)).toEqual(['t1'])
+  expect(sent[0].text).toBe(fromUser('Retail test: Rebuild the pak\n\nRetail test: check grip failed (Grip pose): the grip floats'))
+  expect(await ui.find({ type: 'Text', text: 'fail · sent' })).toBeDefined()
 
   expect(await ui.find({ type: 'Text', text: '0 left · 1 failed' })).toBeDefined()
   expect(await boardLines(ui)).toContain(rowText('   ● t1-fork  0 left · 1 failed', '', 'working'))
@@ -5979,12 +6138,14 @@ test('a page whose owner is not an open fork on the board never shows, and the b
   await ui.unmount()
 })
 
-test('a page counts its checks, and the words a fail and an action send name the page and read as the user', () => {
+test('a page counts its checks, and a held fail names the page and its check under the message it goes with', () => {
   const page = testPage('t1-fork') as any
   const live = { page, set_ms: 1, updated_ms: 1, answers: [{ item: 'hip', verdict: 'skip', at_ms: 1 }] } as any
   expect(pageCount(live)).toEqual({ total: 2, pass: 0, fail: 0, left: 1 })
-  expect(failSaid(page, { id: 'grip', text: 'Grip pose' }, '')).toBe(fromUser('Retail test: check grip failed (Grip pose).'))
-  expect(actionSaid(page, 'Rebuild the pak')).toBe(fromUser('Retail test: Rebuild the pak'))
+  const line = failLine(page, { id: 'grip', text: 'Grip pose' }, '')
+  expect(line).toBe('Retail test: check grip failed (Grip pose).')
+  expect(withHeld('done', [])).toBe('done')
+  expect(withHeld('done', [{ owner: 't1-fork', page: 'retail-test', item: 'grip', line }, { owner: 't1-fork', page: 'retail-test', item: 'hip', line: 'second' }])).toBe(`done\n\n${line}\nsecond`)
   const open = { agentId: 'a', name: 't1-fork: a fork', key: 't1-fork' } as any
   expect(livePagesOf([open], [live])).toHaveLength(1)
   expect(livePagesOf([{ ...open, isClosed: true }], [live])).toHaveLength(0)
@@ -6012,24 +6173,95 @@ test("a page whose owner has no row or has ended is taken down, so dead pages ne
   await ui.unmount()
 })
 
-test('a fail note that does not reach its fork reads not sent on its check', async ($, on) => {
+test('a held fail note goes with the next message typed to its fork, stays held when that message is not sent, and a pass on its check takes it back', async ($, on) => {
   const sent: any[] = []
-  pagesBoard(on, sent, testPage('t6-fork'), false, () => ({ isDelivered: false, reason: "The user doesn't want to take this action right now." }))
-  const timers: (() => void)[] = []
-  on('clock.after', () => new Promise(resolve => timers.push(() => resolve({ value: undefined }))))
+  let isRefused = true
+  pagesBoard(on, sent, testPage('t6-fork'), false, () => (isRefused ? { isDelivered: false, reason: 'busy' } : { isDelivered: true }))
+  on('clock.after', () => ({ value: undefined }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 't6', 't6-fork: a fork')
   await settle()
   await refreshPages($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 't6' } } })
+  const inView = () => $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 't6' } } })
+  const toMain = async (shown: { unmount: () => Promise<void> }) => {
+    await shown.unmount()
+    await (await $.ui.mount({ ...PANE, surface: 'terminal' })).unmount()
+  }
+  const ui = await inView()
   await ui.press({ key: 'verdict-fail' })
   await ui.input({ key: 'note', text: 'the light is off', kind: 'submit' })
   await settle()
-  expect(await ui.find({ type: 'Text', text: 'fail · sent' })).toBeDefined()
-  for (const fire of timers.splice(0)) fire()
+  expect(sent).toHaveLength(0)
+  expect(await ui.find({ type: 'Text', text: 'fail · held' })).toBeDefined()
+  await toMain(ui)
+  const held = 'Retail test: check hip failed (Hip light): the light is off'
+  await typed($, 't6-fork how is it going')
   await settle()
-  expect(await ui.find({ type: 'Text', text: 'fail · not sent' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'fail · sent' })).toBeUndefined()
+  expect(sent.some(one => String(one.text).includes(held))).toBe(true)
+  const back = await inView()
+  expect(await back.find({ type: 'Text', text: 'fail · held' })).toBeDefined()
+  await toMain(back)
+  isRefused = false
+  sent.length = 0
+  await typed($, 't6-fork try again')
+  await settle()
+  expect(sent.filter(one => String(one.text).includes(held))).toHaveLength(1)
+  expect(sent.find(one => String(one.text).includes(held))?.text).toContain(fromUser(`try again\n\n${held}`))
+  sent.length = 0
+  await typed($, 't6-fork and once more')
+  expect(sent.some(one => String(one.text).includes(held))).toBe(false)
+  const again = await inView()
+  await again.press({ key: 'verdict-fail-grip' })
+  await again.input({ key: 'note', text: 'the grip floats', kind: 'submit' })
+  await again.press({ key: 'verdict-pass-grip' })
+  await settle()
+  await toMain(again)
+  sent.length = 0
+  await typed($, 't6-fork last one')
+  expect(sent.some(one => String(one.text).includes('the grip floats'))).toBe(false)
+})
+
+test('a held fail note goes with a prompt typed in its fork\'s own view, and only once', async ($, on) => {
+  const sent: any[] = []
+  pagesBoard(on, sent, testPage('t7-fork'))
+  on('clock.after', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 't7', 't7-fork: a fork')
+  await settle()
+  await refreshPages($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 't7' } } })
+  await ui.press({ key: 'verdict-fail' })
+  await ui.input({ key: 'note', text: 'the light is off', kind: 'submit' })
+  await settle()
+  expect((await typed($, 'looks fine otherwise')).text).toBe('looks fine otherwise\n\nRetail test: check hip failed (Hip light): the light is off')
+  expect((await typed($, 'next')).text).toBe('next')
+  await ui.unmount()
+})
+
+test("a fork's page shows its goal and done when in a band over the page, and the fork with its metadata over the fork list", async ($, on) => {
+  const sent: any[] = []
+  pagesBoard(on, sent, testPage('t17-fork'))
+  on('agent.list', () => ({ value: [{ id: 't17', status: 'running', model: 'claude-opus-5-5', tokenCount: 849100, cwd: '/home/u/Git/qol-monorepo' }] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 't17', 't17-fork: a fork')
+  await $.tool.call({ tool: 'mcp__qol-switchboard__fork_task', agentId: 't17', working_on: 'The retail test of the M4 build.', done_when: 'Every check on the page passes.' } as any)
+  await settle()
+  await refreshPages($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 't17' } } })
+  const drawn = await boardLines(ui)
+  const at = (text: string) => drawn.findIndex(line => line.includes(text))
+  const goalAt = at('Goal')
+  expect([at('The retail test of the M4 build.'), at('Done when'), at('Every check on the page passes.')]).toEqual([goalAt + 1, goalAt + 3, goalAt + 4])
+  expect(at('Every check on the page passes.')).toBeLessThan(at('RETAIL TEST'))
+  const ruleAt = drawn.findIndex(line => line.startsWith('───'))
+  const sessionAt = drawn.findIndex((line, row) => row > at('RETAIL TEST') && row < ruleAt && line.startsWith('● t17-fork'))
+  expect(sessionAt).toBeGreaterThan(at('RETAIL TEST'))
+  const tags = drawn.find((line, row) => row > sessionAt && row < ruleAt && line.includes('tokens')) ?? ''
+  expect(tags).toContain('849.1k tokens')
+  expect(tags).toContain('Opus 5.5')
+  expect(tags).toContain('work')
+  expect(tags).toContain('active')
+  expect(drawn.some(line => line.startsWith('goal ') || line.startsWith('done when '))).toBe(false)
   await ui.unmount()
 })
 
@@ -6286,9 +6518,10 @@ test('a handed-over fork claims its session record in the call, so the reply nam
   expect(spawned[1]?.description).toBe('board-test-pages: Board test page fixes')
 })
 
-test('a click on pass, fail or skip in a check row answers that row, with no key and no pick first', async ($, on) => {
+test('a click on pass, fail or skip in a check row answers that row, with no key and no pick first, and a click on fail asks for the keys so the note can be typed', async ($, on) => {
   const sent: any[] = []
   const runs = pagesBoard(on, sent, testPage('t8-fork'))
+  const { opens } = runs
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 't8', 't8-fork: a fork')
   await settle()
@@ -6302,10 +6535,13 @@ test('a click on pass, fail or skip in a check row answers that row, with no key
   expect(runs).toContainEqual(['answer', '--id', 'retail-test', '--item', 'grip', '--verdict', 'skip'])
   expect(runs.some(run => run.includes('hip'))).toBe(false)
 
+  opens.length = 0
   await ui.press({ key: 'verdict-fail-hip' })
+  expect(opens.map(one => [one.id, one.focus])).toEqual([['board', true]])
   await ui.input({ key: 'note', text: 'the beam drifts', kind: 'submit' })
   expect(runs).toContainEqual(['answer', '--id', 'retail-test', '--item', 'hip', '--verdict', 'fail', '--note', 'the beam drifts'])
-  expect(JSON.stringify(sent[0])).toContain('Retail test: check hip failed')
+  expect(sent).toHaveLength(0)
+  expect(await ui.find({ type: 'Text', text: 'fail · held' })).toBeDefined()
 
   await ui.press({ key: 'verdict-pass-hip' })
   expect(runs).toContainEqual(['answer', '--id', 'retail-test', '--item', 'hip', '--verdict', 'pass'])
@@ -6353,6 +6589,31 @@ test('p pressed twice before the first answer is stored answers two checks in tu
   await Promise.all([ui.press({ key: 'verdict-pass' }), ui.press({ key: 'verdict-pass' })])
   expect(answersRun(runs)).toEqual(['hip pass', 'grip pass'])
   expect(await ui.find({ type: 'Text', text: '2 pass · 0 fail · 0 left' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a pass shows on the board at once, while the answer is still being stored', async ($, on) => {
+  const sent: any[] = []
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  pagesBoard(on, sent, testPage('t16-fork'), false, undefined, held)
+  const shown: string[] = []
+  on('state.set', (_: unknown, e: any, next: any) => {
+    if (e.plugin === 'qol-switchboard' && e.key === 'pages') shown.push(JSON.stringify(e.value?.[0]?.answers ?? []))
+    return next(e)
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 't16', 't16-fork: a fork')
+  await settle()
+  await refreshPages($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 't16' } } })
+  shown.length = 0
+  const pressed = ui.press({ key: 'verdict-pass' })
+  await settle()
+  expect(shown.some(one => one.includes('"item":"hip","verdict":"pass"'))).toBe(true)
+  release()
+  await pressed
+  expect(await ui.find({ type: 'Text', text: '1 pass · 0 fail · 1 left' })).toBeDefined()
   await ui.unmount()
 })
 

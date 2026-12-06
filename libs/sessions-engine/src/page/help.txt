@@ -66,9 +66,12 @@ Answers:
   A pass, fail or skip answer is stored on the page as
   { "item": "1", "verdict": "fail", "note": "...", "at_ms": 0 }. A pass or
   skip on the board is only stored, so read it with answers. A fail on the
-  board also reaches the owner fork as the user's own words,
-  `<title>: check <item> failed (<text>): <note>`, and a pressed action
-  reaches it as `<title>: <label>`; both wake the fork.
+  board waits for the user's next message to the owner fork, typed at the
+  switchboard prompt or in the fork's view or sent by a pressed action,
+  and goes with it as the user's own words,
+  `<title>: check <item> failed (<text>): <note>`; a pass or skip on that
+  check before then takes it back. A pressed action reaches the fork at
+  once as `<title>: <label>` and wakes it.
 
 Output:
   Every verb prints one JSON object. set, answers and answer print the page
