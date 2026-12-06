@@ -40,6 +40,7 @@ const NEEDS_OWN = 'Only a fork states what it needs: fork_needs takes no fork to
 const NEEDS_NO_ROW = 'The fork board has no row for this fork yet, so nothing was stated: call fork_needs again after your next tool call.'
 const NEEDS_USAGE = 'fork_needs takes needs, one of answer, test, unblock or nothing, and with answer, test or unblock also ask: one sentence that says what the user must answer, try or clear.'
 const NEEDS_YOU_STATED = 'Stated: the fork board files you under needs you when this turn ends. Open your final message with the same ask.'
+const NEEDS_TEST_STATED = 'Stated: the fork board files you under needs you (test) when this turn ends and marks your test after your name. Open your final message with the same ask.'
 const NOTHING_STATED = 'Stated: when this turn ends the fork board files you as idle, or as waiting while a pull request watcher or CI wait of yours runs.'
 const TEST_STATED = 'Stated: when this turn ends the fork board marks your test after your name and files you as idle, or as waiting while a pull request watcher or CI wait of yours runs. Open your final message with the same ask. If you cannot go on until the user has tried it, call fork_needs again with needs answer.'
 const NEEDS_FIRST = `Your turn cannot end yet: you have not told the fork board what you need from the user. Call the fork_needs tool (${NEEDS_NAME}) now, with needs set to answer, test, unblock or nothing. Then end your turn with the first line of your last message alone.`
@@ -111,6 +112,7 @@ const NAME_MIN = 24
 const DASH = '-'
 const TASK_CELLS = 6
 const NEEDS_YOU_WORD = 'needs you'
+const TEST_WORD = 'test'
 const TARGET_BAND = '#1a1b20'
 const FORK_GROUND = '#2f323d'
 const PULL_BAND = '#2b2d35'
@@ -1218,13 +1220,13 @@ export const shownState = (entry: Entry, list: Entry[] = [], states: Record<stri
 
 export const sessionState = (entry: Entry, list: Entry[] = [], states: Record<string, RunState> = {}): string | undefined => shownState(entry, list, states).state
 
-export const stateWord = (entry: Entry, list: Entry[] = [], states: Record<string, RunState> = {}): string =>
-  needsYou(list, entry, states) && entry.kind !== 'failed' ? NEEDS_YOU_WORD : shownState(entry, list, states).label
+const asksUser = (entry: Entry, list: Entry[], states: Record<string, RunState>): boolean => needsYou(list, entry, states) && entry.kind !== 'failed'
 
-export const dotKind = (entry: Entry, list: Entry[] = [], states: Record<string, RunState> = {}): Kind => {
-  const word = stateWord(entry, list, states)
-  return entry.kind !== undefined && (word === NEEDS_YOU_WORD || word === entry.kind) ? entry.kind : 'note'
-}
+export const stateWord = (entry: Entry, list: Entry[] = [], states: Record<string, RunState> = {}, isTesting = entry.test !== undefined): string =>
+  asksUser(entry, list, states) ? (isTesting ? `${NEEDS_YOU_WORD} (${TEST_WORD})` : NEEDS_YOU_WORD) : shownState(entry, list, states).label
+
+export const dotKind = (entry: Entry, list: Entry[] = [], states: Record<string, RunState> = {}): Kind =>
+  entry.kind !== undefined && (asksUser(entry, list, states) || stateWord(entry, list, states) === entry.kind) ? entry.kind : 'note'
 
 export const hasUnread = (list: Entry[], entry: Entry): boolean => entry.hasNewReply === true || forksUnder(list, entry).some(sub => sub.hasNewReply === true)
 
@@ -1515,8 +1517,16 @@ const statedOnTurn = (input: Record<string, unknown>): Stated | string => {
   const ask = textField(input.ask)
   if (ask === undefined) return NEEDS_USAGE
   const recommend = kind === 'ask' ? textField(input.recommend) : undefined
-  return { kind, ask: clip(oneLine(ask), NEEDS_TEXT), ...(recommend === undefined ? {} : { recommend: clip(oneLine(recommend), NEEDS_TEXT) }) }
+  const test = kind === 'test' ? undefined : textField(input.test)
+  return {
+    kind,
+    ask: clip(oneLine(ask), NEEDS_TEXT),
+    ...(recommend === undefined ? {} : { recommend: clip(oneLine(recommend), NEEDS_TEXT) }),
+    ...(test === undefined ? {} : { test: clip(oneLine(test), NEEDS_TEXT) }),
+  }
 }
+
+export const testOf = (stated: Stated): string | undefined => (stated.kind === 'test' ? stated.ask : stated.test)
 
 const standsUnanswered = (ask: string): string =>
   `Not stated yet. The fork board still shows what you asked the user before, and the user has not answered it: "${ask}". If you still need it, call fork_needs with that ask again. If it no longer needs the user, call fork_needs with needs nothing once more and the board drops it.`
@@ -1533,8 +1543,9 @@ const stateNeeds = async ($: EngineInterface, agentId: string, input: Record<str
     pushedBack.set(agentId, turnId)
     return { result: standsUnanswered(standing.ask) }
   }
-  await change($, list => list.map(one => (one.agentId === agentId ? { ...one, stated, ...(stated.kind === 'test' && stated.ask !== undefined ? { test: stated.ask } : {}) } : one)))
-  return { result: stated.kind === 'note' ? NOTHING_STATED : stated.kind === 'test' ? TEST_STATED : NEEDS_YOU_STATED }
+  const test = testOf(stated)
+  await change($, list => list.map(one => (one.agentId === agentId ? { ...one, stated, ...(test === undefined ? {} : { test }) } : one)))
+  return { result: stated.kind === 'note' ? NOTHING_STATED : stated.kind === 'test' ? TEST_STATED : test === undefined ? NEEDS_YOU_STATED : NEEDS_TEST_STATED }
 }
 
 export const launcherLine = (parentAgentId: string | undefined): string =>
@@ -2712,7 +2723,7 @@ const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
       const isSame = entry !== undefined && entry.kind !== undefined && entry.report === clip(text, REPORT_CHARS)
       isNew = !isSame
       const needs = sortOf(report, text, entry)
-      const test = entry?.stated !== undefined && needs === entry.stated ? (needs.kind === 'test' ? needs.ask : undefined) : entry?.test
+      const test = entry?.stated !== undefined && needs === entry.stated ? testOf(entry.stated) : entry?.test
       isCarried = report.filing === undefined && report.status === 'completed' && entry?.stated === undefined && standingOf(entry) !== undefined
       filed = {
         ...placementOf(entry),
@@ -4419,7 +4430,7 @@ const listedUnder = (list: Entry[], entry: Entry): string | undefined => {
   return parent === undefined ? `the fork ${entry.launcher}` : keyName(parent.name)
 }
 
-export const readText = (list: Entry[], fork: string | undefined, all: readonly Pull[] = [], states: Record<string, RunState> = {}, details: Record<string, PullDetail> = {}): string => {
+export const readText = (list: Entry[], fork: string | undefined, all: readonly Pull[] = [], states: Record<string, RunState> = {}, details: Record<string, PullDetail> = {}, testing: ReadonlySet<string> = new Set()): string => {
   if (fork !== undefined && fork.trim() !== '') {
     const wanted = fork.trim()
     const entry = [...list].reverse().find(one => one.agentId === wanted || keyName(one.name) === wanted || one.name === wanted)
@@ -4438,7 +4449,8 @@ export const readText = (list: Entry[], fork: string | undefined, all: readonly 
       const place = under === undefined ? '' : `, listed under ${under}`
       const lost = entry.isWorking || parentOf(list, entry) !== undefined ? undefined : lostPullOf(list, entry, all, details)
       const state = lost === undefined ? stateOf(entry, list, states) : `needs the user, nothing watches #${lost.number ?? '?'}`
-      return `${entry.isWorking ? `[fork board] ${keyName(entry.name)}` : boardLine(entry)} (${state}${entry.test === undefined ? '' : ', test open'}, agent id ${entry.agentId}${place})${pullNote(list, entry, all, details)}`
+      const isTesting = entry.test !== undefined || testing.has(keyOf(entry))
+      return `${entry.isWorking ? `[fork board] ${keyName(entry.name)}` : boardLine(entry)} (${state}${isTesting ? ', test open' : ''}, agent id ${entry.agentId}${place})${pullNote(list, entry, all, details)}`
     })
     .join('\n')
 }
@@ -4676,7 +4688,7 @@ export const register: Register = on => {
         $.tool.register({
         name: TOOL,
         description:
-          "Reads the fork board, where the qol-switchboard plugin files every fork's final report. With no fork, one line per fork: key-name, the first sentence of its last report, and whether it is working, needs the user, asks the fork that started it, is waiting on its pull request, is merging (its pull request sits in the merge queue, which counts as done), is idle, was stopped or is done; only a fork the user closed is done, and a merged pull request leaves its fork open. test open follows the state of a fork that gave the user a test by hand and has stated no other need since; a test never makes a fork need the user. A top-level fork's line also lists the open pull requests of the sub-forks it started and reads needs the user when nothing watches one of them. With fork set to a key-name or agent id, that fork's full last report. A fork another fork started sits under that fork's row in the agent list, not at the top level, and its row names that fork.",
+          "Reads the fork board, where the qol-switchboard plugin files every fork's final report. With no fork, one line per fork: key-name, the first sentence of its last report, and whether it is working, needs the user, asks the fork that started it, is waiting on its pull request, is merging (its pull request sits in the merge queue, which counts as done), is idle, was stopped or is done; only a fork the user closed is done, and a merged pull request leaves its fork open. test open follows the state of a fork that gave the user a test by hand, as a stated test, an answer that names its test or a board page with checks left; a test alone never makes a fork need the user. A top-level fork's line also lists the open pull requests of the sub-forks it started and reads needs the user when nothing watches one of them. With fork set to a key-name or agent id, that fork's full last report. A fork another fork started sits under that fork's row in the agent list, not at the top level, and its row names that fork.",
         inputSchema: {
           type: 'object',
           properties: { fork: { type: 'string', description: "A fork's key-name or agent id; leave it out for every row." } },
@@ -4700,13 +4712,14 @@ export const register: Register = on => {
         $.tool.register({
         name: NEEDS,
         description:
-          "States what the calling fork needs from the user as it ends its turn. The fork board files the fork under needs you, or marks its test, from this call alone and never reads it out of the final message, so a fork calls it in every turn, as its last tool call before its final message. Each call replaces the last, and a turn that ends without one is filed under needs you. needs is answer when only the user can answer a question, decide or approve, also when the fork cannot go on until the user has tried something, such as a live test it waits on before it marks a pull request ready; test when the user can try or check by hand something the fork built or changed and nothing of the fork waits on it, which never files the fork under needs you: the board marks the test after the fork's name and the row keeps the fork's own state, idle once its work is done; unblock when something broke or stops the work and only the user can clear it; nothing when the fork only reports, its work is done, or it waits on its own pull request watcher, CI wait or sub-fork. What a fork still needs from an earlier turn is stated again in every turn until the user answers it. A test stays marked on the fork's row, also while the fork works on something else, until a turn of that fork ends with another need stated.",
+          "States what the calling fork needs from the user as it ends its turn. The fork board files the fork under needs you, or marks its test, from this call alone and never reads it out of the final message, so a fork calls it in every turn, as its last tool call before its final message. Each call replaces the last, and a turn that ends without one is filed under needs you. needs is answer when only the user can answer a question, decide or approve, also when the fork cannot go on until the user has tried something, such as a live test it waits on before it marks a pull request ready, and then test names that test, so the board files it under needs you (test) and marks the test after its name; test when the user can try or check by hand something the fork built or changed and nothing of the fork waits on it, which never files the fork under needs you: the board marks the test after the fork's name and the row keeps the fork's own state, idle once its work is done; unblock when something broke or stops the work and only the user can clear it; nothing when the fork only reports, its work is done, or it waits on its own pull request watcher, CI wait or sub-fork. What a fork still needs from an earlier turn is stated again in every turn until the user answers it. A test stays marked on the fork's row, also while the fork works on something else, until a turn of that fork ends with another need stated.",
         inputSchema: {
           type: 'object',
           properties: {
             needs: { type: 'string', enum: Object.keys(STATED_KINDS), description: 'answer, test, unblock or nothing.' },
             ask: { type: 'string', description: 'With answer, test or unblock: one sentence that says what the user must answer, try or clear. The board shows it beside the fork. Leave it out with nothing.' },
             recommend: { type: 'string', description: 'With answer, when you recommend one: that answer in the words the user would send back. The board offers to send it for the user.' },
+            test: { type: 'string', description: 'With answer or unblock, when what you ask waits on a test the user runs by hand, such as the live test you wait on before you mark a pull request ready: that test in one sentence. The board then reads needs you (test). Leave it out when the ask is no test.' },
           },
           required: ['needs'],
         },
@@ -5178,7 +5191,8 @@ export const register: Register = on => {
     const ledger = await read($, pulls)
     const listed = list.filter(entry => !entry.isDismissed || fork !== undefined)
     const details = await detailsRead($, ledger.filter(pull => listed.some(entry => entry.agentId === pull.agentId)))
-    return { result: readText(list, fork, ledger, withMerging(await read($, forkStates), details), details) }
+    const testing = new Set(livePagesOf(list, await read($, pages)).filter(live => pageCount(live).left > 0).map(live => live.page.owner))
+    return { result: readText(list, fork, ledger, withMerging(await read($, forkStates), details), details, testing) }
   }).catch(() => ({ deny: 'The fork board could not be read.' }))
 
   on('tool.call', { tool: RESUME_NAME }, async ($, e) => {
@@ -5563,7 +5577,8 @@ export const register: Register = on => {
       if (total === 0) return undefined
       return <Text color="warning">{failed > 0 ? `${left} left · ${failed} failed` : `${left} of ${total} left`}</Text>
     }
-    const testTail = (entry: Entry) => pageTail(entry) ?? (entry.test === undefined ? undefined : <Text color="warning">test</Text>)
+    const testTail = (entry: Entry) => pageTail(entry) ?? (entry.test === undefined ? undefined : <Text color="warning">{TEST_WORD}</Text>)
+    const isTesting = (entry: Entry) => entry.test !== undefined || livePages.some(live => live.page.owner === keyOf(entry) && pageCount(live).left > 0)
     const top = list.filter(entry => parentOf(list, entry) === undefined)
     const subsOf = (entry: Entry) => subForksOf(list, entry).sort((a, b) => a.at - b.at)
     const familyIn = (entry: Entry) => forksUnder(list, entry)
@@ -5605,7 +5620,7 @@ export const register: Register = on => {
     }
     const wordOfState = (entry: Entry, isTagged: boolean): string => {
       if (isLostOnly(entry)) return isTagged ? 'unwatched' : `#${lostOf(entry)?.number ?? '?'} unwatched`
-      const word = stateWord(entry, list, states)
+      const word = stateWord(entry, list, states, isTesting(entry))
       return isTagged ? word.replace(/ #[0-9?][0-9?,#]*$/, '') : word
     }
     const isWatchedAny = (pull: Pull) => ledger.some(other => other.pullRequest === pull.pullRequest && other.isWatched)

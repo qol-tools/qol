@@ -1,6 +1,6 @@
 export type Kind = 'ask' | 'test' | 'failed' | 'blocked' | 'waiting' | 'merged' | 'note'
 
-export type Stated = { kind: Kind; ask?: string; recommend?: string }
+export type Stated = { kind: Kind; ask?: string; recommend?: string; test?: string }
 
 export type Entry = {
   agentId: string
