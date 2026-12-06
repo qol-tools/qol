@@ -103,6 +103,7 @@ declare module 'claude-code' {
       writingTo: string
       writingSaid: { isUser: boolean; text: string }[]
       pullDetails: Record<string, PullDetail>
+      strayPulls: Record<string, StrayPull[]>
       modelChoices: Record<string, ModelChoice>
       modelsSeen: Record<string, ModelSeen>
       forkStates: Record<string, RunState>
@@ -120,6 +121,8 @@ declare module 'claude-code' {
       pageShown: string
       pageCursor: string
       pageNoting: string
+      detailTick: number
+      typedKey: string
     }
   }
 }

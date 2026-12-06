@@ -68,7 +68,11 @@ const promptBand = (isFullscreen: boolean) =>
 const runBoard = ($: any) =>
   $.command.run({ command: 'board', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
 
-const typed = ($: any, text: string, kind = 'composer') => $.prompt.submit({ text, wait: false, origin: { kind } })
+const typed = async ($: any, text: string, kind = 'composer') => {
+  const result = await $.prompt.submit({ text, wait: false, origin: { kind } })
+  if (typeof result?.drop === 'string' && result.drop.startsWith('→ ')) await delivered()
+  return result
+}
 
 const notification = (agentId: string, name: string, result: string) =>
   `<task-notification>\n<task-id>${agentId}</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>Agent "${name}" finished</summary>\n<note>A task-notification fires each time this agent stops.</note>\n<result>${result}</result>\n<usage><subagent_tokens>10</subagent_tokens></usage>\n</task-notification>`
@@ -1509,6 +1513,10 @@ test('a terminal session comes back as a fork with its own conversation once, an
 
 const settle = async () => {
   for (let turn = 0; turn < 20; turn += 1) await new Promise(resolve => setTimeout(resolve, 0))
+}
+
+const delivered = async () => {
+  for (let round = 0; round < 10; round += 1) await settle()
 }
 
 const renderBand = async ($: any) => {
@@ -4236,6 +4244,99 @@ test('the fork chat names the fork state, says what it works on, and the board m
   await ui.unmount()
 })
 
+test('a message typed to a fork leaves the prompt before the fork takes it, so the next prompt never waits behind it, and each fork gets its messages in order', async ($, on) => {
+  const sent: any[] = []
+  const held: Array<() => void> = []
+  engine(on, sent, [], [], new Map(), (() => new Promise(resolve => held.push(() => resolve({ isDelivered: true })))) as any)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'b9', 'other-fork: other')
+  sent.length = 0
+  const submit = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+  expect((await submit('asking-fork first')).drop).toBe('→ asking-fork')
+  expect((await submit('asking-fork second')).drop).toBe('→ asking-fork')
+  expect((await submit('other-fork third')).drop).toBe('→ other-fork')
+  expect((await submit('what is running?')).text).toBe('what is running?')
+  await delivered()
+  const to = (one: any) => (typeof one.to === 'string' ? one.to : one.to.agentId)
+  expect(sent.map(one => [to(one), typedByUser(one.text)])).toEqual([
+    ['a8', 'first'],
+    ['b9', 'third'],
+  ])
+  held.splice(0).forEach(release => release())
+  await delivered()
+  expect(sent.map(one => [to(one), typedByUser(one.text)])).toEqual([
+    ['a8', 'first'],
+    ['b9', 'third'],
+    ['a8', 'second'],
+  ])
+  held.splice(0).forEach(release => release())
+})
+
+test('an older row of the fork chat stays empty while the newest row follows the fork, also as new words come in', async ($, on) => {
+  const panes: string[] = []
+  engine(on, [], panes)
+  const timers: Array<() => void> = []
+  on('clock.after', () => new Promise(resolve => timers.push(() => resolve({ value: undefined }))))
+  const said = [{ role: 'assistant', text: 'Amber or teal?' }]
+  on('session.messages', () => ({ value: [...said] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await typed($, 'asking-fork teal')
+  timers.length = 0
+  await $.session.append({ message: { type: 'system', content: [{ type: 'text', text: 'Prompt dropped by a hook: x' }] }, door: 'notice', origin: { kind: 'engine' } })
+  timers.splice(0).forEach(resolve => resolve())
+  await new Promise(resolve => setTimeout(resolve, 10))
+  const [older, newest] = focusIds(panes) as [string, string]
+  expect(newest).toBeDefined()
+  const live = await $.ui.mount(placedRow(newest))
+  const old = await $.ui.mount(placedRow(older))
+  timers.splice(0).forEach(resolve => resolve())
+  await settle()
+  expect(await live.find({ type: 'Markdown', text: 'Amber or teal?' })).toBeDefined()
+  expect(await old.find({ type: 'Markdown' })).toBeUndefined()
+  said.push({ role: 'assistant', text: 'Teal it is.' })
+  await $.turn.complete({ turnId: 'reply-1', agentId: 'a8', answer: 'Teal it is.', durationMs: 1, isAborted: false, reason: 'done' })
+  await settle()
+  expect(await live.find({ type: 'Markdown', text: 'Teal it is.' })).toBeDefined()
+  expect(await old.find({ type: 'Markdown' })).toBeUndefined()
+  await old.unmount()
+  await live.unmount()
+})
+
+test("a fork's tool calls redraw the board's detail of it, never every drawing of the switchboard", async ($, on) => {
+  const panes: string[] = []
+  const ticks: string[] = []
+  engine(on, [], panes)
+  on('clock.after', () => new Promise(() => {}))
+  on('tool.call', () => ({ result: 'ok' }))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
+  on('state.set', (_: unknown, e: any, next: any) => {
+    if (e.plugin === 'qol-switchboard' && e.key === 'detailTick') ticks.push(e.key)
+    return next(e)
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'b9', 'other-fork: other')
+  await typed($, 'qols board')
+  await typed($, 'asking-fork teal')
+  await $.turn.start({ turnId: 'work-1', agentId: 'a8', text: 'teal' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await $.tool.call({ tool: 'Bash', agentId: 'a8', command: 'bun test', description: 'Run the tests' })
+  await settle()
+  ticks.length = 0
+  await $.tool.call({ tool: 'Grep', agentId: 'b9', pattern: 'amber' })
+  await settle()
+  expect(ticks).toEqual([])
+  await $.tool.call({ tool: 'Grep', agentId: 'a8', pattern: 'teal' })
+  await settle()
+  expect(ticks.length).toBeGreaterThan(0)
+  expect(await ui.find({ type: 'Text', text: 'Grep: teal' })).toBeDefined()
+  await ui.unmount()
+})
+
 test('while writing to a fork the board draws the forks and that fork, never a switchboard line, a log or the fork chat', async ($, on) => {
   const panes: string[] = []
   engine(on, [], panes)
@@ -4542,8 +4643,9 @@ const hookEngine = (on: any, runs: { argv: string[]; init: any }[], files = hook
 
 test('your prompt hooks run on the words a fork gets, typed in its view or sent from the switchboard, in its folder', async ($, on) => {
   const sent: any[] = []
+  const panes: string[] = []
   const runs: { argv: string[]; init: any }[] = []
-  engine(on, sent)
+  engine(on, sent, panes)
   hookEngine(on, runs)
   on('clock.after', () => ({ value: undefined }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -4563,8 +4665,9 @@ test('your prompt hooks run on the words a fork gets, typed in its view or sent 
   expect(sent[0].text).toContain('UserPromptSubmit hook additional context: Be terse.')
   expect(sent[0].text).toContain('UserPromptSubmit hook additional context: Design round rules.')
   expect(typedByUser(sent[0].text)).toBe('de launcher look')
-  expect((await typed($, 'asking-fork de')).drop).toBe('de <what to design>')
+  expect((await typed($, 'asking-fork de')).drop).toBe('→ asking-fork')
   expect(sent.length).toBe(1)
+  expect(panes.filter(one => one.startsWith('toast ')).join('\n')).toContain('Not sent to asking-fork: de <what to design>')
   const band = promptBand(false)
   const inFork = await $.ui.mount({ ...band, props: { ...band.props, view: { agentId: 'a9' } } })
   runs.length = 0
