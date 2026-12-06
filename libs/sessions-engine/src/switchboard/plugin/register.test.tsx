@@ -6432,6 +6432,31 @@ test('p pressed twice before the first answer is stored answers two checks in tu
   await ui.unmount()
 })
 
+test('a pass shows on the board at once, while the answer is still being stored', async ($, on) => {
+  const sent: any[] = []
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  pagesBoard(on, sent, testPage('t16-fork'), false, undefined, held)
+  const shown: string[] = []
+  on('state.set', (_: unknown, e: any, next: any) => {
+    if (e.plugin === 'qol-switchboard' && e.key === 'pages') shown.push(JSON.stringify(e.value?.[0]?.answers ?? []))
+    return next(e)
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 't16', 't16-fork: a fork')
+  await settle()
+  await refreshPages($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 't16' } } })
+  shown.length = 0
+  const pressed = ui.press({ key: 'verdict-pass' })
+  await settle()
+  expect(shown.some(one => one.includes('"item":"hip","verdict":"pass"'))).toBe(true)
+  release()
+  await pressed
+  expect(await ui.find({ type: 'Text', text: '1 pass · 0 fail · 1 left' })).toBeDefined()
+  await ui.unmount()
+})
+
 test('a check picked while an answer is still being stored stays picked, and the next p answers it', async ($, on) => {
   const sent: any[] = []
   let release = () => {}

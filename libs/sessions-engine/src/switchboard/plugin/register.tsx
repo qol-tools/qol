@@ -2119,20 +2119,20 @@ const judgeNow = async ($: EngineInterface, pageId: string, item: string, verdic
     void $.ui.focus({ requestId: PANE, key: NOTE_KEY }).catch(() => undefined)
     return
   }
-  const before = await read($, pageCursor)
-  await update($, pageNoting, () => '')
-  const stored = await answerItem($, live, check.id, verdict)
-  if (stored === undefined) {
-    $.ui.toast(`${check.text}: the ${verdict} was not recorded.`)
-    return
-  }
-  const checks = checksOf(stored.page)
+  const checks = checksOf(live.page)
   const next = checks[checks.findIndex(one => one.id === check.id) + 1]
-  if (next !== undefined && (await read($, pageCursor)) === before) {
-    await update($, pageCursor, () => next.id)
-    void $.ui.focus({ requestId: PANE, key: `${ITEM_PREFIX}${next.id}` }).catch(() => undefined)
-  }
-  $.ui.invalidate('ui.render')
+  const answered = { item: check.id, verdict, at_ms: await $.clock.now() }
+  const withAnswers = (one: LivePage, answers: PageAnswer[]): LivePage => ({ ...one, answers: [...one.answers.filter(other => other.item !== check.id), ...answers] })
+  await Promise.all([
+    update($, pageNoting, () => ''),
+    update($, pages, all => all.map(one => (one.page.id === live.page.id ? withAnswers(one, [answered]) : one))),
+    ...(next === undefined ? [] : [update($, pageCursor, () => next.id)]),
+  ])
+  if (next !== undefined) void $.ui.focus({ requestId: PANE, key: `${ITEM_PREFIX}${next.id}` }).catch(() => undefined)
+  const stored = await answerItem($, live, check.id, verdict)
+  if (stored !== undefined) return
+  await update($, pages, all => all.map(one => (one.page.id === live.page.id ? withAnswers(one, live.answers.filter(other => other.item === check.id)) : one)))
+  $.ui.toast(`${check.text}: the ${verdict} was not recorded.`)
 }
 
 export const judge = ($: EngineInterface, pageId: string, item: string, verdict: Verdict): Promise<void> => oneAtATime(() => judgeNow($, pageId, item, verdict))
