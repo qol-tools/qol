@@ -289,6 +289,51 @@ test('a fork that asked the user still needs you after turns the user did not st
   expect(sorted).toEqual([])
 })
 
+test('a fork that needs the user for the test it waits on reads needs you (test) on the board and in the board tool, and the test goes with an ask that names none', async ($, on) => {
+  const store = new Map<string, unknown>()
+  engine(on, [], [], [], store)
+  on('clock.after', () => ({ value: undefined }))
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const name = 'speed-fork: faster board'
+  const unfocused = { ...PANE, surface: 'terminal' as const, props: { ...PANE.props, isFocused: false } }
+  await spawn($, 'v1', name)
+  await $.turn.start({ turnId: 'v1-1', agentId: 'v1', text: fromUser('make the board fast') })
+  const stated = await $.tool.call({ tool: NEEDS_TOOL, agentId: 'v1', needs: 'answer', ask: 'Try the #9 build and press the action once it works.', test: 'Run the live test of #9.' } as any)
+  expect(String(stated.result)).toMatch(/^Stated: the fork board files you under needs you \(test\)/)
+  await deliver($, notification('v1', name, 'Can you try the #9 build with the checks on the board page?'))
+  await settle()
+  const waiting = await $.ui.mount(unfocused)
+  expect(await listLines(waiting)).toEqual([rowText('1: ● speed-fork ◉  test', '', `${NEEDS_YOU} (test)`)])
+  await waiting.unmount()
+  expect(await boardText($)).toContain('(needs the user, test open, agent id v1)')
+  expect(needYouCount(store.get('board:switchboard-session') as any[])).toBe(1)
+  await $.turn.start({ turnId: 'v1-2', agentId: 'v1', text: fromUser('it works') })
+  await states($, 'v1', 'answer', 'Merge #9 now?')
+  await deliver($, notification('v1', name, 'Merge #9 now?'))
+  await settle()
+  const asking = await $.ui.mount(unfocused)
+  expect(await listLines(asking)).toEqual([rowText('1: ● speed-fork ◉', '', NEEDS_YOU)])
+  await asking.unmount()
+  expect(await boardText($)).toContain('(needs the user, agent id v1)')
+})
+
+test("a fork that needs the user while its board page has checks left reads needs you (test), and reads needs you once every check is answered", async ($, on) => {
+  const sent: any[] = []
+  pagesBoard(on, sent, testPage('t8-fork'))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 't8', 't8-fork: a fork')
+  await $.turn.start({ turnId: 't8-1', agentId: 't8', text: fromUser('build it') })
+  await states($, 't8', 'answer', 'Try the build with the checks on the board page.')
+  await deliver($, notification('t8', 't8-fork: a fork', 'Can you try the build?'))
+  await settle()
+  await refreshPages($)
+  const main = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false, view: {} } })
+  expect(await main.find({ type: 'Text', text: `${NEEDS_YOU} (test)` })).toBeDefined()
+  await main.unmount()
+  expect(await boardText($)).toContain('(needs the user, test open, agent id t8)')
+})
+
 test('a fork whose turn ends on a test by hand after its work merged reads idle with test after its name, and never needs you on the board, in the board tool, the count or the agent list marks', async ($, on) => {
   const store = new Map<string, unknown>()
   const written: Record<string, string> = {}
@@ -3073,6 +3118,8 @@ test('every fork state reads one word on the board and the same state in the boa
     ['working with its test still open', [row('f1', { isWorking: true, kind: 'note', test: 'Reload the page.' })], {}, 'working', 'working, test open', 0, [], 'note'],
     ['stated answer', [row('f1', asked)], {}, NEEDS_YOU, 'needs the user', 1, ['f1'], 'ask'],
     ['stated unblock', [row('f1', { kind: 'blocked', ask: 'Log in to GitHub.' })], {}, NEEDS_YOU, 'needs the user', 1, ['f1'], 'blocked'],
+    ['stated answer for the test it waits on', [row('f1', { ...asked, test: 'Run the live test of #9.' })], {}, `${NEEDS_YOU} (test)`, 'needs the user, test open', 1, ['f1'], 'ask'],
+    ['stated unblock for the test it waits on', [row('f1', { kind: 'blocked', ask: 'Log in to GitHub.', test: 'Log in and rerun the live test.' })], {}, `${NEEDS_YOU} (test)`, 'needs the user, test open', 1, ['f1'], 'blocked'],
     ['failed turn', [row('f1', { kind: 'failed' })], {}, 'failed', 'needs the user', 1, ['f1'], 'failed'],
     ['turn ended unstated', [row('f1', unstated)], {}, NEEDS_YOU, 'needs the user', 1, ['f1'], 'ask'],
     ['stated test with its work done', [row('f1', tested)], {}, 'idle', 'idle, test open', 0, [], 'note'],
