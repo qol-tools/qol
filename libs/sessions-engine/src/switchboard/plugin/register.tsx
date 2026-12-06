@@ -219,6 +219,7 @@ const focusShown = atom({ plugin: 'qol-switchboard', key: 'focusShown' } as cons
 type FocusShown = { id: string; prevId: string; agentId: string; key: string; rows: Said[] }
 const NO_FOCUS: FocusShown = { id: '', prevId: '', agentId: '', key: '', rows: [] }
 let focusIds: ReadonlySet<string> | undefined
+let placingFocus = ''
 
 const showFocus = async ($: EngineInterface, fn: (shown: FocusShown) => FocusShown): Promise<void> => {
   await update($, focusShown, shown => {
@@ -840,6 +841,7 @@ const placeFocusOnce = async ($: EngineInterface): Promise<void> => {
   if (entry === undefined) return
   focusPlaced += 1
   const id = `${FOCUS_PREFIX}${await $.clock.now()}-${focusPlaced}`
+  placingFocus = id
   isPlacingFocus = true
   const placed = await $.ui.place({ id }).catch(() => undefined).finally(() => {
     isPlacingFocus = false
@@ -4018,32 +4020,38 @@ const queueSend = ($: EngineInterface, key: string, job: () => Promise<void>): v
   })
 }
 
-const sendTyped = async ($: EngineInterface, at: Typed, isMain: boolean): Promise<void> => {
-  if ((await read($, freshReply)) === at.entry.agentId) await update($, freshReply, () => '')
-  const fetched = await messagesOf($, at.entry.agentId)
-  const before = recentWords(fetched ?? [], Infinity)
-  const noted = noteSent(at.entry.agentId, clipSaid(plainText(at.message)), before, await $.clock.now())
-  const note = { text: noted.text, anchor: [...before].reverse().find(row => !row.isUser)?.text ?? '' }
-  const key = keyOf(at.entry)
-  if (fetched !== undefined) await noteSentLog($, key, note).catch(() => {})
-  const forget = () => {
-    forgetSent(at.entry.agentId, noted)
-    void forgetSentLog($, key, note).catch(() => {})
-  }
+const notSent = ($: EngineInterface, at: Typed, why: string, forget: () => void, isMain: boolean): void => {
+  forget()
   if (isMain) void refreshWriting($, at.entry.agentId).catch(() => {})
-  const hooked = await promptHooks($, at.entry, at.message)
-  if (hooked.block !== undefined) {
-    forget()
-    if (isMain) void refreshWriting($, at.entry.agentId).catch(() => {})
-    $.ui.toast(`Not sent to ${keyOf(at.entry)}: ${printable(hooked.block)}`)
-    return
-  }
-  const said = withHookContext(fromUser(at.message), hooked.context)
-  await sayAsUser($, at.entry, said, forget)
-  if (isMain) await refreshWriting($, at.entry.agentId)
+  $.ui.toast(`Not sent to ${keyOf(at.entry)}: ${printable(why)}`)
 }
 
-const textField =(value: unknown): string | undefined => (typeof value === 'string' && value.trim() !== '' ? value : undefined)
+const sendTyped = async ($: EngineInterface, at: Typed, isMain: boolean): Promise<void> => {
+  let forget = (): void => {}
+  try {
+    if ((await read($, freshReply)) === at.entry.agentId) await update($, freshReply, () => '')
+    const fetched = await messagesOf($, at.entry.agentId)
+    const before = recentWords(fetched ?? [], Infinity)
+    const noted = noteSent(at.entry.agentId, clipSaid(plainText(at.message)), before, await $.clock.now())
+    const note = { text: noted.text, anchor: [...before].reverse().find(row => !row.isUser)?.text ?? '' }
+    const key = keyOf(at.entry)
+    forget = () => {
+      forgetSent(at.entry.agentId, noted)
+      void forgetSentLog($, key, note).catch(() => {})
+    }
+    if (fetched !== undefined) await noteSentLog($, key, note).catch(() => {})
+    if (isMain) void refreshWriting($, at.entry.agentId).catch(() => {})
+    const hooked = await promptHooks($, at.entry, at.message)
+    if (hooked.block !== undefined) return notSent($, at, hooked.block, forget, isMain)
+    const said = withHookContext(fromUser(at.message), hooked.context)
+    await sayAsUser($, at.entry, said, forget)
+  } catch (error) {
+    return notSent($, at, error instanceof Error ? error.message : String(error), forget, isMain)
+  }
+  if (isMain) await refreshWriting($, at.entry.agentId).catch(() => {})
+}
+
+const textField = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() !== '' ? value : undefined)
 
 export const closedSession = (input: Record<string, unknown>): ClosedSession | undefined => {
   const transcript = textField(input.transcript)
@@ -4617,6 +4625,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     accountsAt = 0
+    boardMirror = undefined
     await update($, starting, () => STARTING).catch(() => undefined)
     const started = await next(e)
     isAutoOpenPending = false
@@ -4837,7 +4846,7 @@ export const register: Register = on => {
     if (e.props.plugin !== NAME || !e.props.id.startsWith(FOCUS_PREFIX)) return next(e)
     const { Box, Text, Markdown } = $.ui.resolve(e)
     const id = e.props.id
-    if (focusIds !== undefined && !focusIds.has(id)) return <Box />
+    if (focusIds !== undefined && !focusIds.has(id) && id !== placingFocus) return <Box />
     const shown = await read($, focusShown)
     if (id !== shown.id && (shown.prevId === '' || id !== shown.prevId)) return <Box />
     if (id === shown.id && shown.prevId !== '' && swapFor !== id) {

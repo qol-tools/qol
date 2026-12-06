@@ -4275,6 +4275,26 @@ test('a message typed to a fork leaves the prompt before the fork takes it, so t
   held.splice(0).forEach(release => release())
 })
 
+test('a message whose send breaks after the prompt let it go says so in a toast and leaves no sent line in the fork chat', async ($, on) => {
+  const sent: any[] = []
+  const panes: string[] = []
+  engine(on, sent, panes)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
+  let isBroken = false
+  on('state.get', async (_: unknown, e: any, next: any) => (isBroken && e.plugin === 'qol-switchboard' && e.key === 'freshReply' ? { deny: 'the state store is gone' } : next(e)))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  expect((await typed($, 'asking-fork teal')).drop).toBe('→ asking-fork')
+  sent.length = 0
+  isBroken = true
+  expect((await typed($, 'asking-fork amber')).drop).toBe('→ asking-fork')
+  isBroken = false
+  expect(sent).toEqual([])
+  expect(panes.filter(one => one.startsWith('toast ')).join('\n')).toContain('Not sent to asking-fork: ')
+  expect(await forkChat($, panes)).not.toContain('amber')
+})
+
 test('an older row of the fork chat stays empty while the newest row follows the fork, also as new words come in', async ($, on) => {
   const panes: string[] = []
   engine(on, [], panes)
