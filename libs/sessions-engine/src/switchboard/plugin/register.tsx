@@ -116,6 +116,7 @@ const TEST_WORD = 'test'
 const TARGET_BAND = '#1a1b20'
 const FORK_GROUND = '#2f323d'
 const PULL_BAND = '#2b2d35'
+const GOAL_BAND = '#46352f'
 const STRAYS_SHOWN = 3
 const STRAYS_LISTED = 30
 const WRITE_RETRY_MS = 250
@@ -5744,7 +5745,7 @@ export const register: Register = on => {
         </Box>
       )
     }
-    const pullRow = (entry: Entry, pull: Pull) => {
+    const pullFacts = (entry: Entry, pull: Pull) => {
       const detail = details[pull.pullRequest]
       const state = stateOfPull(pull)
       const isLive = isOpen(pull)
@@ -5753,10 +5754,13 @@ export const register: Register = on => {
       const failed = detail?.failed ?? 0
       const checks = !isLive ? '' : detail === undefined ? '…' : failed > 0 ? `${failed} check${failed === 1 ? '' : 's'} failed` : detail.total > 0 ? `${detail.passed}/${detail.total} checks` : ''
       const note = !isLive ? '' : detail?.review === 'fail' ? 'review fail' : detail?.liveTest === 'needed' ? 'live test needed' : ''
+      const watch = !isLive || detail?.merge === 'queued' ? '' : isWatchedAny(pull) ? 'watched' : isCut(entry) || entry.isStoppedByUser === true ? 'unwatched · the fork stopped' : 'unwatched'
+      return { word, wordTone, failed, checks, note, watch, number: `#${pull.number ?? '?'}` }
+    }
+    const pullRow = (entry: Entry, pull: Pull) => {
+      const { word, wordTone, failed, checks, note, watch, number } = pullFacts(entry, pull)
       const helper = pull.agentId === entry.agentId ? undefined : list.find(one => one.agentId === pull.agentId)
       const helperKey = helper === undefined ? undefined : lettered.get(helper.agentId)
-      const watch = !isLive || detail?.merge === 'queued' ? '' : isWatchedAny(pull) ? 'watched' : isCut(entry) || entry.isStoppedByUser === true ? 'unwatched · the fork stopped' : 'unwatched'
-      const number = `#${pull.number ?? '?'}`
       return (
         <Box key={`pull-${pull.pullRequest}`} flexDirection="row" backgroundColor={PULL_BAND}>
           <Text>
@@ -5888,19 +5892,93 @@ export const register: Register = on => {
         </Text>
       )
     }
-    const detailOf = (entry: Entry) => {
+    const sessionOf = (entry: Entry) => {
       const isWriting = entry.agentId === target?.agentId
       const key = keyOf(entry)
       const one = modelOf(key, agent?.model, true)
       const fallbackEffort = one.effort === undefined && typeof agent?.effort === 'string' ? agent.effort : undefined
       const shownModel = fallbackEffort === undefined ? one : { ...one, effort: fallbackEffort }
-      const doingNow = entry.isWorking ? nowOf(agent, doing.get(entry.agentId)) : undefined
-      const tasks = tasksDone(taskLists.get(entry.agentId))
       const shownPulls = pullsShown(entry).sort((a, b) => needOf(b).rank - needOf(a).rank)
       const folder = folderParts(entry.project ?? agent?.cwd)
       const tokens = typeof agent?.tokenCount === 'number' && agent.tokenCount > 0 ? agent.tokenCount : undefined
       const active = agent?.lastRequest?.at ?? entry.at
       const model = isWriting ? modelPickers(key, shownModel) : modelText(shownModel)
+      return { isWriting, shownModel, shownPulls, folder, tokens, active, model }
+    }
+    const goalBand = (entry: Entry) => (
+      <Box key={`goal-${entry.agentId}`} flexDirection="column" backgroundColor={GOAL_BAND} paddingY={1} marginBottom={1}>
+        <Text bold color="claude">
+          Goal
+        </Text>
+        <Text wrap="wrap" {...(taskOf(entry) === '' ? { dimColor: true } : {})}>
+          {taskOf(entry) === '' ? DASH : taskOf(entry)}
+        </Text>
+        <Box marginTop={1}>
+          <Text bold color="claude">
+            Done when
+          </Text>
+        </Box>
+        <Text wrap="wrap" {...(entry.doneWhen === undefined ? { dimColor: true } : {})}>
+          {entry.doneWhen ?? DASH}
+        </Text>
+      </Box>
+    )
+    const metaTag = (key: string, body: JSX.Children) => (
+      <Box key={key} backgroundColor={PULL_BAND} paddingX={1} marginRight={2}>
+        {body}
+      </Box>
+    )
+    const sessionFoot = (entry: Entry) => {
+      const { shownPulls, folder, tokens, active, model } = sessionOf(entry)
+      return (
+        <Box key={`session-${entry.agentId}`} flexDirection="column" backgroundColor={FORK_GROUND} marginTop={1}>
+          <Box flexDirection="row">
+            {dot(entry)}
+            <Text> </Text>
+            <Text bold>{keyName(entry.name)}</Text>
+            {shownPulls.map(pull => {
+              const { word, wordTone, failed, checks, note, watch, number } = pullFacts(entry, pull)
+              const facts = [checks, note, watch].filter(one => one !== '')
+              return (
+                <Text key={`facts-${pull.pullRequest}`}>
+                  {'   '}
+                  <Text color={blue}>
+                    <Link href={pull.pullRequest}>{number}</Link>
+                  </Text>
+                  <Text {...wordTone}>{` ${word}`}</Text>
+                  {facts.map((fact, at) => (
+                    <Text key={`fact-${at}`}>
+                      <Text dimColor>{' · '}</Text>
+                      <Text {...(fact === checks && failed > 0 ? { color: 'error' } : fact === note ? (note === 'review fail' ? { color: 'error' } : { color: 'warning' }) : fact === watch && watch !== 'watched' ? { color: 'warning' } : { dimColor: true })}>{fact}</Text>
+                    </Text>
+                  ))}
+                </Text>
+              )
+            })}
+            <Box flexGrow={1} />
+            {stateText(entry, shownPulls.length > 0)}
+          </Box>
+          <Box flexDirection="row" flexWrap="wrap" marginTop={1}>
+            {model !== undefined && metaTag('tag-model', model)}
+            {folder !== undefined &&
+              metaTag(
+                'tag-folder',
+                <Text>
+                  <Text dimColor>{folder.parent}</Text>
+                  <Text color="cyan">{folder.last}</Text>
+                </Text>,
+              )}
+            {hasAccounts && accountOf(entry) !== undefined && metaTag('tag-account', accountDetail(entry))}
+            {tokens !== undefined && metaTag('tag-tokens', <Text>{`${tokensText(tokens)} tokens`}</Text>)}
+            {metaTag('tag-active', <Text dimColor>{`active ${age(now - active)} ago`}</Text>)}
+          </Box>
+        </Box>
+      )
+    }
+    const detailOf = (entry: Entry) => {
+      const { isWriting, shownModel, shownPulls, folder, tokens, active, model } = sessionOf(entry)
+      const doingNow = entry.isWorking ? nowOf(agent, doing.get(entry.agentId)) : undefined
+      const tasks = tasksDone(taskLists.get(entry.agentId))
       return (
         <Box key={`detail-${entry.agentId}`} flexDirection="column">
           <Box flexDirection="row">
@@ -6172,13 +6250,16 @@ export const register: Register = on => {
       )
     const rows = forkRows.flatMap(entry => [forkRow(entry), ...liveSubs(entry).map(sub => forkRow(sub, entry))])
     const below = shownPage !== undefined ? pageSheet(shownPage) : shown === undefined ? undefined : detailOf(shown)
+    const session = shownPage !== undefined ? shown : undefined
     return (
       <Box flexDirection="column" minHeight={Math.max(0, e.props.scroll?.bodyRows ?? 0)}>
         {loading !== '' && <Text color="claude">◐ {loading}</Text>}
         {help}
         <Box flexDirection="column" flexGrow={1}>
+          {session !== undefined && goalBand(session)}
           {below}
         </Box>
+        {session !== undefined && sessionFoot(session)}
         {below !== undefined && (
           <Box marginTop={1}>
             <Text dimColor>{'─'.repeat(Math.max(1, e.props.bodyColumns ?? 1))}</Text>
