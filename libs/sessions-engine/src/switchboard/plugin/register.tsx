@@ -165,6 +165,8 @@ const WAITING_STATE = 'waiting'
 const MERGING_STATE = 'merging'
 const HEADLINE_CHARS = 80
 const YOUR_TURN_STATE = 'your turn'
+const IDLE_WORD = 'idle'
+const SWITCHBOARD_NAME = 'switchboard'
 const CONTINUE = 'The switchboard restarted, which stopped your turn. Continue your work from where you left off.'
 const BAND_WAIT_MS = 3_000
 const BAND_FRESH_MS = 90_000
@@ -1395,6 +1397,15 @@ export const sgrRuns = (body: string): Run[] => {
   push(body.slice(at))
   return runs
 }
+
+export const statusRows = (text: string | null | undefined): Run[][] =>
+  (text ?? '')
+    .split(/\r?\n/)
+    .map(sgrRuns)
+    .filter(runs => runs.some(run => run.text.replace(/​/g, '').trim() !== ''))
+
+let statusText = ''
+let isStatusWorking = false
 
 const ROW_PREFIX = 'row-'
 
@@ -5075,6 +5086,16 @@ export const register: Register = on => {
     )
   }).catch(($, e, next) => next(e))
 
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    const text = e.props.text ?? ''
+    if (text !== statusText || e.props.isWorking !== isStatusWorking) {
+      statusText = text
+      isStatusWorking = e.props.isWorking
+      if (await isBoardShown($)) $.ui.invalidate('ui.render')
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   on('ui.render', { component: 'Placed' }, async ($, e, next) => {
     const one = e.props.plugin === NAME ? logs.get(e.props.id) : undefined
     if (one === undefined) return next(e)
@@ -5760,6 +5781,15 @@ export const register: Register = on => {
       .sort((a, b) => b.detail.failed - a.detail.failed || a.number - b.number)
     const agents: unknown = shown === undefined ? [] : await $.agent.list().catch(() => [])
     const agent = Array.isArray(agents) ? (agents as AgentInfo[]).find(one => one?.id === shown?.agentId) : undefined
+    const self =
+      shown === undefined
+        ? {
+            model: await $.session.model().catch(() => undefined),
+            folder: folderParts(await $.session.cwd().catch(() => undefined)),
+            isBusy: isStatusWorking || (await $.session.info().catch(() => undefined))?.state?.status === 'busy',
+            tokens: (await $.session.usage().catch(() => undefined))?.context.tokens,
+          }
+        : undefined
     const looks = await looksOf($)
     const models = await modelsOf($)
     const blue = looks.get(WAITING_STATE)?.color ?? 'blue'
@@ -6483,6 +6513,54 @@ export const register: Register = on => {
       )
     }
 
+    const statusLines = statusRows(statusText)
+    const statusBlock =
+      statusLines.length === 0 ? undefined : (
+        <Box key="statusline" flexDirection="column" marginTop={1}>
+          {statusLines.map((runs, row) => (
+            <Text key={`status-${row}`} wrap="truncate">
+              {runs.map((run, index) => (
+                <Text key={`run-${index}`} {...(run.color === undefined ? {} : { color: run.color })} {...(run.isBold === true ? { bold: true } : {})} {...(run.isDim === true ? { dimColor: true } : {})}>
+                  {run.text}
+                </Text>
+              ))}
+            </Text>
+          ))}
+        </Box>
+      )
+    const selfTags =
+      self === undefined
+        ? []
+        : [
+            self.model !== undefined && metaTag('tag-model', <Text {...(familyColor(self.model) === undefined ? {} : { color: familyColor(self.model) as string })}>{modelName(self.model)}</Text>),
+            self.folder !== undefined &&
+              metaTag(
+                'tag-folder',
+                <Text>
+                  <Text dimColor>{self.folder.parent}</Text>
+                  <Text color="cyan">{self.folder.last}</Text>
+                </Text>,
+              ),
+            hasAccounts && known.switchboard !== undefined && metaTag('tag-account', <Text dimColor>{labelOf(known.switchboard)}</Text>),
+            self.tokens !== undefined && self.tokens > 0 && metaTag('tag-tokens', <Text>{`${tokensText(self.tokens)} tokens`}</Text>),
+          ].filter(tag => tag !== false)
+    const selfFoot =
+      self === undefined ? undefined : (
+        <Box key="session-switchboard" flexDirection="column" backgroundColor={FORK_GROUND}>
+          <Box flexDirection="row">
+            <Text {...(self.isBusy ? { color: 'claude' } : { dimColor: true })}>●</Text>
+            <Text> </Text>
+            <Text bold>{SWITCHBOARD_NAME}</Text>
+            <Box flexGrow={1} />
+            {self.isBusy ? <Text color={green}>{WORKING_STATE}</Text> : <Text dimColor>{IDLE_WORD}</Text>}
+          </Box>
+          {statusBlock ?? (selfTags.length > 0 && (
+            <Box flexDirection="row" flexWrap="wrap" marginTop={1}>
+              {selfTags}
+            </Box>
+          ))}
+        </Box>
+      )
     const newForksLine = hasAccounts && (
       <Box key="new-forks" flexDirection="row">
         <Text dimColor>{'new forks on '}</Text>
@@ -6504,9 +6582,16 @@ export const register: Register = on => {
         </Text>
       </Box>
     )
+    const rule = (
+      <Box key="rule" marginTop={1}>
+        <Text dimColor>{'─'.repeat(Math.max(1, e.props.bodyColumns ?? 1))}</Text>
+      </Box>
+    )
     if (list.length === 0 && recent.length === 0)
       return (
         <Box flexDirection="column">
+          {selfFoot}
+          {rule}
           <Text dimColor>No forks yet. Each fork's report lands here as one line.</Text>
           {newForksLine}
           {help}
@@ -6524,11 +6609,8 @@ export const register: Register = on => {
           {below}
         </Box>
         {session !== undefined && sessionFoot(session)}
-        {below !== undefined && (
-          <Box marginTop={1}>
-            <Text dimColor>{'─'.repeat(Math.max(1, e.props.bodyColumns ?? 1))}</Text>
-          </Box>
-        )}
+        {selfFoot ?? statusBlock}
+        {rule}
         {rows}
         {strayLines}
         {closedFold}
