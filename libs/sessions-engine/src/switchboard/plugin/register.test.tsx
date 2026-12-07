@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
+import { backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -3699,6 +3699,36 @@ test('a fork whose run ended before its report was filed stays working on the bo
   expect(rows().find(row => row.agentId === 'a8')?.isRunOver).toBeUndefined()
 })
 
+test('a closed fork keeps only the start of its report and the switchboard keeps no sent log for it, so every board write stays small', () => {
+  const long = `Done.\n${'x'.repeat(5000)}`
+  const row = (agentId: string, isDismissed: boolean) => ({ agentId, name: `${agentId}-fork: task`, kind: 'note', headline: 'Done.', report: long, at: 1, isWorking: false, isDismissed }) as any
+  const kept = withinKeep([row('a1', false), row('a2', true)])
+  expect(kept[0]?.report).toBe(long)
+  expect(kept[1]?.report.length).toBe(1200)
+  expect(kept[1]?.report.startsWith('Done.\nxxx')).toBe(true)
+  expect(sentKeysToDrop(['sent:a1-fork', 'sent:a2-fork', 'sent:gone-fork', 'board:s', 'models-seen'], kept)).toEqual(['sent:a2-fork', 'sent:gone-fork'])
+})
+
+test('a closed fork whose same long report comes again stays closed with no new reply', async ($, on) => {
+  const long = `Shipped it.\n${'y'.repeat(5000)}`
+  const store = new Map<string, unknown>([
+    ['board:switchboard-session', [{ agentId: 'c1', name: 'closed-fork: a fork', kind: 'note', headline: 'Shipped it.', report: `${long.slice(0, 1199)}…`, at: 1, isWorking: false, isDismissed: true }]],
+    ['sent:closed-fork', [{ text: 'old message', anchor: '' }]],
+  ])
+  engine(on, [], [], [], store)
+  on('agent.list', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await settle()
+  expect(store.has('sent:closed-fork')).toBe(false)
+  await states($, 'c1', 'nothing')
+  await deliver($, notification('c1', 'closed-fork: a fork', long))
+  await settle()
+  const saved = (store.get('board:switchboard-session') as any[]).find(one => one.agentId === 'c1')
+  expect(saved.isDismissed).toBe(true)
+  expect(saved.hasNewReply).not.toBe(true)
+  expect(saved.report.length).toBe(1200)
+})
+
 test('the board keeps at most 100 rows by dropping its oldest closed forks first, so a fork still open never loses its row', () => {
   const row = (n: number, isDismissed: boolean) => ({ agentId: `a${n}`, name: `fork-${n}: task`, kind: 'note', headline: '', report: '', at: n, isWorking: false, ...(isDismissed ? { isDismissed: true } : {}) }) as any
   const open = [0, 1, 2].map(n => row(n, false))
@@ -4307,18 +4337,15 @@ test('the fork chat names the fork state, says what it works on, and the board m
   const id = focusIds(panes).at(-1) as string
   const block = await $.ui.mount(placedRow(id))
   expect(await block.find({ type: 'Text', text: /^── asking-fork · working · / })).toBeDefined()
-  expect(await block.find({ type: 'Text', text: 'working · Bash: Run the tests' })).toBeDefined()
-  expect(await block.find({ type: 'Text', text: 'Ran 1 shell command' })).toBeDefined()
+  expect(await block.find({ type: 'Text', text: '● working · Bash: Run the tests · ran 1 shell command' })).toBeDefined()
   await $.tool.call({ tool: 'Read', agentId: 'a8', file_path: '/repo/src/colors.ts' })
   await $.tool.call({ tool: 'Grep', agentId: 'a8', pattern: 'teal' })
-  expect(await block.find({ type: 'Text', text: 'Searched for 1 pattern, read 1 file, ran 1 shell command' })).toBeDefined()
-  expect(await block.find({ type: 'Text', text: '└ Bash: Run the tests' })).toBeDefined()
-  expect(await block.find({ type: 'Text', text: '└ Read: colors.ts' })).toBeDefined()
-  expect(await block.find({ type: 'Text', text: 'working · Grep: teal' })).toBeDefined()
+  expect(await block.find({ type: 'Text', text: '● working · Grep: teal · searched for 1 pattern, read 1 file, ran 1 shell command' })).toBeDefined()
+  expect(await block.find({ type: 'Text', text: /^└ / })).toBeUndefined()
   said.push({ role: 'assistant', text: 'Teal it is.' })
   await $.turn.complete({ turnId: 'work-1', agentId: 'a8', answer: 'Teal it is.', durationMs: 1, isAborted: false, reason: 'done' })
-  expect(await block.find({ type: 'Text', text: /^working · / })).toBeUndefined()
-  expect(await block.find({ type: 'Text', text: /^Searched for / })).toBeUndefined()
+  expect(await block.find({ type: 'Text', text: /^● working · / })).toBeUndefined()
+  expect(await block.find({ type: 'Text', text: '● working…' })).toBeDefined()
   await block.unmount()
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /◉/ })).toBeDefined()
@@ -4537,6 +4564,36 @@ test('idle forks stay in the list, and the fork you write to folds its finished 
   await writing.press({ key: 'resting-fold' })
   expect((await subs()).filter(line => /done-sub|test-sub|hide closed/.test(line))).toHaveLength(3)
   await writing.unmount()
+})
+
+test('a fork notice the chat hides leaves the fork chat where it is, and a row that shows moves it under that row', async ($, on) => {
+  const panes: string[] = []
+  engine(on, [], panes)
+  const timers: Array<() => void> = []
+  on('clock.after', () => new Promise(resolve => timers.push(() => resolve({ value: undefined }))))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'b9', 'other-fork: other')
+  await typed($, 'asking-fork teal')
+  const placed = () => focusIds(panes).length
+  const before = placed()
+  const settleTimers = async () => {
+    for (let round = 0; round < 3; round += 1) {
+      timers.splice(0).forEach(resolve => resolve())
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+  }
+  await deliver($, notification('b9', 'other-fork: other', 'Done.'))
+  await settleTimers()
+  expect(placed()).toBe(before)
+  await deliver($, 'a plain note from someone', 'peer')
+  await settleTimers()
+  expect(placed()).toBe(before + 1)
+  expect(isForkNotice(notification('b9', 'x', 'y'), [{ agentId: 'b9' } as any], new Set())).toBe(true)
+  expect(isForkNotice(notification('zz', 'x', 'y'), [{ agentId: 'b9' } as any], new Set())).toBe(false)
+  expect(isForkNotice(notification('zz', 'x', 'y'), [], new Set(['toolu_1']))).toBe(true)
+  expect(isForkNotice('plain text', [{ agentId: 'b9' } as any], new Set())).toBe(false)
 })
 
 test('writing to a fork shows its whole conversation in the chat, the old block kept until the new one draws, without harness notes', async ($, on) => {

@@ -76,6 +76,7 @@ const INTAKE_DOORS: readonly string[] = ['prompt', 'delivery', 'attachment']
 const TYPED_ORIGINS: readonly string[] = ['composer', 'bridge', 'person']
 const KEEP = 100
 const REPORT_CHARS = 16_000
+const CLOSED_REPORT_CHARS = 1_200
 const MINUTE = 60_000
 const DELIVER_MS = 2_000
 const DELIVER_TIMEOUT_MS = 20_000
@@ -908,6 +909,14 @@ export const withAction = (done: Doing, tool: string, label: string): Doing => {
   return { counts: { ...done.counts, [kind]: (done.counts[kind] ?? 0) + 1 }, recent: [...done.recent, label].slice(-ACTIONS_KEPT) }
 }
 
+export const workingTail = (done: Doing): string => {
+  const now = done.recent.at(-1)
+  const so = doneSoFar(done)
+  return now === undefined ? '…' : ` · ${now}${so === '' ? '' : ` · ${so.charAt(0).toLowerCase()}${so.slice(1)}`}`
+}
+
+export const restingWord = (entry: Entry): string => (isCut(entry) ? 'stopped mid-turn' : entry.kind === undefined || entry.kind === 'note' ? 'idle' : entry.kind)
+
 export const doneSoFar = (done: Doing): string => {
   const said = ACTION_KINDS.flatMap(kind => (done.counts[kind] === undefined ? [] : [ACTION_WORDS[kind](done.counts[kind])])).join(', ')
   return said === '' ? '' : `${said.charAt(0).toUpperCase()}${said.slice(1)}`
@@ -1504,11 +1513,18 @@ export const mergeBoards = (earlier: readonly unknown[], own: readonly unknown[]
 
 export const withinKeep = (rows: readonly Entry[]): Entry[] => {
   let over = rows.length - KEEP
-  return rows.filter(row => {
-    if (over <= 0 || row.isDismissed !== true) return true
-    over -= 1
-    return false
-  })
+  return rows
+    .filter(row => {
+      if (over <= 0 || row.isDismissed !== true) return true
+      over -= 1
+      return false
+    })
+    .map(row => (row.isDismissed && row.report.length > CLOSED_REPORT_CHARS ? { ...row, report: clip(row.report, CLOSED_REPORT_CHARS) } : row))
+}
+
+export const sentKeysToDrop = (keys: readonly string[], rows: readonly Entry[]): string[] => {
+  const open = new Set(rows.filter(row => !row.isDismissed).map(keyOf))
+  return keys.filter(key => key.startsWith(SENT_PREFIX) && !open.has(key.slice(SENT_PREFIX.length)))
 }
 
 const unstopped = ({ isStoppedByUser: _, isInterrupted: __, isDone: ___, isRunOver: ____, isClosed: _____, ...entry }: Entry): Entry => entry
@@ -2839,7 +2855,7 @@ const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
         filed = { ...entry, isStoppedByUser: true }
         return filed
       }
-      const isSame = entry !== undefined && entry.kind !== undefined && entry.report === clip(text, REPORT_CHARS)
+      const isSame = entry !== undefined && entry.kind !== undefined && (entry.report === clip(text, REPORT_CHARS) || (entry.isDismissed && entry.report === clip(text, CLOSED_REPORT_CHARS)))
       isNew = !isSame
       const needs = sortOf(report, text, entry)
       const test = entry?.stated !== undefined && needs === entry.stated ? testOf(entry.stated) : entry?.test
@@ -4293,6 +4309,16 @@ let logged = 0
 const FORK_CALLS_KEPT = 500
 const forkCalls = new Set<string>()
 
+export const isForkNotice = (text: string, list: readonly Entry[], calls: ReadonlySet<string>): boolean => {
+  if (!text.includes('<task-notification>')) return false
+  const taskId = /<task-id>([^<]+)<\/task-id>/.exec(text)?.[1]?.trim()
+  const call = /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(text)?.[1]?.trim()
+  return (taskId !== undefined && list.some(entry => entry.agentId === taskId)) || (call !== undefined && calls.has(call))
+}
+
+const isHiddenNotice = async ($: EngineInterface, origin: string, text: string): Promise<boolean> =>
+  origin === 'task-notification' && viewedFork === undefined && (await read($, writingTo)) !== '' && isForkNotice(text, await boardNow($), forkCalls)
+
 const noteForkCall = (toolUseId: unknown): void => {
   if (typeof toolUseId !== 'string' || toolUseId === '') return
   forkCalls.add(toolUseId)
@@ -4796,6 +4822,7 @@ export const register: Register = on => {
       for (const key of (await $.store.keys()).filter(one => one.startsWith(OLD_LOG_PREFIX))) await $.store.delete(key)
       if (live.length === 0) for (const key of (await $.store.keys()).filter(one => one.startsWith(HOLD_PREFIX))) await $.store.delete(key)
       const placed = await read($, board)
+      if (placed.length > 0) for (const key of sentKeysToDrop(await $.store.keys(), placed)) await $.store.delete(key)
       const restartable = e.isInteractive && live.length === 0 ? backAtRestart(placed.filter(row => merged.some(one => one.agentId === row.agentId))) : []
       const pending: string[] = []
       for (const agentId of restartable) if ((await headlessAccount($, agentId)) === undefined) pending.push(agentId)
@@ -4950,7 +4977,7 @@ export const register: Register = on => {
       )
       const isChatHere = (await read($, rowsCapped)) && (await read($, writingTo)) === shown?.agentId && saidFor === shown?.agentId
       await read($, focusDoing)
-      const doingNow = isChatHere && shown?.isWorking === true ? (doing.get(shown.agentId)?.recent.at(-1) ?? '…') : undefined
+      const doingNow = !isChatHere || shown === undefined ? undefined : shown.isWorking ? `● working${workingTail(doing.get(shown.agentId) ?? NOTHING_DONE)}` : `○ ${restingWord(shown)}`
       const spare = BAND_SPARE + (doingNow === undefined ? 0 : 1)
       const said = isChatHere ? chatTail(await read($, writingSaid), e.props.maxRows - spare, e.props.bodyColumns) : []
       if (said.length === 0) return writing
@@ -4965,7 +4992,7 @@ export const register: Register = on => {
             </Box>
           ))}
           {doingNow !== undefined && (
-            <Text dimColor wrap="truncate">{doingNow === '…' ? '● working…' : `● working · ${doingNow}`}</Text>
+            <Text dimColor wrap="truncate">{doingNow}</Text>
           )}
           {writing}
         </Box>
@@ -5007,19 +5034,17 @@ export const register: Register = on => {
             <Markdown text={one.text} />
           </Box>
         ))}
-        {entry?.isWorking === true && (
-          <Box flexDirection="column" marginTop={1}>
-            {activity.recent.length > 0 && <Text dimColor wrap="truncate">{doneSoFar(activity)}</Text>}
-            {activity.recent.slice(0, -1).map((label, index) => (
-              <Text key={`did-${index}`} dimColor wrap="truncate">{`└ ${label}`}</Text>
-            ))}
-            <Box>
-              <Text color={working?.color ?? 'claude'}>● </Text>
+        {entry !== undefined && (
+          <Box marginTop={1}>
+            {entry.isWorking ? (
               <Text wrap="truncate">
+                <Text color={working?.color ?? 'claude'}>● </Text>
                 {working === undefined ? <Text dimColor>working</Text> : <Text color={working.color} bold={working.isBold}>working</Text>}
-                <Text dimColor>{activity.recent.length === 0 ? '…' : ` · ${activity.recent.at(-1)}`}</Text>
+                <Text dimColor>{workingTail(activity)}</Text>
               </Text>
-            </Box>
+            ) : (
+              <Text dimColor wrap="truncate">{`○ ${restingWord(entry)}`}</Text>
+            )}
           </Box>
         )}
       </Box>
@@ -5624,7 +5649,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => (next.called ? { isShown: false } : next(e)))
 
   on('session.append', async ($, e, next) => {
-    if (e.agentId === undefined && FOCUS_DOORS.includes(e.door)) await followFocus($).catch(() => {})
+    if (e.agentId === undefined && FOCUS_DOORS.includes(e.door) && !(await isHiddenNotice($, e.origin.kind, textOf(e.message.content)))) await followFocus($).catch(() => {})
     const origin = e.origin.kind
     if (!INTAKE_DOORS.includes(e.door) || (origin !== 'peer' && origin !== 'task-notification')) return next(e)
     if (e.agentId !== undefined && origin !== 'task-notification') return next(e)
