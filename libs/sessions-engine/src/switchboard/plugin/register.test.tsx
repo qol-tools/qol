@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, sentKeysToDrop, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
+import { backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -4549,6 +4549,36 @@ test('idle forks stay in the list, and the fork you write to folds its finished 
   await writing.press({ key: 'resting-fold' })
   expect((await subs()).filter(line => /done-sub|test-sub|hide closed/.test(line))).toHaveLength(3)
   await writing.unmount()
+})
+
+test('a fork notice the chat hides leaves the fork chat where it is, and a row that shows moves it under that row', async ($, on) => {
+  const panes: string[] = []
+  engine(on, [], panes)
+  const timers: Array<() => void> = []
+  on('clock.after', () => new Promise(resolve => timers.push(() => resolve({ value: undefined }))))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'b9', 'other-fork: other')
+  await typed($, 'asking-fork teal')
+  const placed = () => focusIds(panes).length
+  const before = placed()
+  const settleTimers = async () => {
+    for (let round = 0; round < 3; round += 1) {
+      timers.splice(0).forEach(resolve => resolve())
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+  }
+  await deliver($, notification('b9', 'other-fork: other', 'Done.'))
+  await settleTimers()
+  expect(placed()).toBe(before)
+  await deliver($, 'a plain note from someone', 'peer')
+  await settleTimers()
+  expect(placed()).toBe(before + 1)
+  expect(isForkNotice(notification('b9', 'x', 'y'), [{ agentId: 'b9' } as any], new Set())).toBe(true)
+  expect(isForkNotice(notification('zz', 'x', 'y'), [{ agentId: 'b9' } as any], new Set())).toBe(false)
+  expect(isForkNotice(notification('zz', 'x', 'y'), [], new Set(['toolu_1']))).toBe(true)
+  expect(isForkNotice('plain text', [{ agentId: 'b9' } as any], new Set())).toBe(false)
 })
 
 test('writing to a fork shows its whole conversation in the chat, the old block kept until the new one draws, without harness notes', async ($, on) => {

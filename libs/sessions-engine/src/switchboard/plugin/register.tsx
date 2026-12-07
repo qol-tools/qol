@@ -4305,6 +4305,16 @@ let logged = 0
 const FORK_CALLS_KEPT = 500
 const forkCalls = new Set<string>()
 
+export const isForkNotice = (text: string, list: readonly Entry[], calls: ReadonlySet<string>): boolean => {
+  if (!text.includes('<task-notification>')) return false
+  const taskId = /<task-id>([^<]+)<\/task-id>/.exec(text)?.[1]?.trim()
+  const call = /<tool-use-id>([^<]+)<\/tool-use-id>/.exec(text)?.[1]?.trim()
+  return (taskId !== undefined && list.some(entry => entry.agentId === taskId)) || (call !== undefined && calls.has(call))
+}
+
+const isHiddenNotice = async ($: EngineInterface, origin: string, text: string): Promise<boolean> =>
+  origin === 'task-notification' && viewedFork === undefined && (await read($, writingTo)) !== '' && isForkNotice(text, await boardNow($), forkCalls)
+
 const noteForkCall = (toolUseId: unknown): void => {
   if (typeof toolUseId !== 'string' || toolUseId === '') return
   forkCalls.add(toolUseId)
@@ -5635,7 +5645,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => (next.called ? { isShown: false } : next(e)))
 
   on('session.append', async ($, e, next) => {
-    if (e.agentId === undefined && FOCUS_DOORS.includes(e.door)) await followFocus($).catch(() => {})
+    if (e.agentId === undefined && FOCUS_DOORS.includes(e.door) && !(await isHiddenNotice($, e.origin.kind, textOf(e.message.content)))) await followFocus($).catch(() => {})
     const origin = e.origin.kind
     if (!INTAKE_DOORS.includes(e.door) || (origin !== 'peer' && origin !== 'task-notification')) return next(e)
     if (e.agentId !== undefined && origin !== 'task-notification') return next(e)
