@@ -905,6 +905,14 @@ export const withAction = (done: Doing, tool: string, label: string): Doing => {
   return { counts: { ...done.counts, [kind]: (done.counts[kind] ?? 0) + 1 }, recent: [...done.recent, label].slice(-ACTIONS_KEPT) }
 }
 
+export const workingTail = (done: Doing): string => {
+  const now = done.recent.at(-1)
+  const so = doneSoFar(done)
+  return now === undefined ? '…' : ` · ${now}${so === '' ? '' : ` · ${so.charAt(0).toLowerCase()}${so.slice(1)}`}`
+}
+
+export const restingWord = (entry: Entry): string => (isCut(entry) ? 'stopped mid-turn' : entry.kind === undefined || entry.kind === 'note' ? 'idle' : entry.kind)
+
 export const doneSoFar = (done: Doing): string => {
   const said = ACTION_KINDS.flatMap(kind => (done.counts[kind] === undefined ? [] : [ACTION_WORDS[kind](done.counts[kind])])).join(', ')
   return said === '' ? '' : `${said.charAt(0).toUpperCase()}${said.slice(1)}`
@@ -4955,7 +4963,7 @@ export const register: Register = on => {
       )
       const isChatHere = (await read($, rowsCapped)) && (await read($, writingTo)) === shown?.agentId && saidFor === shown?.agentId
       await read($, focusDoing)
-      const doingNow = isChatHere && shown?.isWorking === true ? (doing.get(shown.agentId)?.recent.at(-1) ?? '…') : undefined
+      const doingNow = !isChatHere || shown === undefined ? undefined : shown.isWorking ? `● working${workingTail(doing.get(shown.agentId) ?? NOTHING_DONE)}` : `○ ${restingWord(shown)}`
       const spare = BAND_SPARE + (doingNow === undefined ? 0 : 1)
       const said = isChatHere ? chatTail(await read($, writingSaid), e.props.maxRows - spare, e.props.bodyColumns) : []
       if (said.length === 0) return writing
@@ -4970,7 +4978,7 @@ export const register: Register = on => {
             </Box>
           ))}
           {doingNow !== undefined && (
-            <Text dimColor wrap="truncate">{doingNow === '…' ? '● working…' : `● working · ${doingNow}`}</Text>
+            <Text dimColor wrap="truncate">{doingNow}</Text>
           )}
           {writing}
         </Box>
@@ -5012,19 +5020,17 @@ export const register: Register = on => {
             <Markdown text={one.text} />
           </Box>
         ))}
-        {entry?.isWorking === true && (
-          <Box flexDirection="column" marginTop={1}>
-            {activity.recent.length > 0 && <Text dimColor wrap="truncate">{doneSoFar(activity)}</Text>}
-            {activity.recent.slice(0, -1).map((label, index) => (
-              <Text key={`did-${index}`} dimColor wrap="truncate">{`└ ${label}`}</Text>
-            ))}
-            <Box>
-              <Text color={working?.color ?? 'claude'}>● </Text>
+        {entry !== undefined && (
+          <Box marginTop={1}>
+            {entry.isWorking ? (
               <Text wrap="truncate">
+                <Text color={working?.color ?? 'claude'}>● </Text>
                 {working === undefined ? <Text dimColor>working</Text> : <Text color={working.color} bold={working.isBold}>working</Text>}
-                <Text dimColor>{activity.recent.length === 0 ? '…' : ` · ${activity.recent.at(-1)}`}</Text>
+                <Text dimColor>{workingTail(activity)}</Text>
               </Text>
-            </Box>
+            ) : (
+              <Text dimColor wrap="truncate">{`○ ${restingWord(entry)}`}</Text>
+            )}
           </Box>
         )}
       </Box>
