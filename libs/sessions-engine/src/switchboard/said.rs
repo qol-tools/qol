@@ -25,6 +25,9 @@ const UPDATES: &str = "updates";
 const CONTENT: &str = "/message/content";
 const IS_META: &str = "isMeta";
 const ORIGIN: &str = "origin";
+const TOOL_USE: &str = "tool_use";
+const STOP_REASON: &str = "/message/stop_reason";
+const HANDBACK: &str = "SubagentHandback";
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Said {
@@ -80,7 +83,49 @@ fn is_hidden(row: &Value) -> bool {
         && !row.get(ORIGIN).is_some_and(Value::is_object)
 }
 
-fn said_of(line: &str) -> Option<Said> {
+enum Row {
+    Shown(Said),
+    Reply { said: Said, before_tool: bool },
+    Handback(Said),
+    Acts,
+}
+
+fn tool_calls(row: &Value) -> impl Iterator<Item = &Value> {
+    row.pointer(CONTENT)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|block| block.get("type").and_then(Value::as_str) == Some(TOOL_USE))
+}
+
+fn is_handback(block: &Value) -> bool {
+    block.get("name").and_then(Value::as_str) == Some(HANDBACK)
+}
+
+fn calls_a_tool(row: &Value) -> bool {
+    tool_calls(row).any(|block| !is_handback(block))
+}
+
+fn handed_back(row: &Value) -> Option<String> {
+    tool_calls(row)
+        .filter(|block| is_handback(block))
+        .filter_map(|block| block.pointer("/input/message").and_then(Value::as_str))
+        .find(|message| !message.trim().is_empty())
+        .map(str::to_owned)
+}
+
+fn ends_in_a_tool_call(row: &Value) -> bool {
+    row.pointer(STOP_REASON).and_then(Value::as_str) == Some(TOOL_USE)
+}
+
+fn said(role: &'static str, text: String) -> Said {
+    Said {
+        role,
+        text: clipped(text),
+    }
+}
+
+fn row_of(line: &str) -> Option<Row> {
     if ![USER_TAG, ASSISTANT_TAG, QUEUED_TAG]
         .iter()
         .any(|tag| line.contains(tag))
@@ -88,16 +133,26 @@ fn said_of(line: &str) -> Option<Said> {
         return None;
     }
     let row: Value = serde_json::from_str(line).ok()?;
-    let (role, text) = match row.get("type").and_then(Value::as_str)? {
+    Some(match row.get("type").and_then(Value::as_str)? {
         USER if is_hidden(&row) => return None,
-        USER => (USER, text_of(&row)?),
-        ASSISTANT => (ASSISTANT, text_of(&row).or_else(|| update_of(&row))?),
-        ATTACHMENT => (USER, typed_mid_turn(&row)?),
+        USER => Row::Shown(said(USER, text_of(&row)?)),
+        ASSISTANT if calls_a_tool(&row) => Row::Acts,
+        ASSISTANT => match (text_of(&row), handed_back(&row)) {
+            (text, Some(message)) => Row::Handback(said(
+                ASSISTANT,
+                text.into_iter()
+                    .chain([message])
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+            )),
+            (Some(text), None) => Row::Reply {
+                said: said(ASSISTANT, text),
+                before_tool: ends_in_a_tool_call(&row),
+            },
+            (None, None) => Row::Shown(said(ASSISTANT, update_of(&row)?)),
+        },
+        ATTACHMENT => Row::Shown(said(USER, typed_mid_turn(&row)?)),
         _ => return None,
-    };
-    Some(Said {
-        role,
-        text: clipped(text),
     })
 }
 
@@ -115,7 +170,36 @@ fn newest_in(bytes: &[u8], is_whole: bool, rows: usize) -> Vec<Said> {
     if !is_whole {
         lines.next();
     }
-    lines.rev().filter_map(said_of).take(rows).collect()
+    let mut acts_later = false;
+    let mut handback_next = false;
+    let mut shown = Vec::new();
+    for row in lines.rev().filter_map(row_of) {
+        let was_handback_next = std::mem::replace(&mut handback_next, false);
+        match row {
+            Row::Acts => acts_later = true,
+            Row::Handback(one) => {
+                handback_next = true;
+                if !acts_later {
+                    shown.push(one);
+                }
+            }
+            Row::Reply { said, before_tool } => {
+                if !acts_later && (!before_tool || was_handback_next) {
+                    shown.push(said);
+                }
+            }
+            Row::Shown(one) => {
+                if one.role == USER {
+                    acts_later = false;
+                }
+                shown.push(one);
+            }
+        }
+        if shown.len() >= rows {
+            break;
+        }
+    }
+    shown
 }
 
 pub(super) fn newest(transcript: &Path, rows: usize) -> Vec<Said> {
@@ -340,6 +424,100 @@ mod tests {
         assert_eq!(
             newest(&path, 5),
             vec![said(ASSISTANT, "far back"), said(ASSISTANT, "near the end")]
+        );
+    }
+
+    #[test]
+    fn only_the_last_words_of_a_turn_show_and_words_before_a_tool_call_are_left_out() {
+        let spoke = |text: &str, stop: &str| {
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}], "stop_reason": stop}})
+                .to_string()
+        };
+        let acted = || {
+            json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {}}], "stop_reason": "tool_use"}})
+                .to_string()
+        };
+        let result = || row("user", json!([{"type": "tool_result", "content": "ran"}]));
+        let sent = |text: &str| {
+            json!({"type": "user", "isMeta": true, "origin": {"kind": "coordinator"}, "message": {"content": text}})
+                .to_string()
+        };
+        let hook = json!({"type": "user", "isMeta": true, "message": {"content": "Stop hook feedback:\nstart the watcher"}})
+            .to_string();
+        let update = json!({
+            "type": "assistant",
+            "thinkingDisplay": "updates",
+            "message": {"content": [{"type": "thinking", "thinking": "Reading the board."}], "stop_reason": "tool_use"},
+        })
+        .to_string();
+        let (_root, path) = written(&[
+            sent("merge it"),
+            spoke("The user said to merge green work.", "tool_use"),
+            acted(),
+            result(),
+            spoke("Merged.", "end_turn"),
+            hook,
+            acted(),
+            result(),
+            spoke("Merged, and the watcher runs.", "end_turn"),
+            sent("what next?"),
+            update,
+            acted(),
+            result(),
+            row(
+                "assistant",
+                json!([{"type": "text", "text": "Checking first."}, {"type": "tool_use", "name": "Bash", "input": {}}]),
+            ),
+            result(),
+            spoke("Still running.", "tool_use"),
+        ]);
+
+        assert_eq!(
+            newest(&path, 10),
+            vec![
+                said(USER, "merge it"),
+                said(ASSISTANT, "Merged, and the watcher runs."),
+                said(USER, "what next?"),
+                said(ASSISTANT, "Reading the board."),
+            ]
+        );
+        assert_eq!(
+            newest(&path, 2),
+            vec![
+                said(USER, "what next?"),
+                said(ASSISTANT, "Reading the board.")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_turn_that_ends_in_a_handback_shows_its_words_and_the_handed_back_report() {
+        let handback = |message: &str| {
+            json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "SubagentHandback", "input": {"message": message}}], "stop_reason": "tool_use"}})
+                .to_string()
+        };
+        let (_root, path) = written(&[
+            row("user", json!("so what now?")),
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Checked."}], "stop_reason": "tool_use"}})
+                .to_string(),
+            handback("Try it now."),
+            row("user", json!("and then?")),
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Done."}, {"type": "tool_use", "name": "SubagentHandback", "input": {"message": "It stays a draft."}}]}})
+                .to_string(),
+            row("user", json!("last?")),
+            handback("  "),
+        ]);
+
+        assert_eq!(
+            newest(&path, 10),
+            vec![
+                said(USER, "so what now?"),
+                said(ASSISTANT, "Checked."),
+                said(ASSISTANT, "Try it now."),
+                said(USER, "and then?"),
+                said(ASSISTANT, "Done.\n\nIt stays a draft."),
+                said(USER, "last?"),
+            ]
         );
     }
 

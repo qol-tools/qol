@@ -503,6 +503,9 @@ const handedBack = (toolUses: unknown): string[] => {
   })
 }
 
+const callsATool = (toolUses: unknown): boolean =>
+  Array.isArray(toolUses) && toolUses.some(one => ((one ?? {}) as { tool?: unknown }).tool !== HANDBACK_TOOL)
+
 export const recentWords = (messages: unknown, kept = SAID_KEPT): Said[] => {
   if (!Array.isArray(messages)) return []
   const said = messages.flatMap((one): Said[] => {
@@ -516,7 +519,8 @@ export const recentWords = (messages: unknown, kept = SAID_KEPT): Said[] => {
         return shown === '' || isPluginNote(shown) ? [] : [{ isUser: true, text: clipSaid(shown) }]
       })
     }
-    const words = role === 'user' ? userWords(text) : [text, ...handedBack(toolUses)].filter(part => part.trim() !== '').join('\n\n')
+    const spoken = callsATool(toolUses) ? [] : [text]
+    const words = role === 'user' ? userWords(text) : [...spoken, ...handedBack(toolUses)].filter(part => part.trim() !== '').join('\n\n')
     const shown = plainText(words)
     if (shown === '' || (role === 'user' && (/^<[a-z-]+(?:\s[^>]*)?\/?>/.test(shown) || isPluginNote(shown))) || (role === 'assistant' && isHeldReply(shown))) return []
     return [{ isUser: role === 'user', text: clipSaid(shown) }]
