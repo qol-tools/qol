@@ -76,6 +76,7 @@ const INTAKE_DOORS: readonly string[] = ['prompt', 'delivery', 'attachment']
 const TYPED_ORIGINS: readonly string[] = ['composer', 'bridge', 'person']
 const KEEP = 100
 const REPORT_CHARS = 16_000
+const CLOSED_REPORT_CHARS = 1_200
 const MINUTE = 60_000
 const DELIVER_MS = 2_000
 const DELIVER_TIMEOUT_MS = 20_000
@@ -1500,11 +1501,18 @@ export const mergeBoards = (earlier: readonly unknown[], own: readonly unknown[]
 
 export const withinKeep = (rows: readonly Entry[]): Entry[] => {
   let over = rows.length - KEEP
-  return rows.filter(row => {
-    if (over <= 0 || row.isDismissed !== true) return true
-    over -= 1
-    return false
-  })
+  return rows
+    .filter(row => {
+      if (over <= 0 || row.isDismissed !== true) return true
+      over -= 1
+      return false
+    })
+    .map(row => (row.isDismissed && row.report.length > CLOSED_REPORT_CHARS ? { ...row, report: clip(row.report, CLOSED_REPORT_CHARS) } : row))
+}
+
+export const sentKeysToDrop = (keys: readonly string[], rows: readonly Entry[]): string[] => {
+  const open = new Set(rows.filter(row => !row.isDismissed).map(keyOf))
+  return keys.filter(key => key.startsWith(SENT_PREFIX) && !open.has(key.slice(SENT_PREFIX.length)))
 }
 
 const unstopped = ({ isStoppedByUser: _, isInterrupted: __, isDone: ___, isRunOver: ____, isClosed: _____, ...entry }: Entry): Entry => entry
@@ -2835,7 +2843,7 @@ const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
         filed = { ...entry, isStoppedByUser: true }
         return filed
       }
-      const isSame = entry !== undefined && entry.kind !== undefined && entry.report === clip(text, REPORT_CHARS)
+      const isSame = entry !== undefined && entry.kind !== undefined && (entry.report === clip(text, REPORT_CHARS) || (entry.isDismissed && entry.report === clip(text, CLOSED_REPORT_CHARS)))
       isNew = !isSame
       const needs = sortOf(report, text, entry)
       const test = entry?.stated !== undefined && needs === entry.stated ? testOf(entry.stated) : entry?.test
@@ -4792,6 +4800,7 @@ export const register: Register = on => {
       for (const key of (await $.store.keys()).filter(one => one.startsWith(OLD_LOG_PREFIX))) await $.store.delete(key)
       if (live.length === 0) for (const key of (await $.store.keys()).filter(one => one.startsWith(HOLD_PREFIX))) await $.store.delete(key)
       const placed = await read($, board)
+      if (placed.length > 0) for (const key of sentKeysToDrop(await $.store.keys(), placed)) await $.store.delete(key)
       const restartable = e.isInteractive && live.length === 0 ? backAtRestart(placed.filter(row => merged.some(one => one.agentId === row.agentId))) : []
       const pending: string[] = []
       for (const agentId of restartable) if ((await headlessAccount($, agentId)) === undefined) pending.push(agentId)

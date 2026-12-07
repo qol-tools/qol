@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
+import { backAtRestart, sentKeysToDrop, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -3682,6 +3682,36 @@ test('a fork whose run ended before its report was filed stays working on the bo
   await typed($, notification('a8', 'asking-fork: asks', 'Teal it is.'), 'task-notification')
   await settle()
   expect(rows().find(row => row.agentId === 'a8')?.isRunOver).toBeUndefined()
+})
+
+test('a closed fork keeps only the start of its report and the switchboard keeps no sent log for it, so every board write stays small', () => {
+  const long = `Done.\n${'x'.repeat(5000)}`
+  const row = (agentId: string, isDismissed: boolean) => ({ agentId, name: `${agentId}-fork: task`, kind: 'note', headline: 'Done.', report: long, at: 1, isWorking: false, isDismissed }) as any
+  const kept = withinKeep([row('a1', false), row('a2', true)])
+  expect(kept[0]?.report).toBe(long)
+  expect(kept[1]?.report.length).toBe(1200)
+  expect(kept[1]?.report.startsWith('Done.\nxxx')).toBe(true)
+  expect(sentKeysToDrop(['sent:a1-fork', 'sent:a2-fork', 'sent:gone-fork', 'board:s', 'models-seen'], kept)).toEqual(['sent:a2-fork', 'sent:gone-fork'])
+})
+
+test('a closed fork whose same long report comes again stays closed with no new reply', async ($, on) => {
+  const long = `Shipped it.\n${'y'.repeat(5000)}`
+  const store = new Map<string, unknown>([
+    ['board:switchboard-session', [{ agentId: 'c1', name: 'closed-fork: a fork', kind: 'note', headline: 'Shipped it.', report: `${long.slice(0, 1199)}…`, at: 1, isWorking: false, isDismissed: true }]],
+    ['sent:closed-fork', [{ text: 'old message', anchor: '' }]],
+  ])
+  engine(on, [], [], [], store)
+  on('agent.list', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await settle()
+  expect(store.has('sent:closed-fork')).toBe(false)
+  await states($, 'c1', 'nothing')
+  await deliver($, notification('c1', 'closed-fork: a fork', long))
+  await settle()
+  const saved = (store.get('board:switchboard-session') as any[]).find(one => one.agentId === 'c1')
+  expect(saved.isDismissed).toBe(true)
+  expect(saved.hasNewReply).not.toBe(true)
+  expect(saved.report.length).toBe(1200)
 })
 
 test('the board keeps at most 100 rows by dropping its oldest closed forks first, so a fork still open never loses its row', () => {
