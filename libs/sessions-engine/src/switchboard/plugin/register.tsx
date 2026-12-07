@@ -1195,19 +1195,47 @@ export const parentOf = (list: Entry[], entry: Entry): Entry | undefined => {
   return parent === undefined || parent.agentId === entry.agentId || parent.isDismissed || isEnded(parent) ? undefined : parent
 }
 
-export const shownRows = (every: Entry[]): Entry[] =>
-  every
+const shownOf = new WeakMap<readonly Entry[], { length: number; rows: Entry[] }>()
+
+export const shownRows = (every: Entry[]): Entry[] => {
+  const known = shownOf.get(every)
+  if (known !== undefined && known.length === every.length) return known.rows
+  const rows = every
     .filter(entry => !entry.isDismissed)
     .map(entry => {
       if (entry.launcher === undefined) return entry
       const current = addressed(every, entry.launcher)?.agentId
       return current === undefined || current === entry.launcher ? entry : { ...entry, launcher: current }
     })
+  shownOf.set(every, { length: every.length, rows })
+  return rows
+}
 
-export const subForksOf = (list: Entry[], parent: Entry): Entry[] =>
-  list.filter(entry => !entry.isDismissed && entry.successor === undefined && entry.agentId !== parent.agentId && parentOf(list, entry)?.agentId === parent.agentId)
+export const subForksOf = (list: Entry[], parent: Entry): Entry[] => {
+  const index = familyIndex(list)
+  if (index.subs === undefined) {
+    const subs = new Map<string, Entry[]>()
+    for (const entry of list) {
+      if (entry.isDismissed || entry.successor !== undefined) continue
+      const over = parentOf(list, entry)
+      if (over === undefined || over.agentId === entry.agentId) continue
+      subs.set(over.agentId, [...(subs.get(over.agentId) ?? []), entry])
+    }
+    index.subs = subs
+  }
+  return [...(index.subs.get(parent.agentId) ?? [])]
+}
 
 export const forksUnder = (list: Entry[], parent: Entry): Entry[] => {
+  const index = familyIndex(list)
+  const known = index.under.get(parent.agentId)
+  if (known !== undefined) return [...known]
+  const found = familyBelow(list, parent)
+  index.under.set(parent.agentId, found)
+  return [...found]
+}
+
+const familyBelow = (list: Entry[], parent: Entry): Entry[] => {
   const found: Entry[] = []
   const met = new Set([parent.agentId])
   const queue = [parent]
@@ -1276,7 +1304,10 @@ export const pickedLabel = (model: string): string => {
 }
 
 const pickedModels = async ($: EngineInterface, list: Entry[]): Promise<Record<string, { model?: string; effort?: string }>> => {
-  const shown = await Promise.all(list.filter(entry => !entry.isDismissed && !isEnded(entry)).map(async entry => [entry.agentId, await settingOf($, keyOf(entry))] as const))
+  await loadModels($)
+  const seen = await read($, modelsSeen)
+  const choices = await read($, modelChoices)
+  const shown = list.filter(entry => !entry.isDismissed && !isEnded(entry)).map(entry => [entry.agentId, settingIn(seen, choices, keyOf(entry))] as const)
   return Object.fromEntries(
     shown.flatMap(([agentId, one]) =>
       one.model === undefined && one.effort === undefined ? [] : [[agentId, { ...(one.model === undefined ? {} : { model: pickedLabel(one.model) }), ...(one.effort === undefined ? {} : { effort: one.effort }) }]],
@@ -1643,7 +1674,27 @@ export const listedAgents = (agents: unknown): Set<string> =>
 
 const projectOf = (prompt: string): string | undefined => PROJECT.exec(prompt.split('\n', 1)[0] ?? '')?.[1]
 
+type FamilyIndex = { length: number; to: Map<string, Entry | undefined>; subs?: Map<string, Entry[]>; under: Map<string, Entry[]> }
+
+const families = new WeakMap<readonly Entry[], FamilyIndex>()
+
+const familyIndex = (list: readonly Entry[]): FamilyIndex => {
+  const known = families.get(list)
+  if (known !== undefined && known.length === list.length) return known
+  const fresh: FamilyIndex = { length: list.length, to: new Map(), under: new Map() }
+  families.set(list, fresh)
+  return fresh
+}
+
 export const addressed = (list: Entry[], to: string): Entry | undefined => {
+  const index = familyIndex(list)
+  if (index.to.has(to)) return index.to.get(to)
+  const found = addressedIn(list, to)
+  index.to.set(to, found)
+  return found
+}
+
+const addressedIn = (list: Entry[], to: string): Entry | undefined => {
   const newest = [...list].reverse()
   let entry = newest.find(one => one.agentId === to) ?? newest.find(one => !one.isDismissed && keyName(one.name) === to)
   const seen = new Set<string>()
@@ -2095,9 +2146,18 @@ const isHeldFail = (value: unknown): value is HeldFail =>
 
 const heldNow = async ($: EngineInterface): Promise<HeldFail[]> => {
   if (!isHeldLoaded) {
-    isHeldLoaded = true
     const saved: unknown = await $.store.get(HELD_KEY).catch(() => undefined)
-    if (Array.isArray(saved)) await update($, heldFails, () => saved.filter(isHeldFail))
+    if (!isHeldLoaded && Array.isArray(saved)) await update($, heldFails, () => saved.filter(isHeldFail))
+    isHeldLoaded = true
+  }
+  return read($, heldFails)
+}
+
+const heldShown = async ($: EngineInterface): Promise<HeldFail[]> => {
+  if (!isHeldLoaded) {
+    try {
+      $.clock.after(0, () => void heldNow($).catch(() => undefined))
+    } catch {}
   }
   return read($, heldFails)
 }
@@ -3362,8 +3422,12 @@ const noteSeen = async ($: EngineInterface, key: string, model: string, effort: 
 
 const settingOf = async ($: EngineInterface, key: string): Promise<{ model?: string; effort?: string }> => {
   await loadModels($)
-  const was = (await read($, modelsSeen))[key]
-  const choice = (await read($, modelChoices))[key]
+  return settingIn(await read($, modelsSeen), await read($, modelChoices), key)
+}
+
+const settingIn = (seen: Record<string, ModelSeen>, choices: Record<string, ModelChoice>, key: string): { model?: string; effort?: string } => {
+  const was = seen[key]
+  const choice = choices[key]
   const isNewer = choice !== undefined && (was === undefined || was.at < choice.at)
   const model = (isNewer ? choice?.model : undefined) ?? was?.model
   const effort = (isNewer ? choice?.effort : undefined) ?? was?.effort
@@ -5630,7 +5694,7 @@ export const register: Register = on => {
     const shownPage = frontPageOf(livePages, focusedFamily)
     const cursor = await read($, pageCursor)
     const noting = await read($, pageNoting)
-    const held = await heldNow($)
+    const held = await heldShown($)
     const pageTail = (entry: Entry) => {
       const counted = livePages.filter(live => live.page.owner === keyOf(entry)).map(pageCount)
       const total = counted.reduce((sum, one) => sum + one.total, 0)

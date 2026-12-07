@@ -3064,6 +3064,26 @@ test('the state colors come from CLI Sessions, and a board state takes the agent
   expect(sessionState(row({ kind: 'note', isDone: true }), [], { a1: { state: 'waiting' } })).toBeUndefined()
 })
 
+test('a board read twice gives the same families, a caller that sorts or adds to what it got changes nothing for the next, and a grown board is read afresh', () => {
+  const row = (agentId: string, extra: Record<string, unknown> = {}) => ({ agentId, name: `${agentId}-fork: a fork`, headline: '', report: '', at: 1, isWorking: false, isDismissed: false, ...extra }) as any
+  const parent = row('p1')
+  const list = [parent, row('k1', { launcher: 'p1' }), row('k2', { launcher: 'p1' }), row('g1', { launcher: 'k2' }), row('s1')]
+  const subs = subForksOf(list, parent)
+  subs.reverse()
+  subs.push(row('x1'))
+  expect(subForksOf(list, parent).map(one => one.agentId)).toEqual(['k1', 'k2'])
+  const under = forksUnder(list, parent)
+  under.length = 0
+  expect(forksUnder(list, parent).map(one => one.agentId)).toEqual(['k1', 'k2', 'g1'])
+  expect(forksUnder(list, row('s1'))).toEqual([])
+  list.push(row('g2', { launcher: 'k1' }))
+  expect(forksUnder(list, parent).map(one => one.agentId)).toEqual(['k1', 'k2', 'g2', 'g1'])
+  expect(parentOf(list, list[5])?.agentId).toBe('k1')
+  const renamed = [...list.slice(0, 1), row('k1', { launcher: 'p1', successor: 'k1b' }), row('k1b', { launcher: 'p1' }), ...list.slice(2)]
+  expect(subForksOf(renamed, parent).map(one => one.agentId)).toEqual(['k1b', 'k2'])
+  expect(shownRows(list)).toBe(shownRows(list))
+})
+
 test('waiting comes from what a fork runs, and a fork that started forks counts them in its state', () => {
   const row = (agentId: string, extra: Record<string, unknown> = {}) => ({ agentId, name: `${agentId}-fork: a fork`, headline: '', report: '', at: 1, isWorking: false, isDismissed: false, ...extra }) as any
   expect(runStatesOf('{"a1":{"state":"waiting","pulls":["https://github.com/o/r/pull/7","nope"]},"a2":{"state":"your turn"},"bad id!":{"state":"idle"},"a3":{"state":""},"a4":7}')).toEqual({ a1: { state: 'waiting', pulls: ['https://github.com/o/r/pull/7'] }, a2: { state: 'your turn' } })
