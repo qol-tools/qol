@@ -25,6 +25,8 @@ const UPDATES: &str = "updates";
 const CONTENT: &str = "/message/content";
 const IS_META: &str = "isMeta";
 const ORIGIN: &str = "origin";
+const TOOL_USE: &str = "tool_use";
+const STOP_REASON: &str = "/message/stop_reason";
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Said {
@@ -80,7 +82,34 @@ fn is_hidden(row: &Value) -> bool {
         && !row.get(ORIGIN).is_some_and(Value::is_object)
 }
 
-fn said_of(line: &str) -> Option<Said> {
+enum Row {
+    Shown(Said),
+    Reply(Said),
+    Acts,
+}
+
+fn calls_a_tool(row: &Value) -> bool {
+    row.pointer(CONTENT)
+        .and_then(Value::as_array)
+        .is_some_and(|blocks| {
+            blocks
+                .iter()
+                .any(|block| block.get("type").and_then(Value::as_str) == Some(TOOL_USE))
+        })
+}
+
+fn ends_in_a_tool_call(row: &Value) -> bool {
+    row.pointer(STOP_REASON).and_then(Value::as_str) == Some(TOOL_USE)
+}
+
+fn said(role: &'static str, text: String) -> Said {
+    Said {
+        role,
+        text: clipped(text),
+    }
+}
+
+fn row_of(line: &str) -> Option<Row> {
     if ![USER_TAG, ASSISTANT_TAG, QUEUED_TAG]
         .iter()
         .any(|tag| line.contains(tag))
@@ -88,16 +117,17 @@ fn said_of(line: &str) -> Option<Said> {
         return None;
     }
     let row: Value = serde_json::from_str(line).ok()?;
-    let (role, text) = match row.get("type").and_then(Value::as_str)? {
+    Some(match row.get("type").and_then(Value::as_str)? {
         USER if is_hidden(&row) => return None,
-        USER => (USER, text_of(&row)?),
-        ASSISTANT => (ASSISTANT, text_of(&row).or_else(|| update_of(&row))?),
-        ATTACHMENT => (USER, typed_mid_turn(&row)?),
+        USER => Row::Shown(said(USER, text_of(&row)?)),
+        ASSISTANT if calls_a_tool(&row) => Row::Acts,
+        ASSISTANT => match text_of(&row) {
+            Some(_) if ends_in_a_tool_call(&row) => Row::Acts,
+            Some(text) => Row::Reply(said(ASSISTANT, text)),
+            None => Row::Shown(said(ASSISTANT, update_of(&row)?)),
+        },
+        ATTACHMENT => Row::Shown(said(USER, typed_mid_turn(&row)?)),
         _ => return None,
-    };
-    Some(Said {
-        role,
-        text: clipped(text),
     })
 }
 
@@ -115,7 +145,25 @@ fn newest_in(bytes: &[u8], is_whole: bool, rows: usize) -> Vec<Said> {
     if !is_whole {
         lines.next();
     }
-    lines.rev().filter_map(said_of).take(rows).collect()
+    let mut acts_later = false;
+    let mut shown = Vec::new();
+    for row in lines.rev().filter_map(row_of) {
+        match row {
+            Row::Acts => acts_later = true,
+            Row::Reply(_) if acts_later => {}
+            Row::Reply(one) => shown.push(one),
+            Row::Shown(one) => {
+                if one.role == USER {
+                    acts_later = false;
+                }
+                shown.push(one);
+            }
+        }
+        if shown.len() >= rows {
+            break;
+        }
+    }
+    shown
 }
 
 pub(super) fn newest(transcript: &Path, rows: usize) -> Vec<Said> {
@@ -340,6 +388,69 @@ mod tests {
         assert_eq!(
             newest(&path, 5),
             vec![said(ASSISTANT, "far back"), said(ASSISTANT, "near the end")]
+        );
+    }
+
+    #[test]
+    fn only_the_last_words_of_a_turn_show_and_words_before_a_tool_call_are_left_out() {
+        let spoke = |text: &str, stop: &str| {
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}], "stop_reason": stop}})
+                .to_string()
+        };
+        let acted = || {
+            json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {}}], "stop_reason": "tool_use"}})
+                .to_string()
+        };
+        let result = || row("user", json!([{"type": "tool_result", "content": "ran"}]));
+        let sent = |text: &str| {
+            json!({"type": "user", "isMeta": true, "origin": {"kind": "coordinator"}, "message": {"content": text}})
+                .to_string()
+        };
+        let hook = json!({"type": "user", "isMeta": true, "message": {"content": "Stop hook feedback:\nstart the watcher"}})
+            .to_string();
+        let update = json!({
+            "type": "assistant",
+            "thinkingDisplay": "updates",
+            "message": {"content": [{"type": "thinking", "thinking": "Reading the board."}], "stop_reason": "tool_use"},
+        })
+        .to_string();
+        let (_root, path) = written(&[
+            sent("merge it"),
+            spoke("The user said to merge green work.", "tool_use"),
+            acted(),
+            result(),
+            spoke("Merged.", "end_turn"),
+            hook,
+            acted(),
+            result(),
+            spoke("Merged, and the watcher runs.", "end_turn"),
+            sent("what next?"),
+            update,
+            acted(),
+            result(),
+            row(
+                "assistant",
+                json!([{"type": "text", "text": "Checking first."}, {"type": "tool_use", "name": "Bash", "input": {}}]),
+            ),
+            result(),
+            spoke("Still running.", "tool_use"),
+        ]);
+
+        assert_eq!(
+            newest(&path, 10),
+            vec![
+                said(USER, "merge it"),
+                said(ASSISTANT, "Merged, and the watcher runs."),
+                said(USER, "what next?"),
+                said(ASSISTANT, "Reading the board."),
+            ]
+        );
+        assert_eq!(
+            newest(&path, 2),
+            vec![
+                said(USER, "what next?"),
+                said(ASSISTANT, "Reading the board.")
+            ]
         );
     }
 
