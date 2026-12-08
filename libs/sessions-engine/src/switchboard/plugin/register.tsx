@@ -100,6 +100,7 @@ const SEEN_KEY = 'models-seen'
 const DETAIL_MS = 60_000
 const GH_TIMEOUT_MS = 20_000
 const LABEL_WIDTH = 11
+const METER_CELLS = 4
 const ACCOUNTS_TIMEOUT_MS = 5_000
 const ACCOUNTS_MS = 60_000
 const ACCOUNTS_OPEN_MS = 5_000
@@ -2987,6 +2988,10 @@ export const windowsOfUsage = (limits: readonly { kind: string; percentUsed: num
 const LIMIT_WORDS: Record<string, string> = { five_hour: '5h', seven_day: 'week' }
 
 export const limitWord = (kind: string): string => LIMIT_WORDS[kind] ?? kind.replace(/_/g, ' ')
+
+const SHORT_LIMIT_WORDS: Record<string, string> = { five_hour: '5h', seven_day: 'wk' }
+
+export const shortLimitWord = (kind: string): string => SHORT_LIMIT_WORDS[kind] ?? limitWord(kind)
 
 export const usedTone = (percent: number): string => (percent >= 90 ? 'error' : percent >= 75 ? 'warning' : 'success')
 
@@ -6272,20 +6277,37 @@ export const register: Register = on => {
             <Box flexGrow={1} />
             {stateText(entry, shownPulls.length > 0)}
           </Box>
-          <Box flexDirection="row" flexWrap="wrap" marginTop={1}>
-            {model !== undefined && metaTag('tag-model', model)}
-            {folder !== undefined &&
-              metaTag(
-                'tag-folder',
+          <Box flexDirection="row" marginTop={1}>
+            <Box flexDirection="row" flexWrap="wrap" flexShrink={1}>
+              {model !== undefined && metaTag('tag-model', model)}
+              {folder !== undefined &&
+                metaTag(
+                  'tag-folder',
+                  <Text>
+                    <Text dimColor>{folder.parent}</Text>
+                    <Text color="cyan">{folder.last}</Text>
+                  </Text>,
+                )}
+              {hasAccounts && accountOf(entry) !== undefined && metaTag('tag-account', accountDetail(entry))}
+            </Box>
+            <Box flexGrow={1} />
+            <Text key="meters">
+              {tokens !== undefined && window !== undefined && window > 0 && (
                 <Text>
-                  <Text dimColor>{folder.parent}</Text>
-                  <Text color="cyan">{folder.last}</Text>
-                </Text>,
+                  <Text dimColor>{'ctx '}</Text>
+                  {meter((tokens / window) * 100, METER_CELLS)}
+                  {'   '}
+                </Text>
               )}
-            {hasAccounts && accountOf(entry) !== undefined && metaTag('tag-account', accountDetail(entry))}
-            {tokens !== undefined && metaTag('tag-tokens', contextText(tokens, window))}
-            {metaTag('tag-active', <Text dimColor>{`active ${age(now - active)} ago`}</Text>)}
-            {limitsOf(accountOf(entry)) !== undefined && metaTag('tag-limits', limitsText(limitsOf(accountOf(entry))))}
+              {(limitsOf(accountOf(entry))?.windows ?? []).map(one => (
+                <Text key={`meter-${one.kind}`}>
+                  <Text dimColor>{`${shortLimitWord(one.kind)} `}</Text>
+                  {meter(one.percentUsed, METER_CELLS)}
+                  {'   '}
+                </Text>
+              ))}
+              <Text dimColor>{`${age(now - active)} ago`}</Text>
+            </Text>
           </Box>
         </Box>
       )
@@ -6535,8 +6557,8 @@ export const register: Register = on => {
       )
     }
 
-    const meter = (percent: number) => {
-      const bar = taskBar(percent > 0 ? Math.max(percent, 100 / TASK_CELLS) : 0, 100)
+    const meter = (percent: number, cells = TASK_CELLS) => {
+      const bar = taskBar(percent > 0 ? Math.max(percent, 100 / cells) : 0, 100, cells)
       const tone = usedTone(percent)
       return (
         <Text>

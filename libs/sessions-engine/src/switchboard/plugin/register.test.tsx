@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, usedTone, windowsOfUsage, closedUnder, metaPaths } from '../hooks/register'
+import { backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -6351,12 +6351,9 @@ test("a fork's page shows its goal and done when in a band over the page, and th
   const ruleAt = drawn.findIndex(line => line.startsWith('───'))
   const sessionAt = drawn.findIndex((line, row) => row > at('RETAIL TEST') && row < ruleAt && line.startsWith('● t17-fork'))
   expect(sessionAt).toBeGreaterThan(at('RETAIL TEST'))
-  const tags = drawn.find((line, row) => row > sessionAt && row < ruleAt && line.includes('active')) ?? ''
-  expect(tags).toContain('▰▰▰▰▰▱ 85% 849.1k/1.0M')
-  expect(tags).toContain('week ▰▱▱▱▱▱ 4%')
-  expect(tags).toContain('Opus 5.5')
+  const tags = drawn.find((line, row) => row > sessionAt && row < ruleAt && line.includes('Opus 5.5')) ?? ''
+  expect(tags).toMatch(/ctx ▰▰▰▱ 85%   wk ▰▱▱▱ 4%   \d+[mhd] ago$/)
   expect(tags).toContain('work')
-  expect(tags).toContain('active')
   expect(drawn.some(line => line.startsWith('goal ') || line.startsWith('done when '))).toBe(false)
   await ui.unmount()
 })
@@ -7607,6 +7604,7 @@ test('a click on a fork row on the board writes to that fork as typing its key d
 
 test('a limit window reads 5h or week with its use toned by how full it is, and a session reading keeps its reset as a time', () => {
   expect([limitWord('five_hour'), limitWord('seven_day'), limitWord('spend_limit')]).toEqual(['5h', 'week', 'spend limit'])
+  expect([shortLimitWord('five_hour'), shortLimitWord('seven_day'), shortLimitWord('spend_limit')]).toEqual(['5h', 'wk', 'spend limit'])
   expect([usedTone(12), usedTone(75), usedTone(90)]).toEqual(['success', 'warning', 'error'])
   expect(windowsOfUsage([{ kind: 'five_hour', percentUsed: 34, resetsAt: '2027-01-15T10:00:00Z' }, { kind: 'seven_day', percentUsed: 41 }])).toEqual([
     { kind: 'five_hour', percentUsed: 34, resetsAt: Date.parse('2027-01-15T10:00:00Z') },
