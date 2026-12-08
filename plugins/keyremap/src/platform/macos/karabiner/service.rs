@@ -1,6 +1,8 @@
 use std::process::Command;
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
+use qol_process::{run_owned_with_output_timeout, BoundedCommandOutput};
 use serde_json::{json, Value};
 
 use super::compile::ACTIVE_VARIABLE;
@@ -11,6 +13,8 @@ use crate::platform::macos::input::selection::Availability;
 
 const CORE_SERVICE: &str = "Karabiner-Core-Service";
 const CORE_SERVICE_COMM: &str = "Karabiner-Core-";
+const CLI_TIMEOUT: Duration = Duration::from_secs(5);
+const CLI_OUTPUT_LIMIT: usize = 64 * 1024;
 const INSTALL_FIX: &str =
     "brew install --cask karabiner-elements, then open Karabiner-Elements once";
 
@@ -119,15 +123,21 @@ pub(crate) fn reset_variables(active: bool) -> Result<()> {
 fn set_variables(variables: &Value) -> Result<()> {
     let variables = variables.to_string();
     let cli = cli_path().context("karabiner_cli is not installed")?;
-    let output = Command::new(&cli)
-        .arg("--set-variables")
-        .arg(&variables)
-        .output()
+    let mut command = Command::new(&cli);
+    command.arg("--set-variables").arg(&variables);
+    let output = run_owned_with_output_timeout(command, CLI_TIMEOUT, CLI_OUTPUT_LIMIT)
         .with_context(|| format!("could not run {}", cli.display()))?;
+    let output = match output {
+        BoundedCommandOutput::Completed(output) => output,
+        BoundedCommandOutput::TimedOut { .. } => bail!(
+            "karabiner_cli --set-variables {variables} did not answer within {}s and was stopped",
+            CLI_TIMEOUT.as_secs()
+        ),
+    };
     if !output.status.success() {
         bail!(
             "karabiner_cli --set-variables {variables} failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            String::from_utf8_lossy(output.stderr.as_bytes()).trim()
         );
     }
     Ok(())

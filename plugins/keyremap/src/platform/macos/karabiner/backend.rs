@@ -22,7 +22,7 @@ use crate::platform::macos::layout::LayoutSnapshot;
 const PROBE_INTERVAL: Duration = Duration::from_secs(2);
 const RELOAD_SETTLE: Duration = Duration::from_secs(1);
 const WAKE_GAP: Duration = Duration::from_secs(10);
-const WAKE_RESETS: u8 = 3;
+const WAKE_WINDOW: Duration = Duration::from_secs(30);
 const FALLBACK_GRACE: Duration = Duration::from_secs(10);
 const FALLBACK_TITLE: &str = "Key Remap fell back to the event tap";
 
@@ -103,7 +103,7 @@ pub(crate) struct Backend<K> {
     falling_back_since: Option<Instant>,
     hotkeys: Hotkeys,
     checked: Option<(Instant, SystemTime)>,
-    wake_resets: u8,
+    wake_until: Option<Instant>,
 }
 
 impl<K: Karabiner> Backend<K> {
@@ -116,7 +116,7 @@ impl<K: Karabiner> Backend<K> {
             falling_back_since: None,
             hotkeys: Hotkeys::default(),
             checked: None,
-            wake_resets: 0,
+            wake_until: None,
         }
     }
 
@@ -191,7 +191,7 @@ impl<K: Karabiner> Backend<K> {
             return false;
         }
         log::info!("the Mac woke from sleep; resetting the Key Remap variables");
-        self.wake_resets = WAKE_RESETS;
+        self.wake_until = Some(now + WAKE_WINDOW);
         true
     }
 
@@ -339,8 +339,10 @@ impl<K: Karabiner> Backend<K> {
             return;
         }
         let modified = self.karabiner.config_modified();
-        let waking = self.wake_resets > 0;
-        self.wake_resets = self.wake_resets.saturating_sub(1);
+        let waking = self.wake_until.is_some_and(|until| now < until);
+        if !waking {
+            self.wake_until = None;
+        }
         let State::Active {
             core_pid,
             enabled,
@@ -1131,7 +1133,7 @@ mod tests {
     }
 
     #[test]
-    fn waking_from_sleep_resets_the_variables_for_a_few_probes() {
+    fn waking_from_sleep_resets_the_variables_on_every_probe_of_the_wake_window() {
         let fake = Fake::default();
         fake.ready(10);
         let input = InputState::default();
@@ -1155,14 +1157,62 @@ mod tests {
         assert!(fake.take().is_empty());
 
         let night = Duration::from_secs(8 * 3600);
+        let window = WAKE_WINDOW.as_secs() as u32 / PROBE_INTERVAL.as_secs() as u32;
         tick(&mut backend, 2, night);
         assert_eq!(fake.take(), vec!["reset true"], "reset right at wake");
-        tick(&mut backend, 3, night);
-        tick(&mut backend, 4, night);
-        assert_eq!(fake.take(), vec!["reset true", "reset true"]);
-        tick(&mut backend, 5, night);
-        tick(&mut backend, 6, night);
+        for n in 3..2 + window {
+            tick(&mut backend, n, night);
+        }
+        assert_eq!(
+            fake.take().len(),
+            window as usize - 1,
+            "one reset per probe until the window closes"
+        );
+        tick(&mut backend, 2 + window, night);
+        tick(&mut backend, 3 + window, night);
         assert!(fake.take().is_empty());
+    }
+
+    #[test]
+    fn a_dark_wake_before_the_real_wake_leaves_the_real_wake_its_own_window() {
+        let fake = Fake::default();
+        fake.ready(10);
+        let input = InputState::default();
+        let mut backend = Backend::new(fake.clone());
+        let start = Instant::now();
+        let wall = SystemTime::now();
+        backend.apply(CHOSEN, &config(true), &layout("us"), &input);
+        let at = |backend: &mut Backend<Fake>, awake: Duration, asleep: Duration| {
+            backend.idle_at(
+                &config(true),
+                &layout("us"),
+                &input,
+                start + awake,
+                wall + awake + asleep,
+            );
+        };
+        at(&mut backend, PROBE_INTERVAL, Duration::ZERO);
+        fake.take();
+
+        let dark = Duration::from_secs(8 * 3600);
+        let mut awake = PROBE_INTERVAL;
+        while awake < PROBE_INTERVAL + WAKE_WINDOW + PROBE_INTERVAL * 2 {
+            awake += PROBE_INTERVAL;
+            at(&mut backend, awake, dark);
+        }
+        assert!(!fake.take().is_empty(), "the dark wake resets too");
+        at(&mut backend, awake + PROBE_INTERVAL, dark);
+        assert!(fake.take().is_empty(), "the dark wake window closed");
+
+        let real = dark + Duration::from_secs(120);
+        at(&mut backend, awake + PROBE_INTERVAL * 2, real);
+        assert_eq!(
+            fake.take(),
+            vec!["reset true"],
+            "the real wake resets again"
+        );
+        at(&mut backend, awake + PROBE_INTERVAL * 3, real);
+        assert_eq!(fake.take(), vec!["reset true"]);
     }
 
     #[test]
