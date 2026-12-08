@@ -34,7 +34,6 @@ const CHIP_W: f32 = 300.0;
 const CHIP_H: f32 = 30.0;
 const CHIP_TOP: f32 = qol_gpui::theme::SPACE_CELL;
 const MIN_SELECTION_SIDE_PX: i32 = 12;
-const CLICK_MAX_HOLD: Duration = Duration::from_millis(200);
 static SELECTOR_SEQ: AtomicU64 = AtomicU64::new(0);
 pub type RectMapper = Rc<dyn Fn(Rect) -> Option<Rect>>;
 
@@ -881,22 +880,18 @@ impl RegionSelector {
         end: Option<Point<Pixels>>,
     ) -> Option<Rect> {
         let held = self.state.borrow().held(Instant::now());
-        let raw = self.released_raw_rect(end, held);
+        let raw = self.released_raw_rect(end);
         let rect = self.resolved_capture_rect(raw);
         trace_selection_release(source, raw, rect, held);
         rect
     }
 
-    fn released_raw_rect(
-        &self,
-        end: Option<Point<Pixels>>,
-        held: Option<Duration>,
-    ) -> Option<Rect> {
+    fn released_raw_rect(&self, end: Option<Point<Pixels>>) -> Option<Rect> {
         let state = self.state.borrow();
         let end = end.or(state.drag_current)?;
         let start = state.drag_start?;
         trace_drag_rect(start, end);
-        released_rect(start, end, held)
+        selected_rect(point(px(0.0), px(0.0)), start, end)
     }
 
     fn finish_from_poll(&mut self, rect: Option<Rect>) -> SelectorPollResult {
@@ -1538,21 +1533,13 @@ fn selected_rect(origin: Point<Pixels>, start: Point<Pixels>, end: Point<Pixels>
     Some(rect)
 }
 
-fn released_rect(start: Point<Pixels>, end: Point<Pixels>, held: Option<Duration>) -> Option<Rect> {
-    if held.is_some_and(|held| held < CLICK_MAX_HOLD) {
-        return None;
-    }
-    selected_rect(point(px(0.0), px(0.0)), start, end)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         backdrop_segments, capture_estimate, format_duration, hover_poll_during_drag, kind_label,
-        local_from_global, released_rect, selected_rect, selection_bounds_in_window,
-        selection_global_rect, shift_rect, top_stack_area, ChipModel, DetectedTarget,
-        DetectedTargetRole, HoverTarget, SelectionState, SelectorPollResult, CHIP_H, CHIP_TOP,
-        CHIP_W, CLICK_MAX_HOLD,
+        local_from_global, selected_rect, selection_bounds_in_window, selection_global_rect,
+        shift_rect, top_stack_area, ChipModel, DetectedTarget, DetectedTargetRole, HoverTarget,
+        SelectionState, SelectorPollResult, CHIP_H, CHIP_TOP, CHIP_W,
     };
     use crate::capture::space::{CaptureKind, DisplayScale, Quality};
     use crate::Rect;
@@ -1800,6 +1787,12 @@ mod tests {
                 Some((100, 100, 100, 12)),
                 "a thin strip dragged up and to the left",
             ),
+            (
+                (400.0, 300.0),
+                (1716.0, 872.0),
+                Some((400, 300, 1316, 572)),
+                "a region, however fast it was dragged",
+            ),
         ];
         for (start, end, expected, case) in cases {
             assert_eq!(
@@ -1812,46 +1805,6 @@ mod tests {
                 "{case}"
             );
         }
-    }
-
-    #[test]
-    fn a_press_released_at_once_is_a_click_however_far_the_pointer_moved() {
-        let start = point(px(400.0), px(300.0));
-        let end = point(px(480.0), px(362.0));
-        let dragged = Some(Rect {
-            x: 400,
-            y: 300,
-            w: 80,
-            h: 62,
-        });
-        let cases = [
-            (Some(Duration::ZERO), None, "a tap"),
-            (
-                Some(Duration::from_millis(90)),
-                None,
-                "a click while the pointer was still moving",
-            ),
-            (
-                Some(CLICK_MAX_HOLD - Duration::from_millis(1)),
-                None,
-                "just under the hold a drag needs",
-            ),
-            (Some(CLICK_MAX_HOLD), dragged, "held as long as a drag"),
-            (Some(Duration::from_secs(2)), dragged, "a slow drag"),
-            (None, dragged, "a press with no recorded time"),
-        ];
-        for (held, expected, case) in cases {
-            assert_eq!(released_rect(start, end, held), expected, "{case}");
-        }
-        assert_eq!(
-            released_rect(
-                start,
-                point(px(413.0), px(301.0)),
-                Some(Duration::from_secs(2))
-            ),
-            None,
-            "a slow press still needs both sides to reach the minimum"
-        );
     }
 
     #[test]
