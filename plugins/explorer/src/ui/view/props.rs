@@ -45,7 +45,7 @@ pub(super) fn render(view: &ExplorerView) -> AnyElement {
                 .border_color(rgba(kit.washes.hairline.packed()))
                 .text(TextStyle::Label)
                 .text_color(rgb(pane.faint))
-                .child(heading(props)),
+                .child(div().flex_1().min_w_0().child(heading(props))),
         )
         .child(
             div()
@@ -84,6 +84,7 @@ pub(super) fn render(view: &ExplorerView) -> AnyElement {
                                             .min_w_0()
                                             .whitespace_normal()
                                             .text(TextStyle::ListName)
+                                            .wraps()
                                             .text_color(rgb(pane.ink))
                                             .child(fact.value),
                                     )

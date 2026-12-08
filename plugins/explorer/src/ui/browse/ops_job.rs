@@ -35,10 +35,7 @@ impl Browser {
         let transfer = &survey.transfer;
         let label = ops_text::label_of(&transfer.sources);
         let first = transfer.sources.first();
-        let from_folder = first
-            .and_then(|source| source.parent())
-            .map(ops_text::name_of)
-            .unwrap_or_default();
+        let from_folder = ops_text::origin_of(&transfer.sources);
         let from_volume = match (survey.crosses_volume, first) {
             (true, Some(source)) => volume_label(source).unwrap_or_else(|| from_folder.clone()),
             _ => from_folder.clone(),

@@ -2781,3 +2781,49 @@ fn enter_on_an_untouched_name_never_renames_whatever_the_field_left_out() {
     assert!(!temp.path().join("ab.txt").exists());
     assert!(lines(&browser).is_empty());
 }
+
+#[test]
+fn a_note_names_the_one_folder_the_items_came_from_or_counts_the_folders() {
+    let cases: [(&[&str], &str); 5] = [
+        (&[], ""),
+        (&["/a/x/one.txt"], "x"),
+        (&["/a/x/one.txt", "/a/x/two.txt"], "x"),
+        (&["/a/x/one.txt", "/a/y/one.txt"], "2 folders"),
+        (
+            &["/a/x/one.txt", "/a/y/one.txt", "/a/x/two.txt", "/b/z"],
+            "3 folders",
+        ),
+    ];
+    for (sources, expected) in cases {
+        let sources: Vec<PathBuf> = sources.iter().map(PathBuf::from).collect();
+        assert_eq!(ops_text::origin_of(&sources), expected, "{sources:?}");
+    }
+}
+
+#[test]
+fn a_paste_from_two_folders_says_so_instead_of_naming_the_first() {
+    let (temp, dest) = two_folders();
+    let mut sources = Vec::new();
+    for folder in ["x", "y"] {
+        fs::create_dir(temp.path().join(folder)).unwrap();
+        sources.push(write(&temp.path().join(folder), "report.txt", folder));
+    }
+    let mut browser = opened(temp.path());
+
+    browser.begin(Transfer {
+        verb: Verb::Copy,
+        sources,
+        into: dest.clone(),
+    });
+
+    wait_notice(
+        &mut browser,
+        "the paste",
+        "2 copied to dest from 2 folders. ctrl+z undoes it.",
+    );
+    assert_eq!(fs::read_to_string(dest.join("report.txt")).unwrap(), "x");
+    assert_eq!(
+        fs::read_to_string(dest.join("report (2).txt")).unwrap(),
+        "y"
+    );
+}
