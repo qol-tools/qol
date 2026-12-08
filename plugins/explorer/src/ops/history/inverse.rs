@@ -17,6 +17,7 @@ use crate::ops::transfer::stamp;
 use crate::ops::{Clash, Resolve, Tools};
 
 const CHANGED_DURING: &str = "it changed while it was being copied back";
+const THREAD: &str = "qol-explorer-undo";
 
 pub type Choices = HashMap<usize, Resolve>;
 
@@ -45,7 +46,7 @@ pub fn start(
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
     let step = plan.step;
-    thread::spawn(move || {
+    let spawned = thread::Builder::new().name(THREAD.into()).spawn(move || {
         let send = |reply: Reply| {
             let _ = tx.send(reply);
             wake();
@@ -86,6 +87,9 @@ pub fn start(
         drop(lock);
         send(Reply::Done);
     });
+    if let Err(error) = spawned {
+        log::error!("could not start the thread that undoes and redoes: {error}");
+    }
     Undoing {
         step,
         result: rx,

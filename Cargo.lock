@@ -6765,7 +6765,7 @@ dependencies = [
 
 [[package]]
 name = "qol-explorer"
-version = "0.43.0"
+version = "0.43.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6987,7 +6987,7 @@ dependencies = [
 
 [[package]]
 name = "qol-keyremap"
-version = "1.92.0"
+version = "1.93.0"
 dependencies = [
  "anyhow",
  "core-foundation 0.10.0",
@@ -7587,7 +7587,7 @@ dependencies = [
 
 [[package]]
 name = "qol-shot"
-version = "1.132.0"
+version = "1.132.1"
 dependencies = [
  "anyhow",
  "block2",

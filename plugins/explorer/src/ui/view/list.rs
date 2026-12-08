@@ -148,8 +148,10 @@ fn rows(view: &ExplorerView, kit: Kit, cx: &mut Context<ExplorerView>) -> AnyEle
                 total,
                 cx.processor(|view, lines: Range<usize>, window, cx| {
                     let layout = view.layout();
-                    let entries = layout.entries(lines.clone(), view.browser.row_count());
-                    view.browser.show_rows(entries);
+                    if !layout.only_measures(&lines, view.scroll_offset()) {
+                        let entries = layout.entries(lines.clone(), view.browser.row_count());
+                        view.browser.show_rows(entries);
+                    }
                     let now = Instant::now();
                     if layout.stop.is_grid() {
                         return lines

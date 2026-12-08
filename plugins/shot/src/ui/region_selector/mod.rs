@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
 
 use crate::capture::frozen_frame::FrozenFrame;
 use crate::capture::geometry::rect_label;
@@ -32,7 +33,7 @@ const CAPTURE_AREA_LABEL: &str = "Capture area";
 const CHIP_W: f32 = 300.0;
 const CHIP_H: f32 = 30.0;
 const CHIP_TOP: f32 = qol_gpui::theme::SPACE_CELL;
-const MIN_DRAG_DISTANCE_PX: f64 = 12.0;
+const MIN_SELECTION_SIDE_PX: i32 = 12;
 static SELECTOR_SEQ: AtomicU64 = AtomicU64::new(0);
 pub type RectMapper = Rc<dyn Fn(Rect) -> Option<Rect>>;
 
@@ -333,6 +334,7 @@ pub(crate) struct SelectionState {
     titles: Vec<String>,
     drag_start: Option<Point<Pixels>>,
     drag_current: Option<Point<Pixels>>,
+    pressed_at: Option<Instant>,
     pointer_offset: Option<Point<Pixels>>,
     pub(crate) handles: Vec<WindowHandle<RegionSelector>>,
     polling: bool,
@@ -358,6 +360,7 @@ impl SelectionState {
             titles,
             drag_start: None,
             drag_current: None,
+            pressed_at: None,
             pointer_offset: None,
             handles: Vec::new(),
             polling: false,
@@ -443,6 +446,11 @@ impl SelectionState {
 
     fn drag_in_progress(&self) -> bool {
         self.tx.is_some() && self.drag_start.is_some()
+    }
+
+    fn held(&self, now: Instant) -> Option<Duration> {
+        self.pressed_at
+            .map(|pressed| now.saturating_duration_since(pressed))
     }
 
     fn follow_global_pointer(&mut self, tracked: Point<Pixels>) -> bool {
@@ -647,6 +655,7 @@ impl RegionSelector {
             let mut state = self.state.borrow_mut();
             state.drag_start = Some(position);
             state.drag_current = Some(position);
+            state.pressed_at = Some(Instant::now());
             state.pointer_offset = cg.map(|cg| point(cg.x - position.x, cg.y - position.y));
             state.set_active_bounds_for_point(position);
         }
@@ -710,9 +719,7 @@ impl RegionSelector {
             state.drag_current = Some(end);
             state.set_active_bounds_for_point(end);
         }
-        let raw = self.current_raw_rect(Some(end));
-        let rect = self.resolved_capture_rect(raw);
-        trace_selection_release("event", raw, rect);
+        let rect = self.released_capture_rect("event", Some(end));
         self.finish(rect, window, cx);
     }
 
@@ -838,9 +845,7 @@ impl RegionSelector {
         if pressed {
             return SelectorPollResult::Continue;
         }
-        let raw = self.current_raw_rect(tracked);
-        let rect = self.resolved_capture_rect(raw);
-        trace_selection_release("global", raw, rect);
+        let rect = self.released_capture_rect("global", tracked);
         self.finish_from_poll(rect)
     }
 
@@ -869,7 +874,19 @@ impl RegionSelector {
         self.state.borrow().default_target.map(DetectedTarget::rect)
     }
 
-    fn current_raw_rect(&self, end: Option<Point<Pixels>>) -> Option<Rect> {
+    fn released_capture_rect(
+        &self,
+        source: &'static str,
+        end: Option<Point<Pixels>>,
+    ) -> Option<Rect> {
+        let held = self.state.borrow().held(Instant::now());
+        let raw = self.released_raw_rect(end);
+        let rect = self.resolved_capture_rect(raw);
+        trace_selection_release(source, raw, rect, held);
+        rect
+    }
+
+    fn released_raw_rect(&self, end: Option<Point<Pixels>>) -> Option<Rect> {
         let state = self.state.borrow();
         let end = end.or(state.drag_current)?;
         let start = state.drag_start?;
@@ -1305,12 +1322,20 @@ fn trace_drag_rect(start: Point<Pixels>, end: Point<Pixels>) {
     let _ = (start, end);
 }
 
-fn trace_selection_release(source: &'static str, raw: Option<Rect>, mapped: Option<Rect>) {
+fn trace_selection_release(
+    source: &'static str,
+    raw: Option<Rect>,
+    mapped: Option<Rect>,
+    held: Option<Duration>,
+) {
     let raw = raw.map(rect_label).unwrap_or_else(|| "none".to_string());
     let mapped = mapped.map(rect_label).unwrap_or_else(|| "none".to_string());
+    let held_ms = held
+        .map(|held| held.as_millis().to_string())
+        .unwrap_or_else(|| "none".to_string());
     qol_runtime::probe!(
         "SHOT_SELECT_RELEASE",
-        "source={source} raw={raw} mapped={mapped}"
+        "source={source} raw={raw} mapped={mapped} held_ms={held_ms}"
     );
 }
 
@@ -1502,7 +1527,7 @@ fn selected_rect(origin: Point<Pixels>, start: Point<Pixels>, end: Point<Pixels>
         w: (right - left).round() as i32,
         h: (bottom - top).round() as i32,
     };
-    if rect.w <= 0 || rect.h <= 0 || f64::from(rect.w.max(rect.h)) < MIN_DRAG_DISTANCE_PX {
+    if rect.w.min(rect.h) < MIN_SELECTION_SIDE_PX {
         return None;
     }
     Some(rect)
@@ -1523,6 +1548,7 @@ mod tests {
     use qol_gpui::placement::{monitor_at_point, MonitorPlacement};
     use qol_gpui::toast::ToastLayout;
     use std::sync::mpsc;
+    use std::time::{Duration, Instant};
 
     fn chip(kind: CaptureKind) -> ChipModel {
         ChipModel {
@@ -1732,35 +1758,73 @@ mod tests {
     }
 
     #[test]
-    fn selected_rect_treats_tiny_pointer_jitter_as_a_click() {
-        assert_eq!(
-            selected_rect(
-                point(px(0.0), px(0.0)),
-                point(px(497.0), px(535.0)),
-                point(px(499.0), px(537.0)),
+    fn a_selection_needs_both_sides_to_reach_the_minimum() {
+        let cases = [
+            ((497.0, 535.0), (499.0, 537.0), None, "jitter on both axes"),
+            (
+                (1133.0, 646.0),
+                (1141.0, 650.0),
+                None,
+                "jitter below the minimum",
             ),
-            None
+            (
+                (300.0, 200.0),
+                (313.0, 201.0),
+                None,
+                "the 13 by 1 sliver a click made while the pointer drifted sideways",
+            ),
+            ((100.0, 100.0), (200.0, 102.0), None, "a long sideways slip"),
+            ((100.0, 100.0), (111.0, 400.0), None, "a long downward slip"),
+            (
+                (100.0, 100.0),
+                (112.0, 112.0),
+                Some((100, 100, 12, 12)),
+                "both sides at the minimum",
+            ),
+            (
+                (200.0, 112.0),
+                (100.0, 100.0),
+                Some((100, 100, 100, 12)),
+                "a thin strip dragged up and to the left",
+            ),
+            (
+                (400.0, 300.0),
+                (1716.0, 872.0),
+                Some((400, 300, 1316, 572)),
+                "a region, however fast it was dragged",
+            ),
+        ];
+        for (start, end, expected, case) in cases {
+            assert_eq!(
+                selected_rect(
+                    point(px(0.0), px(0.0)),
+                    point(px(start.0), px(start.1)),
+                    point(px(end.0), px(end.1)),
+                ),
+                expected.map(|(x, y, w, h)| Rect { x, y, w, h }),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_hold_is_measured_from_the_press() {
+        let (tx, _rx) = mpsc::channel();
+        let mut state = SelectionState::new(
+            tx,
+            None,
+            None,
+            Vec::new(),
+            Vec::new(),
+            CaptureKind::Screenshot,
         );
+        let pressed = Instant::now();
+        assert_eq!(state.held(pressed), None, "no press, no hold");
+
+        state.pressed_at = Some(pressed);
         assert_eq!(
-            selected_rect(
-                point(px(0.0), px(0.0)),
-                point(px(1133.0), px(646.0)),
-                point(px(1141.0), px(650.0)),
-            ),
-            None
-        );
-        assert_eq!(
-            selected_rect(
-                point(px(0.0), px(0.0)),
-                point(px(100.0), px(100.0)),
-                point(px(200.0), px(102.0)),
-            ),
-            Some(Rect {
-                x: 100,
-                y: 100,
-                w: 100,
-                h: 2,
-            })
+            state.held(pressed + Duration::from_millis(250)),
+            Some(Duration::from_millis(250))
         );
     }
 

@@ -22,7 +22,9 @@ use crate::platform::macos::layout::LayoutSnapshot;
 const PROBE_INTERVAL: Duration = Duration::from_secs(2);
 const RELOAD_SETTLE: Duration = Duration::from_secs(1);
 const WAKE_GAP: Duration = Duration::from_secs(10);
+const WAKE_WINDOW: Duration = Duration::from_secs(30);
 const WAKE_RESETS: u8 = 3;
+const RESTORE_GAP: Duration = Duration::from_secs(1);
 const FALLBACK_GRACE: Duration = Duration::from_secs(10);
 const FALLBACK_TITLE: &str = "Key Remap fell back to the event tap";
 
@@ -103,7 +105,10 @@ pub(crate) struct Backend<K> {
     falling_back_since: Option<Instant>,
     hotkeys: Hotkeys,
     checked: Option<(Instant, SystemTime)>,
+    wake_until: Option<Instant>,
     wake_resets: u8,
+    canary: Option<PathBuf>,
+    restored_at: Option<Instant>,
 }
 
 impl<K: Karabiner> Backend<K> {
@@ -116,8 +121,40 @@ impl<K: Karabiner> Backend<K> {
             falling_back_since: None,
             hotkeys: Hotkeys::default(),
             checked: None,
+            wake_until: None,
             wake_resets: 0,
+            canary: None,
+            restored_at: None,
         }
+    }
+
+    pub(crate) fn set_canary(&mut self, endpoint: Option<PathBuf>) {
+        self.canary = endpoint;
+    }
+
+    pub(crate) fn restore(&mut self, config: &ResolvedConfig) {
+        self.restore_at(config, Instant::now());
+    }
+
+    fn restore_at(&mut self, config: &ResolvedConfig, now: Instant) {
+        if !matches!(self.state, State::Active { .. }) {
+            return;
+        }
+        if self
+            .restored_at
+            .is_some_and(|then| now.saturating_duration_since(then) < RESTORE_GAP)
+        {
+            return;
+        }
+        self.restored_at = Some(now);
+        log::info!("Karabiner-Elements lost the Key Remap variables; setting them again");
+        let result = self.karabiner.reset_variables(config.enabled);
+        if result.is_ok() {
+            if let State::Active { enabled, .. } = &mut self.state {
+                *enabled = config.enabled;
+            }
+        }
+        self.report("restoring", result);
     }
 
     pub(crate) fn apply(
@@ -191,6 +228,7 @@ impl<K: Karabiner> Backend<K> {
             return false;
         }
         log::info!("the Mac woke from sleep; resetting the Key Remap variables");
+        self.wake_until = Some(now + WAKE_WINDOW);
         self.wake_resets = WAKE_RESETS;
         true
     }
@@ -230,6 +268,7 @@ impl<K: Karabiner> Backend<K> {
         compile::compile(config, layout)
             .with_system_modifier_keys(self.karabiner.system_modifier_keys())
             .with_hotkeys(&self.hotkeys, layout.physical)
+            .with_canary(self.canary.as_deref())
     }
 
     pub(crate) fn stop(&mut self) {
@@ -339,7 +378,12 @@ impl<K: Karabiner> Backend<K> {
             return;
         }
         let modified = self.karabiner.config_modified();
-        let waking = self.wake_resets > 0;
+        let waking = self.wake_until.is_some_and(|until| now < until);
+        if !waking {
+            self.wake_until = None;
+            self.wake_resets = 0;
+        }
+        let clearing = waking && self.wake_resets > 0;
         self.wake_resets = self.wake_resets.saturating_sub(1);
         let State::Active {
             core_pid,
@@ -360,7 +404,7 @@ impl<K: Karabiner> Backend<K> {
             log::info!("Karabiner-Elements restarted; setting the Key Remap variable again");
         }
         *core_pid = probe.core_pid;
-        let set = if waking {
+        let set = if clearing {
             self.karabiner.reset_variables(config.enabled)
         } else {
             self.karabiner.set_active(config.enabled)
@@ -1131,7 +1175,7 @@ mod tests {
     }
 
     #[test]
-    fn waking_from_sleep_resets_the_variables_for_a_few_probes() {
+    fn waking_from_sleep_sets_the_active_variable_on_every_probe_of_the_wake_window() {
         let fake = Fake::default();
         fake.ready(10);
         let input = InputState::default();
@@ -1155,14 +1199,64 @@ mod tests {
         assert!(fake.take().is_empty());
 
         let night = Duration::from_secs(8 * 3600);
+        let window = WAKE_WINDOW.as_secs() as u32 / PROBE_INTERVAL.as_secs() as u32;
         tick(&mut backend, 2, night);
         assert_eq!(fake.take(), vec!["reset true"], "reset right at wake");
-        tick(&mut backend, 3, night);
-        tick(&mut backend, 4, night);
-        assert_eq!(fake.take(), vec!["reset true", "reset true"]);
-        tick(&mut backend, 5, night);
-        tick(&mut backend, 6, night);
+        for n in 3..2 + window {
+            tick(&mut backend, n, night);
+        }
+        let mut expected = vec!["reset true"; WAKE_RESETS as usize - 1];
+        expected.resize(window as usize - 1, "active true");
+        assert_eq!(
+            fake.take(),
+            expected,
+            "held keys are cleared only at first, the active variable until the window closes"
+        );
+        tick(&mut backend, 2 + window, night);
+        tick(&mut backend, 3 + window, night);
         assert!(fake.take().is_empty());
+    }
+
+    #[test]
+    fn a_dark_wake_before_the_real_wake_leaves_the_real_wake_its_own_window() {
+        let fake = Fake::default();
+        fake.ready(10);
+        let input = InputState::default();
+        let mut backend = Backend::new(fake.clone());
+        let start = Instant::now();
+        let wall = SystemTime::now();
+        backend.apply(CHOSEN, &config(true), &layout("us"), &input);
+        let at = |backend: &mut Backend<Fake>, awake: Duration, asleep: Duration| {
+            backend.idle_at(
+                &config(true),
+                &layout("us"),
+                &input,
+                start + awake,
+                wall + awake + asleep,
+            );
+        };
+        at(&mut backend, PROBE_INTERVAL, Duration::ZERO);
+        fake.take();
+
+        let dark = Duration::from_secs(8 * 3600);
+        let mut awake = PROBE_INTERVAL;
+        while awake < PROBE_INTERVAL + WAKE_WINDOW + PROBE_INTERVAL * 2 {
+            awake += PROBE_INTERVAL;
+            at(&mut backend, awake, dark);
+        }
+        assert!(!fake.take().is_empty(), "the dark wake resets too");
+        at(&mut backend, awake + PROBE_INTERVAL, dark);
+        assert!(fake.take().is_empty(), "the dark wake window closed");
+
+        let real = dark + Duration::from_secs(120);
+        at(&mut backend, awake + PROBE_INTERVAL * 2, real);
+        assert_eq!(
+            fake.take(),
+            vec!["reset true"],
+            "the real wake resets again"
+        );
+        at(&mut backend, awake + PROBE_INTERVAL * 3, real);
+        assert_eq!(fake.take(), vec!["reset true"]);
     }
 
     #[test]
@@ -1175,5 +1269,55 @@ mod tests {
         assert!(!slept(then, wall, later, wall - Duration::from_secs(3600)));
         assert!(slept(then, wall, later, wall + Duration::from_secs(600)));
         assert!(slept(then, wall, then, wall + Duration::from_secs(11)));
+    }
+
+    #[test]
+    fn a_canary_report_while_active_sets_the_variables_again() {
+        let fake = Fake::default();
+        fake.ready(10);
+        let input = InputState::default();
+        let mut backend = Backend::new(fake.clone());
+        backend.apply(CHOSEN, &config(true), &layout("us"), &input);
+        fake.take();
+        let start = Instant::now();
+
+        backend.restore_at(&config(true), start);
+        assert_eq!(fake.take(), vec!["reset true"]);
+
+        backend.restore_at(&config(true), start + RESTORE_GAP / 2);
+        assert!(fake.take().is_empty(), "a burst of reports restores once");
+
+        backend.restore_at(&config(true), start + RESTORE_GAP);
+        assert_eq!(fake.take(), vec!["reset true"], "a later report retries");
+    }
+
+    #[test]
+    fn a_canary_report_is_ignored_unless_karabiner_is_active() {
+        let fake = Fake::default();
+        fake.missing();
+        let input = InputState::default();
+        let mut backend = Backend::new(fake.clone());
+
+        backend.restore_at(&config(true), Instant::now());
+        backend.apply(CHOSEN, &config(true), &layout("us"), &input);
+        fake.take();
+        backend.restore_at(&config(true), Instant::now());
+
+        assert!(fake.take().is_empty());
+    }
+
+    #[test]
+    fn the_canary_rules_go_first_when_the_backend_has_an_endpoint() {
+        let fake = Fake::default();
+        fake.ready(10);
+        let mut backend = Backend::new(fake.clone());
+        assert!(!rules_mention_canary(&backend));
+        backend.set_canary(Some(PathBuf::from("/run/qol/canary.sock")));
+        assert!(rules_mention_canary(&backend));
+    }
+
+    fn rules_mention_canary(backend: &Backend<Fake>) -> bool {
+        let compiled = backend.compile(&config(true), &layout("us"));
+        compiled.rule["manipulators"][0]["conditions"][0]["name"] == compile::KNOWN_VARIABLE
     }
 }

@@ -150,6 +150,10 @@ impl Layout {
         (lines.start * self.columns).min(total)..(lines.end * self.columns).min(total)
     }
 
+    pub(super) fn only_measures(self, lines: &Range<usize>, scroll: f32) -> bool {
+        *lines == (0..1) && scroll >= self.pitch
+    }
+
     pub(super) fn top(self, entry: usize) -> f32 {
         self.line_of(entry) as f32 * self.pitch
     }
@@ -329,6 +333,31 @@ mod tests {
         assert_eq!(layout.entries(3..4, 15), 15..15);
         assert_eq!(layout.shift(13, 6), 104.0);
         assert_eq!(layout.shift(13, 1), 0.0);
+    }
+
+    #[test]
+    fn the_first_line_asked_for_while_scrolled_past_it_is_only_measured() {
+        for stop in ViewSize::ALL {
+            let layout = Layout::new(stop, 838.0);
+            let pitch = layout.pitch;
+            let cases = [
+                (0..1, 0.0, false),
+                (0..1, pitch - 0.5, false),
+                (0..1, pitch, true),
+                (0..1, pitch * 40.0, true),
+                (0..2, pitch * 40.0, false),
+                (1..2, pitch * 40.0, false),
+                (40..58, pitch * 40.0, false),
+                (0..2, pitch, false),
+            ];
+            for (lines, scroll, expected) in cases {
+                assert_eq!(
+                    layout.only_measures(&lines, scroll),
+                    expected,
+                    "{stop:?} {lines:?} {scroll}"
+                );
+            }
+        }
     }
 
     #[test]

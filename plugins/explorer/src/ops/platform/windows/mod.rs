@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use windows_sys::Win32::Storage::FileSystem::{
-    GetDiskFreeSpaceExW, GetVolumeInformationW, GetVolumePathNameW,
+    GetDiskFreeSpaceExW, GetVolumeInformationW, GetVolumeNameForVolumeMountPointW,
+    GetVolumePathNameW,
 };
 
 use crate::ops::bin::Bin;
@@ -19,6 +20,8 @@ use crate::ops::NameProblem;
 const NO_RESTORE: &str = "Windows does not let apps restore from the Recycle Bin, use its Restore";
 const MAX_NAME_UNITS: usize = 255;
 const ROOT_BUFFER: usize = 261;
+const VOLUME_NAME_BUFFER: usize = 50;
+const SEPARATOR: u16 = b'\\' as u16;
 const RESERVED_CHARS: &str = "<>:\"/\\|?*";
 const RESERVED_NAMES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
 const NUMBERED_RESERVED: [&str; 2] = ["COM", "LPT"];
@@ -67,6 +70,20 @@ pub(crate) fn volume_of(path: &Path) -> io::Result<u64> {
         return Err(io::Error::last_os_error());
     }
     Ok(u64::from(serial))
+}
+
+pub(crate) fn mounts_a_drive(link: &Path) -> bool {
+    let mut wide: Vec<u16> = link.as_os_str().encode_wide().collect();
+    if wide.last() != Some(&SEPARATOR) {
+        wide.push(SEPARATOR);
+    }
+    wide.push(0);
+    let mut name = [0u16; VOLUME_NAME_BUFFER];
+    // SAFETY: `wide` is NUL-terminated and `name` is writable for its stated length.
+    let ok = unsafe {
+        GetVolumeNameForVolumeMountPointW(wide.as_ptr(), name.as_mut_ptr(), name.len() as u32)
+    };
+    ok != 0
 }
 
 pub(crate) fn removable(path: &Path) -> Result<(), String> {

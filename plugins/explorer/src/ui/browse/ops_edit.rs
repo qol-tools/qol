@@ -2,13 +2,12 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::TryRecvError;
-use std::thread;
 
 use gpui::{Keystroke, Modifiers};
 use qol_gpui::text_edit::{Clipboard, MemoryClipboard};
 use qol_gpui::{PathEdit, PathKey};
 
-use super::ops::{MoveRecord, MoveState, Stepping, UndoAsk, UndoRun, Work};
+use super::ops::{hand_over, MoveRecord, MoveState, Stepping, UndoAsk, UndoRun, Work};
 use super::ops_text;
 use super::Browser;
 use crate::listing::Entry;
@@ -20,6 +19,9 @@ use crate::ops::print::Print;
 use crate::ops::{self, Failure, Room, Survey, Transfer, Trashing, Verb};
 use crate::relay::Message;
 
+const TRASH_THREAD: &str = "qol-explorer-trash";
+const ERASE_THREAD: &str = "qol-explorer-erase";
+
 pub(super) struct Renaming {
     pub target: PathBuf,
     pub edit: PathEdit,
@@ -28,10 +30,10 @@ pub(super) struct Renaming {
 
 impl Renaming {
     fn open(entry: &Entry) -> Self {
-        let name = entry.name.to_string_lossy().into_owned();
-        let mut edit = PathEdit::new(name.clone());
-        let stem = stem_chars(&name, entry.opens_as_folder);
-        if stem == name.chars().count() {
+        let mut edit = PathEdit::new(entry.name.to_string_lossy());
+        let shown = edit.text().to_string();
+        let stem = stem_chars(&shown, entry.opens_as_folder);
+        if stem == shown.chars().count() {
             edit.select_all();
         } else {
             edit.place_caret(stem);
@@ -40,7 +42,7 @@ impl Renaming {
         Self {
             target: entry.path.clone(),
             edit,
-            original: name,
+            original: shown,
         }
     }
 }
@@ -75,16 +77,18 @@ impl Browser {
         self.failure = None;
         let step = self.ops.history.open(Action::Trash(paths.clone()));
         self.ops.trashing += 1;
-        let sender = self.ops.sender();
-        let wake = self.waker();
         let tools = self.ops.tools.clone();
-        thread::spawn(move || {
-            let trashing = {
-                let _shared = tools.gate.share();
-                ops::trash(&*tools.bin, &paths)
-            };
-            let _ = sender.send(Work::Trashed(step, trashing));
-            wake();
+        let unfinished = Work::Trashed(
+            step,
+            Trashing {
+                trashed: Vec::new(),
+                failures: ops_text::unreached(&paths),
+            },
+        );
+        let reply = self.ops.reply(self.waker(), unfinished);
+        hand_over(TRASH_THREAD, reply, move || {
+            let _shared = tools.gate.share();
+            Work::Trashed(step, ops::trash(&*tools.bin, &paths))
         });
         true
     }
@@ -150,10 +154,10 @@ impl Browser {
         };
         let step = self.ops.history.open(Action::Erase(paths.clone()));
         self.ops.deleting += 1;
-        let sender = self.ops.sender();
-        let wake = self.waker();
         let tools = self.ops.tools.clone();
-        thread::spawn(move || {
+        let unfinished = Work::Erased(step, Vec::new(), ops_text::unreached(&paths));
+        let reply = self.ops.reply(self.waker(), unfinished);
+        hand_over(ERASE_THREAD, reply, move || {
             let failures = {
                 let _shared = tools.gate.share();
                 ops::delete(&paths)
@@ -162,8 +166,7 @@ impl Browser {
                 .into_iter()
                 .filter(|path| !failures.iter().any(|failure| failure.path == *path))
                 .collect();
-            let _ = sender.send(Work::Erased(step, removed, failures));
-            wake();
+            Work::Erased(step, removed, failures)
         });
         true
     }
@@ -459,6 +462,7 @@ impl Browser {
             outcomes: Vec::new(),
             label,
         });
+        (self.waker())();
         true
     }
 

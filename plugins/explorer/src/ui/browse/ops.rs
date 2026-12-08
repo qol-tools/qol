@@ -13,6 +13,8 @@ use crate::ops::history::{Action, Direction, History, Outcome, StepId, Undoing};
 use crate::ops::{self, Failure, Resolve, Room, Survey, Tools, Transfer, Trashing, Verb};
 use crate::relay::Message;
 
+const SURVEY_THREAD: &str = "qol-explorer-survey";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
     Copied,
@@ -52,6 +54,43 @@ pub(super) enum Work {
     Trashed(StepId, Trashing),
     Erased(StepId, Vec<PathBuf>, Vec<Failure>),
     Unshown(Message),
+}
+
+pub(super) struct Reply {
+    sender: Sender<Work>,
+    wake: Box<dyn Fn() + Send>,
+    work: Option<Work>,
+}
+
+impl Reply {
+    pub(super) fn send(mut self, work: Work) {
+        self.work = Some(work);
+    }
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        if let Some(work) = self.work.take() {
+            let _ = self.sender.send(work);
+            (self.wake)();
+        }
+    }
+}
+
+pub(super) fn hand_over(
+    thread_name: &str,
+    reply: Reply,
+    job: impl FnOnce() -> Work + Send + 'static,
+) {
+    let spawned = thread::Builder::new()
+        .name(thread_name.into())
+        .spawn(move || {
+            let work = job();
+            reply.send(work);
+        });
+    if let Err(error) = spawned {
+        log::error!("could not start the {thread_name} thread: {error}");
+    }
 }
 
 struct Waiting {
@@ -145,6 +184,14 @@ impl Ops {
 
     pub(super) fn sender(&self) -> Sender<Work> {
         self.sender.clone()
+    }
+
+    pub(super) fn reply(&self, wake: impl Fn() + Send + 'static, unfinished: Work) -> Reply {
+        Reply {
+            sender: self.sender(),
+            wake: Box::new(wake),
+            work: Some(unfinished),
+        }
     }
 
     pub(super) fn leave_folder(&mut self) {
@@ -313,12 +360,10 @@ impl Browser {
         let serial = self.ops.serial;
         self.ops.awaiting = Some((serial, step));
         self.failure = None;
-        let sender = self.ops.sender();
-        let wake = self.waker();
-        thread::spawn(move || {
-            let result = ops::survey(transfer);
-            let _ = sender.send(Work::Surveyed(serial, result));
-            wake();
+        let unread = Work::Surveyed(serial, Err(io::Error::other(ops_text::UNREAD)));
+        let reply = self.ops.reply(self.waker(), unread);
+        hand_over(SURVEY_THREAD, reply, move || {
+            Work::Surveyed(serial, ops::survey(transfer))
         });
     }
 

@@ -41,6 +41,13 @@ pub(crate) fn mounts() -> Vec<Mount> {
         .collect()
 }
 
+pub(crate) fn mount_points() -> io::Result<Vec<PathBuf>> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "mounted file systems are not listed on this platform",
+    ))
+}
+
 pub(crate) fn is_executable(metadata: &Metadata) -> bool {
     metadata.st_mode() & 0o111 != 0
 }

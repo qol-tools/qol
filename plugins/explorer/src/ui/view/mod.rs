@@ -26,14 +26,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use futures::StreamExt;
 use gpui::{
-    div, point, px, rgb, AnyElement, AsyncApp, ClickEvent, Context, ElementId, FocusHandle,
-    Focusable, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
+    div, point, px, rgb, AnyElement, AsyncApp, AsyncWindowContext, ClickEvent, Context, ElementId,
+    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render,
     ScrollDelta, ScrollHandle, Styled, Subscription, UniformListScrollHandle, WeakEntity, Window,
 };
@@ -52,7 +52,7 @@ use crate::config::{ConfigSaver, ExplorerConfig, Pin, ViewSize};
 use crate::listing::{ListingState, SortBy, SortOrder};
 use crate::ops::Transfer;
 use crate::places::{self, Device, Place};
-use crate::relay::{self, QolNotifications};
+use crate::relay::{self, Delivery, QolNotifications};
 use crate::ui::trail::{self, Crumb};
 use crate::PLUGIN_ID;
 use grid::Layout;
@@ -74,6 +74,9 @@ const RAIL_GROWTH: f32 = 8.0;
 const ICON: f32 = 16.0;
 const DRAG_THRESHOLD: f32 = 4.0;
 const WHEEL_STEP: f32 = HEIGHT_CONTROL;
+const UNSEEN_DRAIN: Duration = Duration::from_millis(250);
+const STOP_PATIENCE: Duration = Duration::from_secs(3);
+const NOTE_PATIENCE: Duration = Duration::from_secs(1);
 
 pub(super) struct Renaming {
     pin: usize,
@@ -82,6 +85,7 @@ pub(super) struct Renaming {
 
 pub struct ExplorerView {
     browser: Browser,
+    delivery: Option<Delivery>,
     pins: Vec<Pin>,
     places: Vec<Place>,
     menu: Option<Menu>,
@@ -128,15 +132,18 @@ impl ExplorerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.on_release(|_, cx| cx.quit()).detach();
+        cx.on_release(|view, cx| {
+            view.finish_work();
+            cx.quit();
+        })
+        .detach();
         let (previews, readies) = Previews::new(cx);
+        let mut browser = Browser::new(start, home, config.show_hidden);
+        browser.resort(SortOrder::new(config.sort_by, config.sort_descending));
+        let delivery = start_relay(&mut browser);
         let mut view = Self {
-            browser: {
-                let mut browser = Browser::new(start, home, config.show_hidden);
-                browser.resort(SortOrder::new(config.sort_by, config.sort_descending));
-                start_relay(&mut browser);
-                browser
-            },
+            browser,
+            delivery,
             pins: config.pins.clone(),
             places: Vec::new(),
             menu: None,
@@ -216,6 +223,16 @@ impl ExplorerView {
     fn adopt_places(&mut self, places: Vec<Place>, edits: u64, cx: &mut Context<Self>) {
         if self.pin_edits != edits {
             return;
+        }
+        if self.places_for == edits && self.places == places {
+            return;
+        }
+        let on_pin = self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| matches!(menu.owner(), Owner::Pin(_)));
+        if on_pin {
+            self.menu = None;
         }
         self.places = places;
         self.places_for = edits;
@@ -725,15 +742,51 @@ impl ExplorerView {
                     if pending.replace(true) {
                         continue;
                     }
-                    let view = view.clone();
-                    let pending = pending.clone();
+                    let drawn = view.clone();
+                    let drawn_pending = pending.clone();
                     cx.on_next_frame(move |_, cx| {
-                        pending.set(false);
-                        let _ = view.update(cx, |view, cx| view.drain(cx));
+                        drawn_pending.set(false);
+                        let _ = drawn.update(cx, |view, cx| view.drain(cx));
                     });
+                    let unseen = view.clone();
+                    let unseen_pending = pending.clone();
+                    cx.spawn(async move |cx: &mut AsyncWindowContext| {
+                        cx.background_executor().timer(UNSEEN_DRAIN).await;
+                        if unseen_pending.replace(false) {
+                            let _ = unseen.update(cx, |view, cx| view.drain(cx));
+                        }
+                    })
+                    .detach();
                 }
             })
             .detach();
+    }
+
+    fn finish_work(&mut self) {
+        self.browser.shut_down(STOP_PATIENCE);
+        let delivered = self
+            .delivery
+            .take()
+            .is_none_or(|delivery| delivery.ends_within(NOTE_PATIENCE));
+        if !delivered {
+            log::warn!("[{PLUGIN_ID}] Explorer closed before its last notes were all shown");
+        }
+    }
+
+    fn refresh_devices(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |view: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let devices = cx
+                .background_executor()
+                .spawn(async move { places::devices() })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                if view.devices != devices {
+                    view.devices = devices;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn listen_previews(mut readies: UnboundedReceiver<()>, cx: &mut Context<Self>) {
@@ -1140,10 +1193,9 @@ pub(super) fn more_button(
         .into_any_element()
 }
 
-fn start_relay(browser: &mut Browser) {
-    if let Some(messages) = browser.take_messages() {
-        relay::start(messages, QolNotifications, browser.unshown_sink());
-    }
+fn start_relay(browser: &mut Browser) -> Option<Delivery> {
+    let messages = browser.take_messages()?;
+    relay::start(messages, QolNotifications, browser.unshown_sink())
 }
 
 fn rail_width(window_width: f32) -> f32 {
@@ -1182,6 +1234,8 @@ impl Render for ExplorerView {
                 .push(cx.observe_window_activation(window, |view, window, cx| {
                     if window.is_window_active() {
                         view.reload_pins(cx);
+                        view.refresh_places(cx);
+                        view.refresh_devices(cx);
                     }
                 }));
         }

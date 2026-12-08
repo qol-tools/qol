@@ -1,16 +1,18 @@
 use std::collections::hash_map::RandomState;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use super::copy::{
-    copy_to, remove_copied, same_content, same_entry, same_link, same_object, Meter, ALREADY_THERE,
+    copy_to, remove_copied, same_content, same_entry, same_link, same_object, was_stopped, Meter,
+    ALREADY_THERE,
 };
 use super::print::{Print, TreePrint};
 use super::simple::plain;
@@ -22,20 +24,34 @@ use super::{
 const PULSE: Duration = Duration::from_millis(120);
 const PARTIAL_SUFFIX: &str = ".qol-partial";
 const PARTIAL_NAME_BYTES: usize = 230;
+const THREAD: &str = "qol-explorer-transfer";
 
 pub fn start(survey: Survey, tools: Tools, wake: impl Fn() + Send + 'static) -> Job {
     let id = next_job_id();
     let (tx, rx) = channel();
-    thread::spawn(move || {
+    let stop = Arc::new(AtomicBool::new(false));
+    let asked = stop.clone();
+    let spawned = thread::Builder::new().name(THREAD.into()).spawn(move || {
         let shared = tools.gate.share();
-        let mut run = Run::new(id, &survey, tools, tx, Box::new(wake));
+        let mut run = Run::new(id, &survey, tools, tx, Box::new(wake), asked);
         for source in &survey.transfer.sources {
+            if run.stopped() {
+                run.cut = true;
+                break;
+            }
             let copy_only = survey.copy_only.iter().any(|kept| kept.path == *source);
             run.item(source, &survey.transfer.into, copy_only);
         }
         run.finish(shared);
     });
-    Job { id, progress: rx }
+    if let Err(error) = spawned {
+        log::error!("could not start the thread that copies and moves: {error}");
+    }
+    Job {
+        id,
+        progress: rx,
+        stop,
+    }
 }
 
 enum Spot {
@@ -44,10 +60,37 @@ enum Spot {
     Skip,
 }
 
+#[derive(Default)]
+struct Arrived {
+    paths: HashSet<PathBuf>,
+    entries: HashSet<(u64, u128)>,
+}
+
+impl Arrived {
+    fn note(&mut self, path: &Path) {
+        let entry = fs::symlink_metadata(path)
+            .ok()
+            .and_then(|meta| entry_of(path, &meta));
+        if let Some(entry) = entry {
+            self.entries.insert(entry);
+        }
+        self.paths.insert(path.to_path_buf());
+    }
+
+    fn holds(&self, path: &Path, here: &Metadata) -> bool {
+        self.paths.contains(path)
+            || entry_of(path, here).is_some_and(|entry| self.entries.contains(&entry))
+    }
+}
+
+fn entry_of(path: &Path, meta: &Metadata) -> Option<(u64, u128)> {
+    qol_fs::file_identity(path, meta).map(|identity| (identity.device, identity.index))
+}
+
 struct Run {
     id: JobId,
     verb: Verb,
-    choices: HashMap<PathBuf, Resolve>,
+    choices: HashMap<(PathBuf, PathBuf), Resolve>,
     bin: Arc<dyn Bin>,
     key: RandomState,
     tx: Sender<Progress>,
@@ -59,6 +102,9 @@ struct Run {
     replaced: Vec<(PathBuf, Option<Held>)>,
     kept_originals: Vec<PathBuf>,
     failures: Vec<Failure>,
+    arrived: Arrived,
+    stop: Arc<AtomicBool>,
+    cut: bool,
 }
 
 impl Meter for Run {
@@ -67,6 +113,10 @@ impl Meter for Run {
         if self.last.is_none_or(|at| at.elapsed() >= PULSE) {
             self.pulse();
         }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
     }
 }
 
@@ -77,6 +127,7 @@ impl Run {
         tools: Tools,
         tx: Sender<Progress>,
         wake: Box<dyn Fn() + Send>,
+        stop: Arc<AtomicBool>,
     ) -> Self {
         Self {
             id,
@@ -84,7 +135,7 @@ impl Run {
             choices: survey
                 .clashes
                 .iter()
-                .map(|clash| (clash.existing.clone(), clash.choice))
+                .map(|clash| ((clash.source.clone(), clash.existing.clone()), clash.choice))
                 .collect(),
             bin: tools.bin,
             key: tools.key,
@@ -97,6 +148,9 @@ impl Run {
             replaced: Vec::new(),
             kept_originals: Vec::new(),
             failures: Vec::new(),
+            arrived: Arrived::default(),
+            stop,
+            cut: false,
         }
     }
 
@@ -128,8 +182,18 @@ impl Run {
         });
     }
 
+    fn halted(&mut self, path: &Path, error: &io::Error) {
+        if was_stopped(error) {
+            self.cut = true;
+        } else {
+            self.fail(path, error);
+        }
+    }
+
     fn finish(mut self, shared: Option<File>) {
-        self.done = self.total;
+        if !self.cut {
+            self.done = self.total;
+        }
         self.pulse();
         let done = Done {
             id: self.id,
@@ -137,6 +201,7 @@ impl Run {
             placed: std::mem::take(&mut self.placed),
             kept_originals: std::mem::take(&mut self.kept_originals),
             failures: std::mem::take(&mut self.failures),
+            stopped: self.cut,
         };
         drop(shared);
         self.send(Progress::Finished(done));
@@ -171,11 +236,15 @@ impl Run {
                     return;
                 }
                 self.replaced.truncate(before);
+                self.arrived.note(&target);
                 target
             }
             Spot::Merge => {
                 self.send(Progress::Arriving(existing.clone()));
                 self.merge(src, &existing, moving);
+                if self.cut {
+                    return;
+                }
                 existing
             }
         };
@@ -190,19 +259,38 @@ impl Run {
         let Ok(here) = fs::symlink_metadata(existing) else {
             return Spot::Place(existing.to_path_buf());
         };
-        let incoming_folder = fs::symlink_metadata(src).is_ok_and(|meta| meta.is_dir());
-        if incoming_folder && here.is_dir() {
-            return match self.choices.get(existing).copied() {
+        let choice = self.choice(src, existing);
+        if self.arrived.holds(existing, &here) {
+            return match choice {
                 Some(Resolve::Keep) => Spot::Skip,
-                Some(Resolve::KeepBoth) => Spot::Place(free_name(parent, name)),
-                _ => Spot::Merge,
+                Some(Resolve::Replace | Resolve::Merge | Resolve::KeepBoth) | None => {
+                    Spot::Place(free_name(parent, name))
+                }
             };
         }
-        match self.choices.get(existing).copied() {
+        let incoming_folder = fs::symlink_metadata(src).is_ok_and(|meta| meta.is_dir());
+        if incoming_folder && here.is_dir() {
+            return match choice {
+                Some(Resolve::Keep) => Spot::Skip,
+                Some(Resolve::KeepBoth) => Spot::Place(free_name(parent, name)),
+                Some(Resolve::Replace | Resolve::Merge) | None => Spot::Merge,
+            };
+        }
+        match choice {
             Some(Resolve::Replace) if self.discard(existing) => Spot::Place(existing.to_path_buf()),
             Some(Resolve::KeepBoth) => Spot::Place(free_name(parent, name)),
-            _ => Spot::Skip,
+            Some(Resolve::Keep | Resolve::Replace | Resolve::Merge) => Spot::Skip,
+            None => {
+                self.fail(src, &io::Error::from(io::ErrorKind::AlreadyExists));
+                Spot::Skip
+            }
         }
+    }
+
+    fn choice(&self, src: &Path, existing: &Path) -> Option<Resolve> {
+        self.choices
+            .get(&(src.to_path_buf(), existing.to_path_buf()))
+            .copied()
     }
 
     fn discard(&mut self, existing: &Path) -> bool {
@@ -286,7 +374,7 @@ impl Run {
             }
         };
         if let Err(error) = copy_to(src, target, self, false) {
-            self.fail(src, &error);
+            self.halted(src, &error);
             return false;
         }
         match TreePrint::read(target, &self.key) {
@@ -308,7 +396,7 @@ impl Run {
         let copied = match copy_to(src, target, self, true) {
             Ok(copied) => copied,
             Err(error) => {
-                self.fail(src, &error);
+                self.halted(src, &error);
                 return false;
             }
         };
@@ -363,6 +451,13 @@ impl Run {
         children.sort_by_key(|entry| entry.file_name());
         let mut emptied = true;
         for child in children {
+            if self.stopped() {
+                self.cut = true;
+            }
+            if self.cut {
+                emptied = false;
+                break;
+            }
             let path = child.path();
             let name = child.file_name();
             let target = existing.join(&name);
@@ -386,6 +481,7 @@ impl Run {
                     let placed = self.place(&path, &landing, moving);
                     if placed {
                         self.replaced.truncate(before);
+                        self.arrived.note(&landing);
                     } else {
                         self.put_back(before);
                     }
@@ -416,7 +512,7 @@ impl Run {
     }
 
     fn identical(&self, src: &Path, target: &Path) -> bool {
-        !self.choices.contains_key(target)
+        self.choice(src, target).is_none()
             && !same_entry(src, target)
             && (same_link(src, target)
                 || fs::symlink_metadata(target).is_ok_and(|meta| meta.is_file())

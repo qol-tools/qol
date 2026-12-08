@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::copy::remove_all;
-use super::{platform, Bin, Failure, Trashing};
+use super::{mounts, platform, Bin, Failure, Trashing};
 
 #[cfg(test)]
 #[path = "simple_tests.rs"]
@@ -90,12 +90,19 @@ pub fn delete(paths: &[PathBuf]) -> Vec<Failure> {
     paths
         .iter()
         .filter_map(|path| {
-            remove_all(path).err().map(|error| Failure {
+            erase(path).err().map(|reason| Failure {
                 path: path.clone(),
-                reason: plain(&error),
+                reason,
             })
         })
         .collect()
+}
+
+fn erase(path: &Path) -> Result<(), String> {
+    if let Some(reason) = mounts::reason(path) {
+        return Err(reason);
+    }
+    remove_all(path).map_err(|error| plain(&error))
 }
 
 pub fn copy_name(into: &Path, name: &OsStr, folder: bool) -> PathBuf {
