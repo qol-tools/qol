@@ -19,7 +19,7 @@ const PANE = {
 const SURFACES = ['terminal', 'desktop'] as const
 
 const NEEDS_YOU = 'needs you'
-const SELF_IDLE = ['● switchboard  idle', '', 'where      -', 'model      -', 'context    -', 'limits     -', 'spent      -', '', '─'.repeat(60)]
+const SELF_IDLE = ['● switchboard  idle', 'where      -', 'model      -', 'context    -', 'limits     -', 'spent      -', '─'.repeat(60)]
 const WRITING_TO = /^writing to/
 
 type Drawn = { type: string; props?: Record<string, unknown>; children?: (Drawn | string)[] }
@@ -7641,15 +7641,14 @@ test("the switchboard in view shows its own row with where, model, context, each
   await spawn($, 'a1', 'one-fork: one')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
   const self = await boardLines(ui)
-  expect(self.slice(0, 8)).toEqual([
+  expect(self.slice(0, 7)).toEqual([
     '● switchboard  idle',
-    '',
     'where      me/switchboard',
     'model      Sonnet 4.6',
     'context    ▰▱▱▱▱▱ 12% 24.1k/200.0k',
     'limits     5h ▰▰▱▱▱▱ 34% ↻2h   week ▰▰▰▰▰▱ 91%',
     'spent      $1.50',
-    '',
+    '─'.repeat(60),
   ])
   expect((await ui.findAll({ type: 'Text', text: ' 91%' })).map((one: any) => one.props.color)).toContain('error')
   await $.prompt.change({ origin: { kind: 'composer' }, text: 'one-fork ', cursor: 9 })

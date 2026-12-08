@@ -6277,7 +6277,7 @@ export const register: Register = on => {
             <Box flexGrow={1} />
             {stateText(entry, shownPulls.length > 0)}
           </Box>
-          <Box flexDirection="row" marginTop={1}>
+          <Box flexDirection="row">
             <Box flexDirection="row" flexWrap="wrap" flexShrink={1}>
               {model !== undefined && metaTag('tag-model', model)}
               {folder !== undefined &&
@@ -6619,7 +6619,7 @@ export const register: Register = on => {
             <Box flexGrow={1} />
             {self.isBusy ? <Text color={green}>{WORKING_STATE}</Text> : <Text dimColor>{IDLE_WORD}</Text>}
           </Box>
-          <Box flexDirection="column" marginTop={1}>
+          <Box flexDirection="column">
             {labelled('where', [
               self.folder === undefined ? (
                 dashed
@@ -6658,8 +6658,8 @@ export const register: Register = on => {
         </Text>
       </Box>
     )
-    const rule = (
-      <Box key="rule" marginTop={1}>
+    const rule = (isJoined: boolean) => (
+      <Box key="rule" {...(isJoined ? { backgroundColor: FORK_GROUND } : { marginTop: 1 })}>
         <Text dimColor>{'─'.repeat(Math.max(1, e.props.bodyColumns ?? 1))}</Text>
       </Box>
     )
@@ -6667,7 +6667,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column">
           {selfFoot}
-          {rule}
+          {rule(selfFoot !== undefined)}
           <Text dimColor>No forks yet. Each fork's report lands here as one line.</Text>
           {newForksLine}
           {help}
@@ -6686,7 +6686,7 @@ export const register: Register = on => {
         </Box>
         {session !== undefined && sessionFoot(session)}
         {selfFoot}
-        {rule}
+        {rule(session !== undefined || selfFoot !== undefined)}
         {rows}
         {strayLines}
         {closedFold}
