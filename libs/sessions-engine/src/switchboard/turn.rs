@@ -247,7 +247,7 @@ fn parse(args: &[OsString]) -> Result<TurnArgs> {
     }
 }
 
-fn turns_dir() -> Result<PathBuf> {
+pub(super) fn turns_dir() -> Result<PathBuf> {
     qol_config::data_subdir("sessions")
         .map(|dir| dir.join(TURNS_DIR))
         .context("the sessions data folder is unknown")
@@ -772,6 +772,12 @@ fn turn_outcome(args: &TurnArgs, wait: &Wait, dir: &Path, lock: &mut Option<Lock
     let log =
         fs::File::create(log_path(dir, &args.fork)).context("failed to create the turn log")?;
     let run = run_claude(args, wait, &account.config_dir, &cwd, &log);
+    if let Err(error) = super::limits::record(dir, &args.account, &log_path(dir, &args.fork)) {
+        log::warn!(
+            "the limits of account {} were not recorded: {error:#}",
+            args.account
+        );
+    }
     let transcript = locate(args).unwrap_or(transcript);
     Ok(settle(
         &transcript,

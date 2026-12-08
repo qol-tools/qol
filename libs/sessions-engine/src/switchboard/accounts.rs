@@ -6,6 +6,7 @@ use qol_agent_launch::defaults::{self, Resolved, Role, Scope, Source};
 use serde::Serialize;
 use serde_json::json;
 
+use super::limits::{self, Limits};
 use super::paths;
 
 pub(super) const ACCOUNTS: &str = "accounts";
@@ -91,6 +92,7 @@ fn seed_recorded_forks(switchboard: &Path, accounts: &[Account]) -> Result<()> {
 
 fn report(
     accounts: &[Account],
+    limits_of: impl Fn(&str) -> Option<Limits>,
     own: Option<&Resolved>,
     forks: Option<&Resolved>,
     problems: &[String],
@@ -101,10 +103,14 @@ fn report(
             let config_dir = account.config_dir.to_str().ok_or_else(|| {
                 anyhow!("the home of account {} is not valid UTF-8", account.name)
             })?;
-            Ok(json!({
+            let mut listed = json!({
                 "name": account.name,
                 "config_dir": config_dir,
-            }))
+            });
+            if let Some(limits) = limits_of(&account.name) {
+                listed["limits"] = serde_json::to_value(limits)?;
+            }
+            Ok(listed)
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({
@@ -133,7 +139,15 @@ fn current_report() -> Result<String> {
     };
     let own = resolved(Role::Account);
     let forks = resolved(Role::Forks);
-    report(&accounts, own.as_ref(), forks.as_ref(), &problems)
+    let turns = super::turn::turns_dir().ok();
+    let limits_of = |name: &str| turns.as_deref().and_then(|turns| limits::read(turns, name));
+    report(
+        &accounts,
+        limits_of,
+        own.as_ref(),
+        forks.as_ref(),
+        &problems,
+    )
 }
 
 pub(super) fn run_accounts(args: &[OsString]) -> Result<Vec<String>> {
@@ -237,6 +251,7 @@ mod tests {
     fn the_report_names_both_defaults_with_where_they_came_from_and_every_account_by_name() {
         let text = report(
             &accounts(),
+            |_| None,
             Some(&resolved("team", Source::ThisPc)),
             Some(&resolved("personal", Source::AllPcs)),
             &[],
@@ -261,13 +276,55 @@ mod tests {
     #[test]
     fn a_default_that_cannot_be_resolved_leaves_the_report_readable_with_the_problem() {
         let problem = "`gone` is not a Claude account".to_owned();
-        let text = report(&accounts(), None, None, std::slice::from_ref(&problem)).unwrap();
+        let text = report(
+            &accounts(),
+            |_| None,
+            None,
+            None,
+            std::slice::from_ref(&problem),
+        )
+        .unwrap();
 
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert!(value["switchboard"].is_null());
         assert!(value["new_forks"].is_null());
         assert_eq!(value["problems"][0], problem.as_str());
         assert_eq!(value["accounts"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn an_account_with_a_recorded_turn_lists_its_limits_and_the_others_list_none() {
+        let reading = Limits {
+            at_ms: 1_800_000_000_000,
+            periods: vec![limits::Window {
+                kind: "seven_day".to_owned(),
+                percent_used: 41.0,
+                resets_at: Some(1_800_100_000),
+            }],
+        };
+        let text = report(
+            &accounts(),
+            |name| (name == "team").then(|| reading.clone()),
+            None,
+            None,
+            &[],
+        )
+        .unwrap();
+
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            value["accounts"][1]["limits"]["periods"][0]["kind"],
+            "seven_day"
+        );
+        assert_eq!(
+            value["accounts"][1]["limits"]["periods"][0]["percent_used"],
+            41.0
+        );
+        assert_eq!(
+            value["accounts"][1]["limits"]["at_ms"],
+            1_800_000_000_000_u64
+        );
+        assert!(value["accounts"][0].get("limits").is_none());
     }
 
     #[test]

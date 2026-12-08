@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
+import { backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -19,6 +19,7 @@ const PANE = {
 const SURFACES = ['terminal', 'desktop'] as const
 
 const NEEDS_YOU = 'needs you'
+const SELF_IDLE = ['● switchboard  idle', 'where      -', 'model      -', 'context    -', 'limits     -', 'spent      -', '─'.repeat(60)]
 const WRITING_TO = /^writing to/
 
 type Drawn = { type: string; props?: Record<string, unknown>; children?: (Drawn | string)[] }
@@ -208,7 +209,7 @@ test('a report reaches the model as its first sentence and the pane shows the fo
   await ui.press({ key: 'confirm-a1' })
   expect(sent).toHaveLength(1)
   expect(JSON.stringify(sent[0])).toContain('build all three, in that order')
-  expect(await boardLines(ui)).toEqual(['digit opens a fork · tab walks · x closes · esc back to the prompt' + 'x: close', rowText('1: ● cc-agent-list-polish ◉', '', 'working')])
+  expect(await boardLines(ui)).toEqual(['digit opens a fork · tab walks · x closes · esc back to the prompt' + 'x: close', ...SELF_IDLE, rowText('1: ● cc-agent-list-polish ◉', '', 'working')])
   await ui.unmount()
 })
 
@@ -223,7 +224,7 @@ test('a hand-back report is rewritten in place to its first sentence, and a fork
   expect(read).not.toContain('It fixes the icon.')
 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
-  expect(await boardLines(ui)).toEqual([rowText('1: ● a2 ◉', '', 'idle')])
+  expect(await boardLines(ui)).toEqual([...SELF_IDLE, rowText('1: ● a2 ◉', '', 'idle')])
   expect(await ui.find({ type: 'Text', text: /PR #77 merged\./ })).toBeUndefined()
   await ui.unmount()
 })
@@ -370,7 +371,7 @@ test('a fork whose turn ends on a test by hand after its work merged reads idle 
   expect(await listLines(concluded)).toEqual([rowText('1: ● economy-fork ◉  test', '', 'idle')])
   expect(await concluded.find({ type: 'Text', text: NEEDS_YOU })).toBeUndefined()
   expect((await concluded.find({ type: 'Text', text: 'idle' }))?.props).toMatchObject({ dimColor: true })
-  expect((await concluded.findAll({ type: 'Text', text: '●' })).map((one: any) => one.props.color)).toEqual(['inactive'])
+  expect((await concluded.findAll({ type: 'Text', text: '●' })).map((one: any) => one.props.color)).toEqual([undefined, 'inactive'])
   await concluded.unmount()
   expect(await boardText($)).toContain('(idle, test open, agent id e1)')
   expect(await boardText($)).not.toContain('needs the user')
@@ -2955,7 +2956,7 @@ test('a fork that reports or is stopped reads idle or stopped, on the board and 
   expect(board).toContain('(stopped, agent id a2)')
   expect(board).not.toContain('(done')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
-  expect(await boardLines(ui)).toEqual([rowText('1: ● one-fork ◉', '', 'idle'), rowText('2: ● two-fork', '', 'stopped')])
+  expect(await boardLines(ui)).toEqual([...SELF_IDLE, rowText('1: ● one-fork ◉', '', 'idle'), rowText('2: ● two-fork', '', 'stopped')])
   await ui.unmount()
 })
 
@@ -3051,9 +3052,9 @@ test('closing is the only end of a fork: a merge leaves it open, the close marks
   expect(board).toContain('(idle, agent id a2)')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /r shows the closed forks/ })).toBeDefined()
-  expect((await boardLines(ui)).slice(1)).toEqual([rowText('1: ● two-fork ◉', '', 'idle'), '  r: 1 closed'])
+  expect((await boardLines(ui)).slice(1)).toEqual([...SELF_IDLE, rowText('1: ● two-fork ◉', '', 'idle'), '  r: 1 closed'])
   await ui.press({ key: 'closed-fold' })
-  expect((await boardLines(ui)).slice(1)).toEqual([rowText('1: ● two-fork ◉', '', 'idle'), '  r: hide closed', rowText('2: ● one-fork', '', 'closed')])
+  expect((await boardLines(ui)).slice(1)).toEqual([...SELF_IDLE, rowText('1: ● two-fork ◉', '', 'idle'), '  r: hide closed', rowText('2: ● one-fork', '', 'closed')])
   await ui.unmount()
 })
 
@@ -3410,9 +3411,9 @@ test('a row marked done counts as closed even without a kind', async ($, on) => 
   engine(on, [], [], [], store)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: false })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
-  expect(await boardLines(ui)).toEqual(['  1 closed'])
+  expect(await boardLines(ui)).toEqual([...SELF_IDLE, '  1 closed'])
   await ui.press({ key: 'closed-fold' })
-  expect(await boardLines(ui)).toEqual(['  hide closed', rowText('1: ● d1-fork', '', 'closed')])
+  expect(await boardLines(ui)).toEqual([...SELF_IDLE, '  hide closed', rowText('1: ● d1-fork', '', 'closed')])
   await ui.unmount()
 })
 
@@ -4125,7 +4126,7 @@ test('a fork that asks while its sub-fork still works waits on it, and needs you
   await deliver($, notification('p1', 'parent-fork: parent', 'Which colour should it be?'))
   await settle()
   const busy = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
-  expect(await boardLines(busy)).toEqual([rowText('1: ● parent-fork ◉', '', 'waits on 1'), rowText('   └ a: ● helper-fork', '', 'working')])
+  expect(await boardLines(busy)).toEqual([...SELF_IDLE, rowText('1: ● parent-fork ◉', '', 'waits on 1'), rowText('   └ a: ● helper-fork', '', 'working')])
   expect(await busy.find({ type: 'Text', text: NEEDS_YOU })).toBeUndefined()
   expect(JSON.parse(written['/data/marks/switchboard-session.json'] ?? '{}').asks).toEqual([])
   await busy.unmount()
@@ -4170,7 +4171,7 @@ test('a fork that started forks holds them under its row: their questions stay w
   await settle()
   expect(JSON.parse(written['/data/marks/switchboard-session.json'] ?? '{}')).toEqual({ fresh: ['p1', 'k1'], asks: [], models: {} })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
-  expect(await boardLines(ui)).toEqual([rowText('1: ● parent-fork ◉', '', 'waits on 1'), rowText('   └ a: ● helper-fork', '', 'working')])
+  expect(await boardLines(ui)).toEqual([...SELF_IDLE, rowText('1: ● parent-fork ◉', '', 'waits on 1'), rowText('   └ a: ● helper-fork', '', 'working')])
   expect(await ui.find({ type: 'Text', text: NEEDS_YOU })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /Which colour should it be\?/ })).toBeUndefined()
   expect(sent).toHaveLength(0)
@@ -4333,7 +4334,7 @@ test('a fork reads waiting while it runs a watcher, from the fork state CLI Sess
   await settle()
   expect(asked.at(-1)).toEqual({ conversation: '/conv/switchboard-session.jsonl', ids: ['w1', 'i1'] })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
-  expect(await boardLines(ui)).toEqual([rowText('1: ● watch-fork ◉', '', 'waiting #7'), rowText('2: ● idle-fork ◉', '', 'idle')])
+  expect(await boardLines(ui)).toEqual([...SELF_IDLE, rowText('1: ● watch-fork ◉', '', 'waiting #7'), rowText('2: ● idle-fork ◉', '', 'idle')])
   await ui.unmount()
   await $.prompt.change({ origin: { kind: 'composer' }, text: 'watch-fork ', cursor: 11 })
   const writing = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
@@ -4584,7 +4585,7 @@ test('idle forks stay in the list, and the fork you write to folds its finished 
   await deliver($, notification('k3', 'test-sub: a sub-fork', 'Hip light needs a test in game.'))
   await settle()
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
-  expect(await boardLines(ui)).toEqual([rowText('1: ● p2-fork ◉', '', 'waits on 1'), rowText('   └ a: ● busy-sub', '', 'working'), rowText('2: ● p1-fork ◉', '#11', 'idle'), rowText('3: ● p3-fork ◉', '', 'idle')])
+  expect(await boardLines(ui)).toEqual([...SELF_IDLE, rowText('1: ● p2-fork ◉', '', 'waits on 1'), rowText('   └ a: ● busy-sub', '', 'working'), rowText('2: ● p1-fork ◉', '#11', 'idle'), rowText('3: ● p3-fork ◉', '', 'idle')])
   await ui.unmount()
   await $.prompt.change({ origin: { kind: 'composer' }, text: 'p2-fork ', cursor: 8 })
   const writing = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -6108,6 +6109,7 @@ test('the board lists each fork on one line and details the fork written to with
     'tasks      ▰▰▰▰▱▱  2 of 3',
     'model      Sonnet 4.6  ▰▰▰▱▱ [high]',
     'account    -',
+    'limits     -',
     'folder     work',
     'used       199.0k tokens, active 3m ago',
     'sub-forks  pages working  1 closed',
@@ -6127,7 +6129,7 @@ test('the board lists each fork on one line and details the fork written to with
   expect(await props(/^Sonnet 4.6$/)).toMatchObject({ color: 'suggestion' })
   expect(await props(/^▰▰▰▱▱/)).toMatchObject({ color: 'suggestion' })
   expect((await ui.findAll({ type: 'Text', text: /^work$/ })).map((one: any) => one.props.color)).toContain('cyan')
-  expect(await props(/^ tokens, active 3m ago$/)).toMatchObject({ dimColor: true })
+  expect(await props(/^, active 3m ago$/)).toMatchObject({ dimColor: true })
   expect(await ui.findAll({ type: 'Text', text: /^(FORKS|PULL REQUESTS|NEEDS YOU)$|need(s)? you\.|^switchboard · |ctrl\+x tab/ })).toEqual([])
   await ui.unmount()
 })
@@ -6363,7 +6365,8 @@ test('a held fail note goes with a prompt typed in its fork\'s own view, and onl
 test("a fork's page shows its goal and done when in a band over the page, and the fork with its metadata over the fork list", async ($, on) => {
   const sent: any[] = []
   pagesBoard(on, sent, testPage('t17-fork'))
-  on('agent.list', () => ({ value: [{ id: 't17', status: 'running', model: 'claude-opus-5-5', tokenCount: 849100, cwd: '/home/u/Git/qol-monorepo' }] }))
+  on('agent.list', () => ({ value: [{ id: 't17', status: 'running', model: 'claude-opus-5-5', tokenCount: 849100, contextWindowSize: 1_000_000, cwd: '/home/u/Git/qol-monorepo' }] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200_000 }, rateLimits: [{ kind: 'seven_day', percentUsed: 4 }] } }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 't17', 't17-fork: a fork')
   await $.tool.call({ tool: 'mcp__qol-switchboard__fork_task', agentId: 't17', working_on: 'The retail test of the M4 build.', done_when: 'Every check on the page passes.' } as any)
@@ -6378,11 +6381,10 @@ test("a fork's page shows its goal and done when in a band over the page, and th
   const ruleAt = drawn.findIndex(line => line.startsWith('───'))
   const sessionAt = drawn.findIndex((line, row) => row > at('RETAIL TEST') && row < ruleAt && line.startsWith('● t17-fork'))
   expect(sessionAt).toBeGreaterThan(at('RETAIL TEST'))
-  const tags = drawn.find((line, row) => row > sessionAt && row < ruleAt && line.includes('tokens')) ?? ''
-  expect(tags).toContain('849.1k tokens')
-  expect(tags).toContain('Opus 5.5')
+  const tags = drawn.find((line, row) => row > sessionAt && row < ruleAt && line.includes('Opus 5.5')) ?? ''
+  expect(tags).toMatch(/ctx ▰▰▰▱ 85%   wk ▰▱▱▱ 4%   \d+[mhd] ago$/)
   expect(tags).toContain('work')
-  expect(tags).toContain('active')
+  expect((await ui.find({ key: 'title-t17' }))?.props.backgroundColor).toBe('#1a1b20')
   expect(drawn.some(line => line.startsWith('goal ') || line.startsWith('done when '))).toBe(false)
   await ui.unmount()
 })
@@ -6913,7 +6915,7 @@ test('the fork list is fixed columns, name then account then pull requests then 
   expect(await colours(/^personal$/)).toEqual(['dim', 'dim'])
   expect(await colours(/^DeepMind Teams$/)).toEqual(['cyan', 'cyan', 'cyan'])
   expect(await colours(/^work$/)).toEqual(['warning', 'warning'])
-  expect((await ui.findAll({ type: 'Text', text: /^-$/ })).map((one: any) => one.props.dimColor)).toEqual([true])
+  expect(new Set((await ui.findAll({ type: 'Text', text: /^-$/ })).map((one: any) => one.props.dimColor))).toEqual(new Set([true]))
   await ui.unmount()
 
   for (const name of ['three-fork', 'one-fork']) {
@@ -7628,5 +7630,64 @@ test('a click on a fork row on the board writes to that fork as typing its key d
   await ui.press({ key: 'open-b2' })
   await settle()
   expect(viewed).toEqual(['b2'])
+  await ui.unmount()
+})
+
+test('a limit window reads 5h or week with its use toned by how full it is, and a session reading keeps its reset as a time', () => {
+  expect([limitWord('five_hour'), limitWord('seven_day'), limitWord('spend_limit')]).toEqual(['5h', 'week', 'spend limit'])
+  expect([shortLimitWord('five_hour'), shortLimitWord('seven_day'), shortLimitWord('spend_limit')]).toEqual(['5h', 'wk', 'spend limit'])
+  expect([usedTone(12), usedTone(75), usedTone(90)]).toEqual(['success', 'warning', 'error'])
+  expect(windowsOfUsage([{ kind: 'five_hour', percentUsed: 34, resetsAt: '2027-01-15T10:00:00Z' }, { kind: 'seven_day', percentUsed: 41 }])).toEqual([
+    { kind: 'five_hour', percentUsed: 34, resetsAt: Date.parse('2027-01-15T10:00:00Z') },
+    { kind: 'seven_day', percentUsed: 41 },
+  ])
+})
+
+test('the accounts hook answer carries each account its last limits reading, and a broken reading is left out', () => {
+  const known = accountsOf(JSON.stringify({
+    switchboard: 'personal',
+    accounts: [
+      { name: 'personal' },
+      { name: 'work', limits: { at_ms: 1_800_000_000_000, periods: [{ kind: 'seven_day', percent_used: 41, resets_at: 1_800_100_000 }, { kind: 'five_hour' }] } },
+      { name: 'team', limits: { periods: 'none' } },
+    ],
+  }))
+  expect(known?.accounts).toEqual([
+    { name: 'personal', label: 'personal' },
+    { name: 'work', label: 'work', limits: { at: 1_800_000_000_000, windows: [{ kind: 'seven_day', percentUsed: 41, resetsAt: 1_800_100_000_000 }] } },
+    { name: 'team', label: 'team' },
+  ])
+})
+
+test("the switchboard in view shows its own row with where, model, context, each account's limits and what it spent, and a fork in view shows its context and its account's limits", async ($, on) => {
+  engine(on)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  on('session.model', () => ({ value: 'claude-sonnet-4-6' }))
+  on('session.cwd', () => ({ value: '/home/me/switchboard' }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 24_100, window: 200_000, percent: 12 }, rateLimits: [{ kind: 'five_hour', percentUsed: 34, resetsAt: new Date(1_800_000_000_000 + 2 * 3_600_000).toISOString() }, { kind: 'seven_day', percentUsed: 91 }], cost: { usd: 1.5 } } }))
+  on('agent.list', () => ({ value: [{ id: 'a1', label: 'Working', description: 'one-fork: one', model: 'claude-sonnet-4-6', cwd: '/w/qol', tokenCount: 50_000, contextWindowSize: 200_000, lastRequest: { at: 1_800_000_000_000 - 60_000 } }] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a1', 'one-fork: one')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
+  const self = await boardLines(ui)
+  expect(self.slice(0, 7)).toEqual([
+    '● switchboard  idle',
+    'where      me/switchboard',
+    'model      Sonnet 4.6',
+    'context    ▰▱▱▱▱▱ 12% 24.1k/200.0k',
+    'limits     5h ▰▰▱▱▱▱ 34% ↻2h   week ▰▰▰▰▰▱ 91%',
+    'spent      $1.50',
+    '─'.repeat(60),
+  ])
+  expect((await ui.findAll({ type: 'Text', text: ' 91%' })).map((one: any) => one.props.color)).toContain('error')
+  expect((await ui.find({ key: 'title-switchboard' }))?.props.backgroundColor).toBe('#1a1b20')
+  await $.prompt.change({ origin: { kind: 'composer' }, text: 'one-fork ', cursor: 9 })
+  await settle()
+  const fork = await boardLines(ui)
+  expect(fork).not.toContain('● switchboard  idle')
+  expect(fork).toContain('limits     5h ▰▰▱▱▱▱ 34% ↻2h   week ▰▰▰▰▰▱ 91%')
+  expect(fork.find(line => line.startsWith('used'))).toBe('used       ▰▰▱▱▱▱ 25% 50.0k/200.0k, active 1m ago')
   await ui.unmount()
 })

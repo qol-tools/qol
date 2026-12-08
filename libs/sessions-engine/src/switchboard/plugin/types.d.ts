@@ -56,7 +56,11 @@ export type PullDetail = {
   title?: string
 }
 
-export type Account = { name: string; label: string }
+export type RateWindow = { kind: string; percentUsed: number; resetsAt?: number }
+
+export type AccountLimits = { at?: number; windows: RateWindow[] }
+
+export type Account = { name: string; label: string; limits?: AccountLimits }
 
 export type Accounts = { switchboard: string | undefined; newForks: string; accounts: Account[] }
 

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, PromptAutocompleteSuggestion, PromptDecoration, Register, UiOpenResult } from 'claude-code'
 
-import type { Account, Accounts, ActionKind, Check, CheckResult, Doing, Entry, HeldFail, Kind, Lit, LivePage, ModelChoice, ModelSeen, Page, PageAnswer, PageBlock, Pull, PullDetail, PullState, RunState, Stated, StrayPull, Tone, Verdict } from '../types'
+import type { Account, AccountLimits, Accounts, ActionKind, Check, CheckResult, Doing, Entry, HeldFail, Kind, Lit, LivePage, ModelChoice, ModelSeen, Page, PageAnswer, PageBlock, Pull, PullDetail, PullState, RateWindow, RunState, Stated, StrayPull, Tone, Verdict } from '../types'
 
 const PROJECT = /^\s*Project:\s*(.+?)\s*$/
 const MODEL_LINE = /^\s*Model:\s*([A-Za-z0-9][\w.[\]-]*)\s*$/
@@ -100,6 +100,7 @@ const SEEN_KEY = 'models-seen'
 const DETAIL_MS = 60_000
 const GH_TIMEOUT_MS = 20_000
 const LABEL_WIDTH = 11
+const METER_CELLS = 4
 const ACCOUNTS_TIMEOUT_MS = 5_000
 const ACCOUNTS_MS = 60_000
 const ACCOUNTS_OPEN_MS = 5_000
@@ -165,6 +166,8 @@ const WAITING_STATE = 'waiting'
 const MERGING_STATE = 'merging'
 const HEADLINE_CHARS = 80
 const YOUR_TURN_STATE = 'your turn'
+const IDLE_WORD = 'idle'
+const SWITCHBOARD_NAME = 'switchboard'
 const CONTINUE = 'The switchboard restarted, which stopped your turn. Continue your work from where you left off.'
 const BAND_WAIT_MS = 3_000
 const BAND_FRESH_MS = 90_000
@@ -1415,6 +1418,9 @@ export const sgrRuns = (body: string): Run[] => {
   push(body.slice(at))
   return runs
 }
+
+let statusText = ''
+let isStatusWorking = false
 
 const ROW_PREFIX = 'row-'
 
@@ -2981,6 +2987,34 @@ const typedName = (models: string[], id: string): string => (models.filter(one =
 
 const modelsOf = async ($: EngineInterface): Promise<string[]> => forkModels(await $.env.get('QOL_SWITCHBOARD_MODELS').catch(() => undefined))
 
+const limitsOfHook = (raw: unknown): AccountLimits | undefined => {
+  const given = raw as { at_ms?: unknown; periods?: unknown } | null | undefined
+  if (typeof given !== 'object' || given === null || !Array.isArray(given.periods)) return undefined
+  const windows = (given.periods as { kind?: unknown; percent_used?: unknown; resets_at?: unknown }[]).flatMap((one): RateWindow[] =>
+    typeof one?.kind === 'string' && typeof one.percent_used === 'number' && Number.isFinite(one.percent_used)
+      ? [{ kind: printable(one.kind), percentUsed: one.percent_used, ...(typeof one.resets_at === 'number' ? { resetsAt: one.resets_at * 1000 } : {}) }]
+      : [],
+  )
+  if (windows.length === 0) return undefined
+  return { ...(typeof given.at_ms === 'number' ? { at: given.at_ms } : {}), windows }
+}
+
+export const windowsOfUsage = (limits: readonly { kind: string; percentUsed: number; resetsAt?: string }[]): RateWindow[] =>
+  limits.map(one => {
+    const resetsAt = one.resetsAt === undefined ? NaN : Date.parse(one.resetsAt)
+    return { kind: one.kind, percentUsed: one.percentUsed, ...(Number.isFinite(resetsAt) ? { resetsAt } : {}) }
+  })
+
+const LIMIT_WORDS: Record<string, string> = { five_hour: '5h', seven_day: 'week' }
+
+export const limitWord = (kind: string): string => LIMIT_WORDS[kind] ?? kind.replace(/_/g, ' ')
+
+const SHORT_LIMIT_WORDS: Record<string, string> = { five_hour: '5h', seven_day: 'wk' }
+
+export const shortLimitWord = (kind: string): string => SHORT_LIMIT_WORDS[kind] ?? limitWord(kind)
+
+export const usedTone = (percent: number): string => (percent >= 90 ? 'error' : percent >= 75 ? 'warning' : 'success')
+
 export const accountsOf = (text: string): Accounts | undefined => {
   try {
     const parsed = JSON.parse(text) as { switchboard?: unknown; new_forks?: unknown; accounts?: unknown } | null
@@ -2989,10 +3023,11 @@ export const accountsOf = (text: string): Accounts | undefined => {
     if (switchboard === undefined && own !== null) return undefined
     const listed: unknown = parsed?.accounts
     if (!Array.isArray(listed)) return undefined
-    const accounts = (listed as { name?: unknown; label?: unknown }[]).flatMap((one): Account[] => {
+    const accounts = (listed as { name?: unknown; label?: unknown; limits?: unknown }[]).flatMap((one): Account[] => {
       if (typeof one?.name !== 'string' || !ACCOUNT_NAME.test(one.name)) return []
       const label = typeof one.label === 'string' ? printable(one.label).replace(/\s+/g, ' ').trim() : ''
-      return [{ name: one.name, label: label === '' ? one.name : label }]
+      const limits = limitsOfHook(one.limits)
+      return [{ name: one.name, label: label === '' ? one.name : label, ...(limits === undefined ? {} : { limits }) }]
     })
     if (accounts.length === 0) return undefined
     const recorded = parsed?.new_forks
@@ -5095,6 +5130,16 @@ export const register: Register = on => {
     )
   }).catch(($, e, next) => next(e))
 
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    const text = e.props.text ?? ''
+    if (text !== statusText || e.props.isWorking !== isStatusWorking) {
+      statusText = text
+      isStatusWorking = e.props.isWorking
+      if (await isBoardShown($)) $.ui.invalidate('ui.render')
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   on('ui.render', { component: 'Placed' }, async ($, e, next) => {
     const one = e.props.plugin === NAME ? logs.get(e.props.id) : undefined
     if (one === undefined) return next(e)
@@ -5780,6 +5825,15 @@ export const register: Register = on => {
       .sort((a, b) => b.detail.failed - a.detail.failed || a.number - b.number)
     const agents: unknown = shown === undefined ? [] : await $.agent.list().catch(() => [])
     const agent = Array.isArray(agents) ? (agents as AgentInfo[]).find(one => one?.id === shown?.agentId) : undefined
+    const usage = await $.session.usage().catch(() => undefined)
+    const self =
+      shown === undefined
+        ? {
+            model: await $.session.model().catch(() => undefined),
+            folder: folderParts(await $.session.cwd().catch(() => undefined)),
+            isBusy: isStatusWorking || (await $.session.info().catch(() => undefined))?.state?.status === 'busy',
+          }
+        : undefined
     const looks = await looksOf($)
     const models = await modelsOf($)
     const blue = looks.get(WAITING_STATE)?.color ?? 'blue'
@@ -6185,9 +6239,10 @@ export const register: Register = on => {
       const shownPulls = pullsShown(entry).sort((a, b) => needOf(b).rank - needOf(a).rank)
       const folder = folderParts(entry.project ?? agent?.cwd)
       const tokens = typeof agent?.tokenCount === 'number' && agent.tokenCount > 0 ? agent.tokenCount : undefined
+      const window = typeof agent?.contextWindowSize === 'number' ? agent.contextWindowSize : undefined
       const active = agent?.lastRequest?.at ?? entry.at
       const model = isWriting ? modelPickers(key, shownModel) : modelText(shownModel)
-      return { isWriting, shownModel, shownPulls, folder, tokens, active, model }
+      return { isWriting, shownModel, shownPulls, folder, tokens, window, active, model }
     }
     const goalBand = (entry: Entry) => (
       <Box key={`goal-${entry.agentId}`} flexDirection="column" backgroundColor={GOAL_BAND} paddingY={1} marginBottom={1}>
@@ -6213,10 +6268,10 @@ export const register: Register = on => {
       </Box>
     )
     const sessionFoot = (entry: Entry) => {
-      const { shownPulls, folder, tokens, active, model } = sessionOf(entry)
+      const { shownPulls, folder, tokens, window, active, model } = sessionOf(entry)
       return (
         <Box key={`session-${entry.agentId}`} flexDirection="column" backgroundColor={FORK_GROUND} marginTop={1}>
-          <Box flexDirection="row">
+          <Box key={`title-${entry.agentId}`} flexDirection="row" backgroundColor={TARGET_BAND}>
             {dot(entry)}
             <Text> </Text>
             <Text bold>{keyName(entry.name)}</Text>
@@ -6242,25 +6297,43 @@ export const register: Register = on => {
             <Box flexGrow={1} />
             {stateText(entry, shownPulls.length > 0)}
           </Box>
-          <Box flexDirection="row" flexWrap="wrap" marginTop={1}>
-            {model !== undefined && metaTag('tag-model', model)}
-            {folder !== undefined &&
-              metaTag(
-                'tag-folder',
+          <Box flexDirection="row">
+            <Box flexDirection="row" flexWrap="wrap" flexShrink={1}>
+              {model !== undefined && metaTag('tag-model', model)}
+              {folder !== undefined &&
+                metaTag(
+                  'tag-folder',
+                  <Text>
+                    <Text dimColor>{folder.parent}</Text>
+                    <Text color="cyan">{folder.last}</Text>
+                  </Text>,
+                )}
+              {hasAccounts && accountOf(entry) !== undefined && metaTag('tag-account', accountDetail(entry))}
+            </Box>
+            <Box flexGrow={1} />
+            <Text key="meters">
+              {tokens !== undefined && window !== undefined && window > 0 && (
                 <Text>
-                  <Text dimColor>{folder.parent}</Text>
-                  <Text color="cyan">{folder.last}</Text>
-                </Text>,
+                  <Text dimColor>{'ctx '}</Text>
+                  {meter((tokens / window) * 100, METER_CELLS)}
+                  {'   '}
+                </Text>
               )}
-            {hasAccounts && accountOf(entry) !== undefined && metaTag('tag-account', accountDetail(entry))}
-            {tokens !== undefined && metaTag('tag-tokens', <Text>{`${tokensText(tokens)} tokens`}</Text>)}
-            {metaTag('tag-active', <Text dimColor>{`active ${age(now - active)} ago`}</Text>)}
+              {(limitsOf(accountOf(entry))?.windows ?? []).map(one => (
+                <Text key={`meter-${one.kind}`}>
+                  <Text dimColor>{`${shortLimitWord(one.kind)} `}</Text>
+                  {meter(one.percentUsed, METER_CELLS)}
+                  {'   '}
+                </Text>
+              ))}
+              <Text dimColor>{`${age(now - active)} ago`}</Text>
+            </Text>
           </Box>
         </Box>
       )
     }
     const detailOf = (entry: Entry) => {
-      const { isWriting, shownModel, shownPulls, folder, tokens, active, model } = sessionOf(entry)
+      const { isWriting, shownModel, shownPulls, folder, tokens, window, active, model } = sessionOf(entry)
       const doingNow = entry.isWorking ? nowOf(agent, doing.get(entry.agentId)) : undefined
       const tasks = tasksDone(taskLists.get(entry.agentId))
       return (
@@ -6304,6 +6377,7 @@ export const register: Register = on => {
             {labelled('model', [model === undefined ? dashed : model])}
             {isWriting && shownModel.isPending && labelled('', [<Text color="suggestion">applies at its next model call</Text>])}
             {labelled('account', [accountDetail(entry)])}
+            {labelled('limits', [limitsText(limitsOf(accountOf(entry)))])}
             {labelled('folder', [
               folder === undefined ? (
                 dashed
@@ -6319,8 +6393,8 @@ export const register: Register = on => {
                 dashed
               ) : (
                 <Text>
-                  {tokensText(tokens)}
-                  <Text dimColor>{` tokens, active ${age(now - active)} ago`}</Text>
+                  {contextText(tokens, window)}
+                  <Text dimColor>{`, active ${age(now - active)} ago`}</Text>
                 </Text>
               ),
             ])}
@@ -6503,6 +6577,86 @@ export const register: Register = on => {
       )
     }
 
+    const meter = (percent: number, cells = TASK_CELLS) => {
+      const bar = taskBar(percent > 0 ? Math.max(percent, 100 / cells) : 0, 100, cells)
+      const tone = usedTone(percent)
+      return (
+        <Text>
+          <Text color={tone}>{bar.done}</Text>
+          <Text dimColor>{bar.rest}</Text>
+          <Text color={tone}>{` ${Math.round(percent)}%`}</Text>
+        </Text>
+      )
+    }
+    const contextText = (tokens: number | undefined, window: number | undefined) =>
+      tokens === undefined || tokens <= 0 ? undefined : window === undefined || window <= 0 ? (
+        <Text>{`${tokensText(tokens)} tokens`}</Text>
+      ) : (
+        <Text>
+          {meter((tokens / window) * 100)}
+          <Text dimColor>{` ${tokensText(tokens)}/${tokensText(window)}`}</Text>
+        </Text>
+      )
+    const limitsOf = (name: string | undefined): AccountLimits | undefined => {
+      const live = name === known.switchboard || !hasAccounts ? windowsOfUsage(usage?.rateLimits ?? []) : []
+      if (live.length > 0) return { windows: live }
+      return name === undefined ? undefined : known.accounts.find(one => one.name === name)?.limits
+    }
+    const limitsText = (limits: AccountLimits | undefined) =>
+      limits === undefined ? (
+        dashed
+      ) : (
+        <Text>
+          {limits.windows.map((window, at) => (
+            <Text key={`limit-${window.kind}`}>
+              {at === 0 ? '' : '   '}
+              <Text dimColor>{`${limitWord(window.kind)} `}</Text>
+              {meter(window.percentUsed)}
+              {window.resetsAt !== undefined && window.resetsAt > now && <Text dimColor>{` ↻${age(window.resetsAt - now)}`}</Text>}
+            </Text>
+          ))}
+          {limits.at !== undefined && <Text dimColor>{` · read ${age(now - limits.at)} ago`}</Text>}
+        </Text>
+      )
+    const selfLimits = hasAccounts
+      ? labelled(
+          'limits',
+          known.accounts.map(one => (
+            <Text>
+              <Text {...accountTone(one.name)}>{clip(one.label, accountText).padEnd(accountText + 2)}</Text>
+              {limitsText(limitsOf(one.name))}
+            </Text>
+          )),
+        )
+      : labelled('limits', [limitsText(limitsOf(undefined))])
+    const selfFoot =
+      self === undefined ? undefined : (
+        <Box key="session-switchboard" flexDirection="column" backgroundColor={FORK_GROUND}>
+          <Box key="title-switchboard" flexDirection="row" backgroundColor={TARGET_BAND}>
+            <Text {...(self.isBusy ? { color: 'claude' } : { dimColor: true })}>●</Text>
+            <Text> </Text>
+            <Text bold>{SWITCHBOARD_NAME}</Text>
+            <Box flexGrow={1} />
+            {self.isBusy ? <Text color={green}>{WORKING_STATE}</Text> : <Text dimColor>{IDLE_WORD}</Text>}
+          </Box>
+          <Box flexDirection="column">
+            {labelled('where', [
+              self.folder === undefined ? (
+                dashed
+              ) : (
+                <Text>
+                  <Text dimColor>{self.folder.parent}</Text>
+                  <Text color="cyan">{self.folder.last}</Text>
+                </Text>
+              ),
+            ])}
+            {labelled('model', [self.model === undefined ? dashed : <Text {...(familyColor(self.model) === undefined ? {} : { color: familyColor(self.model) as string })}>{modelName(self.model)}</Text>])}
+            {labelled('context', [contextText(usage?.context.tokens, usage?.context.window) ?? dashed])}
+            {selfLimits}
+            {labelled('spent', [usage?.cost === undefined ? dashed : <Text color="warning">{`$${usage.cost.usd.toFixed(2)}`}</Text>])}
+          </Box>
+        </Box>
+      )
     const newForksLine = hasAccounts && (
       <Box key="new-forks" flexDirection="row">
         <Text dimColor>{'new forks on '}</Text>
@@ -6524,9 +6678,16 @@ export const register: Register = on => {
         </Text>
       </Box>
     )
+    const rule = (isJoined: boolean) => (
+      <Box key="rule" {...(isJoined ? { backgroundColor: FORK_GROUND } : { marginTop: 1 })}>
+        <Text dimColor>{'─'.repeat(Math.max(1, e.props.bodyColumns ?? 1))}</Text>
+      </Box>
+    )
     if (list.length === 0 && recent.length === 0)
       return (
         <Box flexDirection="column">
+          {selfFoot}
+          {rule(selfFoot !== undefined)}
           <Text dimColor>No forks yet. Each fork's report lands here as one line.</Text>
           {newForksLine}
           {help}
@@ -6544,11 +6705,8 @@ export const register: Register = on => {
           {below}
         </Box>
         {session !== undefined && sessionFoot(session)}
-        {below !== undefined && (
-          <Box marginTop={1}>
-            <Text dimColor>{'─'.repeat(Math.max(1, e.props.bodyColumns ?? 1))}</Text>
-          </Box>
-        )}
+        {selfFoot}
+        {rule(session !== undefined || selfFoot !== undefined)}
         {rows}
         {strayLines}
         {closedFold}
