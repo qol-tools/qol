@@ -586,6 +586,9 @@ const writeTo = async ($: EngineInterface, entry: Entry | undefined): Promise<vo
   if (await pointAt($, entry)) await loadWriting($, entry)
 }
 
+const viewInstead = async ($: EngineInterface, entry: Entry): Promise<boolean> =>
+  (await $.ui.view({ agentId: entry.agentId }).catch(() => ({ deny: 'it is not in the agent list' }))).deny === undefined
+
 const writeToSoon = async ($: EngineInterface, entry: Entry | undefined): Promise<void> => {
   if (await pointAt($, entry)) void loadWriting($, entry).catch(() => {})
 }
@@ -5237,6 +5240,11 @@ export const register: Register = on => {
     if (at === undefined) return next(e)
     sending = at.entry
     try {
+      if (viewing === undefined && (await read($, rowsCapped)) && (await viewInstead($, at.entry))) {
+        if (at.message !== '') queueSend($, keyOf(at.entry), () => sendTyped($, at, false))
+        clearBox($, typedSince(e.text))
+        return dropAs(at.message === '' ? `Opened ${keyOf(at.entry)}.` : `→ ${keyOf(at.entry)}`)
+      }
       if (at.message === '') {
         await setCurrent($, at.entry).catch(() => undefined)
         if ((await read($, current)) !== keyOf(at.entry)) return next(e)
