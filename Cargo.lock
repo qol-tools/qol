@@ -6987,7 +6987,7 @@ dependencies = [
 
 [[package]]
 name = "qol-keyremap"
-version = "1.92.1"
+version = "1.93.0"
 dependencies = [
  "anyhow",
  "core-foundation 0.10.0",
