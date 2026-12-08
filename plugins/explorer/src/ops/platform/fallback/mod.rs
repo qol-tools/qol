@@ -16,6 +16,10 @@ pub(crate) fn volume_of(_path: &Path) -> io::Result<u64> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+pub(crate) fn mounts_a_drive(_link: &Path) -> bool {
+    false
+}
+
 pub(crate) fn removable(_path: &Path) -> Result<(), String> {
     Ok(())
 }

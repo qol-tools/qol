@@ -2,6 +2,7 @@ mod counts;
 mod info;
 mod launch;
 mod ops;
+mod ops_close;
 mod ops_edit;
 mod ops_job;
 #[cfg(test)]

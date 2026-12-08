@@ -41,6 +41,10 @@ pub(crate) fn mounts() -> Vec<Mount> {
     }
 }
 
+pub(crate) fn mount_points() -> io::Result<Vec<PathBuf>> {
+    fs::read(MOUNTINFO).map(|table| mountinfo::points(&table))
+}
+
 pub(crate) fn is_executable(metadata: &Metadata) -> bool {
     metadata.mode() & 0o111 != 0
 }

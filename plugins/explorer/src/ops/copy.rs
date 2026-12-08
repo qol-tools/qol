@@ -1,3 +1,4 @@
+use std::fmt;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -13,6 +14,32 @@ pub(super) const ALREADY_THERE: &str = "that folder is already there";
 
 pub(super) trait Meter {
     fn advance(&mut self, bytes: u64);
+
+    fn stopped(&self) -> bool {
+        false
+    }
+}
+
+#[derive(Debug)]
+struct Stopped;
+
+impl fmt::Display for Stopped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("it was stopped before it finished")
+    }
+}
+
+impl std::error::Error for Stopped {}
+
+pub(super) fn was_stopped(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Stopped>())
+}
+
+fn keep_going(meter: &dyn Meter) -> io::Result<()> {
+    if meter.stopped() {
+        return Err(io::Error::other(Stopped));
+    }
+    Ok(())
 }
 
 pub(super) struct Copied {
@@ -128,6 +155,7 @@ fn fill(
             let mut children = fs::read_dir(src)?.collect::<io::Result<Vec<_>>>()?;
             children.sort_by_key(|entry| entry.file_name());
             for child in children {
+                keep_going(meter)?;
                 let inner = dst.join(child.file_name());
                 copy_node(&child.path(), &inner, meter, copied, sync)?;
             }
@@ -156,6 +184,7 @@ fn write_verified(
     let mut buffer = vec![0u8; CHUNK];
     let mut written = 0u64;
     loop {
+        keep_going(meter)?;
         let read = reader.read(&mut buffer)?;
         if read == 0 {
             break;

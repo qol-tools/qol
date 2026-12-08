@@ -204,6 +204,10 @@ pub fn devices() -> Vec<Device> {
     devices
 }
 
+pub fn mount_points() -> io::Result<Vec<PathBuf>> {
+    platform::mount_points()
+}
+
 pub fn is_hidden(name: &OsStr, metadata: &Metadata) -> bool {
     platform::is_hidden(name, metadata)
 }

@@ -3,14 +3,17 @@ mod scan;
 
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Local, TimeZone};
+use chrono::{DateTime, Local, TimeZone, Utc};
 
 use crate::listing::EntryKind;
 use scan::{Counted, Scan};
 
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
+const FIRST_SECOND: i64 = -62_135_596_800;
+const LAST_SECOND: i64 = 253_402_300_799;
+const NANOS_IN_SECOND: u32 = 1_000_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Fact {
@@ -214,10 +217,31 @@ fn kind_label(
 }
 
 fn time_label(time: std::io::Result<SystemTime>) -> String {
-    match time {
-        Ok(time) => stamp(&DateTime::<Local>::from(time)),
-        Err(_) => "Not recorded".to_string(),
+    let Ok(time) = time else {
+        return "Not recorded".to_string();
+    };
+    match local_time(time) {
+        Some(time) => stamp(&time),
+        None => "Not a real date".to_string(),
     }
+}
+
+fn local_time(time: SystemTime) -> Option<DateTime<Local>> {
+    let (seconds, nanos) = match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => (i64::try_from(after.as_secs()).ok()?, after.subsec_nanos()),
+        Err(before) => {
+            let before = before.duration();
+            let seconds = i64::try_from(before.as_secs()).ok()?;
+            match before.subsec_nanos() {
+                0 => (-seconds, 0),
+                nanos => (-seconds - 1, NANOS_IN_SECOND - nanos),
+            }
+        }
+    };
+    if !(FIRST_SECOND..=LAST_SECOND).contains(&seconds) {
+        return None;
+    }
+    DateTime::<Utc>::from_timestamp(seconds, nanos).map(|utc| utc.with_timezone(&Local))
 }
 
 fn stamp<Zone: TimeZone>(time: &DateTime<Zone>) -> String
@@ -230,11 +254,13 @@ where
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io;
     use std::path::Path;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use chrono::{TimeZone, Utc};
 
-    use super::{counted_label, previewable, stamp, Counted, Props};
+    use super::{counted_label, previewable, stamp, time_label, Counted, Props};
 
     #[test]
     fn only_decodable_image_extensions_get_a_preview() {
@@ -259,6 +285,47 @@ mod tests {
     fn dates_read_year_first_to_the_second() {
         let time = Utc.with_ymd_and_hms(2026, 10, 25, 9, 5, 7).unwrap();
         assert_eq!(stamp(&time), "2026-10-25 09:05:07");
+    }
+
+    #[test]
+    fn a_time_no_calendar_holds_reads_as_words_and_never_crashes() {
+        let after = |seconds: u64| UNIX_EPOCH.checked_add(Duration::from_secs(seconds));
+        let before = |seconds: u64| UNIX_EPOCH.checked_sub(Duration::from_secs(seconds));
+        let cases = [
+            ("the year 20983", after(600_000_000_000)),
+            (
+                "past the last year a date can hold",
+                after(9_000_000_000_000),
+            ),
+            ("the largest time there is", after(i64::MAX.unsigned_abs())),
+            ("before the year 1", before(62_200_000_000)),
+            ("far before the year 1", before(9_000_000_000_000)),
+        ];
+        let mut checked = 0;
+        for (name, time) in cases {
+            let Some(time) = time else {
+                continue;
+            };
+            assert_eq!(time_label(Ok(time)), "Not a real date", "{name}");
+            checked += 1;
+        }
+        assert!(checked > 0, "no case fits this platform's clock");
+    }
+
+    #[test]
+    fn a_time_in_the_calendar_reads_as_a_date_and_a_missing_one_says_so() {
+        let then = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let label = time_label(Ok(then));
+        assert!(label.starts_with("2023-11-1"), "{label}");
+        assert_eq!(label.len(), "2023-11-14 22:13:20".len(), "{label}");
+        let edges = [
+            UNIX_EPOCH,
+            UNIX_EPOCH + Duration::from_secs(253_402_300_799),
+        ];
+        for edge in edges {
+            assert_ne!(time_label(Ok(edge)), "Not a real date", "{edge:?}");
+        }
+        assert_eq!(time_label(Err(io::Error::other("no time"))), "Not recorded");
     }
 
     #[test]

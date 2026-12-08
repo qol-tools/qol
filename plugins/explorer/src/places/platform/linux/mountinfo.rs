@@ -18,6 +18,14 @@ pub(super) fn parse(contents: &str) -> Vec<Mount> {
     mounts
 }
 
+pub(super) fn points(table: &[u8]) -> Vec<PathBuf> {
+    table
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| line.split(|byte| *byte == b' ').nth(MOUNT_POINT_FIELD))
+        .map(|field| PathBuf::from(OsString::from_vec(unescape(field))))
+        .collect()
+}
+
 fn parse_line(line: &str) -> Option<Mount> {
     let fields: Vec<&str> = line.split(' ').collect();
     let mount_point = fields.get(MOUNT_POINT_FIELD)?;
@@ -26,7 +34,7 @@ fn parse_line(line: &str) -> Option<Mount> {
     if !source.starts_with(DEVICE_PREFIX) {
         return None;
     }
-    let path = PathBuf::from(OsString::from_vec(unescape(mount_point)));
+    let path = PathBuf::from(OsString::from_vec(unescape(mount_point.as_bytes())));
     if !holds_drives(&path) {
         return None;
     }
@@ -46,8 +54,7 @@ fn label(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-fn unescape(field: &str) -> Vec<u8> {
-    let bytes = field.as_bytes();
+fn unescape(bytes: &[u8]) -> Vec<u8> {
     let mut unescaped = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {

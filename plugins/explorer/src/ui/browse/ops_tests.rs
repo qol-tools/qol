@@ -1,19 +1,25 @@
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{Keystroke, Modifiers};
 use qol_gpui::text_edit::MemoryClipboard;
 
+use super::ops::{hand_over, UndoRun, Work};
 use super::ops_text;
 use super::{Browser, Held, MoveState, Stepping};
-use crate::ops::history::{Action, Change, Direction, History, Outcome, Reason, Source, Undone};
+use crate::ops::history::{
+    Action, Change, Direction, History, Outcome, Reason, Reply, Source, Undoing, Undone,
+};
 use crate::ops::print::{Kind, Print};
-use crate::ops::{Clash, CopyOnly, Failure, Resolve, Room, Stamp, Survey, Tools, Transfer, Verb};
+use crate::ops::{
+    Clash, CopyOnly, Failure, Resolve, Room, Stamp, Survey, Tools, Transfer, Trashing, Verb,
+};
 use crate::relay::{Level, Message};
 use crate::ui::keys::Step;
 
@@ -2577,4 +2583,201 @@ fn a_new_begin_replaces_a_sheet_nobody_answered_without_leaving_a_step() {
     assert_eq!(steps_in(&browser), 1);
     assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), "existing");
     assert!(dest.join("b.txt").exists());
+}
+
+fn lines(browser: &Browser) -> Vec<String> {
+    browser.posted().iter().map(Message::line).collect()
+}
+
+fn copy_of(file: &Path, dest: &Path) -> Transfer {
+    Transfer {
+        verb: Verb::Copy,
+        sources: vec![file.to_path_buf()],
+        into: dest.to_path_buf(),
+    }
+}
+
+#[test]
+fn closing_stops_a_copy_cleanly_and_says_that_nothing_arrived() {
+    let (temp, dest) = two_folders();
+    let file = write(temp.path(), "a.txt", "a");
+    let mut browser = opened(temp.path());
+    let held = browser.ops.tools.gate.claim().unwrap();
+    assert!(held.is_some());
+    browser.begin(copy_of(&file, &dest));
+    wait_until(&mut browser, "the copy to start", |browser| {
+        browser.ops.running.is_some()
+    });
+    let running = browser.ops.running.as_ref().unwrap();
+    running.job.stop.store(true, Ordering::Relaxed);
+    drop(held);
+
+    browser.shut_down(Duration::from_secs(30));
+
+    assert!(!browser.working());
+    assert_eq!(
+        lines(&browser),
+        ["Closing Explorer stopped the copy of a.txt. Nothing arrived, so nothing changed."]
+    );
+    assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "a");
+    assert_eq!(browser.moves()[0].state, MoveState::Failed);
+}
+
+#[test]
+fn closing_tells_of_a_copy_that_cannot_stop_in_time_and_of_those_still_waiting() {
+    let (temp, dest) = two_folders();
+    let first = write(temp.path(), "a.txt", "a");
+    let second = write(temp.path(), "b.txt", "b");
+    let mut browser = opened(temp.path());
+    let held = browser.ops.tools.gate.claim().unwrap();
+    assert!(held.is_some());
+    browser.begin(copy_of(&first, &dest));
+    wait_until(&mut browser, "the first copy to start", |browser| {
+        browser.ops.running.is_some()
+    });
+    browser.begin(copy_of(&second, &dest));
+    wait_until(&mut browser, "the second copy to wait", |browser| {
+        browser.ops.queued.len() == 1
+    });
+
+    browser.shut_down(Duration::from_millis(100));
+
+    assert!(!browser.working());
+    assert_eq!(
+        lines(&browser),
+        [
+            "1 waiting move never started. Explorer closed before their turn came.",
+            "Closing Explorer cut off the copy of a.txt. It did not stop in time, so a hidden \
+             half-finished copy may be left in dest.",
+        ]
+    );
+    drop(held);
+    assert_eq!(fs::read_to_string(&first).unwrap(), "a");
+    assert_eq!(fs::read_to_string(&second).unwrap(), "b");
+}
+
+#[test]
+fn closing_with_nothing_going_on_says_nothing() {
+    let (temp, _dest) = two_folders();
+    let mut browser = opened(temp.path());
+    assert!(!browser.working());
+
+    browser.shut_down(Duration::from_secs(30));
+
+    assert!(lines(&browser).is_empty());
+}
+
+enum Unfinished {
+    Step(Direction),
+    Trash,
+    Delete,
+}
+
+fn left_stepping(browser: &mut Browser, direction: Direction) -> Sender<Reply> {
+    let (unanswered, result) = mpsc::channel();
+    let step = browser.ops.history.open(Action::Trash(Vec::new()));
+    browser.ops.undo = Some(UndoRun {
+        undoing: Undoing {
+            step,
+            result,
+            stop: Arc::new(AtomicBool::new(false)),
+        },
+        direction,
+        outcomes: Vec::new(),
+        label: "the copy of a.txt".to_string(),
+    });
+    unanswered
+}
+
+#[test]
+fn closing_tells_of_an_undo_a_trash_and_a_delete_that_cannot_finish_in_time() {
+    let cases = [
+        (Unfinished::Step(Direction::Undo), "undo"),
+        (Unfinished::Step(Direction::Redo), "redo"),
+        (Unfinished::Trash, "move to the trash"),
+        (Unfinished::Delete, "delete"),
+    ];
+    for (unfinished, what) in cases {
+        let (temp, _dest) = two_folders();
+        let mut browser = opened(temp.path());
+        let unanswered = match unfinished {
+            Unfinished::Step(direction) => Some(left_stepping(&mut browser, direction)),
+            Unfinished::Trash => {
+                browser.ops.trashing += 1;
+                None
+            }
+            Unfinished::Delete => {
+                browser.ops.deleting += 1;
+                None
+            }
+        };
+        assert!(browser.working(), "{what}");
+
+        browser.shut_down(Duration::from_millis(100));
+
+        assert!(!browser.working(), "{what}");
+        assert_eq!(
+            lines(&browser),
+            [format!(
+                "Closing Explorer cut off the {what}. It did not finish in time, so it may be \
+                 only partly done."
+            )],
+            "{what}"
+        );
+        drop(unanswered);
+    }
+}
+
+#[test]
+fn work_that_dies_still_reports_back_so_nothing_waits_on_it_forever() {
+    let (temp, _dest) = two_folders();
+    let file = write(temp.path(), "a.txt", "a");
+    let mut browser = opened(temp.path());
+    browser.ops.trashing += 1;
+    let step = browser.ops.history.open(Action::Trash(vec![file.clone()]));
+    let unfinished = Work::Trashed(
+        step,
+        Trashing {
+            trashed: Vec::new(),
+            failures: ops_text::unreached(std::slice::from_ref(&file)),
+        },
+    );
+    let reply = browser.ops.reply(browser.waker(), unfinished);
+
+    hand_over("qol-explorer-test", reply, || {
+        panic!("the work died, as this test wants")
+    });
+
+    wait_until(&mut browser, "the lost work to report back", |browser| {
+        browser.ops.trashing == 0
+    });
+    assert_eq!(
+        lines(&browser),
+        [
+            "Could not move 1 item to the trash. a.txt: Explorer hit an error before it was \
+          done, so check whether it is still there"
+        ]
+    );
+    assert!(file.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_on_an_untouched_name_never_renames_whatever_the_field_left_out() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = write(temp.path(), "a\tb.txt", "a");
+    let mut browser = opened(temp.path());
+    point_at(&mut browser, &file);
+
+    assert!(browser.rename_open());
+    let field = browser.rename_field().unwrap().field();
+    assert_eq!(field.text(), "ab.txt");
+    assert_eq!(field.selected_range(), Some((0, 2)));
+    assert!(browser.rename_key(&key("enter", None), &MemoryClipboard::default()));
+
+    assert!(browser.rename_field().is_none());
+    assert!(file.exists());
+    assert!(!temp.path().join("ab.txt").exists());
+    assert!(lines(&browser).is_empty());
 }
