@@ -7,8 +7,8 @@ use anyhow::Result;
 use super::input::backends::hid_helper;
 use super::input::{selection, InputState};
 use super::karabiner::backend::{Backend, Installed};
-use super::karabiner::hotkeys;
 use super::karabiner::store::Store;
+use super::karabiner::{canary, hotkeys};
 use super::layout::{LayoutSnapshot, LayoutStore};
 use super::tap::TapState;
 use crate::config::{KeyBackendChoice, RemapConfig};
@@ -79,6 +79,15 @@ impl engine::Remapper for Services {
     }
 }
 
+fn watch_canary(karabiner: Arc<Mutex<Backend<Installed>>>, state: Arc<TapState>) {
+    let restoring = Arc::clone(&karabiner);
+    let endpoint = canary::listen(move || {
+        let config = state.config();
+        restoring.lock().restore(&config);
+    });
+    karabiner.lock().set_canary(endpoint);
+}
+
 fn follow_hotkeys(
     karabiner: Arc<Mutex<Backend<Installed>>>,
     state: Arc<TapState>,
@@ -121,6 +130,9 @@ pub(crate) fn run(host: &Host) -> Result<()> {
                 layouts: Arc::clone(&layouts),
                 karabiner,
             };
+            if let Some(karabiner) = &services.karabiner {
+                watch_canary(Arc::clone(karabiner), Arc::clone(&state));
+            }
             services.choose(choice);
             if let Some(karabiner) = &services.karabiner {
                 follow_hotkeys(

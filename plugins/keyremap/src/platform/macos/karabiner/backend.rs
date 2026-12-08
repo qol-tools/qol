@@ -24,6 +24,7 @@ const RELOAD_SETTLE: Duration = Duration::from_secs(1);
 const WAKE_GAP: Duration = Duration::from_secs(10);
 const WAKE_WINDOW: Duration = Duration::from_secs(30);
 const WAKE_RESETS: u8 = 3;
+const RESTORE_GAP: Duration = Duration::from_secs(1);
 const FALLBACK_GRACE: Duration = Duration::from_secs(10);
 const FALLBACK_TITLE: &str = "Key Remap fell back to the event tap";
 
@@ -106,6 +107,8 @@ pub(crate) struct Backend<K> {
     checked: Option<(Instant, SystemTime)>,
     wake_until: Option<Instant>,
     wake_resets: u8,
+    canary: Option<PathBuf>,
+    restored_at: Option<Instant>,
 }
 
 impl<K: Karabiner> Backend<K> {
@@ -120,7 +123,38 @@ impl<K: Karabiner> Backend<K> {
             checked: None,
             wake_until: None,
             wake_resets: 0,
+            canary: None,
+            restored_at: None,
         }
+    }
+
+    pub(crate) fn set_canary(&mut self, endpoint: Option<PathBuf>) {
+        self.canary = endpoint;
+    }
+
+    pub(crate) fn restore(&mut self, config: &ResolvedConfig) {
+        self.restore_at(config, Instant::now());
+    }
+
+    fn restore_at(&mut self, config: &ResolvedConfig, now: Instant) {
+        if !matches!(self.state, State::Active { .. }) {
+            return;
+        }
+        if self
+            .restored_at
+            .is_some_and(|then| now.saturating_duration_since(then) < RESTORE_GAP)
+        {
+            return;
+        }
+        self.restored_at = Some(now);
+        log::info!("Karabiner-Elements lost the Key Remap variables; setting them again");
+        let result = self.karabiner.reset_variables(config.enabled);
+        if result.is_ok() {
+            if let State::Active { enabled, .. } = &mut self.state {
+                *enabled = config.enabled;
+            }
+        }
+        self.report("restoring", result);
     }
 
     pub(crate) fn apply(
@@ -234,6 +268,7 @@ impl<K: Karabiner> Backend<K> {
         compile::compile(config, layout)
             .with_system_modifier_keys(self.karabiner.system_modifier_keys())
             .with_hotkeys(&self.hotkeys, layout.physical)
+            .with_canary(self.canary.as_deref())
     }
 
     pub(crate) fn stop(&mut self) {
@@ -1234,5 +1269,55 @@ mod tests {
         assert!(!slept(then, wall, later, wall - Duration::from_secs(3600)));
         assert!(slept(then, wall, later, wall + Duration::from_secs(600)));
         assert!(slept(then, wall, then, wall + Duration::from_secs(11)));
+    }
+
+    #[test]
+    fn a_canary_report_while_active_sets_the_variables_again() {
+        let fake = Fake::default();
+        fake.ready(10);
+        let input = InputState::default();
+        let mut backend = Backend::new(fake.clone());
+        backend.apply(CHOSEN, &config(true), &layout("us"), &input);
+        fake.take();
+        let start = Instant::now();
+
+        backend.restore_at(&config(true), start);
+        assert_eq!(fake.take(), vec!["reset true"]);
+
+        backend.restore_at(&config(true), start + RESTORE_GAP / 2);
+        assert!(fake.take().is_empty(), "a burst of reports restores once");
+
+        backend.restore_at(&config(true), start + RESTORE_GAP);
+        assert_eq!(fake.take(), vec!["reset true"], "a later report retries");
+    }
+
+    #[test]
+    fn a_canary_report_is_ignored_unless_karabiner_is_active() {
+        let fake = Fake::default();
+        fake.missing();
+        let input = InputState::default();
+        let mut backend = Backend::new(fake.clone());
+
+        backend.restore_at(&config(true), Instant::now());
+        backend.apply(CHOSEN, &config(true), &layout("us"), &input);
+        fake.take();
+        backend.restore_at(&config(true), Instant::now());
+
+        assert!(fake.take().is_empty());
+    }
+
+    #[test]
+    fn the_canary_rules_go_first_when_the_backend_has_an_endpoint() {
+        let fake = Fake::default();
+        fake.ready(10);
+        let mut backend = Backend::new(fake.clone());
+        assert!(!rules_mention_canary(&backend));
+        backend.set_canary(Some(PathBuf::from("/run/qol/canary.sock")));
+        assert!(rules_mention_canary(&backend));
+    }
+
+    fn rules_mention_canary(backend: &Backend<Fake>) -> bool {
+        let compiled = backend.compile(&config(true), &layout("us"));
+        compiled.rule["manipulators"][0]["conditions"][0]["name"] == compile::KNOWN_VARIABLE
     }
 }

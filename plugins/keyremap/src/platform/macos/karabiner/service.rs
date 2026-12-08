@@ -5,7 +5,7 @@ use anyhow::{bail, Context, Result};
 use qol_process::{run_owned_with_output_timeout, BoundedCommandOutput};
 use serde_json::{json, Value};
 
-use super::compile::ACTIVE_VARIABLE;
+use super::compile::{ACTIVE_VARIABLE, KNOWN_VARIABLE};
 use super::hotkeys::held_variables;
 use super::store::Store;
 use super::{cli_path, cli_path_beside, cli_places};
@@ -108,7 +108,7 @@ pub(crate) fn core_service_pid() -> Option<u32> {
 }
 
 pub(crate) fn set_active(active: bool) -> Result<()> {
-    set_variables(&json!({ ACTIVE_VARIABLE: i32::from(active) }))
+    set_variables(&json!({ ACTIVE_VARIABLE: i32::from(active), KNOWN_VARIABLE: 1 }))
 }
 
 pub(crate) fn reset_variables(active: bool) -> Result<()> {
@@ -117,6 +117,7 @@ pub(crate) fn reset_variables(active: bool) -> Result<()> {
         variables.insert(name, json!(0));
     }
     variables.insert(ACTIVE_VARIABLE.to_string(), json!(i32::from(active)));
+    variables.insert(KNOWN_VARIABLE.to_string(), json!(1));
     set_variables(&Value::Object(variables))
 }
 
