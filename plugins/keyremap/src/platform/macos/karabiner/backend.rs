@@ -24,7 +24,7 @@ const RELOAD_SETTLE: Duration = Duration::from_secs(1);
 const WAKE_GAP: Duration = Duration::from_secs(10);
 const WAKE_WINDOW: Duration = Duration::from_secs(30);
 const WAKE_RESETS: u8 = 3;
-const HEAL_GAP: Duration = Duration::from_secs(1);
+const RESTORE_GAP: Duration = Duration::from_secs(1);
 const FALLBACK_GRACE: Duration = Duration::from_secs(10);
 const FALLBACK_TITLE: &str = "Key Remap fell back to the event tap";
 
@@ -108,7 +108,7 @@ pub(crate) struct Backend<K> {
     wake_until: Option<Instant>,
     wake_resets: u8,
     canary: Option<PathBuf>,
-    healed_at: Option<Instant>,
+    restored_at: Option<Instant>,
 }
 
 impl<K: Karabiner> Backend<K> {
@@ -124,7 +124,7 @@ impl<K: Karabiner> Backend<K> {
             wake_until: None,
             wake_resets: 0,
             canary: None,
-            healed_at: None,
+            restored_at: None,
         }
     }
 
@@ -132,21 +132,21 @@ impl<K: Karabiner> Backend<K> {
         self.canary = endpoint;
     }
 
-    pub(crate) fn heal(&mut self, config: &ResolvedConfig) {
-        self.heal_at(config, Instant::now());
+    pub(crate) fn restore(&mut self, config: &ResolvedConfig) {
+        self.restore_at(config, Instant::now());
     }
 
-    fn heal_at(&mut self, config: &ResolvedConfig, now: Instant) {
+    fn restore_at(&mut self, config: &ResolvedConfig, now: Instant) {
         if !matches!(self.state, State::Active { .. }) {
             return;
         }
         if self
-            .healed_at
-            .is_some_and(|then| now.saturating_duration_since(then) < HEAL_GAP)
+            .restored_at
+            .is_some_and(|then| now.saturating_duration_since(then) < RESTORE_GAP)
         {
             return;
         }
-        self.healed_at = Some(now);
+        self.restored_at = Some(now);
         log::info!("Karabiner-Elements lost the Key Remap variables; setting them again");
         let result = self.karabiner.reset_variables(config.enabled);
         if result.is_ok() {
@@ -1281,13 +1281,13 @@ mod tests {
         fake.take();
         let start = Instant::now();
 
-        backend.heal_at(&config(true), start);
+        backend.restore_at(&config(true), start);
         assert_eq!(fake.take(), vec!["reset true"]);
 
-        backend.heal_at(&config(true), start + HEAL_GAP / 2);
-        assert!(fake.take().is_empty(), "a burst of reports heals once");
+        backend.restore_at(&config(true), start + RESTORE_GAP / 2);
+        assert!(fake.take().is_empty(), "a burst of reports restores once");
 
-        backend.heal_at(&config(true), start + HEAL_GAP);
+        backend.restore_at(&config(true), start + RESTORE_GAP);
         assert_eq!(fake.take(), vec!["reset true"], "a later report retries");
     }
 
@@ -1298,10 +1298,10 @@ mod tests {
         let input = InputState::default();
         let mut backend = Backend::new(fake.clone());
 
-        backend.heal_at(&config(true), Instant::now());
+        backend.restore_at(&config(true), Instant::now());
         backend.apply(CHOSEN, &config(true), &layout("us"), &input);
         fake.take();
-        backend.heal_at(&config(true), Instant::now());
+        backend.restore_at(&config(true), Instant::now());
 
         assert!(fake.take().is_empty());
     }

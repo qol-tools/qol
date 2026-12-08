@@ -28,8 +28,12 @@ pub(crate) fn manipulators(endpoint: &Path) -> Vec<Value> {
         .collect()
 }
 
-pub(crate) fn endpoint() -> Option<PathBuf> {
+fn endpoint() -> Option<PathBuf> {
     qol_runtime::plugin_socket::assigned_socket_path(SOCKET_FILE)
+}
+
+pub(crate) fn bound_endpoint() -> Option<PathBuf> {
+    endpoint().filter(|path| path.exists())
 }
 
 pub(crate) fn listen(on_lost: impl FnMut() + Send + 'static) -> Option<PathBuf> {

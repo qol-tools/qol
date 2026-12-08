@@ -80,10 +80,10 @@ impl engine::Remapper for Services {
 }
 
 fn watch_canary(karabiner: Arc<Mutex<Backend<Installed>>>, state: Arc<TapState>) {
-    let healing = Arc::clone(&karabiner);
+    let restoring = Arc::clone(&karabiner);
     let endpoint = canary::listen(move || {
         let config = state.config();
-        healing.lock().heal(&config);
+        restoring.lock().restore(&config);
     });
     karabiner.lock().set_canary(endpoint);
 }

@@ -135,7 +135,7 @@ fn compiled_rules(host: &Host) -> Result<karabiner::compile::Compiled> {
     Ok(karabiner::compile::compile(&resolved, &snapshot)
         .with_system_modifier_keys(karabiner::system_modifier_keys::read())
         .with_hotkeys(&hotkeys, physical)
-        .with_canary(karabiner::canary::endpoint().as_deref()))
+        .with_canary(karabiner::canary::bound_endpoint().as_deref()))
 }
 
 fn selected_backend(host: &Host, helper: &Probe<doctor::HelperState>) -> Selection {
