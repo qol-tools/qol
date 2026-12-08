@@ -1,6 +1,6 @@
 use std::collections::hash_map::RandomState;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -9,6 +9,7 @@ pub mod bin;
 mod copy;
 pub mod gate;
 pub mod history;
+mod mounts;
 mod platform;
 pub mod print;
 mod run;
@@ -161,6 +162,7 @@ pub struct Done {
     pub placed: Vec<(PathBuf, PathBuf)>,
     pub kept_originals: Vec<PathBuf>,
     pub failures: Vec<Failure>,
+    pub stopped: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -172,6 +174,7 @@ pub struct Trashing {
 pub struct Job {
     pub id: JobId,
     pub progress: Receiver<Progress>,
+    pub stop: Arc<AtomicBool>,
 }
 
 static NEXT_JOB: AtomicU64 = AtomicU64::new(1);

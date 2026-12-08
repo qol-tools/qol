@@ -1,17 +1,19 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use tempfile::TempDir;
 
-use super::copy::{copy_to, remove_copied, Meter};
+use super::copy::{copy_to, remove_copied, was_stopped, Meter};
 use super::print::{Print, TreePrint};
 use super::{
-    partial_name, partial_of, start, survey, Change, Done, Progress, Resolve, Room, Source, Tools,
-    Transfer, Verb,
+    partial_name, partial_of, start, survey, Change, Done, Failure, Job, Progress, Resolve, Room,
+    Source, Tools, Transfer, Verb,
 };
+
+const WAIT: Duration = Duration::from_secs(30);
 
 fn write(path: &Path, text: &str, age_secs: u64) {
     if let Some(parent) = path.parent() {
@@ -929,6 +931,360 @@ fn removal_keeps_a_file_edited_after_it_was_copied_and_stops_at_the_error() {
     );
 }
 
+struct StopAfter {
+    left: u64,
+}
+
+impl Meter for StopAfter {
+    fn advance(&mut self, bytes: u64) {
+        self.left = self.left.saturating_sub(bytes);
+    }
+
+    fn stopped(&self) -> bool {
+        self.left == 0
+    }
+}
+
+fn finished(job: &Job) -> Done {
+    loop {
+        let progress = job
+            .progress
+            .recv_timeout(WAIT)
+            .expect("the job never finished");
+        match progress {
+            Progress::Finished(done) => return done,
+            Progress::Bytes { .. }
+            | Progress::Arriving(_)
+            | Progress::Placed(_)
+            | Progress::Amended { .. }
+            | Progress::Retracted(_) => {}
+        }
+    }
+}
+
+fn stops_on(
+    job_stop: &Arc<OnceLock<Arc<AtomicBool>>>,
+    when: impl Fn() -> bool + Send + 'static,
+) -> impl Fn() + Send + 'static {
+    let slot = job_stop.clone();
+    move || {
+        if !when() {
+            return;
+        }
+        if let Some(stop) = slot.get() {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+#[test]
+fn a_copy_stopped_midway_removes_its_partial_and_keeps_the_source() {
+    let (_root, from, into) = two_folders();
+    let big = "x".repeat(3 << 20);
+    write(&from.join("big.bin"), &big, 10);
+    write(&from.join("tree/a.txt"), "a", 10);
+    write(&from.join("tree/b.txt"), "b", 10);
+    for name in ["big.bin", "tree"] {
+        let mut meter = StopAfter { left: 1 };
+        let Err(error) = copy_to(&from.join(name), &into.join(name), &mut meter, false) else {
+            panic!("{name} was copied in full");
+        };
+        assert!(was_stopped(&error), "{name}: {error}");
+        assert_eq!(names(&into), Vec::<String>::new(), "{name}");
+    }
+    assert_eq!(fs::read_to_string(from.join("big.bin")).unwrap(), big);
+    assert_eq!(names(&from.join("tree")), vec!["a.txt", "b.txt"]);
+}
+
+#[test]
+fn a_failed_copy_is_not_mistaken_for_a_stopped_one() {
+    let (_root, from, into) = two_folders();
+    let Err(error) = copy_to(
+        &from.join("missing"),
+        &into.join("missing"),
+        &mut Quiet,
+        false,
+    ) else {
+        panic!("a missing source was copied");
+    };
+    assert!(!was_stopped(&error), "{error}");
+}
+
+#[test]
+fn a_job_asked_to_stop_before_its_turn_places_nothing_and_says_it_stopped() {
+    for verb in [Verb::Copy, Verb::Move] {
+        let (_root, from, into) = two_folders();
+        let (_dir, tools) = tools_folder();
+        write(&from.join("a.txt"), "a", 10);
+        write(&from.join("b.txt"), "b", 10);
+        let found = survey(transfer(
+            verb,
+            &[&from.join("a.txt"), &from.join("b.txt")],
+            &into,
+        ))
+        .unwrap();
+        let held = tools.gate.claim().unwrap();
+        assert!(held.is_some(), "{verb:?}");
+        let job = start(found, tools.clone(), || {});
+        job.stop.store(true, Ordering::Relaxed);
+        drop(held);
+
+        let done = finished(&job);
+
+        assert!(done.stopped, "{verb:?}");
+        assert!(done.placed.is_empty(), "{verb:?}: {:?}", done.placed);
+        assert!(done.failures.is_empty(), "{verb:?}: {:?}", done.failures);
+        assert_eq!(names(&into), Vec::<String>::new(), "{verb:?}");
+        assert_eq!(names(&from), vec!["a.txt", "b.txt"], "{verb:?}");
+    }
+}
+
+#[test]
+fn a_job_stopped_after_its_first_item_keeps_that_item_and_leaves_the_rest() {
+    let (_root, from, into) = two_folders();
+    let (_dir, tools) = tools_folder();
+    write(&from.join("a.txt"), "a", 10);
+    write(&from.join("b.txt"), "b", 10);
+    let found = survey(transfer(
+        Verb::Move,
+        &[&from.join("a.txt"), &from.join("b.txt")],
+        &into,
+    ))
+    .unwrap();
+    let job_stop = Arc::new(OnceLock::new());
+    let landed = into.join("a.txt");
+    let held = tools.gate.claim().unwrap();
+    assert!(held.is_some());
+    let job = start(
+        found,
+        tools.clone(),
+        stops_on(&job_stop, move || landed.exists()),
+    );
+    job_stop.set(job.stop.clone()).unwrap();
+    drop(held);
+
+    let done = finished(&job);
+
+    assert!(done.stopped);
+    assert_eq!(done.placed, vec![(from.join("a.txt"), into.join("a.txt"))]);
+    assert!(done.failures.is_empty(), "{:?}", done.failures);
+    assert_eq!(names(&into), vec!["a.txt"]);
+    assert_eq!(names(&from), vec!["b.txt"]);
+}
+
+#[test]
+fn a_merge_stopped_midway_leaves_the_rest_in_the_source_folder() {
+    let (_root, from, into) = two_folders();
+    let (_dir, tools) = tools_folder();
+    write(&from.join("docs/a.txt"), "a", 10);
+    write(&from.join("docs/b.txt"), "b", 10);
+    write(&into.join("docs/kept.txt"), "kept", 10);
+    let mut found = survey(transfer(Verb::Move, &[&from.join("docs")], &into)).unwrap();
+    found.clashes[0].choice = Resolve::Merge;
+    let job_stop = Arc::new(OnceLock::new());
+    let landed = into.join("docs/a.txt");
+    let held = tools.gate.claim().unwrap();
+    assert!(held.is_some());
+    let job = start(
+        found,
+        tools.clone(),
+        stops_on(&job_stop, move || landed.exists()),
+    );
+    job_stop.set(job.stop.clone()).unwrap();
+    drop(held);
+
+    let done = finished(&job);
+
+    assert!(done.stopped);
+    assert!(done.placed.is_empty(), "{:?}", done.placed);
+    assert!(done.failures.is_empty(), "{:?}", done.failures);
+    assert_eq!(names(&into.join("docs")), vec!["a.txt", "kept.txt"]);
+    assert_eq!(names(&from.join("docs")), vec!["b.txt"]);
+}
+
+#[test]
+fn a_finished_job_does_not_say_it_stopped() {
+    let (_root, from, into) = two_folders();
+    write(&from.join("a.txt"), "a", 10);
+    let found = survey(transfer(Verb::Copy, &[&from.join("a.txt")], &into)).unwrap();
+    let (done, _seen) = run(found);
+    assert!(!done.stopped);
+    assert_eq!(done.placed.len(), 1);
+}
+
+#[test]
+fn sources_that_share_a_name_both_arrive_and_the_later_one_gets_a_number() {
+    for verb in [Verb::Copy, Verb::Move] {
+        let (_root, from, into) = two_folders();
+        write(&from.join("x/report.txt"), "from x", 10);
+        write(&from.join("y/report.txt"), "from y", 10);
+        write(&from.join("x/docs/a.txt"), "a", 10);
+        write(&from.join("y/docs/b.txt"), "b", 10);
+        let sources = [
+            from.join("x/report.txt"),
+            from.join("y/report.txt"),
+            from.join("x/docs"),
+            from.join("y/docs"),
+        ];
+        let picked: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
+        let found = survey(transfer(verb, &picked, &into)).unwrap();
+        assert!(found.clashes.is_empty(), "{verb:?}");
+
+        let (done, _seen) = run(found);
+
+        assert!(done.failures.is_empty(), "{verb:?}: {:?}", done.failures);
+        assert_eq!(done.placed.len(), 4, "{verb:?}");
+        assert_eq!(
+            names(&into),
+            vec!["docs", "docs (2)", "report (2).txt", "report.txt"],
+            "{verb:?}"
+        );
+        let read = |name: &str| fs::read_to_string(into.join(name)).unwrap();
+        assert_eq!(read("report.txt"), "from x", "{verb:?}");
+        assert_eq!(read("report (2).txt"), "from y", "{verb:?}");
+        assert_eq!(names(&into.join("docs")), vec!["a.txt"], "{verb:?}");
+        assert_eq!(names(&into.join("docs (2)")), vec!["b.txt"], "{verb:?}");
+        let moved = verb == Verb::Move;
+        assert_eq!(from.join("x/report.txt").exists(), !moved, "{verb:?}");
+        assert_eq!(from.join("y/docs").exists(), !moved, "{verb:?}");
+    }
+}
+
+struct Meeting {
+    first: Resolve,
+    second: Resolve,
+    landed: &'static [(&'static str, &'static str)],
+    left_behind: &'static [&'static str],
+    binned: &'static [&'static str],
+}
+
+#[test]
+fn two_sources_that_meet_one_name_each_follow_their_own_choice() {
+    let cases = [
+        Meeting {
+            first: Resolve::Replace,
+            second: Resolve::Replace,
+            landed: &[("report (2).txt", "from y"), ("report.txt", "from x")],
+            left_behind: &[],
+            binned: &["old"],
+        },
+        Meeting {
+            first: Resolve::Replace,
+            second: Resolve::Keep,
+            landed: &[("report.txt", "from x")],
+            left_behind: &["y"],
+            binned: &["old"],
+        },
+        Meeting {
+            first: Resolve::Keep,
+            second: Resolve::Replace,
+            landed: &[("report.txt", "from y")],
+            left_behind: &["x"],
+            binned: &["old"],
+        },
+        Meeting {
+            first: Resolve::KeepBoth,
+            second: Resolve::KeepBoth,
+            landed: &[
+                ("report (2).txt", "from x"),
+                ("report (3).txt", "from y"),
+                ("report.txt", "old"),
+            ],
+            left_behind: &[],
+            binned: &[],
+        },
+        Meeting {
+            first: Resolve::Keep,
+            second: Resolve::Keep,
+            landed: &[("report.txt", "old")],
+            left_behind: &["x", "y"],
+            binned: &[],
+        },
+    ];
+    for case in cases {
+        let told = format!("{:?} then {:?}", case.first, case.second);
+        let (_root, from, into) = two_folders();
+        let (dir, tools) = tools_folder();
+        write(&from.join("x/report.txt"), "from x", 10);
+        write(&from.join("y/report.txt"), "from y", 10);
+        write(&into.join("report.txt"), "old", 100);
+        let mut found = survey(transfer(
+            Verb::Move,
+            &[&from.join("x/report.txt"), &from.join("y/report.txt")],
+            &into,
+        ))
+        .unwrap();
+        assert_eq!(found.clashes.len(), 2, "{told}");
+        found.clashes[0].choice = case.first;
+        found.clashes[1].choice = case.second;
+
+        let (done, _seen) = run_with(found, &tools);
+
+        assert!(done.failures.is_empty(), "{told}: {:?}", done.failures);
+        let landed: Vec<(String, String)> = names(&into)
+            .into_iter()
+            .map(|name| {
+                let text = fs::read_to_string(into.join(&name)).unwrap();
+                (name, text)
+            })
+            .collect();
+        let wanted: Vec<(String, String)> = case
+            .landed
+            .iter()
+            .map(|(name, text)| (name.to_string(), text.to_string()))
+            .collect();
+        assert_eq!(landed, wanted, "{told}");
+        let left_behind: Vec<&str> = ["x", "y"]
+            .into_iter()
+            .filter(|folder| from.join(folder).join("report.txt").exists())
+            .collect();
+        assert_eq!(left_behind, case.left_behind, "{told}");
+        let mut binned: Vec<String> = fs::read_dir(dir.path().join("bin"))
+            .map(|entries| {
+                entries
+                    .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+                    .collect()
+            })
+            .unwrap_or_default();
+        binned.sort();
+        assert_eq!(binned, case.binned, "{told}");
+    }
+}
+
+#[test]
+fn a_name_taken_after_the_survey_is_reported_and_nothing_is_replaced() {
+    for verb in [Verb::Copy, Verb::Move] {
+        let (_root, from, into) = two_folders();
+        write(&from.join("a.txt"), "incoming", 10);
+        let found = survey(transfer(verb, &[&from.join("a.txt")], &into)).unwrap();
+        assert!(found.clashes.is_empty(), "{verb:?}");
+        write(&into.join("a.txt"), "arrived meanwhile", 5);
+
+        let (done, seen) = run(found);
+
+        assert_eq!(
+            done.failures,
+            vec![Failure {
+                path: from.join("a.txt"),
+                reason: "something with that name is already there".into(),
+            }],
+            "{verb:?}"
+        );
+        assert!(done.placed.is_empty(), "{verb:?}: {:?}", done.placed);
+        assert_eq!(events(&seen), Vec::new(), "{verb:?}");
+        assert_eq!(
+            fs::read_to_string(into.join("a.txt")).unwrap(),
+            "arrived meanwhile",
+            "{verb:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(from.join("a.txt")).unwrap(),
+            "incoming",
+            "{verb:?}"
+        );
+    }
+}
+
 #[cfg(unix)]
 fn other_device_folder(like: &Path) -> Option<TempDir> {
     use std::os::unix::fs::MetadataExt;
@@ -973,4 +1329,32 @@ fn a_cross_volume_move_records_the_copy_before_removing_the_source() {
             },
         ]
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_cross_volume_move_stopped_midway_keeps_the_source_and_leaves_no_partial() {
+    let (_root, from, _into) = two_folders();
+    let Some(far) = other_device_folder(&from) else {
+        return;
+    };
+    let (_dir, tools) = tools_folder();
+    write(&from.join("dir/a.txt"), "hello", 10);
+    write(&from.join("dir/b.txt"), "world", 10);
+    let found = survey(transfer(Verb::Move, &[&from.join("dir")], far.path())).unwrap();
+    let job_stop = Arc::new(OnceLock::new());
+    let held = tools.gate.claim().unwrap();
+    assert!(held.is_some());
+    let job = start(found, tools.clone(), stops_on(&job_stop, || true));
+    job_stop.set(job.stop.clone()).unwrap();
+    drop(held);
+
+    let done = finished(&job);
+
+    assert!(done.stopped);
+    assert!(done.placed.is_empty(), "{:?}", done.placed);
+    assert!(done.failures.is_empty(), "{:?}", done.failures);
+    assert_eq!(names(far.path()), Vec::<String>::new());
+    assert_eq!(names(&from.join("dir")), vec!["a.txt", "b.txt"]);
+    assert_eq!(fs::read_to_string(from.join("dir/a.txt")).unwrap(), "hello");
 }

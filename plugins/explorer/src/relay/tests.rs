@@ -67,6 +67,24 @@ fn messages_are_delivered_in_order_and_only_unshown_problems_come_back() {
 }
 
 #[test]
+fn a_delivery_ends_only_after_every_message_was_handed_over() {
+    let (sender, receiver) = mpsc::channel();
+    let (seen, seen_rx) = mpsc::channel();
+    let delivery = start(receiver, Fake { seen }, |_| {}).expect("the relay thread");
+    sender.send(Message::info("shown a", "")).unwrap();
+
+    assert!(!delivery.ends_within(Duration::from_millis(50)));
+
+    sender.send(Message::info("shown b", "")).unwrap();
+    drop(sender);
+    assert!(delivery.ends_within(WAIT));
+    assert_eq!(
+        seen_rx.try_iter().collect::<Vec<String>>(),
+        ["shown a", "shown b"]
+    );
+}
+
+#[test]
 fn a_line_joins_the_title_and_the_body_only_when_there_is_a_body() {
     let cases = [
         (Message::info("Copied the path", ""), "Copied the path"),

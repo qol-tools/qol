@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::{is_pseudo_fs, mountinfo, user_dirs};
+use super::{is_pseudo_fs, mount_points, mountinfo, user_dirs};
 use crate::places::{Mount, PlaceKind};
 
 #[test]
@@ -99,6 +99,38 @@ fn mountinfo_unescapes_octal_and_keeps_stray_backslashes() {
             mount("odd\\9x", "/media/me/odd\\9x"),
         ]
     );
+}
+
+#[test]
+fn every_mount_point_is_listed_whatever_is_mounted_there() {
+    let table = b"\
+22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw
+25 22 0:22 / /proc rw,nosuid shared:4 - proc proc rw
+31 22 0:50 / /home/me/mnt/nas rw,relatime shared:10 - nfs server:/export rw
+33 22 259:2 /home /home/me/chroot/home rw,relatime - ext4 /dev/nvme0n1p2 rw
+29 22 8:17 / /run/media/me/USB\\040STICK rw,nosuid shared:8 - vfat /dev/sdb1 rw
+34 22 8:18 / /mnt/caf\xc3\xa9\\011x rw - vfat /dev/sdb2 rw
+42 22 8:3 /
+";
+
+    assert_eq!(
+        mountinfo::points(table),
+        [
+            "/",
+            "/proc",
+            "/home/me/mnt/nas",
+            "/home/me/chroot/home",
+            "/run/media/me/USB STICK",
+            "/mnt/caf\u{e9}\tx",
+        ]
+        .map(PathBuf::from)
+    );
+}
+
+#[test]
+fn the_running_system_lists_its_root_as_a_mount_point() {
+    let points = mount_points().expect("the mount table");
+    assert!(points.contains(&PathBuf::from("/")), "{points:?}");
 }
 
 #[test]

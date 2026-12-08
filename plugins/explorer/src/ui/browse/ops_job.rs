@@ -99,6 +99,7 @@ impl Browser {
             arriving: None,
             started: Instant::now(),
         });
+        (self.waker())();
     }
 
     pub(super) fn drain_job(&mut self) -> bool {
@@ -201,10 +202,19 @@ impl Browser {
             failures: done.failures.len(),
             kept: &trip.kept,
         };
-        let detail = ops_text::done_detail(&outcome);
+        let detail = if done.stopped {
+            let arrived = self
+                .ops
+                .history
+                .step(trip.step)
+                .map_or(0, ops_text::arrived_items);
+            ops_text::stopped_detail(arrived)
+        } else {
+            ops_text::done_detail(&outcome)
+        };
         let all_failed = done.placed.is_empty() && !done.failures.is_empty();
         if let Some(record) = self.ops.record_at(trip.slot) {
-            record.state = if all_failed {
+            record.state = if all_failed || done.stopped {
                 MoveState::Failed
             } else {
                 MoveState::Done
@@ -213,7 +223,14 @@ impl Browser {
             record.bytes = Some(trip.bytes);
         }
         let here = trip.into == self.folder();
-        if recorded == 0 && done.failures.is_empty() {
+        if done.stopped {
+            self.post(ops_text::closed_note(
+                trip.verb,
+                &trip.label,
+                &ops_text::name_of(&trip.into),
+                recorded > 0,
+            ));
+        } else if recorded == 0 && done.failures.is_empty() {
             self.post(ops_text::nothing_changed(&trip.into, self.folder()));
         } else if !done.placed.is_empty() {
             self.post(ops_text::arrived_note(

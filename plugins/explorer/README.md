@@ -26,6 +26,16 @@ Picks stay picked when you move to another folder, and the note beside the crumb
 
 What just happened shows as a qol notification card, or through the system's notifications when Explorer runs without qol: a copy or move that arrived or changed nothing, items moved to the trash or deleted for good, an undo or redo, and every failure. Messages of the same kind update one card, so ten Ctrl+Z presses do not stack ten, and a problem is never pushed off screen by a later success. Explorer shows a failure in its own window, beside the crumbs, only when nothing else could show it. What is still going on stays beside the crumbs: the progress of a running copy or move, the line for a running undo, the count of items and picks, and what you hold for a paste.
 
+Closing Explorer stops a copy or move that is still running.
+The half-finished copy is removed, everything that did not arrive stays where it was, and a notification says that the copy or move stopped.
+Copies and moves that were still waiting for their turn never start, and the notification counts them.
+A copy that cannot stop within three seconds is cut off, and the notification then says that a hidden half-finished copy may be left in the folder it was going to.
+While the window is minimized or on another workspace, a running copy or move still finishes, the ones waiting still start, and each notification still comes.
+
+Explorer never moves a folder to the trash, and never deletes one, while another drive is mounted inside it.
+It never deletes the top folder of a drive either.
+The notification names where the drive is mounted, and nothing on that drive is touched.
+
 ## Pinned folders
 
 Pinned folders lead the sidebar. A new install pins Home, Desktop, Documents, Downloads, Music, Pictures and Videos, and any of them can be unpinned, renamed and reordered.
@@ -33,6 +43,7 @@ Pinned folders lead the sidebar. A new install pins Home, Desktop, Documents, Do
 Ctrl+D pins the folder you are in, or unpins it. Drag a folder between two pins, or above or below them, to pin it there: the folder turns into a floating pin row, the pins below make room and a tag under the pointer says where it lands, such as "pin 5th". Dropping a folder onto a pin itself still moves it into that folder, and the tag says "move into Documents". Right-click a pin, or press the ⋯ on the pin you are in, to unpin, move or rename it, or to open the sidebar settings. The ⋯ at the end of the title band pins the folder you are in, edits the path, shows or hides hidden files and opens Explorer's settings. Right-clicking empty space in the sidebar or the title band opens the same menu.
 
 A usual folder such as Desktop or Music that is missing is hidden until it exists. Any other pinned folder that is not there, such as one on a drive that is unplugged, shows "not connected" until it comes back.
+The sidebar reads the drives and the pinned folders again every time you come back to the Explorer window, so a drive you plugged in or took out shows there.
 
 In Explorer's settings, Sidebar > Pinned folders reorders the pins from the keyboard. Enter or a click picks a pin up, Up and Down carry it, Enter puts it down and Esc puts it back. Ctrl+Up and Ctrl+Down carry it while Ctrl is held and put it down when Ctrl is released.
 
@@ -66,7 +77,7 @@ In Explorer's settings, Sidebar > Pinned folders reorders the pins from the keyb
 | Ctrl+Shift+Z, Ctrl+Y | Redo the step you last undid, one step per press; doing anything new clears what could be redone |
 | Ctrl+J | Show or hide today's moves, with a row for every undo and redo |
 | Menu key, Shift+F10 | Open the row menu at the cursor row; with other rows picked it acts on them all, otherwise it picks the cursor row first |
-| Alt+Enter | Show or hide properties for the row under the cursor, or a count and total size for the picks: kind, path, size (a folder's total is counted in the background), dates, permissions and owner on Linux and macOS or attributes on Windows, the link target, and a preview of png, jpg, gif, webp and svg images; Escape also closes it |
+| Alt+Enter | Show or hide properties for the row under the cursor, or a count and total size for the picks: kind, path, size (a folder's total is counted in the background), dates (a time outside the years 1 to 9999 reads "Not a real date"), permissions and owner on Linux and macOS or attributes on Windows, the link target, and a preview of png, jpg, gif, webp and svg images; Escape also closes it |
 | Ctrl+H | Show or hide hidden entries, also while editing the path; hiding them drops their picks |
 | Ctrl+Alt+1 to Ctrl+Alt+4 | Sort by name, size, date modified or kind; pressing the one you are already sorted by flips ascending and descending. Folders stay first, and the folder's menu marks the active sort |
 | Ctrl+F | Open a filter field beside the crumbs that narrows the list to names containing what you type, ignoring case and accents; Up, Down, Page Up, Page Down and Enter still work the list, Esc clears the filter and closes it, and the note says how many entries it hides. Moving to another folder closes it, and picks the filter hides are dropped |
@@ -88,6 +99,8 @@ Right-click a row or icon to pick it and open a menu with Open, Cut, Copy, Paste
 Press anywhere in the list and move at once to draw a selection box: every row or icon it touches is picked while you drag, Ctrl or Shift keeps the picks you had, Esc puts them back, and the list scrolls when you pull past its top or bottom edge. A click on empty space drops the picks. Press a row and hold still for half a second and a circle grows beside the pointer, then the files lift and you can drag them. Drag rows onto a folder, a place in the sidebar or a folder in the path to move them there; hold Ctrl to copy instead. Rows dragged to another drive, and files dropped in from another app, are copied. The target says "move here" or "copy here", or "no room" or "copy only" when the drive is too full or the files cannot be removed from where they are.
 
 When a paste or a drop meets a name that is already there, file or folder, a sheet asks first and nothing moves until you apply it. Left and Right choose Keep this, Replace or Keep both for a file, or Keep this, Merge or Keep both for a folder, with Shift for every row; Up and Down move between rows; Enter applies and Esc cancels. A folder starts on Keep both, which puts it beside the one already there with (2) after its name, as in hello (2). Merge puts its contents into the folder that is there instead, and the files inside that differ get rows of their own, faded until you choose Merge. A replaced file goes to the trash.
+When two of the items you paste or drop share a name, both arrive and the later one gets (2) after its name, so one never replaces or merges into the other.
+A name that gets taken after the paste or drop started is never replaced either, so the item stays where it was and a notification says that the name is already there.
 
 Undo never replaces or deletes anything. What it takes away goes to the trash, and an empty new folder is removed. A copy goes only while it and its original are unchanged; anything that changed since stays where it is, and the notification says so. When the name an item goes back to is taken, the same sheet asks with only Keep this, which leaves the item where it is, and Keep both, which puts it back with (2) after its name; Keep both is chosen to start with, and Esc leaves the step for the next Ctrl+Z. A step that changed nothing, such as Keep this, and Delete permanently say so and touch nothing. While a copy, move, trash or delete runs in any Explorer window, Ctrl+Z says so and does nothing, and Esc stops an undo or redo that runs. Ctrl+Shift+Z or Ctrl+Y redoes the step you last undid: it puts back what the undo took away, asks the same sheet when a name is taken, and waits for a running copy, move, trash or delete in the same way. Undo and redo report in a notification and name the key that reverses them, and each adds a row to today's moves, so a notification that fades is never the only record.
 

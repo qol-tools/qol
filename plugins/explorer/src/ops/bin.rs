@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use super::mounts;
 use super::platform;
 use super::print::Print;
 use super::simple::plain;
@@ -45,7 +46,22 @@ pub trait Bin: Send + Sync {
 }
 
 pub fn system() -> Arc<dyn Bin> {
-    platform::system_bin()
+    Arc::new(Unmounted(platform::system_bin()))
+}
+
+struct Unmounted(Arc<dyn Bin>);
+
+impl Bin for Unmounted {
+    fn trash(&self, path: &Path) -> Result<Option<Held>, BinError> {
+        if let Some(reason) = mounts::reason_inside(path) {
+            return Err(BinError::Failed(reason));
+        }
+        self.0.trash(path)
+    }
+
+    fn restore(&self, held: &Held, to: &Path) -> Result<(), BinError> {
+        self.0.restore(held, to)
+    }
 }
 
 pub fn restore_exact(held: &Held, to: &Path) -> Result<(), BinError> {

@@ -7,8 +7,12 @@ use super::ops::{Held, MoveState};
 use crate::ops::history::{
     Action, Change, Direction, Outcome as Verdict, Reason, Source, Step, Top, Undone,
 };
-use crate::ops::{free_name, Clash, NameProblem, Room, Survey, Verb};
+use crate::ops::{free_name, Clash, Failure, NameProblem, Room, Survey, Verb};
 use crate::relay::Message;
+
+pub(super) const UNREAD: &str = "Explorer hit an error while it read them";
+const UNREACHED: &str =
+    "Explorer hit an error before it was done, so check whether it is still there";
 
 pub(super) fn held_note(held: Held, count: usize, into: Option<&str>) -> String {
     let word = match held {
@@ -160,6 +164,51 @@ pub(super) fn nothing_changed(into: &Path, here: &Path) -> Message {
 
 pub(super) fn stopped_before_the_end(label: &str) -> Message {
     Message::error(format!("{label} stopped before it finished"), "")
+}
+
+pub(super) fn closed_note(verb: Verb, label: &str, into: &str, arrived: bool) -> Message {
+    let body = if arrived {
+        format!("Not everything arrived in {into}. What did not arrive is still where it was.")
+    } else {
+        "Nothing arrived, so nothing changed.".to_string()
+    };
+    Message::warn(
+        format!(
+            "Closing Explorer stopped the {} of {label}",
+            verb_noun(verb)
+        ),
+        body,
+    )
+}
+
+pub(super) fn cut_off_note(verb: Verb, label: &str, into: &str) -> Message {
+    Message::warn(
+        format!(
+            "Closing Explorer cut off the {} of {label}",
+            verb_noun(verb)
+        ),
+        format!("It did not stop in time, so a hidden half-finished copy may be left in {into}."),
+    )
+}
+
+pub(super) fn never_started(waiting: usize) -> Message {
+    Message::warn(
+        format!(
+            "{} never started",
+            qol_gpui::plural(waiting, "waiting move", "waiting moves")
+        ),
+        "Explorer closed before their turn came.",
+    )
+}
+
+pub(super) fn unreached(paths: &[PathBuf]) -> Vec<Failure> {
+    paths
+        .iter()
+        .map(|path| Failure {
+            path: path.clone(),
+            reason: UNREACHED.to_string(),
+        })
+        .collect()
 }
 
 pub(super) fn stopped_detail(arrived: usize) -> String {

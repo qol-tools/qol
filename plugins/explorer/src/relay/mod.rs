@@ -2,8 +2,9 @@ mod qol;
 #[cfg(test)]
 mod tests;
 
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
+use std::time::Duration;
 
 pub use qol::QolNotifications;
 
@@ -56,16 +57,37 @@ pub trait Relay: Send + 'static {
     fn deliver(&self, message: &Message) -> bool;
 }
 
+pub struct Delivery {
+    ended: Receiver<()>,
+}
+
+impl Delivery {
+    pub fn ends_within(&self, patience: Duration) -> bool {
+        matches!(
+            self.ended.recv_timeout(patience),
+            Err(RecvTimeoutError::Disconnected)
+        )
+    }
+}
+
 pub fn start(
     messages: Receiver<Message>,
     relay: impl Relay,
     unshown: impl Fn(Message) + Send + 'static,
-) {
+) -> Option<Delivery> {
+    let (ending, ended) = mpsc::channel::<()>();
     let spawned = thread::Builder::new()
         .name("explorer-relay".into())
-        .spawn(move || run(&messages, &relay, &unshown));
-    if let Err(error) = spawned {
-        log::warn!("[{PLUGIN_ID}] could not start the message relay: {error}");
+        .spawn(move || {
+            run(&messages, &relay, &unshown);
+            drop(ending);
+        });
+    match spawned {
+        Ok(_) => Some(Delivery { ended }),
+        Err(error) => {
+            log::warn!("[{PLUGIN_ID}] could not start the message relay: {error}");
+            None
+        }
     }
 }
 
