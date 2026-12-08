@@ -201,6 +201,13 @@ pub(super) fn never_started(waiting: usize) -> Message {
     )
 }
 
+pub(super) fn unfinished_note(what: &str) -> Message {
+    Message::warn(
+        format!("Closing Explorer cut off the {what}"),
+        "It did not finish in time, so it may be only partly done.",
+    )
+}
+
 pub(super) fn unreached(paths: &[PathBuf]) -> Vec<Failure> {
     paths
         .iter()

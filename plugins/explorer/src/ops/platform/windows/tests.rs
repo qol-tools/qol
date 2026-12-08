@@ -51,6 +51,20 @@ fn free_bytes_and_volume_work_on_a_real_folder() {
 }
 
 #[test]
+fn the_top_of_a_drive_mounts_one_and_plain_entries_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path().ancestors().last().unwrap();
+    let file = dir.path().join("a.txt");
+    fs::write(&file, "").unwrap();
+    let missing = dir.path().join("missing");
+
+    assert!(mounts_a_drive(top), "{}", top.display());
+    for plain in [dir.path(), file.as_path(), missing.as_path()] {
+        assert!(!mounts_a_drive(plain), "{}", plain.display());
+    }
+}
+
+#[test]
 fn restore_says_plainly_that_it_cannot() {
     let dir = tempfile::tempdir().unwrap();
     let item = dir.path().join("a");

@@ -67,6 +67,10 @@ pub(crate) fn volume_of(path: &Path) -> io::Result<u64> {
     Ok(metadata.dev())
 }
 
+pub(crate) fn mounts_a_drive(_link: &Path) -> bool {
+    false
+}
+
 pub(crate) fn removable(path: &Path) -> Result<(), String> {
     let metadata = fs::symlink_metadata(path).map_err(|error| plain(&error))?;
     let parent = path

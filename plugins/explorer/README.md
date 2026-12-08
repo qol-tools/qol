@@ -30,11 +30,15 @@ Closing Explorer stops a copy or move that is still running.
 The half-finished copy is removed, everything that did not arrive stays where it was, and a notification says that the copy or move stopped.
 Copies and moves that were still waiting for their turn never start, and the notification counts them.
 A copy that cannot stop within three seconds is cut off, and the notification then says that a hidden half-finished copy may be left in the folder it was going to.
+An undo, a redo, a move to the trash or a delete that is still running gets the same three seconds, and one that is cut off is named in a notification that says it may be only partly done.
 While the window is minimized or on another workspace, a running copy or move still finishes, the ones waiting still start, and each notification still comes.
 
 Explorer never moves a folder to the trash, and never deletes one, while another drive is mounted inside it.
 It never deletes the top folder of a drive either.
 The notification names where the drive is mounted, and nothing on that drive is touched.
+On Linux Explorer reads the system's list of mounted drives for this, which also covers a folder mounted a second time somewhere else.
+On macOS and Windows, and on Linux when that list cannot be read, it compares the drive of every folder inside instead.
+A folder it cannot check either way is left alone, and the notification says so.
 
 ## Pinned folders
 
@@ -100,6 +104,7 @@ Press anywhere in the list and move at once to draw a selection box: every row o
 
 When a paste or a drop meets a name that is already there, file or folder, a sheet asks first and nothing moves until you apply it. Left and Right choose Keep this, Replace or Keep both for a file, or Keep this, Merge or Keep both for a folder, with Shift for every row; Up and Down move between rows; Enter applies and Esc cancels. A folder starts on Keep both, which puts it beside the one already there with (2) after its name, as in hello (2). Merge puts its contents into the folder that is there instead, and the files inside that differ get rows of their own, faded until you choose Merge. A replaced file goes to the trash.
 When two of the items you paste or drop share a name, both arrive and the later one gets (2) after its name, so one never replaces or merges into the other.
+Names that differ only by case, such as Report.txt and report.txt, count as one name on a drive that ignores case.
 A name that gets taken after the paste or drop started is never replaced either, so the item stays where it was and a notification says that the name is already there.
 
 Undo never replaces or deletes anything. What it takes away goes to the trash, and an empty new folder is removed. A copy goes only while it and its original are unchanged; anything that changed since stays where it is, and the notification says so. When the name an item goes back to is taken, the same sheet asks with only Keep this, which leaves the item where it is, and Keep both, which puts it back with (2) after its name; Keep both is chosen to start with, and Esc leaves the step for the next Ctrl+Z. A step that changed nothing, such as Keep this, and Delete permanently say so and touch nothing. While a copy, move, trash or delete runs in any Explorer window, Ctrl+Z says so and does nothing, and Esc stops an undo or redo that runs. Ctrl+Shift+Z or Ctrl+Y redoes the step you last undid: it puts back what the undo took away, asks the same sheet when a name is taken, and waits for a running copy, move, trash or delete in the same way. Undo and redo report in a notification and name the key that reverses them, and each adds a row to today's moves, so a notification that fades is never the only record.

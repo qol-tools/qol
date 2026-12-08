@@ -1,7 +1,7 @@
 use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,6 +60,33 @@ enum Spot {
     Skip,
 }
 
+#[derive(Default)]
+struct Arrived {
+    paths: HashSet<PathBuf>,
+    entries: HashSet<(u64, u128)>,
+}
+
+impl Arrived {
+    fn note(&mut self, path: &Path) {
+        let entry = fs::symlink_metadata(path)
+            .ok()
+            .and_then(|meta| entry_of(path, &meta));
+        if let Some(entry) = entry {
+            self.entries.insert(entry);
+        }
+        self.paths.insert(path.to_path_buf());
+    }
+
+    fn holds(&self, path: &Path, here: &Metadata) -> bool {
+        self.paths.contains(path)
+            || entry_of(path, here).is_some_and(|entry| self.entries.contains(&entry))
+    }
+}
+
+fn entry_of(path: &Path, meta: &Metadata) -> Option<(u64, u128)> {
+    qol_fs::file_identity(path, meta).map(|identity| (identity.device, identity.index))
+}
+
 struct Run {
     id: JobId,
     verb: Verb,
@@ -75,7 +102,7 @@ struct Run {
     replaced: Vec<(PathBuf, Option<Held>)>,
     kept_originals: Vec<PathBuf>,
     failures: Vec<Failure>,
-    arrived: HashSet<PathBuf>,
+    arrived: Arrived,
     stop: Arc<AtomicBool>,
     cut: bool,
 }
@@ -121,7 +148,7 @@ impl Run {
             replaced: Vec::new(),
             kept_originals: Vec::new(),
             failures: Vec::new(),
-            arrived: HashSet::new(),
+            arrived: Arrived::default(),
             stop,
             cut: false,
         }
@@ -209,7 +236,7 @@ impl Run {
                     return;
                 }
                 self.replaced.truncate(before);
-                self.arrived.insert(target.clone());
+                self.arrived.note(&target);
                 target
             }
             Spot::Merge => {
@@ -233,7 +260,7 @@ impl Run {
             return Spot::Place(existing.to_path_buf());
         };
         let choice = self.choice(src, existing);
-        if self.arrived.contains(existing) {
+        if self.arrived.holds(existing, &here) {
             return match choice {
                 Some(Resolve::Keep) => Spot::Skip,
                 Some(Resolve::Replace | Resolve::Merge | Resolve::KeepBoth) | None => {
@@ -454,7 +481,7 @@ impl Run {
                     let placed = self.place(&path, &landing, moving);
                     if placed {
                         self.replaced.truncate(before);
-                        self.arrived.insert(landing);
+                        self.arrived.note(&landing);
                     } else {
                         self.put_back(before);
                     }

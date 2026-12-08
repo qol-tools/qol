@@ -1150,6 +1150,78 @@ fn sources_that_share_a_name_both_arrive_and_the_later_one_gets_a_number() {
     }
 }
 
+#[test]
+fn sources_whose_names_differ_only_by_case_both_arrive_whatever_the_drive_makes_of_case() {
+    for verb in [Verb::Copy, Verb::Move] {
+        let (_root, from, into) = two_folders();
+        write(&from.join("x/Report.txt"), "from x", 10);
+        write(&from.join("y/report.txt"), "from y", 10);
+        write(&from.join("x/Docs/a.txt"), "a", 10);
+        write(&from.join("y/docs/b.txt"), "b", 10);
+        let sources = [
+            from.join("x/Report.txt"),
+            from.join("y/report.txt"),
+            from.join("x/Docs"),
+            from.join("y/docs"),
+        ];
+        let picked: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
+        let found = survey(transfer(verb, &picked, &into)).unwrap();
+        assert!(found.clashes.is_empty(), "{verb:?}");
+
+        let (done, _seen) = run(found);
+
+        assert!(done.failures.is_empty(), "{verb:?}: {:?}", done.failures);
+        assert_eq!(done.placed.len(), 4, "{verb:?}");
+        let ignores_case = into.join("REPORT.TXT").exists();
+        let (file, folder) = if ignores_case {
+            ("report (2).txt", "docs (2)")
+        } else {
+            ("report.txt", "docs")
+        };
+        assert_eq!(
+            names(&into),
+            vec!["Docs", "Report.txt", folder, file],
+            "{verb:?}"
+        );
+        let read = |name: &str| fs::read_to_string(into.join(name)).unwrap();
+        assert_eq!(read("Report.txt"), "from x", "{verb:?}");
+        assert_eq!(read(file), "from y", "{verb:?}");
+        assert_eq!(names(&into.join("Docs")), vec!["a.txt"], "{verb:?}");
+        assert_eq!(names(&into.join(folder)), vec!["b.txt"], "{verb:?}");
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[test]
+fn a_second_name_of_an_item_that_just_arrived_is_never_replaced() {
+    let (_root, from, into) = two_folders();
+    let (dir, tools) = tools_folder();
+    write(&from.join("x/a.txt"), "from x", 500);
+    write(&from.join("y/b.txt"), "from y", 10);
+    fs::hard_link(from.join("x/a.txt"), into.join("b.txt")).unwrap();
+    let mut found = survey(transfer(
+        Verb::Move,
+        &[&from.join("x/a.txt"), &from.join("y/b.txt")],
+        &into,
+    ))
+    .unwrap();
+    assert_eq!(found.clashes.len(), 1);
+    found.clashes[0].choice = Resolve::Replace;
+
+    let (done, _seen) = run_with(found, &tools);
+
+    assert!(done.failures.is_empty(), "{:?}", done.failures);
+    assert_eq!(names(&into), vec!["a.txt", "b (2).txt", "b.txt"]);
+    let read = |name: &str| fs::read_to_string(into.join(name)).unwrap();
+    assert_eq!(read("a.txt"), "from x");
+    assert_eq!(read("b.txt"), "from x");
+    assert_eq!(read("b (2).txt"), "from y");
+    let binned = fs::read_dir(dir.path().join("bin"))
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    assert_eq!(binned, 0);
+}
+
 struct Meeting {
     first: Resolve,
     second: Resolve,

@@ -1,18 +1,21 @@
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{Keystroke, Modifiers};
 use qol_gpui::text_edit::MemoryClipboard;
 
-use super::ops::{hand_over, Work};
+use super::ops::{hand_over, UndoRun, Work};
 use super::ops_text;
 use super::{Browser, Held, MoveState, Stepping};
-use crate::ops::history::{Action, Change, Direction, History, Outcome, Reason, Source, Undone};
+use crate::ops::history::{
+    Action, Change, Direction, History, Outcome, Reason, Reply, Source, Undoing, Undone,
+};
 use crate::ops::print::{Kind, Print};
 use crate::ops::{
     Clash, CopyOnly, Failure, Resolve, Room, Stamp, Survey, Tools, Transfer, Trashing, Verb,
@@ -2663,6 +2666,67 @@ fn closing_with_nothing_going_on_says_nothing() {
     browser.shut_down(Duration::from_secs(30));
 
     assert!(lines(&browser).is_empty());
+}
+
+enum Unfinished {
+    Step(Direction),
+    Trash,
+    Delete,
+}
+
+fn left_stepping(browser: &mut Browser, direction: Direction) -> Sender<Reply> {
+    let (unanswered, result) = mpsc::channel();
+    let step = browser.ops.history.open(Action::Trash(Vec::new()));
+    browser.ops.undo = Some(UndoRun {
+        undoing: Undoing {
+            step,
+            result,
+            stop: Arc::new(AtomicBool::new(false)),
+        },
+        direction,
+        outcomes: Vec::new(),
+        label: "the copy of a.txt".to_string(),
+    });
+    unanswered
+}
+
+#[test]
+fn closing_tells_of_an_undo_a_trash_and_a_delete_that_cannot_finish_in_time() {
+    let cases = [
+        (Unfinished::Step(Direction::Undo), "undo"),
+        (Unfinished::Step(Direction::Redo), "redo"),
+        (Unfinished::Trash, "move to the trash"),
+        (Unfinished::Delete, "delete"),
+    ];
+    for (unfinished, what) in cases {
+        let (temp, _dest) = two_folders();
+        let mut browser = opened(temp.path());
+        let unanswered = match unfinished {
+            Unfinished::Step(direction) => Some(left_stepping(&mut browser, direction)),
+            Unfinished::Trash => {
+                browser.ops.trashing += 1;
+                None
+            }
+            Unfinished::Delete => {
+                browser.ops.deleting += 1;
+                None
+            }
+        };
+        assert!(browser.working(), "{what}");
+
+        browser.shut_down(Duration::from_millis(100));
+
+        assert!(!browser.working(), "{what}");
+        assert_eq!(
+            lines(&browser),
+            [format!(
+                "Closing Explorer cut off the {what}. It did not finish in time, so it may be \
+                 only partly done."
+            )],
+            "{what}"
+        );
+        drop(unanswered);
+    }
 }
 
 #[test]

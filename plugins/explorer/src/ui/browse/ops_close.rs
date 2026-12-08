@@ -1,3 +1,4 @@
+use std::mem;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
@@ -37,6 +38,15 @@ impl Browser {
                 &trip.label,
                 &ops_text::name_of(&trip.into),
             ));
+        }
+        if let Some(run) = self.ops.undo.take() {
+            self.post(ops_text::unfinished_note(ops_text::word(run.direction)));
+        }
+        if mem::take(&mut self.ops.trashing) > 0 {
+            self.post(ops_text::unfinished_note("move to the trash"));
+        }
+        if mem::take(&mut self.ops.deleting) > 0 {
+            self.post(ops_text::unfinished_note("delete"));
         }
         self.outbox = mpsc::channel().0;
     }
