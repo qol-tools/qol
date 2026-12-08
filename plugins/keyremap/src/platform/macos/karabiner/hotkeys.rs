@@ -134,7 +134,11 @@ fn held_variable(key_code: &str) -> String {
 }
 
 pub(crate) fn held_variables() -> impl Iterator<Item = String> {
-    MODIFIERS.into_iter().flat_map(sides).map(held_variable)
+    modifier_keys().map(held_variable)
+}
+
+pub(super) fn modifier_keys() -> impl Iterator<Item = &'static str> {
+    MODIFIERS.into_iter().flat_map(sides)
 }
 
 fn held_tracker(key_code: &str) -> Value {

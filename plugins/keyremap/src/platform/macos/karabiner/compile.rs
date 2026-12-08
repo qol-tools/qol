@@ -1,6 +1,9 @@
+use std::path::Path;
+
 use qol_hotkeys::macos_keycode::PhysicalLayout;
 use serde_json::{json, Value};
 
+use super::canary;
 use super::hotkeys::Hotkeys;
 use super::key_codes;
 use super::system_modifier_keys::DeviceModifiers;
@@ -10,6 +13,7 @@ use crate::platform::macos::layout::{KeyStroke, LayoutSnapshot};
 
 pub(crate) const RULE_DESCRIPTION: &str = "qol-keyremap (managed, edit rules in qol Key Remap)";
 pub(crate) const ACTIVE_VARIABLE: &str = "qol_keyremap_active";
+pub(crate) const KNOWN_VARIABLE: &str = "qol_keyremap_known";
 
 #[derive(Debug)]
 pub(crate) struct Compiled {
@@ -31,6 +35,16 @@ impl Compiled {
             all.splice(0..0, manipulators);
         }
         self.gaps.extend(gaps);
+        self
+    }
+
+    pub(crate) fn with_canary(mut self, endpoint: Option<&Path>) -> Self {
+        let Some(endpoint) = endpoint else {
+            return self;
+        };
+        if let Some(all) = self.rule["manipulators"].as_array_mut() {
+            all.splice(0..0, canary::manipulators(endpoint));
+        }
         self
     }
 }

@@ -1,4 +1,5 @@
 pub(crate) mod backend;
+pub(crate) mod canary;
 pub(crate) mod compile;
 pub(crate) mod document;
 pub(crate) mod hotkeys;
