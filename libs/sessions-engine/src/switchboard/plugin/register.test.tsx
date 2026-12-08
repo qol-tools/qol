@@ -4709,6 +4709,35 @@ test('past the cap on placed rows the fork conversation moves into the band abov
   await back.unmount()
 })
 
+test("past the cap on placed rows a fork written to from the main chat opens in its own full view, and the band stays where the view is refused", async ($, on) => {
+  const sent: any[] = []
+  const panes: string[] = []
+  const rows = { isCapped: true }
+  const viewed: string[] = []
+  let isRefused = false
+  engine(on, sent, panes, [], new Map(), () => ({ isDelivered: true }), new Set(), rows)
+  on('ui.view', (_: unknown, e: { agentId: string }) => {
+    viewed.push(e.agentId)
+    return { value: isRefused ? { deny: 'no agent holds the id' } : {} }
+  })
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Build is green.' }] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a9', 'build-fork: builds')
+  await typed($, 'qols board')
+  await typed($, 'build-fork')
+  await settle()
+  expect(focusIds(panes)).toEqual([])
+  expect((await typed($, 'build-fork')).drop).toBe('Opened build-fork.')
+  expect((await typed($, 'build-fork ship it')).drop).toBe('→ build-fork')
+  await delivered()
+  expect(viewed).toEqual(['a9', 'a9'])
+  expect(sent.map(one => one.to)).toEqual(['a9'])
+  isRefused = true
+  expect((await typed($, 'build-fork')).drop).toContain('Writing to build-fork')
+  expect(viewed).toHaveLength(3)
+})
+
 test('the chat tail keeps the newest messages that fit the band and cuts the oldest one it shows from its start', () => {
   const said = [
     { isUser: false, text: 'one\ntwo\nthree\nfour' },
