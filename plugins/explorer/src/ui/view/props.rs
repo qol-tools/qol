@@ -84,6 +84,7 @@ pub(super) fn render(view: &ExplorerView) -> AnyElement {
                                             .min_w_0()
                                             .whitespace_normal()
                                             .text(TextStyle::ListName)
+                                            .wraps()
                                             .text_color(rgb(pane.ink))
                                             .child(fact.value),
                                     )
