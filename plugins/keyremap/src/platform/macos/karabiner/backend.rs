@@ -23,6 +23,7 @@ const PROBE_INTERVAL: Duration = Duration::from_secs(2);
 const RELOAD_SETTLE: Duration = Duration::from_secs(1);
 const WAKE_GAP: Duration = Duration::from_secs(10);
 const WAKE_WINDOW: Duration = Duration::from_secs(30);
+const WAKE_RESETS: u8 = 3;
 const FALLBACK_GRACE: Duration = Duration::from_secs(10);
 const FALLBACK_TITLE: &str = "Key Remap fell back to the event tap";
 
@@ -104,6 +105,7 @@ pub(crate) struct Backend<K> {
     hotkeys: Hotkeys,
     checked: Option<(Instant, SystemTime)>,
     wake_until: Option<Instant>,
+    wake_resets: u8,
 }
 
 impl<K: Karabiner> Backend<K> {
@@ -117,6 +119,7 @@ impl<K: Karabiner> Backend<K> {
             hotkeys: Hotkeys::default(),
             checked: None,
             wake_until: None,
+            wake_resets: 0,
         }
     }
 
@@ -192,6 +195,7 @@ impl<K: Karabiner> Backend<K> {
         }
         log::info!("the Mac woke from sleep; resetting the Key Remap variables");
         self.wake_until = Some(now + WAKE_WINDOW);
+        self.wake_resets = WAKE_RESETS;
         true
     }
 
@@ -342,7 +346,10 @@ impl<K: Karabiner> Backend<K> {
         let waking = self.wake_until.is_some_and(|until| now < until);
         if !waking {
             self.wake_until = None;
+            self.wake_resets = 0;
         }
+        let clearing = waking && self.wake_resets > 0;
+        self.wake_resets = self.wake_resets.saturating_sub(1);
         let State::Active {
             core_pid,
             enabled,
@@ -362,7 +369,7 @@ impl<K: Karabiner> Backend<K> {
             log::info!("Karabiner-Elements restarted; setting the Key Remap variable again");
         }
         *core_pid = probe.core_pid;
-        let set = if waking {
+        let set = if clearing {
             self.karabiner.reset_variables(config.enabled)
         } else {
             self.karabiner.set_active(config.enabled)
@@ -1133,7 +1140,7 @@ mod tests {
     }
 
     #[test]
-    fn waking_from_sleep_resets_the_variables_on_every_probe_of_the_wake_window() {
+    fn waking_from_sleep_sets_the_active_variable_on_every_probe_of_the_wake_window() {
         let fake = Fake::default();
         fake.ready(10);
         let input = InputState::default();
@@ -1163,10 +1170,12 @@ mod tests {
         for n in 3..2 + window {
             tick(&mut backend, n, night);
         }
+        let mut expected = vec!["reset true"; WAKE_RESETS as usize - 1];
+        expected.resize(window as usize - 1, "active true");
         assert_eq!(
-            fake.take().len(),
-            window as usize - 1,
-            "one reset per probe until the window closes"
+            fake.take(),
+            expected,
+            "held keys are cleared only at first, the active variable until the window closes"
         );
         tick(&mut backend, 2 + window, night);
         tick(&mut backend, 3 + window, night);
