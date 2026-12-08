@@ -247,7 +247,7 @@ fn parse(args: &[OsString]) -> Result<TurnArgs> {
     }
 }
 
-fn turns_dir() -> Result<PathBuf> {
+pub(super) fn turns_dir() -> Result<PathBuf> {
     qol_config::data_subdir("sessions")
         .map(|dir| dir.join(TURNS_DIR))
         .context("the sessions data folder is unknown")
@@ -796,7 +796,8 @@ fn finish(dir: &Path, args: &TurnArgs, wait: &Wait) -> Result<()> {
         rows_added: 0,
         error: Some(format!("{error:#}")),
     });
-    write_done(dir, &args.fork, &done)
+    write_done(dir, &args.fork, &done)?;
+    super::limits::record(dir, &args.account, &log_path(dir, &args.fork))
 }
 
 fn wait_for_turn(args: &TurnArgs, wait: &Wait) -> Result<()> {
