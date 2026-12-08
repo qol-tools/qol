@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
+import { backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, closedUnder, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -2034,6 +2034,36 @@ test('withoutHidden drops the rows Claude Code hides from a conversation it read
 
 test('recentWords drops markdown marks and extra blank lines', () => {
   expect(recentWords([{ role: 'assistant', text: '1. **Restart:** run `qols board`\n\n\n\nDone.' }])).toEqual([{ isUser: false, text: '1. Restart: run qols board\n\nDone.' }])
+})
+
+test('withoutRepeatedLead shows a question a fork leads every message with only once', () => {
+  const asked = 'Is the one combined design right to build, or what should change first?'
+  const fork = (text: string) => ({ isUser: false, text })
+  const you = (text: string) => ({ isUser: true, text })
+  expect(
+    withoutRepeatedLead([
+      fork(`${asked}\n\nI recommend building it.`),
+      you('how do I see auctions?'),
+      fork(`${asked}\n\nAuctions are under the Sell tab.`),
+      fork(`${asked}\n\nThe Sell tab fix is merged.`),
+      fork(asked),
+      you('what was the question again?'),
+      fork(asked),
+      fork('Pull request #12 merged.\n\nType /reload.'),
+      fork(`${asked}\n\nStill waiting on your pick.`),
+    ]),
+  ).toEqual([
+    fork(`${asked}\n\nI recommend building it.`),
+    you('how do I see auctions?'),
+    fork('Auctions are under the Sell tab.'),
+    fork('The Sell tab fix is merged.'),
+    you('what was the question again?'),
+    fork(asked),
+    fork('Pull request #12 merged.\n\nType /reload.'),
+    fork(`${asked}\n\nStill waiting on your pick.`),
+  ])
+  expect(withoutRepeatedLead([you('hi'), you('hi'), fork('')])).toEqual([you('hi'), you('hi'), fork('')])
+  expect(withoutRepeatedLead([fork('Done.\n\nMerged #12.'), fork('Done.'), fork('Done.\n\nMerged #13.')])).toEqual([fork('Done.\n\nMerged #12.'), fork('Done.'), fork('Done.\n\nMerged #13.')])
 })
 
 test('recentWords leaves out the words a fork writes before a tool call and keeps its final message', () => {
