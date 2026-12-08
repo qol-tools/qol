@@ -6335,7 +6335,8 @@ test('a held fail note goes with a prompt typed in its fork\'s own view, and onl
 test("a fork's page shows its goal and done when in a band over the page, and the fork with its metadata over the fork list", async ($, on) => {
   const sent: any[] = []
   pagesBoard(on, sent, testPage('t17-fork'))
-  on('agent.list', () => ({ value: [{ id: 't17', status: 'running', model: 'claude-opus-5-5', tokenCount: 849100, cwd: '/home/u/Git/qol-monorepo' }] }))
+  on('agent.list', () => ({ value: [{ id: 't17', status: 'running', model: 'claude-opus-5-5', tokenCount: 849100, contextWindowSize: 1_000_000, cwd: '/home/u/Git/qol-monorepo' }] }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 1, window: 200_000 }, rateLimits: [{ kind: 'seven_day', percentUsed: 4 }] } }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 't17', 't17-fork: a fork')
   await $.tool.call({ tool: 'mcp__qol-switchboard__fork_task', agentId: 't17', working_on: 'The retail test of the M4 build.', done_when: 'Every check on the page passes.' } as any)
@@ -6350,8 +6351,9 @@ test("a fork's page shows its goal and done when in a band over the page, and th
   const ruleAt = drawn.findIndex(line => line.startsWith('───'))
   const sessionAt = drawn.findIndex((line, row) => row > at('RETAIL TEST') && row < ruleAt && line.startsWith('● t17-fork'))
   expect(sessionAt).toBeGreaterThan(at('RETAIL TEST'))
-  const tags = drawn.find((line, row) => row > sessionAt && row < ruleAt && line.includes('tokens')) ?? ''
-  expect(tags).toContain('849.1k tokens')
+  const tags = drawn.find((line, row) => row > sessionAt && row < ruleAt && line.includes('active')) ?? ''
+  expect(tags).toContain('▰▰▰▰▰▱ 85% 849.1k/1.0M')
+  expect(tags).toContain('week ▰▱▱▱▱▱ 4%')
   expect(tags).toContain('Opus 5.5')
   expect(tags).toContain('work')
   expect(tags).toContain('active')

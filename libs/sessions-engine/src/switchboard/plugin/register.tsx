@@ -6285,8 +6285,8 @@ export const register: Register = on => {
             {hasAccounts && accountOf(entry) !== undefined && metaTag('tag-account', accountDetail(entry))}
             {tokens !== undefined && metaTag('tag-tokens', contextText(tokens, window))}
             {metaTag('tag-active', <Text dimColor>{`active ${age(now - active)} ago`}</Text>)}
+            {limitsOf(accountOf(entry)) !== undefined && metaTag('tag-limits', limitsText(limitsOf(accountOf(entry))))}
           </Box>
-          {labelled('limits', [limitsText(limitsOf(accountOf(entry)))])}
         </Box>
       )
     }
@@ -6536,7 +6536,7 @@ export const register: Register = on => {
     }
 
     const meter = (percent: number) => {
-      const bar = taskBar(Math.round(percent), 100)
+      const bar = taskBar(percent > 0 ? Math.max(percent, 100 / TASK_CELLS) : 0, 100)
       const tone = usedTone(percent)
       return (
         <Text>
