@@ -736,7 +736,7 @@ export const withoutRepeatedLead = (said: Said[]): Said[] => {
       return [one]
     }
     const first = firstLine(one.text)
-    const isRepeat = first !== '' && first === lead
+    const isRepeat = first.endsWith('?') && first === lead
     const wasUserSince = isUserSince
     lead = first
     isUserSince = false

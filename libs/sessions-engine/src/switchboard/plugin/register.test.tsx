@@ -2063,6 +2063,7 @@ test('withoutRepeatedLead shows a question a fork leads every message with only 
     fork(`${asked}\n\nStill waiting on your pick.`),
   ])
   expect(withoutRepeatedLead([you('hi'), you('hi'), fork('')])).toEqual([you('hi'), you('hi'), fork('')])
+  expect(withoutRepeatedLead([fork('Done.\n\nMerged #12.'), fork('Done.'), fork('Done.\n\nMerged #13.')])).toEqual([fork('Done.\n\nMerged #12.'), fork('Done.'), fork('Done.\n\nMerged #13.')])
 })
 
 test('recentWords leaves out the words a fork writes before a tool call and keeps its final message', () => {
