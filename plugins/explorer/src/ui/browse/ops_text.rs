@@ -53,6 +53,20 @@ pub(crate) fn label_of(sources: &[std::path::PathBuf]) -> String {
     }
 }
 
+pub(super) fn origin_of(sources: &[PathBuf]) -> String {
+    let mut folders: Vec<&Path> = sources
+        .iter()
+        .filter_map(|source| source.parent())
+        .collect();
+    folders.sort_unstable();
+    folders.dedup();
+    match folders.as_slice() {
+        [] => String::new(),
+        [one] => name_of(one),
+        many => qol_gpui::plural(many.len(), "folder", "folders"),
+    }
+}
+
 pub(super) fn title_of(label: &str, into: &Path) -> String {
     format!("{label} to {}", name_of(into))
 }
