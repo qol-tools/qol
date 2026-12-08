@@ -772,6 +772,12 @@ fn turn_outcome(args: &TurnArgs, wait: &Wait, dir: &Path, lock: &mut Option<Lock
     let log =
         fs::File::create(log_path(dir, &args.fork)).context("failed to create the turn log")?;
     let run = run_claude(args, wait, &account.config_dir, &cwd, &log);
+    if let Err(error) = super::limits::record(dir, &args.account, &log_path(dir, &args.fork)) {
+        log::warn!(
+            "the limits of account {} were not recorded: {error:#}",
+            args.account
+        );
+    }
     let transcript = locate(args).unwrap_or(transcript);
     Ok(settle(
         &transcript,
@@ -796,8 +802,7 @@ fn finish(dir: &Path, args: &TurnArgs, wait: &Wait) -> Result<()> {
         rows_added: 0,
         error: Some(format!("{error:#}")),
     });
-    write_done(dir, &args.fork, &done)?;
-    super::limits::record(dir, &args.account, &log_path(dir, &args.fork))
+    write_done(dir, &args.fork, &done)
 }
 
 fn wait_for_turn(args: &TurnArgs, wait: &Wait) -> Result<()> {
