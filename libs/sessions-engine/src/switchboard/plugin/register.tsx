@@ -727,12 +727,32 @@ const PREFETCH_MAX = 3
 const saidCache = new Map<string, Said[]>()
 const warming = new Map<string, Promise<Said[] | undefined>>()
 
+export const withoutRepeatedLead = (said: Said[]): Said[] => {
+  let lead = ''
+  let isUserSince = false
+  return said.flatMap((one): Said[] => {
+    if (one.isUser) {
+      isUserSince = true
+      return [one]
+    }
+    const first = firstLine(one.text)
+    const isRepeat = first !== '' && first === lead
+    const wasUserSince = isUserSince
+    lead = first
+    isUserSince = false
+    if (!isRepeat) return [one]
+    const rest = one.text.slice(one.text.indexOf(first) + first.length).trim()
+    if (rest !== '') return [{ ...one, text: rest }]
+    return wasUserSince ? [one] : []
+  })
+}
+
 const saidRows = async ($: EngineInterface, agentId: string): Promise<Said[] | undefined> => {
   const found = await messagesOf($, agentId)
   if (found === undefined) return undefined
   const entry = (await boardNow($)).find(one => one.agentId === agentId)
   const logged = entry === undefined ? [] : sentNotes(await $.store.get(`${SENT_PREFIX}${keyOf(entry)}`).catch(() => undefined))
-  const all = withUnseen(agentId, withSent(recentWords(found, Infinity), logged), await $.clock.now())
+  const all = withoutRepeatedLead(withUnseen(agentId, withSent(recentWords(found, Infinity), logged), await $.clock.now()))
   saidCache.set(agentId, all.slice(-SAID_CACHED))
   return all
 }
