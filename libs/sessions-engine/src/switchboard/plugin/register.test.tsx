@@ -6354,6 +6354,7 @@ test("a fork's page shows its goal and done when in a band over the page, and th
   const tags = drawn.find((line, row) => row > sessionAt && row < ruleAt && line.includes('Opus 5.5')) ?? ''
   expect(tags).toMatch(/ctx ▰▰▰▱ 85%   wk ▰▱▱▱ 4%   \d+[mhd] ago$/)
   expect(tags).toContain('work')
+  expect((await ui.find({ key: 'title-t17' }))?.props.backgroundColor).toBe('#1a1b20')
   expect(drawn.some(line => line.startsWith('goal ') || line.startsWith('done when '))).toBe(false)
   await ui.unmount()
 })
@@ -7651,6 +7652,7 @@ test("the switchboard in view shows its own row with where, model, context, each
     '─'.repeat(60),
   ])
   expect((await ui.findAll({ type: 'Text', text: ' 91%' })).map((one: any) => one.props.color)).toContain('error')
+  expect((await ui.find({ key: 'title-switchboard' }))?.props.backgroundColor).toBe('#1a1b20')
   await $.prompt.change({ origin: { kind: 'composer' }, text: 'one-fork ', cursor: 9 })
   await settle()
   const fork = await boardLines(ui)

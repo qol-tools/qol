@@ -6251,7 +6251,7 @@ export const register: Register = on => {
       const { shownPulls, folder, tokens, window, active, model } = sessionOf(entry)
       return (
         <Box key={`session-${entry.agentId}`} flexDirection="column" backgroundColor={FORK_GROUND} marginTop={1}>
-          <Box flexDirection="row">
+          <Box key={`title-${entry.agentId}`} flexDirection="row" backgroundColor={TARGET_BAND}>
             {dot(entry)}
             <Text> </Text>
             <Text bold>{keyName(entry.name)}</Text>
@@ -6612,7 +6612,7 @@ export const register: Register = on => {
     const selfFoot =
       self === undefined ? undefined : (
         <Box key="session-switchboard" flexDirection="column" backgroundColor={FORK_GROUND}>
-          <Box flexDirection="row">
+          <Box key="title-switchboard" flexDirection="row" backgroundColor={TARGET_BAND}>
             <Text {...(self.isBusy ? { color: 'claude' } : { dimColor: true })}>●</Text>
             <Text> </Text>
             <Text bold>{SWITCHBOARD_NAME}</Text>
