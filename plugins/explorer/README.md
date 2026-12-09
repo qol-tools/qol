@@ -96,6 +96,8 @@ In Explorer's settings, Sidebar > Pinned folders reorders the pins from the keyb
 | Left, Right | In the icon sizes, move the cursor one icon; Up and Down move a whole row |
 | Letters | Jump to the first name that starts with what you typed; a plain letter also matches its accented forms, an accented one only itself, and a letter that matches nothing is left out |
 
+Holding a key down repeats moving, going up or back and typing, but a key that opens, launches, pastes, creates, renames, duplicates, trashes, deletes, undoes, redoes or toggles something runs once per press.
+
 The rows drawn selected are always the rows an action acts on: the picks, or the cursor row when nothing is picked. While the window is not focused, or the folder or pin menu is open, they keep a faint wash instead.
 
 Right-click a row or icon to pick it and open a menu with Open, Cut, Copy, Paste, Rename, Move to trash, New folder, Undo and Redo, each showing its key. Undo and Redo name the step they act on, as in Undo copy or Redo move, and are greyed when there is nothing to undo or redo. Right-clicking a row that is already picked keeps the picks, so the menu acts on all of them; Rename needs a single row and Paste needs something cut or copied. Paste on a folder pastes into it, unless other rows are picked with it. Right-click on empty space in the list, including the blank part of a row past its name and details, for Paste, which pastes into the folder you are in, New folder, Undo and Redo above the folder lines (pin, go to a path, hidden files, settings). Up and Down move through a menu, Enter runs the line and any other key closes it.

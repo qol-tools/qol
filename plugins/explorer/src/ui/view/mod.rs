@@ -113,7 +113,7 @@ pub struct ExplorerView {
     size_slider: NumberSlider<()>,
     size_drag: Option<()>,
     waiting: VecDeque<Keystroke>,
-    history_key: keys::Repeat,
+    presses: keys::KeyPresses,
     drag_gesture: Rc<RefCell<DragGestureState>>,
     pressing: press::PressState,
     title: String,
@@ -172,7 +172,7 @@ impl ExplorerView {
             size_slider: NumberSlider::default(),
             size_drag: None,
             waiting: VecDeque::new(),
-            history_key: keys::Repeat::default(),
+            presses: keys::KeyPresses::default(),
             drag_gesture: Rc::new(RefCell::new(DragGestureState::new(DRAG_THRESHOLD))),
             pressing: press::PressState::new(),
             title: WINDOW_TITLE.to_string(),
@@ -881,8 +881,10 @@ impl ExplorerView {
             return;
         }
         let action = keys::action(&event.keystroke, self.browser.path_open());
-        if matches!(action, Action::Undo | Action::Redo)
-            && self.history_key.down(event.is_held, Instant::now())
+        if keys::once_per_press(action)
+            && self
+                .presses
+                .down(&event.keystroke.key, event.is_held, Instant::now())
         {
             cx.stop_propagation();
             return;
@@ -917,9 +919,7 @@ impl ExplorerView {
     }
 
     fn on_key_up(&mut self, event: &KeyUpEvent, _window: &mut Window, _cx: &mut Context<Self>) {
-        if matches!(event.keystroke.key.as_str(), "z" | "y") {
-            self.history_key.up(Instant::now());
-        }
+        self.presses.up(&event.keystroke.key, Instant::now());
     }
 
     fn replay(&mut self, cx: &mut Context<Self>) {
