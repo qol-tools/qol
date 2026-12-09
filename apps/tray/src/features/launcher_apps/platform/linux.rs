@@ -3,10 +3,9 @@ use super::super::LauncherEntry;
 use crate::platform::linux::INSTALLER_DESKTOP_ENTRIES;
 use crate::shortcuts::model::AppRef;
 use anyhow::{Context, Result};
-use qol_apps::desktop::{
-    desktop_field, escape_desktop_entry_value, format_desktop_exec_command, AppEntry,
-    DesktopExecArg,
-};
+use qol_apps::desktop::{escape_desktop_entry_value, format_desktop_exec_command, DesktopExecArg};
+use qol_apps::icon_theme::IconTheme;
+use qol_apps::DesktopIcon;
 use qol_host_defaults::handler::backends::desktop_entry::OPENER_ID;
 use qol_theme::Mark;
 use std::cell::OnceCell;
@@ -22,11 +21,9 @@ pub(super) fn sync(entries: &[LauncherEntry], target: &Path, marks: &MarkFiles) 
 
     let expected: HashSet<String> = entries.iter().map(desktop_filename).collect();
 
-    let installed = OnceCell::new();
+    let found = OnceCell::new();
     for entry in entries {
-        let icon = icon_value(&entry.icon, marks, || {
-            installed.get_or_init(installed_apps).as_slice()
-        });
+        let icon = icon_value(&entry.icon, marks, || found.get_or_init(TargetIcons::scan));
         write_desktop_file(&dir, entry, target, &icon)?;
     }
 
@@ -51,14 +48,31 @@ fn desktop_filename(entry: &LauncherEntry) -> String {
     format!("{}{}.desktop", DESKTOP_PREFIX, entry.file_stem)
 }
 
+struct TargetIcons {
+    entries: Vec<DesktopIcon>,
+    theme: IconTheme,
+}
+
+impl TargetIcons {
+    fn scan() -> Self {
+        Self {
+            entries: qol_apps::desktop::linux_app_roots()
+                .iter()
+                .flat_map(qol_apps::desktop::scan_desktop_icons)
+                .collect(),
+            theme: IconTheme::load(),
+        }
+    }
+}
+
 fn icon_value<'a>(
     icon: &LauncherIcon,
     marks: &MarkFiles,
-    installed: impl FnOnce() -> &'a [AppEntry],
+    found: impl FnOnce() -> &'a TargetIcons,
 ) -> String {
     let mark = match icon {
         LauncherIcon::Mark(mark) => *mark,
-        LauncherIcon::TargetApp(app) => match target_app_icon(app, installed()) {
+        LauncherIcon::TargetApp(app) => match target_app_icon(app, found()) {
             Some(icon) => return icon,
             None => Mark::App,
         },
@@ -70,40 +84,87 @@ fn icon_value<'a>(
         .to_string()
 }
 
-fn installed_apps() -> Vec<AppEntry> {
-    qol_apps::desktop::linux_app_roots()
-        .iter()
-        .flat_map(qol_apps::desktop::scan_desktop_root)
-        .collect()
-}
-
-fn target_app_icon(app: &AppRef, installed: &[AppEntry]) -> Option<String> {
+fn target_app_icon(app: &AppRef, found: &TargetIcons) -> Option<String> {
     let (AppRef::BundleId { id: program }
     | AppRef::Path { path: program }
     | AppRef::Name { name: program }) = app;
-    let wanted = program_name(program)?;
-    installed
-        .iter()
-        .filter(|entry| {
-            let is_ours = entry
-                .path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(DESKTOP_PREFIX));
-            let stem = entry.path.file_stem().and_then(|stem| stem.to_str());
-            let program = entry.exec.first().and_then(|program| program_name(program));
-            !is_ours && (program == Some(wanted) || stem == Some(wanted))
-        })
-        .find_map(|entry| {
-            let content = std::fs::read_to_string(&entry.path).ok()?;
-            let icon = desktop_field(&content, "Icon=")?;
-            let icon = icon.trim();
-            (!icon.is_empty()).then(|| icon.to_owned())
-        })
+    let paths = program_paths(program.trim());
+    let mut names: Vec<&str> = Vec::new();
+    for name in paths.iter().filter_map(|path| file_name(path)) {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    borrowed_icon(&paths, &names, &found.entries).or_else(|| {
+        names
+            .iter()
+            .find(|name| found.theme.find(name).is_some())
+            .map(|name| (*name).to_owned())
+    })
 }
 
-fn program_name(program: &str) -> Option<&str> {
-    Path::new(program).file_name()?.to_str()
+fn program_paths(program: &str) -> Vec<PathBuf> {
+    let given = PathBuf::from(program);
+    let located = (!program.is_empty() && !program.contains('/'))
+        .then(|| qol_process::locate(program).ok())
+        .flatten();
+    let mut paths = vec![given];
+    paths.extend(located);
+    let targets: Vec<PathBuf> = paths
+        .iter()
+        .filter_map(|path| std::fs::canonicalize(path).ok())
+        .collect();
+    for target in targets {
+        if !paths.contains(&target) {
+            paths.push(target);
+        }
+    }
+    paths
+}
+
+fn borrowed_icon(paths: &[PathBuf], names: &[&str], entries: &[DesktopIcon]) -> Option<String> {
+    entries
+        .iter()
+        .filter(|entry| {
+            !file_name(&entry.path).is_some_and(|name| name.starts_with(DESKTOP_PREFIX))
+        })
+        .filter_map(|entry| Some((match_rank(entry, paths, names)?, entry)))
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, entry)| entry.icon.clone())
+}
+
+fn match_rank(entry: &DesktopIcon, paths: &[PathBuf], names: &[&str]) -> Option<(usize, usize)> {
+    let program = entry
+        .exec
+        .iter()
+        .map(String::as_str)
+        .find(|token| *token != "env" && !token.contains('='))
+        .map(Path::new);
+    if program
+        .is_some_and(|program| program.is_absolute() && paths.iter().any(|path| path == program))
+    {
+        return Some((0, 0));
+    }
+    let stem = entry.path.file_stem().and_then(|stem| stem.to_str());
+    let by_program = names
+        .iter()
+        .position(|name| program.and_then(file_name) == Some(*name))
+        .map(|at| (1, at));
+    let by_file = names
+        .iter()
+        .position(|name| {
+            stem.is_some_and(|stem| stem == *name || stem == format!("{name}_{name}"))
+                || entry
+                    .exec
+                    .iter()
+                    .any(|token| token.strip_prefix("--command=") == Some(*name))
+        })
+        .map(|at| (2, at));
+    by_program.or(by_file)
+}
+
+fn file_name(path: &Path) -> Option<&str> {
+    path.file_name()?.to_str()
 }
 
 fn write_desktop_file(dir: &Path, entry: &LauncherEntry, target: &Path, icon: &str) -> Result<()> {
@@ -182,18 +243,19 @@ mod tests {
 
     const ICON: &str = "/icons/link.svg";
 
-    fn installed(dir: &Path, stem: &str, exec: &str, icon: &str) -> AppEntry {
+    fn installed(dir: &Path, stem: &str, content: &str) -> Option<DesktopIcon> {
         let path = dir.join(format!("{stem}.desktop"));
-        std::fs::write(
-            &path,
-            format!("[Desktop Entry]\nName={stem}\nExec={exec}\nIcon={icon}\n"),
-        )
-        .unwrap();
-        qol_apps::desktop::parse_desktop_entry_file(&path).unwrap()
+        qol_apps::desktop::parse_desktop_icon_content(content, &path)
     }
 
     fn app(name: &str) -> LauncherIcon {
         LauncherIcon::TargetApp(AppRef::Name { name: name.into() })
+    }
+
+    fn path(path: &Path) -> LauncherIcon {
+        LauncherIcon::TargetApp(AppRef::Path {
+            path: path.display().to_string(),
+        })
     }
 
     #[test]
@@ -255,35 +317,93 @@ mod tests {
     }
 
     #[test]
-    fn target_apps_borrow_the_installed_icon_by_program_or_file_name() {
+    fn target_apps_take_the_icon_of_their_program() {
         let tmp = TempDir::new().unwrap();
         let marks = MarkFiles::in_dir(PathBuf::from("/marks"), 0);
-        let apps = [
-            installed(tmp.path(), "qol-shortcut-ff", "/usr/bin/firefox", "qol-own"),
-            installed(
-                tmp.path(),
-                "org.mozilla.firefox",
-                "/usr/bin/firefox %u",
-                "firefox",
+        let icons = tmp.path().join("icons");
+        let index = icons.join("hicolor/index.theme");
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        std::fs::write(
+            &index,
+            "[Icon Theme]\nDirectories=256x256/apps\n[256x256/apps]\nSize=256\nType=Fixed\n",
+        )
+        .unwrap();
+        for name in ["qolzz-script", "qolzz-shared"] {
+            let icon = icons.join(format!("hicolor/256x256/apps/{name}.png"));
+            std::fs::create_dir_all(icon.parent().unwrap()).unwrap();
+            std::fs::write(icon, "").unwrap();
+        }
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = bin.join("qolzz-script");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        let real = bin.join("qolzz-real-browser");
+        std::fs::write(&real, "").unwrap();
+        let alias = bin.join("qolzz-browser");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let shared = bin.join("qolzz-shared");
+        std::fs::write(&shared, "").unwrap();
+
+        let dir = tmp.path();
+        let entry = |stem: &str, body: &str| {
+            installed(dir, stem, &format!("[Desktop Entry]\nName={stem}\n{body}"))
+        };
+        let found = TargetIcons {
+            entries: [
+                entry("qol-shortcut-zfox", "Exec=/usr/bin/qolzz-fox\nIcon=qol-own\n"),
+                entry("org.zfox", "Exec=/usr/bin/qolzz-fox %u\nIcon=zfox\n"),
+                entry("qolzz-kitten", "Exec=kitten-launcher\nIcon=kitten-icon\n"),
+                entry("hidden-menu", "NoDisplay=true\nExec=qolzz-quiet\nIcon=quiet-icon\n"),
+                entry("gone", "Hidden=true\nExec=qolzz-gone\nIcon=gone-icon\n"),
+                entry(
+                    "qolzz-snap_qolzz-snap",
+                    "Exec=env BAMF_DESKTOP_FILE_HINT=/x.desktop /snap/bin/qolzz-snap %U\nIcon=/snap/icon.png\n",
+                ),
+                entry(
+                    "org.zink.Inkscape",
+                    "Exec=/usr/bin/flatpak run --branch=stable --command=qolzz-ink org.zink.Inkscape\nIcon=org.zink.Inkscape\n",
+                ),
+                entry("browser", "Exec=qolzz-real-browser\nIcon=browser-icon\n"),
+                entry("tool-a", "Exec=/opt/a/qolzz-tool\nIcon=a-tool\n"),
+                entry("tool-b", "Exec=/opt/b/qolzz-tool\nIcon=b-tool\n"),
+                entry(
+                    "act",
+                    "Exec=qolzz-act\nIcon=right\n[Desktop Action new]\nExec=qolzz-act --new\nIcon=wrong\n",
+                ),
+                entry("qolzz-shared", "Exec=qolzz-shared\nIcon=shared-entry\n"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            theme: IconTheme::from_dirs("hicolor", &[icons]),
+        };
+
+        let cases = [
+            ("program name", app("qolzz-fox"), "zfox"),
+            (
+                "program path",
+                path(Path::new("/opt/bin/qolzz-fox")),
+                "zfox",
             ),
-            installed(tmp.path(), "kitty", "kitty-launcher", "kitty-icon"),
+            ("entry file name", app("qolzz-kitten"), "kitten-icon"),
+            ("menu-hidden entry", app("qolzz-quiet"), "quiet-icon"),
+            ("hidden entry", app("qolzz-gone"), "/marks/app.svg"),
+            ("snap env prefix", app("qolzz-snap"), "/snap/icon.png"),
+            ("flatpak command", app("qolzz-ink"), "org.zink.Inkscape"),
+            ("symlink target", path(&alias), "browser-icon"),
+            (
+                "full path first",
+                path(Path::new("/opt/b/qolzz-tool")),
+                "b-tool",
+            ),
+            ("entry group only", app("qolzz-act"), "right"),
+            ("entry before theme", path(&shared), "shared-entry"),
+            ("theme icon", path(&script), "qolzz-script"),
+            ("nothing", app("qolzz-missing"), "/marks/app.svg"),
         ];
-
-        let by_program = icon_value(&app("firefox"), &marks, || &apps);
-        let by_path = icon_value(
-            &LauncherIcon::TargetApp(AppRef::Path {
-                path: "/opt/bin/firefox".into(),
-            }),
-            &marks,
-            || &apps,
-        );
-        let by_file_name = icon_value(&app("kitty"), &marks, || &apps);
-        let missing = icon_value(&app("gimp"), &marks, || &apps);
-
-        assert_eq!(by_program, "firefox");
-        assert_eq!(by_path, "firefox");
-        assert_eq!(by_file_name, "kitty-icon");
-        assert_eq!(missing, "/marks/app.svg");
+        for (case, icon, expected) in cases {
+            assert_eq!(icon_value(&icon, &marks, || &found), expected, "{case}");
+        }
     }
 
     fn entry(exec_args: &[&str]) -> LauncherEntry {
