@@ -4,9 +4,14 @@ use std::ptr::null_mut;
 
 use qol_platform::native::com::{Apartment, ComApartment};
 use qol_platform::native::wide::wide_nul;
+use windows::core::HSTRING;
+use windows::Win32::Foundation::SIZE;
+use windows::Win32::UI::Shell::{
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY,
+};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDIBits, GetObjectW,
+    SelectObject, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
 };
 use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows_sys::Win32::UI::Shell::{
@@ -34,8 +39,12 @@ impl AppIconPlatform for Platform {
         encode_png(&image?)
     }
 
-    fn icon_png_for_bundle_id(&self, _bundle_id: &str, _size: usize) -> Option<Vec<u8>> {
-        None
+    fn icon_png_for_bundle_id(&self, bundle_id: &str, size: usize) -> Option<Vec<u8>> {
+        if bundle_id.is_empty() {
+            return None;
+        }
+        let _com = ComApartment::enter(Apartment::SingleThreaded);
+        encode_png(&apps_folder_icon(bundle_id, size)?)
     }
 
     fn icon_for_pid(&self, pid: i32, size: usize) -> Option<RgbaImage> {
@@ -67,6 +76,56 @@ fn extract_icon(path: &[u16], index: i32, size: usize) -> Option<HICON> {
     let result =
         unsafe { SHDefExtractIconW(path.as_ptr(), index, 0, &mut icon, null_mut(), size as u32) };
     (result >= 0 && !icon.is_null()).then_some(icon)
+}
+
+fn apps_folder_icon(app_user_model_id: &str, size: usize) -> Option<RgbaImage> {
+    let side = i32::try_from(size).ok()?;
+    let parsing_name = HSTRING::from(format!(r"shell:AppsFolder\{app_user_model_id}"));
+    let factory: IShellItemImageFactory =
+        unsafe { SHCreateItemFromParsingName(&parsing_name, None) }.ok()?;
+    let bitmap = unsafe { factory.GetImage(SIZE { cx: side, cy: side }, SIIGBF_ICONONLY) }.ok()?;
+    let image = bitmap_pixels(bitmap.0);
+    unsafe { DeleteObject(bitmap.0) };
+    image
+}
+
+fn bitmap_pixels(bitmap: HBITMAP) -> Option<RgbaImage> {
+    let mut header: BITMAP = unsafe { std::mem::zeroed() };
+    let read = unsafe {
+        GetObjectW(
+            bitmap,
+            std::mem::size_of::<BITMAP>() as i32,
+            (&mut header as *mut BITMAP).cast(),
+        )
+    };
+    let width = header.bmWidth;
+    let height = header.bmHeight.checked_abs()?;
+    if read == 0 || width <= 0 || height == 0 {
+        return None;
+    }
+    let mut info = top_down_info(width, height);
+    let mut bgra = vec![0u8; usize::try_from(width).ok()? * usize::try_from(height).ok()? * 4];
+    let dc = unsafe { CreateCompatibleDC(null_mut()) };
+    if dc.is_null() {
+        return None;
+    }
+    let lines = unsafe {
+        GetDIBits(
+            dc,
+            bitmap,
+            0,
+            height as u32,
+            bgra.as_mut_ptr().cast(),
+            &mut info,
+            DIB_RGB_COLORS,
+        )
+    };
+    unsafe { DeleteDC(dc) };
+    (lines == height).then(|| RgbaImage {
+        data: rgba_from_bgra(bgra),
+        width: width as usize,
+        height: height as usize,
+    })
 }
 
 fn shell_icon(path: &Path, size: usize) -> Option<HICON> {
@@ -135,22 +194,7 @@ fn encode_png(image: &RgbaImage) -> Option<Vec<u8>> {
 
 fn render_icon(icon: HICON, size: usize) -> Option<RgbaImage> {
     let side = i32::try_from(size).ok()?;
-    let info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: side,
-            biHeight: -side,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
-            biSizeImage: 0,
-            biXPelsPerMeter: 0,
-            biYPelsPerMeter: 0,
-            biClrUsed: 0,
-            biClrImportant: 0,
-        },
-        bmiColors: [unsafe { std::mem::zeroed() }],
-    };
+    let info = top_down_info(side, side);
     let dc = unsafe { CreateCompatibleDC(null_mut()) };
     if dc.is_null() {
         return None;
@@ -175,6 +219,25 @@ fn render_icon(icon: HICON, size: usize) -> Option<RgbaImage> {
         width: size,
         height: size,
     })
+}
+
+fn top_down_info(width: i32, height: i32) -> BITMAPINFO {
+    BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        },
+        bmiColors: [unsafe { std::mem::zeroed() }],
+    }
 }
 
 fn rgba_from_bgra(mut pixels: Vec<u8>) -> Vec<u8> {
