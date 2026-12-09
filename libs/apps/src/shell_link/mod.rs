@@ -297,7 +297,7 @@ fn environment_target(mut extra: &[u8]) -> Option<String> {
     }
 }
 
-fn expand_environment(raw: &str, env: impl Fn(&str) -> Option<String>) -> Option<String> {
+pub fn expand_environment(raw: &str, env: impl Fn(&str) -> Option<String>) -> Option<String> {
     let mut expanded = String::new();
     let mut rest = raw;
     while let Some(start) = rest.find('%') {
