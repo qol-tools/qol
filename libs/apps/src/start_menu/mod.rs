@@ -14,9 +14,13 @@ mod platform;
 pub use platform::program_roots;
 
 pub fn scan_start_menu_root(root: &AppRoot) -> Vec<AppEntry> {
+    entries_from_shortcuts(&shortcut_paths(root))
+}
+
+pub fn shortcut_paths(root: &AppRoot) -> Vec<PathBuf> {
     let mut shortcuts = platform::shortcut_paths(root);
     shortcuts.sort();
-    entries_from_shortcuts(&shortcuts)
+    shortcuts
 }
 
 pub fn is_start_menu_shortcut(path: &Path) -> bool {

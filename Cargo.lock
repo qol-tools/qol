@@ -6428,6 +6428,7 @@ dependencies = [
  "png 0.17.16",
  "qol-platform",
  "qol-process",
+ "windows 0.61.3",
  "windows-sys 0.59.0",
  "workspace-hack",
 ]
