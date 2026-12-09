@@ -81,7 +81,7 @@ jobs:
 
       - name: Install cargo-nextest
         if: steps.rust_setup.outputs.build-cache-hit != 'true'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6
         with:
           tool: cargo-nextest@0.9.143
 
