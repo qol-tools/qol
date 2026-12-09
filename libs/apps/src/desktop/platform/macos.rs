@@ -14,4 +14,8 @@ impl DesktopPlatform for Platform {
     fn app_roots(&self) -> Vec<AppRoot> {
         Vec::new()
     }
+
+    fn data_dirs(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
 }

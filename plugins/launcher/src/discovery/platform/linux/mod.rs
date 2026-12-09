@@ -44,7 +44,7 @@ pub fn app_face(entry: &AppEntry) -> AppFace {
         return AppFace::default();
     };
     AppFace {
-        icon: field("Icon=").and_then(|name| icons::icon_path(&name)),
+        icon: field("Icon=").and_then(|name| qol_apps::icon_theme::icon_path(&name)),
         description: description(&field),
     }
 }

@@ -5,6 +5,7 @@ use crate::AppRoot;
 trait DesktopPlatform {
     fn cache_dir(&self) -> Option<PathBuf>;
     fn app_roots(&self) -> Vec<AppRoot>;
+    fn data_dirs(&self) -> Vec<PathBuf>;
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -31,4 +32,8 @@ pub(super) fn cache_dir() -> Option<PathBuf> {
 
 pub(super) fn app_roots() -> Vec<AppRoot> {
     imp::Platform.app_roots()
+}
+
+pub(super) fn data_dirs() -> Vec<PathBuf> {
+    imp::Platform.data_dirs()
 }
