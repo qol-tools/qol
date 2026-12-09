@@ -691,20 +691,52 @@ export const saidOf = (stdout: string): unknown[] | undefined => {
   }
 }
 
+const CONVERSATION_ID = /^[A-Za-z0-9-]+$/
+
+export const earlierConversation = (conversations: string, agentId: string, transcript: unknown): string | undefined => {
+  const tail = `/subagents/agent-${agentId}.jsonl`
+  if (typeof transcript !== 'string' || !transcript.startsWith(`${conversations}/`) || !transcript.endsWith(tail)) return undefined
+  const session = transcript.slice(conversations.length + 1, -tail.length)
+  return CONVERSATION_ID.test(session) ? `${conversations}/${session}.jsonl` : undefined
+}
+
+const earlierRead = new Map<string, string | undefined>()
+
+const recordedConversation = async ($: EngineInterface, conversations: string, agentId: string): Promise<string | undefined> => {
+  if (earlierRead.has(agentId)) return earlierRead.get(agentId)
+  const record = await recordRun($, 'show', ['--agent-id', agentId]).catch(() => undefined)
+  if (record === undefined) return undefined
+  const parts: unknown[] = Array.isArray(record.parts) ? record.parts : []
+  const found = parts
+    .map(part => (part ?? {}) as { agent_id?: unknown; transcript?: unknown })
+    .map(part => (part.agent_id === agentId ? earlierConversation(conversations, agentId, part.transcript) : undefined))
+    .find(one => one !== undefined)
+  earlierRead.set(agentId, found)
+  return found
+}
+
+const forkFileOf = (conversation: string, agentId: string): string => `${conversation.slice(0, -'.jsonl'.length)}/subagents/agent-${agentId}.jsonl`
+
 const saidOnDisk = async ($: EngineInterface, agentId: string): Promise<unknown[] | undefined> => {
   const program = await $.env.get('QOL_CLI_SESSIONS')
   const conversations = await $.env.get('QOL_SWITCHBOARD_CONVERSATIONS')
   if (program === undefined || program === '' || conversations === undefined || conversations === '' || !ID.test(agentId)) return undefined
-  const session = await $.session.id()
-  const stat = await $.fs.stat(`${conversations}/${session}/subagents/agent-${agentId}.jsonl`).catch(() => undefined)
-  if (stat === undefined || stat.size === 0) return undefined
+  let conversation = `${conversations}/${await $.session.id()}.jsonl`
+  let stat = await $.fs.stat(forkFileOf(conversation, agentId)).catch(() => undefined)
+  if (stat === undefined || stat.size === 0) {
+    const earlier = await recordedConversation($, conversations, agentId)
+    if (earlier === undefined) return undefined
+    stat = await $.fs.stat(forkFileOf(earlier, agentId)).catch(() => undefined)
+    if (stat === undefined || stat.size === 0) return undefined
+    conversation = earlier
+  }
   const reader = await $.fs.stat(program).catch(() => undefined)
-  const stamp = `${stat.size}:${stat.mtimeMs}:${reader?.mtimeMs ?? 0}`
+  const stamp = `${conversation}:${stat.size}:${stat.mtimeMs}:${reader?.mtimeMs ?? 0}`
   const known = saidRead.get(agentId)
   if (known?.stamp === stamp) return known.rows
   const ran = await $.process.run([program, 'sessions', 'switchboard', 'hook', 'fork-said'], {
     cwd: folderOf(program),
-    stdin: JSON.stringify({ conversation: `${conversations}/${session}.jsonl`, id: agentId, rows: SAID_ROWS }),
+    stdin: JSON.stringify({ conversation, id: agentId, rows: SAID_ROWS }),
     timeoutMs: STATES_TIMEOUT_MS,
   })
   const rows = ran.exitCode === 0 ? saidOf(ran.stdout) : undefined
@@ -1781,9 +1813,15 @@ export const recentlyClosed = (list: Entry[]): Entry[] => {
 }
 
 const reopen = async ($: EngineInterface, entry: Entry, agentId: string): Promise<void> => {
-  if (!isEnded(entry)) return
-  await change($, list => list.map(one => (one.agentId === agentId && one.successor === undefined ? { ...unstopped(one), isDismissed: false } : one)))
-  if (entry.key !== undefined) await recordRun($, 'resume', ['--key', entry.key])
+  if (isEnded(entry)) await change($, list => list.map(one => (one.agentId === agentId && one.successor === undefined ? { ...unstopped(one), isDismissed: false } : one)))
+  await recordRun($, 'resume', ['--key', keyOf(entry)])
+}
+
+const namedOrClosed = (list: Entry[], fork: string): Entry | undefined => {
+  const found = addressed(list, fork)
+  if (found !== undefined) return found
+  const closed = [...list].reverse().find(one => keyOf(one) === fork)
+  return closed === undefined ? undefined : addressed(list, closed.agentId)
 }
 
 export const reachable = (list: Entry[]): Entry[] => {
@@ -4289,7 +4327,7 @@ const again = async ($: EngineInterface, fork: Entry, message: string | undefine
 }
 
 export const resumeFork = async ($: EngineInterface, fork: string, isContinued = false): Promise<Resumed> => {
-  let target = addressed(await read($, board), fork)
+  let target = namedOrClosed(await read($, board), fork)
   if (target === undefined) {
     const adopted = await adoptFork($, fork, false).catch(() => undefined)
     if (adopted === undefined) return { isResumed: false, reason: `No fork is named ${fork}: call sessions_closed for it.` }
@@ -4298,14 +4336,16 @@ export const resumeFork = async ($: EngineInterface, fork: string, isContinued =
   if (isContinued) {
     const sent = await sendTo($, target, RESUMED)
     if (!sent.isDelivered) return { isResumed: false, reason: `The fork ${sent.agentId} did not take the message: ${printable(String(sent.reason ?? 'not delivered'))}` }
+    await reopen($, target, sent.agentId)
     return { isResumed: true, text: `Resumed as ${keyName(target.name)}, agent id ${sent.agentId}: it carries on its work from where it stopped.` }
   }
   if ((await headlessAccount($, target.agentId)) !== undefined) return { isResumed: true, text: `${keyName(target.name)} runs headless on another account, so it has no agent list entry: nothing was sent, and a message to it runs its next turn.` }
   const agents: unknown = await $.agent.list().catch(() => [])
   const isHeld = listedAgents(agents).has(target.agentId)
-  if (isHeld) return { isResumed: true, text: `${keyName(target.name)} is already in the agent list, agent id ${target.agentId}: nothing was sent.` }
+  if (isHeld && !isEnded(target)) return { isResumed: true, text: `${keyName(target.name)} is already in the agent list, agent id ${target.agentId}: nothing was sent.` }
   const sent = await sendTo($, target, WAIT_FOR_USER, holdingVia($, direct($), RESTARTED_REPLY, isCut(target)))
   if (!sent.isDelivered) return { isResumed: false, reason: `The fork ${sent.agentId} did not come back: ${printable(String(sent.reason ?? 'not delivered'))}` }
+  await reopen($, target, sent.agentId)
   return { isResumed: true, text: `Resumed as ${keyName(target.name)}, agent id ${sent.agentId}: it is back in the agent list, and the plugin answered its turn, so no model ran.` }
 }
 

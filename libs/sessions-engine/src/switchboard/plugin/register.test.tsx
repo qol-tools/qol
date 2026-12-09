@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, metaPaths } from '../hooks/register'
+import { backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, earlierConversation, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -1773,6 +1773,52 @@ test('continuing a fork prompts it to carry on its work', async ($, on) => {
   const plain = await $.tool.call({ tool: 'mcp__qol-switchboard__resume_session', fork: 'a1-fork', agentId: 'b1' })
   expect(String(plain.deny)).toContain('Only the switchboard resumes, continues, opens or closes')
   expect(sent).toHaveLength(1)
+})
+
+test('a fork closed by mistake comes back by its key, continued or only reopened, and its row and record lose the closed mark so a restart brings it back', async ($, on) => {
+  const calls: string[][] = []
+  const sent: any[] = []
+  const store = new Map<string, unknown>()
+  engine(on, sent, [], [], store)
+  recordEngine(on, calls)
+  on('agent.list', () => ({ value: [] }))
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
+  const close = async (key: string) => {
+    await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: `${key} hi` })
+    await $.command.run({ command: 'close-fork', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
+    await settle()
+  }
+  const row = (agentId: string) => (store.get('board:switchboard-session') as (Row & { isDone?: boolean; isClosed?: boolean })[]).find(one => one.agentId === agentId)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a1', 'one-fork: one')
+  await spawn($, 'b1', 'two-fork: two')
+  await deliver($, notification('a1', 'one-fork: one', 'All finished.'))
+  await deliver($, notification('b1', 'two-fork: two', 'All finished.'))
+  await close('one-fork')
+  await close('two-fork')
+  expect(verbs(calls, 'done')).toHaveLength(2)
+  expect(row('a1')).toMatchObject({ isDone: true, isDismissed: true })
+
+  const continued = await $.tool.call({ tool: 'mcp__qol-switchboard__resume_session', fork: 'one-fork', continue: true })
+  expect(String(continued.result)).toContain('carries on its work')
+  expect(sent.at(-1)).toMatchObject({ to: 'a1', text: expect.stringContaining('Carry on your work from where you stopped.') })
+  const reopened = await $.tool.call({ tool: 'mcp__qol-switchboard__resume_session', fork: 'two-fork' })
+  expect(String(reopened.result)).toContain('back in the agent list')
+  expect(sent.at(-1)).toMatchObject({ to: 'b1', text: 'Brought back for the user.' })
+  await settle()
+
+  expect(verbs(calls, 'resume')).toEqual(expect.arrayContaining([['resume', '--key', 'one-fork'], ['resume', '--key', 'two-fork']]))
+  for (const agentId of ['a1', 'b1']) {
+    expect(row(agentId)?.isDismissed).toBe(false)
+    expect(row(agentId)?.isDone).toBeUndefined()
+    expect(row(agentId)?.isClosed).toBeUndefined()
+  }
+  const board = String((await $.tool.call({ tool: 'mcp__qol-switchboard__fork_board' })).result)
+  expect(board).not.toContain('(done, agent id a1)')
+  expect(board).not.toContain('(done, agent id b1)')
 })
 
 test('a hold whose turn never ran or ended early never answers a later real turn', async ($, on) => {
@@ -5915,6 +5961,50 @@ test('a fork with a transcript on disk shows its tail, and Claude Code is never 
   expect(await forkChat($, panes)).toEqual(['pick one', 'Amber or teal?', 'Teal it is.'])
   expect(wholeReads).toBe(0)
   await ui.unmount()
+})
+
+test('a fork whose transcript sits under an earlier switchboard conversation shows its chat from the transcript its record names', async ($, on) => {
+  const panes: string[] = []
+  engine(on, [], panes)
+  on('clock.after', () => ({ value: undefined }))
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
+  const env: Record<string, string> = { QOL_CLI_SESSIONS: '/bin/qol-cli-sessions', QOL_SWITCHBOARD_CONVERSATIONS: '/conv' }
+  on('env.get', (_: unknown, e: { name: string }) => ({ value: env[e.name] }))
+  on('session.messages', () => ({ value: { deny: 'no agent holds the id' } }))
+  const earlier = '/conv/older-1/subagents/agent-a8.jsonl'
+  on('fs.stat', (_: unknown, e: { path: string }) => ({ value: e.path === earlier ? { size: 10, mtimeMs: 5 } : { size: 0, mtimeMs: 0 } }))
+  const record = { key: 'asking-fork', friendly: 'asks', cwd: '/work', created_ms: 1, parts: [{ n: 1, agent_id: 'a8', transcript: earlier, started_ms: 1 }] }
+  const asked: string[] = []
+  const saved: unknown[] = [{ role: 'user', text: fromUser('pick one') }, { role: 'assistant', text: 'Amber or teal?' }]
+  on('process.run', (_: unknown, e: { argv: string[]; init?: { stdin?: string } }) => {
+    const words = e.argv.slice(1).join(' ')
+    if (words === 'sessions switchboard hook fork-said') {
+      asked.push(String(JSON.parse(e.init?.stdin ?? '{}').conversation))
+      return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify(saved) } }
+    }
+    if (words === 'sessions record show --agent-id a8') return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify(record) } }
+    return { value: NO_RECORD }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await deliver($, notification('a8', 'asking-fork: asks', 'Which colour, amber or teal?'), 'task-notification')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'asking-fork hi' })
+  await settle()
+  expect(await forkChat($, panes)).toEqual(['pick one', 'Amber or teal?'])
+  expect(asked.at(-1)).toBe('/conv/older-1.jsonl')
+  await ui.unmount()
+})
+
+test('only a transcript under the conversations folder, in a plain conversation folder, names an earlier conversation', () => {
+  expect(earlierConversation('/conv', 'a8', '/conv/older-1/subagents/agent-a8.jsonl')).toBe('/conv/older-1.jsonl')
+  expect(earlierConversation('/conv', 'a8', '/elsewhere/older-1/subagents/agent-a8.jsonl')).toBeUndefined()
+  expect(earlierConversation('/conv', 'a8', '/conv/../x/subagents/agent-a8.jsonl')).toBeUndefined()
+  expect(earlierConversation('/conv', 'a8', '/conv/older-1/subagents/agent-b9.jsonl')).toBeUndefined()
+  expect(earlierConversation('/conv', 'a8', 7)).toBeUndefined()
 })
 
 const killedHold = (taskId: string) =>
