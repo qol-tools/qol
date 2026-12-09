@@ -19,7 +19,7 @@ pub(super) struct Component {
 pub(super) fn component(desktop_id: &str) -> Option<Component> {
     static INDEX: OnceLock<HashMap<String, PathBuf>> = OnceLock::new();
     let path = INDEX
-        .get_or_init(|| index(&super::icons::data_dirs()))
+        .get_or_init(|| index(&qol_apps::desktop::xdg_data_dirs()))
         .get(desktop_id)?;
     read(&fs::read_to_string(path).ok()?)
 }

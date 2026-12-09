@@ -40,6 +40,29 @@ impl DesktopPlatform for Platform {
         roots.retain(|root| root.path.is_dir());
         roots
     }
+
+    fn data_dirs(&self) -> Vec<PathBuf> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let mut dirs = Vec::new();
+        if let Some(data_home) = std::env::var_os("XDG_DATA_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join(".local/share")))
+        {
+            dirs.push(data_home);
+        }
+        let shared = std::env::var("XDG_DATA_DIRS")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
+        dirs.extend(
+            shared
+                .split(':')
+                .filter(|dir| !dir.is_empty())
+                .map(PathBuf::from),
+        );
+        dirs
+    }
 }
 
 fn xdg_app_dirs() -> Vec<PathBuf> {

@@ -6428,6 +6428,7 @@ dependencies = [
  "png 0.17.16",
  "qol-platform",
  "qol-process",
+ "windows 0.61.3",
  "windows-sys 0.59.0",
  "workspace-hack",
 ]
@@ -6442,9 +6443,11 @@ dependencies = [
  "plist",
  "qol-config",
  "qol-conventions",
+ "qol-desktop-settings",
  "qol-platform",
  "qol-plugin-api",
  "qol-process",
+ "qol-sync",
  "serde",
  "shell-words",
  "tempfile",
@@ -7038,7 +7041,6 @@ dependencies = [
  "qol-color",
  "qol-config",
  "qol-conventions",
- "qol-desktop-settings",
  "qol-frecency",
  "qol-fs",
  "qol-gpui",
@@ -8983,10 +8985,11 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.150"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
  "indexmap",
  "itoa",
  "memchr",

@@ -2,12 +2,69 @@ use super::super::icon::{LauncherIcon, MarkFiles};
 use super::super::LauncherEntry;
 use crate::shortcuts::model::{AppRef, ShortcutAction};
 use anyhow::{Context, Result};
+use qol_apps::InstalledApp;
 use qol_theme::Mark;
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const ICON_FILE: &str = "icon";
 const ICON_PIXELS: u32 = 1024;
+const ICON_SOURCE_KEY: &str = "QoLIconSource";
+const ICON_TARGET_KEY: &str = "QoLIconTarget";
+
+struct Inventory {
+    apps: OnceCell<Vec<InstalledApp>>,
+    export_dir: PathBuf,
+}
+
+impl Inventory {
+    fn installed(export_dir: &Path) -> Self {
+        Self {
+            apps: OnceCell::new(),
+            export_dir: export_dir.to_path_buf(),
+        }
+    }
+
+    fn apps(&self) -> &[InstalledApp] {
+        self.apps.get_or_init(|| installed_apps(&self.export_dir))
+    }
+}
+
+fn installed_apps(export_dir: &Path) -> Vec<InstalledApp> {
+    let roots: Vec<PathBuf> = qol_apps::macos_launcher_roots()
+        .into_iter()
+        .map(|root| root.path)
+        .collect();
+    let exported = [
+        export_dir.to_path_buf(),
+        std::fs::canonicalize(export_dir).unwrap_or_else(|_| export_dir.to_path_buf()),
+    ];
+    let mut apps = qol_apps::macos_installed_apps(&roots, qol_apps::Spotlight::Roots(&roots));
+    apps.retain(|app| !exported.iter().any(|dir| app.path.starts_with(dir)));
+    apps
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct IconRecord {
+    source: String,
+    target: String,
+}
+
+enum BundleIcon {
+    Resolved { png: Vec<u8>, record: IconRecord },
+    Kept(IconRecord),
+    Mark(Mark),
+}
+
+impl BundleIcon {
+    fn record(&self) -> Option<&IconRecord> {
+        match self {
+            BundleIcon::Resolved { record, .. } | BundleIcon::Kept(record) => Some(record),
+            BundleIcon::Mark(_) => None,
+        }
+    }
+}
 
 pub(super) fn sync(entries: &[LauncherEntry], target: &Path, marks: &MarkFiles) -> Result<()> {
     let dir = apps_dir()?;
@@ -16,13 +73,14 @@ pub(super) fn sync(entries: &[LauncherEntry], target: &Path, marks: &MarkFiles) 
 
     let app_names = app_dirnames(entries);
     let expected: HashSet<String> = app_names.values().cloned().collect();
+    let inventory = Inventory::installed(&dir);
 
     for entry in entries {
         let Some(app_name) = app_names.get(&entry.file_stem) else {
             continue;
         };
         let app_dir = dir.join(app_name);
-        write_app_bundle(&app_dir, entry, target, marks)?;
+        write_app_bundle(&app_dir, entry, target, marks, &inventory)?;
     }
 
     clean_stale(&dir, &expected)?;
@@ -87,6 +145,7 @@ fn write_app_bundle(
     entry: &LauncherEntry,
     target: &Path,
     marks: &MarkFiles,
+    inventory: &Inventory,
 ) -> Result<()> {
     if build_shortcut_script(entry).is_none() {
         super::verify_target(entry, target)?;
@@ -96,11 +155,16 @@ fn write_app_bundle(
     let resources_dir = contents_dir.join("Resources");
     let run_path = macos_dir.join("run");
     let plist_path = contents_dir.join("Info.plist");
-    let icon_path = resources_dir.join(format!("{ICON_FILE}.icns"));
+    let icon_path = bundle_icon_path(app_dir);
 
+    let bundle_icon = bundle_icon(&entry.icon, app_dir, inventory);
     let expected_script = build_script(target, entry);
-    let expected_plist = build_info_plist(entry, launcher_icon(&entry.icon, marks).as_deref());
-    let expected_icon = icon_png(&entry.icon, marks).map(|png| icns(&png));
+    let expected_plist = build_info_plist(
+        entry,
+        launcher_icon(&entry.icon, marks).as_deref(),
+        bundle_icon.record(),
+    );
+    let expected_icon = icon_png(bundle_icon, marks).map(|png| icns(&png));
 
     if file_matches(&run_path, &expected_script)
         && file_matches(&plist_path, &expected_plist)
@@ -122,30 +186,101 @@ fn write_app_bundle(
     Ok(())
 }
 
-fn icon_png(icon: &LauncherIcon, marks: &MarkFiles) -> Option<Vec<u8>> {
-    let mark = match icon {
-        LauncherIcon::Mark(mark) => *mark,
-        LauncherIcon::TargetApp(app) => match target_app_png(app) {
-            Some(png) => return Some(png),
-            None => Mark::App,
-        },
+fn icon_png(icon: BundleIcon, marks: &MarkFiles) -> Option<Vec<u8>> {
+    match icon {
+        BundleIcon::Resolved { png, .. } => Some(png),
+        BundleIcon::Kept(_) => None,
+        BundleIcon::Mark(mark) => super::raster::svg_png(&marks.entry_svg(mark), ICON_PIXELS),
+    }
+}
+
+fn bundle_icon(icon: &LauncherIcon, app_dir: &Path, inventory: &Inventory) -> BundleIcon {
+    let app = match icon {
+        LauncherIcon::Mark(mark) => return BundleIcon::Mark(*mark),
+        LauncherIcon::TargetApp(app) => app,
     };
-    super::raster::svg_png(&marks.entry_svg(mark), ICON_PIXELS)
+    let target = target_key(app);
+    if let Some(source) = resolve_bundle(app, inventory) {
+        if let Some(png) = qol_app_icon::icon_png_for_path(&source, ICON_PIXELS as usize) {
+            let record = IconRecord {
+                source: source.display().to_string(),
+                target,
+            };
+            return BundleIcon::Resolved { png, record };
+        }
+    }
+    match recorded_icon(app_dir) {
+        Some(record) if record.target == target => BundleIcon::Kept(record),
+        Some(_) | None => BundleIcon::Mark(Mark::App),
+    }
+}
+
+fn target_key(app: &AppRef) -> String {
+    match app {
+        AppRef::BundleId { id } => format!("bundle_id:{id}"),
+        AppRef::Path { path } => format!("path:{path}"),
+        AppRef::Name { name } => format!("name:{name}"),
+    }
+}
+
+fn bundle_icon_path(app_dir: &Path) -> PathBuf {
+    app_dir
+        .join("Contents/Resources")
+        .join(format!("{ICON_FILE}.icns"))
+}
+
+fn recorded_icon(app_dir: &Path) -> Option<IconRecord> {
+    if !bundle_icon_path(app_dir).is_file() {
+        return None;
+    }
+    let plist = plist::Value::from_file(app_dir.join("Contents/Info.plist")).ok()?;
+    let dictionary = plist.as_dictionary()?;
+    let string = |key: &str| {
+        dictionary
+            .get(key)
+            .and_then(plist::Value::as_string)
+            .map(str::to_string)
+    };
+    Some(IconRecord {
+        source: string(ICON_SOURCE_KEY)?,
+        target: string(ICON_TARGET_KEY)?,
+    })
+}
+
+fn resolve_bundle(app: &AppRef, inventory: &Inventory) -> Option<PathBuf> {
+    match app {
+        AppRef::BundleId { id } => bundle_for_id(id),
+        AppRef::Path { path } => resolve_path(Path::new(path), inventory),
+        AppRef::Name { name } if Path::new(name).is_absolute() => {
+            resolve_path(Path::new(name), inventory)
+        }
+        AppRef::Name { name } => {
+            qol_apps::macos_app_named(inventory.apps(), name).map(|app| app.path.clone())
+        }
+    }
+}
+
+fn resolve_path(path: &Path, inventory: &Inventory) -> Option<PathBuf> {
+    qol_apps::macos_enclosing_bundle(path).or_else(|| {
+        qol_apps::macos_app_for_program(inventory.apps(), path).map(|app| app.path.clone())
+    })
+}
+
+fn bundle_for_id(bundle_id: &str) -> Option<PathBuf> {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::NSString;
+
+    objc2::rc::autoreleasepool(|_pool| {
+        let url = NSWorkspace::sharedWorkspace()
+            .URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle_id))?;
+        Some(PathBuf::from(url.path()?.to_string()))
+    })
 }
 
 fn launcher_icon(icon: &LauncherIcon, marks: &MarkFiles) -> Option<PathBuf> {
     match icon {
         LauncherIcon::Mark(mark) => Some(marks.path(*mark)),
         LauncherIcon::TargetApp(_) => None,
-    }
-}
-
-fn target_app_png(app: &AppRef) -> Option<Vec<u8>> {
-    let size = ICON_PIXELS as usize;
-    match app {
-        AppRef::Path { path } => qol_app_icon::icon_png_for_path(Path::new(path), size),
-        AppRef::BundleId { id } => qol_app_icon::icon_png_for_bundle_id(id, size),
-        AppRef::Name { .. } => None,
     }
 }
 
@@ -175,15 +310,23 @@ fn is_executable(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn build_info_plist(entry: &LauncherEntry, launcher_icon: Option<&Path>) -> String {
+fn build_info_plist(
+    entry: &LauncherEntry,
+    launcher_icon: Option<&Path>,
+    icon_record: Option<&IconRecord>,
+) -> String {
     let name = xml_escape(&entry.display_name);
-    let launcher_icon = launcher_icon.map_or(String::new(), |path| {
-        format!(
-            "<key>{}</key><string>{}</string>\n",
+    let mut extra_keys = String::new();
+    if let Some(path) = launcher_icon {
+        extra_keys.push_str(&plist_string(
             qol_apps::LAUNCHER_ICON_KEY,
-            xml_escape(&path.display().to_string())
-        )
-    });
+            &path.display().to_string(),
+        ));
+    }
+    if let Some(record) = icon_record {
+        extra_keys.push_str(&plist_string(ICON_SOURCE_KEY, &record.source));
+        extra_keys.push_str(&plist_string(ICON_TARGET_KEY, &record.target));
+    }
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -201,8 +344,12 @@ fn build_info_plist(entry: &LauncherEntry, launcher_icon: Option<&Path>) -> Stri
          {}\
          </dict>\n\
          </plist>\n",
-        ICON_FILE, name, name, entry.bundle_id, launcher_icon
+        ICON_FILE, name, name, entry.bundle_id, extra_keys
     )
+}
+
+fn plist_string(key: &str, value: &str) -> String {
+    format!("<key>{}</key><string>{}</string>\n", key, xml_escape(value))
 }
 
 fn write_executable(path: &Path, script: &str) -> Result<()> {
@@ -336,6 +483,30 @@ mod tests {
             shortcut_action: Some(action),
             icon: LauncherIcon::Mark(Mark::Qol),
             window_class: None,
+        }
+    }
+
+    fn no_apps() -> Inventory {
+        fixed_inventory(Vec::new())
+    }
+
+    fn fixed_inventory(apps: Vec<InstalledApp>) -> Inventory {
+        Inventory {
+            apps: OnceCell::from(apps),
+            export_dir: PathBuf::new(),
+        }
+    }
+
+    fn write_fake_bundle(path: &Path, plist: &str, executable: &str) {
+        std::fs::create_dir_all(path.join("Contents/MacOS")).unwrap();
+        std::fs::write(path.join("Contents/Info.plist"), plist).unwrap();
+        std::fs::write(path.join("Contents/MacOS").join(executable), "").unwrap();
+    }
+
+    fn launch_entry(app: AppRef) -> LauncherEntry {
+        LauncherEntry {
+            icon: LauncherIcon::TargetApp(app.clone()),
+            ..shortcut_entry(ShortcutAction::LaunchApp { app })
         }
     }
 
@@ -511,7 +682,7 @@ mod tests {
 
     #[test]
     fn info_plist_names_the_bundle_icon() {
-        assert!(build_info_plist(&entry("shortcut-a", "A"), None)
+        assert!(build_info_plist(&entry("shortcut-a", "A"), None, None)
             .contains("<key>CFBundleIconFile</key><string>icon</string>"));
     }
 
@@ -529,6 +700,7 @@ mod tests {
             }),
             &tmp.path().join("qol-tray"),
             &marks,
+            &no_apps(),
         )
         .unwrap();
 
@@ -609,6 +781,7 @@ mod tests {
             &entry("command-shortcuts-add", "Add Shortcut"),
             &binary,
             &MarkFiles::in_dir(tmp.path().join("marks"), 0),
+            &no_apps(),
         )
         .unwrap_err();
 
@@ -632,11 +805,174 @@ mod tests {
             }),
             &binary,
             &MarkFiles::in_dir(tmp.path().join("marks"), 0),
+            &no_apps(),
         )
         .unwrap();
 
         let script = std::fs::read_to_string(tmp.path().join("Contents/MacOS/run")).unwrap();
         assert!(script.starts_with("#!/bin/sh\nexec /usr/bin/open"));
+    }
+
+    #[test]
+    fn every_app_reference_resolves_to_the_app_bundle_it_names() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let foo = root.join("Foo.app");
+        let bar = root.join("Bar.app");
+        write_fake_bundle(
+            &foo,
+            "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>\
+             <key>CFBundleName</key><string>Foo</string>\
+             <key>CFBundleDisplayName</key><string>Foo Pro</string>\
+             <key>CFBundleExecutable</key><string>foo-bin</string>\
+             </dict></plist>",
+            "foo-bin",
+        );
+        write_fake_bundle(
+            &bar,
+            "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>\
+             <key>CFBundleName</key><string>Bar</string>\
+             </dict></plist>",
+            "bar",
+        );
+        let scripts = root.join("scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        for script in ["bar.sh", "foo-bin", "other.sh"] {
+            std::fs::write(scripts.join(script), "#!/bin/sh\n").unwrap();
+        }
+        let foo_binary = foo.join("Contents/MacOS/foo-bin");
+        let link = root.join("foo-link");
+        std::os::unix::fs::symlink(&foo_binary, &link).unwrap();
+        let inventory = fixed_inventory(qol_apps::macos_inventory_from_paths(
+            [foo.clone(), bar.clone()],
+            std::slice::from_ref(&root),
+        ));
+        let path = |path: &Path| AppRef::Path {
+            path: path.display().to_string(),
+        };
+        let name = |name: &str| AppRef::Name {
+            name: name.to_string(),
+        };
+
+        let cases = [
+            (path(&foo), Some(&foo)),
+            (path(&foo_binary), Some(&foo)),
+            (path(&link), Some(&foo)),
+            (path(&scripts.join("bar.sh")), Some(&bar)),
+            (path(&scripts.join("foo-bin")), Some(&foo)),
+            (path(&scripts.join("other.sh")), None),
+            (path(&root.join("Gone.app/Contents/MacOS/gone")), None),
+            (name("Foo"), Some(&foo)),
+            (name("foo pro"), Some(&foo)),
+            (name("BAR.app"), Some(&bar)),
+            (name(&foo_binary.display().to_string()), Some(&foo)),
+            (name("Baz"), None),
+        ];
+        for (app, expected) in cases {
+            assert_eq!(
+                resolve_bundle(&app, &inventory).as_ref(),
+                expected,
+                "app: {app:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unresolvable_target_keeps_the_last_good_icon_of_the_same_target() {
+        let missing = AppRef::Path {
+            path: "/a/b/missing-tool".to_string(),
+        };
+        let other = AppRef::Name {
+            name: "Other".to_string(),
+        };
+        let good = b"GOOD".to_vec();
+        let record = |app: &AppRef| IconRecord {
+            source: "/a/Tool.app".to_string(),
+            target: target_key(app),
+        };
+        let cases = [
+            ("nothing recorded", None, false, false),
+            ("same target recorded", Some(record(&missing)), true, true),
+            ("other target recorded", Some(record(&other)), true, false),
+            ("record without icon", Some(record(&missing)), false, false),
+        ];
+        for (label, recorded, with_icon, keeps) in cases {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let marks = MarkFiles::in_dir(tmp.path().join("marks"), 0);
+            let app_dir = tmp.path().join("Tool.app");
+            let entry = launch_entry(missing.clone());
+            let icon_path = bundle_icon_path(&app_dir);
+            std::fs::create_dir_all(icon_path.parent().unwrap()).unwrap();
+            if let Some(record) = &recorded {
+                std::fs::write(
+                    app_dir.join("Contents/Info.plist"),
+                    build_info_plist(&entry, None, Some(record)),
+                )
+                .unwrap();
+            }
+            if with_icon {
+                std::fs::write(&icon_path, &good).unwrap();
+            }
+
+            write_app_bundle(
+                &app_dir,
+                &entry,
+                &tmp.path().join("qol-tray"),
+                &marks,
+                &no_apps(),
+            )
+            .unwrap();
+
+            let icon = std::fs::read(&icon_path).unwrap();
+            let kept = recorded_icon(&app_dir);
+            if keeps {
+                assert_eq!(icon, good, "{label}");
+                assert_eq!(kept, recorded, "{label}");
+                continue;
+            }
+            let mark = icns(&icon_png(BundleIcon::Mark(Mark::App), &marks).unwrap());
+            assert_eq!(icon, mark, "{label}");
+            assert_eq!(kept, None, "{label}");
+        }
+    }
+
+    #[test]
+    fn a_resolved_icon_is_recorded_with_its_source_bundle() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let tool = root.join("Tool.app");
+        write_fake_bundle(
+            &tool,
+            "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>\
+             <key>CFBundleName</key><string>Tool</string>\
+             </dict></plist>",
+            "tool",
+        );
+        let app = AppRef::Path {
+            path: tool.join("Contents/MacOS/tool").display().to_string(),
+        };
+        let app_dir = root.join("Exported.app");
+        let marks = MarkFiles::in_dir(root.join("marks"), 0);
+
+        write_app_bundle(
+            &app_dir,
+            &launch_entry(app.clone()),
+            &root.join("qol-tray"),
+            &marks,
+            &no_apps(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            recorded_icon(&app_dir),
+            Some(IconRecord {
+                source: tool.display().to_string(),
+                target: target_key(&app),
+            })
+        );
+        let icon = std::fs::read(bundle_icon_path(&app_dir)).unwrap();
+        let mark = icns(&icon_png(BundleIcon::Mark(Mark::App), &marks).unwrap());
+        assert_ne!(icon, mark);
     }
 
     #[test]

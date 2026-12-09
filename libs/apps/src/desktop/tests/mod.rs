@@ -89,6 +89,49 @@ Exec=hidden
     );
 }
 
+#[test]
+fn desktop_icons_read_the_entry_group_and_keep_menu_hidden_entries() {
+    let path = Path::new("/usr/share/applications/tool.desktop");
+    let icon = |icon: &str, exec: &[&str]| {
+        Some(DesktopIcon {
+            exec: exec.iter().map(|token| token.to_string()).collect(),
+            icon: icon.to_owned(),
+            path: path.to_path_buf(),
+        })
+    };
+    let cases = [
+        (
+            "[Desktop Entry]\nName=Tool\nExec=tool %U\nIcon=tool\n",
+            icon("tool", &["tool"]),
+        ),
+        (
+            "[Desktop Entry]\nName=Tool\nNoDisplay=true\nExec=tool\nIcon=tool\n",
+            icon("tool", &["tool"]),
+        ),
+        (
+            "[Desktop Entry]\nName=Tool\nHidden=true\nExec=tool\nIcon=tool\n",
+            None,
+        ),
+        (
+            "[Desktop Action new]\nExec=other\nIcon=wrong\n[Desktop Entry]\nExec=tool\nIcon=right\n",
+            icon("right", &["tool"]),
+        ),
+        (
+            "[Desktop Entry]\nExec=env A=1 /snap/bin/tool\nIcon=/opt/tool.png\n",
+            icon("/opt/tool.png", &["env", "A=1", "/snap/bin/tool"]),
+        ),
+        ("[Desktop Entry]\nName=Tool\nExec=tool\nIcon=\n", None),
+        ("[Desktop Entry]\nName=Tool\nExec=tool\n", None),
+    ];
+    for (content, expected) in cases {
+        assert_eq!(
+            parse_desktop_icon_content(content, path),
+            expected,
+            "content: {content}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn scan_desktop_root_follows_flatpak_style_launcher_symlinks() {
