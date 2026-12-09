@@ -58,6 +58,7 @@ impl BundlePlatform for Platform {
         BundleFacts {
             identifier: string("CFBundleIdentifier"),
             name: string("CFBundleName"),
+            display_name: string("CFBundleDisplayName"),
             version: string("CFBundleShortVersionString").or_else(|| string("CFBundleVersion")),
             executable: string("CFBundleExecutable"),
             category: string("LSApplicationCategoryType"),
@@ -102,6 +103,7 @@ mod tests {
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>com.acme.foo</string>
 <key>CFBundleName</key><string>Foo</string>
+<key>CFBundleDisplayName</key><string>Foo Studio</string>
 <key>CFBundleShortVersionString</key><string>2.1</string>
 <key>CFBundleVersion</key><string>2100</string>
 <key>CFBundleExecutable</key><string>foo</string>
@@ -117,6 +119,7 @@ mod tests {
             BundleFacts {
                 identifier: Some("com.acme.foo".to_string()),
                 name: Some("Foo".to_string()),
+                display_name: Some("Foo Studio".to_string()),
                 version: Some("2.1".to_string()),
                 executable: Some("foo".to_string()),
                 category: Some("public.app-category.developer-tools".to_string()),
