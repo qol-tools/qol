@@ -60,9 +60,9 @@ pub(super) fn render(
 }
 
 impl ExplorerView {
-    pub(super) fn ask_erase(&mut self) {
+    pub(super) fn ask_erase(&mut self) -> bool {
         self.erase_word = TextField::new();
-        self.browser.erase_ask();
+        self.browser.erase_ask()
     }
 
     pub(super) fn cancel_erase(&mut self, cx: &mut Context<Self>) {

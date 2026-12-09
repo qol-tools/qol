@@ -446,7 +446,9 @@ impl ExplorerView {
             Command::Duplicate => {
                 self.browser.duplicate_picks();
             }
-            Command::Erase => self.ask_erase(),
+            Command::Erase => {
+                self.ask_erase();
+            }
             Command::CopyPath => {
                 self.copy_path(cx);
             }
