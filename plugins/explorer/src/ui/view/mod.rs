@@ -1237,6 +1237,7 @@ impl Render for ExplorerView {
         if self.subscriptions.is_empty() {
             self.subscriptions
                 .push(cx.observe_window_activation(window, |view, window, cx| {
+                    view.presses = keys::KeyPresses::default();
                     if window.is_window_active() {
                         view.reload_pins(cx);
                         view.refresh_places(cx);

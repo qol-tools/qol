@@ -196,7 +196,7 @@ fn shown(view: &ExplorerView, row: usize, now: Instant, active: bool) -> Option<
     let entry = browser.entry(row)?;
     let selected = browser.selects(row);
     let lit = selected && active;
-    let cursor = row == browser.cursor();
+    let cursor = browser.cursor_entry().is_some() && row == browser.cursor();
     let typed = cursor
         .then(|| typed_split(&entry.display, browser.jump_run(now)))
         .flatten();
