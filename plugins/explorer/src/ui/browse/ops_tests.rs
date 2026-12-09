@@ -1252,6 +1252,16 @@ fn the_delete_question_names_the_count_and_says_it_cannot_be_undone() {
     assert!(many[1].contains("cannot be undone"));
 }
 
+#[test]
+fn only_the_typed_word_delete_confirms_a_permanent_delete() {
+    for typed in ["delete", "Delete", "DELETE", " delete "] {
+        assert!(ops_text::erase_word_typed(typed), "{typed:?}");
+    }
+    for typed in ["", "d", "delet", "deletee", "del", "yes", "\n"] {
+        assert!(!ops_text::erase_word_typed(typed), "{typed:?}");
+    }
+}
+
 fn copy_into(browser: &mut Browser, file: &Path, dest: &Path) {
     browser.begin(Transfer {
         verb: Verb::Copy,

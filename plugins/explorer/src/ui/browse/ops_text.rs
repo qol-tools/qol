@@ -864,6 +864,12 @@ pub(crate) fn erase_lines(paths: &[std::path::PathBuf]) -> Vec<String> {
     ]
 }
 
+pub(crate) const ERASE_WORD: &str = "delete";
+
+pub(crate) fn erase_word_typed(typed: &str) -> bool {
+    typed.trim().eq_ignore_ascii_case(ERASE_WORD)
+}
+
 pub(crate) fn erase_elsewhere_note() -> Message {
     Message::warn(
         "Delete permanently only takes items in this folder",

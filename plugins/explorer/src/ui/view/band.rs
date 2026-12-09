@@ -127,7 +127,7 @@ pub(super) fn render(
         None => band.panel_drag_after(&view.drag_gesture),
     };
     let trail = targets::trail(div().flex_1().min_w_0(), spans, cx);
-    let filter_field = filtering.map(|field| filter::render(field, window));
+    let filter_field = filtering.map(|field| filter::render(field, "Filter names", window));
     let browsing = editing.is_none();
     band.when(browsing, |band| {
         band.on_mouse_down(
