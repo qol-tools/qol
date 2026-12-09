@@ -70,7 +70,7 @@ In Explorer's settings, Sidebar > Pinned folders reorders the pins from the keyb
 | Ctrl+C, Ctrl+X | Copy or cut the picks, or the row under the cursor when nothing is picked; cut rows fade until they are pasted |
 | Ctrl+V | Paste into the folder you clicked, reached with the keys or picked on its own; otherwise, as right after opening a folder or with several rows picked, into the folder you are in. A folder you cut or copied is never the target, and the note beside the crumbs names the folder when it is not the one you are in |
 | Delete | Move the picks, or the row under the cursor, to the trash |
-| Shift+Delete | Delete the picks, or the row under the cursor, for good after asking, since the trash cannot bring them back |
+| Shift+Delete | Delete the picks, or the row under the cursor, for good once you type delete in the sheet that asks, since the trash cannot bring them back; Enter alone never confirms it |
 | Ctrl+Alt+N | Make an empty file named New file, then rename it |
 | Ctrl+Shift+D | Copy the picks, or the row under the cursor, beside themselves as `name copy.ext`, then `name copy 2.ext` |
 | F2 | Rename the row under the cursor, with the name before its extension selected |

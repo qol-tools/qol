@@ -91,6 +91,7 @@ pub struct ExplorerView {
     menu: Option<Menu>,
     open_with: Option<launch::OpenWith>,
     renaming: Option<Renaming>,
+    erase_word: TextField,
     pin_edits: u64,
     places_for: u64,
     closed_by: Option<(Owner, Point<Pixels>)>,
@@ -149,6 +150,7 @@ impl ExplorerView {
             menu: None,
             open_with: None,
             renaming: None,
+            erase_word: TextField::new(),
             pin_edits: 1,
             places_for: 0,
             closed_by: None,
@@ -445,7 +447,7 @@ impl ExplorerView {
                 self.browser.duplicate_picks();
             }
             Command::Erase => {
-                self.browser.erase_ask();
+                self.ask_erase();
             }
             Command::CopyPath => {
                 self.copy_path(cx);
@@ -988,7 +990,7 @@ impl ExplorerView {
             Action::NewFolder => self.revealed(Browser::new_folder),
             Action::NewFile => self.revealed(Browser::new_file),
             Action::Duplicate => self.browser.duplicate_picks(),
-            Action::Erase => self.browser.erase_ask(),
+            Action::Erase => self.ask_erase(),
             Action::OpenWith => self.open_with(cx),
             Action::OpenTerminal => self.open_terminal_here(),
             Action::CopyPath => self.copy_path(cx),
@@ -1242,7 +1244,7 @@ impl Render for ExplorerView {
         let menu = self.menu.as_ref().map(|menu| menu::render(menu, cx));
         let sheet = match self.browser.surveyed() {
             Some(survey) => Some(clash::render(self, survey, cx)),
-            None if self.browser.erasing().is_some() => Some(erase::render(self, cx)),
+            None if self.browser.erasing().is_some() => Some(erase::render(self, window, cx)),
             None if self.browser.props_open() => Some(props::render(self)),
             None if self.browser.moves_open() => Some(moves::render(self)),
             None => None,

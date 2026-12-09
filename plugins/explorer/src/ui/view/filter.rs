@@ -8,7 +8,11 @@ pub(super) const WIDTH: f32 = 200.0;
 const CARET_WIDTH: f32 = 2.0;
 const STYLE: TextStyle = TextStyle::ListName;
 
-pub(super) fn render(field: &TextField, window: &mut Window) -> AnyElement {
+pub(super) fn render(
+    field: &TextField,
+    placeholder: &'static str,
+    window: &mut Window,
+) -> AnyElement {
     let kit = kit();
     let pane = kit.grounds.pane;
     let advance = laid_out_width(window, "0", STYLE);
@@ -24,7 +28,7 @@ pub(super) fn render(field: &TextField, window: &mut Window) -> AnyElement {
             top: 1.0,
             radius: 1.0,
         })
-        .placeholder("Filter names", rgb(pane.faint).into())
+        .placeholder(placeholder, rgb(pane.faint).into())
         .render();
     let shell = div()
         .flex_none()
