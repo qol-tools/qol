@@ -56,6 +56,13 @@ impl KeyPresses {
     }
 }
 
+pub fn shows_cursor(action: Action) -> bool {
+    matches!(
+        action,
+        Action::Cursor(_) | Action::Range(_) | Action::Jump(_) | Action::Pick | Action::PickAll
+    )
+}
+
 pub fn once_per_press(action: Action) -> bool {
     matches!(
         action,

@@ -90,6 +90,7 @@ pub struct Browser {
     read: Option<ListingRead>,
     rows: Vec<usize>,
     cursor: usize,
+    cursor_off: bool,
     chosen: Option<PathBuf>,
     picks: Picks,
     jump: Jump,
@@ -130,6 +131,7 @@ impl Browser {
             read: None,
             rows: Vec::new(),
             cursor: 0,
+            cursor_off: false,
             chosen: None,
             picks: Picks::new(),
             jump: Jump::new(),
@@ -299,6 +301,18 @@ impl Browser {
     pub fn clear_selection(&mut self) {
         self.picks.clear();
         self.chosen = None;
+        self.cursor_off = true;
+    }
+
+    pub fn show_cursor(&mut self) {
+        self.cursor_off = false;
+    }
+
+    pub fn cursor_entry(&self) -> Option<&Entry> {
+        if self.cursor_off {
+            return None;
+        }
+        self.entry(self.cursor)
     }
 
     pub fn jump_run(&self, now: Instant) -> &str {
@@ -476,7 +490,7 @@ impl Browser {
         if self.loading() {
             return Opening::Nothing;
         }
-        let Some(entry) = self.entry(self.cursor) else {
+        let Some(entry) = self.cursor_entry() else {
             return Opening::Nothing;
         };
         if !entry.opens_as_folder {
@@ -490,6 +504,7 @@ impl Browser {
     }
 
     pub fn set_cursor(&mut self, row: usize) -> bool {
+        self.cursor_off = false;
         if row >= self.rows.len() || row == self.cursor {
             return false;
         }
@@ -509,6 +524,7 @@ impl Browser {
             self.landing = None;
         }
         self.cursor = row;
+        self.cursor_off = false;
         self.chosen = Some(entry);
         true
     }
@@ -547,6 +563,7 @@ impl Browser {
         let rows = Self::shown_of(&self.rows, &self.listing);
         self.picks.extend_range(&rows, self.cursor, row);
         self.cursor = row;
+        self.cursor_off = false;
         self.choose_cursor();
         true
     }
@@ -810,6 +827,7 @@ impl Browser {
         self.listing = Listing::new(spot.folder.clone());
         self.rows.clear();
         self.cursor = 0;
+        self.cursor_off = false;
         self.chosen = None;
         self.jump.reset();
         self.picks.end_range();

@@ -939,6 +939,9 @@ impl ExplorerView {
         if !matches!(action, Action::Range(_)) {
             self.browser.end_range();
         }
+        if keys::shows_cursor(action) {
+            self.browser.show_cursor();
+        }
         self.apply(action, keystroke, cx)
     }
 

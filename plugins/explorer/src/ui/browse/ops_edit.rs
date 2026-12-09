@@ -192,7 +192,7 @@ impl Browser {
         if self.path.is_some() || self.ops.rename.is_some() {
             return false;
         }
-        let Some(entry) = self.entry(self.cursor) else {
+        let Some(entry) = self.cursor_entry() else {
             return false;
         };
         let renaming = Renaming::open(entry);
