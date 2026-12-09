@@ -512,7 +512,7 @@ mod tests {
             ),
         ];
         for (label, app, expected) in cases {
-            let resolved = resolve(&app, &app_paths).map(|target| match target {
+            let resolved = resolve(&app, app_paths).map(|target| match target {
                 AppTarget::Path(path) => AppTarget::Path(canonical(&path)),
                 AppTarget::AppUserModelId(id) => AppTarget::AppUserModelId(id),
             });

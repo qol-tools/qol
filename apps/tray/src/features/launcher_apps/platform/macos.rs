@@ -845,7 +845,7 @@ mod tests {
         std::os::unix::fs::symlink(&foo_binary, &link).unwrap();
         let inventory = fixed_inventory(qol_apps::macos_inventory_from_paths(
             [foo.clone(), bar.clone()],
-            &[root.clone()],
+            std::slice::from_ref(&root),
         ));
         let path = |path: &Path| AppRef::Path {
             path: path.display().to_string(),
