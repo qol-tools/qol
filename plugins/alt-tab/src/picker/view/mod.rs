@@ -572,10 +572,9 @@ impl AltTabApp {
         cx: &mut Context<Self>,
     ) {
         qol_runtime::probe!("ALT_POLL_START", "title={}", self.picker_title);
-        let delegate = self.delegate.clone();
         self.alt_was_held = true;
         self._alt_poll_task = Some(cx.spawn(move |this, cx: &mut AsyncApp| {
-            alt_release_check(this, delegate, window_handle, cx.clone())
+            alt_release_check(this, window_handle, cx.clone())
         }));
     }
 }
@@ -584,7 +583,6 @@ const ALT_POLL_INTERVAL_MS: u64 = 30;
 
 async fn alt_release_check(
     this: WeakEntity<AltTabApp>,
-    delegate: Entity<PickerState>,
     window_handle: AnyWindowHandle,
     mut cx: AsyncApp,
 ) {
@@ -621,8 +619,7 @@ async fn alt_release_check(
                     qol_gpui::probe::probe("ALT_POLL", "inactive picker in update -> no activate");
                     return;
                 }
-                app.dismiss("alt-release/poll", window, cx);
-                delegate.update(cx, |s, _| s.activate_selected_target());
+                app.activate_and_dismiss("alt-release/poll", window, cx);
             });
         } else {
             qol_gpui::probe::probe("ALT_POLL", "weak gone in update, NO dismiss");
@@ -670,6 +667,21 @@ fn keyboard_decision(picker_visible: bool, held: bool) -> KeyboardDecision {
 }
 
 impl AltTabApp {
+    pub(crate) fn activate_and_dismiss(
+        &mut self,
+        source: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selected = self.delegate.read(cx).selected_window_id();
+        if let Some(window_id) = selected.filter(|_| self.is_active_visible()) {
+            qol_gpui::popup_window::set_focus_return(window_id);
+        }
+        self.dismiss(source, window, cx);
+        self.delegate
+            .update(cx, |s, _| s.activate_selected_target());
+    }
+
     pub(crate) fn dismiss(
         &mut self,
         _source: &'static str,

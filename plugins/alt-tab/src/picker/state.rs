@@ -382,6 +382,11 @@ impl PickerState {
         self.selected_index = Some(index.min(self.windows.len() - 1));
     }
 
+    pub(crate) fn selected_window_id(&self) -> Option<u32> {
+        let ix = self.selected_index?;
+        self.windows.get(ix).map(|win| win.id)
+    }
+
     pub(crate) fn activate_selected_target(&self) {
         let Some(ix) = self.selected_index else {
             #[cfg(debug_assertions)]

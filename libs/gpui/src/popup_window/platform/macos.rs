@@ -812,6 +812,8 @@ pub fn hide_window_by_title(title: &str) -> bool {
 
 pub fn capture_focus_return() {}
 
+pub fn set_focus_return(_window_id: u32) {}
+
 pub fn hide_invisible(title: &str) -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
