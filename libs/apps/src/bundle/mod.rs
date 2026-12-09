@@ -23,6 +23,7 @@ pub struct InstalledApp {
 pub struct BundleFacts {
     pub identifier: Option<String>,
     pub name: Option<String>,
+    pub display_name: Option<String>,
     pub version: Option<String>,
     pub executable: Option<String>,
     pub category: Option<String>,
@@ -145,6 +146,64 @@ pub fn is_macos_app_bundle(path: &Path) -> bool {
         return false;
     }
     path.join("Contents/Info.plist").is_file()
+}
+
+pub fn macos_enclosing_bundle(path: &Path) -> Option<PathBuf> {
+    let resolved = fs::canonicalize(path).ok()?;
+    resolved
+        .ancestors()
+        .filter(|ancestor| has_app_extension(ancestor))
+        .last()
+        .map(Path::to_path_buf)
+}
+
+pub fn macos_app_named<'a>(apps: &'a [InstalledApp], name: &str) -> Option<&'a InstalledApp> {
+    let wanted = app_name_key(name)?;
+    apps.iter()
+        .find(|app| {
+            app.name.to_lowercase() == wanted
+                || bundle_stem(&app.path).is_some_and(|stem| stem == wanted)
+        })
+        .or_else(|| {
+            apps.iter().find(|app| {
+                platform::bundle_facts(&app.path)
+                    .display_name
+                    .is_some_and(|display| display.to_lowercase() == wanted)
+            })
+        })
+}
+
+pub fn macos_app_for_program<'a>(
+    apps: &'a [InstalledApp],
+    program: &Path,
+) -> Option<&'a InstalledApp> {
+    let stem = program.file_stem()?.to_str()?;
+    let wanted = app_name_key(stem)?;
+    macos_app_named(apps, stem).or_else(|| {
+        apps.iter().find(|app| {
+            platform::bundle_facts(&app.path)
+                .executable
+                .is_some_and(|executable| executable.to_lowercase() == wanted)
+        })
+    })
+}
+
+fn app_name_key(name: &str) -> Option<String> {
+    let lower = name.to_lowercase();
+    let key = lower.strip_suffix(".app").unwrap_or(&lower);
+    (!key.is_empty()).then(|| key.to_string())
+}
+
+fn bundle_stem(path: &Path) -> Option<String> {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(str::to_lowercase)
+}
+
+fn has_app_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
 }
 
 fn collect_launcher_entries(
@@ -380,6 +439,190 @@ mod tests {
         assert!(entries.iter().any(|entry| entry.name == "ChatGPT"));
         assert!(entries.iter().any(|entry| entry.name == "Color"));
         assert!(entries.iter().all(|entry| entry.name != "Spotlight"));
+    }
+
+    #[test]
+    fn enclosing_bundle_resolves_a_path_to_its_outermost_app() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let outer = root.join("Outer.app");
+        let inner = outer.join("Contents/Helpers/Inner.APP");
+        let binary = outer.join("Contents/MacOS/outer");
+        let inner_binary = inner.join("Contents/MacOS/inner");
+        let script = root.join("bin/tool.sh");
+        write_bundle(&outer, INFO_PLIST);
+        write_bundle(&inner, INFO_PLIST);
+        for file in [&binary, &inner_binary, &script] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
+
+        let cases = [
+            (outer.clone(), Some(&outer)),
+            (binary, Some(&outer)),
+            (outer.join("Contents"), Some(&outer)),
+            (inner, Some(&outer)),
+            (inner_binary, Some(&outer)),
+            (script, None),
+            (root.join("bin"), None),
+            (root.join("Missing.app/Contents/MacOS/missing"), None),
+        ];
+        for (path, expected) in cases {
+            assert_eq!(
+                macos_enclosing_bundle(&path).as_ref(),
+                expected,
+                "{}",
+                path.display()
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn enclosing_bundle_follows_symlinks_into_a_bundle() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let outer = root.join("Outer.app");
+        let binary = outer.join("Contents/MacOS/outer");
+        let script = root.join("scripts/tool.sh");
+        write_bundle(&outer, INFO_PLIST);
+        for file in [&binary, &script] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
+        fs::create_dir_all(root.join("bin")).unwrap();
+        let links = [
+            ("bin/outer", binary),
+            ("Linked.app", outer.clone()),
+            ("bin/tool", script),
+            ("bin/dangling", root.join("Gone.app/Contents/MacOS/gone")),
+        ];
+        for (link, target) in &links {
+            std::os::unix::fs::symlink(target, root.join(link)).unwrap();
+        }
+
+        let cases = [
+            ("bin/outer", Some(&outer)),
+            ("Linked.app", Some(&outer)),
+            ("Linked.app/Contents/MacOS/outer", Some(&outer)),
+            ("bin/tool", None),
+            ("bin/dangling", None),
+        ];
+        for (link, expected) in cases {
+            let path = root.join(link);
+            assert_eq!(
+                macos_enclosing_bundle(&path).as_ref(),
+                expected,
+                "{}",
+                path.display()
+            );
+        }
+    }
+
+    fn fake_inventory(root: &Path, stems: &[&str]) -> Vec<InstalledApp> {
+        let paths: Vec<PathBuf> = stems
+            .iter()
+            .map(|stem| root.join(format!("{stem}.app")))
+            .collect();
+        for (path, stem) in paths.iter().zip(stems) {
+            write_bundle(path, &named_plist(stem));
+        }
+        macos_inventory_from_paths(paths, &[root.to_path_buf()])
+    }
+
+    #[test]
+    fn app_lookup_matches_names_the_way_open_dash_a_does() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let apps = fake_inventory(root, &["Foo", "Bar Baz", "Éditeur"]);
+        let foo = root.join("Foo.app");
+        let bar = root.join("Bar Baz.app");
+        let editeur = root.join("Éditeur.app");
+
+        let named = [
+            ("Foo", Some(&foo)),
+            ("foo", Some(&foo)),
+            ("FOO.app", Some(&foo)),
+            ("Foo.APP", Some(&foo)),
+            ("bar baz", Some(&bar)),
+            ("ÉDITEUR", Some(&editeur)),
+            ("Fo", None),
+            ("Foo Bar", None),
+            (".app", None),
+            ("", None),
+        ];
+        for (name, expected) in named {
+            assert_eq!(
+                macos_app_named(&apps, name).map(|app| &app.path),
+                expected,
+                "name: {name:?}"
+            );
+        }
+
+        let programs = [
+            ("/a/bin/foo", Some(&foo)),
+            ("/a/bin/Foo.sh", Some(&foo)),
+            ("/a/b/bar baz.command", Some(&bar)),
+            ("/a/bin/qux", None),
+            ("/a/bin/.app", None),
+            ("/", None),
+        ];
+        for (program, expected) in programs {
+            assert_eq!(
+                macos_app_for_program(&apps, Path::new(program)).map(|app| &app.path),
+                expected,
+                "program: {program:?}"
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn app_lookup_reads_bundle_names_display_names_and_executables() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let studio = root.join("Foo Studio.app");
+        let plain = root.join("Plain.app");
+        write_bundle(
+            &studio,
+            "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>\
+             <key>CFBundleName</key><string>Foo</string>\
+             <key>CFBundleDisplayName</key><string>Foo Pro</string>\
+             <key>CFBundleExecutable</key><string>foo-bin</string>\
+             </dict></plist>",
+        );
+        write_bundle(&plain, &named_plist("Plain"));
+        let apps =
+            macos_inventory_from_paths([studio.clone(), plain.clone()], &[root.to_path_buf()]);
+
+        let named = [
+            ("foo", Some(&studio)),
+            ("Foo Studio", Some(&studio)),
+            ("FOO PRO", Some(&studio)),
+            ("foo-bin", None),
+            ("plain", Some(&plain)),
+        ];
+        for (name, expected) in named {
+            assert_eq!(
+                macos_app_named(&apps, name).map(|app| &app.path),
+                expected,
+                "name: {name:?}"
+            );
+        }
+
+        let programs = [
+            ("/a/bin/foo-bin", Some(&studio)),
+            ("/a/bin/FOO-BIN", Some(&studio)),
+            ("/a/bin/foo pro", Some(&studio)),
+            ("/a/bin/run", None),
+        ];
+        for (program, expected) in programs {
+            assert_eq!(
+                macos_app_for_program(&apps, Path::new(program)).map(|app| &app.path),
+                expected,
+                "program: {program:?}"
+            );
+        }
     }
 
     #[test]
