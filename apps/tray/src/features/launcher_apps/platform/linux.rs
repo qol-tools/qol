@@ -13,6 +13,25 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 const DESKTOP_PREFIX: &str = "qol-";
+const LAUNCHERS: [&str; 17] = [
+    "env",
+    "flatpak",
+    "snap",
+    "sh",
+    "bash",
+    "dash",
+    "zsh",
+    "java",
+    "wine",
+    "mono",
+    "node",
+    "perl",
+    "ruby",
+    "sudo",
+    "pkexec",
+    "xdg-open",
+    "gtk-launch",
+];
 
 pub(super) fn sync(entries: &[LauncherEntry], target: &Path, marks: &MarkFiles) -> Result<()> {
     let dir = apps_dir()?;
@@ -112,6 +131,7 @@ fn program_paths(program: &str) -> Vec<PathBuf> {
     paths.extend(located);
     let targets: Vec<PathBuf> = paths
         .iter()
+        .filter(|path| path.is_absolute())
         .filter_map(|path| std::fs::canonicalize(path).ok())
         .collect();
     for target in targets {
@@ -146,9 +166,10 @@ fn match_rank(entry: &DesktopIcon, paths: &[PathBuf], names: &[&str]) -> Option<
         return Some((0, 0));
     }
     let stem = entry.path.file_stem().and_then(|stem| stem.to_str());
-    let by_program = names
-        .iter()
-        .position(|name| program.and_then(file_name) == Some(*name))
+    let by_program = program
+        .and_then(file_name)
+        .filter(|program| !is_launcher(program))
+        .and_then(|program| names.iter().position(|name| *name == program))
         .map(|at| (1, at));
     let by_file = names
         .iter()
@@ -161,6 +182,10 @@ fn match_rank(entry: &DesktopIcon, paths: &[PathBuf], names: &[&str]) -> Option<
         })
         .map(|at| (2, at));
     by_program.or(by_file)
+}
+
+fn is_launcher(program: &str) -> bool {
+    LAUNCHERS.contains(&program) || program.starts_with("python")
 }
 
 fn file_name(path: &Path) -> Option<&str> {
@@ -371,6 +396,7 @@ mod tests {
                     "Exec=qolzz-act\nIcon=right\n[Desktop Action new]\nExec=qolzz-act --new\nIcon=wrong\n",
                 ),
                 entry("qolzz-shared", "Exec=qolzz-shared\nIcon=shared-entry\n"),
+                entry("script-app", "Exec=python3 /opt/script-app.py\nIcon=script-app\n"),
             ]
             .into_iter()
             .flatten()
@@ -400,6 +426,11 @@ mod tests {
             ("entry before theme", path(&shared), "shared-entry"),
             ("theme icon", path(&script), "qolzz-script"),
             ("nothing", app("qolzz-missing"), "/marks/app.svg"),
+            (
+                "interpreter of another entry",
+                path(Path::new("/qolzz/none/python3")),
+                "/marks/app.svg",
+            ),
         ];
         for (case, icon, expected) in cases {
             assert_eq!(icon_value(&icon, &marks, || &found), expected, "{case}");
