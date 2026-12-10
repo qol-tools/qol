@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use super::copy::{same_entry, same_link, same_object, ALREADY_THERE};
-use super::{platform, Clash, CopyOnly, Resolve, Room, Stamp, Survey, Transfer, Verb};
+use super::{mounts, platform, Clash, CopyOnly, Resolve, Room, Stamp, Survey, Transfer, Verb};
 
 const MTIME_SLACK: Duration = Duration::from_secs(2);
 
@@ -37,7 +37,20 @@ pub fn survey(transfer: Transfer) -> io::Result<Survey> {
         {
             return Err(invalid("a folder cannot go inside itself"));
         }
-        crosses_volume |= crosses(source, &transfer.into);
+        let crosses_here = crosses(source, &transfer.into);
+        if let Some(reason) = mount_guard(transfer.verb, crosses_here).and_then(|top_counts| {
+            if top_counts {
+                mounts::reason(source)
+            } else {
+                mounts::reason_inside(source)
+            }
+        }) {
+            return Err(io::Error::other(format!(
+                "{} cannot be copied or moved: {reason}",
+                name.to_string_lossy()
+            )));
+        }
+        crosses_volume |= crosses_here;
         if transfer.verb == Verb::Move {
             if let Err(reason) = platform::removable(source) {
                 copy_only.push(CopyOnly {
@@ -85,6 +98,14 @@ pub fn survey(transfer: Transfer) -> io::Result<Survey> {
         copy_only,
         crosses_volume,
     })
+}
+
+pub(super) fn mount_guard(verb: Verb, crosses_volume: bool) -> Option<bool> {
+    match verb {
+        Verb::Copy | Verb::Duplicate => Some(false),
+        Verb::Move if crosses_volume => Some(true),
+        Verb::Move => None,
+    }
 }
 
 fn invalid(message: &str) -> io::Error {

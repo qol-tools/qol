@@ -34,6 +34,7 @@ An undo, a redo, a move to the trash or a delete that is still running gets the 
 While the window is minimized or on another workspace, a running copy or move still finishes, the ones waiting still start, and each notification still comes.
 
 Explorer never moves a folder to the trash, and never deletes one, while another drive is mounted inside it.
+It never copies such a folder either, and never moves it to another drive, since that copies the mounted drive and then removes its files; a move on the same drive only renames the folder and goes ahead.
 It never deletes the top folder of a drive either.
 The notification names where the drive is mounted, and nothing on that drive is touched.
 On Linux Explorer reads the system's list of mounted drives for this, which also covers a folder mounted a second time somewhere else.
