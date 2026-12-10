@@ -108,6 +108,7 @@ declare module 'claude-code' {
       pulls: Pull[]
       writingTo: string
       writingSaid: { isUser: boolean; text: string }[]
+      hookSaid: { seq: number; place: string; lines: string[] }
       pullDetails: Record<string, PullDetail>
       strayPulls: Record<string, StrayPull[]>
       modelChoices: Record<string, ModelChoice>
