@@ -107,6 +107,7 @@ pub const DEV_PROMOTE_GENERATION_ROUTE: &str = dev_routes::PROMOTE_GENERATION;
 
 pub mod artifact;
 
+pub mod image_viewer;
 pub mod operations;
 pub mod plugin_id;
 pub mod pr_try;
