@@ -104,6 +104,22 @@ fn query_render_extent(
     })
 }
 
+fn root_position(
+    xcb: &XCBConnection,
+    x_window: xproto::Window,
+    root: xproto::Window,
+) -> Option<Point<i32>> {
+    let reply = xcb
+        .translate_coordinates(x_window, root, 0, 0)
+        .ok()?
+        .reply()
+        .ok()?;
+    Some(Point {
+        x: reply.dst_x.into(),
+        y: reply.dst_y.into(),
+    })
+}
+
 const MAX_RENDER_EXTENT: u32 = 8192;
 const RENDER_EXTENT_STEP: u32 = 256;
 
@@ -1537,22 +1553,29 @@ impl X11WindowStatePtr {
         bounds.map(|b| b.scale(scale_factor))
     }
 
-    pub fn set_bounds(&self, bounds: Bounds<i32>) -> anyhow::Result<()> {
+    pub fn set_bounds(&self, bounds: Bounds<i32>, origin_on_root: bool) -> anyhow::Result<()> {
         let is_resize;
         let (content_size, scale_factor);
         {
             let mut state = self.state.borrow_mut();
-            let bounds = bounds.map(|f| px(f as f32 / state.scale_factor));
+            let root_origin = if origin_on_root {
+                Some(bounds.origin)
+            } else {
+                root_position(&self.xcb, self.x_window, state.x_root_window)
+            };
+            let scale = state.scale_factor;
+            let bounds = bounds.map(|f| px(f as f32 / scale));
 
             is_resize = bounds.size.width != state.bounds.size.width
                 || bounds.size.height != state.bounds.size.height;
 
-            // If it's a resize event (only width/height changed), we ignore `bounds.origin`
-            // because it contains wrong values.
-            if is_resize {
-                state.bounds.size = bounds.size;
-            } else {
-                state.bounds = bounds;
+            // A resize the server reports carries no usable origin when the root position
+            // cannot be read, so the last known origin stays.
+            state.bounds.size = bounds.size;
+            match root_origin {
+                Some(origin) => state.bounds.origin = origin.map(|f| px(f as f32 / scale)),
+                None if !is_resize => state.bounds.origin = bounds.origin,
+                None => {}
             }
 
             state.content_extent = query_render_extent(&self.xcb, self.x_window)?;

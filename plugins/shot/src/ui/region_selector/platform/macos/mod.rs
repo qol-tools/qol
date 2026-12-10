@@ -200,7 +200,6 @@ fn selector_window(
         crate::ui::region_selector::SelectorWindowSources {
             map_rect,
             global_pointer: interaction.global_pointer,
-            cancel_signal: None,
             active_bounds: None,
             hover_target: interaction.hover_target,
             frozen_frame,

@@ -1,8 +1,11 @@
 use qol_sync::Mutex;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use qol_windowing::focus::{
+    self, Activation, ActivationEnd, FocusCall, FocusOps, FocusReply, Wait,
+};
 use qol_windowing::{WindowId, WindowOps, WindowRect};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
@@ -11,8 +14,6 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 mod trace;
-
-const REASSERT_STEPS_MS: [u64; 5] = [16, 24, 40, 60, 100];
 
 static ACTIVATOR: Mutex<Option<Sender<u32>>> = Mutex::new(None);
 
@@ -143,26 +144,15 @@ impl Activator {
     }
 
     fn drive(&self, target: u32, rx: &Receiver<u32>) -> DriveOutcome {
-        let Some(time) = self.send_activate(target) else {
-            return DriveOutcome::Dead;
+        let mut ops = ActivatorFocus {
+            activator: self,
+            rx,
         };
-        trace::activating(&self.conn, target, time);
-        for step_ms in REASSERT_STEPS_MS {
-            match rx.recv_timeout(Duration::from_millis(step_ms)) {
-                Ok(newer) => return DriveOutcome::Newer(newer),
-                Err(RecvTimeoutError::Disconnected) => return DriveOutcome::Dead,
-                Err(RecvTimeoutError::Timeout) => {}
-            }
-            match self.active_window() {
-                Err(()) => return DriveOutcome::Dead,
-                Ok(Some(active)) if active == target => return DriveOutcome::Park,
-                _ => {}
-            }
-            if self.send_activate(target).is_none() {
-                return DriveOutcome::Dead;
-            }
+        match focus::run(Activation::new(target), &mut ops) {
+            ActivationEnd::Parked => DriveOutcome::Park,
+            ActivationEnd::Newer(newer) => DriveOutcome::Newer(newer),
+            ActivationEnd::Dead => DriveOutcome::Dead,
         }
-        DriveOutcome::Park
     }
 
     fn send_activate(&self, window_id: u32) -> Option<u32> {
@@ -182,6 +172,37 @@ impl Activator {
             .reply()
             .map_err(|_| ())?;
         Ok(reply.value32().and_then(|mut values| values.next()))
+    }
+}
+
+struct ActivatorFocus<'a> {
+    activator: &'a Activator,
+    rx: &'a Receiver<u32>,
+}
+
+impl FocusOps for ActivatorFocus<'_> {
+    fn perform(&mut self, call: FocusCall) -> FocusReply {
+        match call {
+            FocusCall::RequestActivation(window) => match self.activator.send_activate(window) {
+                Some(time) => {
+                    trace::activating(&self.activator.conn, window, time);
+                    FocusReply::Sent
+                }
+                None => FocusReply::Failed,
+            },
+            FocusCall::ActiveWindow => match self.activator.active_window() {
+                Ok(active) => FocusReply::Window(active),
+                Err(()) => FocusReply::Failed,
+            },
+            FocusCall::Wait(step) => FocusReply::Waited(match self.rx.recv_timeout(step) {
+                Ok(newer) => Wait::Newer(newer),
+                Err(RecvTimeoutError::Disconnected) => Wait::Closed,
+                Err(RecvTimeoutError::Timeout) => Wait::Elapsed,
+            }),
+            FocusCall::InputFocus | FocusCall::TakeFocusReturn | FocusCall::SetInputFocus(_) => {
+                FocusReply::Unsupported
+            }
+        }
     }
 }
 
@@ -350,6 +371,7 @@ pub fn destroyed_windows() -> Option<futures::channel::mpsc::UnboundedReceiver<u
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
     fn reset_activator_slot() {
         *ACTIVATOR.lock() = None;

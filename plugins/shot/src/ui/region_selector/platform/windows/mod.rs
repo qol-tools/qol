@@ -2,7 +2,7 @@ use anyhow::Result;
 use gpui::{point, px, App, Bounds, DisplayId, Pixels, Point};
 use qol_gpui::monitor::ActiveMonitor;
 use qol_gpui::placement::monitor_at_point;
-use qol_gpui::platform::{ghost_window_decorations, ghost_window_kind, is_escape_held};
+use qol_gpui::platform::{ghost_window_decorations, ghost_window_kind};
 use qol_platform::native::input::key_held;
 use qol_windowing::WindowRect;
 use std::rc::Rc;
@@ -68,7 +68,6 @@ fn open_selectors(
     let sources = SelectorWindowSources {
         map_rect: Rc::new(Some),
         global_pointer: Some(cursor.clone()),
-        cancel_signal: Some(Rc::new(is_escape_held)),
         active_bounds: Some(cursor),
         hover_target,
         frozen_frame,
