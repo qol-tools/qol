@@ -12,6 +12,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use qol_sync::Mutex;
+use qol_windowing::focus::{
+    self, FocusCall, FocusOps, FocusReply, FocusTarget, HandBack, HandBackEnd,
+};
 
 use super::PopupPresentation;
 
@@ -1636,30 +1639,68 @@ fn focus_return_target(
         .or_else(|| active_current.filter(|&active| active != wid))
 }
 
-fn release_input_focus(conn: &impl Connection, root: u32, wid: u32) {
-    let holds = conn
-        .get_input_focus()
-        .ok()
-        .and_then(|cookie| cookie.reply().ok())
-        .map(|reply| reply.focus == wid)
-        .unwrap_or(false);
-    if !holds {
-        return;
+struct PopupFocus<'a, C> {
+    conn: &'a C,
+    root: u32,
+}
+
+fn x11_focus_target(target: FocusTarget) -> u32 {
+    match target {
+        FocusTarget::Window(window) => window,
+        FocusTarget::PointerRoot => u32::from(InputFocus::POINTER_ROOT),
     }
-    let target = FOCUS_RETURN
-        .lock()
-        .take()
-        .unwrap_or_else(|| u32::from(InputFocus::POINTER_ROOT));
-    let activated = if target == u32::from(InputFocus::POINTER_ROOT) {
-        false
+}
+
+fn sent(ok: bool) -> FocusReply {
+    if ok {
+        FocusReply::Sent
     } else {
-        activate_window(conn, root, target).0
+        FocusReply::Failed
+    }
+}
+
+impl<C: Connection> FocusOps for PopupFocus<'_, C> {
+    fn perform(&mut self, call: FocusCall) -> FocusReply {
+        match call {
+            FocusCall::InputFocus => self
+                .conn
+                .get_input_focus()
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .map_or(FocusReply::Failed, |reply| {
+                    FocusReply::Window(Some(reply.focus))
+                }),
+            FocusCall::TakeFocusReturn => FocusReply::Window(FOCUS_RETURN.lock().take()),
+            FocusCall::RequestActivation(window) => {
+                sent(activate_window(self.conn, self.root, window).0)
+            }
+            FocusCall::SetInputFocus(target) => sent(
+                self.conn
+                    .set_input_focus(
+                        InputFocus::PARENT,
+                        x11_focus_target(target),
+                        x11rb::CURRENT_TIME,
+                    )
+                    .ok()
+                    .and_then(|cookie| cookie.check().ok())
+                    .is_some(),
+            ),
+            FocusCall::ActiveWindow | FocusCall::Wait(_) => FocusReply::Unsupported,
+        }
+    }
+}
+
+fn release_input_focus(conn: &impl Connection, root: u32, wid: u32) {
+    let end = focus::run(HandBack::new(wid), &mut PopupFocus { conn, root });
+    let HandBackEnd::Returned {
+        target,
+        activated,
+        focused,
+    } = end
+    else {
+        return;
     };
-    let focused = conn
-        .set_input_focus(InputFocus::PARENT, target, x11rb::CURRENT_TIME)
-        .ok()
-        .and_then(|cookie| cookie.check().ok())
-        .is_some();
+    let target = x11_focus_target(target);
     let flushed = conn.flush().is_ok();
     #[cfg(not(debug_assertions))]
     let _ = (&activated, &focused, &flushed);

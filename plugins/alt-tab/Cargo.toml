@@ -78,6 +78,7 @@ objc2-app-kit = { version = "0.3", features = [
 qol-process.workspace = true
 
 [dev-dependencies]
+qol-desktop-sim.workspace = true
 tempfile = "3"
 
 [lints]

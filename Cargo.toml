@@ -23,6 +23,7 @@ qol-config = { path = "libs/config" }
 qol-connection-health = { path = "libs/connection-health" }
 qol-conventions = { path = "libs/conventions" }
 qol-desktop-settings = { path = "libs/desktop-settings" }
+qol-desktop-sim = { path = "libs/desktop-sim" }
 qol-dev-build = { path = "libs/dev-build" }
 qol-dev-env = { path = "libs/dev-env" }
 qol-dev-guest = { path = "libs/dev-guest" }
