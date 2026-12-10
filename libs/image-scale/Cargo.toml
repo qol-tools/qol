@@ -1,0 +1,15 @@
+[package]
+name = "qol-image-scale"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "When a raster image is drawn smaller than its source, and the anti-aliased downscale of its straight-alpha BGRA pixels"
+
+[dependencies]
+image = { version = "0.25", default-features = false }
+
+[dev-dependencies]
+proptest = "1"
+
+[lints]
+workspace = true
