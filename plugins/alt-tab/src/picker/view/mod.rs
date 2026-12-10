@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod focus_sim;
 mod live_preview;
 
 use crate::config::ActionMode;
@@ -572,10 +574,9 @@ impl AltTabApp {
         cx: &mut Context<Self>,
     ) {
         qol_runtime::probe!("ALT_POLL_START", "title={}", self.picker_title);
-        let delegate = self.delegate.clone();
         self.alt_was_held = true;
         self._alt_poll_task = Some(cx.spawn(move |this, cx: &mut AsyncApp| {
-            alt_release_check(this, delegate, window_handle, cx.clone())
+            alt_release_check(this, window_handle, cx.clone())
         }));
     }
 }
@@ -584,7 +585,6 @@ const ALT_POLL_INTERVAL_MS: u64 = 30;
 
 async fn alt_release_check(
     this: WeakEntity<AltTabApp>,
-    delegate: Entity<PickerState>,
     window_handle: AnyWindowHandle,
     mut cx: AsyncApp,
 ) {
@@ -621,8 +621,7 @@ async fn alt_release_check(
                     qol_gpui::probe::probe("ALT_POLL", "inactive picker in update -> no activate");
                     return;
                 }
-                app.dismiss("alt-release/poll", window, cx);
-                delegate.update(cx, |s, _| s.activate_selected_target());
+                app.activate_and_dismiss("alt-release/poll", window, cx);
             });
         } else {
             qol_gpui::probe::probe("ALT_POLL", "weak gone in update, NO dismiss");
@@ -669,7 +668,42 @@ fn keyboard_decision(picker_visible: bool, held: bool) -> KeyboardDecision {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PickStep {
+    HandFocusTo(u32),
+    Dismiss,
+    Activate,
+}
+
+fn pick_steps(picker_active: bool, picked: Option<u32>) -> Vec<PickStep> {
+    let hand_focus = picked.filter(|_| picker_active).map(PickStep::HandFocusTo);
+    hand_focus
+        .into_iter()
+        .chain([PickStep::Dismiss, PickStep::Activate])
+        .collect()
+}
+
 impl AltTabApp {
+    pub(crate) fn activate_and_dismiss(
+        &mut self,
+        source: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let picked = self.delegate.read(cx).selected_window_id();
+        for step in pick_steps(self.is_active_visible(), picked) {
+            match step {
+                PickStep::HandFocusTo(window_id) => {
+                    qol_gpui::popup_window::set_focus_return(window_id)
+                }
+                PickStep::Dismiss => self.dismiss(source, window, cx),
+                PickStep::Activate => self
+                    .delegate
+                    .update(cx, |s, _| s.activate_selected_target()),
+            }
+        }
+    }
+
     pub(crate) fn dismiss(
         &mut self,
         _source: &'static str,
@@ -719,6 +753,48 @@ impl AltTabApp {
 impl Focusable for AltTabApp {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::{pick_steps, PickStep};
+
+    #[test]
+    fn a_pick_names_its_window_before_the_dismiss_hands_focus_away() {
+        let cases = [
+            (
+                "picked window gets focus before the picker hides",
+                true,
+                Some(7),
+                vec![
+                    PickStep::HandFocusTo(7),
+                    PickStep::Dismiss,
+                    PickStep::Activate,
+                ],
+            ),
+            (
+                "nothing picked: focus falls back to the window the picker opened over",
+                true,
+                None,
+                vec![PickStep::Dismiss, PickStep::Activate],
+            ),
+            (
+                "hidden or inactive picker ignores the dismiss, so its focus return stays",
+                false,
+                Some(7),
+                vec![PickStep::Dismiss, PickStep::Activate],
+            ),
+            (
+                "hidden picker with nothing picked",
+                false,
+                None,
+                vec![PickStep::Dismiss, PickStep::Activate],
+            ),
+        ];
+        for (case, picker_active, picked, expected) in cases {
+            assert_eq!(pick_steps(picker_active, picked), expected, "case: {case}");
+        }
     }
 }
 

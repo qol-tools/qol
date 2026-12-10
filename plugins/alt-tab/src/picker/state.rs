@@ -382,6 +382,11 @@ impl PickerState {
         self.selected_index = Some(index.min(self.windows.len() - 1));
     }
 
+    pub(crate) fn selected_window_id(&self) -> Option<u32> {
+        let ix = self.selected_index?;
+        self.windows.get(ix).map(|win| win.id)
+    }
+
     pub(crate) fn activate_selected_target(&self) {
         let Some(ix) = self.selected_index else {
             #[cfg(debug_assertions)]
@@ -839,6 +844,49 @@ mod set_windows_tests {
             let mut s = picker_at(c.initial, c.start_idx);
             s.replace_windows_for_test(windows(c.new_count), c.reset);
             assert_eq!(s.selected_index, c.want, "{}", c.label);
+        }
+    }
+
+    #[test]
+    fn the_picked_window_is_the_highlighted_card_or_none() {
+        let cases = [
+            (
+                "highlighted card names its window",
+                3,
+                Some(1),
+                None,
+                Some(1),
+            ),
+            ("no highlight names no window", 3, None, None, None),
+            ("empty picker names no window", 0, None, None, None),
+            (
+                "stale index past the list names no window",
+                3,
+                Some(7),
+                None,
+                None,
+            ),
+            (
+                "card click past the last card names the last window",
+                3,
+                Some(0),
+                Some(9),
+                Some(2),
+            ),
+            (
+                "card click picks that card, not the old highlight",
+                4,
+                Some(0),
+                Some(3),
+                Some(3),
+            ),
+        ];
+        for (case, count, selected, clicked, expected) in cases {
+            let mut picker = picker_at(count, selected);
+            if let Some(index) = clicked {
+                picker.select_index(index);
+            }
+            assert_eq!(picker.selected_window_id(), expected, "case: {case}");
         }
     }
 

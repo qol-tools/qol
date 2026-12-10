@@ -57,9 +57,7 @@ fn on_activate(this: &mut AltTabApp, window: &mut Window, cx: &mut Context<AltTa
     if this.delegate.read(cx).selected_index.is_none() {
         return;
     }
-    this.dismiss("key/enter", window, cx);
-    this.delegate
-        .update(cx, |s, _| s.activate_selected_target());
+    this.activate_and_dismiss("key/enter", window, cx);
 }
 
 fn on_close(this: &mut AltTabApp, window: &mut Window, cx: &mut Context<AltTabApp>) {
@@ -172,8 +170,5 @@ fn on_arrow(
 }
 
 fn selected_window_id(this: &AltTabApp, cx: &Context<AltTabApp>) -> Option<u32> {
-    let state = this.delegate.read(cx);
-    state
-        .selected_index
-        .and_then(|ix| state.windows.get(ix).map(|w| w.id))
+    this.delegate.read(cx).selected_window_id()
 }

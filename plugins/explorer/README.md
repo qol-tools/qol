@@ -34,6 +34,7 @@ An undo, a redo, a move to the trash or a delete that is still running gets the 
 While the window is minimized or on another workspace, a running copy or move still finishes, the ones waiting still start, and each notification still comes.
 
 Explorer never moves a folder to the trash, and never deletes one, while another drive is mounted inside it.
+It never copies or moves such a folder either, since a move that has to copy would copy the mounted drive and then remove its files.
 It never deletes the top folder of a drive either.
 The notification names where the drive is mounted, and nothing on that drive is touched.
 On Linux Explorer reads the system's list of mounted drives for this, which also covers a folder mounted a second time somewhere else.
@@ -96,7 +97,9 @@ In Explorer's settings, Sidebar > Pinned folders reorders the pins from the keyb
 | Left, Right | In the icon sizes, move the cursor one icon; Up and Down move a whole row |
 | Letters | Jump to the first name that starts with what you typed; a plain letter also matches its accented forms, an accented one only itself, and a letter that matches nothing is left out |
 
-The rows drawn selected are always the rows an action acts on: the picks, or the cursor row when nothing is picked. While the window is not focused, or the folder or pin menu is open, they keep a faint wash instead.
+Holding a key down repeats moving, going up or back and typing, but a key that opens, launches, pastes, creates, renames, duplicates, trashes, deletes, undoes, redoes or toggles something runs once per press.
+
+The rows drawn selected are always the rows an action acts on: the picks, or the cursor row when nothing is picked. A click on empty space clears both, so nothing looks selected and nothing is acted on until a click, an arrow key or a typed letter chooses a row again. While the window is not focused, or the folder or pin menu is open, they keep a faint wash instead.
 
 Right-click a row or icon to pick it and open a menu with Open, Cut, Copy, Paste, Rename, Move to trash, New folder, Undo and Redo, each showing its key. Undo and Redo name the step they act on, as in Undo copy or Redo move, and are greyed when there is nothing to undo or redo. Right-clicking a row that is already picked keeps the picks, so the menu acts on all of them; Rename needs a single row and Paste needs something cut or copied. Paste on a folder pastes into it, unless other rows are picked with it. Right-click on empty space in the list, including the blank part of a row past its name and details, for Paste, which pastes into the folder you are in, New folder, Undo and Redo above the folder lines (pin, go to a path, hidden files, settings). Up and Down move through a menu, Enter runs the line and any other key closes it.
 

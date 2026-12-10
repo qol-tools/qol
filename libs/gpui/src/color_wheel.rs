@@ -73,23 +73,30 @@ impl ColorWheelPopup {
         callbacks: WheelCallbacks,
         cx: &mut App,
     ) -> Option<WindowHandle<Self>> {
-        let parent_bounds = parent_window.window_bounds().get_bounds();
-        let display = parent_window.display(cx);
-        let display_bounds = display
-            .as_ref()
-            .map(|display| display.bounds())
-            .unwrap_or(parent_bounds);
+        let parent = parent_window.bounds();
+        let anchor = Bounds::new(
+            point(
+                parent.origin.x + anchor.origin.x,
+                parent.origin.y + anchor.origin.y,
+            ),
+            anchor.size,
+        );
+        let monitor =
+            crate::platform::monitor_holding(parent_window, anchor.center(), cx).unwrap_or(parent);
+        let bounds = crate::placement::drop_down_bounds(
+            anchor,
+            size(px(POPUP_SIZE), px(POPUP_SIZE)),
+            monitor,
+            WINDOW_MARGIN,
+        );
+        trace_placement(anchor, monitor, bounds);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(popup_bounds(
-                anchor,
-                parent_bounds,
-                display_bounds,
-            ))),
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
             focus: true,
             kind: WindowKind::Floating,
             is_movable: false,
-            display_id: display.map(|display| display.id()),
+            display_id: parent_window.display(cx).map(|display| display.id()),
             window_background: WindowBackgroundAppearance::Transparent,
             window_decorations: Some(WindowDecorations::Client),
             app_id: Some("qol-color-wheel".into()),
@@ -384,33 +391,23 @@ fn wheel_intent(key: &str) -> Option<WheelIntent> {
     }
 }
 
-fn popup_bounds(
-    anchor: Bounds<Pixels>,
-    parent: Bounds<Pixels>,
-    display: Bounds<Pixels>,
-) -> Bounds<Pixels> {
-    let width = POPUP_SIZE;
-    let height = POPUP_SIZE;
-    let anchor_right = (parent.origin.x + anchor.origin.x + anchor.size.width).to_f64() as f32;
-    let anchor_top = (parent.origin.y + anchor.origin.y).to_f64() as f32;
-    let anchor_bottom = anchor_top + anchor.size.height.to_f64() as f32;
-    let display_left = display.origin.x.to_f64() as f32 + WINDOW_MARGIN;
-    let display_top = display.origin.y.to_f64() as f32 + WINDOW_MARGIN;
-    let display_right = (display.origin.x + display.size.width).to_f64() as f32 - WINDOW_MARGIN;
-    let display_bottom = (display.origin.y + display.size.height).to_f64() as f32 - WINDOW_MARGIN;
-    let max_x = (display_right - width).max(display_left);
-    let max_y = (display_bottom - height).max(display_top);
-    let preferred_y = if anchor_bottom + height <= display_bottom {
-        anchor_bottom
-    } else {
-        anchor_top - height
-    };
-    Bounds::new(
-        point(
-            px((anchor_right - width).clamp(display_left, max_x)),
-            px(preferred_y.clamp(display_top, max_y)),
-        ),
-        size(px(width), px(height)),
+fn trace_placement(anchor: Bounds<Pixels>, monitor: Bounds<Pixels>, placed: Bounds<Pixels>) {
+    qol_runtime::probe!(
+        "COLOR_WHEEL_PLACE",
+        "anchor={} monitor={} placed={}",
+        rect_label(anchor),
+        rect_label(monitor),
+        rect_label(placed)
+    );
+}
+
+fn rect_label(bounds: Bounds<Pixels>) -> String {
+    format!(
+        "{:.0}x{:.0}+{:.0},{:.0}",
+        bounds.size.width.to_f64(),
+        bounds.size.height.to_f64(),
+        bounds.origin.x.to_f64(),
+        bounds.origin.y.to_f64()
     )
 }
 
@@ -523,18 +520,12 @@ fn disc_image() -> Arc<RenderImage> {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{point, px, size, Bounds, Pixels};
     use proptest::prelude::*;
 
     use super::{
         disc_bgra, hex_to_hue_sat, hue_sat_from_pointer, hue_sat_to_hex, nudged, pointer_hits_disc,
-        popup_bounds, wheel_intent, ColorWheel, WheelIntent, DISC_RADIUS, DISC_SIZE, NUDGE_STEP,
-        NUDGE_STEP_FAST, POPUP_SIZE,
+        wheel_intent, ColorWheel, WheelIntent, DISC_RADIUS, DISC_SIZE, NUDGE_STEP, NUDGE_STEP_FAST,
     };
-
-    fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
-        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
-    }
 
     #[test]
     fn hue_sat_hex_round_trips_primary_colors() {
@@ -617,26 +608,6 @@ mod tests {
         ];
         for (key, expected) in cases {
             assert_eq!(wheel_intent(key), expected, "key {key}");
-        }
-    }
-
-    #[test]
-    fn popup_placement_ends_at_the_anchors_right_edge_flips_and_clamps() {
-        let anchor = bounds(16.0, 80.0, 488.0, 36.0);
-        let display = bounds(0.0, 0.0, 1000.0, 1080.0);
-        let cases = [
-            (bounds(200.0, 200.0, 520.0, 170.0), (486.0, 316.0)),
-            (bounds(200.0, 800.0, 520.0, 170.0), (486.0, 662.0)),
-            (bounds(900.0, 100.0, 520.0, 170.0), (774.0, 216.0)),
-        ];
-        for (parent, expected) in cases {
-            let placed = popup_bounds(anchor, parent, display);
-            assert_eq!(
-                (placed.origin.x.to_f64(), placed.origin.y.to_f64()),
-                (expected.0, expected.1),
-                "parent {parent:?}"
-            );
-            assert_eq!(placed.size, size(px(POPUP_SIZE), px(POPUP_SIZE)));
         }
     }
 

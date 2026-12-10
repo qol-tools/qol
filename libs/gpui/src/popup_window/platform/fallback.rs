@@ -143,6 +143,8 @@ pub fn sync_window_layout_by_title(
 
 pub fn capture_focus_return() {}
 
+pub fn set_focus_return(_window_id: u32) {}
+
 pub fn hide_invisible(title: &str) -> bool {
     hide_window_by_title(title)
 }

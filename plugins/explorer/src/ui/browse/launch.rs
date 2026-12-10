@@ -8,7 +8,7 @@ impl Browser {
         if self.loading() {
             return None;
         }
-        self.entry(self.cursor)
+        self.cursor_entry()
             .filter(|entry| !entry.opens_as_folder)
             .map(|entry| entry.path.clone())
     }

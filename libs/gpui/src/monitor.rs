@@ -187,7 +187,7 @@ impl ActiveMonitor {
     }
 }
 
-fn divided(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+pub(crate) fn divided(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
     Bounds::new(
         point(bounds.origin.x / scale, bounds.origin.y / scale),
         size(bounds.size.width / scale, bounds.size.height / scale),

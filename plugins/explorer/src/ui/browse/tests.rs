@@ -1602,6 +1602,30 @@ fn lifting_a_row_carries_the_picks_when_it_is_picked_and_otherwise_swaps_or_adds
 }
 
 #[test]
+fn a_click_on_empty_space_leaves_no_row_selected_until_a_key_moves_the_cursor() {
+    let temp = abc_folder();
+    let mut browser = opened(temp.path());
+    browser.click_to(1, 0.0);
+    assert!(browser.selects(1));
+    browser.clear_selection();
+    for row in 0..browser.row_count() {
+        assert!(!browser.selects(row), "{row}");
+    }
+    assert!(browser.operands().is_empty());
+    assert!(matches!(browser.open(0.0), Opening::Nothing));
+    assert!(!browser.rename_open());
+    assert!(browser.cursor_file().is_none());
+
+    browser.show_cursor();
+    assert!(browser.selects(1));
+    assert_eq!(browser.operands().len(), 1);
+
+    browser.clear_selection();
+    browser.click_to(2, 0.0);
+    assert!(browser.selects(2));
+}
+
+#[test]
 fn the_rows_shown_selected_are_exactly_the_rows_an_action_acts_on() {
     let cases = [
         (vec![], 0),

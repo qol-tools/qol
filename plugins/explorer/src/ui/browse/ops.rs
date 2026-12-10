@@ -508,7 +508,7 @@ impl Browser {
 
     pub fn selects(&self, row: usize) -> bool {
         if self.picks.is_empty() {
-            return row == self.cursor && self.entry(row).is_some();
+            return self.cursor_entry().is_some() && row == self.cursor;
         }
         self.entry(row)
             .is_some_and(|entry| self.picks.is_picked(&entry.path))
@@ -520,7 +520,7 @@ impl Browser {
             paths.sort();
             return paths;
         }
-        self.entry(self.cursor)
+        self.cursor_entry()
             .map(|entry| vec![entry.path.clone()])
             .unwrap_or_default()
     }

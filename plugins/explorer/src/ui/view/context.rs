@@ -35,7 +35,7 @@ impl ExplorerView {
     pub(super) fn open_cursor_menu(&mut self, cx: &mut Context<Self>) -> bool {
         let row = self.browser.cursor();
         let area = self.pressing.area().get();
-        if self.browser.entry(row).is_none() {
+        if self.browser.cursor_entry().is_none() {
             let at = area.origin + point(px(SPACE_GUTTER), px(SPACE_GUTTER));
             self.open_folder_menu(at, true, cx);
             return true;

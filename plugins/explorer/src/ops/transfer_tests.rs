@@ -118,6 +118,16 @@ fn two_folders() -> (TempDir, PathBuf, PathBuf) {
 }
 
 #[test]
+fn a_drive_mounted_inside_stops_every_copy_and_move() {
+    use super::transfer::mount_guard;
+    assert_eq!(mount_guard(Verb::Copy, false), Some(false));
+    assert_eq!(mount_guard(Verb::Copy, true), Some(false));
+    assert_eq!(mount_guard(Verb::Duplicate, false), Some(false));
+    assert_eq!(mount_guard(Verb::Move, true), Some(true));
+    assert_eq!(mount_guard(Verb::Move, false), Some(false));
+}
+
+#[test]
 fn survey_of_clean_copy_has_no_clashes_and_counts_bytes() {
     let (_root, from, into) = two_folders();
     write(&from.join("a.txt"), "12345", 10);
@@ -1351,6 +1361,38 @@ fn a_name_taken_after_the_survey_is_reported_and_nothing_is_replaced() {
         );
         assert_eq!(
             fs::read_to_string(from.join("a.txt")).unwrap(),
+            "incoming",
+            "{verb:?}"
+        );
+    }
+}
+
+#[test]
+fn a_folder_that_appears_after_the_survey_is_reported_and_never_merged() {
+    for verb in [Verb::Copy, Verb::Move] {
+        let (_root, from, into) = two_folders();
+        let folder = from.join("photos");
+        fs::create_dir(&folder).unwrap();
+        write(&folder.join("a.jpg"), "incoming", 10);
+        let found = survey(transfer(verb, &[&folder], &into)).unwrap();
+        assert!(found.clashes.is_empty(), "{verb:?}");
+        fs::create_dir(into.join("photos")).unwrap();
+        write(&into.join("photos").join("b.jpg"), "arrived meanwhile", 5);
+
+        let (done, _seen) = run(found);
+
+        assert_eq!(
+            done.failures,
+            vec![Failure {
+                path: folder.clone(),
+                reason: "something with that name is already there".into(),
+            }],
+            "{verb:?}"
+        );
+        assert!(done.placed.is_empty(), "{verb:?}: {:?}", done.placed);
+        assert!(!into.join("photos").join("a.jpg").exists(), "{verb:?}");
+        assert_eq!(
+            fs::read_to_string(folder.join("a.jpg")).unwrap(),
             "incoming",
             "{verb:?}"
         );

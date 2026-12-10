@@ -10,12 +10,16 @@ pub fn set_accessory_policy() {
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 }
 
+const K_CG_EVENT_SOURCE_STATE_COMBINED: i32 = 0;
+const K_VK_ESCAPE: u16 = 0x35;
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGEventSourceFlagsState(state_id: i32) -> u64;
+    fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
+}
+
 fn cg_event_flags() -> u64 {
-    const K_CG_EVENT_SOURCE_STATE_COMBINED: i32 = 0;
-    #[link(name = "CoreGraphics", kind = "framework")]
-    extern "C" {
-        fn CGEventSourceFlagsState(state_id: i32) -> u64;
-    }
     unsafe { CGEventSourceFlagsState(K_CG_EVENT_SOURCE_STATE_COMBINED) }
 }
 
@@ -30,7 +34,7 @@ pub fn is_shift_held() -> bool {
 }
 
 pub fn is_escape_held() -> bool {
-    false
+    unsafe { CGEventSourceKeyState(K_CG_EVENT_SOURCE_STATE_COMBINED, K_VK_ESCAPE) }
 }
 
 pub fn reduce_motion() -> bool {
@@ -179,4 +183,12 @@ pub(crate) fn display_scale_factor(_display: gpui::DisplayId) -> f32 {
 
 pub(crate) fn monitor_scale(_monitor: &gpui::Bounds<gpui::Pixels>) -> f32 {
     1.0
+}
+
+pub(crate) fn monitor_holding(
+    window: &gpui::Window,
+    _point: gpui::Point<gpui::Pixels>,
+    cx: &gpui::App,
+) -> Option<gpui::Bounds<gpui::Pixels>> {
+    window.display(cx).map(|display| display.bounds())
 }
