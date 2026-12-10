@@ -78,6 +78,8 @@ pub(crate) const XINPUT_ALL_DEVICE_GROUPS: xinput::DeviceId = 1;
 
 const GPUI_X11_SCALE_FACTOR_ENV: &str = "GPUI_X11_SCALE_FACTOR";
 
+const SENT_EVENT_FLAG: u8 = 0x80;
+
 pub(crate) struct WindowRef {
     window: X11WindowStatePtr,
     refresh_state: Option<RefreshState>,
@@ -968,9 +970,11 @@ impl X11Client {
                         height: event.height.into(),
                     },
                 };
+                let origin_on_root =
+                    event.response_type & SENT_EVENT_FLAG != 0 || event.override_redirect;
                 let window = self.get_window(event.window)?;
                 window
-                    .set_bounds(bounds)
+                    .set_bounds(bounds, origin_on_root)
                     .context("X11: Failed to set window bounds")
                     .log_err();
             }
