@@ -36,6 +36,12 @@ impl Pictures {
         !self.slots.contains_key(path) && !self.pending.contains_key(path)
     }
 
+    pub(crate) fn forget_failure(&mut self, path: &Path) {
+        if self.failed(path) {
+            self.slots.remove(path);
+        }
+    }
+
     pub(crate) fn start(&mut self, path: PathBuf, task: Task<()>) {
         self.pending.insert(path, task);
     }
@@ -82,5 +88,31 @@ impl Pictures {
                 REGISTRY.release(decoded.image, cx, window.as_deref_mut());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pictures;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_failed_picture_is_decoded_again_once_its_failure_is_forgotten() {
+        let path = PathBuf::from("/pictures/broken.png");
+        let mut pictures = Pictures::default();
+        pictures.finish(path.clone(), None);
+        assert!(pictures.failed(&path));
+        assert!(!pictures.is_missing(&path));
+        pictures.forget_failure(&path);
+        assert!(!pictures.failed(&path));
+        assert!(pictures.is_missing(&path));
+    }
+
+    #[test]
+    fn forgetting_a_picture_that_never_failed_changes_nothing() {
+        let path = PathBuf::from("/pictures/fine.png");
+        let mut pictures = Pictures::default();
+        pictures.forget_failure(&path);
+        assert!(pictures.is_missing(&path));
     }
 }

@@ -73,6 +73,7 @@ impl ViewerView {
         self.album = album;
         self.opened_at = Some(opened_at);
         self.displayed = None;
+        self.pictures.release_all(cx, Some(window));
         self.reset_view();
         self.retitle(window);
         self.ensure_loaded(Some(window), cx);
@@ -178,6 +179,7 @@ impl ViewerView {
         if !moved {
             return;
         }
+        self.pictures.forget_failure(self.album.current());
         self.reset_view();
         self.retitle(window);
         self.ensure_loaded(Some(window), cx);

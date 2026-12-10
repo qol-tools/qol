@@ -158,6 +158,10 @@ fn interpret_response(status: u16, body: &str) -> Result<Option<Value>, InvokeEr
         409 => Err(InvokeError::Refused(
             message.unwrap_or_else(|| format!("HTTP {status}")),
         )),
+        400..=499 => Err(InvokeError::Refused(match message {
+            Some(message) => format!("HTTP {status}: {message}"),
+            None => format!("HTTP {status}"),
+        })),
         500 | 502 | 503 => Err(InvokeError::NotReady(
             message.unwrap_or_else(|| format!("HTTP {status}")),
         )),
@@ -291,9 +295,11 @@ mod tests {
             (
                 400,
                 r#"{"message":"Invalid plugin ID"}"#,
-                "unknown HTTP 400: Invalid plugin ID",
+                "refused HTTP 400: Invalid plugin ID",
             ),
-            (401, "", "unknown HTTP 401"),
+            (401, "", "refused HTTP 401"),
+            (429, "slow down", "refused HTTP 429: slow down"),
+            (408, "", "refused HTTP 408"),
             (504, "", "unknown HTTP 504"),
             (201, "", "unknown HTTP 201"),
         ];
