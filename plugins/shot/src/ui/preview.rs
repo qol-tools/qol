@@ -35,8 +35,8 @@ use crate::ui::controls::{
     control_count, control_for_keystroke, controls, ControlSurface, SurfaceControl,
 };
 
-const MAX_THUMB_W: f32 = 360.0;
-const MAX_THUMB_H: f32 = 240.0;
+pub(crate) const MAX_THUMB_W: f32 = 360.0;
+pub(crate) const MAX_THUMB_H: f32 = 240.0;
 const MARGIN: f32 = 18.0;
 const LABEL_H: f32 = 30.0;
 const BLUR_GUARD: Duration = Duration::from_millis(400);
@@ -484,7 +484,14 @@ impl GhostContent {
             qol_gpui::image::render_image(data, w, h).map(|render_image| (render_image, w, h))
         });
         let (thumb, render_image) = match image {
-            Some((render_image, w, h)) => (thumbnail_size(w as f32, h as f32), Some(render_image)),
+            Some((render_image, w, h)) => (
+                qol_gpui::picture::fit::fit_within(
+                    (w as f32, h as f32),
+                    (MAX_THUMB_W, MAX_THUMB_H),
+                    false,
+                ),
+                Some(render_image),
+            ),
             None => read_render_thumb(&capture.path)?,
         };
         Ok(Self {
@@ -790,33 +797,33 @@ fn read_thumb(path: &Path) -> Result<(f32, f32)> {
         "ms={} dims={width}x{height}",
         started.elapsed().as_millis()
     );
-    Ok(thumbnail_size(width as f32, height as f32))
+    Ok(qol_gpui::picture::fit::fit_within(
+        (width as f32, height as f32),
+        (MAX_THUMB_W, MAX_THUMB_H),
+        false,
+    ))
 }
 
 type RenderThumb = ((f32, f32), Option<Arc<RenderImage>>);
 
 fn read_render_thumb(path: &Path) -> Result<RenderThumb> {
     let started = Instant::now();
-    let (render_image, width, height) = read_render_image(path)?;
+    let decoded = qol_gpui::image::decode::decode_file(path, None)
+        .with_context(|| format!("failed to read preview image: {}", path.display()))?;
+    let (width, height) = (decoded.width, decoded.height);
     qol_runtime::probe!(
         "SHOT_THUMB",
         "ms={} dims={width}x{height} path=decoded",
         started.elapsed().as_millis()
     );
     Ok((
-        thumbnail_size(width as f32, height as f32),
-        Some(render_image),
+        qol_gpui::picture::fit::fit_within(
+            (width as f32, height as f32),
+            (MAX_THUMB_W, MAX_THUMB_H),
+            false,
+        ),
+        Some(decoded.image),
     ))
-}
-
-pub(super) fn read_render_image(path: &Path) -> Result<(Arc<RenderImage>, u32, u32)> {
-    let image = image::open(path)
-        .with_context(|| format!("failed to read preview image: {}", path.display()))?;
-    let rgba = image.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    let render_image = qol_gpui::image::render_image_rgba(rgba.into_raw(), width, height)
-        .with_context(|| format!("failed to prepare preview image: {}", path.display()))?;
-    Ok((render_image, width, height))
 }
 
 pub struct PreviewView {
@@ -1534,14 +1541,6 @@ fn window_thumb_default() -> (f32, f32) {
     (MAX_THUMB_W, MAX_THUMB_H)
 }
 
-pub(crate) fn thumbnail_size(w: f32, h: f32) -> (f32, f32) {
-    if w <= 0.0 || h <= 0.0 {
-        return (MAX_THUMB_W, MAX_THUMB_H);
-    }
-    let scale = (MAX_THUMB_W / w).min(MAX_THUMB_H / h).min(1.0);
-    (w * scale, h * scale)
-}
-
 fn window_dims(thumb_w: f32, thumb_h: f32, action_count: usize) -> (f32, f32) {
     let width = thumb_w.max(action_row_width(action_count, ActionCircleSize::Full)) + 2.0 * MARGIN;
     let height = MARGIN + thumb_h + ActionCircleSize::Full.px() / 2.0 + LABEL_H + MARGIN;
@@ -1554,11 +1553,12 @@ mod tests {
     use qol_runtime::MonitorBounds;
 
     use super::{
-        combine_focus_truth, dismissable, missing_monitors, read_render_image, reveal_blur_guard,
-        thumbnail_size, window_dims, ActiveMonitor, MonitorTopology, BLUR_GUARD, MAX_THUMB_H,
-        MAX_THUMB_W, PARKED_REVEAL_GUARD,
+        combine_focus_truth, dismissable, missing_monitors, reveal_blur_guard, window_dims,
+        ActiveMonitor, MonitorTopology, BLUR_GUARD, MAX_THUMB_H, MAX_THUMB_W, PARKED_REVEAL_GUARD,
     };
+    use qol_gpui::image::decode::decode_file;
     use qol_gpui::kit::{action_row_width, ActionCircleSize};
+    use qol_gpui::picture::fit::fit_within;
 
     #[test]
     fn focus_truth_recovers_when_any_owned_window_holds_focus() {
@@ -1612,7 +1612,7 @@ mod tests {
 
     #[test]
     fn thumbnail_preserves_aspect_within_box() {
-        let (w, h) = thumbnail_size(1920.0, 1080.0);
+        let (w, h) = fit_within((1920.0, 1080.0), (MAX_THUMB_W, MAX_THUMB_H), false);
         assert!(w <= MAX_THUMB_W + 0.01, "width within box: {w}");
         assert!(h <= MAX_THUMB_H + 0.01, "height within box: {h}");
         assert!((w / h - 1920.0 / 1080.0).abs() < 0.01, "aspect preserved");
@@ -1620,7 +1620,10 @@ mod tests {
 
     #[test]
     fn thumbnail_does_not_upscale_small_images() {
-        assert_eq!(thumbnail_size(80.0, 60.0), (80.0, 60.0));
+        assert_eq!(
+            fit_within((80.0, 60.0), (MAX_THUMB_W, MAX_THUMB_H), false),
+            (80.0, 60.0)
+        );
     }
 
     #[test]
@@ -1637,11 +1640,12 @@ mod tests {
             .save(&path)
             .unwrap();
 
-        let (render_image, width, height) = read_render_image(&path).unwrap();
+        let decoded = decode_file(&path, None).unwrap();
+        let render_image = decoded.image;
         let first_pixel = render_image.as_bytes(0).unwrap()[..4].to_vec();
         let _ = std::fs::remove_file(path);
 
-        assert_eq!((width, height), (720, 480));
+        assert_eq!((decoded.width, decoded.height), (720, 480));
         assert_eq!(render_image.as_bytes(0).unwrap().len(), 720 * 480 * 4);
         assert_eq!(first_pixel, [30, 20, 10, 255]);
     }
