@@ -1,5 +1,5 @@
 use crate::discovery::WindowInfo;
-use qol_app_icon::BgraImage;
+use qol_image_scale::BgraImage;
 use std::collections::HashMap;
 
 pub(crate) use super::fallback::{

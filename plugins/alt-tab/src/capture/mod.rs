@@ -1,6 +1,6 @@
 use crate::discovery::WindowInfo;
 use crate::rendering::preview_image::shot_request_dims;
-use qol_app_icon::BgraImage;
+use qol_image_scale::BgraImage;
 use std::time::Duration;
 
 mod platform;

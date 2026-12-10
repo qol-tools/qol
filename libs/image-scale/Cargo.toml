@@ -3,7 +3,7 @@ name = "qol-image-scale"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "When a raster image is drawn smaller than its source, and the anti-aliased downscale of its straight-alpha BGRA pixels"
+description = "The straight-alpha BGRA image every qol producer hands to gpui, when it is drawn smaller than its source, and its anti-aliased downscale"
 
 [dependencies]
 image = { version = "0.25", default-features = false }

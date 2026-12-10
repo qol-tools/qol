@@ -1,6 +1,6 @@
 use super::super::{DiscoveryError, WindowDiscovery, WindowInfo, APP_ICON_SOURCE_PX};
 use crate::config::SwitchablePanelOverride;
-use qol_app_icon::BgraImage;
+use qol_image_scale::BgraImage;
 use qol_sync::Mutex;
 use qol_windowing::WindowRect;
 use std::collections::HashMap;

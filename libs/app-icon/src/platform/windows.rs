@@ -20,7 +20,7 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, DI_NORMAL, HICON};
 
-use crate::BgraImage;
+use qol_image_scale::BgraImage;
 
 use super::AppIconPlatform;
 

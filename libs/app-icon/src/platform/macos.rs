@@ -1,4 +1,4 @@
-use crate::BgraImage;
+use qol_image_scale::BgraImage;
 use std::ffi::c_void;
 use std::path::Path;
 

@@ -33,7 +33,7 @@ const CAPTURE_WORKER_COUNT: usize = 2;
 
 enum BlockingCaptureResult {
     Live(capture::SendCVBuf),
-    Preview(Option<qol_app_icon::BgraImage>),
+    Preview(Option<qol_image_scale::BgraImage>),
 }
 
 struct BlockingCaptureJob {
@@ -586,7 +586,7 @@ fn commit_icons_foreground(
     });
 }
 
-pub(crate) fn build_icon_cache(raw_icons: HashMap<String, crate::discovery::BgraImage>) -> IconMap {
+pub(crate) fn build_icon_cache(raw_icons: HashMap<String, qol_image_scale::BgraImage>) -> IconMap {
     let mut cache: IconMap = HashMap::new();
     for (app_name, icon) in raw_icons {
         if let Some(image) =

@@ -4,6 +4,7 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use crate::{WindowId, WindowOps, WindowRect};
+use qol_image_scale::BgraImage;
 use qol_platform::native::wide::from_wide;
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, TRUE};
 use windows_sys::Win32::Graphics::Dwm::{
@@ -294,7 +295,7 @@ impl Window {
         unsafe { PostMessageW(self.0, WM_CLOSE, 0, 0) != 0 }
     }
 
-    pub fn capture_bgra(self) -> Option<WindowPixels> {
+    pub fn capture_bgra(self) -> Option<BgraImage> {
         let outer = self.outer_rect()?;
         let visible = self.visible_rect()?;
         let width = usize::try_from(outer.right - outer.left).ok()?;
@@ -502,12 +503,6 @@ fn monitor_scale(monitor: HMONITOR) -> f32 {
     dpi_x as f32 / BASE_DPI
 }
 
-pub struct WindowPixels {
-    pub width: usize,
-    pub height: usize,
-    pub bgra: Vec<u8>,
-}
-
 const PW_RENDERFULLCONTENT: PRINT_WINDOW_FLAGS = 2;
 
 pub fn capture_screen_bgra(x: i32, y: i32, width: usize, height: usize) -> Option<Vec<u8>> {
@@ -577,7 +572,7 @@ fn render_to_dib(width: usize, height: usize, draw: impl FnOnce(HDC) -> bool) ->
     drawn.then_some(pixels)
 }
 
-fn cropped_bgra(bgra: &[u8], source_width: usize, crop: WindowRect) -> WindowPixels {
+fn cropped_bgra(bgra: &[u8], source_width: usize, crop: WindowRect) -> BgraImage {
     let (left, top) = (crop.x.max(0.0) as usize, crop.y.max(0.0) as usize);
     let width = (crop.width.max(0.0) as usize).min(source_width.saturating_sub(left));
     let source_height = bgra.len() / 4 / source_width.max(1);
@@ -589,10 +584,10 @@ fn cropped_bgra(bgra: &[u8], source_width: usize, crop: WindowRect) -> WindowPix
             opaque.extend_from_slice(&[pixel[0], pixel[1], pixel[2], u8::MAX]);
         }
     }
-    WindowPixels {
+    BgraImage {
+        data: opaque,
         width,
         height,
-        bgra: opaque,
     }
 }
 
@@ -651,7 +646,7 @@ mod tests {
         for (name, crop, width, height, expected) in cases {
             let pixels = cropped_bgra(&bgra, 4, crop);
             assert_eq!(
-                (pixels.width, pixels.height, pixels.bgra),
+                (pixels.width, pixels.height, pixels.data),
                 (width, height, expected),
                 "{name}"
             );

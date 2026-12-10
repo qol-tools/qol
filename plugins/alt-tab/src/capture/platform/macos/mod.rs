@@ -6,7 +6,7 @@ use crate::platform::macos::ffi::{
     CGImageGetHeight, CGImageGetWidth, CGImageRef, K_CG_NULL_WINDOW_ID,
     K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS,
 };
-use qol_app_icon::BgraImage;
+use qol_image_scale::BgraImage;
 use std::collections::HashMap;
 use std::ffi::c_void;
 

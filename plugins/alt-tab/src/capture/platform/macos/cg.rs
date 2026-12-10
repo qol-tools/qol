@@ -3,7 +3,7 @@ use crate::platform::macos::ffi::{
     CFRelease, CGWindowListCreateImage, CG_RECT_NULL, K_CG_WINDOW_IMAGE_BOUNDS_IGNORE_FRAMING,
     K_CG_WINDOW_IMAGE_NOMINAL_RESOLUTION, K_CG_WINDOW_LIST_OPTION_INCLUDING_WINDOW,
 };
-use qol_app_icon::BgraImage;
+use qol_image_scale::BgraImage;
 
 pub(super) fn capture(
     targets: &[(usize, u32)],

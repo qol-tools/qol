@@ -45,6 +45,7 @@ qol-sync = { path = "libs/sync" }
 qol-migrations = { path = "libs/migrations" }
 qol-apps = { path = "libs/apps" }
 qol-app-icon = { path = "libs/app-icon" }
+qol-image-scale = { path = "libs/image-scale" }
 qol-gpui = { path = "libs/gpui" }
 qol-theme = { path = "libs/theme" }
 qol-headless = { path = "libs/headless" }

@@ -6401,6 +6401,7 @@ dependencies = [
  "qol-fs",
  "qol-gpui",
  "qol-headless",
+ "qol-image-scale",
  "qol-log",
  "qol-platform",
  "qol-plugin-api",
@@ -6427,6 +6428,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "png 0.17.16",
+ "qol-image-scale",
  "qol-platform",
  "qol-process",
  "windows 0.61.3",
@@ -7936,6 +7938,7 @@ version = "1.0.0"
 dependencies = [
  "objc2",
  "objc2-app-kit",
+ "qol-image-scale",
  "qol-platform",
  "serde",
  "serde_json",

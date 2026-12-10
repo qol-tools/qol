@@ -1,4 +1,4 @@
-use crate::BgraImage;
+use qol_image_scale::BgraImage;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

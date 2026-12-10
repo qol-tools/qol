@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use crate::discovery::{WindowInfo, APP_ICON_SOURCE_PX};
-use qol_app_icon::BgraImage;
-use qol_windowing::platform::windows::{Window, WindowPixels};
+use qol_image_scale::BgraImage;
+use qol_windowing::platform::windows::Window;
 use qol_windowing::WindowId;
 
 pub(crate) use super::fallback::{
@@ -30,7 +30,7 @@ fn preview(window_id: u32, max_w: usize, max_h: usize) -> Option<BgraImage> {
     (pixels.width > 0 && pixels.height > 0).then(|| fit(&pixels, max_w, max_h))
 }
 
-fn fit(pixels: &WindowPixels, max_w: usize, max_h: usize) -> BgraImage {
+fn fit(pixels: &BgraImage, max_w: usize, max_h: usize) -> BgraImage {
     let scale = (max_w as f64 / pixels.width as f64)
         .min(max_h as f64 / pixels.height as f64)
         .min(1.0);
@@ -58,7 +58,7 @@ fn span(index: usize, out_len: usize, in_len: usize) -> std::ops::Range<usize> {
 }
 
 fn average(
-    pixels: &WindowPixels,
+    pixels: &BgraImage,
     rows: std::ops::Range<usize>,
     columns: std::ops::Range<usize>,
 ) -> [u8; 4] {
@@ -68,7 +68,7 @@ fn average(
         for column in columns.clone() {
             let offset = (row * pixels.width + column) * 4;
             for (channel, total) in sum.iter_mut().enumerate() {
-                *total += u64::from(pixels.bgra[offset + channel]);
+                *total += u64::from(pixels.data[offset + channel]);
             }
             count += 1;
         }
@@ -106,11 +106,11 @@ pub fn get_app_icons(windows: &[WindowInfo]) -> HashMap<String, BgraImage> {
 mod tests {
     use super::*;
 
-    fn solid(width: usize, height: usize, value: u8) -> WindowPixels {
-        WindowPixels {
+    fn solid(width: usize, height: usize, value: u8) -> BgraImage {
+        BgraImage {
             width,
             height,
-            bgra: vec![value; width * height * 4],
+            data: vec![value; width * height * 4],
         }
     }
 

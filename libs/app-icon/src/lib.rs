@@ -1,9 +1,8 @@
 use std::path::Path;
 
-mod bgra;
 mod platform;
 
-pub use bgra::BgraImage;
+use qol_image_scale::BgraImage;
 
 pub fn icon_for_bundle_id(bundle_id: &str, size: usize) -> Option<BgraImage> {
     platform::icon_for_bundle_id(bundle_id, size)

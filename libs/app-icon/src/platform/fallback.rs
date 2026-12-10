@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::BgraImage;
+use qol_image_scale::BgraImage;
 
 use super::AppIconPlatform;
 

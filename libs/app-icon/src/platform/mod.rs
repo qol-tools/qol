@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::BgraImage;
+use qol_image_scale::BgraImage;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod fallback;

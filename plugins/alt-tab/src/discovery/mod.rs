@@ -1,5 +1,5 @@
 use crate::config::SwitchablePanelOverride;
-pub use qol_app_icon::BgraImage;
+use qol_image_scale::BgraImage;
 
 pub const APP_ICON_SOURCE_PX: usize = 256;
 

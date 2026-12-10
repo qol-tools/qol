@@ -1,6 +1,10 @@
 use image::imageops::{self, FilterType};
 use image::{ImageBuffer, Rgba};
 
+mod bgra;
+
+pub use bgra::BgraImage;
+
 const BYTES_PER_PIXEL: usize = 4;
 const ALPHA: usize = 3;
 const HEADROOM: f32 = 0.5;
