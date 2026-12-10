@@ -3758,6 +3758,37 @@ test('a fork key that leaves the box keeps its chat a moment, so a send that emp
   await ui.unmount()
 })
 
+test("while the main chat writes to a fork the band holds only the writing line, and another plugin's answer stays in the main chat and in a fork's view", async ($, on) => {
+  const kept: string[][] = []
+  engine(on)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  on('ui.render', { component: 'AbovePromptList' }, ($: any, e: any) => {
+    kept.push(e.props.rows.map((row: { plugin: string }) => row.plugin))
+    const { Box } = $.ui.resolve(e)
+    return <Box />
+  })
+  const rows = [
+    { plugin: 'qol-switchboard', tree: { type: 'Box', props: {}, children: [{ type: 'Text', props: {}, children: ['writing to asking-fork'] }] } },
+    { plugin: 'qol-sessions', tree: { type: 'Box', props: {}, children: [{ type: 'Text', props: {}, children: ['orc help'] }] } },
+  ]
+  const bandRows = async (view: { agentId?: string }) => {
+    const band = await $.ui.mount({ ...promptBand(false), props: { ...promptBand(false).props, isCollapsed: false, view } })
+    await settle()
+    await band.unmount()
+    const { scroll, maxRows, bodyColumns } = promptBand(false).props
+    await $.ui.render({ surface: 'terminal', component: 'AbovePromptList', requestId: 'band', props: { rows, hasSurvey: false, isCollapsed: false, isWorking: false, maxRows, bodyColumns, scroll, view } } as any)
+    return kept.at(-1)
+  }
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await typed($, 'qols board')
+  expect(await bandRows({})).toEqual(['qol-switchboard', 'qol-sessions'])
+  expect((await typed($, 'asking-fork')).drop).toContain('Writing to asking-fork')
+  expect(await bandRows({})).toEqual(['qol-switchboard'])
+  expect(await bandRows({ agentId: 'a8' })).toEqual(['qol-switchboard', 'qol-sessions'])
+})
+
 test('a fork whose run ended before its report was filed stays working on the board, a restart does not call it stopped mid-turn, and its next run counts again', async ($, on) => {
   const store = new Map<string, unknown>()
   engine(on, [], [], [], store)

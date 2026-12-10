@@ -4843,6 +4843,7 @@ const startHandoff = async ($: EngineInterface, { caller, description, project, 
 
 export const register: Register = on => {
   let isAutoOpenPending = false
+  let isWritingBand = false
   const dropped: string[] = []
   const dropAs = (reason: string): { drop: string } => {
     dropped.push(reason)
@@ -5094,6 +5095,7 @@ export const register: Register = on => {
     await read($, typedKey)
     const shown = viewedFork === undefined ? (typedFork ?? (await currentSeen($))) : undefined
     const key = shown === undefined ? '' : keyOf(shown)
+    isWritingBand = loading === '' && key !== '' && !e.props.hasSurvey
     const viewing = viewedFork
     if (viewing !== undefined && isUnreadIn(await boardSeen($), viewing)) {
       $.clock.after(0, () => void seenInView($, viewing).catch(() => undefined))
@@ -5137,6 +5139,12 @@ export const register: Register = on => {
         <Text>{loading}</Text>
       </Box>
     )
+  })
+
+  on('ui.render', { component: 'AbovePromptList' }, ($, e, next) => {
+    const rows = e.props.rows
+    if (!isWritingBand || e.props.view?.agentId !== undefined || !rows.some(row => row.plugin === NAME)) return next(e)
+    return next({ ...e, props: { ...e.props, rows: rows.filter(row => row.plugin === NAME) } })
   })
 
   on('ui.render', { component: 'Placed' }, async ($, e, next) => {
