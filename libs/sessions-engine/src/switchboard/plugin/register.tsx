@@ -4337,14 +4337,21 @@ const clearHookSaid = async ($: EngineInterface): Promise<void> => {
   await update($, hookSaid, () => NO_HOOK_SAID)
 }
 
+export const hookKept = (key: string): string => `A prompt hook answered this, so ${key} did not get it:`
+
 const hookSaidLines = (key: string, block: string, isAnswered: boolean): string[] => {
   const lines = printable(block.trimEnd()).split('\n')
-  return isAnswered ? lines : [`Not sent to ${key}: ${lines[0] ?? ''}`, ...lines.slice(1)]
+  return isAnswered ? lines : [hookKept(key), ...lines]
 }
 
 const blockedByHook = async ($: EngineInterface, at: Typed, block: string, isAnswered: boolean, forget: () => void, isMain: boolean): Promise<void> => {
   const place = viewedFork ?? (isMain ? ((await currentNow($))?.agentId ?? '') : at.entry.agentId)
-  if (place !== '' && place !== at.entry.agentId) return notSent($, at, block, forget, isMain)
+  if (place !== '' && place !== at.entry.agentId) {
+    forget()
+    if (isMain) void refreshWriting($, at.entry.agentId).catch(() => {})
+    $.ui.toast(`${hookKept(keyOf(at.entry))} ${printable(block)}`)
+    return
+  }
   forget()
   if (isMain) void refreshWriting($, at.entry.agentId).catch(() => {})
   hookSaidSeq += 1

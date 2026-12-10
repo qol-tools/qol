@@ -5049,7 +5049,8 @@ test('your prompt hooks run on the words a fork gets, typed in its view or sent 
   expect(panes.filter(one => one.startsWith('toast '))).toEqual([])
   const band = promptBand(false)
   const inMain = await $.ui.mount(band)
-  expect(await inMain.find({ type: 'Text', text: 'Not sent to asking-fork: de <what to design>' })).toBeDefined()
+  expect(await inMain.find({ type: 'Text', text: 'A prompt hook answered this, so asking-fork did not get it:' })).toBeDefined()
+  expect(await inMain.find({ type: 'Text', text: 'de <what to design>' })).toBeDefined()
   await inMain.unmount()
   const inFork = await $.ui.mount({ ...band, props: { ...band.props, view: { agentId: 'a9' } } })
   runs.length = 0
@@ -5133,7 +5134,7 @@ test("a fork's prompt hook answer that comes once the user writes to another for
   expect((await typed($, ' other-fork')).drop).toContain('Writing to other-fork')
   release()
   await delivered()
-  expect(panes.filter(one => one.startsWith('toast ')).join('\n')).toContain('Not sent to asking-fork: orc - agent orchestration')
+  expect(panes.filter(one => one.startsWith('toast ')).join('\n')).toContain('A prompt hook answered this, so asking-fork did not get it: orc - agent orchestration')
   const band = await $.ui.mount({ ...promptBand(false), props: { ...promptBand(false).props, isCollapsed: false, maxRows: 40, scroll: { offset: 0, bodyRows: 40 } } })
   await settle()
   expect(await band.find({ type: 'Text', text: 'Usage:' })).toBeUndefined()
