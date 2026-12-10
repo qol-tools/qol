@@ -6380,7 +6380,7 @@ dependencies = [
 
 [[package]]
 name = "qol-alt-tab"
-version = "0.141.0"
+version = "0.141.1"
 dependencies = [
  "block2",
  "core-foundation 0.10.0",
@@ -6556,7 +6556,7 @@ dependencies = [
 
 [[package]]
 name = "qol-cli-sessions"
-version = "0.193.0"
+version = "0.193.1"
 dependencies = [
  "anyhow",
  "gpui",
@@ -6768,7 +6768,7 @@ dependencies = [
 
 [[package]]
 name = "qol-explorer"
-version = "0.45.0"
+version = "0.45.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7021,7 +7021,7 @@ dependencies = [
 
 [[package]]
 name = "qol-launcher"
-version = "1.132.0"
+version = "1.132.1"
 dependencies = [
  "anyhow",
  "block2",
@@ -7464,7 +7464,7 @@ dependencies = [
 
 [[package]]
 name = "qol-removeapp"
-version = "0.116.0"
+version = "0.116.1"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -7589,7 +7589,7 @@ dependencies = [
 
 [[package]]
 name = "qol-shot"
-version = "1.133.0"
+version = "1.133.1"
 dependencies = [
  "anyhow",
  "block2",
@@ -7717,7 +7717,7 @@ dependencies = [
 
 [[package]]
 name = "qol-tray"
-version = "3.164.0"
+version = "3.164.1"
 dependencies = [
  "anyhow",
  "axum",
