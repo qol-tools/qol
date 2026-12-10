@@ -1167,9 +1167,10 @@ impl X11Client {
                 let modifiers = modifiers_from_xinput_info(event.mods);
                 state.modifiers = modifiers;
 
-                let position = point(
-                    px(event.event_x as f32 / u16::MAX as f32 / state.scale_factor),
-                    px(event.event_y as f32 / u16::MAX as f32 / state.scale_factor),
+                let position = xinput_position(
+                    (event.event_x, event.event_y),
+                    (event.root_x, event.root_y),
+                    state.scale_factor,
                 );
 
                 if state.composing && state.ximc.is_some() {
@@ -1245,9 +1246,10 @@ impl X11Client {
                 let modifiers = modifiers_from_xinput_info(event.mods);
                 state.modifiers = modifiers;
 
-                let position = point(
-                    px(event.event_x as f32 / u16::MAX as f32 / state.scale_factor),
-                    px(event.event_y as f32 / u16::MAX as f32 / state.scale_factor),
+                let position = xinput_position(
+                    (event.event_x, event.event_y),
+                    (event.root_x, event.root_y),
+                    state.scale_factor,
                 );
                 match button_or_scroll_from_event_detail(event.detail) {
                     Some(ButtonOrScroll::Button(button)) => {
@@ -1270,9 +1272,10 @@ impl X11Client {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
                 let pressed_button = pressed_button_from_mask(event.button_mask[0]);
-                let position = point(
-                    px(event.event_x as f32 / u16::MAX as f32 / state.scale_factor),
-                    px(event.event_y as f32 / u16::MAX as f32 / state.scale_factor),
+                let position = xinput_position(
+                    (event.event_x, event.event_y),
+                    (event.root_x, event.root_y),
+                    state.scale_factor,
                 );
                 let modifiers = modifiers_from_xinput_info(event.mods);
                 state.modifiers = modifiers;
@@ -1321,9 +1324,10 @@ impl X11Client {
                 reset_all_pointer_device_scroll_positions(&mut state.pointer_device_states);
                 state.mouse_focused_window = None;
                 let pressed_button = pressed_button_from_mask(event.buttons[0]);
-                let position = point(
-                    px(event.event_x as f32 / u16::MAX as f32 / state.scale_factor),
-                    px(event.event_y as f32 / u16::MAX as f32 / state.scale_factor),
+                let position = xinput_position(
+                    (event.event_x, event.event_y),
+                    (event.root_x, event.root_y),
+                    state.scale_factor,
                 );
                 let modifiers = modifiers_from_xinput_info(event.mods);
                 state.modifiers = modifiers;
@@ -2135,6 +2139,25 @@ fn mode_timing(mode: &randr::ModeInfo) -> qol_frame_pacing::ModeTiming {
 
 fn fp3232_to_f32(value: xinput::Fp3232) -> f32 {
     value.integral as f32 + value.frac as f32 / u32::MAX as f32
+}
+
+fn fp1616_to_f64(value: xinput::Fp1616) -> f64 {
+    f64::from(value) / 65536.0
+}
+
+fn xinput_axis(event: xinput::Fp1616, root: xinput::Fp1616) -> f64 {
+    fp1616_to_f64(event) + (-fp1616_to_f64(root)).max(0.0)
+}
+
+fn xinput_position(
+    (event_x, event_y): (xinput::Fp1616, xinput::Fp1616),
+    (root_x, root_y): (xinput::Fp1616, xinput::Fp1616),
+    scale_factor: f32,
+) -> Point<Pixels> {
+    point(
+        px((xinput_axis(event_x, root_x) / f64::from(scale_factor)) as f32),
+        px((xinput_axis(event_y, root_y) / f64::from(scale_factor)) as f32),
+    )
 }
 
 fn check_compositor_present(xcb_connection: &XCBConnection, root: u32) -> bool {
