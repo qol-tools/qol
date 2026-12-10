@@ -1,4 +1,4 @@
-use crate::{DevicePixels, Pixels, Result, SharedString, Size, size};
+use crate::{DevicePixels, Pixels, Result, SharedString, Size, SvgRenderer, size};
 use smallvec::SmallVec;
 
 use image::{Delay, Frame};
@@ -6,7 +6,10 @@ use std::{
     borrow::Cow,
     fmt,
     hash::Hash,
-    sync::atomic::{AtomicUsize, Ordering::SeqCst},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    },
 };
 
 /// A source of assets for this app to use.
@@ -36,6 +39,7 @@ pub struct ImageId(pub usize);
 pub(crate) struct RenderImageParams {
     pub(crate) image_id: ImageId,
     pub(crate) frame_index: usize,
+    pub(crate) drawn_size: Option<Size<DevicePixels>>,
 }
 
 /// A cached and processed image, in BGRA format
@@ -45,6 +49,13 @@ pub struct RenderImage {
     /// The scale factor of this image on render.
     pub(crate) scale_factor: f32,
     data: SmallVec<[Frame; 1]>,
+    pub(crate) vector: Option<VectorSource>,
+}
+
+#[derive(Clone)]
+pub(crate) struct VectorSource {
+    pub(crate) bytes: Arc<[u8]>,
+    pub(crate) renderer: SvgRenderer,
 }
 
 impl PartialEq for RenderImage {
@@ -64,6 +75,7 @@ impl RenderImage {
             id: ImageId(NEXT_ID.fetch_add(1, SeqCst)),
             scale_factor: 1.0,
             data: data.into(),
+            vector: None,
         }
     }
 

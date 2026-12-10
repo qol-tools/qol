@@ -3477,6 +3477,7 @@ dependencies = [
  "postage",
  "profiling",
  "qol-frame-pacing",
+ "qol-image-scale",
  "rand 0.9.4",
  "raw-window-handle",
  "resvg",
@@ -6959,6 +6960,14 @@ version = "1.0.0"
 dependencies = [
  "core-foundation 0.10.0",
  "workspace-hack",
+]
+
+[[package]]
+name = "qol-image-scale"
+version = "1.0.0"
+dependencies = [
+ "image",
+ "proptest",
 ]
 
 [[package]]

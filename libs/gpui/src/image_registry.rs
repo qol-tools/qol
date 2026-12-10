@@ -1,7 +1,7 @@
 //! Single-owner GPU atlas lifecycle for `Arc<RenderImage>`.
 //!
-//! `MetalAtlas::remove` double-decrements its texture refcount when called
-//! twice for the same key, so every cache that holds an `Arc<RenderImage>`
+//! Several caches hold the same image, and `App::drop_image` frees its atlas
+//! tiles in every window, so every cache that holds an `Arc<RenderImage>`
 //! must route insertion/removal through this registry. The registry
 //! guarantees `App::drop_image` runs exactly once per `ImageId` when its last
 //! owner releases.

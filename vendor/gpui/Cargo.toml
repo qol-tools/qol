@@ -201,6 +201,9 @@ features = ["futures-traits"]
 [dependencies.profiling]
 version = "1"
 
+[dependencies.qol-image-scale]
+path = "../../libs/image-scale"
+
 [dependencies.rand]
 version = "0.9"
 optional = true
