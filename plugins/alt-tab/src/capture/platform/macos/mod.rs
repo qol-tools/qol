@@ -1,4 +1,4 @@
-use crate::discovery::WindowInfo;
+use crate::discovery::{WindowInfo, APP_ICON_SOURCE_PX};
 use crate::platform::macos::ffi;
 use crate::platform::macos::ffi::{
     CFArrayGetCount, CFArrayGetValueAtIndex, CFDataGetBytePtr, CFDataGetLength, CFDictionaryRef,
@@ -17,8 +17,6 @@ pub(crate) use shots::{
     live_frame_element, live_shots_available, warm_shots_session, LiveFrame, SendCVBuf, ShotReply,
     PIXEL_FORMAT_420F,
 };
-
-const ICON_SIZE: usize = 256;
 
 pub fn capture_previews_cg(
     targets: &[(usize, u32)],
@@ -45,7 +43,7 @@ pub fn get_app_icons(windows: &[WindowInfo]) -> HashMap<String, RgbaImage> {
         if !needed.contains(name.as_str()) {
             continue;
         }
-        let Some(icon) = qol_app_icon::icon_for_pid(*pid, ICON_SIZE) else {
+        let Some(icon) = qol_app_icon::icon_for_pid(*pid, APP_ICON_SOURCE_PX) else {
             continue;
         };
         icons.insert(name.clone(), icon);
