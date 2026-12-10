@@ -1367,6 +1367,73 @@ fn a_name_taken_after_the_survey_is_reported_and_nothing_is_replaced() {
     }
 }
 
+#[test]
+fn a_folder_that_appears_after_the_survey_is_reported_and_never_merged() {
+    for verb in [Verb::Copy, Verb::Move] {
+        let (_root, from, into) = two_folders();
+        let folder = from.join("photos");
+        fs::create_dir(&folder).unwrap();
+        write(&folder.join("a.jpg"), "incoming", 10);
+        let found = survey(transfer(verb, &[&folder], &into)).unwrap();
+        assert!(found.clashes.is_empty(), "{verb:?}");
+        fs::create_dir(into.join("photos")).unwrap();
+        write(&into.join("photos").join("b.jpg"), "arrived meanwhile", 5);
+
+        let (done, _seen) = run(found);
+
+        assert_eq!(
+            done.failures,
+            vec![Failure {
+                path: folder.clone(),
+                reason: "something with that name is already there".into(),
+            }],
+            "{verb:?}"
+        );
+        assert!(done.placed.is_empty(), "{verb:?}: {:?}", done.placed);
+        assert!(!into.join("photos").join("a.jpg").exists(), "{verb:?}");
+        assert_eq!(
+            fs::read_to_string(folder.join("a.jpg")).unwrap(),
+            "incoming",
+            "{verb:?}"
+        );
+    }
+}
+
+#[test]
+fn replace_leaves_a_file_that_changed_after_the_sheet_showed_it() {
+    for verb in [Verb::Copy, Verb::Move] {
+        let (_root, from, into) = two_folders();
+        write(&from.join("a.txt"), "incoming, the newer one", 10);
+        write(&into.join("a.txt"), "old", 100);
+        let mut found = survey(transfer(verb, &[&from.join("a.txt")], &into)).unwrap();
+        assert_eq!(found.clashes.len(), 1, "{verb:?}");
+        found.clashes[0].choice = Resolve::Replace;
+        write(&into.join("a.txt"), "edited while the sheet was open", 5);
+
+        let (done, _seen) = run(found);
+
+        assert_eq!(
+            done.failures,
+            vec![Failure {
+                path: into.join("a.txt"),
+                reason: "it changed after the sheet showed it, so it was not replaced".into(),
+            }],
+            "{verb:?}"
+        );
+        assert!(done.placed.is_empty(), "{verb:?}: {:?}", done.placed);
+        assert_eq!(
+            fs::read_to_string(into.join("a.txt")).unwrap(),
+            "edited while the sheet was open",
+            "{verb:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(from.join("a.txt")).unwrap(),
+            "incoming, the newer one",
+            "{verb:?}"
+        );
+    }
+}
+
 #[cfg(unix)]
 fn other_device_folder(like: &Path) -> Option<TempDir> {
     use std::os::unix::fs::MetadataExt;

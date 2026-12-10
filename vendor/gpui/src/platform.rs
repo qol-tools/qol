@@ -40,8 +40,8 @@ use crate::{
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Font, FontId, FontMetrics, FontRun,
     ForegroundExecutor, GlyphId, GpuSpecs, ImageSource, Keymap, LineLayout, Pixels, PlatformInput,
     Point, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Scene, ShapedGlyph,
-    ShapedRun, SharedString, Size, SvgRenderer, SvgSize, SystemWindowTab, Task, TaskLabel, Window,
-    WindowControlArea, hash, point, px, size,
+    ShapedRun, SharedString, Size, SvgRenderer, SvgSize, SystemWindowTab, Task, TaskLabel,
+    VectorSource, Window, WindowControlArea, hash, point, px, size,
 };
 use anyhow::Result;
 use async_task::Runnable;
@@ -866,7 +866,7 @@ pub(crate) enum AtlasTextureKind {
     Polychrome = 1,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(C)]
 pub(crate) struct TileId(pub(crate) u32);
 
@@ -1797,6 +1797,7 @@ impl Image {
             Ok(SmallVec::from_elem(Frame::new(data), 1))
         }
 
+        let mut vector = None;
         let frames = match self.format {
             ImageFormat::Gif => {
                 let decoder = GifDecoder::new(Cursor::new(&self.bytes))?;
@@ -1825,11 +1826,17 @@ impl Image {
                     image::ImageBuffer::from_raw(pixmap.width(), pixmap.height(), pixmap.take())
                         .unwrap();
 
+                vector = Some(VectorSource {
+                    bytes: self.bytes.as_slice().into(),
+                    renderer: svg_renderer,
+                });
                 SmallVec::from_elem(Frame::new(buffer), 1)
             }
         };
 
-        Ok(Arc::new(RenderImage::new(frames)))
+        let mut image = RenderImage::new(frames);
+        image.vector = vector;
+        Ok(Arc::new(image))
     }
 
     /// Get the format of the clipboard image

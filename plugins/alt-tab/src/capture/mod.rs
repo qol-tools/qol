@@ -1,6 +1,6 @@
 use crate::discovery::WindowInfo;
 use crate::rendering::preview_image::shot_request_dims;
-use qol_app_icon::RgbaImage;
+use qol_image_scale::BgraImage;
 use std::time::Duration;
 
 mod platform;
@@ -39,10 +39,10 @@ pub fn capture_previews_cg(
     targets: &[(usize, u32)],
     max_w: usize,
     max_h: usize,
-) -> Vec<(usize, Option<RgbaImage>)> {
+) -> Vec<(usize, Option<BgraImage>)> {
     platform::capture_previews_cg(targets, max_w, max_h)
 }
 
-pub fn get_app_icons(windows: &[WindowInfo]) -> std::collections::HashMap<String, RgbaImage> {
+pub fn get_app_icons(windows: &[WindowInfo]) -> std::collections::HashMap<String, BgraImage> {
     platform::get_app_icons(windows)
 }

@@ -33,7 +33,7 @@ const CAPTURE_WORKER_COUNT: usize = 2;
 
 enum BlockingCaptureResult {
     Live(capture::SendCVBuf),
-    Preview(Option<qol_app_icon::RgbaImage>),
+    Preview(Option<qol_image_scale::BgraImage>),
 }
 
 struct BlockingCaptureJob {
@@ -586,7 +586,7 @@ fn commit_icons_foreground(
     });
 }
 
-pub(crate) fn build_icon_cache(raw_icons: HashMap<String, crate::discovery::RgbaImage>) -> IconMap {
+pub(crate) fn build_icon_cache(raw_icons: HashMap<String, qol_image_scale::BgraImage>) -> IconMap {
     let mut cache: IconMap = HashMap::new();
     for (app_name, icon) in raw_icons {
         if let Some(image) =
@@ -701,9 +701,9 @@ async fn run_capture(
             );
             CaptureResult::with_capture(outcome, capture_duration)
         }
-        BlockingCaptureResult::Preview(Some(rgba)) => {
+        BlockingCaptureResult::Preview(Some(bgra)) => {
             let Some(image) =
-                qol_gpui::image::render_image(rgba.data, rgba.width as u32, rgba.height as u32)
+                qol_gpui::image::render_image(bgra.data, bgra.width as u32, bgra.height as u32)
             else {
                 return CaptureResult::with_capture(
                     CaptureOutcome::Empty("decode_failed"),

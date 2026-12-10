@@ -4,6 +4,7 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use crate::{WindowId, WindowOps, WindowRect};
+use qol_image_scale::BgraImage;
 use qol_platform::native::wide::from_wide;
 use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT, TRUE};
 use windows_sys::Win32::Graphics::Dwm::{
@@ -294,7 +295,7 @@ impl Window {
         unsafe { PostMessageW(self.0, WM_CLOSE, 0, 0) != 0 }
     }
 
-    pub fn capture_rgba(self) -> Option<WindowPixels> {
+    pub fn capture_bgra(self) -> Option<BgraImage> {
         let outer = self.outer_rect()?;
         let visible = self.visible_rect()?;
         let width = usize::try_from(outer.right - outer.left).ok()?;
@@ -306,7 +307,7 @@ impl Window {
             width: f64::from(visible.right - visible.left),
             height: f64::from(visible.bottom - visible.top),
         };
-        Some(cropped_rgba(&bgra, width, crop))
+        Some(cropped_bgra(&bgra, width, crop))
     }
 
     pub fn pid(self) -> Option<u32> {
@@ -502,12 +503,6 @@ fn monitor_scale(monitor: HMONITOR) -> f32 {
     dpi_x as f32 / BASE_DPI
 }
 
-pub struct WindowPixels {
-    pub width: usize,
-    pub height: usize,
-    pub rgba: Vec<u8>,
-}
-
 const PW_RENDERFULLCONTENT: PRINT_WINDOW_FLAGS = 2;
 
 pub fn capture_screen_bgra(x: i32, y: i32, width: usize, height: usize) -> Option<Vec<u8>> {
@@ -577,22 +572,22 @@ fn render_to_dib(width: usize, height: usize, draw: impl FnOnce(HDC) -> bool) ->
     drawn.then_some(pixels)
 }
 
-fn cropped_rgba(bgra: &[u8], source_width: usize, crop: WindowRect) -> WindowPixels {
+fn cropped_bgra(bgra: &[u8], source_width: usize, crop: WindowRect) -> BgraImage {
     let (left, top) = (crop.x.max(0.0) as usize, crop.y.max(0.0) as usize);
     let width = (crop.width.max(0.0) as usize).min(source_width.saturating_sub(left));
     let source_height = bgra.len() / 4 / source_width.max(1);
     let height = (crop.height.max(0.0) as usize).min(source_height.saturating_sub(top));
-    let mut rgba = Vec::with_capacity(width * height * 4);
+    let mut opaque = Vec::with_capacity(width * height * 4);
     for row in top..top + height {
         let start = (row * source_width + left) * 4;
         for pixel in bgra[start..start + width * 4].as_chunks::<4>().0 {
-            rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+            opaque.extend_from_slice(&[pixel[0], pixel[1], pixel[2], u8::MAX]);
         }
     }
-    WindowPixels {
+    BgraImage {
+        data: opaque,
         width,
         height,
-        rgba,
     }
 }
 
@@ -628,7 +623,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cropped_rgba_keeps_the_visible_frame() {
+    fn cropped_bgra_keeps_the_visible_frame_opaque() {
         let bgra: Vec<u8> = (0..4 * 3)
             .flat_map(|index| [index as u8, 100, 200, 0])
             .collect();
@@ -638,21 +633,21 @@ mod tests {
                 rect(1.0, 1.0, 2.0, 1.0),
                 2,
                 1,
-                vec![200, 100, 5, 255, 200, 100, 6, 255],
+                vec![5, 100, 200, 255, 6, 100, 200, 255],
             ),
             (
                 "clamped",
                 rect(3.0, 2.0, 5.0, 5.0),
                 1,
                 1,
-                vec![200, 100, 11, 255],
+                vec![11, 100, 200, 255],
             ),
         ];
-        for (name, crop, width, height, rgba) in cases {
-            let pixels = cropped_rgba(&bgra, 4, crop);
+        for (name, crop, width, height, expected) in cases {
+            let pixels = cropped_bgra(&bgra, 4, crop);
             assert_eq!(
-                (pixels.width, pixels.height, pixels.rgba),
-                (width, height, rgba),
+                (pixels.width, pixels.height, pixels.data),
+                (width, height, expected),
                 "{name}"
             );
         }

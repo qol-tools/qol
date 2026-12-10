@@ -117,7 +117,7 @@ fn target_app_icon(app: &AppRef, found: &TargetIcons) -> Option<String> {
     borrowed_icon(&paths, &names, &found.entries).or_else(|| {
         names
             .iter()
-            .find(|name| found.theme.find(name).is_some())
+            .find(|name| found.theme.has(name))
             .map(|name| (*name).to_owned())
     })
 }

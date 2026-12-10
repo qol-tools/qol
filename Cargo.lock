@@ -3477,6 +3477,7 @@ dependencies = [
  "postage",
  "profiling",
  "qol-frame-pacing",
+ "qol-image-scale",
  "rand 0.9.4",
  "raw-window-handle",
  "resvg",
@@ -6401,6 +6402,7 @@ dependencies = [
  "qol-fs",
  "qol-gpui",
  "qol-headless",
+ "qol-image-scale",
  "qol-log",
  "qol-platform",
  "qol-plugin-api",
@@ -6427,6 +6429,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "png 0.17.16",
+ "qol-image-scale",
  "qol-platform",
  "qol-process",
  "windows 0.61.3",
@@ -6557,7 +6560,7 @@ dependencies = [
 
 [[package]]
 name = "qol-cli-sessions"
-version = "0.193.2"
+version = "0.194.0"
 dependencies = [
  "anyhow",
  "gpui",
@@ -6777,7 +6780,7 @@ dependencies = [
 
 [[package]]
 name = "qol-explorer"
-version = "0.45.3"
+version = "0.45.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6968,6 +6971,14 @@ version = "1.0.0"
 dependencies = [
  "core-foundation 0.10.0",
  "workspace-hack",
+]
+
+[[package]]
+name = "qol-image-scale"
+version = "1.0.0"
+dependencies = [
+ "image",
+ "proptest",
 ]
 
 [[package]]
@@ -7936,6 +7947,7 @@ version = "1.0.0"
 dependencies = [
  "objc2",
  "objc2-app-kit",
+ "qol-image-scale",
  "qol-platform",
  "serde",
  "serde_json",

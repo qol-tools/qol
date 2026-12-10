@@ -244,7 +244,7 @@ fn tree_bytes(path: &Path) -> u64 {
         .sum()
 }
 
-fn is_same(here: &Stamp, incoming: &Stamp) -> bool {
+pub(super) fn is_same(here: &Stamp, incoming: &Stamp) -> bool {
     !here.folder
         && !incoming.folder
         && here.bytes == incoming.bytes

@@ -1,4 +1,4 @@
-use crate::RgbaImage;
+use qol_image_scale::BgraImage;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -8,7 +8,7 @@ use super::AppIconPlatform;
 pub(super) struct Platform;
 
 impl AppIconPlatform for Platform {
-    fn icon_for_bundle_id(&self, bundle_id: &str, size: usize) -> Option<RgbaImage> {
+    fn icon_for_bundle_id(&self, bundle_id: &str, size: usize) -> Option<BgraImage> {
         icon_for_bundle_id(bundle_id, size)
     }
 
@@ -20,7 +20,7 @@ impl AppIconPlatform for Platform {
         None
     }
 
-    fn icon_for_pid(&self, pid: i32, size: usize) -> Option<RgbaImage> {
+    fn icon_for_pid(&self, pid: i32, size: usize) -> Option<BgraImage> {
         icon_for_pid(pid, size)
     }
 
@@ -33,11 +33,11 @@ impl AppIconPlatform for Platform {
     }
 }
 
-fn icon_for_bundle_id(_bundle_id: &str, _size: usize) -> Option<RgbaImage> {
+fn icon_for_bundle_id(_bundle_id: &str, _size: usize) -> Option<BgraImage> {
     None
 }
 
-fn icon_for_pid(_pid: i32, _size: usize) -> Option<RgbaImage> {
+fn icon_for_pid(_pid: i32, _size: usize) -> Option<BgraImage> {
     None
 }
 

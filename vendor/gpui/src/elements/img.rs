@@ -3,7 +3,7 @@ use crate::{
     Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
     Interactivity, IntoElement, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource,
     SMOOTH_SVG_SCALE_FACTOR, SharedString, SharedUri, StyleRefinement, Styled, SvgSize, Task,
-    Window, px, swap_rgba_pa_to_bgra,
+    VectorSource, Window, px, swap_rgba_pa_to_bgra,
 };
 use anyhow::{Context as _, Result};
 
@@ -704,6 +704,10 @@ impl Asset for ImageAssetLoader {
 
                 let mut image = RenderImage::new(SmallVec::from_elem(Frame::new(buffer), 1));
                 image.scale_factor = SMOOTH_SVG_SCALE_FACTOR;
+                image.vector = Some(VectorSource {
+                    bytes: bytes.into(),
+                    renderer: svg_renderer,
+                });
                 image
             };
 

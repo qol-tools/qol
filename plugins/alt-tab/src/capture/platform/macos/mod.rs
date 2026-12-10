@@ -1,4 +1,4 @@
-use crate::discovery::WindowInfo;
+use crate::discovery::{WindowInfo, APP_ICON_SOURCE_PX};
 use crate::platform::macos::ffi;
 use crate::platform::macos::ffi::{
     CFArrayGetCount, CFArrayGetValueAtIndex, CFDataGetBytePtr, CFDataGetLength, CFDictionaryRef,
@@ -6,7 +6,7 @@ use crate::platform::macos::ffi::{
     CGImageGetHeight, CGImageGetWidth, CGImageRef, K_CG_NULL_WINDOW_ID,
     K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS,
 };
-use qol_app_icon::RgbaImage;
+use qol_image_scale::BgraImage;
 use std::collections::HashMap;
 use std::ffi::c_void;
 
@@ -18,18 +18,16 @@ pub(crate) use shots::{
     PIXEL_FORMAT_420F,
 };
 
-const ICON_SIZE: usize = 256;
-
 pub fn capture_previews_cg(
     targets: &[(usize, u32)],
     max_w: usize,
     max_h: usize,
-) -> Vec<(usize, Option<RgbaImage>)> {
+) -> Vec<(usize, Option<BgraImage>)> {
     cg::capture(targets, max_w, max_h)
 }
 
-pub fn get_app_icons(windows: &[WindowInfo]) -> HashMap<String, RgbaImage> {
-    let mut icons: HashMap<String, RgbaImage> = windows
+pub fn get_app_icons(windows: &[WindowInfo]) -> HashMap<String, BgraImage> {
+    let mut icons: HashMap<String, BgraImage> = windows
         .iter()
         .filter_map(|window| {
             window
@@ -45,7 +43,7 @@ pub fn get_app_icons(windows: &[WindowInfo]) -> HashMap<String, RgbaImage> {
         if !needed.contains(name.as_str()) {
             continue;
         }
-        let Some(icon) = qol_app_icon::icon_for_pid(*pid, ICON_SIZE) else {
+        let Some(icon) = qol_app_icon::icon_for_pid(*pid, APP_ICON_SOURCE_PX) else {
             continue;
         };
         icons.insert(name.clone(), icon);
@@ -112,7 +110,7 @@ fn extract_owner(
     Some((name, pid))
 }
 
-fn extract_cgimage_pixels(img: CGImageRef, max_w: usize, max_h: usize) -> Option<RgbaImage> {
+fn extract_cgimage_pixels(img: CGImageRef, max_w: usize, max_h: usize) -> Option<BgraImage> {
     let (src_w, src_h) = unsafe { (CGImageGetWidth(img), CGImageGetHeight(img)) };
     if src_w == 0 || src_h == 0 {
         return None;
@@ -165,7 +163,7 @@ fn compute_fit_rect(src_w: usize, src_h: usize, max_w: usize, max_h: usize) -> F
     }
 }
 
-fn blit_fit(src: &BlitSource, rect: &FitRect) -> RgbaImage {
+fn blit_fit(src: &BlitSource, rect: &FitRect) -> BgraImage {
     let mut bgra = vec![0u8; rect.dst_w * rect.dst_h * 4];
     for y in 0..rect.dst_h {
         let src_y = (y * rect.src_h) / rect.dst_h;
@@ -173,11 +171,7 @@ fn blit_fit(src: &BlitSource, rect: &FitRect) -> RgbaImage {
         let dst_row = y * rect.dst_w;
         blit_fit_row(src, rect, src_row, &mut bgra, dst_row);
     }
-    RgbaImage {
-        data: bgra,
-        width: rect.dst_w,
-        height: rect.dst_h,
-    }
+    BgraImage::from_premultiplied(bgra, rect.dst_w, rect.dst_h)
 }
 
 fn blit_fit_row(src: &BlitSource, rect: &FitRect, src_row: usize, dst: &mut [u8], dst_row: usize) {

@@ -13,7 +13,7 @@ impl IconThemePlatform for Themes {
         Self
     }
 
-    fn find(&self, _name: &str) -> Option<PathBuf> {
+    fn find(&self, _name: &str, _size: u32) -> Option<PathBuf> {
         None
     }
 }

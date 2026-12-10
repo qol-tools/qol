@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, metaPaths } from '../hooks/register'
+import { afterSpace, backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -390,7 +390,7 @@ test('a fork whose turn ends on a test by hand after its work merged reads idle 
   expect(await listLines(rested)).toEqual([rowText('1: ● economy-fork ◉', '', 'idle')])
   await rested.unmount()
   expect(await boardText($)).toContain('(idle, agent id e1)')
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'economy-fork ', cursor: 13 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' economy-fork ', cursor: 14 })
   await $.turn.start({ turnId: 'e1-4', agentId: 'e1', text: fromUser('and the AL card?') })
   await states($, 'e1', 'test', check)
   await deliver($, notification('e1', name, check))
@@ -856,7 +856,7 @@ test("while the prompt writes to a fork, fork notification rows draw as nothing 
     return found
   }
   expect([await shows('a7'), await shows('a8'), await shows('b1')]).toEqual([true, true, true])
-  expect((await typed($, 'asking-fork teal')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
   expect([await shows('a7'), await shows('a8'), await shows('b1')]).toEqual([false, false, true])
 
   expect((await typed($, 'qols board')).drop).toContain('Fork board opened.')
@@ -898,7 +898,7 @@ test("while the prompt writes to a fork, the notification of a background comman
     return found
   }
   expect([await shows(byFork), await shows(bySwitchboard)]).toEqual([true, true])
-  expect((await typed($, 'asking-fork teal')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
   expect([await shows(byFork), await shows(bySwitchboard)]).toEqual([false, true])
 })
 
@@ -1218,14 +1218,46 @@ test('a sent line the engine puts back leaves the box at once, and only that lin
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  expect((await typed($, 'asking-fork teal')).drop).toContain('→ asking-fork')
-  await $.prompt.change({ origin: { kind: 'engine' }, text: 'asking-fork teal', cursor: 16 })
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: ' asking-fork teal', cursor: 17 })
   expect(fills).toEqual([''])
-  await $.prompt.change({ origin: { kind: 'engine' }, text: 'asking-fork teal', cursor: 16 })
+  await $.prompt.change({ origin: { kind: 'engine' }, text: ' asking-fork teal', cursor: 17 })
   expect(fills).toEqual([''])
-  expect((await typed($, 'asking-fork amber')).drop).toContain('→ asking-fork')
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'asking-fork amber', cursor: 17 })
+  expect((await typed($, ' asking-fork amber')).drop).toContain('→ asking-fork')
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' asking-fork amber', cursor: 18 })
   await $.prompt.change({ origin: { kind: 'engine' }, text: 'something new', cursor: 13 })
+  expect(fills).toEqual([''])
+})
+
+const blocksOrc = {
+  name: 'blocks-orc',
+  tier: 'append',
+  register(on: any) {
+    on('prompt.submit', (_: unknown, e: { text: string }, next: (e: unknown) => unknown) =>
+      e.text.startsWith('orc') ? { drop: `UserPromptSubmit operation blocked by hook:\norc <kind> <subject>\n\nOriginal prompt: ${e.text}` } : next(e),
+    )
+  },
+} as const
+
+test('a one-word prompt a settings hook blocks in the main chat leaves the box once the engine puts it back', { plugins: [blocksOrc] }, async ($, on) => {
+  engine(on)
+  on('clock.after', () => new Promise(() => {}))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  on('session.messages', () => ({ value: [] }))
+  const fills: string[] = []
+  on('prompt.fill', (_: unknown, e: { text: string }) => {
+    fills.push(e.text)
+    return { isFilled: true }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect((await typed($, 'orc')).drop).toContain('Original prompt: orc')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: 'orc', cursor: 3 })
+  expect(fills).toEqual([''])
+  expect((await typed($, 'orc research')).drop).toContain('Original prompt: orc research')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: 'orc research', cursor: 12 })
+  expect(fills).toEqual([''])
+  expect((await typed($, 'hello')).text).toBe('hello')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: 'hello', cursor: 5 })
   expect(fills).toEqual([''])
 })
 
@@ -1241,10 +1273,10 @@ test('a sent line put back behind words typed since leaves the box, and those wo
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  expect((await typed($, 'asking-fork teal')).drop).toContain('→ asking-fork')
-  await $.prompt.change({ origin: { kind: 'engine' }, text: 'ok \nasking-fork teal', cursor: 20 })
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: 'ok \n asking-fork teal', cursor: 21 })
   expect(fills).toEqual(['ok '])
-  await $.prompt.change({ origin: { kind: 'engine' }, text: 'ok \nasking-fork teal', cursor: 20 })
+  await $.prompt.change({ origin: { kind: 'engine' }, text: 'ok \n asking-fork teal', cursor: 21 })
   expect(fills).toEqual(['ok '])
 })
 
@@ -1260,16 +1292,16 @@ test('a sent line with pasted text leaves the box, though the box names the past
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  expect((await typed($, 'asking-fork see this\n<pasted_content id="4b3b">\nline one\nline two\nline three\n</pasted_content id="4b3b">\nthanks')).drop).toContain('→ asking-fork')
-  await $.prompt.change({ origin: { kind: 'engine' }, text: 'asking-fork see this\n[Pasted text #1 +2 lines]\nthanks', cursor: 10 })
+  expect((await typed($, ' asking-fork see this\n<pasted_content id="4b3b">\nline one\nline two\nline three\n</pasted_content id="4b3b">\nthanks')).drop).toContain('→ asking-fork')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: ' asking-fork see this\n[Pasted text #1 +2 lines]\nthanks', cursor: 11 })
   expect(fills).toEqual([''])
-  expect((await typed($, 'asking-fork teal')).drop).toContain('→ asking-fork')
-  await $.prompt.change({ origin: { kind: 'engine' }, text: 'asking-fork teal[Pasted text #2 +50 lines]', cursor: 10 })
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: ' asking-fork teal[Pasted text #2 +50 lines]', cursor: 11 })
   await $.prompt.change({ origin: { kind: 'engine' }, text: '[Pasted text #2 +50 lines]', cursor: 10 })
-  await $.prompt.change({ origin: { kind: 'engine' }, text: 'asking-fork teal[Pasted text #3]', cursor: 10 })
+  await $.prompt.change({ origin: { kind: 'engine' }, text: ' asking-fork teal[Pasted text #3]', cursor: 11 })
   expect(fills).toEqual([''])
-  expect((await typed($, 'asking-fork <pasted_content id="0908">\na copied line of some length\n</pasted_content id="0908">')).drop).toContain('→ asking-fork')
-  await $.prompt.change({ origin: { kind: 'engine' }, text: 'asking-fork a copied line of some length', cursor: 10 })
+  expect((await typed($, ' asking-fork <pasted_content id="0908">\na copied line of some length\n</pasted_content id="0908">')).drop).toContain('→ asking-fork')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: ' asking-fork a copied line of some length', cursor: 11 })
   expect(fills).toEqual(['', ''])
   const sent = 'look:\nalpha\nbeta\nmid\ngamma\nend'
   expect(draftedAs('look:\n[Pasted text #1 +1 lines]\nmid\n[...Truncated text #2 +1 lines...]\nend', sent)).toBe(true)
@@ -1284,6 +1316,8 @@ test('a sent line with pasted text leaves the box, though the box names the past
   expect(typedSince(sent)('new words\nmore\nlook:\n[Pasted text #1 +3 lines]\nend')).toBe('new words\nmore')
   expect(typedSince(sent)('look:\n[Pasted text #1 +3 lines]\nother')).toBeUndefined()
   expect(typedSince('plain')('typed\nplain')).toBe('typed')
+  expect(typedSince(' plain')('typed\n plain')).toBe('typed')
+  expect(typedSince(' plain')(' plain')).toBe('')
   expect(typedSince('copied line')('copied line\n')).toBe('')
   expect(typedSince('copied line\n')('typed \ncopied line\n')).toBe('typed ')
   expect(typedSince('copied line')('copied line and more')).toBeUndefined()
@@ -1775,6 +1809,52 @@ test('continuing a fork prompts it to carry on its work', async ($, on) => {
   expect(sent).toHaveLength(1)
 })
 
+test('a fork closed by mistake comes back by its key, continued or only reopened, and its row and record lose the closed mark so a restart brings it back', async ($, on) => {
+  const calls: string[][] = []
+  const sent: any[] = []
+  const store = new Map<string, unknown>()
+  engine(on, sent, [], [], store)
+  recordEngine(on, calls)
+  on('agent.list', () => ({ value: [] }))
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
+  const close = async (key: string) => {
+    await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ` ${key} hi` })
+    await $.command.run({ command: 'close-fork', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
+    await settle()
+  }
+  const row = (agentId: string) => (store.get('board:switchboard-session') as (Row & { isDone?: boolean; isClosed?: boolean })[]).find(one => one.agentId === agentId)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a1', 'one-fork: one')
+  await spawn($, 'b1', 'two-fork: two')
+  await deliver($, notification('a1', 'one-fork: one', 'All finished.'))
+  await deliver($, notification('b1', 'two-fork: two', 'All finished.'))
+  await close('one-fork')
+  await close('two-fork')
+  expect(verbs(calls, 'done')).toHaveLength(2)
+  expect(row('a1')).toMatchObject({ isDone: true, isDismissed: true })
+
+  const continued = await $.tool.call({ tool: 'mcp__qol-switchboard__resume_session', fork: 'one-fork', continue: true })
+  expect(String(continued.result)).toContain('carries on its work')
+  expect(sent.at(-1)).toMatchObject({ to: 'a1', text: expect.stringContaining('Carry on your work from where you stopped.') })
+  const reopened = await $.tool.call({ tool: 'mcp__qol-switchboard__resume_session', fork: 'two-fork' })
+  expect(String(reopened.result)).toContain('back in the agent list')
+  expect(sent.at(-1)).toMatchObject({ to: 'b1', text: 'Brought back for the user.' })
+  await settle()
+
+  expect(verbs(calls, 'resume')).toEqual(expect.arrayContaining([['resume', '--key', 'one-fork'], ['resume', '--key', 'two-fork']]))
+  for (const agentId of ['a1', 'b1']) {
+    expect(row(agentId)?.isDismissed).toBe(false)
+    expect(row(agentId)?.isDone).toBeUndefined()
+    expect(row(agentId)?.isClosed).toBeUndefined()
+  }
+  const board = String((await $.tool.call({ tool: 'mcp__qol-switchboard__fork_board' })).result)
+  expect(board).not.toContain('(done, agent id a1)')
+  expect(board).not.toContain('(done, agent id b1)')
+})
+
 test('a hold whose turn never ran or ended early never answers a later real turn', async ($, on) => {
   const sent: any[] = []
   const steps: string[] = []
@@ -1914,7 +1994,7 @@ test('a sub-fork answering the user never wakes its parent fork, which still wak
   await spawn($, 'p1', 'parent-fork: a parent')
   await spawn($, 's1', 'sub-fork: a sub-fork', 'p1')
   await typed($, notification('p1', 'parent-fork: a parent', 'The lanes are running.'), 'task-notification')
-  await typed($, 'sub-fork which rule first?')
+  await typed($, ' sub-fork which rule first?')
   expect(sent.at(-1)).toMatchObject({ to: 's1', text: fromUser('which rule first?') })
   await $.turn.start({ text: fromUser('which rule first?'), turnId: 'sub-1', agentId: 's1' })
   await $.turn.start({ text: `${WAKE}\n\n${notification('s1', 'sub-fork: a sub-fork', 'Plugin names first.')}`, turnId: 'parent-1', agentId: 'p1' })
@@ -1928,7 +2008,7 @@ test('a sub-fork answering the user never wakes its parent fork, which still wak
   await answered($, 'p1', 0, 'parent-2')
   expect(steps).toEqual(['p1:parent-2'])
   await $.turn.start({ text: 'The build finished.', turnId: 'sub-3', agentId: 's1' })
-  await typed($, 'sub-fork also check the docs')
+  await typed($, ' sub-fork also check the docs')
   await $.turn.start({ text: `${WAKE}\n\n${notification('s1', 'sub-fork: a sub-fork', 'The build passed.')}`, turnId: 'parent-3', agentId: 'p1' })
   await answered($, 'p1', 0, 'parent-3')
   expect(steps).toEqual(['p1:parent-2', 'p1:parent-3'])
@@ -2920,7 +3000,7 @@ test('bringing a closed fork back from the closed list lists it once, under the 
   await spawn($, 'a1', 'one-fork: one')
   await deliver($, notification('a1', 'one-fork: one', 'All finished.'))
   await settle()
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'one-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' one-fork hi' })
   await $.command.run({ command: 'close-fork', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
   await deliver($, stopNotification('a1', 'one-fork: one'))
   await settle()
@@ -2988,10 +3068,10 @@ test('interrupt-fork ends the running turn of the fork the prompt writes to and 
   await spawn($, 'b1', 'idle-fork: idle')
   await deliver($, notification('b1', 'idle-fork: idle', 'All finished.'))
   await settle()
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'idle-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' idle-fork hi' })
   expect(await interrupt()).toContain('idle-fork is not in a turn')
   await spawn($, 'a1', 'one-fork: one')
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'one-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' one-fork hi' })
   await $.turn.start({ text: 'Run the tests.', turnId: 'turn-1', agentId: 'a1' })
   const running = $.tool.call({ tool: 'Bash', agentId: 'a1', command: 'bun test', description: 'Run the tests' })
   await settle()
@@ -3044,7 +3124,7 @@ test('closing is the only end of a fork: a merge leaves it open, the close marks
   await deliver($, notification('a2', 'two-fork: two', 'All finished.'))
   await settle()
   expect(String((await $.tool.call({ tool: 'mcp__qol-switchboard__fork_board' })).result)).toContain('(idle, agent id a1)')
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'one-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' one-fork hi' })
   expect(await close()).toContain('Closed one-fork. The board counts it under closed, and r there lists it')
   expect(verbs(calls, 'done')).toEqual([['done', '--key', 'one-fork', '--reason', 'Closed by the user.']])
   const board = String((await $.tool.call({ tool: 'mcp__qol-switchboard__fork_board' })).result)
@@ -3353,7 +3433,7 @@ test("a done or stopped mark ends with the fork's next real turn, in the row and
   await deliver($, stopNotification('a2', 'two-fork: two'))
   await deliver($, notification('a3', 'three-fork: three', 'Which colour?'))
   await settle()
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'one-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' one-fork hi' })
   await $.command.run({ command: 'close-fork', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
   expect(verbs(calls, 'done')).toHaveLength(1)
   expect(verbs(calls, 'resume')).toEqual([])
@@ -3661,10 +3741,10 @@ test('the board shows the fork whose key starts the prompt as the fork written t
   await deliver($, notification('a8', 'asking-fork: asks', 'Which colour, amber or teal?'), 'task-notification')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeUndefined()
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'asking-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' asking-fork hi' })
   expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeDefined()
   expect(await forkChat($, panes)).toEqual(['pick one', 'Amber or teal?'])
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: 'asking-fork hi', cursor: 14, start: 0, end: 14, inputText: '' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: ' asking-fork hi', cursor: 15, start: 0, end: 15, inputText: '' })
   expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeUndefined()
   await ui.unmount()
 })
@@ -3689,7 +3769,7 @@ test('a fork key put in the box without typing shows that fork as the fork writt
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'asking-fork ', cursor: 12 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' asking-fork ', cursor: 13 })
   expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeDefined()
   expect(await forkChat($, panes)).toEqual(['pick one', 'Amber or teal?'])
   await $.prompt.change({ origin: { kind: 'composer' }, text: '', cursor: 0 })
@@ -3705,11 +3785,42 @@ test('a fork key that leaves the box keeps its chat a moment, so a send that emp
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'asking-fork yes', cursor: 15 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' asking-fork yes', cursor: 16 })
   expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeDefined()
   await $.prompt.change({ origin: { kind: 'composer' }, text: '', cursor: 0 })
   expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeDefined()
   await ui.unmount()
+})
+
+test("while the main chat writes to a fork the band holds only the writing line, and another plugin's answer stays in the main chat and in a fork's view", async ($, on) => {
+  const kept: string[][] = []
+  engine(on)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  on('ui.render', { component: 'AbovePromptList' }, ($: any, e: any) => {
+    kept.push(e.props.rows.map((row: { plugin: string }) => row.plugin))
+    const { Box } = $.ui.resolve(e)
+    return <Box />
+  })
+  const rows = [
+    { plugin: 'qol-switchboard', tree: { type: 'Box', props: {}, children: [{ type: 'Text', props: {}, children: ['writing to asking-fork'] }] } },
+    { plugin: 'qol-sessions', tree: { type: 'Box', props: {}, children: [{ type: 'Text', props: {}, children: ['orc help'] }] } },
+  ]
+  const bandRows = async (view: { agentId?: string }) => {
+    const band = await $.ui.mount({ ...promptBand(false), props: { ...promptBand(false).props, isCollapsed: false, view } })
+    await settle()
+    await band.unmount()
+    const { scroll, maxRows, bodyColumns } = promptBand(false).props
+    await $.ui.render({ surface: 'terminal', component: 'AbovePromptList', requestId: 'band', props: { rows, hasSurvey: false, isCollapsed: false, isWorking: false, maxRows, bodyColumns, scroll, view } } as any)
+    return kept.at(-1)
+  }
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await typed($, 'qols board')
+  expect(await bandRows({})).toEqual(['qol-switchboard', 'qol-sessions'])
+  expect((await typed($, ' asking-fork')).drop).toContain('Writing to asking-fork')
+  expect(await bandRows({})).toEqual(['qol-switchboard'])
+  expect(await bandRows({ agentId: 'a8' })).toEqual(['qol-switchboard', 'qol-sessions'])
 })
 
 test('a fork whose run ended before its report was filed stays working on the board, a restart does not call it stopped mid-turn, and its next run counts again', async ($, on) => {
@@ -3780,7 +3891,7 @@ test('the fork chat shows the reply a fork gives while its key stays in the prom
   on('session.messages', () => ({ value: [...said] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'asking-fork ', cursor: 12 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' asking-fork ', cursor: 13 })
   await settle()
   expect(await forkChat($, panes)).toEqual(['pick one'])
   said.push({ role: 'assistant', text: 'Amber or teal?' })
@@ -3799,14 +3910,14 @@ test('typing a fork key and a message sends the message to that fork, keeps the 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
   sent.length = 0
-  expect((await typed($, 'asking-fork yes, amber')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork yes, amber')).drop).toContain('→ asking-fork')
   expect(sent.length).toBe(1)
   expect(JSON.stringify(sent[0].to)).toContain('a8')
   expect(sent[0].text).toBe(fromUser('yes, amber'))
   expect(viewed).toEqual([])
-  expect((await typed($, 'asking: and the hips')).drop).toContain('→ asking-fork')
-  expect((await typed($, 'asking yes')).text).toBe('asking yes')
-  expect((await typed($, 'asking-fork yes', 'task-notification')).text).toBe('asking-fork yes')
+  expect((await typed($, ' asking: and the hips')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking yes')).text).toBe(' asking yes')
+  expect((await typed($, ' asking-fork yes', 'task-notification')).text).toBe(' asking-fork yes')
 })
 
 test('with the board open, a sent message makes that fork current: its chat stays and text without a key goes to it', async ($, on) => {
@@ -3823,7 +3934,7 @@ test('with the board open, a sent message makes that fork current: its chat stay
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   sent.length = 0
   panes.length = 0
-  expect((await typed($, 'asking-fork yes, amber')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork yes, amber')).drop).toContain('→ asking-fork')
   expect(panes).toContain('open board esc')
   await settle()
   expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeDefined()
@@ -3833,7 +3944,7 @@ test('with the board open, a sent message makes that fork current: its chat stay
   await band.unmount()
   expect((await typed($, 'and the hips')).drop).toContain('→ asking-fork')
   expect(sent.map(one => one.text)).toEqual([fromUser('yes, amber'), fromUser('and the hips')])
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'other-fork ', cursor: 11 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' other-fork ', cursor: 12 })
   expect(await forkChat($, panes)).not.toContain('yes, amber')
   const typedBand = await $.ui.mount(promptBand(false))
   expect(await typedBand.find({ type: 'Text', text: 'other-fork' })).toBeDefined()
@@ -3853,11 +3964,11 @@ test('a bare fork key makes that fork current and lets esc on an empty prompt le
   on('session.messages', () => ({ value: [] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  expect((await typed($, 'asking-fork')).text).toBe('asking-fork')
+  expect((await typed($, ' asking-fork')).text).toBe(' asking-fork')
   await typed($, 'qols board')
   sent.length = 0
   panes.length = 0
-  expect((await typed($, 'asking-fork')).drop).toContain('Writing to asking-fork')
+  expect((await typed($, ' asking-fork')).drop).toContain('Writing to asking-fork')
   expect(boardCalls(panes)).toEqual(['open board esc'])
   expect(sent).toEqual([])
   expect((await typed($, 'hello')).drop).toContain('→ asking-fork')
@@ -3872,16 +3983,16 @@ test('enter on the start of a fork key, as when it overtakes the tab that would 
   await spawn($, 'a8', 'asking-fork: asks')
   await spawn($, 'a9', 'qol-ci-build-speed: speeds up the build')
   await typed($, 'qols board')
-  await typed($, 'asking-fork')
+  await typed($, ' asking-fork')
   sent.length = 0
-  expect((await typed($, 'qo')).drop).toContain('Writing to qol-ci-build-speed')
-  expect((await typed($, 'as')).drop).toContain('Writing to asking-fork')
+  expect((await typed($, ' qo')).drop).toContain('Writing to qol-ci-build-speed')
+  expect((await typed($, ' as')).drop).toContain('Writing to asking-fork')
   expect(sent).toEqual([])
-  expect((await typed($, 'build')).drop).toContain('→ asking-fork')
-  expect((await typed($, 'bu')).drop).toContain('→ asking-fork')
-  expect((await typed($, 'a')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' build')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' bu')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' a')).drop).toContain('→ asking-fork')
   expect((await typed($, 'yes')).drop).toContain('→ asking-fork')
-  expect((await typed($, 'qo it')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' qo it')).drop).toContain('→ asking-fork')
   expect(sent.map(one => JSON.stringify(one)).filter(one => one.includes('qo it') || one.includes('yes'))).toHaveLength(2)
 })
 
@@ -3895,12 +4006,12 @@ test('a send while the board is hidden leaves the current fork and takes back th
   await spawn($, 'a8', 'asking-fork: asks')
   await typed($, 'qols board')
   panes.length = 0
-  expect((await typed($, 'asking-fork yes')).drop).toBe('→ asking-fork')
+  expect((await typed($, ' asking-fork yes')).drop).toBe('→ asking-fork')
   expect(boardCalls(panes)).toEqual(['open board esc'])
   hidden.add('board')
-  expect((await typed($, 'asking-fork again')).drop).toBe('→ asking-fork')
+  expect((await typed($, ' asking-fork again')).drop).toBe('→ asking-fork')
   expect(boardCalls(panes)).toEqual(['open board esc', 'open board'])
-  expect((await typed($, 'asking-fork once more')).drop).toBe('→ asking-fork')
+  expect((await typed($, ' asking-fork once more')).drop).toBe('→ asking-fork')
   expect(boardCalls(panes)).toEqual(['open board esc', 'open board'])
 })
 
@@ -3912,7 +4023,7 @@ test('a start with the board already open sets its esc anew from the current for
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
   await typed($, 'qols board')
-  await typed($, 'asking-fork yes')
+  await typed($, ' asking-fork yes')
   panes.length = 0
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   expect(boardCalls(panes)).toEqual(['open board esc'])
@@ -3926,12 +4037,12 @@ test('a fork that replies while another chat shows gets a new reply mark until i
   await spawn($, 'a8', 'asking-fork: asks')
   await spawn($, 'b9', 'other-fork: other')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'asking-fork ', cursor: 12 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' asking-fork ', cursor: 13 })
   await deliver($, notification('b9', 'other-fork: other', 'Pull request #9 merged.'), 'task-notification')
   await deliver($, notification('a8', 'asking-fork: asks', 'Which colour?'), 'task-notification')
   const marks = await ui.findAll({ type: 'Text', text: /◉/ })
   expect(marks.length).toBe(1)
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'other-fork ', cursor: 11 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' other-fork ', cursor: 12 })
   await $.prompt.change({ origin: { kind: 'composer' }, text: '', cursor: 0 })
   expect(await ui.find({ type: 'Text', text: /◉/ })).toBeUndefined()
   await ui.unmount()
@@ -3967,7 +4078,7 @@ test('the same words sent twice show twice until the fork holds both, and the ba
   await spawn($, 'a8', 'asking-fork: asks')
   await typed($, 'qols board')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await typed($, 'asking-fork yes')
+  await typed($, ' asking-fork yes')
   held.push({ role: 'user', text: fromUser('yes') })
   await typed($, 'yes')
   await settle()
@@ -3990,7 +4101,7 @@ test('a typed message the prompt hook could not send goes out from the band, and
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
   sent.length = 0
-  expect((await typed($, 'asking-fork yes, amber')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork yes, amber')).drop).toContain('→ asking-fork')
   await settle()
   await renderBand($)
   expect(sent.map(one => one.text)).toEqual([fromUser('yes, amber'), fromUser('yes, amber')])
@@ -4042,7 +4153,7 @@ test('the fork chat keeps a sent line the fork has not taken in where it was sen
   on('session.messages', () => ({ value: [...said] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  expect((await typed($, 'asking-fork teal')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
   said.push({ role: 'assistant', text: 'Still working on it.' })
   await $.turn.complete({ turnId: 'reply-1', agentId: 'a8', answer: 'Still working on it.', durationMs: 1, isAborted: false, reason: 'done' })
   expect(await forkChat($, panes)).toEqual(['Amber or teal?', 'teal', 'Still working on it.'])
@@ -4057,8 +4168,8 @@ test('the fork chat keeps two sent lines in send order once the fork has taken i
   on('session.messages', () => ({ value: [...said] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  expect((await typed($, 'asking-fork teal')).drop).toContain('→ asking-fork')
-  expect((await typed($, 'asking-fork and wide')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork and wide')).drop).toContain('→ asking-fork')
   said.push({ role: 'user', text: fromUser('teal') })
   await $.turn.complete({ turnId: 'reply-1', agentId: 'a8', answer: '', durationMs: 1, isAborted: false, reason: 'done' })
   expect(await forkChat($, panes)).toEqual(['Amber or teal?', 'teal', 'and wide'])
@@ -4073,7 +4184,7 @@ test('the fork chat keeps a sent line once a restart drops it from the fork tran
   on('session.messages', () => ({ value: [...said] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  expect((await typed($, 'asking-fork teal')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
   said.push({ role: 'user', text: fromUser('teal') }, { role: 'assistant', text: 'Teal it is.' })
   await $.turn.complete({ turnId: 'reply-1', agentId: 'a8', answer: 'Teal it is.', durationMs: 1, isAborted: false, reason: 'done' })
   expect(await forkChat($, panes)).toEqual(['Amber or teal?', 'teal', 'Teal it is.'])
@@ -4177,7 +4288,7 @@ test('a fork that started forks holds them under its row: their questions stay w
   expect(sent).toHaveLength(0)
   await ui.unmount()
 
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'parent-fork ', cursor: 12 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' parent-fork ', cursor: 13 })
   const writing = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await writing.find({ type: 'Text', text: /letter opens a sub-fork/ })).toBeDefined()
   expect((await boardLines(writing)).filter(line => /fork|closed/.test(line))).toEqual([
@@ -4205,7 +4316,7 @@ test('a fork that started forks holds them under its row: their questions stay w
   }
   const lit = (mark: string) => `\x1b[1m\x1b[38;5;214m${mark}\x1b[22m\x1b[39m `
   expect([await row('p1'), await row('k2')]).toEqual([`${lit('●')}p1  work`, '  k2  work'])
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'helper-fork ', cursor: 12 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' helper-fork ', cursor: 13 })
   await settle()
   expect([await row('p1'), await row('k2'), await row('c1')]).toEqual([`${lit('◐')}p1  work`, `${lit('●')}k2  work`, '  c1  work'])
   expect(await row('k2', '\x1b[1m\x1b[38;5;147m◉\x1b[22m\x1b[39m k2  work')).toBe(`${lit('●')}k2  work`)
@@ -4262,7 +4373,7 @@ test('a main fork row carries the numbers of its and its sub-forks\' pull reques
   await first.unmount()
   for (let turn = 0; turn < 5; turn += 1) await settle()
   expect(listed).toEqual(['--repo o/r'])
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'm1-fork ', cursor: 8 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' m1-fork ', cursor: 9 })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
   const drawn = await boardLines(ui)
   expect(drawn.slice(0, 4)).toEqual(['writing to  ● m1-fork  working', '', '#22   draft  1 check failed    helped by a: helper  unwatched', '#21   open   1/1 checks      live test needed  watched'])
@@ -4292,7 +4403,7 @@ test("the board says what each fork works on: its description until the fork sta
   const sections = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await sections.find({ type: 'Text', text: 'pick the accent colour' })).toBeUndefined()
   await sections.unmount()
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'asking-fork ', cursor: 12 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' asking-fork ', cursor: 13 })
   await settle()
   const before = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await boardLines(before)).filter(line => /^(goal|done when) /.test(line))).toEqual(['goal       pick the accent colour', 'done when  -'])
@@ -4336,7 +4447,7 @@ test('a fork reads waiting while it runs a watcher, from the fork state CLI Sess
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
   expect(await boardLines(ui)).toEqual([...SELF_IDLE, rowText('1: ● watch-fork ◉', '', 'waiting #7'), rowText('2: ● idle-fork ◉', '', 'idle')])
   await ui.unmount()
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'watch-fork ', cursor: 11 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' watch-fork ', cursor: 12 })
   const writing = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
   const watching = await boardLines(writing)
   expect([watching[0], ...watching.slice(-4)]).toEqual(['writing to  ● watch-fork  waiting #7', '', '─'.repeat(60), rowText('1: ● watch-fork', '', 'waiting #7'), rowText('2: ● idle-fork ◉', '', 'idle')])
@@ -4362,7 +4473,7 @@ test('the fork chat names the fork state, says what it works on, and the board m
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
   await typed($, 'qols board')
-  expect((await typed($, 'asking-fork teal')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
   await $.turn.start({ turnId: 'work-1', agentId: 'a8', text: 'teal' })
   await $.tool.call({ tool: 'Bash', agentId: 'a8', command: 'bun test', description: 'Run the tests' })
   const id = focusIds(panes).at(-1) as string
@@ -4380,7 +4491,7 @@ test('the fork chat names the fork state, says what it works on, and the board m
   await block.unmount()
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await ui.find({ type: 'Text', text: /◉/ })).toBeDefined()
-  await typed($, 'asking-fork thanks')
+  await typed($, ' asking-fork thanks')
   expect(await ui.find({ type: 'Text', text: /◉/ })).toBeUndefined()
   await ui.unmount()
 })
@@ -4396,9 +4507,9 @@ test('a message typed to a fork leaves the prompt before the fork takes it, so t
   await spawn($, 'b9', 'other-fork: other')
   sent.length = 0
   const submit = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
-  expect((await submit('asking-fork first')).drop).toBe('→ asking-fork')
-  expect((await submit('asking-fork second')).drop).toBe('→ asking-fork')
-  expect((await submit('other-fork third')).drop).toBe('→ other-fork')
+  expect((await submit(' asking-fork first')).drop).toBe('→ asking-fork')
+  expect((await submit(' asking-fork second')).drop).toBe('→ asking-fork')
+  expect((await submit(' other-fork third')).drop).toBe('→ other-fork')
   expect((await submit('what is running?')).text).toBe('what is running?')
   await delivered()
   const to = (one: any) => (typeof one.to === 'string' ? one.to : one.to.agentId)
@@ -4426,10 +4537,10 @@ test('a message whose send breaks after the prompt let it go says so in a toast 
   on('state.get', async (_: unknown, e: any, next: any) => (isBroken && e.plugin === 'qol-switchboard' && e.key === 'freshReply' ? { deny: 'the state store is gone' } : next(e)))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  expect((await typed($, 'asking-fork teal')).drop).toBe('→ asking-fork')
+  expect((await typed($, ' asking-fork teal')).drop).toBe('→ asking-fork')
   sent.length = 0
   isBroken = true
-  expect((await typed($, 'asking-fork amber')).drop).toBe('→ asking-fork')
+  expect((await typed($, ' asking-fork amber')).drop).toBe('→ asking-fork')
   isBroken = false
   expect(sent).toEqual([])
   expect(panes.filter(one => one.startsWith('toast ')).join('\n')).toContain('Not sent to asking-fork: ')
@@ -4445,7 +4556,7 @@ test('an older row of the fork chat stays empty while the newest row follows the
   on('session.messages', () => ({ value: [...said] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  await typed($, 'asking-fork teal')
+  await typed($, ' asking-fork teal')
   timers.length = 0
   await $.session.append({ message: { type: 'system', content: [{ type: 'text', text: 'Prompt dropped by a hook: x' }] }, door: 'notice', origin: { kind: 'engine' } })
   timers.splice(0).forEach(resolve => resolve())
@@ -4480,7 +4591,7 @@ test('the board, the band, the fork chat and the agent list rows draw without fe
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
   await typed($, 'qols board')
-  await typed($, 'asking-fork teal')
+  await typed($, ' asking-fork teal')
   await settle()
   reads.length = 0
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
@@ -4512,7 +4623,7 @@ test("a fork's tool calls redraw the board's detail of it, never every drawing o
   await spawn($, 'a8', 'asking-fork: asks')
   await spawn($, 'b9', 'other-fork: other')
   await typed($, 'qols board')
-  await typed($, 'asking-fork teal')
+  await typed($, ' asking-fork teal')
   await $.turn.start({ turnId: 'work-1', agentId: 'a8', text: 'teal' })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await $.tool.call({ tool: 'Bash', agentId: 'a8', command: 'bun test', description: 'Run the tests' })
@@ -4539,7 +4650,7 @@ test('while writing to a fork the board draws the forks and that fork, never a s
   await $.turn.start({ turnId: 'main-1', text: 'what is running?' })
   await $.turn.complete({ turnId: 'main-1', answer: 'Two forks work.', durationMs: 1, isAborted: false, reason: 'done' })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await typed($, 'asking-fork teal')
+  await typed($, ' asking-fork teal')
   await settle()
   expect(await ui.find({ key: 'row-a8' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeDefined()
@@ -4587,7 +4698,7 @@ test('idle forks stay in the list, and the fork you write to folds its finished 
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
   expect(await boardLines(ui)).toEqual([...SELF_IDLE, rowText('1: ● p2-fork ◉', '', 'waits on 1'), rowText('   └ a: ● busy-sub', '', 'working'), rowText('2: ● p1-fork ◉', '#11', 'idle'), rowText('3: ● p3-fork ◉', '', 'idle')])
   await ui.unmount()
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'p2-fork ', cursor: 8 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' p2-fork ', cursor: 9 })
   const writing = await $.ui.mount({ ...PANE, surface: 'terminal' })
   const subs = async () => (await boardLines(writing)).filter(line => /sub/.test(line))
   expect(await subs()).toEqual(expect.arrayContaining([rowText('   └ a: ● busy-sub', '', 'working'), 'sub-forks  busy-sub working  i: 2 closed']))
@@ -4606,7 +4717,7 @@ test('a fork notice the chat hides leaves the fork chat where it is, and a row t
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
   await spawn($, 'b9', 'other-fork: other')
-  await typed($, 'asking-fork teal')
+  await typed($, ' asking-fork teal')
   const placed = () => focusIds(panes).length
   const before = placed()
   const settleTimers = async () => {
@@ -4641,7 +4752,7 @@ test('writing to a fork shows its whole conversation in the chat, the old block 
   on('session.messages', () => ({ value: [...said] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  expect((await typed($, 'asking-fork teal')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
   const [first] = focusIds(panes)
   expect(first).toBeDefined()
   const block = await $.ui.mount(placedRow(first as string))
@@ -4678,14 +4789,15 @@ test('past the cap on placed rows the fork conversation moves into the band abov
   await spawn($, 'a8', 'asking-fork: asks')
   await spawn($, 'a9', 'build-fork: builds')
   await typed($, 'qols board')
-  await typed($, 'asking-fork')
+  await typed($, ' asking-fork')
   await settle()
   const first = focusIds(panes).at(-1) as string
   const before = await $.ui.mount(placedRow(first))
   expect(await before.find({ type: 'Text', text: /^── asking-fork / })).toBeDefined()
   await before.unmount()
   rows.isCapped = true
-  expect((await typed($, 'build-fork')).drop).toContain('Writing to build-fork')
+  expect((await typed($, ' build-fork')).drop).toContain('Writing to build-fork')
+  await $.session.append({ message: { type: 'system', content: [{ type: 'text', text: 'Prompt dropped by a hook: Writing to build-fork.' }] }, door: 'notice', origin: { kind: 'engine' } })
   await settle()
   const stale = await $.ui.mount(placedRow(first))
   expect(await stale.find({ type: 'Text', text: /^── / })).toBeUndefined()
@@ -4701,7 +4813,7 @@ test('past the cap on placed rows the fork conversation moves into the band abov
   expect(await band.find({ type: 'Text', text: '● working · Bash: Build it' })).toBeDefined()
   await band.unmount()
   rows.isCapped = false
-  expect((await typed($, 'asking-fork')).drop).toContain('Writing to asking-fork')
+  expect((await typed($, ' asking-fork')).drop).toContain('Writing to asking-fork')
   await settle()
   const back = await $.ui.mount(tall)
   await settle()
@@ -4709,33 +4821,63 @@ test('past the cap on placed rows the fork conversation moves into the band abov
   await back.unmount()
 })
 
-test("past the cap on placed rows a fork written to from the main chat opens in its own full view, and the band stays where the view is refused", async ($, on) => {
+test('past the cap on placed rows a fork written to from the main chat stays in the main chat and gets the message, never opening its own view', async ($, on) => {
   const sent: any[] = []
   const panes: string[] = []
   const rows = { isCapped: true }
   const viewed: string[] = []
-  let isRefused = false
   engine(on, sent, panes, [], new Map(), () => ({ isDelivered: true }), new Set(), rows)
   on('ui.view', (_: unknown, e: { agentId: string }) => {
     viewed.push(e.agentId)
-    return { value: isRefused ? { deny: 'no agent holds the id' } : {} }
+    return { value: {} }
   })
   on('clock.after', () => new Promise(() => {}))
   on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Build is green.' }] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a9', 'build-fork: builds')
   await typed($, 'qols board')
-  await typed($, 'build-fork')
+  expect((await typed($, ' build-fork')).drop).toContain('Writing to build-fork')
   await settle()
   expect(focusIds(panes)).toEqual([])
-  expect((await typed($, 'build-fork')).drop).toBe('Opened build-fork.')
-  expect((await typed($, 'build-fork ship it')).drop).toBe('→ build-fork')
+  expect((await typed($, ' build-fork ship it')).drop).toBe('→ build-fork')
   await delivered()
-  expect(viewed).toEqual(['a9', 'a9'])
+  expect(viewed).toEqual([])
   expect(sent.map(one => one.to)).toEqual(['a9'])
-  isRefused = true
-  expect((await typed($, 'build-fork')).drop).toContain('Writing to build-fork')
-  expect(viewed).toHaveLength(3)
+})
+
+test('the fork chat takes a new placed row only when something landed below it: switching forks and queued messages reuse the row, a notice or a reply moves it', async ($, on) => {
+  const panes: string[] = []
+  engine(on, [], panes)
+  on('clock.after', () => ({ value: undefined }))
+  on('session.messages', (_: unknown, e: { agentId?: string }) => ({ value: [{ role: 'assistant', text: e.agentId === 'a8' ? 'Amber or teal?' : 'Build is green.' }] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'a9', 'build-fork: builds')
+  await typed($, 'qols board')
+  await typed($, ' asking-fork')
+  await settle()
+  const first = focusIds(panes).length
+  expect(first).toBeGreaterThan(0)
+  await typed($, ' build-fork')
+  await settle()
+  expect(focusIds(panes).length).toBe(first)
+  expect(await forkChat($, panes)).toEqual(['Build is green.'])
+  await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: 'later' }] }, door: 'queue', origin: { kind: 'composer' } })
+  await settle()
+  expect(focusIds(panes).length).toBe(first)
+  await $.session.append({ message: { type: 'system', content: [{ type: 'text', text: 'Prompt dropped by a hook: → build-fork' }] }, door: 'notice', origin: { kind: 'engine' } })
+  await settle()
+  expect(focusIds(panes).length).toBe(first + 1)
+  expect(await forkChat($, panes)).toEqual(['Build is green.'])
+  await typed($, ' asking-fork')
+  await settle()
+  expect(focusIds(panes).length).toBe(first + 1)
+  expect(await forkChat($, panes)).toEqual(['Amber or teal?'])
+  await $.session.append({ message: { type: 'assistant', content: [{ type: 'text', text: 'Looking at the board.' }] }, door: 'response', origin: { kind: 'model' } })
+  await typed($, ' build-fork')
+  await settle()
+  expect(focusIds(panes).length).toBe(first + 2)
+  expect(await forkChat($, panes)).toEqual(['Build is green.'])
 })
 
 test('the chat tail keeps the newest messages that fit the band and cuts the oldest one it shows from its start', () => {
@@ -4764,16 +4906,16 @@ test('in a fork\'s own view no fork key is offered or cycled, and the start of a
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
   await spawn($, 'a9', 'qol-ci-build-speed: speeds up the build')
-  const inMain = await $.prompt.autocomplete({ text: 'qo', cursor: 2, token: 'qo', start: 0 })
+  const inMain = await $.prompt.autocomplete({ text: ' qo', cursor: 3, token: 'qo', start: 1 })
   expect(inMain.suggestions.map((one: any) => one.text)).toEqual(['qol-ci-build-speed '])
   const inFork = { ...promptBand(false), props: { ...promptBand(false).props, view: { agentId: 'a8' } } }
   const band = await $.ui.mount(inFork)
   await settle()
-  const offered = await $.prompt.autocomplete({ text: 'qo', cursor: 2, token: 'qo', start: 0 })
+  const offered = await $.prompt.autocomplete({ text: ' qo', cursor: 3, token: 'qo', start: 1 })
   expect(offered.suggestions).toEqual([])
   const tabbed = await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: '', key: { key: 'tab' } })
   expect(tabbed.text).toBe('')
-  expect((await typed($, 'qo')).drop).toBeUndefined()
+  expect((await typed($, ' qo')).drop).toBeUndefined()
   await band.unmount()
 })
 
@@ -4785,7 +4927,7 @@ test('a notice in the chat moves the fork conversation below it once things sett
   on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  await typed($, 'asking-fork teal')
+  await typed($, ' asking-fork teal')
   const placed = focusIds(panes).length
   expect(placed).toBe(1)
   timers.length = 0
@@ -4803,7 +4945,7 @@ test('a fork key and message typed on the phone through Remote Control go to tha
   on('session.messages', () => ({ value: [] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  expect((await typed($, 'asking-fork teal', 'bridge')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork teal', 'bridge')).drop).toContain('→ asking-fork')
   expect(sent.map(one => one.text)).toEqual([fromUser('teal')])
 })
 
@@ -4816,7 +4958,7 @@ test('leaving the fork empties its chat block', async ($, on) => {
   on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'asking-fork ', cursor: 12 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' asking-fork ', cursor: 13 })
   timers.splice(0).forEach(resolve => resolve())
   await settle()
   expect(await forkChat($, panes)).toEqual(['Amber or teal?'])
@@ -4832,8 +4974,8 @@ test('the prompt box offers fork keys for its first word only', async ($, on) =>
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
   const ask = (text: string) => $.prompt.autocomplete({ text, cursor: text.length, token: text.trim().split(/\s+/).at(-1) ?? '', start: text.length - (text.trim().split(/\s+/).at(-1) ?? '').length })
-  expect((await ask('as')).suggestions.map((one: { text: string }) => one.text)).toEqual(['asking-fork '])
-  expect((await ask('tell as')).suggestions).toEqual([])
+  expect((await ask(' as')).suggestions.map((one: { text: string }) => one.text)).toEqual(['asking-fork '])
+  expect((await ask(' tell as')).suggestions).toEqual([])
 })
 
 test('a fork key typed in a fork view goes to the named fork, and the viewed fork keeps its own words', async ($, on) => {
@@ -4851,17 +4993,18 @@ test('a fork key typed in a fork view goes to the named fork, and the viewed for
   sent.length = 0
   const band = promptBand(false)
   const inFork = await $.ui.mount({ ...band, props: { ...band.props, view: { agentId: 'a9' } } })
-  expect((await typed($, 'asking-fork yes')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork yes')).drop).toContain('→ asking-fork')
   expect(sent.map(one => [JSON.stringify(one.to), one.text])).toEqual([[JSON.stringify(sent[0].to), fromUser('yes')]])
   expect(JSON.stringify(sent[0].to)).toContain('a8')
-  expect((await typed($, 'other-fork still here')).text).toBe('still here')
+  expect((await typed($, ' other-fork still here')).text).toBe('still here')
   expect((await typed($, 'plain words')).text).toBe('plain words')
-  expect((await typed($, 'asking-fork')).drop).toBe('Opened asking-fork.')
+  expect((await typed($, 'asking-fork yes')).text).toBe('asking-fork yes')
+  expect((await typed($, ' asking-fork')).drop).toBe('Opened asking-fork.')
   expect(viewed).toEqual(['a8'])
   expect(sent.length).toBe(1)
   await inFork.unmount()
   const inMain = await $.ui.mount(band)
-  expect((await typed($, 'asking-fork again')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork again')).drop).toContain('→ asking-fork')
   await inMain.unmount()
 })
 
@@ -4873,7 +5016,7 @@ const hookFiles = (): Record<string, string> => ({
   '/home/me/.claude.json': JSON.stringify({ projects: { '/work': { hasTrustDialogAccepted: true } } }),
 })
 
-const hookEngine = (on: any, runs: { argv: string[]; init: any }[], files = hookFiles()) => {
+const hookEngine = (on: any, runs: { argv: string[]; init: any }[], files = hookFiles(), orcGate: Promise<void> = Promise.resolve()) => {
   on('session.cwd', () => ({ value: '/' }))
   on('settings.read', () => ({ value: { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'cat ~/.claude/terse-rule.txt' }] }] }, enabledPlugins: { 'de@kit': true, 'off@kit': false } } }))
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'HOME' ? '/home/me' : e.name === 'QOL_SWITCHBOARD_CONVERSATIONS' ? '/conv' : undefined }))
@@ -4887,9 +5030,26 @@ const hookEngine = (on: any, runs: { argv: string[]; init: any }[], files = hook
     if (command.includes('terse-rule')) return { value: { exitCode: 0, stderr: '', stdout: 'Be terse.\n' } }
     if (command.includes('de.mjs') && prompt === 'de') return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify({ decision: 'block', reason: 'de <what to design>' }) } }
     if (command.includes('de.mjs') && prompt.startsWith('de ')) return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'Design round rules.' } }) } }
+    if (command.includes('orc.mjs') && prompt === 'orc help') return orcGate.then(() => ({ value: { exitCode: 0, stderr: '', stdout: JSON.stringify({ decision: 'block', reason: ORC_HELP.join('\n'), hookSpecificOutput: { suppressOriginalPrompt: true } }) } }))
     return { value: { exitCode: 0, stderr: '', stdout: '' } }
   })
 }
+
+const ORC_HELP = [
+  'orc - agent orchestration',
+  '',
+  'Usage:',
+  '  orc help              this help',
+  '  orc run <task>        start a run',
+  '  orc status            show the runs',
+  '',
+  'Every reply is validated before it lands.',
+]
+
+const orcFiles = (): Record<string, string> => ({
+  ...hookFiles(),
+  '/work/.claude/settings.json': JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'node /plugins/orc/hooks/orc.mjs' }] }] } }),
+})
 
 test('your prompt hooks run on the words a fork gets, typed in its view or sent from the switchboard, in its folder', async ($, on) => {
   const sent: any[] = []
@@ -4903,7 +5063,7 @@ test('your prompt hooks run on the words a fork gets, typed in its view or sent 
   await spawn($, 'a9', 'other-fork: other')
   sent.length = 0
   runs.length = 0
-  expect((await typed($, 'asking-fork de launcher look')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork de launcher look')).drop).toContain('→ asking-fork')
   expect(runs.map(one => one.argv[2]).sort()).toEqual(['cat ~/.claude/terse-rule.txt', 'node "${CLAUDE_PLUGIN_ROOT}/de.mjs"', 'project-hook'])
   const de = runs.find(one => one.argv[2]?.includes('de.mjs'))
   expect(de?.init.cwd).toBe('/work')
@@ -4915,10 +5075,14 @@ test('your prompt hooks run on the words a fork gets, typed in its view or sent 
   expect(sent[0].text).toContain('UserPromptSubmit hook additional context: Be terse.')
   expect(sent[0].text).toContain('UserPromptSubmit hook additional context: Design round rules.')
   expect(typedByUser(sent[0].text)).toBe('de launcher look')
-  expect((await typed($, 'asking-fork de')).drop).toBe('→ asking-fork')
+  expect((await typed($, ' asking-fork de')).drop).toBe('→ asking-fork')
   expect(sent.length).toBe(1)
-  expect(panes.filter(one => one.startsWith('toast ')).join('\n')).toContain('Not sent to asking-fork: de <what to design>')
+  expect(panes.filter(one => one.startsWith('toast '))).toEqual([])
   const band = promptBand(false)
+  const inMain = await $.ui.mount(band)
+  expect(await inMain.find({ type: 'Text', text: 'A prompt hook answered this, so asking-fork did not get it:' })).toBeDefined()
+  expect(await inMain.find({ type: 'Text', text: 'de <what to design>' })).toBeDefined()
+  await inMain.unmount()
   const inFork = await $.ui.mount({ ...band, props: { ...band.props, view: { agentId: 'a9' } } })
   runs.length = 0
   const own = await typed($, 'de settings rows')
@@ -4926,9 +5090,87 @@ test('your prompt hooks run on the words a fork gets, typed in its view or sent 
   expect(own.context).toEqual(['Be terse.', 'Design round rules.'])
   expect(JSON.parse(runs[0]?.init.stdin).agent_id).toBe('a9')
   expect((await typed($, 'de')).drop).toBe('de <what to design>')
-  expect((await typed($, 'other-fork')).drop).toBe('other-fork is open.')
+  expect((await typed($, ' other-fork')).drop).toBe('other-fork is open.')
   expect(sent.length).toBe(1)
   await inFork.unmount()
+})
+
+test("a command a fork's prompt hook answers, typed while writing to that fork, reads in full under the writing line until the next prompt or another fork", async ($, on) => {
+  const sent: any[] = []
+  const panes: string[] = []
+  const runs: { argv: string[]; init: any }[] = []
+  engine(on, sent, panes)
+  hookEngine(on, runs, orcFiles())
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'a9', 'other-fork: other')
+  await typed($, 'qols board')
+  sent.length = 0
+  panes.length = 0
+  const writingTo = (key: string) => `writing to ${key} · esc on an empty prompt leaves`
+  const tall = { ...promptBand(false), props: { ...promptBand(false).props, maxRows: 40, scroll: { offset: 0, bodyRows: 40 } } }
+  const ownLines = async (band: { drawn: () => Promise<unknown> }) => {
+    const drawn = (await band.drawn()) as any
+    const own: Drawn | undefined = drawn?.part?.plugin === 'qol-switchboard' ? drawn : drawn?.children?.find((row: any) => row.part?.plugin === 'qol-switchboard')
+    return own === undefined ? [] : linesOf(own).map(line => line.trimEnd())
+  }
+  const bandLines = async (view: { agentId?: string } = {}) => {
+    const band = await $.ui.mount({ ...tall, props: { ...tall.props, view } })
+    await settle()
+    const lines = await ownLines(band)
+    await band.unmount()
+    await settle()
+    return lines
+  }
+  expect((await typed($, ' asking-fork orc help')).drop).toBe('→ asking-fork')
+  expect(sent).toEqual([])
+  expect(panes.filter(one => one.startsWith('toast '))).toEqual([])
+  expect(await bandLines()).toEqual(['', writingTo('asking-fork'), ...ORC_HELP])
+  const short = await $.ui.mount(promptBand(false))
+  expect((await ownLines(short)).slice(0, 6)).toEqual(['', writingTo('asking-fork'), ORC_HELP[0], '', 'Usage:', '↓ ctrl+x tab, then page down or ↓ to read on · esc goes back to the prompt'])
+  await short.unmount()
+  expect((await typed($, 'and the hips')).drop).toBe('→ asking-fork')
+  expect(sent.map(one => typedByUser(one.text))).toEqual(['and the hips'])
+  expect(await bandLines()).toEqual([writingTo('asking-fork')])
+  expect((await typed($, ' asking-fork orc help')).drop).toBe('→ asking-fork')
+  expect(await bandLines()).toEqual(['', writingTo('asking-fork'), ...ORC_HELP])
+  expect((await typed($, ' other-fork')).drop).toContain('Writing to other-fork')
+  expect(await bandLines()).toEqual([writingTo('other-fork')])
+  expect((await typed($, ' asking-fork orc help')).drop).toBe('→ asking-fork')
+  expect(await bandLines()).toEqual(['', writingTo('asking-fork'), ...ORC_HELP])
+  expect(await bandLines({ agentId: 'a8' })).toEqual(ORC_HELP)
+  await bandLines({ agentId: 'a9' })
+  expect(await bandLines()).toEqual([writingTo('asking-fork')])
+  expect(sent).toHaveLength(1)
+  expect(panes.filter(one => one.startsWith('toast '))).toEqual([])
+})
+
+test("a fork's prompt hook answer that comes once the user writes to another fork reads in a toast that names its fork, never under the other fork's writing line", async ($, on) => {
+  const sent: any[] = []
+  const panes: string[] = []
+  const runs: { argv: string[]; init: any }[] = []
+  let release = (): void => {}
+  engine(on, sent, panes)
+  hookEngine(on, runs, orcFiles(), new Promise<void>(resolve => (release = resolve)))
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'a9', 'other-fork: other')
+  await typed($, 'qols board')
+  panes.length = 0
+  expect((await typed($, ' asking-fork orc help')).drop).toBe('→ asking-fork')
+  expect((await typed($, ' other-fork')).drop).toContain('Writing to other-fork')
+  release()
+  await delivered()
+  expect(panes.filter(one => one.startsWith('toast ')).join('\n')).toContain('A prompt hook answered this, so asking-fork did not get it: orc - agent orchestration')
+  const band = await $.ui.mount({ ...promptBand(false), props: { ...promptBand(false).props, isCollapsed: false, maxRows: 40, scroll: { offset: 0, bodyRows: 40 } } })
+  await settle()
+  expect(await band.find({ type: 'Text', text: 'Usage:' })).toBeUndefined()
+  await band.unmount()
+  expect(sent).toEqual([])
 })
 
 test('a project the user never trusted keeps its own prompt hooks from running, as Claude Code does', async ($, on) => {
@@ -4940,7 +5182,7 @@ test('a project the user never trusted keeps its own prompt hooks from running, 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
   runs.length = 0
-  expect((await typed($, 'asking-fork de launcher look')).drop).toContain('→ asking-fork')
+  expect((await typed($, ' asking-fork de launcher look')).drop).toContain('→ asking-fork')
   expect(runs.map(one => one.argv[2]).sort()).toEqual(['cat ~/.claude/terse-rule.txt', 'node "${CLAUDE_PLUGIN_ROOT}/de.mjs"'])
   expect(isTrusted({ projects: { '/media/disk': { hasTrustDialogAccepted: true }, '/media/disk/Git': { hasTrustDialogAccepted: false } } }, '/media/disk/Git/repo/')).toBe(true)
   expect(isTrusted({ projects: { '/': { hasTrustDialogAccepted: true } } }, '/anything')).toBe(true)
@@ -4957,6 +5199,8 @@ test('a prompt hook answer reads as context, a block or nothing', () => {
   expect(hookAnswer({ exitCode: 0, stdout: JSON.stringify({ continue: false, stopReason: 'stop here' }), stderr: '' })).toEqual({ context: [], block: 'stop here' })
   expect(hookAnswer({ exitCode: 0, stdout: JSON.stringify({ decision: 'block' }), stderr: '' }).block).toBe('A prompt hook stopped this message.')
   expect(hookAnswer({ exitCode: 0, stdout: JSON.stringify({ suppressOutput: true }), stderr: '' })).toEqual({ context: [] })
+  expect(hookAnswer({ exitCode: 0, stdout: JSON.stringify({ decision: 'block', reason: 'the help', hookSpecificOutput: { suppressOriginalPrompt: true } }), stderr: '' })).toEqual({ context: [], block: 'the help', answered: true })
+  expect(hookAnswer({ exitCode: 0, stdout: JSON.stringify({ hookSpecificOutput: { suppressOriginalPrompt: true } }), stderr: '' })).toEqual({ context: [] })
   expect(hookAnswer({ exitCode: 0, stdout: '42', stderr: '' })).toEqual({ context: ['42'] })
   expect(promptCommands({ UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'a', timeout: 60 }, { type: 'command', command: ' ' }, { type: 'http', url: 'x' }] }, null, { hooks: 'x' }] })).toEqual([{ command: 'a', timeoutMs: 10_000 }])
   expect(promptCommands(undefined)).toEqual([])
@@ -5078,17 +5322,194 @@ test('sb runs the command the words name, lists a level that needs more, and lea
     return { value: { exitCode: 1, stdout: '', stderr: 'no record' } }
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  expect((await typed($, 'sb')).drop).toBe('sb · auth (switch the claude login) · board (toggle the fork board)')
-  expect((await typed($, 'sb auth')).drop).toContain('▸ default (me@work.com · Work · max)')
-  expect((await typed($, 'sb auth clauded')).drop).toBe('Switching to clauded.')
-  expect((await typed($, 'sb auth default')).drop).toContain('already runs on `default`')
-  expect((await typed($, 'sb auth nobody')).drop).toContain('sb auth has no nobody.')
-  expect((await typed($, 'sb auth --reopen')).drop).toContain('sb auth has no --reopen.')
-  expect((await typed($, 'sb is a word')).text).toBe('sb is a word')
+  expect((await typed($, ' sb')).drop).toBe('sb · auth (switch the claude login) · board (toggle the fork board)')
+  expect((await typed($, ' sb auth')).drop).toContain('▸ default (me@work.com · Work · max)')
+  expect((await typed($, ' sb auth clauded')).drop).toBe('Switching to clauded.')
+  expect((await typed($, ' sb auth default')).drop).toContain('already runs on `default`')
+  expect((await typed($, ' sb auth nobody')).drop).toContain('sb auth has no nobody.')
+  expect((await typed($, ' sb auth --reopen')).drop).toContain('sb auth has no --reopen.')
+  expect((await typed($, ' sb is a word')).text).toBe(' sb is a word')
   expect(runs.filter(run => run[1] === 'switchboard' && run[2] !== 'commands' && run[2] !== 'update')).toEqual([
     ['sessions', 'switchboard', 'auth', 'clauded'],
     ['sessions', 'switchboard', 'auth', 'default'],
   ])
+})
+
+const passEdit = (on: any) =>
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
+
+const tabAt = ($: any, text: string, shift = false) =>
+  $.prompt.edit({ origin: { kind: 'composer' }, text, cursor: text.length, start: text.length, end: text.length, inputText: '', key: { key: 'tab', ...(shift ? { shift: true } : {}) } })
+
+const offeredAt = async ($: any, text: string): Promise<string[]> => {
+  const token = text.trim().split(/\s+/).at(-1) ?? ''
+  return (await $.prompt.autocomplete({ text, cursor: text.length, token, start: text.length - token.length })).suggestions.map((one: { text: string }) => one.text)
+}
+
+test('in the main chat a word that starts a key-name reaches the model untouched without a leading space, and with one it makes that fork current', async ($, on) => {
+  const sent: any[] = []
+  engine(on, sent)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'switchboard-space: the space rule')
+  await typed($, 'qols board')
+  sent.length = 0
+  const plain = await typed($, 'sw')
+  expect(plain.text).toBe('sw')
+  expect(plain.drop).toBeUndefined()
+  expect((await typed($, 'switchboard-space hi')).text).toBe('switchboard-space hi')
+  expect(sent).toEqual([])
+  expect((await typed($, ' sw')).drop).toContain('Writing to switchboard-space')
+  expect(sent).toEqual([])
+})
+
+test("another plugin's typed word reaches its own hook without a leading space, though a fork's key-name starts with it, and a spaced sentence is never taken for a key-name either", { plugins: [blocksOrc] }, async ($, on) => {
+  const sent: any[] = []
+  engine(on, sent)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'orc-space-rule: the space rule')
+  await typed($, 'qols board')
+  sent.length = 0
+  expect((await typed($, 'orc')).drop).toContain('Original prompt: orc')
+  expect((await typed($, 'orc research')).drop).toContain('Original prompt: orc research')
+  expect((await typed($, ' orc research')).text).toBe(' orc research')
+  expect(sent).toEqual([])
+  expect((await typed($, ' orc')).drop).toContain('Writing to orc-space-rule')
+})
+
+test('the typeahead offers fork key-names only for a first word after a leading space, and the row Tab takes keeps that space', async ($, on) => {
+  engine(on)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  on('prompt.autocomplete', () => ({ suggestions: [] }))
+  passEdit(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'switchboard-space: the space rule')
+  expect(await offeredAt($, 'sw')).toEqual([])
+  expect(await offeredAt($, 'swi')).toEqual([])
+  const rows = await offeredAt($, ' swi')
+  expect(rows).toEqual(['switchboard-space '])
+  const taken = ` ${rows[0]}`
+  expect(taken).toBe(' switchboard-space ')
+  const edited = await $.prompt.edit({ origin: { kind: 'composer' }, text: ' swi', cursor: 4, start: 1, end: 4, inputText: rows[0] })
+  expect(edited).toMatchObject({ text: taken, decorations: [{ start: 1, end: 18, bold: true }] })
+  await typed($, 'qols board')
+  expect((await typed($, taken)).drop).toContain('Writing to switchboard-space')
+})
+
+test('Tab on an empty box writes a space and the first key-name so Enter makes it a command, and steps through key-names only after that space', async ($, on) => {
+  engine(on)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  passEdit(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'a9', 'other-fork: other')
+  const first = await tabAt($, '')
+  expect(first.text).toMatch(/^ (asking|other)-fork $/)
+  const key = first.text.trim()
+  const second = key === 'asking-fork' ? 'other-fork' : 'asking-fork'
+  expect(first).toMatchObject({ cursor: key.length + 2, decorations: [{ start: 1, end: key.length + 1, bold: true }] })
+  expect((await tabAt($, '   ')).text).toBe(` ${key} `)
+  expect((await tabAt($, ` ${key} `)).text).toBe(` ${second} `)
+  expect((await tabAt($, ` ${second} `, true)).text).toBe(` ${key} `)
+  expect((await tabAt($, `${key} `)).text).toBe(`${key} `)
+  await typed($, 'qols board')
+  expect((await typed($, first.text)).drop).toContain(`Writing to ${key}`)
+})
+
+test('sb runs its commands only after a leading space, and its hint, typeahead and Tab follow the same rule', async ($, on) => {
+  const runs: string[][] = []
+  engine(on)
+  on('clock.after', () => new Promise(() => {}))
+  on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'QOL_CLI_SESSIONS' ? '/bin/qol-cli-sessions' : undefined }))
+  on('process.run', (_: unknown, e: { argv: string[] }) => {
+    runs.push(e.argv.slice(1))
+    if (e.argv[3] === 'commands') return { value: { exitCode: 0, stdout: TREE, stderr: '' } }
+    if (e.argv[4] === 'clauded') return { value: { exitCode: 0, stdout: '{"switching":"clauded","message":"Switching to clauded."}', stderr: '' } }
+    return { value: { exitCode: 1, stdout: '', stderr: 'no record' } }
+  })
+  on('prompt.autocomplete', () => ({ suggestions: [] }))
+  passEdit(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const authRuns = () => runs.filter(run => run[1] === 'switchboard' && run[2] === 'auth')
+  expect((await typed($, 'sb auth clauded')).text).toBe('sb auth clauded')
+  expect((await typed($, 'sb')).text).toBe('sb')
+  expect(authRuns()).toEqual([])
+  expect((await typed($, ' sb auth clauded')).drop).toBe('Switching to clauded.')
+  expect(authRuns()).toEqual([['sessions', 'switchboard', 'auth', 'clauded']])
+  expect(await offeredAt($, 'sb')).toEqual([])
+  expect(await offeredAt($, ' sb')).toEqual(['sb auth', 'sb board'])
+  expect(await offeredAt($, ' sb au')).toEqual(['auth'])
+  expect((await tabAt($, 'sb')).text).toBe('sb')
+  expect((await tabAt($, ' sb')).text).toBe(' sb auth')
+  const hints = async (inputText: string) => ((await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText })).decorations ?? []).map((one: { virtualText?: string }) => one.virtualText)
+  expect(await hints('sb')).toEqual([])
+  expect(await hints(' sb')).toEqual([' auth · board'])
+})
+
+test('while writing to a fork, a key-name without a leading space is part of the message to that fork, and with one it goes to the fork it names', async ($, on) => {
+  const sent: any[] = []
+  engine(on, sent)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'a9', 'other-fork: other')
+  await typed($, 'qols board')
+  expect((await typed($, ' asking-fork')).drop).toContain('Writing to asking-fork')
+  sent.length = 0
+  expect((await typed($, 'other-fork hi')).drop).toBe('→ asking-fork')
+  expect((await typed($, ' other-fork hi')).drop).toBe('→ other-fork')
+  expect(sent.map(one => [JSON.stringify(one.to).includes('a8') ? 'a8' : 'a9', one.text])).toEqual([
+    ['a8', fromUser('other-fork hi')],
+    ['a9', fromUser('hi')],
+  ])
+})
+
+test('the dim suggestion offers a space and the first key-name, and the typed-fork preview and the bold key follow only a key-name after a leading space', async ($, on) => {
+  const shown: string[] = []
+  engine(on)
+  on('clock.after', () => ({ value: undefined }))
+  on('session.messages', () => ({ value: [] }))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  on('prompt.suggest', (_: unknown, e: { text: string }) => {
+    shown.push(e.text)
+    return { isShown: true }
+  })
+  passEdit(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await $.prompt.suggest({ text: 'a guess', origin: { kind: 'suggestion' } })
+  expect(shown.at(-1)).toBe(' asking-fork ')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: 'asking-fork hi', cursor: 14 })
+  expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeUndefined()
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' asking-fork hi', cursor: 15 })
+  expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeDefined()
+  await $.prompt.change({ origin: { kind: 'composer' }, text: '', cursor: 0 })
+  const plain = await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'asking-fork hi' })
+  expect(plain.decorations ?? []).toEqual([])
+  expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeUndefined()
+  const spaced = await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' asking-fork hi' })
+  expect(spaced.decorations).toEqual([{ start: 1, end: 12, bold: true }])
+  expect(await ui.find({ type: 'Text', text: WRITING_TO })).toBeDefined()
+  await ui.unmount()
+})
+
+test('afterSpace answers the text after the leading spaces, and nothing without one', () => {
+  expect(afterSpace(' sw')).toBe('sw')
+  expect(afterSpace('   sb auth')).toBe('sb auth')
+  expect(afterSpace(' ')).toBe('')
+  expect(afterSpace('sw')).toBeUndefined()
+  expect(afterSpace('')).toBeUndefined()
+  expect(afterSpace('\tsw')).toBeUndefined()
 })
 
 test('a model id reads as its family and version', () => {
@@ -5301,10 +5722,10 @@ test('the close command stops the fork you write to and drops it from the board,
   await spawn($, 'a8', 'asking-fork: asks')
   await spawn($, 'a9', 'other-fork: other')
   await deliver($, notification('a9', 'other-fork: other', 'The build is green.'), 'task-notification')
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'asking-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' asking-fork hi' })
   expect(await close()).toContain('asking-fork is still working, so it stays open. ctrl+x ctrl+x again closes it anyway.')
   expect(stops).toEqual([])
-  box = 'asking-fork hi'
+  box = ' asking-fork hi'
   expect(await close()).toContain('Closed asking-fork.')
   expect(box).toBe('hi')
   expect(stops).toEqual(['TaskStop a8'])
@@ -5312,7 +5733,7 @@ test('the close command stops the fork you write to and drops it from the board,
   await deliver($, stopNotification('a8', 'asking-fork: asks'), 'task-notification')
   await deliver($, notification('a8', 'asking-fork: asks', 'Watcher: pull request 9 merged.'), 'task-notification')
   expect(rows().find(row => row.agentId === 'a8')?.isDismissed).toBe(true)
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'other-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' other-fork hi' })
   expect(await close()).toContain('Closed other-fork.')
   expect(stops).toEqual(['TaskStop a8', 'TaskStop a9'])
   expect(rows().find(row => row.agentId === 'a9')?.isDismissed).toBe(true)
@@ -5349,7 +5770,7 @@ test('closing a fork also closes the recorded forks below it that have no board 
   await settle()
   const sub = (key: string, agentId: string, more: object = {}) => ({ key, friendly: 'words', cwd: '/', created_ms: 2, parts: [{ n: 1, agent_id: agentId, transcript: `/old/subagents/agent-${agentId}.jsonl` }], ...more })
   records.push(sub('solo-fork-trimmed', 't1'), sub('solo-fork-done', 'd1', { done: { at_ms: 1, reason: 'Closed by the user.' } }), sub('solo-fork-done-below', 'u1'), sub('solo-fork-stuck', 's1'), { key: 'other', friendly: 'words', cwd: '/', created_ms: 3, parts: [{ n: 1, agent_id: 'o9' }] })
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'solo-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' solo-fork hi' })
   const closed = String((await $.command.run({ command: 'close-fork', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })).text)
   expect(closed).toContain('Closed solo-fork and its 2 sub-forks.')
   expect(verbs(calls, 'done').map(call => [call[2], call[4]]).sort()).toEqual([
@@ -5378,7 +5799,7 @@ test('closing a fork closes the sub-forks it started before it, and a busy sub-f
     return { result: { message: 'stopped' } }
   })
   const close = async () => String((await $.command.run({ command: 'close-fork', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })).text)
-  const write = (name: string) => $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: `${name} hi` })
+  const write = (name: string) => $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ` ${name} hi` })
   const closed = () => ((store.get('board:switchboard-session') as { agentId: string; isClosed?: boolean }[] | undefined) ?? []).filter(row => row.isClosed === true).map(row => row.agentId).sort()
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'p1', 'parent-fork: parent')
@@ -5493,7 +5914,7 @@ test('the fork you write to shows its model and effort on one row, its pickers c
   const tabbed = (text: string) => $.prompt.edit({ origin: { kind: 'composer' }, text, cursor: text.length, start: text.length, end: text.length, inputText: '', key: { key: 'tab' } })
   expect(await command('model', 'haiku')).toBe('the switchboard model picker')
   expect(await offered('/model')).toEqual([])
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'asking-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' asking-fork hi' })
   expect(await offered('/model')).toEqual([
     ['/model opus', 'Opus 5.5'],
     ['/model mythos', 'Mythos 5.1'],
@@ -5612,7 +6033,7 @@ test('saved model choices that fail their first load are never overwritten by on
   await spawn($, 'a8', 'asking-fork: asks')
   await deliver($, notification('a8', 'asking-fork: asks', 'Which colour, amber or teal?'), 'task-notification')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'asking-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' asking-fork hi' })
   await ui.select({ key: 'model-asking-fork', value: 'opus' })
   expect((store.get('model-choices') as Record<string, unknown>)['other-fork']).toEqual({ model: 'haiku', at: 1 })
   await ui.select({ key: 'effort-asking-fork', value: 'high' })
@@ -5765,7 +6186,7 @@ test("a fork Claude Code cannot read back shows its conversation from its transc
   await spawn($, 'a8', 'asking-fork: asks')
   await deliver($, notification('a8', 'asking-fork: asks', 'Which colour, amber or teal?'), 'task-notification')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'asking-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' asking-fork hi' })
   await settle()
   expect(await forkChat($, panes)).toEqual(['pick one', 'Amber or teal?'])
   expect(asked).toEqual([{ conversation: '/conv/switchboard-session.jsonl', id: 'a8', rows: 80 }])
@@ -5824,23 +6245,23 @@ test('typing or tabbing to a fork answers the prompt box before the fork\'s conv
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
 
   await typed($, 'qols board')
-  const entered = typed($, 'other-fork ')
+  const entered = typed($, ' other-fork ')
   expect(await answered(entered)).toBe(true)
   expect((await entered).drop).toContain('Writing to other-fork')
   await loadAll()
   expect(await forkChat($, panes)).toEqual(['Merged.'])
 
-  expect(await answered($.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'asking-fork ' }))).toBe(true)
+  expect(await answered($.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' asking-fork ' }))).toBe(true)
   await loadAll()
   expect(await forkChat($, panes)).toEqual(['Amber or teal?'])
 
   size = 20
-  expect(await answered($.prompt.edit({ origin: { kind: 'composer' }, text: 'asking-fork ', cursor: 12, start: 12, end: 12, inputText: '', key: { key: 'tab' } }))).toBe(true)
+  expect(await answered($.prompt.edit({ origin: { kind: 'composer' }, text: ' asking-fork ', cursor: 13, start: 13, end: 13, inputText: '', key: { key: 'tab' } }))).toBe(true)
   await loadAll()
   expect(await forkChat($, panes)).toEqual(['Merged.'])
 
   size = 30
-  expect(await answered($.prompt.change({ origin: { kind: 'history' }, text: 'asking-fork hi', cursor: 14 }))).toBe(true)
+  expect(await answered($.prompt.change({ origin: { kind: 'history' }, text: ' asking-fork hi', cursor: 15 }))).toBe(true)
   await loadAll()
   expect(await forkChat($, panes)).toEqual(['Amber or teal?'])
   await ui.unmount()
@@ -5868,7 +6289,7 @@ test('a fork whose live conversation starts after a compaction shows the earlier
   await spawn($, 'a8', 'asking-fork: asks')
   await deliver($, notification('a8', 'asking-fork: asks', 'Which colour, amber or teal?'), 'task-notification')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'asking-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' asking-fork hi' })
   await settle()
   expect(await forkChat($, panes)).toEqual(['pick one', 'Amber or teal?'])
   const reply = { role: 'assistant', text: 'Teal it is.' }
@@ -5905,7 +6326,7 @@ test('a fork with a transcript on disk shows its tail, and Claude Code is never 
   await spawn($, 'a8', 'asking-fork: asks')
   await deliver($, notification('a8', 'asking-fork: asks', 'Which colour, amber or teal?'), 'task-notification')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'asking-fork hi' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' asking-fork hi' })
   await settle()
   expect(await forkChat($, panes)).toEqual(['pick one', 'Amber or teal?'])
   saved.push({ role: 'assistant', text: 'Teal it is.' })
@@ -5915,6 +6336,63 @@ test('a fork with a transcript on disk shows its tail, and Claude Code is never 
   expect(await forkChat($, panes)).toEqual(['pick one', 'Amber or teal?', 'Teal it is.'])
   expect(wholeReads).toBe(0)
   await ui.unmount()
+})
+
+test('a fork whose transcript sits under an earlier switchboard conversation shows its chat from the transcript its record names', async ($, on) => {
+  const panes: string[] = []
+  engine(on, [], panes)
+  on('clock.after', () => ({ value: undefined }))
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
+  const env: Record<string, string> = { QOL_CLI_SESSIONS: '/bin/qol-cli-sessions', QOL_SWITCHBOARD_CONVERSATIONS: '/conv' }
+  on('env.get', (_: unknown, e: { name: string }) => ({ value: env[e.name] }))
+  on('session.messages', () => ({ value: { deny: 'no agent holds the id' } }))
+  const earlier = '/conv/older-1/subagents/agent-a8.jsonl'
+  on('fs.stat', (_: unknown, e: { path: string }) => ({ value: e.path === earlier ? { size: 10, mtimeMs: 5 } : { size: 0, mtimeMs: 0 } }))
+  const record = { key: 'asking-fork', friendly: 'asks', cwd: '/work', created_ms: 1, parts: [{ n: 1, agent_id: 'a8', transcript: earlier, started_ms: 1 }] }
+  const asked: string[] = []
+  const saved: unknown[] = [{ role: 'user', text: fromUser('pick one') }, { role: 'assistant', text: 'Amber or teal?' }]
+  on('process.run', (_: unknown, e: { argv: string[]; init?: { stdin?: string } }) => {
+    const words = e.argv.slice(1).join(' ')
+    if (words === 'sessions switchboard hook fork-said') {
+      asked.push(String(JSON.parse(e.init?.stdin ?? '{}').conversation))
+      return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify(saved) } }
+    }
+    if (words === 'sessions record show --agent-id a8') return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify(record) } }
+    return { value: NO_RECORD }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await deliver($, notification('a8', 'asking-fork: asks', 'Which colour, amber or teal?'), 'task-notification')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' asking-fork hi' })
+  await settle()
+  expect(await forkChat($, panes)).toEqual(['pick one', 'Amber or teal?'])
+  expect(asked.at(-1)).toBe('/conv/older-1.jsonl')
+  await ui.unmount()
+})
+
+test('a fork brought back by a restart keeps the context its last real request read, not the few tokens of the reply the plugin made up', () => {
+  const first = contextReading({}, 'a1', 100, 275_000)
+  expect(first.tokens).toBe(275_000)
+  const restarted = contextReading(first.seen, 'a1', 100, 30)
+  expect(restarted.tokens).toBe(275_000)
+  expect(restarted.seen).toBe(first.seen)
+  const compacted = contextReading(restarted.seen, 'a1', 200, 40_000)
+  expect(compacted.tokens).toBe(40_000)
+  expect(compacted.seen.a1).toEqual({ at: 200, tokens: 40_000 })
+  expect(contextReading(compacted.seen, 'a1', undefined, 30).tokens).toBe(30)
+  expect(contextReading(compacted.seen, 'a1', 150, 9).tokens).toBe(9)
+})
+
+test('only a transcript under the conversations folder, in a plain conversation folder, names an earlier conversation', () => {
+  expect(earlierConversation('/conv', 'a8', '/conv/older-1/subagents/agent-a8.jsonl')).toBe('/conv/older-1.jsonl')
+  expect(earlierConversation('/conv', 'a8', '/elsewhere/older-1/subagents/agent-a8.jsonl')).toBeUndefined()
+  expect(earlierConversation('/conv', 'a8', '/conv/../x/subagents/agent-a8.jsonl')).toBeUndefined()
+  expect(earlierConversation('/conv', 'a8', '/conv/older-1/subagents/agent-b9.jsonl')).toBeUndefined()
+  expect(earlierConversation('/conv', 'a8', 7)).toBeUndefined()
 })
 
 const killedHold = (taskId: string) =>
@@ -6127,7 +6605,7 @@ test('the board lists each fork on one line and details the fork written to with
     { content: 'three', status: 'in_progress', activeForm: 'three' },
   ] })
   await settle()
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'colour-board ', cursor: 13 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' colour-board ', cursor: 14 })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
   expect(await boardLines(ui)).toEqual([
     'writing to  ● colour-board  working',
@@ -6348,7 +6826,7 @@ test('a held fail note goes with the next message typed to its fork, stays held 
   expect(await ui.find({ type: 'Text', text: 'fail · held' })).toBeDefined()
   await toMain(ui)
   const held = 'Retail test: check hip failed (Hip light): the light is off'
-  await typed($, 't6-fork how is it going')
+  await typed($, ' t6-fork how is it going')
   await settle()
   expect(sent.some(one => String(one.text).includes(held))).toBe(true)
   const back = await inView()
@@ -6356,12 +6834,12 @@ test('a held fail note goes with the next message typed to its fork, stays held 
   await toMain(back)
   isRefused = false
   sent.length = 0
-  await typed($, 't6-fork try again')
+  await typed($, ' t6-fork try again')
   await settle()
   expect(sent.filter(one => String(one.text).includes(held))).toHaveLength(1)
   expect(sent.find(one => String(one.text).includes(held))?.text).toContain(fromUser(`try again\n\n${held}`))
   sent.length = 0
-  await typed($, 't6-fork and once more')
+  await typed($, ' t6-fork and once more')
   expect(sent.some(one => String(one.text).includes(held))).toBe(false)
   const again = await inView()
   await again.press({ key: 'verdict-fail-grip' })
@@ -6370,7 +6848,7 @@ test('a held fail note goes with the next message typed to its fork, stays held 
   await settle()
   await toMain(again)
   sent.length = 0
-  await typed($, 't6-fork last one')
+  await typed($, ' t6-fork last one')
   expect(sent.some(one => String(one.text).includes('the grip floats'))).toBe(false)
 })
 
@@ -6919,7 +7397,7 @@ const warmBoard = async ($: any) => {
 const forkLines = async (ui: { drawn: () => Promise<unknown> }): Promise<string[]> => (await boardLines(ui)).filter(line => /^(\d: |   ○)/.test(line))
 
 const writeTo = async ($: any, name: string) => {
-  await $.prompt.change({ origin: { kind: 'composer' }, text: `${name} `, cursor: name.length + 1 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ` ${name} `, cursor: name.length + 2 })
   await settle()
 }
 
@@ -7500,7 +7978,7 @@ test('a click on a fork row in the agent list writes to that fork as typing its 
   await row.press({ key: 'row-r1' })
   await settle()
   await row.unmount()
-  expect(box).toBe('row-fork hello there')
+  expect(box).toBe(' row-fork hello there')
   expect(viewed).toEqual([])
   const band = await $.ui.mount(promptBand(false))
   expect(await band.find({ type: 'Text', text: 'row-fork' })).toBeDefined()
@@ -7511,12 +7989,12 @@ test('a click on a fork row in the agent list writes to that fork as typing its 
   await other.press({ key: 'row-r2' })
   await settle()
   await other.unmount()
-  expect(box).toBe('other-fork hello there')
-  box = 'row-fo'
+  expect(box).toBe(' other-fork hello there')
+  box = ' row-fo'
   const partial = await $.ui.mount(agentRow('r1', '  row-fork  idle'))
   await partial.press({ key: 'row-r1' })
   await partial.unmount()
-  expect(box).toBe('row-fork ')
+  expect(box).toBe(' row-fork ')
   expect(viewed).toEqual([])
 
   const inView = await $.ui.mount({ ...promptBand(false), props: { ...promptBand(false).props, view: { agentId: 'r1' } } })
@@ -7525,7 +8003,7 @@ test('a click on a fork row in the agent list writes to that fork as typing its 
   await again.press({ key: 'row-r2' })
   await again.unmount()
   expect(viewed).toEqual(['r2'])
-  expect(box).toBe('row-fork ')
+  expect(box).toBe(' row-fork ')
 })
 
 test('a row the board shows, a row of an agent that is no fork and a desktop row keep the engine drawing with no press', async ($, on) => {
@@ -7547,7 +8025,7 @@ test('a row the board shows, a row of an agent that is no fork and a desktop row
   await shown.unmount()
 })
 
-test('a fork seen before is placed with its chat at once, before the fresh read comes back, and only once', async ($, on) => {
+test('a fork seen before shows its chat at once, before the fresh read comes back, in the row already last in the chat', async ($, on) => {
   const panes: string[] = []
   engine(on, [], panes)
   on('clock.after', () => ({ value: undefined }))
@@ -7559,21 +8037,21 @@ test('a fork seen before is placed with its chat at once, before the fresh read 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'w1', 'warm-fork: a fork')
   await settle()
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'warm-fork ', cursor: 10 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' warm-fork ', cursor: 11 })
   await settle()
   expect(await forkChat($, panes)).toEqual(['Cached words.'])
   await $.prompt.change({ origin: { kind: 'composer' }, text: '', cursor: 0 })
   await settle()
   isHanging = true
   const placed = focusIds(panes).length
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'warm-fork ', cursor: 10 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' warm-fork ', cursor: 11 })
   await settle()
   expect(held.length).toBeGreaterThan(0)
-  expect(focusIds(panes).length).toBe(placed + 1)
+  expect(focusIds(panes).length).toBe(placed)
   isHanging = false
   held.splice(0).forEach(release => release())
   await settle()
-  expect(focusIds(panes).length).toBe(placed + 1)
+  expect(focusIds(panes).length).toBe(placed)
   expect(await forkChat($, panes)).toEqual(['Cached words.'])
 })
 
@@ -7588,7 +8066,7 @@ test('a fork that starts working holds its working row in the band before its fi
   await spawn($, 'a8', 'asking-fork: asks')
   await spawn($, 'a9', 'build-fork: builds')
   await typed($, 'qols board')
-  await typed($, 'build-fork')
+  await typed($, ' build-fork')
   await settle()
   const tall = { ...promptBand(true), props: { ...promptBand(true).props, maxRows: 24 } }
   const band = await $.ui.mount(tall)
@@ -7596,7 +8074,7 @@ test('a fork that starts working holds its working row in the band before its fi
   expect(await band.find({ type: 'Text', text: '● working…' })).toBeDefined()
   await $.tool.call({ tool: 'Bash', agentId: 'a9', command: 'make', description: 'Build it' })
   expect(await band.find({ type: 'Text', text: '● working · Bash: Build it' })).toBeDefined()
-  await typed($, 'asking-fork')
+  await typed($, ' asking-fork')
   await settle()
   expect(await band.find({ type: 'Text', text: 'asking-fork' })).toBeDefined()
   expect(await band.find({ type: 'Text', text: /Build it/ })).toBeUndefined()
@@ -7612,7 +8090,7 @@ test('leaving a fork view for the main chat places the written-to fork\'s chat b
   on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Amber or teal?' }] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'asking-fork: asks')
-  await typed($, 'asking-fork teal')
+  await typed($, ' asking-fork teal')
   expect(focusIds(panes).length).toBe(1)
   const inFork = await $.ui.mount({ ...promptBand(false), props: { ...promptBand(false).props, view: { agentId: 'a8' } } })
   await settle()
@@ -7653,7 +8131,7 @@ test('a click on a fork row on the board writes to that fork as typing its key d
   await ui.press({ key: 'open-b1' })
   await settle()
   expect(viewed).toEqual([])
-  expect(box).toBe('board-fork hello there')
+  expect(box).toBe(' board-fork hello there')
   expect(await forkChat($, panes)).toEqual(['Board words.'])
   listed.delete('b2')
   await ui.press({ key: 'open-b2' })
@@ -7712,7 +8190,7 @@ test("the switchboard in view shows its own row with where, model, context, each
   ])
   expect((await ui.findAll({ type: 'Text', text: ' 91%' })).map((one: any) => one.props.color)).toContain('error')
   expect((await ui.find({ key: 'title-switchboard' }))?.props.backgroundColor).toBe('#1a1b20')
-  await $.prompt.change({ origin: { kind: 'composer' }, text: 'one-fork ', cursor: 9 })
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' one-fork ', cursor: 10 })
   await settle()
   const fork = await boardLines(ui)
   expect(fork).not.toContain('● switchboard  idle')

@@ -69,6 +69,7 @@ const OLD_LOG_PREFIX = 'sblog'
 const TYPED_TOGGLE = /^\s*qols\s+board\s*$/i
 const SB = 'sb'
 const TYPED_SB = /^\s*sb(?:\s|$)/
+const LEADING_SPACES = /^ +/
 const SB_TIMEOUT_MS = 60_000
 const CLEAR_TYPED_MS = [100, 300, 600]
 const TYPED_SETTLE_MS = 250
@@ -223,6 +224,8 @@ const starting = atom({ plugin: 'qol-switchboard', key: 'starting' } as const, '
 export const STARTING = 'Starting the switchboard…'
 export const bringingBack = (count: number): string => `Bringing back ${count} fork${count === 1 ? '' : 's'}…`
 const writingSaid = atom({ plugin: 'qol-switchboard', key: 'writingSaid' } as const, [] as { isUser: boolean; text: string }[])
+const NO_HOOK_SAID = { seq: 0, place: '', lines: [] as string[] }
+const hookSaid = atom({ plugin: 'qol-switchboard', key: 'hookSaid' } as const, NO_HOOK_SAID)
 const current = atom({ plugin: 'qol-switchboard', key: 'current' } as const, '')
 const ACTION_KINDS: readonly ActionKind[] = ['search', 'read', 'edit', 'shell', 'other']
 const NOTHING_DONE: Doing = { counts: {}, recent: [] }
@@ -366,10 +369,16 @@ export const typedSince = (dropped: string): TypedSince => boxed => {
   const sent = dropped.replace(PASTE_TAG, '').trim()
   const text = boxed.trimEnd()
   const paste = text.search(PASTED)
-  if (paste === -1) return text.trimStart() === sent ? '' : text.endsWith(`\n${sent}`) ? text.slice(0, -sent.length - 1) : undefined
+  if (paste === -1) {
+    if (text.trimStart() === sent) return ''
+    for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) {
+      if (text.slice(at + 1).replace(LEADING_SPACES, '') === sent) return text.slice(0, at)
+    }
+    return undefined
+  }
   if (draftedAs(text.trimStart(), sent)) return ''
   for (let at = text.indexOf('\n'); at !== -1 && at < paste; at = text.indexOf('\n', at + 1)) {
-    if (draftedAs(text.slice(at + 1), sent)) return text.slice(0, at)
+    if (draftedAs(text.slice(at + 1).replace(LEADING_SPACES, ''), sent)) return text.slice(0, at)
   }
   return undefined
 }
@@ -532,10 +541,13 @@ export const recentWords = (messages: unknown, kept = SAID_KEPT): Said[] => {
   return said.slice(-kept)
 }
 
+export const afterSpace = (text: string): string | undefined => (LEADING_SPACES.test(text) ? text.replace(LEADING_SPACES, '') : undefined)
+
 const TYPED_KEY = /^([a-z0-9][a-z0-9-]*)(?=[: \t])/
 
 const typedTarget = (list: Entry[], text: string): Entry | undefined => {
-  const word = TYPED_KEY.exec(text)?.[1]
+  const command = afterSpace(text)
+  const word = command === undefined ? undefined : TYPED_KEY.exec(command)?.[1]
   return word === undefined ? undefined : reachable(list).find(entry => keyOf(entry) === word)
 }
 
@@ -588,9 +600,6 @@ const loadWriting = async ($: EngineInterface, entry: Entry | undefined): Promis
 const writeTo = async ($: EngineInterface, entry: Entry | undefined): Promise<void> => {
   if (await pointAt($, entry)) await loadWriting($, entry)
 }
-
-const viewInstead = async ($: EngineInterface, entry: Entry): Promise<boolean> =>
-  (await $.ui.view({ agentId: entry.agentId }).catch(() => ({ deny: 'it is not in the agent list' }))).deny === undefined
 
 const writeToSoon = async ($: EngineInterface, entry: Entry | undefined): Promise<void> => {
   if (await pointAt($, entry)) void loadWriting($, entry).catch(() => {})
@@ -691,20 +700,87 @@ export const saidOf = (stdout: string): unknown[] | undefined => {
   }
 }
 
+const CONVERSATION_ID = /^[A-Za-z0-9-]+$/
+
+export const earlierConversation = (conversations: string, agentId: string, transcript: unknown): string | undefined => {
+  const tail = `/subagents/agent-${agentId}.jsonl`
+  if (typeof transcript !== 'string' || !transcript.startsWith(`${conversations}/`) || !transcript.endsWith(tail)) return undefined
+  const session = transcript.slice(conversations.length + 1, -tail.length)
+  return CONVERSATION_ID.test(session) ? `${conversations}/${session}.jsonl` : undefined
+}
+
+const earlierRead = new Map<string, string | undefined>()
+
+const CONTEXT_SEEN = 'context-seen'
+const CONTEXT_SEEN_KEPT = 200
+type ContextSeen = Record<string, { at: number; tokens: number }>
+let contextSeen: ContextSeen | undefined
+
+export const contextReading = (seen: ContextSeen, agentId: string, at: number | undefined, tokens: number): { tokens: number; seen: ContextSeen } => {
+  if (at === undefined || tokens <= 0) return { tokens, seen }
+  const known = seen[agentId]
+  if (known !== undefined && (known.at > at || (known.at === at && known.tokens >= tokens))) return { tokens: known.at === at ? known.tokens : tokens, seen }
+  const kept = Object.entries({ ...seen, [agentId]: { at, tokens } })
+    .sort((a, b) => b[1].at - a[1].at)
+    .slice(0, CONTEXT_SEEN_KEPT)
+  return { tokens, seen: Object.fromEntries(kept) }
+}
+
+const contextShown = async ($: EngineInterface, agent: AgentInfo): Promise<number | undefined> => {
+  const tokens = typeof agent.tokenCount === 'number' && agent.tokenCount > 0 ? agent.tokenCount : 0
+  if (contextSeen === undefined) {
+    const saved: unknown = await $.store.get(CONTEXT_SEEN).catch(() => undefined)
+    const rows = typeof saved === 'object' && saved !== null ? Object.entries(saved as Record<string, unknown>) : []
+    contextSeen = Object.fromEntries(
+      rows.filter((row): row is [string, { at: number; tokens: number }] => {
+        const one = row[1] as { at?: unknown; tokens?: unknown } | null
+        return typeof one?.at === 'number' && typeof one.tokens === 'number'
+      }),
+    )
+  }
+  const read = contextReading(contextSeen, agent.id, agent.lastRequest?.at, tokens)
+  if (read.seen !== contextSeen) {
+    contextSeen = read.seen
+    await $.store.set(CONTEXT_SEEN, read.seen).catch(() => undefined)
+  }
+  return read.tokens > 0 ? read.tokens : undefined
+}
+
+const recordedConversation = async ($: EngineInterface, conversations: string, agentId: string): Promise<string | undefined> => {
+  if (earlierRead.has(agentId)) return earlierRead.get(agentId)
+  const record = await recordRun($, 'show', ['--agent-id', agentId]).catch(() => undefined)
+  if (record === undefined) return undefined
+  const parts: unknown[] = Array.isArray(record.parts) ? record.parts : []
+  const found = parts
+    .map(part => (part ?? {}) as { agent_id?: unknown; transcript?: unknown })
+    .map(part => (part.agent_id === agentId ? earlierConversation(conversations, agentId, part.transcript) : undefined))
+    .find(one => one !== undefined)
+  earlierRead.set(agentId, found)
+  return found
+}
+
+const forkFileOf = (conversation: string, agentId: string): string => `${conversation.slice(0, -'.jsonl'.length)}/subagents/agent-${agentId}.jsonl`
+
 const saidOnDisk = async ($: EngineInterface, agentId: string): Promise<unknown[] | undefined> => {
   const program = await $.env.get('QOL_CLI_SESSIONS')
   const conversations = await $.env.get('QOL_SWITCHBOARD_CONVERSATIONS')
   if (program === undefined || program === '' || conversations === undefined || conversations === '' || !ID.test(agentId)) return undefined
-  const session = await $.session.id()
-  const stat = await $.fs.stat(`${conversations}/${session}/subagents/agent-${agentId}.jsonl`).catch(() => undefined)
-  if (stat === undefined || stat.size === 0) return undefined
+  let conversation = `${conversations}/${await $.session.id()}.jsonl`
+  let stat = await $.fs.stat(forkFileOf(conversation, agentId)).catch(() => undefined)
+  if (stat === undefined || stat.size === 0) {
+    const earlier = await recordedConversation($, conversations, agentId)
+    if (earlier === undefined) return undefined
+    stat = await $.fs.stat(forkFileOf(earlier, agentId)).catch(() => undefined)
+    if (stat === undefined || stat.size === 0) return undefined
+    conversation = earlier
+  }
   const reader = await $.fs.stat(program).catch(() => undefined)
-  const stamp = `${stat.size}:${stat.mtimeMs}:${reader?.mtimeMs ?? 0}`
+  const stamp = `${conversation}:${stat.size}:${stat.mtimeMs}:${reader?.mtimeMs ?? 0}`
   const known = saidRead.get(agentId)
   if (known?.stamp === stamp) return known.rows
   const ran = await $.process.run([program, 'sessions', 'switchboard', 'hook', 'fork-said'], {
     cwd: folderOf(program),
-    stdin: JSON.stringify({ conversation: `${conversations}/${session}.jsonl`, id: agentId, rows: SAID_ROWS }),
+    stdin: JSON.stringify({ conversation, id: agentId, rows: SAID_ROWS }),
     timeoutMs: STATES_TIMEOUT_MS,
   })
   const rows = ran.exitCode === 0 ? saidOf(ran.stdout) : undefined
@@ -825,7 +901,8 @@ const FOCUS_KEPT = 40
 const FOCUS_SETTLE_MS = 16
 const FOCUS_SWAP_MS = 60
 let swapFor = ''
-const FOCUS_DOORS: readonly string[] = ['prompt', 'delivery', 'attachment', 'queue']
+const FOCUS_DOORS: readonly string[] = ['prompt', 'delivery', 'attachment']
+const UNSHOWN_DOORS: readonly string[] = ['queue', 'hook-context']
 
 let focusRows: { agentId: string; rows: Said[] } = { agentId: '', rows: [] }
 
@@ -882,10 +959,24 @@ const placeFocus = ($: EngineInterface): Promise<void> => {
   return state.run
 }
 
+let lastFocusId = ''
+let isFocusLast = false
+
+const rowLanded = (): void => {
+  isFocusLast = false
+}
+
 const placeFocusOnce = async ($: EngineInterface): Promise<void> => {
   const target = await read($, writingTo)
   const entry = target === '' || viewedFork !== undefined ? undefined : (await boardNow($)).find(one => one.agentId === target)
   if (entry === undefined) return
+  const rows = focusRows.agentId === target ? focusRows.rows : (saidCache.get(target)?.slice(-FOCUS_KEPT) ?? [])
+  if (isFocusLast && lastFocusId !== '' && !(await read($, rowsCapped))) {
+    const id = lastFocusId
+    await showFocus($, shown => (shown.id === id && shown.agentId === target ? shown : { id, prevId: '', agentId: target, key: keyOf(entry), rows }))
+    return
+  }
+  isFocusLast = true
   focusPlaced += 1
   const id = `${FOCUS_PREFIX}${await $.clock.now()}-${focusPlaced}`
   placingFocus = id
@@ -893,14 +984,15 @@ const placeFocusOnce = async ($: EngineInterface): Promise<void> => {
   const placed = await $.ui.place({ id }).catch(() => undefined).finally(() => {
     isPlacingFocus = false
   })
-  if ((await read($, writingTo)) !== target) return
   const isCapped = placed?.isPlaced !== true
+  if (isCapped) isFocusLast = false
+  else lastFocusId = id
+  if ((await read($, writingTo)) !== target) return
   if ((await read($, rowsCapped)) !== isCapped) await update($, rowsCapped, () => isCapped)
   if (isCapped) {
     if ((await read($, focusShown)).id !== '') await showFocus($, () => NO_FOCUS)
     return
   }
-  const rows = focusRows.agentId === target ? focusRows.rows : (saidCache.get(target)?.slice(-FOCUS_KEPT) ?? [])
   await showFocus($, shown => ({ id, prevId: shown.agentId === target ? shown.id : '', agentId: target, key: keyOf(entry), rows }))
 }
 
@@ -1045,7 +1137,10 @@ let viewedFork: string | undefined
 const seeView = ($: EngineInterface, agentId: string | undefined): void => {
   const wasViewing = viewedFork
   viewedFork = agentId
-  if (wasViewing !== undefined && agentId === undefined) void followFocus($).catch(() => {})
+  if (wasViewing !== undefined && agentId === undefined) {
+    rowLanded()
+    void followFocus($).catch(() => {})
+  }
 }
 let tree: SbTree = { commands: [] }
 let updateCheckedAt = Number.NEGATIVE_INFINITY
@@ -1151,7 +1246,7 @@ const queueMarks = ($: EngineInterface, list?: Entry[]): void => {
 
 const suggestFork = ($: EngineInterface, list: Entry[]): void => {
   const first = viewedFork === undefined ? reachable(list)[0] : undefined
-  if (first !== undefined) void $.prompt.suggest({ text: `${keyOf(first)} ` }).catch(() => {})
+  if (first !== undefined) void $.prompt.suggest({ text: ` ${keyOf(first)} ` }).catch(() => {})
 }
 
 const isCut = (entry: Entry): boolean => entry.isInterrupted === true && !entry.isDismissed && !entry.isWorking && entry.isDone !== true
@@ -1440,10 +1535,11 @@ const pressRow = async ($: EngineInterface, agentId: string): Promise<void> => {
 const fillWriting = async ($: EngineInterface, list: Entry[], entry: Entry): Promise<void> => {
   const key = keyOf(entry)
   const { text } = await $.prompt.read()
+  const command = afterSpace(text)
   const typed = typedTarget(list, text)
-  const rest = typed !== undefined ? text.slice(keyOf(typed).length).replace(/^[:\s]+/, '') : keysStartingWith(list, text.trim()).length > 0 ? '' : text
-  const filled = `${key} ${rest}`
-  await $.prompt.fill({ text: filled, mode: 'replace', cursor: filled.length, decorations: [{ start: 0, end: key.length, bold: true }] })
+  const rest = typed !== undefined ? (command ?? '').slice(keyOf(typed).length).replace(/^[:\s]+/, '') : command !== undefined && keysStartingWith(list, command.trim()).length > 0 ? '' : (command ?? text)
+  const filled = ` ${key} ${rest}`
+  await $.prompt.fill({ text: filled, mode: 'replace', cursor: filled.length, decorations: [{ start: 1, end: key.length + 1, bold: true }] })
   await writeToTyped($, entry)
 }
 
@@ -1781,9 +1877,15 @@ export const recentlyClosed = (list: Entry[]): Entry[] => {
 }
 
 const reopen = async ($: EngineInterface, entry: Entry, agentId: string): Promise<void> => {
-  if (!isEnded(entry)) return
-  await change($, list => list.map(one => (one.agentId === agentId && one.successor === undefined ? { ...unstopped(one), isDismissed: false } : one)))
-  if (entry.key !== undefined) await recordRun($, 'resume', ['--key', entry.key])
+  if (isEnded(entry)) await change($, list => list.map(one => (one.agentId === agentId && one.successor === undefined ? { ...unstopped(one), isDismissed: false } : one)))
+  await recordRun($, 'resume', ['--key', keyOf(entry)])
+}
+
+const namedOrClosed = (list: Entry[], fork: string): Entry | undefined => {
+  const found = addressed(list, fork)
+  if (found !== undefined) return found
+  const closed = [...list].reverse().find(one => keyOf(one) === fork)
+  return closed === undefined ? undefined : addressed(list, closed.agentId)
 }
 
 export const reachable = (list: Entry[]): Entry[] => {
@@ -2354,7 +2456,7 @@ const subagentPath = async ($: EngineInterface, agentId: string): Promise<string
   return `${conversations}/${await $.session.id()}/subagents/agent-${agentId}.jsonl`
 }
 
-export type Hooked = { context: string[]; block?: string }
+export type Hooked = { context: string[]; block?: string; answered?: true }
 
 type PromptCommand = { command: string; timeoutMs: number; root?: string }
 
@@ -2392,11 +2494,12 @@ export const hookAnswer = (ran: { exitCode: number; stdout: string; stderr: stri
     return { context: [out] }
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { context: [out] }
-  const answer = parsed as { continue?: unknown; stopReason?: unknown; decision?: unknown; reason?: unknown; hookSpecificOutput?: { additionalContext?: unknown } }
+  const answer = parsed as { continue?: unknown; stopReason?: unknown; decision?: unknown; reason?: unknown; hookSpecificOutput?: { additionalContext?: unknown; suppressOriginalPrompt?: unknown } }
   const extra = answer.hookSpecificOutput?.additionalContext
   const context = typeof extra === 'string' && extra.trim() !== '' ? [extra] : []
-  if (answer.continue === false) return { context, block: typeof answer.stopReason === 'string' && answer.stopReason !== '' ? answer.stopReason : HOOK_BLOCKED }
-  if (answer.decision === 'block') return { context, block: typeof answer.reason === 'string' && answer.reason !== '' ? answer.reason : HOOK_BLOCKED }
+  const answered = answer.hookSpecificOutput?.suppressOriginalPrompt === true ? { answered: true as const } : {}
+  if (answer.continue === false) return { context, block: typeof answer.stopReason === 'string' && answer.stopReason !== '' ? answer.stopReason : HOOK_BLOCKED, ...answered }
+  if (answer.decision === 'block') return { context, block: typeof answer.reason === 'string' && answer.reason !== '' ? answer.reason : HOOK_BLOCKED, ...answered }
   return { context }
 }
 
@@ -2501,8 +2604,9 @@ export const promptHooks = async ($: EngineInterface, target: Entry, prompt: str
           .then(hookAnswer, () => NOT_HOOKED),
       ),
     )
-    const block = answers.find(one => one.block !== undefined)?.block
-    return { context: answers.flatMap(one => one.context), ...(block === undefined ? {} : { block }) }
+    const blocked = answers.find(one => one.block !== undefined)
+    const block = blocked?.block
+    return { context: answers.flatMap(one => one.context), ...(block === undefined ? {} : { block, ...(blocked?.answered === true ? { answered: true as const } : {}) }) }
   } catch {
     return NOT_HOOKED
   }
@@ -3449,8 +3553,9 @@ export const closeFork = async ($: EngineInterface): Promise<string> => {
 
 const dropTypedKey = async ($: EngineInterface, key: string): Promise<void> => {
   const { text } = await $.prompt.read().catch(() => ({ text: '' }))
-  if (TYPED_KEY.exec(text)?.[1] !== key) return
-  await $.prompt.fill({ text: text.slice(key.length).replace(/^[:\s]+/, ''), mode: 'replace' }).catch(() => undefined)
+  const command = afterSpace(text)
+  if (command === undefined || TYPED_KEY.exec(command)?.[1] !== key) return
+  await $.prompt.fill({ text: command.slice(key.length).replace(/^[:\s]+/, ''), mode: 'replace' }).catch(() => undefined)
 }
 
 const choiceShape = (one: unknown): one is ModelChoice =>
@@ -3578,7 +3683,10 @@ const settingTrees = async ($: EngineInterface, text: string): Promise<SettingTr
   ]
 }
 
-const treesAt = async ($: EngineInterface, text: string): Promise<SettingTree[]> => [{ lead: SB, commands: tree.commands }, ...(await settingTrees($, text).catch(() => []))]
+const treesAt = async ($: EngineInterface, text: string): Promise<SettingTree[]> => [
+  ...(afterSpace(text) === undefined ? [] : [{ lead: SB, commands: tree.commands }]),
+  ...(await settingTrees($, text).catch(() => [])),
+]
 
 export const withChoice = async <T extends { agentId?: string; model: string; effort?: string | number }>($: EngineInterface, e: T): Promise<T> => {
   const agentId = e.agentId
@@ -4234,6 +4342,59 @@ const notSent = ($: EngineInterface, at: Typed, why: string, forget: () => void,
   $.ui.toast(`Not sent to ${keyOf(at.entry)}: ${printable(why)}`)
 }
 
+let hookSaidSeq = 0
+let isHookSaidOn = false
+let hookSaidShown = 0
+let hookSaidGone = 0
+
+const clearHookSaid = async ($: EngineInterface): Promise<void> => {
+  if (!isHookSaidOn) return
+  isHookSaidOn = false
+  await update($, hookSaid, () => NO_HOOK_SAID)
+}
+
+export const hookKept = (key: string): string => `A prompt hook answered this, so ${key} did not get it:`
+
+const hookSaidLines = (key: string, block: string, isAnswered: boolean): string[] => {
+  const lines = printable(block.trimEnd()).split('\n')
+  return isAnswered ? lines : [hookKept(key), ...lines]
+}
+
+const blockedByHook = async ($: EngineInterface, at: Typed, block: string, isAnswered: boolean, forget: () => void, isMain: boolean): Promise<void> => {
+  const place = viewedFork ?? (isMain ? ((await currentNow($))?.agentId ?? '') : at.entry.agentId)
+  if (place !== '' && place !== at.entry.agentId) {
+    forget()
+    if (isMain) void refreshWriting($, at.entry.agentId).catch(() => {})
+    $.ui.toast(`${hookKept(keyOf(at.entry))} ${printable(block)}`)
+    return
+  }
+  forget()
+  if (isMain) void refreshWriting($, at.entry.agentId).catch(() => {})
+  hookSaidSeq += 1
+  const seq = hookSaidSeq
+  isHookSaidOn = true
+  await update($, hookSaid, () => ({ seq, place, lines: hookSaidLines(keyOf(at.entry), block, isAnswered) }))
+}
+
+const SCROLL_HINT = '↓ ctrl+x tab, then page down or ↓ to read on · esc goes back to the prompt'
+
+const wrapRows = (line: string, columns: number): string[] => {
+  const width = Math.max(1, Math.floor(columns))
+  const rows: string[] = []
+  let rest = line
+  while (rest.length > width) {
+    const space = rest.lastIndexOf(' ', width)
+    const cut = space > 0 ? space : width
+    rows.push(rest.slice(0, cut))
+    rest = rest.slice(space > 0 ? cut + 1 : cut)
+  }
+  rows.push(rest)
+  return rows
+}
+
+const hintAt = (rowCount: number, scroll: { offset: number; bodyRows: number }, maxRows: number): number =>
+  rowCount > maxRows && scroll.offset + scroll.bodyRows < rowCount ? scroll.offset + scroll.bodyRows - 1 : -1
+
 const sendTyped = async ($: EngineInterface, at: Typed, isMain: boolean): Promise<void> => {
   let forget = (): void => {}
   try {
@@ -4252,7 +4413,7 @@ const sendTyped = async ($: EngineInterface, at: Typed, isMain: boolean): Promis
     if (fetched !== undefined) await noteSentLog($, key, note).catch(() => {})
     if (isMain) void refreshWriting($, at.entry.agentId).catch(() => {})
     const hooked = await promptHooks($, at.entry, at.message)
-    if (hooked.block !== undefined) return notSent($, at, hooked.block, forget, isMain)
+    if (hooked.block !== undefined) return blockedByHook($, at, hooked.block, hooked.answered === true, forget, isMain)
     const said = withHookContext(fromUser(withHeld(at.message, taken)), hooked.context)
     await sayAsUser($, at.entry, said, forget)
   } catch (error) {
@@ -4289,7 +4450,7 @@ const again = async ($: EngineInterface, fork: Entry, message: string | undefine
 }
 
 export const resumeFork = async ($: EngineInterface, fork: string, isContinued = false): Promise<Resumed> => {
-  let target = addressed(await read($, board), fork)
+  let target = namedOrClosed(await read($, board), fork)
   if (target === undefined) {
     const adopted = await adoptFork($, fork, false).catch(() => undefined)
     if (adopted === undefined) return { isResumed: false, reason: `No fork is named ${fork}: call sessions_closed for it.` }
@@ -4298,14 +4459,16 @@ export const resumeFork = async ($: EngineInterface, fork: string, isContinued =
   if (isContinued) {
     const sent = await sendTo($, target, RESUMED)
     if (!sent.isDelivered) return { isResumed: false, reason: `The fork ${sent.agentId} did not take the message: ${printable(String(sent.reason ?? 'not delivered'))}` }
+    await reopen($, target, sent.agentId)
     return { isResumed: true, text: `Resumed as ${keyName(target.name)}, agent id ${sent.agentId}: it carries on its work from where it stopped.` }
   }
   if ((await headlessAccount($, target.agentId)) !== undefined) return { isResumed: true, text: `${keyName(target.name)} runs headless on another account, so it has no agent list entry: nothing was sent, and a message to it runs its next turn.` }
   const agents: unknown = await $.agent.list().catch(() => [])
   const isHeld = listedAgents(agents).has(target.agentId)
-  if (isHeld) return { isResumed: true, text: `${keyName(target.name)} is already in the agent list, agent id ${target.agentId}: nothing was sent.` }
+  if (isHeld && !isEnded(target)) return { isResumed: true, text: `${keyName(target.name)} is already in the agent list, agent id ${target.agentId}: nothing was sent.` }
   const sent = await sendTo($, target, WAIT_FOR_USER, holdingVia($, direct($), RESTARTED_REPLY, isCut(target)))
   if (!sent.isDelivered) return { isResumed: false, reason: `The fork ${sent.agentId} did not come back: ${printable(String(sent.reason ?? 'not delivered'))}` }
+  await reopen($, target, sent.agentId)
   return { isResumed: true, text: `Resumed as ${keyName(target.name)}, agent id ${sent.agentId}: it is back in the agent list, and the plugin answered its turn, so no model ran.` }
 }
 
@@ -4388,6 +4551,7 @@ export const logEvent = async ($: EngineInterface, event: Quiet): Promise<void> 
   const id = `${LOG_PREFIX}${await $.clock.now()}-${logged}`
   logs.set(id, event)
   if (logs.size > LOG_KEPT) logs.delete(logs.keys().next().value as string)
+  rowLanded()
   await $.ui.place({ id }).catch(() => undefined)
   await followFocus($)
 }
@@ -4768,6 +4932,7 @@ const startHandoff = async ($: EngineInterface, { caller, description, project, 
 
 export const register: Register = on => {
   let isAutoOpenPending = false
+  let isWritingBand = false
   const dropped: string[] = []
   const dropAs = (reason: string): { drop: string } => {
     dropped.push(reason)
@@ -5019,12 +5184,36 @@ export const register: Register = on => {
     await read($, typedKey)
     const shown = viewedFork === undefined ? (typedFork ?? (await currentSeen($))) : undefined
     const key = shown === undefined ? '' : keyOf(shown)
+    isWritingBand = loading === '' && key !== '' && !e.props.hasSurvey
     const viewing = viewedFork
     if (viewing !== undefined && isUnreadIn(await boardSeen($), viewing)) {
       $.clock.after(0, () => void seenInView($, viewing).catch(() => undefined))
     }
-    if ((loading === '' && key === '') || e.props.hasSurvey) return next(e)
+    const answer = await read($, hookSaid)
+    const isAnswerLive = answer.seq !== 0 && answer.seq !== hookSaidGone
+    const isAnswerHere = isAnswerLive && answer.place === (viewing ?? shown?.agentId ?? '')
+    if (isAnswerLive && !isAnswerHere && hookSaidShown === answer.seq) hookSaidGone = answer.seq
+    if ((loading === '' && key === '' && !isAnswerHere) || e.props.hasSurvey) return next(e)
     const { Box, Text, Markdown } = $.ui.resolve(e)
+    const answerRows = isAnswerHere && loading === '' ? answer.lines.flatMap(line => wrapRows(line, e.props.bodyColumns)) : []
+    if (answerRows.length > 0) hookSaidShown = answer.seq
+    const answerBox = (above?: number) => {
+      const hint = above === undefined ? -1 : hintAt(above + answerRows.length, e.props.scroll, e.props.maxRows) - above
+      return (
+        <Box flexDirection="column">
+          {answerRows.map((row, index) =>
+            index === hint ? (
+              <Text key={`answer-${index}`} dimColor wrap="truncate">
+                {SCROLL_HINT}
+              </Text>
+            ) : (
+              <Text key={`answer-${index}`}>{row === '' ? ' ' : row}</Text>
+            ),
+          )}
+        </Box>
+      )
+    }
+    if (loading === '' && key === '') return answerBox(0)
     if (loading === '') {
       const writing = (
         <Box marginTop={1}>
@@ -5037,8 +5226,16 @@ export const register: Register = on => {
       await read($, focusDoing)
       const doingNow = !isChatHere || shown === undefined ? undefined : shown.isWorking ? `● working${workingTail(doing.get(shown.agentId) ?? NOTHING_DONE)}` : `○ ${restingWord(shown)}`
       const spare = BAND_SPARE + (doingNow === undefined ? 0 : 1)
-      const said = isChatHere ? chatTail(await read($, writingSaid), e.props.maxRows - spare, e.props.bodyColumns) : []
-      if (said.length === 0) return writing
+      const said = isChatHere ? chatTail(await read($, writingSaid), e.props.maxRows - spare - answerRows.length, e.props.bodyColumns) : []
+      if (said.length === 0 && answerRows.length === 0) return writing
+      if (said.length === 0) {
+        return (
+          <Box flexDirection="column">
+            {writing}
+            {answerBox(2)}
+          </Box>
+        )
+      }
       return (
         <Box flexDirection="column">
           {said.map((one, index) => (
@@ -5053,6 +5250,7 @@ export const register: Register = on => {
             <Text dimColor wrap="truncate">{doingNow}</Text>
           )}
           {writing}
+          {answerRows.length > 0 && answerBox()}
         </Box>
       )
     }
@@ -5062,6 +5260,12 @@ export const register: Register = on => {
         <Text>{loading}</Text>
       </Box>
     )
+  })
+
+  on('ui.render', { component: 'AbovePromptList' }, ($, e, next) => {
+    const rows = e.props.rows
+    if (!isWritingBand || e.props.view?.agentId !== undefined || !rows.some(row => row.plugin === NAME)) return next(e)
+    return next({ ...e, props: { ...e.props, rows: rows.filter(row => row.plugin === NAME) } })
   })
 
   on('ui.render', { component: 'Placed' }, async ($, e, next) => {
@@ -5242,17 +5446,19 @@ export const register: Register = on => {
     const quiet = await quietReport($, e.text, e.command === undefined ? e.origin.kind : undefined)
     if (quiet !== undefined) return dropAs(reportLine(quiet))
     if (e.command !== undefined || e.isMeta === true || !TYPED_ORIGINS.includes(e.origin.kind)) return next(e)
+    await clearHookSaid($).catch(() => undefined)
     const viewing = viewedFork
-    if (TYPED_SB.test(e.text)) {
+    const command = afterSpace(e.text)
+    if (command !== undefined && TYPED_SB.test(command)) {
       if (tree.commands.length === 0) await loadTree($)
-      const at = sbAt(tree.commands, `${e.text.trim()} `)
+      const at = sbAt(tree.commands, `${command.trim()} `)
       if (at !== undefined && (at.missing === undefined || at.path.length > 0)) {
         clearBox($, typedSince(e.text))
-        return dropAs(await runSb($, e.text))
+        return dropAs(await runSb($, command))
       }
     }
     const typed = await ensureLoaded($)
-      .then(async () => toFork(await boardNow($), e.text, viewing === undefined))
+      .then(async () => (command === undefined ? undefined : toFork(await boardNow($), command, viewing === undefined)))
       .catch(() => undefined)
     if (TYPED_TOGGLE.test(e.text)) {
       isAutoOpenPending = false
@@ -5282,14 +5488,13 @@ export const register: Register = on => {
       return dropAs(shown.deny === undefined ? `Opened ${keyOf(typed.entry)}.` : `${keyOf(typed.entry)} could not be opened: ${printable(String(shown.deny))}`)
     }
     const at = typed ?? (viewing === undefined ? await currentOf($).then(entry => (entry === undefined ? undefined : { entry, message: e.text.trim() })) : undefined)
-    if (at === undefined) return next(e)
+    if (at === undefined) {
+      const entered = await next(e)
+      if (entered.drop !== undefined && /^\S+$/.test(e.text.trim())) clearBox($, typedSince(e.text))
+      return entered
+    }
     sending = at.entry
     try {
-      if (viewing === undefined && (await read($, rowsCapped)) && (await viewInstead($, at.entry))) {
-        if (at.message !== '') queueSend($, keyOf(at.entry), () => sendTyped($, at, false))
-        clearBox($, typedSince(e.text))
-        return dropAs(at.message === '' ? `Opened ${keyOf(at.entry)}.` : `→ ${keyOf(at.entry)}`)
-      }
       if (at.message === '') {
         await setCurrent($, at.entry).catch(() => undefined)
         if ((await read($, current)) !== keyOf(at.entry)) return next(e)
@@ -5332,7 +5537,7 @@ export const register: Register = on => {
       const rows = sbCompletions(one.commands, e.text, e.start, e.token, one.lead)
       if (rows.length > 0) return { suggestions: [...own.suggestions, ...rows] }
     }
-    if (viewedFork !== undefined || e.text.slice(0, e.start).trim() !== '') return own
+    if (viewedFork !== undefined || afterSpace(e.text.slice(0, e.start)) !== '') return own
     try {
       await ensureLoaded($)
       const mine = keyCompletions(await boardNow($), e.token)
@@ -5353,15 +5558,16 @@ export const register: Register = on => {
         return { text: sb, cursor: sb.length, decorations: hint === undefined ? [] : [hint] }
       }
       const list = await boardNow($)
-      const current = e.text.trim()
-      const isKeyOnly = e.text === '' || (e.text === `${current} ` && reachable(list).some(entry => keyOf(entry) === current))
+      const command = afterSpace(e.text)
+      const current = (command ?? '').trim()
+      const isKeyOnly = e.text.trim() === '' || (command === `${current} ` && reachable(list).some(entry => keyOf(entry) === current))
       const key = isKeyOnly && isMain ? nextKey(list, current, e.key?.shift === true ? -1 : 1) : undefined
       if (key !== undefined) {
         await writeToSoon($, reachable(list).find(entry => keyOf(entry) === key))
         const coming = nextKey(list, key, e.key?.shift === true ? -1 : 1)
         const upcoming = reachable(list).find(entry => keyOf(entry) === coming)
         if (upcoming !== undefined) warmSaid($, upcoming.agentId)
-        return { text: `${key} `, cursor: key.length + 1, decorations: [{ start: 0, end: key.length, bold: true }] }
+        return { text: ` ${key} `, cursor: key.length + 2, decorations: [{ start: 1, end: key.length + 1, bold: true }] }
       }
     }
     const after = await next(e)
@@ -5379,10 +5585,12 @@ export const register: Register = on => {
       }
       const list = await boardNow($)
       const target = typedTarget(list, after.text)
-      if (isMain && target === undefined) warmTyped($, list, after.text)
+      const command = afterSpace(after.text)
+      if (isMain && target === undefined && command !== undefined) warmTyped($, list, command)
       if (isMain) await writeToTyped($, target)
-      if (target === undefined) return after
-      return { ...after, decorations: [...(after.decorations ?? []), { start: 0, end: keyOf(target).length, bold: true }] }
+      if (target === undefined || command === undefined) return after
+      const start = after.text.length - command.length
+      return { ...after, decorations: [...(after.decorations ?? []), { start, end: start + keyOf(target).length, bold: true }] }
     } catch {
       return after
     }
@@ -5403,6 +5611,7 @@ export const register: Register = on => {
     const at = dropped.length === 0 || !text.startsWith(DROP_NOTICE) ? -1 : dropped.indexOf(text.slice(DROP_NOTICE.length))
     const reason = at === -1 ? undefined : dropped.splice(at, 1)[0]
     const done = await next(reason === undefined ? e : { ...e, message: { ...e.message, content: [{ type: 'text', text: reason }] } })
+    rowLanded()
     await followFocus($).catch(() => {})
     return done
   }).catch(($, e, next) => (next.called ? undefined : next(e)))
@@ -5711,18 +5920,23 @@ export const register: Register = on => {
       if (typeof e.answer === 'string' && e.answer.trim() !== '' && !isHeldReply(e.answer) && !e.isAborted) await update($, freshReply, () => e.agentId ?? '')
     }
     if (e.agentId === undefined && viewedFork === undefined) suggestFork($, await boardNow($))
-    if (e.agentId === undefined) await followFocus($).catch(() => {})
+    if (e.agentId === undefined) {
+      rowLanded()
+      await followFocus($).catch(() => {})
+    }
     return done
   }).catch(($, e, next) => (next.called ? undefined : next(e)))
 
   on('prompt.suggest', { origin: { kind: 'suggestion' } }, async ($, e, next) => {
     if (viewedFork !== undefined) return next(e)
     const first = reachable(await boardNow($))[0]
-    return first === undefined ? next(e) : next({ ...e, text: `${keyOf(first)} ` })
+    return first === undefined ? next(e) : next({ ...e, text: ` ${keyOf(first)} ` })
   }).catch(($, e, next) => (next.called ? { isShown: false } : next(e)))
 
   on('session.append', async ($, e, next) => {
-    if (e.agentId === undefined && FOCUS_DOORS.includes(e.door) && !(await isHiddenNotice($, e.origin.kind, textOf(e.message.content)))) await followFocus($).catch(() => {})
+    const isShownRow = e.agentId === undefined && !UNSHOWN_DOORS.includes(e.door) && !(await isHiddenNotice($, e.origin.kind, textOf(e.message.content)))
+    if (isShownRow) rowLanded()
+    if (isShownRow && FOCUS_DOORS.includes(e.door)) await followFocus($).catch(() => {})
     const origin = e.origin.kind
     if (!INTAKE_DOORS.includes(e.door) || (origin !== 'peer' && origin !== 'task-notification')) return next(e)
     if (e.agentId !== undefined && origin !== 'task-notification') return next(e)
@@ -5833,6 +6047,7 @@ export const register: Register = on => {
       .sort((a, b) => b.detail.failed - a.detail.failed || a.number - b.number)
     const agents: unknown = shown === undefined ? [] : await $.agent.list().catch(() => [])
     const agent = Array.isArray(agents) ? (agents as AgentInfo[]).find(one => one?.id === shown?.agentId) : undefined
+    const agentTokens = agent === undefined ? undefined : await contextShown($, agent).catch(() => undefined)
     const usage = await $.session.usage().catch(() => undefined)
     const self =
       shown === undefined
@@ -6246,7 +6461,7 @@ export const register: Register = on => {
       const shownModel = fallbackEffort === undefined ? one : { ...one, effort: fallbackEffort }
       const shownPulls = pullsShown(entry).sort((a, b) => needOf(b).rank - needOf(a).rank)
       const folder = folderParts(entry.project ?? agent?.cwd)
-      const tokens = typeof agent?.tokenCount === 'number' && agent.tokenCount > 0 ? agent.tokenCount : undefined
+      const tokens = agentTokens
       const window = typeof agent?.contextWindowSize === 'number' ? agent.contextWindowSize : undefined
       const active = agent?.lastRequest?.at ?? entry.at
       const model = isWriting ? modelPickers(key, shownModel) : modelText(shownModel)
