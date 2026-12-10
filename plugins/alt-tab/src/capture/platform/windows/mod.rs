@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::discovery::{WindowInfo, APP_ICON_SOURCE_PX};
-use qol_app_icon::RgbaImage;
+use qol_app_icon::BgraImage;
 use qol_windowing::platform::windows::{Window, WindowPixels};
 use qol_windowing::WindowId;
 
@@ -14,23 +14,23 @@ pub fn capture_previews_cg(
     targets: &[(usize, u32)],
     max_w: usize,
     max_h: usize,
-) -> Vec<(usize, Option<RgbaImage>)> {
+) -> Vec<(usize, Option<BgraImage>)> {
     targets
         .iter()
         .map(|&(index, window_id)| (index, preview(window_id, max_w, max_h)))
         .collect()
 }
 
-fn preview(window_id: u32, max_w: usize, max_h: usize) -> Option<RgbaImage> {
+fn preview(window_id: u32, max_w: usize, max_h: usize) -> Option<BgraImage> {
     let window = Window::from_id(&WindowId::from_u32(window_id))?;
     if window.is_minimized() {
         return None;
     }
-    let pixels = window.capture_rgba()?;
+    let pixels = window.capture_bgra()?;
     (pixels.width > 0 && pixels.height > 0).then(|| fit(&pixels, max_w, max_h))
 }
 
-fn fit(pixels: &WindowPixels, max_w: usize, max_h: usize) -> RgbaImage {
+fn fit(pixels: &WindowPixels, max_w: usize, max_h: usize) -> BgraImage {
     let scale = (max_w as f64 / pixels.width as f64)
         .min(max_h as f64 / pixels.height as f64)
         .min(1.0);
@@ -44,7 +44,7 @@ fn fit(pixels: &WindowPixels, max_w: usize, max_h: usize) -> RgbaImage {
             data.extend_from_slice(&average(pixels, rows.clone(), columns));
         }
     }
-    RgbaImage {
+    BgraImage {
         data,
         width,
         height,
@@ -68,7 +68,7 @@ fn average(
         for column in columns.clone() {
             let offset = (row * pixels.width + column) * 4;
             for (channel, total) in sum.iter_mut().enumerate() {
-                *total += u64::from(pixels.rgba[offset + channel]);
+                *total += u64::from(pixels.bgra[offset + channel]);
             }
             count += 1;
         }
@@ -76,8 +76,8 @@ fn average(
     sum.map(|total| (total / count.max(1)) as u8)
 }
 
-pub fn get_app_icons(windows: &[WindowInfo]) -> HashMap<String, RgbaImage> {
-    let mut icons: HashMap<String, RgbaImage> = windows
+pub fn get_app_icons(windows: &[WindowInfo]) -> HashMap<String, BgraImage> {
+    let mut icons: HashMap<String, BgraImage> = windows
         .iter()
         .filter_map(|window| {
             window
@@ -110,7 +110,7 @@ mod tests {
         WindowPixels {
             width,
             height,
-            rgba: vec![value; width * height * 4],
+            bgra: vec![value; width * height * 4],
         }
     }
 

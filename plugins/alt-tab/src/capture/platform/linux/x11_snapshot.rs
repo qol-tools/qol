@@ -1,5 +1,5 @@
 use crate::discovery::WindowInfo;
-use qol_app_icon::RgbaImage;
+use qol_app_icon::BgraImage;
 use qol_sync::Mutex;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -65,7 +65,7 @@ pub fn capture_previews_cg(
     targets: &[(usize, u32)],
     max_w: usize,
     max_h: usize,
-) -> Vec<(usize, Option<RgbaImage>)> {
+) -> Vec<(usize, Option<BgraImage>)> {
     let mut guard = capture_session().lock();
     let session = match &*guard {
         Some(_) => guard.as_ref().unwrap(),
@@ -92,7 +92,7 @@ fn capture_window_scaled(
     wid: u32,
     max_w: usize,
     max_h: usize,
-) -> Option<RgbaImage> {
+) -> Option<BgraImage> {
     let conn = &session.conn;
     let geom = conn.get_geometry(wid).ok()?.reply().ok()?;
     let (src_w, src_h) = (geom.width as usize, geom.height as usize);
@@ -138,11 +138,7 @@ fn capture_window_scaled(
             }
         }
     }
-    Some(RgbaImage {
-        data: out,
-        width: max_w,
-        height: max_h,
-    })
+    Some(BgraImage::from_premultiplied(out, max_w, max_h))
 }
 
 fn render_scaled_capture(
@@ -262,7 +258,7 @@ fn scale_via_render(
     image.map(|img| img.data)
 }
 
-pub fn get_app_icons(windows: &[WindowInfo]) -> std::collections::HashMap<String, RgbaImage> {
+pub fn get_app_icons(windows: &[WindowInfo]) -> std::collections::HashMap<String, BgraImage> {
     let mut icons = std::collections::HashMap::new();
     for win in windows {
         if icons.contains_key(&win.app_name) {
