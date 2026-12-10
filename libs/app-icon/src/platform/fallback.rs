@@ -1,13 +1,13 @@
 use std::path::Path;
 
-use crate::RgbaImage;
+use crate::BgraImage;
 
 use super::AppIconPlatform;
 
 pub(super) struct Platform;
 
 impl AppIconPlatform for Platform {
-    fn icon_for_bundle_id(&self, _bundle_id: &str, _size: usize) -> Option<RgbaImage> {
+    fn icon_for_bundle_id(&self, _bundle_id: &str, _size: usize) -> Option<BgraImage> {
         None
     }
 
@@ -19,7 +19,7 @@ impl AppIconPlatform for Platform {
         None
     }
 
-    fn icon_for_pid(&self, _pid: i32, _size: usize) -> Option<RgbaImage> {
+    fn icon_for_pid(&self, _pid: i32, _size: usize) -> Option<BgraImage> {
         None
     }
 

@@ -1,4 +1,4 @@
-use crate::RgbaImage;
+use crate::BgraImage;
 use std::ffi::c_void;
 use std::path::Path;
 
@@ -7,7 +7,7 @@ use super::AppIconPlatform;
 pub(super) struct Platform;
 
 impl AppIconPlatform for Platform {
-    fn icon_for_bundle_id(&self, bundle_id: &str, size: usize) -> Option<RgbaImage> {
+    fn icon_for_bundle_id(&self, bundle_id: &str, size: usize) -> Option<BgraImage> {
         icon_for_bundle_id(bundle_id, size)
     }
 
@@ -19,7 +19,7 @@ impl AppIconPlatform for Platform {
         icon_png_for_bundle_id(bundle_id, size)
     }
 
-    fn icon_for_pid(&self, pid: i32, size: usize) -> Option<RgbaImage> {
+    fn icon_for_pid(&self, pid: i32, size: usize) -> Option<BgraImage> {
         icon_for_pid(pid, size)
     }
 
@@ -144,7 +144,7 @@ fn is_regular_app(pid: i32) -> bool {
     })
 }
 
-fn icon_for_bundle_id(bundle_id: &str, size: usize) -> Option<RgbaImage> {
+fn icon_for_bundle_id(bundle_id: &str, size: usize) -> Option<BgraImage> {
     use objc2_app_kit::NSWorkspace;
     use objc2_foundation::NSString;
 
@@ -154,7 +154,7 @@ fn icon_for_bundle_id(bundle_id: &str, size: usize) -> Option<RgbaImage> {
         let url = ws.URLForApplicationWithBundleIdentifier(&ns_id)?;
         let path = url.path()?;
         let ns_image = ws.iconForFile(&path);
-        nsimage_to_rgba(&ns_image, size)
+        nsimage_to_bgra(&ns_image, size)
     })
 }
 
@@ -190,7 +190,7 @@ fn icon_png_for_path(path: &Path, size: usize) -> Option<Vec<u8>> {
     })
 }
 
-fn icon_for_pid(pid: i32, size: usize) -> Option<RgbaImage> {
+fn icon_for_pid(pid: i32, size: usize) -> Option<BgraImage> {
     if !is_regular_app(pid) {
         if let Some(icon) = ancestor_app_icon(pid, size) {
             return Some(icon);
@@ -199,7 +199,7 @@ fn icon_for_pid(pid: i32, size: usize) -> Option<RgbaImage> {
     app_icon(pid, size)
 }
 
-fn ancestor_app_icon(pid: i32, size: usize) -> Option<RgbaImage> {
+fn ancestor_app_icon(pid: i32, size: usize) -> Option<BgraImage> {
     let mut current = pid;
     for _ in 0..6 {
         let parent = parent_pid(current)?;
@@ -214,17 +214,17 @@ fn ancestor_app_icon(pid: i32, size: usize) -> Option<RgbaImage> {
     None
 }
 
-fn app_icon(pid: i32, size: usize) -> Option<RgbaImage> {
+fn app_icon(pid: i32, size: usize) -> Option<BgraImage> {
     use objc2_app_kit::NSRunningApplication;
 
     objc2::rc::autoreleasepool(|_pool| {
         let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
         let ns_image = app.icon()?;
-        nsimage_to_rgba(&ns_image, size)
+        nsimage_to_bgra(&ns_image, size)
     })
 }
 
-fn nsimage_to_rgba(ns_image: &objc2_app_kit::NSImage, size: usize) -> Option<RgbaImage> {
+fn nsimage_to_bgra(ns_image: &objc2_app_kit::NSImage, size: usize) -> Option<BgraImage> {
     use objc2_foundation::{NSPoint, NSRect, NSSize};
 
     let side = size as f64;
@@ -272,9 +272,5 @@ fn nsimage_to_rgba(ns_image: &objc2_app_kit::NSImage, size: usize) -> Option<Rgb
     unsafe { CGContextDrawImage(ctx, draw_rect, img_ptr) };
     unsafe { CFRelease(ctx) };
 
-    Some(RgbaImage {
-        data: buf,
-        width: size,
-        height: size,
-    })
+    Some(BgraImage::from_premultiplied(buf, size, size))
 }

@@ -1,5 +1,5 @@
 use crate::config::SwitchablePanelOverride;
-pub use qol_app_icon::RgbaImage;
+pub use qol_app_icon::BgraImage;
 
 pub const APP_ICON_SOURCE_PX: usize = 256;
 
@@ -8,7 +8,7 @@ pub struct WindowInfo {
     pub id: u32,
     pub title: String,
     pub app_name: String,
-    pub icon: Option<RgbaImage>,
+    pub icon: Option<BgraImage>,
     pub width: f32,
     pub height: f32,
     pub is_minimized: bool,

@@ -3,13 +3,13 @@ use crate::platform::macos::ffi::{
     CFRelease, CGWindowListCreateImage, CG_RECT_NULL, K_CG_WINDOW_IMAGE_BOUNDS_IGNORE_FRAMING,
     K_CG_WINDOW_IMAGE_NOMINAL_RESOLUTION, K_CG_WINDOW_LIST_OPTION_INCLUDING_WINDOW,
 };
-use qol_app_icon::RgbaImage;
+use qol_app_icon::BgraImage;
 
 pub(super) fn capture(
     targets: &[(usize, u32)],
     max_w: usize,
     max_h: usize,
-) -> Vec<(usize, Option<RgbaImage>)> {
+) -> Vec<(usize, Option<BgraImage>)> {
     #[cfg(debug_assertions)]
     let t_all = std::time::Instant::now();
     let results: Vec<_> = std::thread::scope(|s| {
@@ -49,7 +49,7 @@ pub(super) fn capture(
     results
 }
 
-fn capture_window(wid: u32, max_w: usize, max_h: usize) -> Option<RgbaImage> {
+fn capture_window(wid: u32, max_w: usize, max_h: usize) -> Option<BgraImage> {
     #[cfg(debug_assertions)]
     let t_create = std::time::Instant::now();
     let img = unsafe {

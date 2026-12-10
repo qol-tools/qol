@@ -1,6 +1,6 @@
 use super::super::{DiscoveryError, WindowDiscovery, WindowInfo, APP_ICON_SOURCE_PX};
 use crate::config::SwitchablePanelOverride;
-use qol_app_icon::RgbaImage;
+use qol_app_icon::BgraImage;
 use qol_sync::Mutex;
 use qol_windowing::WindowRect;
 use std::collections::HashMap;
@@ -36,19 +36,19 @@ struct DiscoverySession {
 
 #[derive(Default)]
 struct IconCache {
-    by_window: HashMap<u32, RgbaImage>,
-    by_app: HashMap<String, RgbaImage>,
+    by_window: HashMap<u32, BgraImage>,
+    by_app: HashMap<String, BgraImage>,
 }
 
 impl IconCache {
-    fn get(&self, window_id: u32, app_name: &str) -> Option<RgbaImage> {
+    fn get(&self, window_id: u32, app_name: &str) -> Option<BgraImage> {
         if !app_name.is_empty() {
             return self.by_app.get(app_name).cloned();
         }
         self.by_window.get(&window_id).cloned()
     }
 
-    fn store(&mut self, window_id: u32, app_name: &str, icon: RgbaImage) {
+    fn store(&mut self, window_id: u32, app_name: &str, icon: BgraImage) {
         if app_name.is_empty() {
             self.by_window.insert(window_id, icon);
         } else {
@@ -533,7 +533,7 @@ fn resolve_states(
     (is_minimized, is_above, is_focused)
 }
 
-fn extract_x11_icon(reply: &GetPropertyReply) -> Option<RgbaImage> {
+fn extract_x11_icon(reply: &GetPropertyReply) -> Option<BgraImage> {
     let values: Vec<u32> = reply.value32()?.collect();
     let icon = pick_icon(&values, APP_ICON_SOURCE_PX)?;
     let pixels = &values[icon.data_start..icon.data_start + icon.area()];
@@ -602,8 +602,8 @@ fn better_icon(best: WmIcon, next: WmIcon, side: usize) -> WmIcon {
     }
 }
 
-fn argb_to_bgra(pixels: &[u32], width: usize, height: usize) -> RgbaImage {
-    RgbaImage {
+fn argb_to_bgra(pixels: &[u32], width: usize, height: usize) -> BgraImage {
+    BgraImage {
         data: pixels.iter().flat_map(|argb| argb.to_le_bytes()).collect(),
         width,
         height,
@@ -656,15 +656,15 @@ mod tests {
         }
     }
 
-    fn icon(byte: u8) -> RgbaImage {
-        RgbaImage {
+    fn icon(byte: u8) -> BgraImage {
+        BgraImage {
             data: vec![byte; 4],
             width: 1,
             height: 1,
         }
     }
 
-    fn assert_icon(actual: Option<RgbaImage>, expected_byte: u8) {
+    fn assert_icon(actual: Option<BgraImage>, expected_byte: u8) {
         let actual = actual.expect("expected cached icon");
         assert_eq!(actual.data, vec![expected_byte; 4]);
         assert_eq!((actual.width, actual.height), (1, 1));

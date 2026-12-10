@@ -20,14 +20,14 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, DI_NORMAL, HICON};
 
-use crate::RgbaImage;
+use crate::BgraImage;
 
 use super::AppIconPlatform;
 
 pub(super) struct Platform;
 
 impl AppIconPlatform for Platform {
-    fn icon_for_bundle_id(&self, _bundle_id: &str, _size: usize) -> Option<RgbaImage> {
+    fn icon_for_bundle_id(&self, _bundle_id: &str, _size: usize) -> Option<BgraImage> {
         None
     }
 
@@ -47,7 +47,7 @@ impl AppIconPlatform for Platform {
         encode_png(&apps_folder_icon(bundle_id, size)?)
     }
 
-    fn icon_for_pid(&self, pid: i32, size: usize) -> Option<RgbaImage> {
+    fn icon_for_pid(&self, pid: i32, size: usize) -> Option<BgraImage> {
         let path = qol_process::process_image_path(u32::try_from(pid).ok()?).ok()?;
         let wide = wide_nul(&path);
         let icon = extract_icon(&wide, 0, size)?;
@@ -78,7 +78,7 @@ fn extract_icon(path: &[u16], index: i32, size: usize) -> Option<HICON> {
     (result >= 0 && !icon.is_null()).then_some(icon)
 }
 
-fn apps_folder_icon(app_user_model_id: &str, size: usize) -> Option<RgbaImage> {
+fn apps_folder_icon(app_user_model_id: &str, size: usize) -> Option<BgraImage> {
     let side = i32::try_from(size).ok()?;
     let parsing_name = HSTRING::from(format!(r"shell:AppsFolder\{app_user_model_id}"));
     let factory: IShellItemImageFactory =
@@ -89,7 +89,7 @@ fn apps_folder_icon(app_user_model_id: &str, size: usize) -> Option<RgbaImage> {
     image
 }
 
-fn bitmap_pixels(bitmap: HBITMAP) -> Option<RgbaImage> {
+fn bitmap_pixels(bitmap: HBITMAP) -> Option<BgraImage> {
     let mut header: BITMAP = unsafe { std::mem::zeroed() };
     let read = unsafe {
         GetObjectW(
@@ -121,11 +121,7 @@ fn bitmap_pixels(bitmap: HBITMAP) -> Option<RgbaImage> {
         )
     };
     unsafe { DeleteDC(dc) };
-    (lines == height).then(|| RgbaImage {
-        data: rgba_from_bgra(bgra),
-        width: width as usize,
-        height: height as usize,
-    })
+    (lines == height).then(|| icon_image(bgra, width as usize, height as usize))
 }
 
 fn shell_icon(path: &Path, size: usize) -> Option<HICON> {
@@ -177,7 +173,7 @@ fn nul_terminated(wide: &[u16]) -> Vec<u16> {
     wide[..end].iter().copied().chain(Some(0)).collect()
 }
 
-fn encode_png(image: &RgbaImage) -> Option<Vec<u8>> {
+fn encode_png(image: &BgraImage) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(
         &mut bytes,
@@ -187,12 +183,12 @@ fn encode_png(image: &RgbaImage) -> Option<Vec<u8>> {
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().ok()?;
-    writer.write_image_data(&image.data).ok()?;
+    writer.write_image_data(&image.to_rgba()).ok()?;
     writer.finish().ok()?;
     Some(bytes)
 }
 
-fn render_icon(icon: HICON, size: usize) -> Option<RgbaImage> {
+fn render_icon(icon: HICON, size: usize) -> Option<BgraImage> {
     let side = i32::try_from(size).ok()?;
     let info = top_down_info(side, side);
     let dc = unsafe { CreateCompatibleDC(null_mut()) };
@@ -214,11 +210,7 @@ fn render_icon(icon: HICON, size: usize) -> Option<RgbaImage> {
         DeleteObject(bitmap);
         DeleteDC(dc);
     }
-    drawn.then(|| RgbaImage {
-        data: rgba_from_bgra(bgra),
-        width: size,
-        height: size,
-    })
+    drawn.then(|| icon_image(bgra, size, size))
 }
 
 fn top_down_info(width: i32, height: i32) -> BITMAPINFO {
@@ -240,20 +232,23 @@ fn top_down_info(width: i32, height: i32) -> BITMAPINFO {
     }
 }
 
-fn rgba_from_bgra(mut pixels: Vec<u8>) -> Vec<u8> {
-    let has_alpha = pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0);
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-        if !has_alpha {
-            pixel[3] = 255;
+fn icon_image(mut premultiplied: Vec<u8>, width: usize, height: usize) -> BgraImage {
+    let has_alpha = premultiplied
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|pixel| pixel[3] != 0);
+    if !has_alpha {
+        for pixel in premultiplied.as_chunks_mut::<4>().0 {
+            pixel[3] = u8::MAX;
         }
     }
-    pixels
+    BgraImage::from_premultiplied(premultiplied, width, height)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_png, nul_terminated, rgba_from_bgra, RgbaImage};
+    use super::{encode_png, icon_image, nul_terminated, BgraImage};
 
     #[test]
     fn icon_locations_keep_one_terminating_nul() {
@@ -267,7 +262,7 @@ mod tests {
 
     #[test]
     fn png_bytes_carry_the_signature_and_size() {
-        let image = RgbaImage {
+        let image = BgraImage {
             data: vec![255; 2 * 3 * 4],
             width: 2,
             height: 3,
@@ -278,17 +273,42 @@ mod tests {
     }
 
     #[test]
-    fn bgra_pixels_become_rgba() {
+    fn drawn_icons_become_straight_bgra() {
         let cases = [
             (
-                "keeps alpha",
-                vec![1, 2, 3, 128, 4, 5, 6, 0],
-                vec![3, 2, 1, 128, 6, 5, 4, 0],
+                "unpremultiplies and keeps transparent pixels",
+                vec![32, 16, 8, 128, 4, 5, 6, 0],
+                vec![64, 32, 16, 128, 4, 5, 6, 0],
             ),
-            ("opaque without alpha", vec![1, 2, 3, 0], vec![3, 2, 1, 255]),
+            (
+                "keeps opaque pixels",
+                vec![1, 2, 3, 255, 0, 0, 0, 0],
+                vec![1, 2, 3, 255, 0, 0, 0, 0],
+            ),
+            (
+                "an icon without alpha is opaque",
+                vec![1, 2, 3, 0, 4, 5, 6, 0],
+                vec![1, 2, 3, 255, 4, 5, 6, 255],
+            ),
         ];
-        for (name, bgra, rgba) in cases {
-            assert_eq!(rgba_from_bgra(bgra), rgba, "{name}");
+        for (name, drawn, straight) in cases {
+            assert_eq!(icon_image(drawn, 2, 1).data, straight, "{name}");
         }
+    }
+
+    #[test]
+    fn png_pixels_are_rgba() {
+        let image = BgraImage {
+            data: vec![10, 20, 30, 255],
+            width: 1,
+            height: 1,
+        };
+        let png = encode_png(&image).expect("encodes");
+        let mut reader = png::Decoder::new(png.as_slice())
+            .read_info()
+            .expect("reads header");
+        let mut pixels = vec![0; reader.output_buffer_size()];
+        reader.next_frame(&mut pixels).expect("decodes");
+        assert_eq!(pixels, vec![30, 20, 10, 255]);
     }
 }
