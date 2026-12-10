@@ -1,0 +1,17 @@
+[package]
+name = "qol-desktop-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A simulated desktop that runs focus machines under every order of events, for tests"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+qol-windowing.workspace = true
+workspace-hack.workspace = true
+
+[lints]
+workspace = true

@@ -6397,6 +6397,7 @@ dependencies = [
  "qol-config",
  "qol-conventions",
  "qol-desktop-settings",
+ "qol-desktop-sim",
  "qol-fs",
  "qol-gpui",
  "qol-headless",
@@ -6691,6 +6692,14 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "serde_json",
+ "workspace-hack",
+]
+
+[[package]]
+name = "qol-desktop-sim"
+version = "1.0.0"
+dependencies = [
+ "qol-windowing",
  "workspace-hack",
 ]
 
