@@ -722,10 +722,12 @@ mod tests {
         values
     }
 
+    type PickCase = (&'static str, Vec<u32>, Option<(usize, usize)>);
+
     #[test]
     fn pick_icon_table() {
         let side = APP_ICON_SOURCE_PX;
-        let cases: Vec<(&str, Vec<u32>, Option<(usize, usize)>)> = vec![
+        let cases: Vec<PickCase> = vec![
             ("no property", Vec::new(), None),
             ("zero size ends the walk", vec![0, 0], None),
             (
