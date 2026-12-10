@@ -48,7 +48,9 @@ pub fn downscale_bgra(bytes: &[u8], source: PixelSize, target: PixelSize) -> Opt
         return None;
     }
     let premultiplied = bytes
-        .chunks_exact(BYTES_PER_PIXEL)
+        .as_chunks::<BYTES_PER_PIXEL>()
+        .0
+        .iter()
         .flat_map(premultiply)
         .collect();
     let source_image =
@@ -62,13 +64,15 @@ pub fn downscale_bgra(bytes: &[u8], source: PixelSize, target: PixelSize) -> Opt
     Some(
         resized
             .as_raw()
-            .chunks_exact(BYTES_PER_PIXEL)
+            .as_chunks::<BYTES_PER_PIXEL>()
+            .0
+            .iter()
             .flat_map(straighten)
             .collect(),
     )
 }
 
-fn premultiply(pixel: &[u8]) -> [f32; BYTES_PER_PIXEL] {
+fn premultiply(pixel: &[u8; BYTES_PER_PIXEL]) -> [f32; BYTES_PER_PIXEL] {
     let alpha = unit(pixel[ALPHA]) * HEADROOM;
     [
         unit(pixel[0]) * alpha,
@@ -78,7 +82,7 @@ fn premultiply(pixel: &[u8]) -> [f32; BYTES_PER_PIXEL] {
     ]
 }
 
-fn straighten(pixel: &[f32]) -> [u8; BYTES_PER_PIXEL] {
+fn straighten(pixel: &[f32; BYTES_PER_PIXEL]) -> [u8; BYTES_PER_PIXEL] {
     let alpha = pixel[ALPHA];
     let alpha_byte = byte(alpha / HEADROOM);
     if alpha_byte == 0 {
@@ -113,8 +117,8 @@ mod tests {
         pixel.repeat(source.pixels() as usize)
     }
 
-    fn pixels(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
-        bytes.chunks_exact(BYTES_PER_PIXEL)
+    fn pixels(bytes: &[u8]) -> impl Iterator<Item = &[u8; BYTES_PER_PIXEL]> {
+        bytes.as_chunks::<BYTES_PER_PIXEL>().0.iter()
     }
 
     fn near(actual: u8, expected: u8) -> bool {
