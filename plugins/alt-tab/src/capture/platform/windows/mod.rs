@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::discovery::WindowInfo;
+use crate::discovery::{WindowInfo, APP_ICON_SOURCE_PX};
 use qol_app_icon::RgbaImage;
 use qol_windowing::platform::windows::{Window, WindowPixels};
 use qol_windowing::WindowId;
@@ -9,8 +9,6 @@ pub(crate) use super::fallback::{
     live_frame_element, live_shots_available, warm_shots_session, LiveFrame, SendCVBuf, ShotReply,
     PIXEL_FORMAT_420F,
 };
-
-const ICON_SIZE: usize = 32;
 
 pub fn capture_previews_cg(
     targets: &[(usize, u32)],
@@ -94,7 +92,9 @@ pub fn get_app_icons(windows: &[WindowInfo]) -> HashMap<String, RgbaImage> {
         }
         let icon = Window::from_id(&WindowId::from_u32(window.id))
             .and_then(Window::pid)
-            .and_then(|pid| qol_app_icon::icon_for_pid(i32::try_from(pid).ok()?, ICON_SIZE));
+            .and_then(|pid| {
+                qol_app_icon::icon_for_pid(i32::try_from(pid).ok()?, APP_ICON_SOURCE_PX)
+            });
         if let Some(icon) = icon {
             icons.insert(window.app_name.clone(), icon);
         }

@@ -1,6 +1,8 @@
 use crate::config::SwitchablePanelOverride;
 pub use qol_app_icon::RgbaImage;
 
+pub const APP_ICON_SOURCE_PX: usize = 256;
+
 #[derive(Debug, Clone)]
 pub struct WindowInfo {
     pub id: u32,
