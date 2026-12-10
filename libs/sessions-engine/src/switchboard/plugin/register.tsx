@@ -601,9 +601,6 @@ const writeTo = async ($: EngineInterface, entry: Entry | undefined): Promise<vo
   if (await pointAt($, entry)) await loadWriting($, entry)
 }
 
-const viewInstead = async ($: EngineInterface, entry: Entry): Promise<boolean> =>
-  (await $.ui.view({ agentId: entry.agentId }).catch(() => ({ deny: 'it is not in the agent list' }))).deny === undefined
-
 const writeToSoon = async ($: EngineInterface, entry: Entry | undefined): Promise<void> => {
   if (await pointAt($, entry)) void loadWriting($, entry).catch(() => {})
 }
@@ -904,7 +901,7 @@ const FOCUS_KEPT = 40
 const FOCUS_SETTLE_MS = 16
 const FOCUS_SWAP_MS = 60
 let swapFor = ''
-const FOCUS_DOORS: readonly string[] = ['prompt', 'delivery', 'attachment', 'queue']
+const FOCUS_DOORS: readonly string[] = ['prompt', 'delivery', 'attachment']
 
 let focusRows: { agentId: string; rows: Said[] } = { agentId: '', rows: [] }
 
@@ -961,10 +958,24 @@ const placeFocus = ($: EngineInterface): Promise<void> => {
   return state.run
 }
 
+let lastFocusId = ''
+let isFocusLast = false
+
+const rowLanded = (): void => {
+  isFocusLast = false
+}
+
 const placeFocusOnce = async ($: EngineInterface): Promise<void> => {
   const target = await read($, writingTo)
   const entry = target === '' || viewedFork !== undefined ? undefined : (await boardNow($)).find(one => one.agentId === target)
   if (entry === undefined) return
+  const rows = focusRows.agentId === target ? focusRows.rows : (saidCache.get(target)?.slice(-FOCUS_KEPT) ?? [])
+  if (isFocusLast && lastFocusId !== '' && !(await read($, rowsCapped))) {
+    const id = lastFocusId
+    await showFocus($, shown => (shown.id === id && shown.agentId === target ? shown : { id, prevId: '', agentId: target, key: keyOf(entry), rows }))
+    return
+  }
+  isFocusLast = true
   focusPlaced += 1
   const id = `${FOCUS_PREFIX}${await $.clock.now()}-${focusPlaced}`
   placingFocus = id
@@ -972,14 +983,15 @@ const placeFocusOnce = async ($: EngineInterface): Promise<void> => {
   const placed = await $.ui.place({ id }).catch(() => undefined).finally(() => {
     isPlacingFocus = false
   })
-  if ((await read($, writingTo)) !== target) return
   const isCapped = placed?.isPlaced !== true
+  if (isCapped) isFocusLast = false
+  else lastFocusId = id
+  if ((await read($, writingTo)) !== target) return
   if ((await read($, rowsCapped)) !== isCapped) await update($, rowsCapped, () => isCapped)
   if (isCapped) {
     if ((await read($, focusShown)).id !== '') await showFocus($, () => NO_FOCUS)
     return
   }
-  const rows = focusRows.agentId === target ? focusRows.rows : (saidCache.get(target)?.slice(-FOCUS_KEPT) ?? [])
   await showFocus($, shown => ({ id, prevId: shown.agentId === target ? shown.id : '', agentId: target, key: keyOf(entry), rows }))
 }
 
@@ -1124,7 +1136,10 @@ let viewedFork: string | undefined
 const seeView = ($: EngineInterface, agentId: string | undefined): void => {
   const wasViewing = viewedFork
   viewedFork = agentId
-  if (wasViewing !== undefined && agentId === undefined) void followFocus($).catch(() => {})
+  if (wasViewing !== undefined && agentId === undefined) {
+    rowLanded()
+    void followFocus($).catch(() => {})
+  }
 }
 let tree: SbTree = { commands: [] }
 let updateCheckedAt = Number.NEGATIVE_INFINITY
@@ -4535,6 +4550,7 @@ export const logEvent = async ($: EngineInterface, event: Quiet): Promise<void> 
   const id = `${LOG_PREFIX}${await $.clock.now()}-${logged}`
   logs.set(id, event)
   if (logs.size > LOG_KEPT) logs.delete(logs.keys().next().value as string)
+  rowLanded()
   await $.ui.place({ id }).catch(() => undefined)
   await followFocus($)
 }
@@ -5478,11 +5494,6 @@ export const register: Register = on => {
     }
     sending = at.entry
     try {
-      if (viewing === undefined && (await read($, rowsCapped)) && (await viewInstead($, at.entry))) {
-        if (at.message !== '') queueSend($, keyOf(at.entry), () => sendTyped($, at, false))
-        clearBox($, typedSince(e.text))
-        return dropAs(at.message === '' ? `Opened ${keyOf(at.entry)}.` : `→ ${keyOf(at.entry)}`)
-      }
       if (at.message === '') {
         await setCurrent($, at.entry).catch(() => undefined)
         if ((await read($, current)) !== keyOf(at.entry)) return next(e)
@@ -5599,6 +5610,7 @@ export const register: Register = on => {
     const at = dropped.length === 0 || !text.startsWith(DROP_NOTICE) ? -1 : dropped.indexOf(text.slice(DROP_NOTICE.length))
     const reason = at === -1 ? undefined : dropped.splice(at, 1)[0]
     const done = await next(reason === undefined ? e : { ...e, message: { ...e.message, content: [{ type: 'text', text: reason }] } })
+    rowLanded()
     await followFocus($).catch(() => {})
     return done
   }).catch(($, e, next) => (next.called ? undefined : next(e)))
@@ -5907,7 +5919,10 @@ export const register: Register = on => {
       if (typeof e.answer === 'string' && e.answer.trim() !== '' && !isHeldReply(e.answer) && !e.isAborted) await update($, freshReply, () => e.agentId ?? '')
     }
     if (e.agentId === undefined && viewedFork === undefined) suggestFork($, await boardNow($))
-    if (e.agentId === undefined) await followFocus($).catch(() => {})
+    if (e.agentId === undefined) {
+      rowLanded()
+      await followFocus($).catch(() => {})
+    }
     return done
   }).catch(($, e, next) => (next.called ? undefined : next(e)))
 
@@ -5918,7 +5933,10 @@ export const register: Register = on => {
   }).catch(($, e, next) => (next.called ? { isShown: false } : next(e)))
 
   on('session.append', async ($, e, next) => {
-    if (e.agentId === undefined && FOCUS_DOORS.includes(e.door) && !(await isHiddenNotice($, e.origin.kind, textOf(e.message.content)))) await followFocus($).catch(() => {})
+    if (e.agentId === undefined && FOCUS_DOORS.includes(e.door) && !(await isHiddenNotice($, e.origin.kind, textOf(e.message.content)))) {
+      rowLanded()
+      await followFocus($).catch(() => {})
+    }
     const origin = e.origin.kind
     if (!INTAKE_DOORS.includes(e.door) || (origin !== 'peer' && origin !== 'task-notification')) return next(e)
     if (e.agentId !== undefined && origin !== 'task-notification') return next(e)
