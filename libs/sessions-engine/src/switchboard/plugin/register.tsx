@@ -223,6 +223,8 @@ const starting = atom({ plugin: 'qol-switchboard', key: 'starting' } as const, '
 export const STARTING = 'Starting the switchboard…'
 export const bringingBack = (count: number): string => `Bringing back ${count} fork${count === 1 ? '' : 's'}…`
 const writingSaid = atom({ plugin: 'qol-switchboard', key: 'writingSaid' } as const, [] as { isUser: boolean; text: string }[])
+const NO_HOOK_SAID = { seq: 0, place: '', lines: [] as string[] }
+const hookSaid = atom({ plugin: 'qol-switchboard', key: 'hookSaid' } as const, NO_HOOK_SAID)
 const current = atom({ plugin: 'qol-switchboard', key: 'current' } as const, '')
 const ACTION_KINDS: readonly ActionKind[] = ['search', 'read', 'edit', 'shell', 'other']
 const NOTHING_DONE: Doing = { counts: {}, recent: [] }
@@ -2427,7 +2429,7 @@ const subagentPath = async ($: EngineInterface, agentId: string): Promise<string
   return `${conversations}/${await $.session.id()}/subagents/agent-${agentId}.jsonl`
 }
 
-export type Hooked = { context: string[]; block?: string }
+export type Hooked = { context: string[]; block?: string; answered?: true }
 
 type PromptCommand = { command: string; timeoutMs: number; root?: string }
 
@@ -2465,11 +2467,12 @@ export const hookAnswer = (ran: { exitCode: number; stdout: string; stderr: stri
     return { context: [out] }
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { context: [out] }
-  const answer = parsed as { continue?: unknown; stopReason?: unknown; decision?: unknown; reason?: unknown; hookSpecificOutput?: { additionalContext?: unknown } }
+  const answer = parsed as { continue?: unknown; stopReason?: unknown; decision?: unknown; reason?: unknown; hookSpecificOutput?: { additionalContext?: unknown; suppressOriginalPrompt?: unknown } }
   const extra = answer.hookSpecificOutput?.additionalContext
   const context = typeof extra === 'string' && extra.trim() !== '' ? [extra] : []
-  if (answer.continue === false) return { context, block: typeof answer.stopReason === 'string' && answer.stopReason !== '' ? answer.stopReason : HOOK_BLOCKED }
-  if (answer.decision === 'block') return { context, block: typeof answer.reason === 'string' && answer.reason !== '' ? answer.reason : HOOK_BLOCKED }
+  const answered = answer.hookSpecificOutput?.suppressOriginalPrompt === true ? { answered: true as const } : {}
+  if (answer.continue === false) return { context, block: typeof answer.stopReason === 'string' && answer.stopReason !== '' ? answer.stopReason : HOOK_BLOCKED, ...answered }
+  if (answer.decision === 'block') return { context, block: typeof answer.reason === 'string' && answer.reason !== '' ? answer.reason : HOOK_BLOCKED, ...answered }
   return { context }
 }
 
@@ -2574,8 +2577,9 @@ export const promptHooks = async ($: EngineInterface, target: Entry, prompt: str
           .then(hookAnswer, () => NOT_HOOKED),
       ),
     )
-    const block = answers.find(one => one.block !== undefined)?.block
-    return { context: answers.flatMap(one => one.context), ...(block === undefined ? {} : { block }) }
+    const blocked = answers.find(one => one.block !== undefined)
+    const block = blocked?.block
+    return { context: answers.flatMap(one => one.context), ...(block === undefined ? {} : { block, ...(blocked?.answered === true ? { answered: true as const } : {}) }) }
   } catch {
     return NOT_HOOKED
   }
@@ -4307,6 +4311,52 @@ const notSent = ($: EngineInterface, at: Typed, why: string, forget: () => void,
   $.ui.toast(`Not sent to ${keyOf(at.entry)}: ${printable(why)}`)
 }
 
+let hookSaidSeq = 0
+let isHookSaidOn = false
+let hookSaidShown = 0
+let hookSaidGone = 0
+
+const clearHookSaid = async ($: EngineInterface): Promise<void> => {
+  if (!isHookSaidOn) return
+  isHookSaidOn = false
+  await update($, hookSaid, () => NO_HOOK_SAID)
+}
+
+const hookSaidLines = (key: string, block: string, isAnswered: boolean): string[] => {
+  const lines = printable(block.trimEnd()).split('\n')
+  return isAnswered ? lines : [`Not sent to ${key}: ${lines[0] ?? ''}`, ...lines.slice(1)]
+}
+
+const blockedByHook = async ($: EngineInterface, at: Typed, block: string, isAnswered: boolean, forget: () => void, isMain: boolean): Promise<void> => {
+  const place = viewedFork ?? (isMain ? ((await currentNow($))?.agentId ?? '') : at.entry.agentId)
+  if (place !== '' && place !== at.entry.agentId) return notSent($, at, block, forget, isMain)
+  forget()
+  if (isMain) void refreshWriting($, at.entry.agentId).catch(() => {})
+  hookSaidSeq += 1
+  const seq = hookSaidSeq
+  isHookSaidOn = true
+  await update($, hookSaid, () => ({ seq, place, lines: hookSaidLines(keyOf(at.entry), block, isAnswered) }))
+}
+
+const SCROLL_HINT = '↓ ctrl+x tab, then page down or ↓ to read on · esc goes back to the prompt'
+
+const wrapRows = (line: string, columns: number): string[] => {
+  const width = Math.max(1, Math.floor(columns))
+  const rows: string[] = []
+  let rest = line
+  while (rest.length > width) {
+    const space = rest.lastIndexOf(' ', width)
+    const cut = space > 0 ? space : width
+    rows.push(rest.slice(0, cut))
+    rest = rest.slice(space > 0 ? cut + 1 : cut)
+  }
+  rows.push(rest)
+  return rows
+}
+
+const hintAt = (rowCount: number, scroll: { offset: number; bodyRows: number }, maxRows: number): number =>
+  rowCount > maxRows && scroll.offset + scroll.bodyRows < rowCount ? scroll.offset + scroll.bodyRows - 1 : -1
+
 const sendTyped = async ($: EngineInterface, at: Typed, isMain: boolean): Promise<void> => {
   let forget = (): void => {}
   try {
@@ -4325,7 +4375,7 @@ const sendTyped = async ($: EngineInterface, at: Typed, isMain: boolean): Promis
     if (fetched !== undefined) await noteSentLog($, key, note).catch(() => {})
     if (isMain) void refreshWriting($, at.entry.agentId).catch(() => {})
     const hooked = await promptHooks($, at.entry, at.message)
-    if (hooked.block !== undefined) return notSent($, at, hooked.block, forget, isMain)
+    if (hooked.block !== undefined) return blockedByHook($, at, hooked.block, hooked.answered === true, forget, isMain)
     const said = withHookContext(fromUser(withHeld(at.message, taken)), hooked.context)
     await sayAsUser($, at.entry, said, forget)
   } catch (error) {
@@ -4843,6 +4893,7 @@ const startHandoff = async ($: EngineInterface, { caller, description, project, 
 
 export const register: Register = on => {
   let isAutoOpenPending = false
+  let isWritingBand = false
   const dropped: string[] = []
   const dropAs = (reason: string): { drop: string } => {
     dropped.push(reason)
@@ -5094,12 +5145,36 @@ export const register: Register = on => {
     await read($, typedKey)
     const shown = viewedFork === undefined ? (typedFork ?? (await currentSeen($))) : undefined
     const key = shown === undefined ? '' : keyOf(shown)
+    isWritingBand = loading === '' && key !== '' && !e.props.hasSurvey
     const viewing = viewedFork
     if (viewing !== undefined && isUnreadIn(await boardSeen($), viewing)) {
       $.clock.after(0, () => void seenInView($, viewing).catch(() => undefined))
     }
-    if ((loading === '' && key === '') || e.props.hasSurvey) return next(e)
+    const answer = await read($, hookSaid)
+    const isAnswerLive = answer.seq !== 0 && answer.seq !== hookSaidGone
+    const isAnswerHere = isAnswerLive && answer.place === (viewing ?? shown?.agentId ?? '')
+    if (isAnswerLive && !isAnswerHere && hookSaidShown === answer.seq) hookSaidGone = answer.seq
+    if ((loading === '' && key === '' && !isAnswerHere) || e.props.hasSurvey) return next(e)
     const { Box, Text, Markdown } = $.ui.resolve(e)
+    const answerRows = isAnswerHere && loading === '' ? answer.lines.flatMap(line => wrapRows(line, e.props.bodyColumns)) : []
+    if (answerRows.length > 0) hookSaidShown = answer.seq
+    const answerBox = (above?: number) => {
+      const hint = above === undefined ? -1 : hintAt(above + answerRows.length, e.props.scroll, e.props.maxRows) - above
+      return (
+        <Box flexDirection="column">
+          {answerRows.map((row, index) =>
+            index === hint ? (
+              <Text key={`answer-${index}`} dimColor wrap="truncate">
+                {SCROLL_HINT}
+              </Text>
+            ) : (
+              <Text key={`answer-${index}`}>{row === '' ? ' ' : row}</Text>
+            ),
+          )}
+        </Box>
+      )
+    }
+    if (loading === '' && key === '') return answerBox(0)
     if (loading === '') {
       const writing = (
         <Box marginTop={1}>
@@ -5112,8 +5187,16 @@ export const register: Register = on => {
       await read($, focusDoing)
       const doingNow = !isChatHere || shown === undefined ? undefined : shown.isWorking ? `● working${workingTail(doing.get(shown.agentId) ?? NOTHING_DONE)}` : `○ ${restingWord(shown)}`
       const spare = BAND_SPARE + (doingNow === undefined ? 0 : 1)
-      const said = isChatHere ? chatTail(await read($, writingSaid), e.props.maxRows - spare, e.props.bodyColumns) : []
-      if (said.length === 0) return writing
+      const said = isChatHere ? chatTail(await read($, writingSaid), e.props.maxRows - spare - answerRows.length, e.props.bodyColumns) : []
+      if (said.length === 0 && answerRows.length === 0) return writing
+      if (said.length === 0) {
+        return (
+          <Box flexDirection="column">
+            {writing}
+            {answerBox(2)}
+          </Box>
+        )
+      }
       return (
         <Box flexDirection="column">
           {said.map((one, index) => (
@@ -5128,6 +5211,7 @@ export const register: Register = on => {
             <Text dimColor wrap="truncate">{doingNow}</Text>
           )}
           {writing}
+          {answerRows.length > 0 && answerBox()}
         </Box>
       )
     }
@@ -5137,6 +5221,12 @@ export const register: Register = on => {
         <Text>{loading}</Text>
       </Box>
     )
+  })
+
+  on('ui.render', { component: 'AbovePromptList' }, ($, e, next) => {
+    const rows = e.props.rows
+    if (!isWritingBand || e.props.view?.agentId !== undefined || !rows.some(row => row.plugin === NAME)) return next(e)
+    return next({ ...e, props: { ...e.props, rows: rows.filter(row => row.plugin === NAME) } })
   })
 
   on('ui.render', { component: 'Placed' }, async ($, e, next) => {
@@ -5317,6 +5407,7 @@ export const register: Register = on => {
     const quiet = await quietReport($, e.text, e.command === undefined ? e.origin.kind : undefined)
     if (quiet !== undefined) return dropAs(reportLine(quiet))
     if (e.command !== undefined || e.isMeta === true || !TYPED_ORIGINS.includes(e.origin.kind)) return next(e)
+    await clearHookSaid($).catch(() => undefined)
     const viewing = viewedFork
     if (TYPED_SB.test(e.text)) {
       if (tree.commands.length === 0) await loadTree($)
@@ -5357,7 +5448,11 @@ export const register: Register = on => {
       return dropAs(shown.deny === undefined ? `Opened ${keyOf(typed.entry)}.` : `${keyOf(typed.entry)} could not be opened: ${printable(String(shown.deny))}`)
     }
     const at = typed ?? (viewing === undefined ? await currentOf($).then(entry => (entry === undefined ? undefined : { entry, message: e.text.trim() })) : undefined)
-    if (at === undefined) return next(e)
+    if (at === undefined) {
+      const entered = await next(e)
+      if (entered.drop !== undefined && /^\S+$/.test(e.text.trim())) clearBox($, typedSince(e.text))
+      return entered
+    }
     sending = at.entry
     try {
       if (viewing === undefined && (await read($, rowsCapped)) && (await viewInstead($, at.entry))) {

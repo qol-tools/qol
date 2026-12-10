@@ -1229,6 +1229,38 @@ test('a sent line the engine puts back leaves the box at once, and only that lin
   expect(fills).toEqual([''])
 })
 
+const blocksOrc = {
+  name: 'blocks-orc',
+  tier: 'append',
+  register(on: any) {
+    on('prompt.submit', (_: unknown, e: { text: string }, next: (e: unknown) => unknown) =>
+      e.text.startsWith('orc') ? { drop: `UserPromptSubmit operation blocked by hook:\norc <kind> <subject>\n\nOriginal prompt: ${e.text}` } : next(e),
+    )
+  },
+} as const
+
+test('a one-word prompt a settings hook blocks in the main chat leaves the box once the engine puts it back', { plugins: [blocksOrc] }, async ($, on) => {
+  engine(on)
+  on('clock.after', () => new Promise(() => {}))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  on('session.messages', () => ({ value: [] }))
+  const fills: string[] = []
+  on('prompt.fill', (_: unknown, e: { text: string }) => {
+    fills.push(e.text)
+    return { isFilled: true }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect((await typed($, 'orc')).drop).toContain('Original prompt: orc')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: 'orc', cursor: 3 })
+  expect(fills).toEqual([''])
+  expect((await typed($, 'orc research')).drop).toContain('Original prompt: orc research')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: 'orc research', cursor: 12 })
+  expect(fills).toEqual([''])
+  expect((await typed($, 'hello')).text).toBe('hello')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: 'hello', cursor: 5 })
+  expect(fills).toEqual([''])
+})
+
 test('a sent line put back behind words typed since leaves the box, and those words stay', async ($, on) => {
   engine(on)
   on('clock.after', () => new Promise(() => {}))
@@ -3758,6 +3790,37 @@ test('a fork key that leaves the box keeps its chat a moment, so a send that emp
   await ui.unmount()
 })
 
+test("while the main chat writes to a fork the band holds only the writing line, and another plugin's answer stays in the main chat and in a fork's view", async ($, on) => {
+  const kept: string[][] = []
+  engine(on)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  on('ui.render', { component: 'AbovePromptList' }, ($: any, e: any) => {
+    kept.push(e.props.rows.map((row: { plugin: string }) => row.plugin))
+    const { Box } = $.ui.resolve(e)
+    return <Box />
+  })
+  const rows = [
+    { plugin: 'qol-switchboard', tree: { type: 'Box', props: {}, children: [{ type: 'Text', props: {}, children: ['writing to asking-fork'] }] } },
+    { plugin: 'qol-sessions', tree: { type: 'Box', props: {}, children: [{ type: 'Text', props: {}, children: ['orc help'] }] } },
+  ]
+  const bandRows = async (view: { agentId?: string }) => {
+    const band = await $.ui.mount({ ...promptBand(false), props: { ...promptBand(false).props, isCollapsed: false, view } })
+    await settle()
+    await band.unmount()
+    const { scroll, maxRows, bodyColumns } = promptBand(false).props
+    await $.ui.render({ surface: 'terminal', component: 'AbovePromptList', requestId: 'band', props: { rows, hasSurvey: false, isCollapsed: false, isWorking: false, maxRows, bodyColumns, scroll, view } } as any)
+    return kept.at(-1)
+  }
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await typed($, 'qols board')
+  expect(await bandRows({})).toEqual(['qol-switchboard', 'qol-sessions'])
+  expect((await typed($, 'asking-fork')).drop).toContain('Writing to asking-fork')
+  expect(await bandRows({})).toEqual(['qol-switchboard'])
+  expect(await bandRows({ agentId: 'a8' })).toEqual(['qol-switchboard', 'qol-sessions'])
+})
+
 test('a fork whose run ended before its report was filed stays working on the board, a restart does not call it stopped mid-turn, and its next run counts again', async ($, on) => {
   const store = new Map<string, unknown>()
   engine(on, [], [], [], store)
@@ -4919,7 +4982,7 @@ const hookFiles = (): Record<string, string> => ({
   '/home/me/.claude.json': JSON.stringify({ projects: { '/work': { hasTrustDialogAccepted: true } } }),
 })
 
-const hookEngine = (on: any, runs: { argv: string[]; init: any }[], files = hookFiles()) => {
+const hookEngine = (on: any, runs: { argv: string[]; init: any }[], files = hookFiles(), orcGate: Promise<void> = Promise.resolve()) => {
   on('session.cwd', () => ({ value: '/' }))
   on('settings.read', () => ({ value: { hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'cat ~/.claude/terse-rule.txt' }] }] }, enabledPlugins: { 'de@kit': true, 'off@kit': false } } }))
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'HOME' ? '/home/me' : e.name === 'QOL_SWITCHBOARD_CONVERSATIONS' ? '/conv' : undefined }))
@@ -4933,9 +4996,26 @@ const hookEngine = (on: any, runs: { argv: string[]; init: any }[], files = hook
     if (command.includes('terse-rule')) return { value: { exitCode: 0, stderr: '', stdout: 'Be terse.\n' } }
     if (command.includes('de.mjs') && prompt === 'de') return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify({ decision: 'block', reason: 'de <what to design>' }) } }
     if (command.includes('de.mjs') && prompt.startsWith('de ')) return { value: { exitCode: 0, stderr: '', stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'Design round rules.' } }) } }
+    if (command.includes('orc.mjs') && prompt === 'orc help') return orcGate.then(() => ({ value: { exitCode: 0, stderr: '', stdout: JSON.stringify({ decision: 'block', reason: ORC_HELP.join('\n'), hookSpecificOutput: { suppressOriginalPrompt: true } }) } }))
     return { value: { exitCode: 0, stderr: '', stdout: '' } }
   })
 }
+
+const ORC_HELP = [
+  'orc - agent orchestration',
+  '',
+  'Usage:',
+  '  orc help              this help',
+  '  orc run <task>        start a run',
+  '  orc status            show the runs',
+  '',
+  'Every reply is validated before it lands.',
+]
+
+const orcFiles = (): Record<string, string> => ({
+  ...hookFiles(),
+  '/work/.claude/settings.json': JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'node /plugins/orc/hooks/orc.mjs' }] }] } }),
+})
 
 test('your prompt hooks run on the words a fork gets, typed in its view or sent from the switchboard, in its folder', async ($, on) => {
   const sent: any[] = []
@@ -4963,8 +5043,11 @@ test('your prompt hooks run on the words a fork gets, typed in its view or sent 
   expect(typedByUser(sent[0].text)).toBe('de launcher look')
   expect((await typed($, 'asking-fork de')).drop).toBe('→ asking-fork')
   expect(sent.length).toBe(1)
-  expect(panes.filter(one => one.startsWith('toast ')).join('\n')).toContain('Not sent to asking-fork: de <what to design>')
+  expect(panes.filter(one => one.startsWith('toast '))).toEqual([])
   const band = promptBand(false)
+  const inMain = await $.ui.mount(band)
+  expect(await inMain.find({ type: 'Text', text: 'Not sent to asking-fork: de <what to design>' })).toBeDefined()
+  await inMain.unmount()
   const inFork = await $.ui.mount({ ...band, props: { ...band.props, view: { agentId: 'a9' } } })
   runs.length = 0
   const own = await typed($, 'de settings rows')
@@ -4975,6 +5058,84 @@ test('your prompt hooks run on the words a fork gets, typed in its view or sent 
   expect((await typed($, 'other-fork')).drop).toBe('other-fork is open.')
   expect(sent.length).toBe(1)
   await inFork.unmount()
+})
+
+test("a command a fork's prompt hook answers, typed while writing to that fork, reads in full under the writing line until the next prompt or another fork", async ($, on) => {
+  const sent: any[] = []
+  const panes: string[] = []
+  const runs: { argv: string[]; init: any }[] = []
+  engine(on, sent, panes)
+  hookEngine(on, runs, orcFiles())
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'a9', 'other-fork: other')
+  await typed($, 'qols board')
+  sent.length = 0
+  panes.length = 0
+  const writingTo = (key: string) => `writing to ${key} · esc on an empty prompt leaves`
+  const tall = { ...promptBand(false), props: { ...promptBand(false).props, maxRows: 40, scroll: { offset: 0, bodyRows: 40 } } }
+  const ownLines = async (band: { drawn: () => Promise<unknown> }) => {
+    const drawn = (await band.drawn()) as any
+    const own: Drawn | undefined = drawn?.part?.plugin === 'qol-switchboard' ? drawn : drawn?.children?.find((row: any) => row.part?.plugin === 'qol-switchboard')
+    return own === undefined ? [] : linesOf(own).map(line => line.trimEnd())
+  }
+  const bandLines = async (view: { agentId?: string } = {}) => {
+    const band = await $.ui.mount({ ...tall, props: { ...tall.props, view } })
+    await settle()
+    const lines = await ownLines(band)
+    await band.unmount()
+    await settle()
+    return lines
+  }
+  expect((await typed($, 'asking-fork orc help')).drop).toBe('→ asking-fork')
+  expect(sent).toEqual([])
+  expect(panes.filter(one => one.startsWith('toast '))).toEqual([])
+  expect(await bandLines()).toEqual(['', writingTo('asking-fork'), ...ORC_HELP])
+  const short = await $.ui.mount(promptBand(false))
+  expect((await ownLines(short)).slice(0, 6)).toEqual(['', writingTo('asking-fork'), ORC_HELP[0], '', 'Usage:', '↓ ctrl+x tab, then page down or ↓ to read on · esc goes back to the prompt'])
+  await short.unmount()
+  expect((await typed($, 'and the hips')).drop).toBe('→ asking-fork')
+  expect(sent.map(one => typedByUser(one.text))).toEqual(['and the hips'])
+  expect(await bandLines()).toEqual([writingTo('asking-fork')])
+  expect((await typed($, 'asking-fork orc help')).drop).toBe('→ asking-fork')
+  expect(await bandLines()).toEqual(['', writingTo('asking-fork'), ...ORC_HELP])
+  expect((await typed($, 'other-fork')).drop).toContain('Writing to other-fork')
+  expect(await bandLines()).toEqual([writingTo('other-fork')])
+  expect((await typed($, 'asking-fork orc help')).drop).toBe('→ asking-fork')
+  expect(await bandLines()).toEqual(['', writingTo('asking-fork'), ...ORC_HELP])
+  expect(await bandLines({ agentId: 'a8' })).toEqual(ORC_HELP)
+  await bandLines({ agentId: 'a9' })
+  expect(await bandLines()).toEqual([writingTo('asking-fork')])
+  expect(sent).toHaveLength(1)
+  expect(panes.filter(one => one.startsWith('toast '))).toEqual([])
+})
+
+test("a fork's prompt hook answer that comes once the user writes to another fork reads in a toast that names its fork, never under the other fork's writing line", async ($, on) => {
+  const sent: any[] = []
+  const panes: string[] = []
+  const runs: { argv: string[]; init: any }[] = []
+  let release = (): void => {}
+  engine(on, sent, panes)
+  hookEngine(on, runs, orcFiles(), new Promise<void>(resolve => (release = resolve)))
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'a9', 'other-fork: other')
+  await typed($, 'qols board')
+  panes.length = 0
+  expect((await typed($, 'asking-fork orc help')).drop).toBe('→ asking-fork')
+  expect((await typed($, 'other-fork')).drop).toContain('Writing to other-fork')
+  release()
+  await delivered()
+  expect(panes.filter(one => one.startsWith('toast ')).join('\n')).toContain('Not sent to asking-fork: orc - agent orchestration')
+  const band = await $.ui.mount({ ...promptBand(false), props: { ...promptBand(false).props, isCollapsed: false, maxRows: 40, scroll: { offset: 0, bodyRows: 40 } } })
+  await settle()
+  expect(await band.find({ type: 'Text', text: 'Usage:' })).toBeUndefined()
+  await band.unmount()
+  expect(sent).toEqual([])
 })
 
 test('a project the user never trusted keeps its own prompt hooks from running, as Claude Code does', async ($, on) => {
@@ -5003,6 +5164,8 @@ test('a prompt hook answer reads as context, a block or nothing', () => {
   expect(hookAnswer({ exitCode: 0, stdout: JSON.stringify({ continue: false, stopReason: 'stop here' }), stderr: '' })).toEqual({ context: [], block: 'stop here' })
   expect(hookAnswer({ exitCode: 0, stdout: JSON.stringify({ decision: 'block' }), stderr: '' }).block).toBe('A prompt hook stopped this message.')
   expect(hookAnswer({ exitCode: 0, stdout: JSON.stringify({ suppressOutput: true }), stderr: '' })).toEqual({ context: [] })
+  expect(hookAnswer({ exitCode: 0, stdout: JSON.stringify({ decision: 'block', reason: 'the help', hookSpecificOutput: { suppressOriginalPrompt: true } }), stderr: '' })).toEqual({ context: [], block: 'the help', answered: true })
+  expect(hookAnswer({ exitCode: 0, stdout: JSON.stringify({ hookSpecificOutput: { suppressOriginalPrompt: true } }), stderr: '' })).toEqual({ context: [] })
   expect(hookAnswer({ exitCode: 0, stdout: '42', stderr: '' })).toEqual({ context: ['42'] })
   expect(promptCommands({ UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'a', timeout: 60 }, { type: 'command', command: ' ' }, { type: 'http', url: 'x' }] }, null, { hooks: 'x' }] })).toEqual([{ command: 'a', timeoutMs: 10_000 }])
   expect(promptCommands(undefined)).toEqual([])
