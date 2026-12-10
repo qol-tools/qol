@@ -702,6 +702,41 @@ export const earlierConversation = (conversations: string, agentId: string, tran
 
 const earlierRead = new Map<string, string | undefined>()
 
+const CONTEXT_SEEN = 'context-seen'
+const CONTEXT_SEEN_KEPT = 200
+type ContextSeen = Record<string, { at: number; tokens: number }>
+let contextSeen: ContextSeen | undefined
+
+export const contextReading = (seen: ContextSeen, agentId: string, at: number | undefined, tokens: number): { tokens: number; seen: ContextSeen } => {
+  if (at === undefined || tokens <= 0) return { tokens, seen }
+  const known = seen[agentId]
+  if (known !== undefined && (known.at > at || (known.at === at && known.tokens >= tokens))) return { tokens: known.at === at ? known.tokens : tokens, seen }
+  const kept = Object.entries({ ...seen, [agentId]: { at, tokens } })
+    .sort((a, b) => b[1].at - a[1].at)
+    .slice(0, CONTEXT_SEEN_KEPT)
+  return { tokens, seen: Object.fromEntries(kept) }
+}
+
+const contextShown = async ($: EngineInterface, agent: AgentInfo): Promise<number | undefined> => {
+  const tokens = typeof agent.tokenCount === 'number' && agent.tokenCount > 0 ? agent.tokenCount : 0
+  if (contextSeen === undefined) {
+    const saved: unknown = await $.store.get(CONTEXT_SEEN).catch(() => undefined)
+    const rows = typeof saved === 'object' && saved !== null ? Object.entries(saved as Record<string, unknown>) : []
+    contextSeen = Object.fromEntries(
+      rows.filter((row): row is [string, { at: number; tokens: number }] => {
+        const one = row[1] as { at?: unknown; tokens?: unknown } | null
+        return typeof one?.at === 'number' && typeof one.tokens === 'number'
+      }),
+    )
+  }
+  const read = contextReading(contextSeen, agent.id, agent.lastRequest?.at, tokens)
+  if (read.seen !== contextSeen) {
+    contextSeen = read.seen
+    await $.store.set(CONTEXT_SEEN, read.seen).catch(() => undefined)
+  }
+  return read.tokens > 0 ? read.tokens : undefined
+}
+
 const recordedConversation = async ($: EngineInterface, conversations: string, agentId: string): Promise<string | undefined> => {
   if (earlierRead.has(agentId)) return earlierRead.get(agentId)
   const record = await recordRun($, 'show', ['--agent-id', agentId]).catch(() => undefined)
@@ -5873,6 +5908,7 @@ export const register: Register = on => {
       .sort((a, b) => b.detail.failed - a.detail.failed || a.number - b.number)
     const agents: unknown = shown === undefined ? [] : await $.agent.list().catch(() => [])
     const agent = Array.isArray(agents) ? (agents as AgentInfo[]).find(one => one?.id === shown?.agentId) : undefined
+    const agentTokens = agent === undefined ? undefined : await contextShown($, agent).catch(() => undefined)
     const usage = await $.session.usage().catch(() => undefined)
     const self =
       shown === undefined
@@ -6286,7 +6322,7 @@ export const register: Register = on => {
       const shownModel = fallbackEffort === undefined ? one : { ...one, effort: fallbackEffort }
       const shownPulls = pullsShown(entry).sort((a, b) => needOf(b).rank - needOf(a).rank)
       const folder = folderParts(entry.project ?? agent?.cwd)
-      const tokens = typeof agent?.tokenCount === 'number' && agent.tokenCount > 0 ? agent.tokenCount : undefined
+      const tokens = agentTokens
       const window = typeof agent?.contextWindowSize === 'number' ? agent.contextWindowSize : undefined
       const active = agent?.lastRequest?.at ?? entry.at
       const model = isWriting ? modelPickers(key, shownModel) : modelText(shownModel)
