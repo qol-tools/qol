@@ -113,9 +113,7 @@ impl Render for AltTabApp {
             qol_gpui::probe::probe("MODS_UP", "alt released -> activate+dismiss");
             #[cfg(debug_assertions)]
             log::debug!("Alt released via on_modifiers_changed");
-            this.dismiss("modifiers/alt-up", window, cx);
-            this.delegate
-                .update(cx, |s, _| s.activate_selected_target());
+            this.activate_and_dismiss("modifiers/alt-up", window, cx);
         });
 
         let d = self.delegate.read(cx);
@@ -379,9 +377,7 @@ fn render_card(i: usize, win: &WindowInfo, context: &CardRenderContext<'_>) -> D
                         move |_, window, cx| {
                             let _ = entity.update(cx, |this, cx| {
                                 this.delegate.update(cx, |s, _| s.select_index(i));
-                                this.dismiss("click/card", window, cx);
-                                this.delegate
-                                    .update(cx, |s, _| s.activate_selected_target());
+                                this.activate_and_dismiss("click/card", window, cx);
                             });
                         }
                     })

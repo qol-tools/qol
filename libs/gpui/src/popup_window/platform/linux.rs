@@ -1334,6 +1334,11 @@ pub fn capture_focus_return() {
     qol_runtime::probe!("FOCUS_RETURN", "phase=captured target={target:?}");
 }
 
+pub fn set_focus_return(window_id: u32) {
+    *FOCUS_RETURN.lock() = Some(window_id);
+    qol_runtime::probe!("FOCUS_RETURN", "phase=chosen target={window_id}");
+}
+
 fn take_input_focus(
     conn: &impl Connection,
     root: u32,
