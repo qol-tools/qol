@@ -225,7 +225,7 @@ impl Run {
                 Spot::Place(free_name(into, name))
             }
         } else {
-            self.settle(src, &existing, into, name)
+            self.settle(src, &existing, into, name, true)
         };
         let landed = match spot {
             Spot::Skip => return,
@@ -255,7 +255,14 @@ impl Run {
         }
     }
 
-    fn settle(&mut self, src: &Path, existing: &Path, parent: &Path, name: &OsStr) -> Spot {
+    fn settle(
+        &mut self,
+        src: &Path,
+        existing: &Path,
+        parent: &Path,
+        name: &OsStr,
+        top: bool,
+    ) -> Spot {
         let Ok(here) = fs::symlink_metadata(existing) else {
             return Spot::Place(existing.to_path_buf());
         };
@@ -273,6 +280,10 @@ impl Run {
             return match choice {
                 Some(Resolve::Keep) => Spot::Skip,
                 Some(Resolve::KeepBoth) => Spot::Place(free_name(parent, name)),
+                None if top => {
+                    self.fail(src, &io::Error::from(io::ErrorKind::AlreadyExists));
+                    Spot::Skip
+                }
                 Some(Resolve::Replace | Resolve::Merge) | None => Spot::Merge,
             };
         }
@@ -476,7 +487,7 @@ impl Run {
                 continue;
             }
             let before = self.replaced.len();
-            emptied &= match self.settle(&path, &target, existing, &name) {
+            emptied &= match self.settle(&path, &target, existing, &name, false) {
                 Spot::Place(landing) => {
                     let placed = self.place(&path, &landing, moving);
                     if placed {

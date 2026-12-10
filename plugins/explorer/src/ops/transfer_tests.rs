@@ -1367,6 +1367,38 @@ fn a_name_taken_after_the_survey_is_reported_and_nothing_is_replaced() {
     }
 }
 
+#[test]
+fn a_folder_that_appears_after_the_survey_is_reported_and_never_merged() {
+    for verb in [Verb::Copy, Verb::Move] {
+        let (_root, from, into) = two_folders();
+        let folder = from.join("photos");
+        fs::create_dir(&folder).unwrap();
+        write(&folder.join("a.jpg"), "incoming", 10);
+        let found = survey(transfer(verb, &[&folder], &into)).unwrap();
+        assert!(found.clashes.is_empty(), "{verb:?}");
+        fs::create_dir(into.join("photos")).unwrap();
+        write(&into.join("photos").join("b.jpg"), "arrived meanwhile", 5);
+
+        let (done, _seen) = run(found);
+
+        assert_eq!(
+            done.failures,
+            vec![Failure {
+                path: folder.clone(),
+                reason: "something with that name is already there".into(),
+            }],
+            "{verb:?}"
+        );
+        assert!(done.placed.is_empty(), "{verb:?}: {:?}", done.placed);
+        assert!(!into.join("photos").join("a.jpg").exists(), "{verb:?}");
+        assert_eq!(
+            fs::read_to_string(folder.join("a.jpg")).unwrap(),
+            "incoming",
+            "{verb:?}"
+        );
+    }
+}
+
 #[cfg(unix)]
 fn other_device_folder(like: &Path) -> Option<TempDir> {
     use std::os::unix::fs::MetadataExt;
