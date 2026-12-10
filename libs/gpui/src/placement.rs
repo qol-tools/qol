@@ -205,6 +205,46 @@ pub fn monitor_at_point(
         .find(|bounds| bounds_contains(*bounds, point))
 }
 
+pub fn nearest_monitor(
+    monitors: &[Bounds<Pixels>],
+    point: Point<Pixels>,
+) -> Option<Bounds<Pixels>> {
+    monitor_at_point(monitors, point).or_else(|| {
+        monitors
+            .iter()
+            .copied()
+            .min_by(|a, b| distance_to(*a, point).total_cmp(&distance_to(*b, point)))
+    })
+}
+
+pub fn drop_down_bounds(
+    anchor: Bounds<Pixels>,
+    content: Size<Pixels>,
+    monitor: Bounds<Pixels>,
+    margin: f32,
+) -> Bounds<Pixels> {
+    let below = anchor.origin.y + anchor.size.height;
+    let room_below = monitor.origin.y + monitor.size.height - px(margin);
+    let y = if below + content.height <= room_below {
+        below
+    } else {
+        anchor.origin.y - content.height
+    };
+    let x = anchor.origin.x + anchor.size.width - content.width;
+    clamp_origin_to_monitor(monitor, Bounds::new(point(x, y), content), margin)
+}
+
+fn distance_to(bounds: Bounds<Pixels>, point: Point<Pixels>) -> f64 {
+    let (x, y) = (point.x.to_f64(), point.y.to_f64());
+    let left = bounds.origin.x.to_f64();
+    let top = bounds.origin.y.to_f64();
+    let right = left + bounds.size.width.to_f64();
+    let bottom = top + bounds.size.height.to_f64();
+    let dx = (left - x).max(x - right).max(0.0);
+    let dy = (top - y).max(y - bottom).max(0.0);
+    dx.hypot(dy)
+}
+
 pub fn intersect_bounds(left: Bounds<Pixels>, right: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
     let x = left.origin.x.to_f64().max(right.origin.x.to_f64());
     let y = left.origin.y.to_f64().max(right.origin.y.to_f64());
@@ -356,11 +396,25 @@ fn centered_bounds(monitor: Bounds<Pixels>, content: Size<Pixels>) -> Bounds<Pix
 mod tests {
     use gpui::{point, px, size, Bounds};
 
+    use proptest::prelude::*;
+
     use super::{
-        clamp_origin_to_monitor, intersect_bounds, monitor_at_point, project_bounds, Anchor,
-        Corner, MonitorPlacement, CORNER_MARGIN,
+        clamp_origin_to_monitor, drop_down_bounds, intersect_bounds, monitor_at_point,
+        nearest_monitor, project_bounds, Anchor, Corner, MonitorPlacement, CORNER_MARGIN,
     };
     use crate::dead_zone::{DeadZone, Edge};
+
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<gpui::Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    }
+
+    fn three_monitors() -> [Bounds<gpui::Pixels>; 3] {
+        [
+            rect(0.0, 0.0, 1920.0, 1080.0),
+            rect(1920.0, 0.0, 2560.0, 1440.0),
+            rect(4480.0, 0.0, 2560.0, 1440.0),
+        ]
+    }
 
     fn notch() -> DeadZone {
         DeadZone {
@@ -598,5 +652,104 @@ mod tests {
             placement.bounds(monitor, content)
         );
         assert_eq!(placement.clear_area(monitor, content, &[]), monitor);
+    }
+
+    #[test]
+    fn a_drop_down_opens_below_flips_above_and_stays_inside_its_monitor() {
+        let content = size(px(218.0), px(218.0));
+        let cases = [
+            (
+                rect(216.0, 280.0, 488.0, 36.0),
+                rect(0.0, 0.0, 1000.0, 1080.0),
+                (486.0, 316.0),
+            ),
+            (
+                rect(216.0, 880.0, 488.0, 36.0),
+                rect(0.0, 0.0, 1000.0, 1080.0),
+                (486.0, 662.0),
+            ),
+            (
+                rect(916.0, 180.0, 488.0, 36.0),
+                rect(0.0, 0.0, 1000.0, 1080.0),
+                (774.0, 216.0),
+            ),
+            (
+                rect(757.0, 967.0, 46.0, 46.0),
+                rect(0.0, 0.0, 1920.0, 1080.0),
+                (585.0, 749.0),
+            ),
+            (
+                rect(10.0, 100.0, 46.0, 46.0),
+                rect(0.0, 0.0, 1920.0, 1080.0),
+                (8.0, 146.0),
+            ),
+            (
+                rect(1930.0, 1400.0, 46.0, 30.0),
+                rect(1920.0, 0.0, 2560.0, 1440.0),
+                (1928.0, 1182.0),
+            ),
+        ];
+        for (anchor, monitor, expected) in cases {
+            let placed = drop_down_bounds(anchor, content, monitor, 8.0);
+            assert_eq!(
+                (placed.origin.x.to_f64(), placed.origin.y.to_f64()),
+                expected,
+                "anchor {anchor:?} on {monitor:?}"
+            );
+            assert_eq!(placed.size, content);
+        }
+    }
+
+    #[test]
+    fn the_nearest_monitor_holds_the_point_or_lies_closest_to_it() {
+        let [left, middle, right] = three_monitors();
+        let cases = [
+            ((500.0, 500.0), Some(left)),
+            ((3000.0, 1300.0), Some(middle)),
+            ((7039.0, 1439.0), Some(right)),
+            ((1000.0, 1300.0), Some(left)),
+            ((1900.0, 1400.0), Some(middle)),
+            ((-50.0, -50.0), Some(left)),
+        ];
+        for ((x, y), expected) in cases {
+            assert_eq!(
+                nearest_monitor(&three_monitors(), point(px(x), px(y))),
+                expected,
+                "point {x},{y}"
+            );
+        }
+        assert_eq!(nearest_monitor(&[], point(px(0.0), px(0.0))), None);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        #[test]
+        fn a_drop_down_never_leaves_the_monitor_that_holds_its_anchor(
+            index in 0usize..3,
+            across in 0.0f32..=1.0,
+            down in 0.0f32..=1.0,
+        ) {
+            let monitors = three_monitors();
+            let monitor = monitors[index];
+            let travel = monitor.size - size(px(46.0), px(46.0));
+            let anchor = Bounds::new(
+                point(
+                    monitor.origin.x + travel.width * across,
+                    monitor.origin.y + travel.height * down,
+                ),
+                size(px(46.0), px(46.0)),
+            );
+            prop_assert_eq!(nearest_monitor(&monitors, anchor.center()), Some(monitor));
+            let placed = drop_down_bounds(anchor, size(px(218.0), px(218.0)), monitor, 8.0);
+            let inner = Bounds::new(
+                monitor.origin + point(px(8.0), px(8.0)),
+                monitor.size - size(px(16.0), px(16.0)),
+            );
+            prop_assert!(placed.origin.x >= inner.origin.x);
+            prop_assert!(placed.origin.y >= inner.origin.y);
+            prop_assert!(placed.origin.x + placed.size.width <= inner.origin.x + inner.size.width);
+            prop_assert!(placed.origin.y + placed.size.height <= inner.origin.y + inner.size.height);
+        }
     }
 }

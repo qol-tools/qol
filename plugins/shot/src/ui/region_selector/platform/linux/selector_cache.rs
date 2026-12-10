@@ -210,7 +210,6 @@ impl RegionSelector {
         self.window_bounds = window_bounds;
         self.map_rect = sources.map_rect;
         self.global_pointer = sources.global_pointer;
-        self.cancel_signal = sources.cancel_signal;
         self.active_bounds = sources.active_bounds;
         self.hover_target = sources.hover_target;
         self.frozen_image = frozen_image;
@@ -249,7 +248,6 @@ mod tests {
             SelectorWindowSources {
                 map_rect: identity_rect_mapper(),
                 global_pointer: None,
-                cancel_signal: None,
                 active_bounds: None,
                 hover_target: None,
                 frozen_frame: None,

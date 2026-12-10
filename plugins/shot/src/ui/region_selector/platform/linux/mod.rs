@@ -272,7 +272,6 @@ fn selector_window(
         crate::ui::region_selector::SelectorWindowSources {
             map_rect: selector_cache::identity_rect_mapper(),
             global_pointer: None,
-            cancel_signal: Some(Rc::new(qol_gpui::platform::is_escape_held)),
             active_bounds,
             hover_target,
             frozen_frame,
@@ -389,11 +388,94 @@ fn selector_bounds(frozen_frame: Option<&FrozenFrame>) -> Bounds<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::{initial_default_target, selector_monitor_bounds};
-    use crate::ui::region_selector::{DetectedTarget, HoverTarget, SnapshotTargets};
+    use crate::capture::space::CaptureKind;
+    use crate::ui::region_selector::{
+        open_window, DetectedTarget, HoverTarget, SelectionState, SelectorWindow,
+        SelectorWindowOptions, SelectorWindowSources, SnapshotTargets,
+    };
     use crate::Rect;
-    use gpui::{point, px, size, Bounds};
+    use gpui::{
+        point, px, size, Bounds, Modifiers, MouseButton, TestAppContext, VisualTestContext,
+        WindowDecorations, WindowKind,
+    };
     use qol_gpui::monitor::ActiveMonitor;
     use qol_runtime::MonitorBounds;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::sync::mpsc;
+
+    #[gpui::test]
+    fn a_drag_released_just_past_the_screen_edge_still_selects(cx: &mut TestAppContext) {
+        let screen = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
+        let mapped = Rc::new(Cell::new(None));
+        let seen = mapped.clone();
+        let selector = SelectorWindow::new(
+            screen,
+            vec![screen],
+            None,
+            None,
+            SelectorWindowOptions {
+                display_id: None,
+                placement: None,
+                kind: WindowKind::PopUp,
+                decorations: WindowDecorations::Client,
+                focus: true,
+            },
+            SelectorWindowSources {
+                map_rect: Rc::new(move |rect| {
+                    seen.set(Some(rect));
+                    Some(rect)
+                }),
+                global_pointer: None,
+                active_bounds: None,
+                hover_target: None,
+                frozen_frame: None,
+            },
+        );
+        let (tx, _rx) = mpsc::channel();
+        let state = Rc::new(RefCell::new(SelectionState::new(
+            tx,
+            None,
+            None,
+            vec![screen],
+            vec![selector.title().to_string()],
+            CaptureKind::Screenshot,
+        )));
+        let handle = cx
+            .update(|cx| open_window(selector, state.clone(), false, true, true, cx))
+            .expect("the selector did not open");
+        let mut window = VisualTestContext::from_window(handle.into(), cx);
+
+        window.simulate_mouse_down(
+            point(px(100.0), px(100.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        window.simulate_mouse_move(
+            point(px(1.0), px(1.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        window.simulate_mouse_up(
+            point(px(-0.4), px(-0.4)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+
+        assert!(
+            state.borrow().tx.is_none(),
+            "a release a fraction of a pixel past the screen corner left the selector up"
+        );
+        assert_eq!(
+            mapped.get(),
+            Some(Rect {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 100
+            })
+        );
+    }
 
     #[test]
     fn initial_target_follows_cursor_before_focus_fallbacks() {

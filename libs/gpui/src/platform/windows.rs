@@ -246,3 +246,11 @@ pub(crate) fn monitor_scale(monitor: &gpui::Bounds<gpui::Pixels>) -> f32 {
         })
         .map_or(1.0, |candidate| candidate.scale)
 }
+
+pub(crate) fn monitor_holding(
+    window: &gpui::Window,
+    _point: gpui::Point<gpui::Pixels>,
+    cx: &gpui::App,
+) -> Option<gpui::Bounds<gpui::Pixels>> {
+    window.display(cx).map(|display| display.bounds())
+}

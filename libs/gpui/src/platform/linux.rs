@@ -258,6 +258,21 @@ pub(crate) fn monitor_scale(_monitor: &gpui::Bounds<gpui::Pixels>) -> f32 {
     1.0
 }
 
+pub(crate) fn monitor_holding(
+    window: &gpui::Window,
+    point: gpui::Point<gpui::Pixels>,
+    cx: &gpui::App,
+) -> Option<gpui::Bounds<gpui::Pixels>> {
+    let scale = window.scale_factor();
+    let monitors: Vec<_> = crate::monitor::MonitorTracker::start(cx)
+        .all_monitors_or_snapshot()
+        .iter()
+        .map(|monitor| crate::monitor::divided(monitor.bounds(), scale))
+        .collect();
+    crate::placement::nearest_monitor(&monitors, point)
+        .or_else(|| window.display(cx).map(|display| display.bounds()))
+}
+
 fn owns_window(conn: &RustConnection, mut window: u32, target_pid: u32) -> bool {
     loop {
         if window_pid(conn, window) == Some(target_pid) {
