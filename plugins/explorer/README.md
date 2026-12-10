@@ -26,6 +26,8 @@ Picks stay picked when you move to another folder, and the note beside the crumb
 
 What just happened shows as a qol notification card, or through the system's notifications when Explorer runs without qol: a copy or move that arrived or changed nothing, items moved to the trash or deleted for good, an undo or redo, and every failure. Messages of the same kind update one card, so ten Ctrl+Z presses do not stack ten, and a problem is never pushed off screen by a later success. Explorer shows a failure in its own window, beside the crumbs, only when nothing else could show it. What is still going on stays beside the crumbs: the progress of a running copy or move, the line for a running undo, the count of items and picks, and what you hold for a paste.
 
+A move to another drive copies first and removes the original only once the copy is saved and checked; when the drive cannot confirm the copy, or the copy cannot be checked, the original stays and the notification says why. A half-finished copy that cannot be cleaned up after a failure is named in the notification.
+
 Closing Explorer stops a copy or move that is still running.
 The half-finished copy is removed, everything that did not arrive stays where it was, and a notification says that the copy or move stopped.
 Copies and moves that were still waiting for their turn never start, and the notification counts them.

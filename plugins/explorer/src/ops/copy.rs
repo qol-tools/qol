@@ -35,6 +35,27 @@ pub(super) fn was_stopped(error: &io::Error) -> bool {
     error.get_ref().is_some_and(|inner| inner.is::<Stopped>())
 }
 
+#[derive(Debug)]
+struct Unconfirmed(io::Error);
+
+impl fmt::Display for Unconfirmed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the drive could not confirm the copy was saved ({})",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for Unconfirmed {}
+
+pub(super) fn was_unconfirmed(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<Unconfirmed>())
+}
+
 fn keep_going(meter: &dyn Meter) -> io::Result<()> {
     if meter.stopped() {
         return Err(io::Error::other(Stopped));
@@ -72,12 +93,28 @@ pub(super) fn copy_to(
     let outcome = fill(src, &partial, &meta, created, meter, &mut copied, sync)
         .and_then(|()| qol_fs::rename_noreplace(&partial, target));
     if let Err(error) = outcome {
-        let _ = remove_all(&partial);
+        if let Err(cleanup) = remove_all(&partial) {
+            log::warn!(
+                "could not remove the half-finished copy {}: {cleanup}",
+                partial.display()
+            );
+            if !was_stopped(&error) {
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!(
+                        "{error}, and its half-finished copy {} could not be removed",
+                        partial.display()
+                    ),
+                ));
+            }
+        }
         return Err(error);
     }
     if sync {
         if let Some(parent) = target.parent() {
-            let _ = qol_fs::sync_directory(parent);
+            if let Err(error) = qol_fs::sync_directory(parent) {
+                return Err(io::Error::new(error.kind(), Unconfirmed(error)));
+            }
         }
     }
     Ok(copied)
@@ -166,7 +203,7 @@ fn fill(
                 }
             }
             if sync {
-                let _ = qol_fs::sync_directory(dst);
+                qol_fs::sync_directory(dst)?;
             }
         }
     }
