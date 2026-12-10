@@ -154,14 +154,7 @@ fn level_segment_width(track: f32) -> f32 {
 }
 
 fn bolt_mark(ink: u32) -> gpui::AnyElement {
-    match crate::pictures::icon("settings-number-bolt", HEX, ink, BOLT as u32) {
-        Some(image) => gpui::img(image).size(px(BOLT)).into_any_element(),
-        None => div()
-            .size(px(BOLT))
-            .rounded_full()
-            .bg(rgb(ink))
-            .into_any_element(),
-    }
+    crate::icon::svg("settings-number-bolt", HEX, BOLT, ink).into_any_element()
 }
 
 fn bolt_thumb(ground: Ground, hover: Option<Ground>) -> gpui::Div {
@@ -384,9 +377,8 @@ fn settling(
         .into_any_element()
 }
 
-fn bloom(ink: u32, strength: f32) -> Option<impl IntoElement> {
-    crate::pictures::icon("settings-number-bloom", BLOOM_MARKUP, ink, BLOOM as u32)
-        .map(|image| gpui::img(image).size(px(BLOOM)).opacity(strength))
+fn bloom(ink: u32) -> impl IntoElement {
+    crate::icon::svg("settings-number-bloom", BLOOM_MARKUP, BLOOM, ink)
 }
 
 fn marker_mark(
@@ -403,7 +395,7 @@ fn marker_mark(
             .absolute()
             .top(px(seat - (BLOOM - BOLT) / 2.0))
             .size(px(BLOOM))
-            .children(bloom(ink, 1.0)),
+            .child(bloom(ink)),
         "settings-number-bloom-position",
         fraction,
         cue.settle,

@@ -1,4 +1,4 @@
-use gpui::{div, img, px, AnyElement, App, IntoElement, ParentElement, RenderOnce, Styled, Window};
+use gpui::{AnyElement, IntoElement};
 use qol_gpui::kit::kit;
 use qol_gpui::theme::font_display;
 
@@ -84,24 +84,18 @@ pub(super) fn named_pictogram(
     };
     let kind = kind_of(name, executable);
     let tag = tag_text(name, kind);
-    Pictogram {
-        name: format!("explorer-{}-{}-{tag}", kind.asset_stem(), size.px()),
-        markup: tagged(outline(kind)[size.index()], kind, &tag),
-        size: size.px(),
+    qol_gpui::icon::svg(
+        format!("explorer-{}-{}-{tag}", kind.asset_stem(), size.px()),
+        tagged(outline(kind)[size.index()], kind, &tag),
+        size.px(),
         ink,
-    }
+    )
     .into_any_element()
 }
 
 pub(super) fn lifted_pictogram(entry: &Entry, size: f32) -> AnyElement {
     let Lifted { name, markup, ink } = lifted_source(entry);
-    Pictogram {
-        name,
-        markup,
-        size,
-        ink,
-    }
-    .into_any_element()
+    qol_gpui::icon::svg(name, markup, size, ink).into_any_element()
 }
 
 pub(super) struct Lifted {
@@ -147,33 +141,15 @@ pub(super) fn rail_pictogram(glyph: RailGlyph, selected: bool) -> AnyElement {
         RailGlyph::Home => ("explorer-home", HOME),
         RailGlyph::Drive => ("explorer-drive", DRIVE),
     };
-    Pictogram {
-        name: name.to_string(),
-        markup: markup.to_string(),
-        size: RAIL_SIZE,
-        ink,
-    }
-    .into_any_element()
+    qol_gpui::icon::svg(name, markup, RAIL_SIZE, ink).into_any_element()
 }
 
 pub(super) fn play(size: f32) -> AnyElement {
-    Pictogram {
-        name: "explorer-play".to_string(),
-        markup: PLAY.to_string(),
-        size,
-        ink: kit().grounds.pane.ink,
-    }
-    .into_any_element()
+    qol_gpui::icon::svg("explorer-play", PLAY, size, kit().grounds.pane.ink).into_any_element()
 }
 
 fn folder(size: f32) -> AnyElement {
-    Pictogram {
-        name: "explorer-folder".to_string(),
-        markup: FOLDER.to_string(),
-        size,
-        ink: kit().palette.accent,
-    }
-    .into_any_element()
+    qol_gpui::icon::svg("explorer-folder", FOLDER, size, kit().palette.accent).into_any_element()
 }
 
 fn tagged(outline: &str, kind: FileKind, tag: &str) -> String {
@@ -223,25 +199,6 @@ fn outline(kind: FileKind) -> [&'static str; 3] {
         FileKind::Key => sized_assets!("key"),
         FileKind::Link => sized_assets!("link"),
         FileKind::Unknown => sized_assets!("unknown"),
-    }
-}
-
-#[derive(IntoElement)]
-struct Pictogram {
-    name: String,
-    markup: String,
-    size: f32,
-    ink: u32,
-}
-
-impl RenderOnce for Pictogram {
-    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let size_px = (self.size * window.scale_factor()).round() as u32;
-        let image = qol_gpui::pictures::icon(&self.name, &self.markup, self.ink, size_px);
-        div()
-            .flex_none()
-            .size(px(self.size))
-            .children(image.map(|image| img(image).size(px(self.size))))
     }
 }
 

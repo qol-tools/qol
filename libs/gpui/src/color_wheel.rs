@@ -59,6 +59,7 @@ pub struct ColorWheel {
     hue: f64,
     sat: f64,
     image: Arc<RenderImage>,
+    image_scale: f32,
     disc_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     dragging: bool,
 }
@@ -211,8 +212,9 @@ impl Focusable for ColorWheelPopup {
 }
 
 impl Render for ColorWheelPopup {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::kit::enter_window(crate::kit::WindowLook::Live);
+        self.wheel.fit_scale(window.scale_factor());
         div()
             .text(TextStyle::Value)
             .id("qol-color-wheel-popup")
@@ -242,9 +244,17 @@ impl ColorWheel {
         Self {
             hue,
             sat,
-            image: disc_image(),
+            image: disc_image(1.0),
+            image_scale: 1.0,
             disc_bounds: Rc::new(Cell::new(None)),
             dragging: false,
+        }
+    }
+
+    fn fit_scale(&mut self, scale: f32) {
+        if scale != self.image_scale {
+            self.image = disc_image(scale);
+            self.image_scale = scale;
         }
     }
 
@@ -488,34 +498,39 @@ fn hex_to_hue_sat(hex: &str) -> (f64, f64) {
     (h, s)
 }
 
-fn disc_bgra() -> Vec<u8> {
-    let size = DISC_SIZE as usize;
+fn disc_bgra(size: usize) -> Vec<u8> {
     let center = size as f64 / 2.0;
-    let radius = center - 1.0;
+    let radius = center * DISC_RADIUS / (f64::from(DISC_SIZE) / 2.0);
     let mut data = vec![0u8; size * size * 4];
     for py in 0..size {
         for px in 0..size {
-            let dx = px as f64 - center;
-            let dy = py as f64 - center;
+            let dx = px as f64 + 0.5 - center;
+            let dy = py as f64 + 0.5 - center;
             let dist = (dx * dx + dy * dy).sqrt();
-            if dist > radius {
+            let coverage = (radius + 0.5 - dist).clamp(0.0, 1.0);
+            if coverage == 0.0 {
                 continue;
             }
             let h = (dy.atan2(dx).to_degrees() + 360.0) % 360.0;
-            let [r, g, b] = hue_sat_to_rgb(h, dist / radius);
+            let [r, g, b] = hue_sat_to_rgb(h, (dist / radius).min(1.0));
             let i = (py * size + px) * 4;
             data[i] = b;
             data[i + 1] = g;
             data[i + 2] = r;
-            data[i + 3] = 255;
+            data[i + 3] = (coverage * 255.0).round() as u8;
         }
     }
     data
 }
 
-fn disc_image() -> Arc<RenderImage> {
-    let size = DISC_SIZE as u32;
-    crate::image::render_image(disc_bgra(), size, size).expect("disc buffer dimensions are static")
+fn disc_pixels(scale: f32) -> usize {
+    (DISC_SIZE * scale).round().max(1.0) as usize
+}
+
+fn disc_image(scale: f32) -> Arc<RenderImage> {
+    let size = disc_pixels(scale);
+    crate::image::render_image(disc_bgra(size), size as u32, size as u32)
+        .expect("disc buffer is square")
 }
 
 #[cfg(test)]
@@ -523,8 +538,9 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        disc_bgra, hex_to_hue_sat, hue_sat_from_pointer, hue_sat_to_hex, nudged, pointer_hits_disc,
-        wheel_intent, ColorWheel, WheelIntent, DISC_RADIUS, DISC_SIZE, NUDGE_STEP, NUDGE_STEP_FAST,
+        disc_bgra, disc_pixels, hex_to_hue_sat, hue_sat_from_pointer, hue_sat_to_hex, nudged,
+        pointer_hits_disc, wheel_intent, ColorWheel, WheelIntent, DISC_RADIUS, NUDGE_STEP,
+        NUDGE_STEP_FAST,
     };
 
     #[test]
@@ -644,21 +660,55 @@ mod tests {
 
     #[test]
     fn disc_pixels_are_white_center_red_edge_transparent_corner() {
-        let data = disc_bgra();
-        let size = DISC_SIZE as usize;
-        let at = |x: usize, y: usize| {
-            let i = (y * size + x) * 4;
-            (data[i], data[i + 1], data[i + 2], data[i + 3])
-        };
-        let center = at(size / 2, size / 2);
-        assert_eq!(center, (255, 255, 255, 255), "center is white");
-        let (b, g, r, a) = at(size - 3, size / 2);
-        assert_eq!((r, a), (255, 255), "right edge is fully red");
+        for scale in [1.0, 1.5, 2.0] {
+            let size = disc_pixels(scale);
+            let data = disc_bgra(size);
+            assert_eq!(data.len(), size * size * 4, "scale {scale}");
+            let at = |x: usize, y: usize| {
+                let i = (y * size + x) * 4;
+                (data[i], data[i + 1], data[i + 2], data[i + 3])
+            };
+            let (b, g, r, a) = at(size / 2, size / 2);
+            assert!(
+                r >= 250 && g >= 250 && b >= 250 && a == 255,
+                "center is white at scale {scale}"
+            );
+            let (b, g, r, a) = at(size - 1 - (3.0 * scale) as usize, size / 2);
+            assert_eq!(
+                (r, a),
+                (255, 255),
+                "right edge is fully red at scale {scale}"
+            );
+            assert!(
+                g < 20 && b < 20,
+                "right edge has no green/blue at scale {scale}"
+            );
+            assert_eq!(at(0, 0).3, 0, "corner is transparent at scale {scale}");
+        }
+    }
+
+    #[test]
+    fn the_disc_rim_fades_instead_of_stepping() {
+        let size = disc_pixels(2.0);
+        let data = disc_bgra(size);
+        let row = size / 2;
+        let alphas: Vec<u8> = (size / 2..size)
+            .map(|x| data[(row * size + x) * 4 + 3])
+            .collect();
         assert!(
-            g < 20 && b < 20,
-            "right edge has no green/blue: g={g} b={b}"
+            alphas.windows(2).all(|pair| pair[0] >= pair[1]),
+            "alpha never rises outward"
         );
-        assert_eq!(at(0, 0).3, 0, "corner outside the disc is transparent");
+        let partial = data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[3] > 0 && pixel[3] < 255)
+            .count();
+        assert!(
+            partial > size,
+            "the rim has partly covered pixels all round: {partial}"
+        );
     }
 
     proptest! {

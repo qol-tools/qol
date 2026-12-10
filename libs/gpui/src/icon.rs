@@ -227,6 +227,29 @@ impl RenderOnce for MarkView {
     }
 }
 
+#[derive(IntoElement)]
+pub struct SvgView {
+    name: String,
+    markup: String,
+    size: f32,
+    ink: u32,
+}
+
+pub fn svg(name: impl Into<String>, markup: impl Into<String>, size: f32, ink: u32) -> SvgView {
+    SvgView {
+        name: name.into(),
+        markup: markup.into(),
+        size,
+        ink,
+    }
+}
+
+impl RenderOnce for SvgView {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        tinted(&self.name, &self.markup, self.size, self.ink, window)
+    }
+}
+
 fn tinted(name: &str, markup: &str, size: f32, ink: u32, window: &Window) -> Div {
     let size_px = (size * window.scale_factor()).round() as u32;
     let image = crate::pictures::icon(name, markup, ink, size_px);
