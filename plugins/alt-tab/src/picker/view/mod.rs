@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod focus_sim;
 mod live_preview;
 
 use crate::config::ActionMode;
