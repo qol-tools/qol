@@ -19,6 +19,7 @@ mod rail;
 mod rename;
 mod slider;
 mod targets;
+mod viewer;
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -32,11 +33,13 @@ use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use futures::StreamExt;
 use gpui::{
-    div, point, px, rgb, AnyElement, AsyncApp, AsyncWindowContext, ClickEvent, Context, ElementId,
-    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render,
-    ScrollDelta, ScrollHandle, Styled, Subscription, UniformListScrollHandle, WeakEntity, Window,
+    div, point, px, rgb, AnyElement, AnyWindowHandle, AsyncApp, AsyncWindowContext, ClickEvent,
+    Context, ElementId, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
+    KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement,
+    Pixels, Point, Render, ScrollDelta, ScrollHandle, Styled, Subscription,
+    UniformListScrollHandle, WeakEntity, Window,
 };
+use qol_conventions::image_viewer::OpenRequest;
 use qol_gpui::icon::icon;
 use qol_gpui::kit::kit;
 use qol_gpui::scroll_list::SelectionScroll;
@@ -122,6 +125,7 @@ pub struct ExplorerView {
     folds_open: bool,
     saver: ConfigSaver,
     previews: Previews,
+    window: AnyWindowHandle,
 }
 
 impl ExplorerView {
@@ -181,6 +185,7 @@ impl ExplorerView {
             folds_open: false,
             saver: ConfigSaver::start(save_settings_keys),
             previews,
+            window: window.window_handle(),
         };
         view.listen(window, cx);
         Self::listen_previews(readies, cx);
@@ -1087,6 +1092,10 @@ impl ExplorerView {
             self.could_not_open(&path, &error);
             return;
         }
+        if let Some(request) = viewer::request(&path, self.browser.shown_files()) {
+            self.open_in_viewer(path, request, cx);
+            return;
+        }
         let (sent, outcome) = oneshot::channel();
         let target = path.clone();
         let spawned = thread::Builder::new()
@@ -1101,6 +1110,32 @@ impl ExplorerView {
         }
         cx.spawn(async move |view: WeakEntity<Self>, cx: &mut AsyncApp| {
             let Ok(Err(error)) = outcome.await else {
+                return;
+            };
+            let _ = view.update(cx, |view, cx| {
+                view.could_not_open(&path, &error);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_in_viewer(&mut self, path: PathBuf, mut request: OpenRequest, cx: &mut Context<Self>) {
+        let window = self.window;
+        cx.spawn(async move |view: WeakEntity<Self>, cx: &mut AsyncApp| {
+            request.monitor = viewer::monitor_of(window, cx);
+            let (sent, outcome) = oneshot::channel();
+            let target = path.clone();
+            let spawned = thread::Builder::new()
+                .name("qol-explorer-open".into())
+                .spawn(move || {
+                    let _ = sent.send(viewer::open(&target, &request));
+                });
+            let failure = match spawned {
+                Ok(_) => outcome.await.ok().and_then(Result::err),
+                Err(error) => Some(error),
+            };
+            let Some(error) = failure else {
                 return;
             };
             let _ = view.update(cx, |view, cx| {
