@@ -16,12 +16,14 @@ use super::copy::{
 };
 use super::print::{Print, TreePrint};
 use super::simple::plain;
+use super::transfer::{is_same, stamp};
 use super::{
     copy_name, free_name, next_job_id, Bin, Change, Done, Failure, Held, Job, JobId, Progress,
-    Resolve, Source, Survey, Tools, Verb,
+    Resolve, Source, Stamp, Survey, Tools, Verb,
 };
 
 const PULSE: Duration = Duration::from_millis(120);
+const CHANGED_SINCE: &str = "it changed after the sheet showed it, so it was not replaced";
 const PARTIAL_SUFFIX: &str = ".qol-partial";
 const PARTIAL_NAME_BYTES: usize = 230;
 const THREAD: &str = "qol-explorer-transfer";
@@ -91,6 +93,7 @@ struct Run {
     id: JobId,
     verb: Verb,
     choices: HashMap<(PathBuf, PathBuf), Resolve>,
+    shown: HashMap<PathBuf, Stamp>,
     bin: Arc<dyn Bin>,
     key: RandomState,
     tx: Sender<Progress>,
@@ -136,6 +139,12 @@ impl Run {
                 .clashes
                 .iter()
                 .map(|clash| ((clash.source.clone(), clash.existing.clone()), clash.choice))
+                .collect(),
+            shown: survey
+                .clashes
+                .iter()
+                .filter(|clash| !clash.here.folder)
+                .map(|clash| (clash.existing.clone(), clash.here))
                 .collect(),
             bin: tools.bin,
             key: tools.key,
@@ -277,6 +286,10 @@ impl Run {
             };
         }
         match choice {
+            Some(Resolve::Replace) if !self.as_shown(existing, &here) => {
+                self.report(existing, CHANGED_SINCE.into());
+                Spot::Skip
+            }
             Some(Resolve::Replace) if self.discard(existing) => Spot::Place(existing.to_path_buf()),
             Some(Resolve::KeepBoth) => Spot::Place(free_name(parent, name)),
             Some(Resolve::Keep | Resolve::Replace | Resolve::Merge) => Spot::Skip,
@@ -285,6 +298,12 @@ impl Run {
                 Spot::Skip
             }
         }
+    }
+
+    fn as_shown(&self, existing: &Path, here: &Metadata) -> bool {
+        self.shown
+            .get(existing)
+            .is_some_and(|shown| is_same(shown, &stamp(existing, here)))
     }
 
     fn choice(&self, src: &Path, existing: &Path) -> Option<Resolve> {
