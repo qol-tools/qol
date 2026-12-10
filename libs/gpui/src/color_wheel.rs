@@ -699,9 +699,15 @@ mod tests {
             alphas.windows(2).all(|pair| pair[0] >= pair[1]),
             "alpha never rises outward"
         );
+        let partial = data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[3] > 0 && pixel[3] < 255)
+            .count();
         assert!(
-            alphas.iter().any(|&alpha| alpha > 0 && alpha < 255),
-            "the rim has a partly covered pixel"
+            partial > size,
+            "the rim has partly covered pixels all round: {partial}"
         );
     }
 
