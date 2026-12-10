@@ -72,13 +72,22 @@ pub(super) fn copy_to(
     let outcome = fill(src, &partial, &meta, created, meter, &mut copied, sync)
         .and_then(|()| qol_fs::rename_noreplace(&partial, target));
     if let Err(error) = outcome {
-        let _ = remove_all(&partial);
-        return Err(error);
-    }
-    if sync {
-        if let Some(parent) = target.parent() {
-            let _ = qol_fs::sync_directory(parent);
+        if let Err(cleanup) = remove_all(&partial) {
+            log::warn!(
+                "could not remove the half-finished copy {}: {cleanup}",
+                partial.display()
+            );
+            if !was_stopped(&error) {
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!(
+                        "{error}, and its half-finished copy {} could not be removed",
+                        partial.display()
+                    ),
+                ));
+            }
         }
+        return Err(error);
     }
     Ok(copied)
 }
@@ -166,7 +175,7 @@ fn fill(
                 }
             }
             if sync {
-                let _ = qol_fs::sync_directory(dst);
+                qol_fs::sync_directory(dst)?;
             }
         }
     }

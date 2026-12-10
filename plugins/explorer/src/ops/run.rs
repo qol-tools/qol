@@ -23,6 +23,13 @@ use super::{
 };
 
 const PULSE: Duration = Duration::from_millis(120);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Landed {
+    Not,
+    Whole,
+    OriginalKept,
+}
 const CHANGED_SINCE: &str = "it changed after the sheet showed it, so it was not replaced";
 const PARTIAL_SUFFIX: &str = ".qol-partial";
 const PARTIAL_NAME_BYTES: usize = 230;
@@ -239,12 +246,17 @@ impl Run {
             Spot::Skip => return,
             Spot::Place(target) => {
                 self.send(Progress::Arriving(target.clone()));
-                if !self.place(src, &target, moving) {
+                let landed = self.place(src, &target, moving);
+                if landed == Landed::Not {
                     self.put_back(before);
                     return;
                 }
                 self.replaced.truncate(before);
                 self.arrived.note(&target);
+                if landed == Landed::OriginalKept {
+                    self.kept_originals.push(src.to_path_buf());
+                    return;
+                }
                 target
             }
             Spot::Merge => {
@@ -363,14 +375,14 @@ impl Run {
         }
     }
 
-    fn place(&mut self, src: &Path, target: &Path, moving: bool) -> bool {
+    fn place(&mut self, src: &Path, target: &Path, moving: bool) -> Landed {
         let mut from_device = None;
         if moving {
             let at = match Print::read(src) {
                 Ok(at) => at,
                 Err(error) => {
                     self.fail(src, &error);
-                    return false;
+                    return Landed::Not;
                 }
             };
             match qol_fs::rename_noreplace(src, target) {
@@ -380,21 +392,23 @@ impl Run {
                         to: target.to_path_buf(),
                         at,
                     });
-                    return true;
+                    return Landed::Whole;
                 }
                 Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
                     from_device = at.device();
                 }
                 Err(error) => {
                     self.fail(src, &error);
-                    return false;
+                    return Landed::Not;
                 }
             }
         }
         if moving {
             self.cross(src, target, from_device)
+        } else if self.copy(src, target) {
+            Landed::Whole
         } else {
-            self.copy(src, target)
+            Landed::Not
         }
     }
 
@@ -425,14 +439,26 @@ impl Run {
         true
     }
 
-    fn cross(&mut self, src: &Path, target: &Path, from_device: Option<u64>) -> bool {
+    fn cross(&mut self, src: &Path, target: &Path, from_device: Option<u64>) -> Landed {
         let copied = match copy_to(src, target, self, true) {
             Ok(copied) => copied,
             Err(error) => {
                 self.halted(src, &error);
-                return false;
+                return Landed::Not;
             }
         };
+        if let Some(parent) = target.parent() {
+            if let Err(error) = qol_fs::sync_directory(parent) {
+                self.report(
+                    src,
+                    format!(
+                        "the drive could not confirm the copy was saved, so the original was left where it is ({})",
+                        plain(&error)
+                    ),
+                );
+                return Landed::OriginalKept;
+            }
+        }
         let tree = match TreePrint::read(target, &self.key) {
             Ok(tree) => tree,
             Err(error) => {
@@ -443,7 +469,7 @@ impl Run {
                         plain(&error)
                     ),
                 );
-                return true;
+                return Landed::OriginalKept;
             }
         };
         self.placed(Change::Crossed {
@@ -464,7 +490,7 @@ impl Run {
             to: target.to_path_buf(),
             source,
         });
-        true
+        Landed::Whole
     }
 
     fn merge(&mut self, src: &Path, existing: &Path, moving: bool) -> bool {
@@ -511,14 +537,14 @@ impl Run {
             let before = self.replaced.len();
             emptied &= match self.settle(&path, &target, existing, &name, false) {
                 Spot::Place(landing) => {
-                    let placed = self.place(&path, &landing, moving);
-                    if placed {
+                    let landed = self.place(&path, &landing, moving);
+                    if landed == Landed::Not {
+                        self.put_back(before);
+                    } else {
                         self.replaced.truncate(before);
                         self.arrived.note(&landing);
-                    } else {
-                        self.put_back(before);
                     }
-                    placed && moving
+                    landed == Landed::Whole && moving
                 }
                 Spot::Merge => self.merge(&path, &target, moving) && moving,
                 Spot::Skip => false,
