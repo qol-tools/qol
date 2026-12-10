@@ -118,13 +118,13 @@ fn two_folders() -> (TempDir, PathBuf, PathBuf) {
 }
 
 #[test]
-fn a_drive_mounted_inside_stops_every_copy_and_a_move_to_another_drive() {
+fn a_drive_mounted_inside_stops_every_copy_and_move() {
     use super::transfer::mount_guard;
     assert_eq!(mount_guard(Verb::Copy, false), Some(false));
     assert_eq!(mount_guard(Verb::Copy, true), Some(false));
     assert_eq!(mount_guard(Verb::Duplicate, false), Some(false));
     assert_eq!(mount_guard(Verb::Move, true), Some(true));
-    assert_eq!(mount_guard(Verb::Move, false), None);
+    assert_eq!(mount_guard(Verb::Move, false), Some(false));
 }
 
 #[test]

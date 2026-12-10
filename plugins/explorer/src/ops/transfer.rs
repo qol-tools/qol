@@ -103,8 +103,7 @@ pub fn survey(transfer: Transfer) -> io::Result<Survey> {
 pub(super) fn mount_guard(verb: Verb, crosses_volume: bool) -> Option<bool> {
     match verb {
         Verb::Copy | Verb::Duplicate => Some(false),
-        Verb::Move if crosses_volume => Some(true),
-        Verb::Move => None,
+        Verb::Move => Some(crosses_volume),
     }
 }
 
