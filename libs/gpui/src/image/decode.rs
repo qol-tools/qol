@@ -217,10 +217,14 @@ mod tests {
         assert_eq!((decoded.source_width, decoded.source_height), (400, 200));
         let bytes = decoded.image.as_bytes(0).expect("frame");
         assert_eq!(bytes.len(), 100 * 50 * 4);
-        assert!(bytes.chunks_exact(4).all(|pixel| pixel[0].abs_diff(50) <= 1
-            && pixel[1].abs_diff(100) <= 1
-            && pixel[2].abs_diff(200) <= 1
-            && pixel[3] == 255));
+        assert!(bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[0].abs_diff(50) <= 1
+                && pixel[1].abs_diff(100) <= 1
+                && pixel[2].abs_diff(200) <= 1
+                && pixel[3] == 255));
 
         let uncapped = decode_file(&path, Some(400)).expect("decode");
         assert_eq!((uncapped.width, uncapped.height), (400, 200));
