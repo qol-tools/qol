@@ -82,7 +82,7 @@ fn open_request<'a>(
     let opened = utf8_absolute(path)?;
     let images = shown
         .into_iter()
-        .filter(|candidate| viewable(*candidate))
+        .filter(|candidate| viewable(candidate))
         .filter_map(utf8_absolute)
         .collect();
     Some(OpenRequest::new(opened, images, None))

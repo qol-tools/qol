@@ -26,11 +26,11 @@ impl Album {
         &self.images[self.current]
     }
 
-    pub(crate) fn to_next(&mut self) -> bool {
+    pub(crate) fn step_next(&mut self) -> bool {
         self.move_to(self.current + 1)
     }
 
-    pub(crate) fn to_previous(&mut self) -> bool {
+    pub(crate) fn step_previous(&mut self) -> bool {
         match self.current.checked_sub(1) {
             Some(index) => self.move_to(index),
             None => false,
@@ -109,29 +109,29 @@ mod tests {
     #[test]
     fn stepping_moves_by_one_and_says_whether_it_moved() {
         let mut album = album_at(5, 2);
-        assert!(album.to_next());
+        assert!(album.step_next());
         assert_eq!(album.position_label(), "4 of 5");
-        assert!(album.to_previous());
-        assert!(album.to_previous());
+        assert!(album.step_previous());
+        assert!(album.step_previous());
         assert_eq!(album.position_label(), "2 of 5");
     }
 
     #[test]
     fn stepping_stops_at_both_ends() {
         let mut album = album_at(3, 0);
-        assert!(!album.to_previous());
+        assert!(!album.step_previous());
         assert_eq!(album.position_label(), "1 of 3");
-        assert!(album.to_next());
-        assert!(album.to_next());
-        assert!(!album.to_next());
+        assert!(album.step_next());
+        assert!(album.step_next());
+        assert!(!album.step_next());
         assert_eq!(album.position_label(), "3 of 3");
     }
 
     #[test]
     fn a_single_picture_never_steps() {
         let mut album = album_at(1, 0);
-        assert!(!album.to_next());
-        assert!(!album.to_previous());
+        assert!(!album.step_next());
+        assert!(!album.step_previous());
         assert_eq!(album.position_label(), "1 of 1");
     }
 

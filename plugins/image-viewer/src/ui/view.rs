@@ -172,9 +172,9 @@ impl ViewerView {
 
     fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let moved = if forward {
-            self.album.to_next()
+            self.album.step_next()
         } else {
-            self.album.to_previous()
+            self.album.step_previous()
         };
         if !moved {
             return;
