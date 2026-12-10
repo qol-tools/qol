@@ -20,6 +20,9 @@ use windows as imp;
 
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+const ICON_PIXELS: u32 = 128;
+
 use qol_watch::WatchRoot;
 
 use super::details::{AppAbout, AppFace};

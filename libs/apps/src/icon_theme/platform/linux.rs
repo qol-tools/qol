@@ -7,7 +7,6 @@ use qol_desktop_settings::gsettings;
 use super::super::EXTENSIONS;
 use super::IconThemePlatform;
 
-const ICON_SIZE: u32 = 48;
 const FALLBACK_THEME: &str = "hicolor";
 const PIXMAPS: &str = "/usr/share/pixmaps";
 
@@ -67,10 +66,10 @@ impl IconThemePlatform for Themes {
         }
     }
 
-    fn find(&self, name: &str) -> Option<PathBuf> {
+    fn find(&self, name: &str, size: u32) -> Option<PathBuf> {
         self.themes
             .iter()
-            .find_map(|theme| theme.find(name))
+            .find_map(|theme| theme.find(name, size))
             .or_else(|| {
                 self.pixmaps
                     .iter()
@@ -148,14 +147,11 @@ fn collect_theme(
 }
 
 impl Theme {
-    fn find(&self, name: &str) -> Option<PathBuf> {
-        let mut best: Option<(u32, PathBuf)> = None;
+    fn find(&self, name: &str, size: u32) -> Option<PathBuf> {
+        let mut best: Option<((bool, u32), PathBuf)> = None;
         for dir in &self.dirs {
-            let distance = dir.distance(ICON_SIZE);
-            if best
-                .as_ref()
-                .is_some_and(|(nearest, _)| *nearest <= distance)
-            {
+            let rank = dir.rank(size);
+            if best.as_ref().is_some_and(|(nearest, _)| *nearest <= rank) {
                 continue;
             }
             let found = self.roots.iter().find_map(|root| {
@@ -165,7 +161,7 @@ impl Theme {
                     .find(|candidate| candidate.is_file())
             });
             if let Some(found) = found {
-                best = Some((distance, found));
+                best = Some((rank, found));
             }
         }
         best.map(|(_, found)| found)
@@ -173,7 +169,7 @@ impl Theme {
 }
 
 impl IconDir {
-    fn distance(&self, size: u32) -> u32 {
+    fn rank(&self, size: u32) -> (bool, u32) {
         let (low, high) = match self.kind {
             SizeKind::Fixed => (self.size, self.size),
             SizeKind::Scalable => (self.min, self.max),
@@ -183,10 +179,10 @@ impl IconDir {
             ),
         };
         let (low, high) = (low * self.scale, high * self.scale);
-        if size < low {
-            low - size
+        if high < size {
+            (true, size - high)
         } else {
-            size.saturating_sub(high)
+            (false, low.max(size))
         }
     }
 }
@@ -282,16 +278,24 @@ mod tests {
                 "24x24@2x/apps",
             ]
         );
-        let distance = |path: &str| {
+        let rank = |path: &str, size: u32| {
             dirs.iter()
                 .find(|dir| dir.path == path)
-                .map(|dir| dir.distance(ICON_SIZE))
+                .map(|dir| dir.rank(size))
                 .unwrap()
         };
-        assert_eq!(distance("48x48/apps"), 0);
-        assert_eq!(distance("24x24@2x/apps"), 0);
-        assert_eq!(distance("scalable/mimetypes"), 0);
-        assert_eq!(distance("16x16/apps"), 32);
+        let cases = [
+            ("48x48/apps", 48, (false, 48)),
+            ("24x24@2x/apps", 48, (false, 48)),
+            ("scalable/mimetypes", 48, (false, 48)),
+            ("scalable/mimetypes", 128, (false, 128)),
+            ("16x16/apps", 48, (true, 32)),
+            ("48x48/apps", 128, (true, 80)),
+            ("24x24/actions", 24, (false, 24)),
+        ];
+        for (path, size, expected) in cases {
+            assert_eq!(rank(path, size), expected, "{path} at {size}");
+        }
     }
 
     #[test]
@@ -318,21 +322,59 @@ mod tests {
         .unwrap();
         let lookup = Themes::from_dirs("Test", &[base.path().to_path_buf()]);
         assert_eq!(
-            lookup.find("editor"),
+            lookup.find("editor", 48),
             Some(theme.join("48x48/apps/editor.svg"))
         );
         assert_eq!(
-            lookup.find("terminal"),
+            lookup.find("terminal", 48),
             Some(parent.join("48x48/apps/terminal.png"))
         );
         assert_eq!(
-            lookup.find("text-x-generic"),
+            lookup.find("text-x-generic", 48),
             Some(theme.join("scalable/mimetypes/text-x-generic.svg"))
         );
         assert_eq!(
-            lookup.find("cs-date-time"),
+            lookup.find("cs-date-time", 48),
             Some(theme.join("24x24/actions/cs-date-time.png"))
         );
+    }
+
+    #[test]
+    fn the_smallest_icon_at_least_the_asked_size_wins_over_a_nearer_smaller_one() {
+        let base = tempfile::TempDir::new().unwrap();
+        let theme = base.path().join("hicolor");
+        for file in [
+            "48x48/apps/game.png",
+            "256x256/apps/game.png",
+            "512x512/apps/game.png",
+            "32x32/apps/tiny.png",
+        ] {
+            let path = theme.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        fs::write(
+            theme.join("index.theme"),
+            "[Icon Theme]\nDirectories=32x32/apps,48x48/apps,256x256/apps,512x512/apps\n\
+             [32x32/apps]\nSize=32\nType=Fixed\n[48x48/apps]\nSize=48\nType=Fixed\n\
+             [256x256/apps]\nSize=256\nType=Fixed\n[512x512/apps]\nSize=512\nType=Fixed\n",
+        )
+        .unwrap();
+        let lookup = Themes::from_dirs("hicolor", &[base.path().to_path_buf()]);
+        let cases = [
+            ("game", 32, "48x48/apps/game.png"),
+            ("game", 48, "48x48/apps/game.png"),
+            ("game", 128, "256x256/apps/game.png"),
+            ("game", 1024, "512x512/apps/game.png"),
+            ("tiny", 128, "32x32/apps/tiny.png"),
+        ];
+        for (name, size, expected) in cases {
+            assert_eq!(
+                lookup.find(name, size),
+                Some(theme.join(expected)),
+                "{name} at {size}"
+            );
+        }
     }
 
     #[test]
@@ -355,7 +397,7 @@ mod tests {
             &[user.path().to_path_buf(), system.path().to_path_buf()],
         );
 
-        assert_eq!(lookup.find("game-launcher"), Some(icon));
-        assert_eq!(lookup.find("other"), None);
+        assert_eq!(lookup.find("game-launcher", 48), Some(icon));
+        assert_eq!(lookup.find("other", 48), None);
     }
 }

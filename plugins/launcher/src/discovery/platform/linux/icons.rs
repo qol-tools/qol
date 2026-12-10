@@ -22,7 +22,7 @@ pub(super) fn file_icon(path: &Path) -> Option<PathBuf> {
         .iter()
         .map(String::as_str)
         .chain(UNKNOWN_FILE_ICONS)
-        .find_map(icon_theme::icon_path)
+        .find_map(|name| icon_theme::icon_path(name, super::super::ICON_PIXELS))
 }
 
 fn mime_db() -> &'static MimeDb {

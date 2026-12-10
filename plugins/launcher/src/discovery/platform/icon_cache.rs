@@ -4,8 +4,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
-const ICON_PIXELS: usize = 128;
-
 pub(super) fn icon_path(app: &Path) -> Option<PathBuf> {
     let cached = super::cache_dir()?
         .join("qol-launcher/icons")
@@ -13,7 +11,7 @@ pub(super) fn icon_path(app: &Path) -> Option<PathBuf> {
     if cached.is_file() {
         return Some(cached);
     }
-    let png = qol_app_icon::icon_png_for_path(app, ICON_PIXELS)?;
+    let png = qol_app_icon::icon_png_for_path(app, super::ICON_PIXELS as usize)?;
     fs::create_dir_all(cached.parent()?).ok()?;
     let staged = cached.with_extension("part");
     fs::write(&staged, png).ok()?;
