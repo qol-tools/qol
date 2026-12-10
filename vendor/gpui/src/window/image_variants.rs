@@ -1,5 +1,6 @@
 use crate::{
-    AtlasTextureId, AtlasTile, ImageId, PlatformAtlas, PolychromeSprite, RenderImageParams, TileId,
+    AtlasTextureId, AtlasTile, DevicePixels, ImageId, PlatformAtlas, PolychromeSprite,
+    RenderImageParams, Size, TileId,
 };
 use collections::{FxHashMap, FxHashSet};
 
@@ -33,12 +34,20 @@ impl ImageVariants {
         if self.variants.is_empty() {
             return;
         }
-        let drawn: FxHashSet<(AtlasTextureId, TileId)> = sprites
+        let drawn_tiles: FxHashSet<(AtlasTextureId, TileId)> = sprites
             .iter()
             .map(|sprite| (sprite.tile.texture_id, sprite.tile.tile_id))
             .collect();
+        let drawn_images: FxHashSet<(ImageId, Option<Size<DevicePixels>>)> = self
+            .variants
+            .iter()
+            .filter(|(_, variant)| {
+                drawn_tiles.contains(&(variant.tile.texture_id, variant.tile.tile_id))
+            })
+            .map(|(params, _)| (params.image_id, params.drawn_size))
+            .collect();
         self.variants.retain(|params, variant| {
-            if drawn.contains(&(variant.tile.texture_id, variant.tile.tile_id)) {
+            if drawn_images.contains(&(params.image_id, params.drawn_size)) {
                 variant.last_drawn = frame;
             }
             let keep = frame - variant.last_drawn < UNDRAWN_FRAMES_BEFORE_EVICTION;
