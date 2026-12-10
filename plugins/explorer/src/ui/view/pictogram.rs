@@ -108,7 +108,11 @@ pub(super) fn lifted_source(entry: &Entry) -> Lifted {
     let kit = kit();
     let pane = kit.grounds.pane;
     let (name, markup, ink) = if entry.opens_as_folder {
-        ("explorer-folder", FOLDER, kit.palette.accent)
+        (
+            "explorer-folder".to_string(),
+            FOLDER.to_string(),
+            kit.palette.accent,
+        )
     } else {
         let kind = kind_of(&entry.display, entry.executable);
         let tag = tag_text(&entry.display, kind);
