@@ -4797,6 +4797,7 @@ test('past the cap on placed rows the fork conversation moves into the band abov
   await before.unmount()
   rows.isCapped = true
   expect((await typed($, ' build-fork')).drop).toContain('Writing to build-fork')
+  await $.session.append({ message: { type: 'system', content: [{ type: 'text', text: 'Prompt dropped by a hook: Writing to build-fork.' }] }, door: 'notice', origin: { kind: 'engine' } })
   await settle()
   const stale = await $.ui.mount(placedRow(first))
   expect(await stale.find({ type: 'Text', text: /^── / })).toBeUndefined()
@@ -4820,33 +4821,63 @@ test('past the cap on placed rows the fork conversation moves into the band abov
   await back.unmount()
 })
 
-test("past the cap on placed rows a fork written to from the main chat opens in its own full view, and the band stays where the view is refused", async ($, on) => {
+test('past the cap on placed rows a fork written to from the main chat stays in the main chat and gets the message, never opening its own view', async ($, on) => {
   const sent: any[] = []
   const panes: string[] = []
   const rows = { isCapped: true }
   const viewed: string[] = []
-  let isRefused = false
   engine(on, sent, panes, [], new Map(), () => ({ isDelivered: true }), new Set(), rows)
   on('ui.view', (_: unknown, e: { agentId: string }) => {
     viewed.push(e.agentId)
-    return { value: isRefused ? { deny: 'no agent holds the id' } : {} }
+    return { value: {} }
   })
   on('clock.after', () => new Promise(() => {}))
   on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Build is green.' }] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a9', 'build-fork: builds')
   await typed($, 'qols board')
-  await typed($, ' build-fork')
+  expect((await typed($, ' build-fork')).drop).toContain('Writing to build-fork')
   await settle()
   expect(focusIds(panes)).toEqual([])
-  expect((await typed($, ' build-fork')).drop).toBe('Opened build-fork.')
   expect((await typed($, ' build-fork ship it')).drop).toBe('→ build-fork')
   await delivered()
-  expect(viewed).toEqual(['a9', 'a9'])
+  expect(viewed).toEqual([])
   expect(sent.map(one => one.to)).toEqual(['a9'])
-  isRefused = true
-  expect((await typed($, ' build-fork')).drop).toContain('Writing to build-fork')
-  expect(viewed).toHaveLength(3)
+})
+
+test('the fork chat takes a new placed row only when something landed below it: switching forks and queued messages reuse the row, a notice or a reply moves it', async ($, on) => {
+  const panes: string[] = []
+  engine(on, [], panes)
+  on('clock.after', () => ({ value: undefined }))
+  on('session.messages', (_: unknown, e: { agentId?: string }) => ({ value: [{ role: 'assistant', text: e.agentId === 'a8' ? 'Amber or teal?' : 'Build is green.' }] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'a9', 'build-fork: builds')
+  await typed($, 'qols board')
+  await typed($, ' asking-fork')
+  await settle()
+  const first = focusIds(panes).length
+  expect(first).toBeGreaterThan(0)
+  await typed($, ' build-fork')
+  await settle()
+  expect(focusIds(panes).length).toBe(first)
+  expect(await forkChat($, panes)).toEqual(['Build is green.'])
+  await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: 'later' }] }, door: 'queue', origin: { kind: 'composer' } })
+  await settle()
+  expect(focusIds(panes).length).toBe(first)
+  await $.session.append({ message: { type: 'system', content: [{ type: 'text', text: 'Prompt dropped by a hook: → build-fork' }] }, door: 'notice', origin: { kind: 'engine' } })
+  await settle()
+  expect(focusIds(panes).length).toBe(first + 1)
+  expect(await forkChat($, panes)).toEqual(['Build is green.'])
+  await typed($, ' asking-fork')
+  await settle()
+  expect(focusIds(panes).length).toBe(first + 1)
+  expect(await forkChat($, panes)).toEqual(['Amber or teal?'])
+  await $.session.append({ message: { type: 'assistant', content: [{ type: 'text', text: 'Looking at the board.' }] }, door: 'response', origin: { kind: 'model' } })
+  await typed($, ' build-fork')
+  await settle()
+  expect(focusIds(panes).length).toBe(first + 2)
+  expect(await forkChat($, panes)).toEqual(['Build is green.'])
 })
 
 test('the chat tail keeps the newest messages that fit the band and cuts the oldest one it shows from its start', () => {
@@ -7994,7 +8025,7 @@ test('a row the board shows, a row of an agent that is no fork and a desktop row
   await shown.unmount()
 })
 
-test('a fork seen before is placed with its chat at once, before the fresh read comes back, and only once', async ($, on) => {
+test('a fork seen before shows its chat at once, before the fresh read comes back, in the row already last in the chat', async ($, on) => {
   const panes: string[] = []
   engine(on, [], panes)
   on('clock.after', () => ({ value: undefined }))
@@ -8016,11 +8047,11 @@ test('a fork seen before is placed with its chat at once, before the fresh read 
   await $.prompt.change({ origin: { kind: 'composer' }, text: ' warm-fork ', cursor: 11 })
   await settle()
   expect(held.length).toBeGreaterThan(0)
-  expect(focusIds(panes).length).toBe(placed + 1)
+  expect(focusIds(panes).length).toBe(placed)
   isHanging = false
   held.splice(0).forEach(release => release())
   await settle()
-  expect(focusIds(panes).length).toBe(placed + 1)
+  expect(focusIds(panes).length).toBe(placed)
   expect(await forkChat($, panes)).toEqual(['Cached words.'])
 })
 
