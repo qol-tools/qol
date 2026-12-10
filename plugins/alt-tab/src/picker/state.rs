@@ -848,6 +848,49 @@ mod set_windows_tests {
     }
 
     #[test]
+    fn the_picked_window_is_the_highlighted_card_or_none() {
+        let cases = [
+            (
+                "highlighted card names its window",
+                3,
+                Some(1),
+                None,
+                Some(1),
+            ),
+            ("no highlight names no window", 3, None, None, None),
+            ("empty picker names no window", 0, None, None, None),
+            (
+                "stale index past the list names no window",
+                3,
+                Some(7),
+                None,
+                None,
+            ),
+            (
+                "card click past the last card names the last window",
+                3,
+                Some(0),
+                Some(9),
+                Some(2),
+            ),
+            (
+                "card click picks that card, not the old highlight",
+                4,
+                Some(0),
+                Some(3),
+                Some(3),
+            ),
+        ];
+        for (case, count, selected, clicked, expected) in cases {
+            let mut picker = picker_at(count, selected);
+            if let Some(index) = clicked {
+                picker.select_index(index);
+            }
+            assert_eq!(picker.selected_window_id(), expected, "case: {case}");
+        }
+    }
+
+    #[test]
     fn a_stale_card_index_clamps_instead_of_panicking() {
         let mut picker = picker_at(6, Some(5));
         picker.replace_windows_for_test(windows(2), false);

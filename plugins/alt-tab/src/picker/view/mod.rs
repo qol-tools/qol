@@ -666,6 +666,21 @@ fn keyboard_decision(picker_visible: bool, held: bool) -> KeyboardDecision {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PickStep {
+    HandFocusTo(u32),
+    Dismiss,
+    Activate,
+}
+
+fn pick_steps(picker_active: bool, picked: Option<u32>) -> Vec<PickStep> {
+    let hand_focus = picked.filter(|_| picker_active).map(PickStep::HandFocusTo);
+    hand_focus
+        .into_iter()
+        .chain([PickStep::Dismiss, PickStep::Activate])
+        .collect()
+}
+
 impl AltTabApp {
     pub(crate) fn activate_and_dismiss(
         &mut self,
@@ -673,13 +688,18 @@ impl AltTabApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let selected = self.delegate.read(cx).selected_window_id();
-        if let Some(window_id) = selected.filter(|_| self.is_active_visible()) {
-            qol_gpui::popup_window::set_focus_return(window_id);
+        let picked = self.delegate.read(cx).selected_window_id();
+        for step in pick_steps(self.is_active_visible(), picked) {
+            match step {
+                PickStep::HandFocusTo(window_id) => {
+                    qol_gpui::popup_window::set_focus_return(window_id)
+                }
+                PickStep::Dismiss => self.dismiss(source, window, cx),
+                PickStep::Activate => self
+                    .delegate
+                    .update(cx, |s, _| s.activate_selected_target()),
+            }
         }
-        self.dismiss(source, window, cx);
-        self.delegate
-            .update(cx, |s, _| s.activate_selected_target());
     }
 
     pub(crate) fn dismiss(
@@ -731,6 +751,48 @@ impl AltTabApp {
 impl Focusable for AltTabApp {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::{pick_steps, PickStep};
+
+    #[test]
+    fn a_pick_names_its_window_before_the_dismiss_hands_focus_away() {
+        let cases = [
+            (
+                "picked window gets focus before the picker hides",
+                true,
+                Some(7),
+                vec![
+                    PickStep::HandFocusTo(7),
+                    PickStep::Dismiss,
+                    PickStep::Activate,
+                ],
+            ),
+            (
+                "nothing picked: focus falls back to the window the picker opened over",
+                true,
+                None,
+                vec![PickStep::Dismiss, PickStep::Activate],
+            ),
+            (
+                "hidden or inactive picker ignores the dismiss, so its focus return stays",
+                false,
+                Some(7),
+                vec![PickStep::Dismiss, PickStep::Activate],
+            ),
+            (
+                "hidden picker with nothing picked",
+                false,
+                None,
+                vec![PickStep::Dismiss, PickStep::Activate],
+            ),
+        ];
+        for (case, picker_active, picked, expected) in cases {
+            assert_eq!(pick_steps(picker_active, picked), expected, "case: {case}");
+        }
     }
 }
 
