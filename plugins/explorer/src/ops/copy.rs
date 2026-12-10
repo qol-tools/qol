@@ -35,6 +35,27 @@ pub(super) fn was_stopped(error: &io::Error) -> bool {
     error.get_ref().is_some_and(|inner| inner.is::<Stopped>())
 }
 
+#[derive(Debug)]
+struct Unconfirmed(io::Error);
+
+impl fmt::Display for Unconfirmed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the drive could not confirm the copy was saved ({})",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for Unconfirmed {}
+
+pub(super) fn was_unconfirmed(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<Unconfirmed>())
+}
+
 fn keep_going(meter: &dyn Meter) -> io::Result<()> {
     if meter.stopped() {
         return Err(io::Error::other(Stopped));
@@ -88,6 +109,13 @@ pub(super) fn copy_to(
             }
         }
         return Err(error);
+    }
+    if sync {
+        if let Some(parent) = target.parent() {
+            if let Err(error) = qol_fs::sync_directory(parent) {
+                return Err(io::Error::new(error.kind(), Unconfirmed(error)));
+            }
+        }
     }
     Ok(copied)
 }

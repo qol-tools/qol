@@ -11,8 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::copy::{
-    copy_to, remove_copied, same_content, same_entry, same_link, same_object, was_stopped, Meter,
-    ALREADY_THERE,
+    copy_to, remove_copied, same_content, same_entry, same_link, same_object, was_stopped,
+    was_unconfirmed, Meter, ALREADY_THERE,
 };
 use super::print::{Print, TreePrint};
 use super::simple::plain;
@@ -442,23 +442,18 @@ impl Run {
     fn cross(&mut self, src: &Path, target: &Path, from_device: Option<u64>) -> Landed {
         let copied = match copy_to(src, target, self, true) {
             Ok(copied) => copied,
+            Err(error) if was_unconfirmed(&error) => {
+                self.report(
+                    src,
+                    format!("{error}, so the original was left where it is"),
+                );
+                return Landed::OriginalKept;
+            }
             Err(error) => {
                 self.halted(src, &error);
                 return Landed::Not;
             }
         };
-        if let Some(parent) = target.parent() {
-            if let Err(error) = qol_fs::sync_directory(parent) {
-                self.report(
-                    src,
-                    format!(
-                        "the drive could not confirm the copy was saved, so the original was left where it is ({})",
-                        plain(&error)
-                    ),
-                );
-                return Landed::OriginalKept;
-            }
-        }
         let tree = match TreePrint::read(target, &self.key) {
             Ok(tree) => tree,
             Err(error) => {
