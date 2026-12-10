@@ -79,14 +79,12 @@ pub trait GlobalPointer {
 }
 
 pub type GlobalPointerSource = Rc<dyn GlobalPointer>;
-pub type CancelSignalSource = Rc<dyn Fn() -> bool>;
 pub type SelectorReveal = Rc<dyn Fn(String)>;
 
 #[derive(Clone)]
 pub struct SelectorWindowSources {
     pub map_rect: RectMapper,
     pub global_pointer: Option<GlobalPointerSource>,
-    pub cancel_signal: Option<CancelSignalSource>,
     pub active_bounds: Option<ActiveBoundsSource>,
     pub hover_target: Option<HoverTargetSource>,
     pub frozen_frame: Option<FrozenFrame>,
@@ -506,7 +504,6 @@ pub(crate) struct RegionSelector {
     pub(crate) window_bounds: Bounds<Pixels>,
     pub(crate) map_rect: RectMapper,
     pub(crate) global_pointer: Option<GlobalPointerSource>,
-    pub(crate) cancel_signal: Option<CancelSignalSource>,
     pub(crate) active_bounds: Option<ActiveBoundsSource>,
     pub(crate) hover_target: Option<HoverTargetSource>,
     pub(crate) frozen_image: Option<Arc<RenderImage>>,
@@ -548,7 +545,6 @@ impl RegionSelector {
             window_bounds,
             map_rect: sources.map_rect,
             global_pointer: sources.global_pointer,
-            cancel_signal: sources.cancel_signal,
             active_bounds: sources.active_bounds,
             hover_target: sources.hover_target,
             frozen_image,
@@ -713,6 +709,9 @@ impl RegionSelector {
     }
 
     fn on_mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.borrow().tx.is_none() {
+            return;
+        }
         let end = self.release_point(event.position);
         {
             let mut state = self.state.borrow_mut();
@@ -788,17 +787,13 @@ impl RegionSelector {
             self.state.borrow_mut().active_monitor_polling = false;
             return SelectorPollResult::Stop;
         }
-        if self.cancel_signal.as_ref().is_some_and(|cancel| cancel()) {
+        if qol_gpui::platform::is_escape_held() {
             self.state.borrow_mut().active_monitor_polling = false;
             qol_runtime::probe!("SHOT_SELECT_CANCEL_INPUT", "source=global-escape");
             return self.finish_from_poll(None);
         }
         if self.global_pointer.is_some() && self.state.borrow().drag_in_progress() {
-            let step = hover_poll_during_drag(self.cancel_signal.is_some());
-            if matches!(step, SelectorPollResult::Stop) {
-                self.state.borrow_mut().active_monitor_polling = false;
-            }
-            return step;
+            return SelectorPollResult::Continue;
         }
         let hover_changed = self.sync_hover_target_from_pointer();
         if self.sync_active_bounds_for_render() || hover_changed {
@@ -1085,13 +1080,6 @@ impl RegionSelector {
     }
 }
 
-fn hover_poll_during_drag(watches_cancel: bool) -> SelectorPollResult {
-    if watches_cancel {
-        return SelectorPollResult::Continue;
-    }
-    SelectorPollResult::Stop
-}
-
 fn top_stack_area(monitor: Bounds<Pixels>, zones: &[DeadZone]) -> Bounds<Pixels> {
     MonitorPlacement::top_center(CHIP_TOP).clear_area(monitor, size(px(CHIP_W), px(CHIP_H)), zones)
 }
@@ -1200,7 +1188,8 @@ impl Render for RegionSelector {
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up));
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up));
 
         if let Some(image) = &self.frozen_image {
             root = root.child(
@@ -1536,10 +1525,10 @@ fn selected_rect(origin: Point<Pixels>, start: Point<Pixels>, end: Point<Pixels>
 #[cfg(test)]
 mod tests {
     use super::{
-        backdrop_segments, capture_estimate, format_duration, hover_poll_during_drag, kind_label,
-        local_from_global, selected_rect, selection_bounds_in_window, selection_global_rect,
-        shift_rect, top_stack_area, ChipModel, DetectedTarget, DetectedTargetRole, HoverTarget,
-        SelectionState, SelectorPollResult, CHIP_H, CHIP_TOP, CHIP_W,
+        backdrop_segments, capture_estimate, format_duration, kind_label, local_from_global,
+        selected_rect, selection_bounds_in_window, selection_global_rect, shift_rect,
+        top_stack_area, ChipModel, DetectedTarget, DetectedTargetRole, HoverTarget, SelectionState,
+        CHIP_H, CHIP_TOP, CHIP_W,
     };
     use crate::capture::space::{CaptureKind, DisplayScale, Quality};
     use crate::Rect;
@@ -1955,18 +1944,6 @@ mod tests {
         );
         assert!(!state.follow_global_pointer(point(px(300.0), px(300.0))));
         assert_eq!(state.drag_current, Some(point(px(140.0), px(160.0))));
-    }
-
-    #[test]
-    fn the_hover_poll_keeps_running_during_a_drag_only_to_watch_for_cancel() {
-        assert!(
-            matches!(hover_poll_during_drag(true), SelectorPollResult::Continue),
-            "a platform with a global cancel signal still has to see Escape mid-drag"
-        );
-        assert!(
-            matches!(hover_poll_during_drag(false), SelectorPollResult::Stop),
-            "with nothing to watch the poll stops waking the app: a press always ends the selection"
-        );
     }
 
     #[test]
