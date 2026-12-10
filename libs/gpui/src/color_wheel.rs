@@ -539,8 +539,8 @@ mod tests {
 
     use super::{
         disc_bgra, disc_pixels, hex_to_hue_sat, hue_sat_from_pointer, hue_sat_to_hex, nudged,
-        pointer_hits_disc, wheel_intent, ColorWheel, WheelIntent, DISC_RADIUS, DISC_SIZE,
-        NUDGE_STEP, NUDGE_STEP_FAST,
+        pointer_hits_disc, wheel_intent, ColorWheel, WheelIntent, DISC_RADIUS, NUDGE_STEP,
+        NUDGE_STEP_FAST,
     };
 
     #[test]
