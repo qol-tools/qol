@@ -34,6 +34,59 @@ impl Repeat {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct KeyPresses {
+    key: Option<String>,
+    repeat: Repeat,
+}
+
+impl KeyPresses {
+    pub fn down(&mut self, key: &str, held: bool, now: Instant) -> bool {
+        if self.key.as_deref() != Some(key) {
+            self.key = Some(key.to_string());
+            self.repeat = Repeat::default();
+        }
+        self.repeat.down(held, now)
+    }
+
+    pub fn up(&mut self, key: &str, now: Instant) {
+        if self.key.as_deref() == Some(key) {
+            self.repeat.up(now);
+        }
+    }
+}
+
+pub fn shows_cursor(action: Action) -> bool {
+    matches!(
+        action,
+        Action::Cursor(_) | Action::Range(_) | Action::Jump(_) | Action::Pick | Action::PickAll
+    )
+}
+
+pub fn once_per_press(action: Action) -> bool {
+    matches!(
+        action,
+        Action::Open
+            | Action::Paste
+            | Action::Trash
+            | Action::Rename
+            | Action::NewFolder
+            | Action::NewFile
+            | Action::Duplicate
+            | Action::Erase
+            | Action::OpenWith
+            | Action::OpenTerminal
+            | Action::Undo
+            | Action::Redo
+            | Action::ToggleHidden
+            | Action::TogglePin
+            | Action::Settings
+            | Action::Moves
+            | Action::Props
+            | Action::ContextMenu
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Up,
@@ -260,7 +313,10 @@ mod tests {
 
     use std::time::{Duration, Instant};
 
-    use super::{action, click, leaves, waits, Action, Click, Repeat, Resize, Step};
+    use super::{
+        action, click, leaves, once_per_press, waits, Action, Click, KeyPresses, Repeat, Resize,
+        Step,
+    };
     use crate::listing::SortBy;
 
     fn key(key: &str, modifiers: Modifiers, key_char: Option<&str>) -> Keystroke {
@@ -712,6 +768,55 @@ mod tests {
         for (name, events, expected) in cases {
             assert_eq!(repeats(events), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn a_held_key_repeats_moves_but_not_commands_that_change_files_or_start_programs() {
+        for action in [
+            Action::Open,
+            Action::Paste,
+            Action::Trash,
+            Action::NewFolder,
+            Action::NewFile,
+            Action::Duplicate,
+            Action::Erase,
+            Action::OpenWith,
+            Action::OpenTerminal,
+            Action::Undo,
+            Action::Redo,
+            Action::ToggleHidden,
+            Action::TogglePin,
+        ] {
+            assert!(once_per_press(action), "{action:?}");
+        }
+        for action in [
+            Action::Cursor(Step::Down),
+            Action::Range(Step::Up),
+            Action::Up,
+            Action::Back,
+            Action::Forward,
+            Action::Jump('a'),
+            Action::Resize(Resize::Bigger),
+            Action::Nothing,
+        ] {
+            assert!(!once_per_press(action), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn another_key_is_a_new_press_and_its_key_up_does_not_release_the_held_one() {
+        let origin = Instant::now();
+        let at = |ms: u64| origin + Duration::from_millis(ms);
+        let mut presses = KeyPresses::default();
+        assert!(!presses.down("delete", false, at(0)));
+        assert!(presses.down("delete", false, at(30)));
+        assert!(!presses.down("v", false, at(60)));
+        presses.up("delete", at(70));
+        assert!(presses.down("v", false, at(90)));
+        presses.up("v", at(500));
+        assert!(presses.down("v", false, at(502)));
+        presses.up("v", at(600));
+        assert!(!presses.down("v", false, at(700)));
     }
 
     #[test]

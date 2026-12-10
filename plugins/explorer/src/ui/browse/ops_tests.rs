@@ -242,6 +242,18 @@ fn cut_then_paste_moves_the_file_and_undo_moves_it_back() {
 }
 
 #[test]
+fn a_new_folder_after_a_click_on_empty_space_still_opens_its_rename() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), "a.txt", "text");
+    let mut browser = opened(temp.path());
+    browser.clear_selection();
+    assert!(browser.new_folder());
+    wait_until(&mut browser, "the rename of the new folder", |browser| {
+        browser.rename_field().is_some()
+    });
+}
+
+#[test]
 fn undo_brings_back_an_empty_folder_that_a_move_merged_into_a_new_folder() {
     let (temp, dest) = two_folders();
     let moved = temp.path().join("New folder");
