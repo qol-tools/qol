@@ -26,7 +26,7 @@ fn preview(window_id: u32, max_w: usize, max_h: usize) -> Option<BgraImage> {
     if window.is_minimized() {
         return None;
     }
-    let pixels = window.capture_rgba()?;
+    let pixels = window.capture_bgra()?;
     (pixels.width > 0 && pixels.height > 0).then(|| fit(&pixels, max_w, max_h))
 }
 
@@ -68,7 +68,7 @@ fn average(
         for column in columns.clone() {
             let offset = (row * pixels.width + column) * 4;
             for (channel, total) in sum.iter_mut().enumerate() {
-                *total += u64::from(pixels.rgba[offset + channel]);
+                *total += u64::from(pixels.bgra[offset + channel]);
             }
             count += 1;
         }
@@ -110,7 +110,7 @@ mod tests {
         WindowPixels {
             width,
             height,
-            rgba: vec![value; width * height * 4],
+            bgra: vec![value; width * height * 4],
         }
     }
 
