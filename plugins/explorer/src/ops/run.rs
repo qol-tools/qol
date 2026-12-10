@@ -143,7 +143,6 @@ impl Run {
             shown: survey
                 .clashes
                 .iter()
-                .filter(|clash| !clash.here.folder)
                 .map(|clash| (clash.existing.clone(), clash.here))
                 .collect(),
             bin: tools.bin,
@@ -301,9 +300,13 @@ impl Run {
     }
 
     fn as_shown(&self, existing: &Path, here: &Metadata) -> bool {
-        self.shown
-            .get(existing)
-            .is_some_and(|shown| is_same(shown, &stamp(existing, here)))
+        self.shown.get(existing).is_some_and(|shown| {
+            if shown.folder {
+                here.is_dir()
+            } else {
+                !here.is_dir() && is_same(shown, &stamp(existing, here))
+            }
+        })
     }
 
     fn choice(&self, src: &Path, existing: &Path) -> Option<Resolve> {
