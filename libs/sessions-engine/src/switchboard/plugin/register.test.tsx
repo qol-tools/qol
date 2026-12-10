@@ -1229,6 +1229,38 @@ test('a sent line the engine puts back leaves the box at once, and only that lin
   expect(fills).toEqual([''])
 })
 
+const blocksOrc = {
+  name: 'blocks-orc',
+  tier: 'append',
+  register(on: any) {
+    on('prompt.submit', (_: unknown, e: { text: string }, next: (e: unknown) => unknown) =>
+      e.text.startsWith('orc') ? { drop: `UserPromptSubmit operation blocked by hook:\norc <kind> <subject>\n\nOriginal prompt: ${e.text}` } : next(e),
+    )
+  },
+} as const
+
+test('a one-word prompt a settings hook blocks in the main chat leaves the box once the engine puts it back', { plugins: [blocksOrc] }, async ($, on) => {
+  engine(on)
+  on('clock.after', () => new Promise(() => {}))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  on('session.messages', () => ({ value: [] }))
+  const fills: string[] = []
+  on('prompt.fill', (_: unknown, e: { text: string }) => {
+    fills.push(e.text)
+    return { isFilled: true }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect((await typed($, 'orc')).drop).toContain('Original prompt: orc')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: 'orc', cursor: 3 })
+  expect(fills).toEqual([''])
+  expect((await typed($, 'orc research')).drop).toContain('Original prompt: orc research')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: 'orc research', cursor: 12 })
+  expect(fills).toEqual([''])
+  expect((await typed($, 'hello')).text).toBe('hello')
+  await $.prompt.change({ origin: { kind: 'engine' }, text: 'hello', cursor: 5 })
+  expect(fills).toEqual([''])
+})
+
 test('a sent line put back behind words typed since leaves the box, and those words stay', async ($, on) => {
   engine(on)
   on('clock.after', () => new Promise(() => {}))

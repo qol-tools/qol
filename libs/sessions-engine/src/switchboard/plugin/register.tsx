@@ -5357,7 +5357,11 @@ export const register: Register = on => {
       return dropAs(shown.deny === undefined ? `Opened ${keyOf(typed.entry)}.` : `${keyOf(typed.entry)} could not be opened: ${printable(String(shown.deny))}`)
     }
     const at = typed ?? (viewing === undefined ? await currentOf($).then(entry => (entry === undefined ? undefined : { entry, message: e.text.trim() })) : undefined)
-    if (at === undefined) return next(e)
+    if (at === undefined) {
+      const entered = await next(e)
+      if (entered.drop !== undefined && /^\S+$/.test(e.text.trim())) clearBox($, typedSince(e.text))
+      return entered
+    }
     sending = at.entry
     try {
       if (viewing === undefined && (await read($, rowsCapped)) && (await viewInstead($, at.entry))) {
