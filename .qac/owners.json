@@ -214,5 +214,16 @@
       { "path": "plugins/shot/src/capture/frozen_frame.rs", "text": "imageops::resize", "why": "joining monitors with different scale factors into one saved image" },
       { "path": "plugins/shot/src/capture/frozen_frame.rs", "text": "FilterType::", "why": "the filter of that join resize" }
     ]
+  },
+  "focus requests": {
+    "owner": ["libs/gpui/src/popup_window/platform/", "plugins/alt-tab/src/actions/platform/"],
+    "use": "a focus machine in qol_windowing::focus (HandBack, Activation, or a new one) run through a FocusOps backend whose perform makes the X11 call, so qol-desktop-sim can run the same decisions under every order of events",
+    "scope": "production",
+    "calls": ["set_input_focus"],
+    "entry_points": ["perform"],
+    "allow": [
+      { "path": "libs/gpui/src/popup_window/platform/linux.rs", "text": "take_input_focus", "why": "the popup takes focus as it shows; this grab moves into a focus machine with the show path" },
+      { "path": "libs/gpui/src/popup_window/platform/linux.rs", "text": "input_hold_loop", "why": "the popup takes focus back while input is held; this loop moves into a focus machine with the show path" }
+    ]
   }
 }

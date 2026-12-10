@@ -14,7 +14,7 @@ fn millis(wait: Duration) -> u32 {
     u32::try_from(wait.as_millis()).unwrap_or(u32::MAX)
 }
 
-fn set_input_focus(world: &mut World, target: FocusTarget, stamp: u32) -> bool {
+fn change_focus(world: &mut World, target: FocusTarget, stamp: u32) -> bool {
     let stamp = if stamp == CURRENT_TIME {
         world.now
     } else {
@@ -65,7 +65,7 @@ fn manager_activates(world: &mut World, window: u32, asked_stamp: u32) {
     world.active = Some(window);
     match model {
         FocusModel::TakesFocusFromManager => {
-            set_input_focus(world, FocusTarget::Window(window), stamp);
+            change_focus(world, FocusTarget::Window(window), stamp);
         }
         FocusModel::TakesFocusItselfLate => {
             if let Some((_, inbox)) = world
@@ -88,7 +88,7 @@ impl DesktopRules for LinuxX11 {
             FocusCall::TakeFocusReturn => FocusReply::Window(world.focus_return.take()),
             FocusCall::RequestActivation(window) => request_activation(world, window),
             FocusCall::SetInputFocus(target) => {
-                set_input_focus(world, target, CURRENT_TIME);
+                change_focus(world, target, CURRENT_TIME);
                 FocusReply::Sent
             }
             FocusCall::Wait(wait) => {
@@ -121,7 +121,7 @@ impl DesktopRules for LinuxX11 {
         let Some(stamp) = inbox.pop_front() else {
             return false;
         };
-        set_input_focus(world, FocusTarget::Window(window), stamp);
+        change_focus(world, FocusTarget::Window(window), stamp);
         true
     }
 }
