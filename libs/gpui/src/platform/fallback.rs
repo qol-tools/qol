@@ -84,3 +84,11 @@ pub(crate) fn display_scale_factor(_display: gpui::DisplayId) -> f32 {
 pub(crate) fn monitor_scale(_monitor: &gpui::Bounds<gpui::Pixels>) -> f32 {
     1.0
 }
+
+pub(crate) fn monitor_holding(
+    window: &gpui::Window,
+    _point: gpui::Point<gpui::Pixels>,
+    cx: &gpui::App,
+) -> Option<gpui::Bounds<gpui::Pixels>> {
+    window.display(cx).map(|display| display.bounds())
+}
