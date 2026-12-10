@@ -902,6 +902,7 @@ const FOCUS_SETTLE_MS = 16
 const FOCUS_SWAP_MS = 60
 let swapFor = ''
 const FOCUS_DOORS: readonly string[] = ['prompt', 'delivery', 'attachment']
+const UNSHOWN_DOORS: readonly string[] = ['queue', 'hook-context']
 
 let focusRows: { agentId: string; rows: Said[] } = { agentId: '', rows: [] }
 
@@ -5933,10 +5934,9 @@ export const register: Register = on => {
   }).catch(($, e, next) => (next.called ? { isShown: false } : next(e)))
 
   on('session.append', async ($, e, next) => {
-    if (e.agentId === undefined && FOCUS_DOORS.includes(e.door) && !(await isHiddenNotice($, e.origin.kind, textOf(e.message.content)))) {
-      rowLanded()
-      await followFocus($).catch(() => {})
-    }
+    const isShownRow = e.agentId === undefined && !UNSHOWN_DOORS.includes(e.door) && !(await isHiddenNotice($, e.origin.kind, textOf(e.message.content)))
+    if (isShownRow) rowLanded()
+    if (isShownRow && FOCUS_DOORS.includes(e.door)) await followFocus($).catch(() => {})
     const origin = e.origin.kind
     if (!INTAKE_DOORS.includes(e.door) || (origin !== 'peer' && origin !== 'task-notification')) return next(e)
     if (e.agentId !== undefined && origin !== 'task-notification') return next(e)

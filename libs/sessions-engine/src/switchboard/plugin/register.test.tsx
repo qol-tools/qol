@@ -4873,6 +4873,11 @@ test('the fork chat takes a new placed row only when something landed below it: 
   await settle()
   expect(focusIds(panes).length).toBe(first + 1)
   expect(await forkChat($, panes)).toEqual(['Amber or teal?'])
+  await $.session.append({ message: { type: 'assistant', content: [{ type: 'text', text: 'Looking at the board.' }] }, door: 'response', origin: { kind: 'model' } })
+  await typed($, ' build-fork')
+  await settle()
+  expect(focusIds(panes).length).toBe(first + 2)
+  expect(await forkChat($, panes)).toEqual(['Build is green.'])
 })
 
 test('the chat tail keeps the newest messages that fit the band and cuts the oldest one it shows from its start', () => {
