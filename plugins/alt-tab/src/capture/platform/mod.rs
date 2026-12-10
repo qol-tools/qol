@@ -1,5 +1,5 @@
 use crate::discovery::WindowInfo;
-use qol_app_icon::RgbaImage;
+use qol_image_scale::BgraImage;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -38,10 +38,10 @@ pub fn capture_previews_cg(
     targets: &[(usize, u32)],
     max_w: usize,
     max_h: usize,
-) -> Vec<(usize, Option<RgbaImage>)> {
+) -> Vec<(usize, Option<BgraImage>)> {
     imp::capture_previews_cg(targets, max_w, max_h)
 }
 
-pub fn get_app_icons(windows: &[WindowInfo]) -> std::collections::HashMap<String, RgbaImage> {
+pub fn get_app_icons(windows: &[WindowInfo]) -> std::collections::HashMap<String, BgraImage> {
     imp::get_app_icons(windows)
 }

@@ -13,8 +13,7 @@ pub(in super::super) async fn serve_icon(Path(bundle_id): Path<String>) -> impl 
 }
 
 async fn serve_icon_inner(bundle_id: String) -> HttpResult<Response> {
-    let (mut rgba, width, height) = load_icon_rgba(bundle_id).await?;
-    swap_bgra_channels(&mut rgba);
+    let (rgba, width, height) = load_icon_rgba(bundle_id).await?;
     let png = encode_rgba_to_png(&rgba, width, height)?;
     Ok(icon_png_response(png))
 }
@@ -26,13 +25,7 @@ async fn load_icon_rgba(bundle_id: String) -> HttpResult<(Vec<u8>, u32, u32)> {
             .ok()
             .flatten()
             .ok_or_else(|| Box::new(icon_not_found_response()))?;
-    Ok((icon.data, icon.width as u32, icon.height as u32))
-}
-
-fn swap_bgra_channels(rgba: &mut [u8]) {
-    for pixel in rgba.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
+    Ok((icon.to_rgba(), icon.width as u32, icon.height as u32))
 }
 
 fn encode_rgba_to_png(rgba: &[u8], width: u32, height: u32) -> HttpResult<Vec<u8>> {

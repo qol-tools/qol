@@ -1,5 +1,5 @@
 use crate::discovery::WindowInfo;
-use qol_app_icon::RgbaImage;
+use qol_image_scale::BgraImage;
 use std::collections::HashMap;
 
 pub(crate) use super::fallback::{
@@ -13,10 +13,10 @@ pub fn capture_previews_cg(
     targets: &[(usize, u32)],
     max_w: usize,
     max_h: usize,
-) -> Vec<(usize, Option<RgbaImage>)> {
+) -> Vec<(usize, Option<BgraImage>)> {
     x11_snapshot::capture_previews_cg(targets, max_w, max_h)
 }
 
-pub fn get_app_icons(windows: &[WindowInfo]) -> HashMap<String, RgbaImage> {
+pub fn get_app_icons(windows: &[WindowInfo]) -> HashMap<String, BgraImage> {
     x11_snapshot::get_app_icons(windows)
 }

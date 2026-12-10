@@ -1,4 +1,4 @@
-use crate::{AssetSource, DevicePixels, IsZero, Result, SharedString, Size};
+use crate::{AssetSource, DevicePixels, IsZero, Result, SharedString, Size, swap_rgba_pa_to_bgra};
 use resvg::tiny_skia::Pixmap;
 use std::{
     hash::Hash,
@@ -78,6 +78,27 @@ impl SvgRenderer {
             .map(|p| p.alpha())
             .collect::<Vec<_>>();
         Ok(Some((size, alpha_mask)))
+    }
+
+    pub(crate) fn render_bgra(
+        &self,
+        bytes: &[u8],
+        size: Size<DevicePixels>,
+    ) -> Result<Vec<u8>, usvg::Error> {
+        let tree = usvg::Tree::from_data(bytes, &self.usvg_options)?;
+        let svg_size = tree.size();
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width.0 as u32, size.height.0 as u32)
+            .ok_or(usvg::Error::InvalidSize)?;
+        let transform = resvg::tiny_skia::Transform::from_scale(
+            size.width.0 as f32 / svg_size.width(),
+            size.height.0 as f32 / svg_size.height(),
+        );
+        resvg::render(&tree, transform, &mut pixmap.as_mut());
+        let mut pixels = pixmap.take();
+        for pixel in pixels.chunks_exact_mut(4) {
+            swap_rgba_pa_to_bgra(pixel);
+        }
+        Ok(pixels)
     }
 
     pub fn render_pixmap(&self, bytes: &[u8], size: SvgSize) -> Result<Pixmap, usvg::Error> {

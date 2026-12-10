@@ -53,12 +53,16 @@ use util::post_inc;
 use util::{ResultExt, measure};
 use uuid::Uuid;
 
+mod image_variants;
 mod prompts;
 
 use crate::util::atomic_incr_if_not_zero;
+use image_variants::ImageVariants;
 pub use prompts::*;
+use qol_image_scale::PixelSize;
 
 pub(crate) const DEFAULT_WINDOW_SIZE: Size<Pixels> = size(px(1536.), px(864.));
+const MAX_PAINT_RESAMPLE_PIXELS: u64 = 1_000_000;
 
 /// Represents the two different phases when dispatching events.
 #[derive(Default, Copy, Clone, Debug, Eq, PartialEq)]
@@ -848,6 +852,31 @@ pub(crate) fn premultiplied(bgra: &[u8]) -> Vec<u8> {
         .collect()
 }
 
+fn drawn_tile_size(
+    image: &RenderImage,
+    source: Size<DevicePixels>,
+    drawn: Size<DevicePixels>,
+) -> Option<Size<DevicePixels>> {
+    let drawn_pixels = pixel_size(drawn);
+    if image.vector.is_some() {
+        let renders =
+            !drawn_pixels.is_empty() && drawn_pixels.pixels() <= MAX_PAINT_RESAMPLE_PIXELS;
+        return renders.then_some(drawn);
+    }
+    let source = pixel_size(source);
+    if source.pixels() > MAX_PAINT_RESAMPLE_PIXELS {
+        return None;
+    }
+    qol_image_scale::target(source, drawn_pixels).map(|_| drawn)
+}
+
+fn pixel_size(size: Size<DevicePixels>) -> PixelSize {
+    PixelSize::new(
+        u32::try_from(size.width.0).unwrap_or(0),
+        u32::try_from(size.height.0).unwrap_or(0),
+    )
+}
+
 /// Holds the state for a specific window.
 pub struct Window {
     pub(crate) handle: AnyWindowHandle,
@@ -856,6 +885,7 @@ pub struct Window {
     pub(crate) platform_window: Box<dyn PlatformWindow>,
     display_id: Option<DisplayId>,
     sprite_atlas: Arc<dyn PlatformAtlas>,
+    image_variants: ImageVariants,
     text_system: Arc<WindowTextSystem>,
     rem_size: Pixels,
     /// The stack of override values for the window's rem size.
@@ -1300,6 +1330,7 @@ impl Window {
             platform_window,
             display_id,
             sprite_atlas,
+            image_variants: ImageVariants::default(),
             text_system,
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
@@ -2045,6 +2076,10 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.next_frame.finish(&mut self.rendered_frame);
+        self.image_variants.finish_frame(
+            &self.next_frame.scene.polychrome_sprites,
+            self.sprite_atlas.as_ref(),
+        );
 
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
@@ -3248,24 +3283,46 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
-        let bounds = bounds.scale(scale_factor);
+        let bounds = bounds
+            .scale(scale_factor)
+            .map_origin(|origin| origin.floor())
+            .map_size(|size| size.ceil());
+        let source_size = data.size(frame_index);
+        let drawn_size = drawn_tile_size(
+            &data,
+            source_size,
+            bounds.size.map(|extent| DevicePixels(extent.0 as i32)),
+        );
         let params = RenderImageParams {
             image_id: data.id,
             frame_index,
+            drawn_size,
         };
 
         let tile = self
             .sprite_atlas
-            .get_or_insert_with(&params.into(), &mut || {
-                Ok(Some((
-                    data.size(frame_index),
-                    Cow::Borrowed(
-                        data.as_bytes(frame_index)
-                            .expect("It's the caller's job to pass a valid frame index"),
-                    ),
-                )))
+            .get_or_insert_with(&params.clone().into(), &mut || {
+                let bytes = data
+                    .as_bytes(frame_index)
+                    .expect("It's the caller's job to pass a valid frame index");
+                let Some(drawn_size) = drawn_size else {
+                    return Ok(Some((source_size, Cow::Borrowed(bytes))));
+                };
+                let pixels = match &data.vector {
+                    Some(vector) => vector.renderer.render_bgra(&vector.bytes, drawn_size)?,
+                    None => qol_image_scale::downscale_bgra(
+                        bytes,
+                        pixel_size(source_size),
+                        pixel_size(drawn_size),
+                    )
+                    .context("image bytes do not match the image size")?,
+                };
+                Ok(Some((drawn_size, Cow::Owned(pixels))))
             })?
             .expect("Callback above only returns Some");
+        if drawn_size.is_some() {
+            self.image_variants.painted(params, tile.clone());
+        }
         let content_mask = self.content_mask().scale(scale_factor);
         let corner_radii = corner_radii.scale(scale_factor);
         let opacity = self.element_opacity();
@@ -3274,9 +3331,7 @@ impl Window {
             order: 0,
             pad: 0,
             grayscale,
-            bounds: bounds
-                .map_origin(|origin| origin.floor())
-                .map_size(|size| size.ceil()),
+            bounds,
             content_mask,
             corner_radii,
             tile,
@@ -3311,10 +3366,13 @@ impl Window {
             let params = RenderImageParams {
                 image_id: data.id,
                 frame_index,
+                drawn_size: None,
             };
 
             self.sprite_atlas.remove(&params.clone().into());
         }
+        self.image_variants
+            .drop_image(data.id, self.sprite_atlas.as_ref());
 
         Ok(())
     }

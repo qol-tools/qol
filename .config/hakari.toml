@@ -33,6 +33,7 @@ workspace-members = [
     "qol-build-identity",
     "qol-conventions",
     "qol-frame-pacing",
+    "qol-image-scale",
     "qol-platform",
     "qol-plugin-index",
     "qol-plugin-registry",
@@ -46,4 +47,4 @@ third-party = [
 ]
 
 [traversal-excludes]
-workspace-members = ["qol-plugin-index", "qol-plugin-registry"]
+workspace-members = ["qol-image-scale", "qol-plugin-index", "qol-plugin-registry"]

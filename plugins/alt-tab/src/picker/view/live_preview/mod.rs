@@ -308,9 +308,9 @@ async fn preview_loop(
                 .await
                 .into_iter()
                 .next()
-                .and_then(|(_, rgba)| rgba)
-                .and_then(|rgba| {
-                    qol_gpui::image::render_image(rgba.data, rgba.width as u32, rgba.height as u32)
+                .and_then(|(_, bgra)| bgra)
+                .and_then(|bgra| {
+                    qol_gpui::image::render_image(bgra.data, bgra.width as u32, bgra.height as u32)
                 });
             if let Some(image) = image {
                 push_updates(
@@ -352,12 +352,12 @@ async fn preview_loop(
         let captured = run_capture(&target, &executor).await;
         #[cfg(debug_assertions)]
         let capture_ms = t_capture.elapsed().as_millis();
-        let Some((_, Some(rgba))) = captured.into_iter().next() else {
+        let Some((_, Some(bgra))) = captured.into_iter().next() else {
             continue;
         };
         #[cfg(debug_assertions)]
         let t_render = Instant::now();
-        let hash = fast_pixel_hash(&rgba.data);
+        let hash = fast_pixel_hash(&bgra.data);
         if prev_hash
             .as_ref()
             .is_some_and(|&(id, h, at)| id == selected.1 && h == hash && at == open)
@@ -375,7 +375,7 @@ async fn preview_loop(
         }
         prev_hash = Some((selected.1, hash, open));
         let Some(img) =
-            qol_gpui::image::render_image(rgba.data, rgba.width as u32, rgba.height as u32)
+            qol_gpui::image::render_image(bgra.data, bgra.width as u32, bgra.height as u32)
         else {
             continue;
         };
@@ -446,7 +446,7 @@ fn read_snapshot(delegate: &Entity<PickerState>, cx: &AsyncApp) -> Snapshot {
 async fn run_capture(
     targets: &[(usize, u32)],
     executor: &gpui::BackgroundExecutor,
-) -> Vec<(usize, Option<qol_app_icon::RgbaImage>)> {
+) -> Vec<(usize, Option<qol_image_scale::BgraImage>)> {
     let owned = targets.to_vec();
     executor
         .spawn(async move {

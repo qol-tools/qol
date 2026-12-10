@@ -296,12 +296,12 @@ fn raster(
     let mut pixels = Vec::with_capacity((width_px * height_px * 4) as usize);
     for pixel in pixmap.pixels() {
         let color = pixel.demultiply();
-        pixels.extend_from_slice(&[color.red(), color.green(), color.blue(), color.alpha()]);
+        pixels.extend_from_slice(&[color.blue(), color.green(), color.red(), color.alpha()]);
     }
     if desaturate {
         fitted::desaturate(&mut pixels);
     }
-    let rendered = crate::image::render_image_rgba(pixels, width_px, height_px)?;
+    let rendered = crate::image::render_image(pixels, width_px, height_px)?;
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = cache.lock();
     guard.insert(key, rendered.clone());

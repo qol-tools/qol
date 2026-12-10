@@ -203,5 +203,16 @@
     "scope": "production",
     "paths": ["mode_refresh_rate", "mode_frame_period", "dmDisplayFrequency", "CGDisplayModeGetRefreshRate", "vrefresh"],
     "allow": []
+  },
+  "image downscale": {
+    "owner": ["vendor/gpui/", "libs/image-scale/"],
+    "use": "img() and Window::paint_image in vendored gpui, which draw a raster smaller than its source from a smoothly downscaled copy at its drawn device size (qol_image_scale); hand gpui the largest source you have instead of resizing it yourself",
+    "scope": "production",
+    "paths": ["imageops::resize", "imageops::thumbnail", "FilterType::"],
+    "allow": [
+      { "path": "plugins/shot/src/capture/frozen_frame.rs", "text": "imageops::thumbnail", "why": "the bounded preview thumbnail the qol-shot skill requires, built off the UI thread from a full screen capture" },
+      { "path": "plugins/shot/src/capture/frozen_frame.rs", "text": "imageops::resize", "why": "joining monitors with different scale factors into one saved image" },
+      { "path": "plugins/shot/src/capture/frozen_frame.rs", "text": "FilterType::", "why": "the filter of that join resize" }
+    ]
   }
 }

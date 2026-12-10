@@ -268,7 +268,7 @@ pub(crate) fn fit_transform(
 
 pub(crate) fn desaturate(pixels: &mut [u8]) {
     for pixel in pixels.as_chunks_mut::<4>().0 {
-        let grey = (0.2126 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.0722 * pixel[2] as f32)
+        let grey = (0.0722 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.2126 * pixel[2] as f32)
             .round() as u8;
         pixel[0] = grey;
         pixel[1] = grey;
@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn desaturate_keeps_alpha_and_equalises_channels() {
-        let mut pixels = [10u8, 200, 30, 128, 0, 0, 0, 0, 255, 255, 255, 255];
+        let mut pixels = [30u8, 200, 10, 128, 0, 0, 0, 0, 255, 255, 255, 255];
         desaturate(&mut pixels);
         assert_eq!(pixels[0], 147);
         assert_eq!(pixels[0], pixels[1]);

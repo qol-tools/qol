@@ -1,6 +1,6 @@
-use super::super::{DiscoveryError, WindowDiscovery, WindowInfo};
+use super::super::{DiscoveryError, WindowDiscovery, WindowInfo, APP_ICON_SOURCE_PX};
 use crate::config::SwitchablePanelOverride;
-use qol_app_icon::RgbaImage;
+use qol_image_scale::BgraImage;
 use qol_sync::Mutex;
 use qol_windowing::WindowRect;
 use std::collections::HashMap;
@@ -9,6 +9,8 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::ConnectionExt as _;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
+
+const ICON_PROPERTY_LONGS: u32 = (APP_ICON_SOURCE_PX * APP_ICON_SOURCE_PX * 8) as u32;
 
 pub struct Platform;
 
@@ -34,21 +36,22 @@ struct DiscoverySession {
 
 #[derive(Default)]
 struct IconCache {
-    by_window: HashMap<u32, RgbaImage>,
-    by_app: HashMap<String, RgbaImage>,
+    by_window: HashMap<u32, BgraImage>,
+    by_app: HashMap<String, BgraImage>,
 }
 
 impl IconCache {
-    fn get(&self, window_id: u32, app_name: &str) -> Option<RgbaImage> {
+    fn get(&self, window_id: u32, app_name: &str) -> Option<BgraImage> {
         if !app_name.is_empty() {
             return self.by_app.get(app_name).cloned();
         }
         self.by_window.get(&window_id).cloned()
     }
 
-    fn store(&mut self, window_id: u32, app_name: &str, icon: RgbaImage) {
-        self.by_window.insert(window_id, icon.clone());
-        if !app_name.is_empty() {
+    fn store(&mut self, window_id: u32, app_name: &str, icon: BgraImage) {
+        if app_name.is_empty() {
+            self.by_window.insert(window_id, icon);
+        } else {
             self.by_app.entry(app_name.to_string()).or_insert(icon);
         }
     }
@@ -453,8 +456,15 @@ fn batch_icon_props(
     let cookies: Vec<_> = missing
         .iter()
         .map(|&(_, id)| {
-            conn.get_property(false, id, wm_icon_atom, AtomEnum::CARDINAL, 0, 65536)
-                .ok()
+            conn.get_property(
+                false,
+                id,
+                wm_icon_atom,
+                AtomEnum::CARDINAL,
+                0,
+                ICON_PROPERTY_LONGS,
+            )
+            .ok()
         })
         .collect();
     cookies
@@ -523,67 +533,80 @@ fn resolve_states(
     (is_minimized, is_above, is_focused)
 }
 
-fn extract_x11_icon(reply: &GetPropertyReply) -> Option<RgbaImage> {
+fn extract_x11_icon(reply: &GetPropertyReply) -> Option<BgraImage> {
     let values: Vec<u32> = reply.value32()?.collect();
-    if values.len() < 2 {
-        return None;
-    }
-    let (data_start, src_w, src_h) = pick_best_icon(&values)?;
-    Some(argb_to_bgra(&values[data_start..], src_w, src_h, 32))
+    let icon = pick_icon(&values, APP_ICON_SOURCE_PX)?;
+    let pixels = &values[icon.data_start..icon.data_start + icon.area()];
+    Some(argb_to_bgra(pixels, icon.width, icon.height))
 }
 
-fn pick_best_icon(values: &[u32]) -> Option<(usize, usize, usize)> {
+#[derive(Debug, Clone, Copy)]
+struct WmIcon {
+    data_start: usize,
+    width: usize,
+    height: usize,
+}
+
+impl WmIcon {
+    fn covers(&self, side: usize) -> bool {
+        self.width >= side && self.height >= side
+    }
+
+    fn area(&self) -> usize {
+        self.width * self.height
+    }
+}
+
+fn wm_icons(values: &[u32]) -> Vec<WmIcon> {
+    let mut icons = Vec::new();
     let mut offset = 0;
-    let mut best: Option<(usize, usize, usize)> = None;
-    while offset + 2 < values.len() {
-        let w = values[offset] as usize;
-        let h = values[offset + 1] as usize;
-        let pixel_count = w.checked_mul(h).unwrap_or(0);
-        if w == 0 || h == 0 || offset + 2 + pixel_count > values.len() {
+    while offset + 2 <= values.len() {
+        let width = values[offset] as usize;
+        let height = values[offset + 1] as usize;
+        let data_start = offset + 2;
+        let Some(end) = width
+            .checked_mul(height)
+            .and_then(|count| data_start.checked_add(count))
+        else {
+            break;
+        };
+        if width == 0 || height == 0 || end > values.len() {
             break;
         }
-        best = Some(better_icon(best, offset + 2, w, h));
-        offset += 2 + pixel_count;
+        icons.push(WmIcon {
+            data_start,
+            width,
+            height,
+        });
+        offset = end;
     }
-    best
+    icons
 }
 
-fn better_icon(
-    current: Option<(usize, usize, usize)>,
-    data_start: usize,
-    w: usize,
-    h: usize,
-) -> (usize, usize, usize) {
-    let Some((_, bw, bh)) = current else {
-        return (data_start, w, h);
+fn pick_icon(values: &[u32], side: usize) -> Option<WmIcon> {
+    wm_icons(values)
+        .into_iter()
+        .reduce(|best, next| better_icon(best, next, side))
+}
+
+fn better_icon(best: WmIcon, next: WmIcon, side: usize) -> WmIcon {
+    let next_wins = match (best.covers(side), next.covers(side)) {
+        (true, true) => next.area() < best.area(),
+        (false, false) => next.area() > best.area(),
+        (best_covers, _) => !best_covers,
     };
-    if w <= 48 && h <= 48 && w * h > bw * bh {
-        return (data_start, w, h);
+    if next_wins {
+        next
+    } else {
+        best
     }
-    if bw > 48 && w < bw {
-        return (data_start, w, h);
-    }
-    current.unwrap()
 }
 
-fn argb_to_bgra(pixels: &[u32], src_w: usize, src_h: usize, target: usize) -> RgbaImage {
-    let mut bgra = vec![0u8; target * target * 4];
-    for y in 0..target {
-        let src_y = (y * src_h) / target;
-        for x in 0..target {
-            let src_x = (x * src_w) / target;
-            let argb = pixels[src_y * src_w + src_x];
-            let dst = (y * target + x) * 4;
-            bgra[dst] = (argb & 0xff) as u8;
-            bgra[dst + 1] = ((argb >> 8) & 0xff) as u8;
-            bgra[dst + 2] = ((argb >> 16) & 0xff) as u8;
-            bgra[dst + 3] = ((argb >> 24) & 0xff) as u8;
-        }
-    }
-    RgbaImage {
-        data: bgra,
-        width: target,
-        height: target,
+fn argb_to_bgra(pixels: &[u32], width: usize, height: usize) -> BgraImage {
+    BgraImage {
+        data: pixels.iter().flat_map(|argb| argb.to_le_bytes()).collect(),
+        width,
+        height,
     }
 }
 
@@ -633,15 +656,15 @@ mod tests {
         }
     }
 
-    fn icon(byte: u8) -> RgbaImage {
-        RgbaImage {
+    fn icon(byte: u8) -> BgraImage {
+        BgraImage {
             data: vec![byte; 4],
             width: 1,
             height: 1,
         }
     }
 
-    fn assert_icon(actual: Option<RgbaImage>, expected_byte: u8) {
+    fn assert_icon(actual: Option<BgraImage>, expected_byte: u8) {
         let actual = actual.expect("expected cached icon");
         assert_eq!(actual.data, vec![expected_byte; 4]);
         assert_eq!((actual.width, actual.height), (1, 1));
@@ -669,6 +692,111 @@ mod tests {
         cache.store(1, "", icon(9));
 
         assert_icon(cache.get(1, ""), 9);
+    }
+
+    #[test]
+    fn icon_cache_keeps_one_icon_per_named_app() {
+        let mut cache = IconCache::default();
+        for window_id in 1..=3 {
+            cache.store(window_id, "Terminal", icon(7));
+        }
+
+        assert!(cache.by_window.is_empty());
+        assert_eq!(cache.by_app.len(), 1);
+    }
+
+    fn wm_icon_property(sizes: &[(usize, usize)]) -> Vec<u32> {
+        sizes
+            .iter()
+            .flat_map(|&(width, height)| {
+                [width as u32, height as u32]
+                    .into_iter()
+                    .chain(std::iter::repeat_n(0, width * height))
+            })
+            .collect()
+    }
+
+    fn truncated_after(sizes: &[(usize, usize)], declared: (usize, usize)) -> Vec<u32> {
+        let mut values = wm_icon_property(sizes);
+        values.extend([declared.0 as u32, declared.1 as u32, 1, 2, 3]);
+        values
+    }
+
+    type PickCase = (&'static str, Vec<u32>, Option<(usize, usize)>);
+
+    #[test]
+    fn pick_icon_table() {
+        let side = APP_ICON_SOURCE_PX;
+        let cases: Vec<PickCase> = vec![
+            ("no property", Vec::new(), None),
+            ("zero size ends the walk", vec![0, 0], None),
+            (
+                "only small icons, the largest wins",
+                wm_icon_property(&[(16, 16), (48, 48), (32, 32)]),
+                Some((48, 48)),
+            ),
+            (
+                "an icon at the source size wins over smaller ones",
+                wm_icon_property(&[(16, 16), (side, side), (48, 48)]),
+                Some((side, side)),
+            ),
+            (
+                "several larger, the smallest that covers wins",
+                wm_icon_property(&[(1024, 1024), (512, 512), (side, side), (64, 64)]),
+                Some((side, side)),
+            ),
+            (
+                "only a larger icon is kept unresized",
+                wm_icon_property(&[(512, 512)]),
+                Some((512, 512)),
+            ),
+            (
+                "non-square below the source size",
+                wm_icon_property(&[(32, 32), (64, 48)]),
+                Some((64, 48)),
+            ),
+            (
+                "non-square that covers beats a bigger square",
+                wm_icon_property(&[(512, 512), (300, side)]),
+                Some((300, side)),
+            ),
+            (
+                "wide but short does not cover",
+                wm_icon_property(&[(1024, 128), (side, side)]),
+                Some((side, side)),
+            ),
+            (
+                "a truncated entry is skipped",
+                truncated_after(&[(32, 32)], (side, side)),
+                Some((32, 32)),
+            ),
+        ];
+        for (label, values, expected) in cases {
+            let picked =
+                pick_icon(&values, APP_ICON_SOURCE_PX).map(|icon| (icon.width, icon.height));
+            assert_eq!(picked, expected, "case: {label}");
+        }
+    }
+
+    #[test]
+    fn extract_x11_icon_hands_the_picked_pixels_over_unresized() {
+        let mut values = wm_icon_property(&[(1, 1)]);
+        values.extend([3, 2, 0x8011_2233, 0, 0, 0, 0, 0xff44_5566]);
+        let reply = GetPropertyReply {
+            format: 32,
+            value: values
+                .iter()
+                .flat_map(|value| value.to_ne_bytes())
+                .collect(),
+            ..Default::default()
+        };
+
+        let image = extract_x11_icon(&reply).expect("an icon");
+
+        assert_eq!((image.width, image.height), (3, 2));
+        assert_eq!(image.data.len(), 3 * 2 * 4);
+        assert_eq!(&image.data[..4], &[0x33, 0x22, 0x11, 0x80]);
+        assert_eq!(&image.data[20..], &[0x66, 0x55, 0x44, 0xff]);
     }
 
     type NextMruCase = (

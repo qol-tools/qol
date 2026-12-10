@@ -10,7 +10,7 @@ use platform::{IconThemePlatform, Themes};
 
 const EXTENSIONS: [&str; 2] = ["png", "svg"];
 
-type Memo = Mutex<HashMap<String, Option<PathBuf>>>;
+type Memo = Mutex<HashMap<(String, u32), Option<PathBuf>>>;
 
 pub struct IconTheme(Themes);
 
@@ -23,16 +23,20 @@ impl IconTheme {
         Self(Themes::from_dirs(theme, bases))
     }
 
-    pub fn find(&self, name: &str) -> Option<PathBuf> {
+    pub fn has(&self, name: &str) -> bool {
+        self.find(name, 0).is_some()
+    }
+
+    pub fn find(&self, name: &str, size: u32) -> Option<PathBuf> {
         let name = name.trim();
         if name.is_empty() {
             return None;
         }
-        self.0.find(strip_image_extension(name))
+        self.0.find(strip_image_extension(name), size)
     }
 }
 
-pub fn icon_path(name: &str) -> Option<PathBuf> {
+pub fn icon_path(name: &str, size: u32) -> Option<PathBuf> {
     let name = name.trim();
     if name.is_empty() {
         return None;
@@ -41,11 +45,12 @@ pub fn icon_path(name: &str) -> Option<PathBuf> {
     if as_path.is_absolute() {
         return (is_renderable(as_path) && as_path.is_file()).then(|| as_path.to_path_buf());
     }
-    if let Some(found) = memo().lock().get(name).cloned() {
+    let key = (name.to_owned(), size);
+    if let Some(found) = memo().lock().get(&key).cloned() {
         return found;
     }
-    let found = shared().find(name);
-    memo().lock().insert(name.to_owned(), found.clone());
+    let found = shared().find(name, size);
+    memo().lock().insert(key, found.clone());
     found
 }
 
