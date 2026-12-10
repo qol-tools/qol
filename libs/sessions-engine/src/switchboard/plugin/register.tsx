@@ -69,6 +69,7 @@ const OLD_LOG_PREFIX = 'sblog'
 const TYPED_TOGGLE = /^\s*qols\s+board\s*$/i
 const SB = 'sb'
 const TYPED_SB = /^\s*sb(?:\s|$)/
+const LEADING_SPACES = /^ +/
 const SB_TIMEOUT_MS = 60_000
 const CLEAR_TYPED_MS = [100, 300, 600]
 const TYPED_SETTLE_MS = 250
@@ -368,10 +369,16 @@ export const typedSince = (dropped: string): TypedSince => boxed => {
   const sent = dropped.replace(PASTE_TAG, '').trim()
   const text = boxed.trimEnd()
   const paste = text.search(PASTED)
-  if (paste === -1) return text.trimStart() === sent ? '' : text.endsWith(`\n${sent}`) ? text.slice(0, -sent.length - 1) : undefined
+  if (paste === -1) {
+    if (text.trimStart() === sent) return ''
+    for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) {
+      if (text.slice(at + 1).replace(LEADING_SPACES, '') === sent) return text.slice(0, at)
+    }
+    return undefined
+  }
   if (draftedAs(text.trimStart(), sent)) return ''
   for (let at = text.indexOf('\n'); at !== -1 && at < paste; at = text.indexOf('\n', at + 1)) {
-    if (draftedAs(text.slice(at + 1), sent)) return text.slice(0, at)
+    if (draftedAs(text.slice(at + 1).replace(LEADING_SPACES, ''), sent)) return text.slice(0, at)
   }
   return undefined
 }
@@ -534,10 +541,13 @@ export const recentWords = (messages: unknown, kept = SAID_KEPT): Said[] => {
   return said.slice(-kept)
 }
 
+export const afterSpace = (text: string): string | undefined => (LEADING_SPACES.test(text) ? text.replace(LEADING_SPACES, '') : undefined)
+
 const TYPED_KEY = /^([a-z0-9][a-z0-9-]*)(?=[: \t])/
 
 const typedTarget = (list: Entry[], text: string): Entry | undefined => {
-  const word = TYPED_KEY.exec(text)?.[1]
+  const command = afterSpace(text)
+  const word = command === undefined ? undefined : TYPED_KEY.exec(command)?.[1]
   return word === undefined ? undefined : reachable(list).find(entry => keyOf(entry) === word)
 }
 
@@ -1220,7 +1230,7 @@ const queueMarks = ($: EngineInterface, list?: Entry[]): void => {
 
 const suggestFork = ($: EngineInterface, list: Entry[]): void => {
   const first = viewedFork === undefined ? reachable(list)[0] : undefined
-  if (first !== undefined) void $.prompt.suggest({ text: `${keyOf(first)} ` }).catch(() => {})
+  if (first !== undefined) void $.prompt.suggest({ text: ` ${keyOf(first)} ` }).catch(() => {})
 }
 
 const isCut = (entry: Entry): boolean => entry.isInterrupted === true && !entry.isDismissed && !entry.isWorking && entry.isDone !== true
@@ -1509,10 +1519,11 @@ const pressRow = async ($: EngineInterface, agentId: string): Promise<void> => {
 const fillWriting = async ($: EngineInterface, list: Entry[], entry: Entry): Promise<void> => {
   const key = keyOf(entry)
   const { text } = await $.prompt.read()
+  const command = afterSpace(text)
   const typed = typedTarget(list, text)
-  const rest = typed !== undefined ? text.slice(keyOf(typed).length).replace(/^[:\s]+/, '') : keysStartingWith(list, text.trim()).length > 0 ? '' : text
-  const filled = `${key} ${rest}`
-  await $.prompt.fill({ text: filled, mode: 'replace', cursor: filled.length, decorations: [{ start: 0, end: key.length, bold: true }] })
+  const rest = typed !== undefined ? (command ?? '').slice(keyOf(typed).length).replace(/^[:\s]+/, '') : command !== undefined && keysStartingWith(list, command.trim()).length > 0 ? '' : (command ?? text)
+  const filled = ` ${key} ${rest}`
+  await $.prompt.fill({ text: filled, mode: 'replace', cursor: filled.length, decorations: [{ start: 1, end: key.length + 1, bold: true }] })
   await writeToTyped($, entry)
 }
 
@@ -3526,8 +3537,9 @@ export const closeFork = async ($: EngineInterface): Promise<string> => {
 
 const dropTypedKey = async ($: EngineInterface, key: string): Promise<void> => {
   const { text } = await $.prompt.read().catch(() => ({ text: '' }))
-  if (TYPED_KEY.exec(text)?.[1] !== key) return
-  await $.prompt.fill({ text: text.slice(key.length).replace(/^[:\s]+/, ''), mode: 'replace' }).catch(() => undefined)
+  const command = afterSpace(text)
+  if (command === undefined || TYPED_KEY.exec(command)?.[1] !== key) return
+  await $.prompt.fill({ text: command.slice(key.length).replace(/^[:\s]+/, ''), mode: 'replace' }).catch(() => undefined)
 }
 
 const choiceShape = (one: unknown): one is ModelChoice =>
@@ -3655,7 +3667,10 @@ const settingTrees = async ($: EngineInterface, text: string): Promise<SettingTr
   ]
 }
 
-const treesAt = async ($: EngineInterface, text: string): Promise<SettingTree[]> => [{ lead: SB, commands: tree.commands }, ...(await settingTrees($, text).catch(() => []))]
+const treesAt = async ($: EngineInterface, text: string): Promise<SettingTree[]> => [
+  ...(afterSpace(text) === undefined ? [] : [{ lead: SB, commands: tree.commands }]),
+  ...(await settingTrees($, text).catch(() => [])),
+]
 
 export const withChoice = async <T extends { agentId?: string; model: string; effort?: string | number }>($: EngineInterface, e: T): Promise<T> => {
   const agentId = e.agentId
@@ -5409,16 +5424,17 @@ export const register: Register = on => {
     if (e.command !== undefined || e.isMeta === true || !TYPED_ORIGINS.includes(e.origin.kind)) return next(e)
     await clearHookSaid($).catch(() => undefined)
     const viewing = viewedFork
-    if (TYPED_SB.test(e.text)) {
+    const command = afterSpace(e.text)
+    if (command !== undefined && TYPED_SB.test(command)) {
       if (tree.commands.length === 0) await loadTree($)
-      const at = sbAt(tree.commands, `${e.text.trim()} `)
+      const at = sbAt(tree.commands, `${command.trim()} `)
       if (at !== undefined && (at.missing === undefined || at.path.length > 0)) {
         clearBox($, typedSince(e.text))
-        return dropAs(await runSb($, e.text))
+        return dropAs(await runSb($, command))
       }
     }
     const typed = await ensureLoaded($)
-      .then(async () => toFork(await boardNow($), e.text, viewing === undefined))
+      .then(async () => (command === undefined ? undefined : toFork(await boardNow($), command, viewing === undefined)))
       .catch(() => undefined)
     if (TYPED_TOGGLE.test(e.text)) {
       isAutoOpenPending = false
@@ -5502,7 +5518,7 @@ export const register: Register = on => {
       const rows = sbCompletions(one.commands, e.text, e.start, e.token, one.lead)
       if (rows.length > 0) return { suggestions: [...own.suggestions, ...rows] }
     }
-    if (viewedFork !== undefined || e.text.slice(0, e.start).trim() !== '') return own
+    if (viewedFork !== undefined || afterSpace(e.text.slice(0, e.start)) !== '') return own
     try {
       await ensureLoaded($)
       const mine = keyCompletions(await boardNow($), e.token)
@@ -5523,15 +5539,16 @@ export const register: Register = on => {
         return { text: sb, cursor: sb.length, decorations: hint === undefined ? [] : [hint] }
       }
       const list = await boardNow($)
-      const current = e.text.trim()
-      const isKeyOnly = e.text === '' || (e.text === `${current} ` && reachable(list).some(entry => keyOf(entry) === current))
+      const command = afterSpace(e.text)
+      const current = (command ?? '').trim()
+      const isKeyOnly = e.text.trim() === '' || (command === `${current} ` && reachable(list).some(entry => keyOf(entry) === current))
       const key = isKeyOnly && isMain ? nextKey(list, current, e.key?.shift === true ? -1 : 1) : undefined
       if (key !== undefined) {
         await writeToSoon($, reachable(list).find(entry => keyOf(entry) === key))
         const coming = nextKey(list, key, e.key?.shift === true ? -1 : 1)
         const upcoming = reachable(list).find(entry => keyOf(entry) === coming)
         if (upcoming !== undefined) warmSaid($, upcoming.agentId)
-        return { text: `${key} `, cursor: key.length + 1, decorations: [{ start: 0, end: key.length, bold: true }] }
+        return { text: ` ${key} `, cursor: key.length + 2, decorations: [{ start: 1, end: key.length + 1, bold: true }] }
       }
     }
     const after = await next(e)
@@ -5549,10 +5566,12 @@ export const register: Register = on => {
       }
       const list = await boardNow($)
       const target = typedTarget(list, after.text)
-      if (isMain && target === undefined) warmTyped($, list, after.text)
+      const command = afterSpace(after.text)
+      if (isMain && target === undefined && command !== undefined) warmTyped($, list, command)
       if (isMain) await writeToTyped($, target)
-      if (target === undefined) return after
-      return { ...after, decorations: [...(after.decorations ?? []), { start: 0, end: keyOf(target).length, bold: true }] }
+      if (target === undefined || command === undefined) return after
+      const start = after.text.length - command.length
+      return { ...after, decorations: [...(after.decorations ?? []), { start, end: start + keyOf(target).length, bold: true }] }
     } catch {
       return after
     }
@@ -5888,7 +5907,7 @@ export const register: Register = on => {
   on('prompt.suggest', { origin: { kind: 'suggestion' } }, async ($, e, next) => {
     if (viewedFork !== undefined) return next(e)
     const first = reachable(await boardNow($))[0]
-    return first === undefined ? next(e) : next({ ...e, text: `${keyOf(first)} ` })
+    return first === undefined ? next(e) : next({ ...e, text: ` ${keyOf(first)} ` })
   }).catch(($, e, next) => (next.called ? { isShown: false } : next(e)))
 
   on('session.append', async ($, e, next) => {
