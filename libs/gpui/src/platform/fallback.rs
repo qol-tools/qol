@@ -85,6 +85,13 @@ pub(crate) fn monitor_scale(_monitor: &gpui::Bounds<gpui::Pixels>) -> f32 {
     1.0
 }
 
+pub(crate) fn holding_scale(
+    _window: &gpui::Window,
+    monitor: &crate::monitor::ActiveMonitor,
+) -> f32 {
+    monitor.scale()
+}
+
 pub(crate) fn monitor_holding(
     window: &gpui::Window,
     _point: gpui::Point<gpui::Pixels>,

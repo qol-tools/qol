@@ -185,6 +185,26 @@ impl ActiveMonitor {
             size(px(self.inner.width), px(self.inner.height)),
         )
     }
+
+    pub fn holding(window: &Window, cx: &App) -> Option<ActiveMonitor> {
+        let monitors = MonitorTracker::start(cx).all_monitors_or_snapshot();
+        let logical: Vec<Bounds<Pixels>> = monitors
+            .iter()
+            .map(|monitor| {
+                divided(
+                    monitor.bounds(),
+                    crate::platform::holding_scale(window, monitor),
+                )
+            })
+            .collect();
+        let index = holding_index(&logical, window.bounds().center())?;
+        monitors.into_iter().nth(index)
+    }
+}
+
+fn holding_index(logical: &[Bounds<Pixels>], point: Point<Pixels>) -> Option<usize> {
+    let nearest = crate::placement::nearest_monitor(logical, point)?;
+    logical.iter().position(|monitor| *monitor == nearest)
 }
 
 pub(crate) fn divided(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
@@ -392,7 +412,7 @@ pub(crate) fn windowed_area(
 #[cfg(test)]
 mod tests {
     use super::{
-        active_first_monitor, cached_first_monitor, divided, focus_first_monitor,
+        active_first_monitor, cached_first_monitor, divided, focus_first_monitor, holding_index,
         resolve_cursor_snapshot, validate_cursor_anchor, windowed_area, ActiveMonitor,
         CursorAnchorError,
     };
@@ -407,6 +427,42 @@ mod tests {
         assert_eq!(
             windowed_area(monitor, monitor, px(1.0)),
             Bounds::new(point(px(0.0), px(0.0)), size(px(1400.0), px(899.0)))
+        );
+    }
+
+    #[test]
+    fn holding_index_picks_the_monitor_under_or_nearest_the_point() {
+        let left = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
+        let right = Bounds::new(point(px(1920.0), px(0.0)), size(px(1920.0), px(1080.0)));
+        let monitors = [left, right];
+        let cases = [
+            ("inside the first", point(px(100.0), px(100.0)), Some(0)),
+            ("inside the second", point(px(2500.0), px(500.0)), Some(1)),
+            ("on the shared edge", point(px(1920.0), px(500.0)), Some(1)),
+            ("past the right edge", point(px(5000.0), px(500.0)), Some(1)),
+            ("left of everything", point(px(-300.0), px(500.0)), Some(0)),
+            ("below everything", point(px(100.0), px(2000.0)), Some(0)),
+        ];
+        for (name, at, expected) in cases {
+            assert_eq!(holding_index(&monitors, at), expected, "{name}");
+        }
+        assert_eq!(holding_index(&[], point(px(0.0), px(0.0))), None);
+    }
+
+    #[test]
+    fn holding_index_works_on_scaled_logical_bounds() {
+        let native = [monitor(0.0), monitor(1920.0)];
+        let logical: Vec<_> = native
+            .iter()
+            .map(|monitor| divided(ActiveMonitor::from_bounds(*monitor).bounds(), 2.0))
+            .collect();
+        assert_eq!(
+            holding_index(&logical, point(px(1200.0), px(300.0))),
+            Some(1)
+        );
+        assert_eq!(
+            holding_index(&logical, point(px(300.0), px(300.0))),
+            Some(0)
         );
     }
 

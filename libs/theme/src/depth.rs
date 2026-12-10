@@ -97,6 +97,7 @@ pub const SHADOW_RAISED: Shadow = [
 ];
 
 pub const SHADE_WELL: u32 = translucent(0x000000, Alpha::Wash);
+pub const SHADE_PICTURE: u32 = translucent(0x000000, Alpha::Halo);
 
 pub const fn clear(rgb: u32) -> u32 {
     rgb << 8

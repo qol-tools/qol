@@ -17,7 +17,7 @@ use macos as imp;
 use windows as imp;
 
 pub(crate) use imp::{
-    display_scale_factor, monitor_holding, monitor_scale, native_readback_position,
+    display_scale_factor, holding_scale, monitor_holding, monitor_scale, native_readback_position,
     native_scale_for, readback_matches, DRAWS_RESIZE_ZONES, GLYPH_STEPS_PER_PIXEL,
     RESIZE_BY_WINDOW_MANAGER,
 };
