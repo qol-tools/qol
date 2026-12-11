@@ -1,4 +1,5 @@
 mod doctor;
+mod fullscreen_pin;
 mod glide;
 mod monitor_move;
 mod scripts;
