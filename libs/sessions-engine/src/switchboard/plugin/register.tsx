@@ -6798,7 +6798,8 @@ export const register: Register = on => {
       : labelled('limits', [limitsText(limitsOf(undefined))])
     const selfWindows = windowsOfUsage(usage?.rateLimits ?? [])
     const selfContext = usage !== undefined && usage.context.tokens > 0 && usage.context.window > 0 ? (usage.context.tokens / usage.context.window) * 100 : undefined
-    const hasSelfTags = self !== undefined && (self.model !== undefined || self.folder !== undefined || (hasAccounts && known.switchboard !== undefined) || selfContext !== undefined || selfWindows.length > 0 || usage?.cost !== undefined)
+    const selfTokens = usage !== undefined && usage.context.tokens > 0 && selfContext === undefined ? usage.context.tokens : undefined
+    const hasSelfTags = self !== undefined && (self.model !== undefined || self.folder !== undefined || (hasAccounts && known.switchboard !== undefined) || selfContext !== undefined || selfTokens !== undefined || selfWindows.length > 0 || usage?.cost !== undefined)
     const selfFoot =
       self === undefined ? undefined : (
         <Box key="session-switchboard" flexDirection="column" backgroundColor={FORK_GROUND}>
@@ -6834,6 +6835,7 @@ export const register: Register = on => {
                     {'   '}
                   </Text>
                 )}
+                {selfTokens !== undefined && <Text dimColor>{`${tokensText(selfTokens)} tokens   `}</Text>}
                 {selfWindows.map(one => (
                   <Text key={`meter-${one.kind}`}>
                     <Text dimColor>{`${shortLimitWord(one.kind)} `}</Text>

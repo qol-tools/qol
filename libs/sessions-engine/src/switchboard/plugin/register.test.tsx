@@ -8212,7 +8212,9 @@ test("the switchboard in view shows its own row with each account's limits over 
   on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
   on('session.model', () => ({ value: 'claude-sonnet-4-6' }))
   on('session.cwd', () => ({ value: '/home/me/switchboard' }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 24_100, window: 200_000, percent: 12 }, rateLimits: [{ kind: 'five_hour', percentUsed: 34, resetsAt: new Date(1_800_000_000_000 + 2 * 3_600_000).toISOString() }, { kind: 'seven_day', percentUsed: 91 }], cost: { usd: 1.5 } } }))
+  const fullUsage = { startedAt: 0, context: { tokens: 24_100, window: 200_000, percent: 12 }, rateLimits: [{ kind: 'five_hour', percentUsed: 34, resetsAt: new Date(1_800_000_000_000 + 2 * 3_600_000).toISOString() }, { kind: 'seven_day', percentUsed: 91 }], cost: { usd: 1.5 } }
+  let usageNow: object = fullUsage
+  on('session.usage', () => ({ value: usageNow }))
   on('agent.list', () => ({ value: [{ id: 'a1', label: 'Working', description: 'one-fork: one', model: 'claude-sonnet-4-6', cwd: '/w/qol', tokenCount: 50_000, contextWindowSize: 200_000, lastRequest: { at: 1_800_000_000_000 - 60_000 } }] }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a1', 'one-fork: one')
@@ -8225,11 +8227,18 @@ test("the switchboard in view shows its own row with each account's limits over 
     '─'.repeat(60),
   ])
   expect((await ui.findAll({ type: 'Text', text: ' 91%' })).map((one: any) => one.props.color)).toContain('error')
-  expect((await ui.find({ key: 'title-switchboard' }))?.props.backgroundColor).toBe('#1a1b20')
+  await ui.unmount()
+  usageNow = { startedAt: 0, context: { tokens: 24_100, window: 0 }, rateLimits: [], cost: { usd: 1.5 } }
+  const noWindow = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
+  expect((await boardLines(noWindow)).find(line => line.startsWith('Sonnet 4.6'))).toBe('Sonnet 4.6me/switchboard  24.1k tokens   $1.50')
+  await noWindow.unmount()
+  usageNow = fullUsage
+  const again = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
+  expect((await again.find({ key: 'title-switchboard' }))?.props.backgroundColor).toBe('#1a1b20')
   await $.prompt.change({ origin: { kind: 'composer' }, text: ' one-fork ', cursor: 10 })
   await settle()
-  const fork = await boardLines(ui)
+  const fork = await boardLines(again)
   expect(fork).not.toContain('writing to  ● switchboard  idle')
   expect(fork.find(line => line.includes('ctx '))).toMatch(/ctx ▰▱▱▱ 25%   5h ▰▱▱▱ 34%   wk ▰▰▰▰ 91%   1m ago$/)
-  await ui.unmount()
+  await again.unmount()
 })
