@@ -7,12 +7,15 @@ use std::time::Instant;
 
 use futures::channel::mpsc as async_mpsc;
 use futures::StreamExt;
-use gpui::{App, Application, AsyncApp};
+use gpui::{App, AppContext, Application, AsyncApp};
 use qol_gpui::monitor::MonitorTracker;
+use qol_gpui::settings_panel::SettingsRuntime;
 
 use crate::ui::Viewer;
+use crate::PLUGIN_ID;
 
 const APP_ID: &str = "qol-tray-image-viewer";
+const SETTINGS_HEADING: &str = "Image Viewer Settings";
 
 pub fn should_run_daemon(args: &[String]) -> bool {
     should_run_daemon_with_env(
@@ -32,12 +35,13 @@ pub fn run() {
         qol_runtime::probe!("IMAGE_VIEWER_DAEMON_EXIT", "reason=listener-unavailable");
         return;
     }
+    let config = crate::config::load();
 
     Application::new().run(move |cx: &mut App| {
         qol_gpui::fonts::install(cx);
         qol_gpui::platform::set_accessory_policy();
         qol_gpui::keepalive::open_keepalive(cx, Some(APP_ID));
-        let viewer = Rc::new(RefCell::new(Viewer::new(MonitorTracker::start(cx))));
+        let viewer = Rc::new(RefCell::new(Viewer::new(MonitorTracker::start(cx), config)));
         spawn_command_loop(rx, viewer, cx);
         qol_runtime::probe!("IMAGE_VIEWER_DAEMON_APP", "state=ready");
     });
@@ -85,6 +89,22 @@ fn spawn_command_loop(
                         break;
                     }
                 }
+                daemon::Command::Reload => {
+                    let config = cx.background_spawn(async { crate::config::load() }).await;
+                    qol_runtime::probe!("IMAGE_VIEWER_CMD", "action=reload");
+                    let viewer = viewer.clone();
+                    if cx
+                        .update(move |cx| viewer.borrow_mut().set_config(config, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                daemon::Command::Settings => {
+                    let tracker = viewer.borrow().tracker();
+                    cx.spawn(async move |cx: &mut AsyncApp| open_settings(tracker, cx).await)
+                        .detach();
+                }
                 daemon::Command::Theme => {
                     if cx.update(|cx| cx.refresh_windows()).is_err() {
                         break;
@@ -99,6 +119,22 @@ fn spawn_command_loop(
         let _ = cx.update(|app| app.quit());
     })
     .detach();
+}
+
+async fn open_settings(tracker: MonitorTracker, cx: &AsyncApp) {
+    let opened = qol_gpui::settings_panel::open_plugin_settings(
+        PLUGIN_ID,
+        SETTINGS_HEADING,
+        crate::config::contract(),
+        tracker,
+        SettingsRuntime::empty(),
+        cx,
+    )
+    .await;
+    match opened {
+        Ok(()) => qol_runtime::probe!("IMAGE_VIEWER_SETTINGS", "result=shown"),
+        Err(error) => log::warn!("the settings panel could not open: {error:#}"),
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,131 @@
+schema_version = 1
+title = "Image Viewer"
+description = "Look through pictures, one folder at a time."
+
+[section.keys]
+label = "Keys"
+description = "The keys the viewer window answers."
+
+[section.wheel]
+label = "Mouse wheel"
+description = "What turning the wheel over a picture does."
+
+[field.keys_previous]
+type = "string_array"
+config_key = "keys.previous"
+label = "Previous picture"
+description = "Keys that step back to the previous picture, such as Left or Ctrl+Left."
+section = "keys"
+card_description = "Keys that step back."
+item_label = "key"
+placeholder = "e.g. Left"
+default = ["Left", "PageUp"]
+
+[field.keys_next]
+type = "string_array"
+config_key = "keys.next"
+label = "Next picture"
+description = "Keys that step on to the next picture, such as Right or Ctrl+Right."
+section = "keys"
+card_description = "Keys that step on."
+item_label = "key"
+placeholder = "e.g. Right"
+default = ["Right", "PageDown"]
+
+[field.keys_zoom_in]
+type = "string_array"
+config_key = "keys.zoom_in"
+label = "Zoom in"
+description = "Keys that zoom in on the middle of the window. Write + as Plus."
+section = "keys"
+card_description = "Keys that zoom in."
+item_label = "key"
+placeholder = "e.g. Plus"
+default = ["Plus", "="]
+
+[field.keys_zoom_out]
+type = "string_array"
+config_key = "keys.zoom_out"
+label = "Zoom out"
+description = "Keys that zoom out from the middle of the window."
+section = "keys"
+card_description = "Keys that zoom out."
+item_label = "key"
+placeholder = "e.g. -"
+default = ["-"]
+
+[field.keys_fit]
+type = "string_array"
+config_key = "keys.fit"
+label = "Fit or 100%"
+description = "Keys that switch between fitting the picture to the window and showing it at 100%."
+section = "keys"
+card_description = "Keys that switch fit and 100%."
+item_label = "key"
+placeholder = "e.g. 0"
+default = ["0"]
+
+[field.keys_close]
+type = "string_array"
+config_key = "keys.close"
+label = "Close"
+description = "Keys that close the viewer window."
+section = "keys"
+card_description = "Keys that close the window."
+item_label = "key"
+placeholder = "e.g. Escape"
+default = ["Escape"]
+
+[field.wheel_plain]
+type = "select"
+config_key = "wheel.plain"
+label = "Wheel"
+description = "What the wheel does on its own. Scrolling moves a picture that is larger than the window."
+section = "wheel"
+card_description = "The wheel on its own."
+default = "scroll"
+options = ["scroll", "scroll_sideways", "zoom", "step", "nothing"]
+
+[field.wheel_plain.option_labels]
+scroll = "Scroll"
+scroll_sideways = "Scroll sideways"
+zoom = "Zoom at the pointer"
+step = "Previous and next picture"
+nothing = "Nothing"
+
+[field.wheel_ctrl]
+type = "select"
+config_key = "wheel.ctrl"
+label = "Ctrl+wheel"
+description = "What the wheel does while Ctrl is held, or Cmd on macOS."
+section = "wheel"
+card_description = "The wheel with Ctrl held."
+default = "zoom"
+options = ["scroll", "scroll_sideways", "zoom", "step", "nothing"]
+
+[field.wheel_ctrl.option_labels]
+scroll = "Scroll"
+scroll_sideways = "Scroll sideways"
+zoom = "Zoom at the pointer"
+step = "Previous and next picture"
+nothing = "Nothing"
+
+[field.wheel_shift]
+type = "select"
+config_key = "wheel.shift"
+label = "Shift+wheel"
+description = "What the wheel does while Shift is held."
+section = "wheel"
+card_description = "The wheel with Shift held."
+default = "scroll_sideways"
+options = ["scroll", "scroll_sideways", "zoom", "step", "nothing"]
+
+[field.wheel_shift.option_labels]
+scroll = "Scroll"
+scroll_sideways = "Scroll sideways"
+zoom = "Zoom at the pointer"
+step = "Previous and next picture"
+nothing = "Nothing"
+
+[window]
+title_bar = true

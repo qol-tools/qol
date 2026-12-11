@@ -4,17 +4,22 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 use qol_gpui::image::decode::{decode_file, DecodedImage, MAX_DECODE_EDGE};
 use qol_gpui::kit::{kit, Chip, Kit, NoticeTone};
-use qol_gpui::picture::{clamp_pan, picture_area, PictureRoom, Zoom};
+use qol_gpui::picture::wheel::{notches, scroll_offset, sideways};
+use qol_gpui::picture::{clamp_pan, picture_area, scrolled_pan, zoomed_pan, PictureRoom, Zoom};
+use qol_gpui::scroll_list::accumulate_steps;
 use qol_gpui::surface::SurfaceDismisser;
 use qol_gpui::Key;
 
-use super::keys::{viewer_key, ViewerKey};
+use super::keys::{KeyBindings, ViewerKey};
 use super::pictures::Pictures;
+use super::wheel::{wheel_action, wheel_key};
 use super::window_title;
 use crate::album::Album;
+use crate::config::{ViewerConfig, WheelAction, WheelConfig};
 
 #[derive(Clone, Copy)]
 struct PanDrag {
@@ -30,6 +35,9 @@ pub(crate) struct ViewerView {
     pan: Point<Pixels>,
     room: PictureRoom,
     drag: Option<PanDrag>,
+    keys: KeyBindings,
+    wheel: WheelConfig,
+    wheeled: f32,
     opened_at: Option<Instant>,
     dismisser: SurfaceDismisser,
     focus_handle: FocusHandle,
@@ -38,6 +46,7 @@ pub(crate) struct ViewerView {
 impl ViewerView {
     pub(crate) fn new(
         album: Album,
+        config: &ViewerConfig,
         opened_at: Instant,
         dismisser: SurfaceDismisser,
         cx: &mut Context<Self>,
@@ -53,14 +62,24 @@ impl ViewerView {
             displayed: None,
             zoom: Zoom::Fit,
             pan: Point::default(),
-            room: Rc::new(Cell::new(Size::default())),
+            room: Rc::new(Cell::new(Bounds::default())),
             drag: None,
+            keys: KeyBindings::new(&config.keys),
+            wheel: config.wheel,
+            wheeled: 0.0,
             opened_at: Some(opened_at),
             dismisser,
             focus_handle: cx.focus_handle(),
         };
         view.ensure_loaded(None, cx);
         view
+    }
+
+    pub(crate) fn set_config(&mut self, config: &ViewerConfig, cx: &mut Context<Self>) {
+        self.keys = KeyBindings::new(&config.keys);
+        self.wheel = config.wheel;
+        self.wheeled = 0.0;
+        cx.notify();
     }
 
     pub(crate) fn show_album(
@@ -90,6 +109,7 @@ impl ViewerView {
         self.zoom = Zoom::Fit;
         self.pan = Point::default();
         self.drag = None;
+        self.wheeled = 0.0;
     }
 
     fn retitle(&self, window: &mut Window) {
@@ -186,38 +206,96 @@ impl ViewerView {
         cx.notify();
     }
 
-    fn zoom_by(&mut self, zoom_in: bool, cx: &mut Context<Self>) {
+    fn zoom_by(&mut self, zoom_in: bool, anchor: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(source) = self.displayed_source() else {
             return;
         };
         let room = self.room_extent();
-        self.zoom = if zoom_in {
+        let zoom = if zoom_in {
             self.zoom.zoomed_in(source, room)
         } else {
             self.zoom.zoomed_out(source, room)
         };
-        self.pan = Point::default();
+        self.zoom_to(source, zoom, anchor, cx);
+    }
+
+    fn zoom_to(
+        &mut self,
+        source: (f32, f32),
+        zoom: Zoom,
+        anchor: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let room = self.room.get().size;
+        let pan = zoomed_pan(source, room, self.zoom, self.pan, zoom, anchor);
+        if zoom == self.zoom && pan == self.pan {
+            return;
+        }
+        self.zoom = zoom;
+        self.pan = pan;
         cx.notify();
+    }
+
+    fn room_middle(&self) -> Point<Pixels> {
+        let room = self.room.get().size;
+        point(room.width / 2.0, room.height / 2.0)
     }
 
     fn toggle_fit(&mut self, cx: &mut Context<Self>) {
-        self.zoom = self.zoom.toggled_actual();
-        self.pan = Point::default();
-        cx.notify();
+        let Some(source) = self.displayed_source() else {
+            return;
+        };
+        let middle = self.room_middle();
+        self.zoom_to(source, self.zoom.toggled_actual(), middle, cx);
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = viewer_key(&event.keystroke.key, &event.keystroke.modifiers) else {
+        let Some(key) = self.keys.command(&event.keystroke) else {
             return;
         };
         cx.stop_propagation();
+        let middle = self.room_middle();
         match key {
             ViewerKey::Previous => self.step(false, window, cx),
             ViewerKey::Next => self.step(true, window, cx),
-            ViewerKey::ZoomIn => self.zoom_by(true, cx),
-            ViewerKey::ZoomOut => self.zoom_by(false, cx),
+            ViewerKey::ZoomIn => self.zoom_by(true, middle, cx),
+            ViewerKey::ZoomOut => self.zoom_by(false, middle, cx),
             ViewerKey::ToggleFit => self.toggle_fit(cx),
             ViewerKey::Close => self.dismisser.dismiss(cx),
+        }
+    }
+
+    fn on_wheel(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match wheel_action(&self.wheel, &event.modifiers) {
+            WheelAction::Nothing => {}
+            WheelAction::Scroll => self.scroll_by(scroll_offset(&event.delta), cx),
+            WheelAction::ScrollSideways => {
+                self.scroll_by(sideways(scroll_offset(&event.delta)), cx)
+            }
+            WheelAction::Zoom => {
+                let steps = accumulate_steps(&mut self.wheeled, notches(&event.delta));
+                if steps != 0 {
+                    let anchor = event.position - self.room.get().origin;
+                    self.zoom_by(steps > 0, anchor, cx);
+                }
+            }
+            WheelAction::Step => {
+                let steps = accumulate_steps(&mut self.wheeled, notches(&event.delta));
+                if steps != 0 {
+                    self.step(steps < 0, window, cx);
+                }
+            }
+        }
+    }
+
+    fn scroll_by(&mut self, offset: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(source) = self.displayed_source() else {
+            return;
+        };
+        let pan = scrolled_pan(source, self.room.get().size, self.zoom, self.pan, offset);
+        if pan != self.pan {
+            self.pan = pan;
+            cx.notify();
         }
     }
 
@@ -240,7 +318,7 @@ impl ViewerView {
             return;
         };
         let wanted = drag.pan_before + (event.position - drag.grabbed_at);
-        let pan = clamp_pan(source, self.room.get(), self.zoom, wanted);
+        let pan = clamp_pan(source, self.room.get().size, self.zoom, wanted);
         if pan != self.pan {
             self.pan = pan;
             cx.notify();
@@ -259,7 +337,7 @@ impl ViewerView {
     }
 
     fn room_extent(&self) -> (f32, f32) {
-        let room = self.room.get();
+        let room = self.room.get().size;
         (f32::from(room.width), f32::from(room.height))
     }
 
@@ -305,6 +383,7 @@ impl ViewerView {
             .on_mouse_move(cx.listener(Self::drag_to))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
+            .on_scroll_wheel(cx.listener(Self::on_wheel))
             .child(body)
     }
 
@@ -317,12 +396,29 @@ impl ViewerView {
         if let Some(decoded) = shown.filter(|_| room.0 > 0.0 && room.1 > 0.0) {
             readout = readout.child(kit.readout_value(self.zoom.readout(source_of(decoded), room)));
         }
+        let step = self.hint_keys([ViewerKey::Previous, ViewerKey::Next], WheelAction::Step);
+        let zoom = self.hint_keys([ViewerKey::ZoomIn, ViewerKey::ZoomOut], WheelAction::Zoom);
+        let fit = self.keys.first(ViewerKey::ToggleFit);
+        let close = self.keys.first(ViewerKey::Close);
         kit.hint_bar()
-            .child(kit.hint_keys(&[Key::LEFT, Key::RIGHT], "step"))
-            .child(kit.hint_keys(&[Key::symbol('+'), Key::symbol('-')], "zoom"))
-            .child(kit.hint(Key::symbol('0'), "fit"))
-            .child(kit.hint(Key::ESC, "close"))
+            .when(!step.is_empty(), |bar| {
+                bar.child(kit.hint_keys(&step, "step"))
+            })
+            .when(!zoom.is_empty(), |bar| {
+                bar.child(kit.hint_keys(&zoom, "zoom"))
+            })
+            .when_some(fit, |bar, key| bar.child(kit.hint(key, "fit")))
+            .when_some(close, |bar, key| bar.child(kit.hint(key, "close")))
             .child(readout)
+    }
+
+    fn hint_keys(&self, commands: [ViewerKey; 2], wheel: WheelAction) -> Vec<Key> {
+        commands
+            .into_iter()
+            .map(|command| self.keys.first(command))
+            .chain([wheel_key(&self.wheel, wheel)])
+            .flatten()
+            .collect()
     }
 }
 

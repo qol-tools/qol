@@ -37,8 +37,8 @@ mod tests {
         assert!(manifest.capabilities.doctor);
         assert_eq!(
             manifest.catalog_runtime_args("settings"),
-            None,
-            "the viewer has no settings"
+            Some(vec!["settings".to_string()]),
+            "the settings action runs the settings command"
         );
     }
 

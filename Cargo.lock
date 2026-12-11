@@ -6991,6 +6991,8 @@ dependencies = [
  "futures",
  "gpui",
  "log",
+ "qol-apps",
+ "qol-config",
  "qol-conventions",
  "qol-gpui",
  "qol-headless",

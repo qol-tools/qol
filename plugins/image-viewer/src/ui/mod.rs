@@ -1,6 +1,7 @@
 mod keys;
 mod pictures;
 mod view;
+mod wheel;
 
 use std::time::Instant;
 
@@ -11,6 +12,7 @@ use qol_gpui::surface::{OpenedSurface, Surface, SurfaceDismisser, SurfaceKind, W
 use qol_gpui::window::MonitorKey;
 
 use crate::album::Album;
+use crate::config::ViewerConfig;
 use view::ViewerView;
 
 const APP_NAME: &str = "Image Viewer";
@@ -21,25 +23,50 @@ const AREA_SHARE: f32 = 0.9;
 
 pub(crate) struct Viewer {
     tracker: MonitorTracker,
+    config: ViewerConfig,
     opened: Option<OpenedSurface<ViewerView>>,
+    opened_with_title_bar: bool,
 }
 
 impl Viewer {
-    pub(crate) fn new(tracker: MonitorTracker) -> Self {
+    pub(crate) fn new(tracker: MonitorTracker, config: ViewerConfig) -> Self {
         Self {
             tracker,
+            opened_with_title_bar: config.title_bar,
+            config,
             opened: None,
         }
+    }
+
+    pub(crate) fn tracker(&self) -> MonitorTracker {
+        self.tracker.clone()
+    }
+
+    pub(crate) fn set_config(&mut self, config: ViewerConfig, cx: &mut App) {
+        if let Some(opened) = self.opened.as_ref() {
+            let shown = config.clone();
+            opened.update_view(cx, move |view, _window, cx| view.set_config(&shown, cx));
+        }
+        self.config = config;
     }
 
     pub(crate) fn open(&mut self, request: OpenRequest, received: Instant, cx: &mut App) {
         let monitor = self.monitor_for(request.monitor);
         let album = Album::new(request.path, request.images);
+        if self.opened_with_title_bar != self.config.title_bar {
+            self.close_window(cx);
+        }
         if self.reuse_window(&album, received, monitor.as_ref(), cx) {
             return;
         }
         self.opened = None;
         self.create_window(album, received, monitor, cx);
+    }
+
+    fn close_window(&mut self, cx: &mut App) {
+        if let Some(opened) = self.opened.take() {
+            opened.update_view(cx, |_view, window, _cx| window.remove_window());
+        }
     }
 
     fn monitor_for(&self, area: Option<MonitorArea>) -> Option<ActiveMonitor> {
@@ -91,15 +118,16 @@ impl Viewer {
         let (width, height) = window_size(monitor.as_ref().map(monitor_area));
         let surface = Surface::new(SurfaceKind::Panel)
             .title(window_title(&album.file_name()))
-            .title_bar(true)
+            .title_bar(self.config.title_bar)
             .retain_on_dismiss()
             .remember(WindowMemory::size_and_place(MEMORY_KEY))
             .size(size(px(width), px(height)))
             .min_size(size(px(MIN_SIZE.0), px(MIN_SIZE.1)));
+        let config = self.config.clone();
         let build = move |dismisser: SurfaceDismisser,
                           _window: &mut Window,
                           cx: &mut Context<ViewerView>| {
-            ViewerView::new(album, received, dismisser, cx)
+            ViewerView::new(album, &config, received, dismisser, cx)
         };
         let opened = match monitor.as_ref() {
             Some(monitor) => surface.show_focused_on(monitor, cx, build),
@@ -109,6 +137,7 @@ impl Viewer {
             Ok(opened) => {
                 cx.activate(true);
                 self.opened = Some(opened);
+                self.opened_with_title_bar = self.config.title_bar;
                 qol_runtime::probe!("IMAGE_VIEWER_OPEN", "stage=presented reused=false");
             }
             Err(error) => log::warn!("the image viewer window could not open: {error:#}"),

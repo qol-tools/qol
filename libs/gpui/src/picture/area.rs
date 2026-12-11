@@ -1,16 +1,14 @@
 use std::sync::Arc;
 
 use gpui::prelude::*;
-use gpui::{
-    canvas, fill, rgba, Bounds, ContentMask, Corners, Div, Pixels, Point, RenderImage, Size,
-};
+use gpui::{canvas, fill, rgba, Bounds, ContentMask, Corners, Div, Pixels, Point, RenderImage};
 
 use super::checker::checker_squares;
 use super::layout::picture_layout;
 use super::zoom::Zoom;
 use crate::kit::kit;
 
-pub type PictureRoom = std::rc::Rc<std::cell::Cell<Size<Pixels>>>;
+pub type PictureRoom = std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>;
 
 pub fn picture_area(
     image: Arc<RenderImage>,
@@ -25,8 +23,8 @@ pub fn picture_area(
     kit.picture_ground().child(
         canvas(
             move |bounds, window, _| {
-                if room.get() != bounds.size {
-                    room.set(bounds.size);
+                if room.get() != bounds {
+                    room.set(bounds);
                     window.on_next_frame(|window, _| window.refresh());
                 }
             },

@@ -14,6 +14,8 @@ const CONFIG: DaemonConfig = DaemonConfig {
 
 pub(crate) enum Command {
     Open(OpenRequest),
+    Reload,
+    Settings,
     Theme,
     Kill,
 }
@@ -31,6 +33,8 @@ pub(crate) fn cleanup() {
 fn parse_request(request: &DaemonRequest) -> ReadResult<Command> {
     match request.action.as_str() {
         VIEW_ACTION => parse_open(&request.input),
+        "reload" => ReadResult::Command(Command::Reload),
+        "settings" => ReadResult::Command(Command::Settings),
         "ping" => ReadResult::Handled,
         "kill" => ReadResult::Command(Command::Kill),
         theme if theme == "theme" || theme.starts_with("theme ") => {
@@ -112,7 +116,9 @@ mod tests {
     fn open_of(result: ReadResult<Command>) -> OpenRequest {
         match result {
             ReadResult::Command(Command::Open(request)) => request,
-            ReadResult::Command(Command::Theme | Command::Kill)
+            ReadResult::Command(
+                Command::Reload | Command::Settings | Command::Theme | Command::Kill,
+            )
             | ReadResult::Handled
             | ReadResult::HandledWithData(_)
             | ReadResult::Fallback
@@ -202,6 +208,14 @@ mod tests {
             parse_request(&request("kill", null.clone())),
             ReadResult::Command(Command::Kill)
         ));
+        assert!(matches!(
+            parse_request(&request("reload", null.clone())),
+            ReadResult::Command(Command::Reload)
+        ));
+        assert!(matches!(
+            parse_request(&request("settings", null.clone())),
+            ReadResult::Command(Command::Settings)
+        ));
         for theme in ["theme", "theme bone amber"] {
             assert!(
                 matches!(
@@ -215,7 +229,7 @@ mod tests {
 
     #[test]
     fn an_unknown_action_is_an_error_never_a_fallback() {
-        for action in ["settings", "themes", "show", ""] {
+        for action in ["themes", "show", "reloaded", ""] {
             assert!(
                 is_error(&parse_request(&request(action, Value::Null))),
                 "{action}"

@@ -52,11 +52,11 @@ pub fn clamp_pan(
     )
 }
 
-fn room_extent(room: Size<Pixels>) -> (f32, f32) {
+pub(super) fn room_extent(room: Size<Pixels>) -> (f32, f32) {
     (f32::from(room.width), f32::from(room.height))
 }
 
-fn centered(room: f32, drawn: f32) -> f32 {
+pub(super) fn centered(room: f32, drawn: f32) -> f32 {
     (room - drawn) / 2.0
 }
 
