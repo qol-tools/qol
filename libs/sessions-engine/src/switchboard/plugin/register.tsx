@@ -143,6 +143,7 @@ const STANDING: readonly Kind[] = ['ask', 'test', 'blocked']
 const NEED_TITLES: Partial<Record<Kind, string>> = { ask: 'asks you', blocked: 'blocked', failed: 'failed' }
 const REPORT_TITLE = 'report'
 const TEST_TITLE = 'your test'
+const STOPPED_TITLE = 'stopped mid-turn by a restart'
 const OUTCOMES: readonly Kind[] = ['failed', 'merged']
 const STATED_KINDS: Record<string, Kind> = { answer: 'ask', test: 'test', unblock: 'blocked', nothing: 'note' }
 const MARKUP = /^[\s*_`#>-]+|[\s*_`]+$/g
@@ -6038,7 +6039,8 @@ export const register: Register = on => {
     const closedFoldable = recent.filter(entry => !hasOpenPull(entry)).length
     const closedRows = isClosedShown ? recent : recent.filter(hasOpenPull)
     const firstAsk = needs.find(entry => entry.recommend !== undefined)
-    const shown = target ?? needs[0] ?? cut[0]
+    const shown = target
+    const waitingOn = target === undefined ? (needs[0] ?? cut[0]) : undefined
     detailFork = shown?.agentId
     refreshDetails($, ledger.filter(pull => isOpen(pull) || pull.agentId === shown?.agentId), details, now)
     refreshStrays($, ledger.filter(pull => list.some(entry => entry.agentId === pull.agentId)), now)
@@ -6342,15 +6344,10 @@ export const register: Register = on => {
           {row}
         </Box>
       ))
-    const actions = (key: string, buttons: JSX.Children[]) => (
-      <Box key={key} flexDirection="row" gap={2} paddingLeft={LABEL_WIDTH}>
-        {buttons}
-      </Box>
-    )
     const askSheet = (entry: Entry) =>
       sheet(
         `ask-${entry.agentId}`,
-        <Text bold>{(entry.isAssumed === true ? REPORT_TITLE : (NEED_TITLES[entry.kind ?? 'note'] ?? REPORT_TITLE)).toUpperCase()}</Text>,
+        <Text bold>{`${keyName(entry.name)} ${entry.isAssumed === true ? REPORT_TITLE : (NEED_TITLES[entry.kind ?? 'note'] ?? REPORT_TITLE)}`.toUpperCase()}</Text>,
         undefined,
         <Box flexDirection="column">
           <Text wrap="wrap">{entry.ask ?? entry.headline}</Text>
@@ -6391,19 +6388,21 @@ export const register: Register = on => {
         undefined,
         <Text wrap="wrap">{entry.test}</Text>,
       )
-    const cutLines = (entry: Entry) => {
+    const cutSheet = (entry: Entry) => {
       const stopped = cutIn(list, entry)
-      return [
-        ...labelled('stopped', [<Text wrap="wrap">{isCut(entry) ? 'mid-turn by a restart' : `${stopped.length} sub-fork${stopped.length === 1 ? '' : 's'} mid-turn by a restart`}</Text>]),
-        actions(`cut-${entry.agentId}`, [
+      return sheet(
+        `cut-sheet-${entry.agentId}`,
+        <Text bold>{`${keyName(entry.name)} ${isCut(entry) ? STOPPED_TITLE : `${stopped.length} sub-fork${stopped.length === 1 ? '' : 's'} ${STOPPED_TITLE}`}`.toUpperCase()}</Text>,
+        undefined,
+        <Box key={`cut-${entry.agentId}`} flexDirection="row" gap={2}>
           <Button key={`continue-${entry.agentId}`} plain onPress={carryOnAll(stopped)}>
             continue
-          </Button>,
+          </Button>
           <Button key={`dismiss-${entry.agentId}`} plain dimColor onPress={dismiss(stopped.map(one => one.agentId))}>
             dismiss
-          </Button>,
-        ]),
-      ]
+          </Button>
+        </Box>,
+      )
     }
     const subForkLine = (entry: Entry) => {
       const subs = subsOf(entry)
@@ -6531,7 +6530,6 @@ export const register: Register = on => {
             <Box flexGrow={1} />
             {stateText(entry, shownPulls.length > 0)}
           </Box>
-          {!isWriting && cut.includes(entry) && cutLines(entry)}
           {doingNow !== undefined && labelled('now', [<Text color="claude" wrap="truncate">{doingNow}</Text>])}
           {tasks !== undefined &&
             labelled('tasks', [
@@ -6886,8 +6884,7 @@ export const register: Register = on => {
         </Box>
       )
     const rows = forkRows.flatMap(entry => [forkRow(entry), ...liveSubs(entry).map(sub => forkRow(sub, entry))])
-    const isAsking = shown !== undefined && shown.agentId !== target?.agentId && needsYou(list, shown, states)
-    const below = shownPage !== undefined ? [pageSheet(shownPage)] : shown === undefined ? [] : [isAsking && askSheet(shown), shown.test !== undefined && testSheet(shown)]
+    const below = shownPage !== undefined ? [pageSheet(shownPage)] : shown !== undefined ? [shown.test !== undefined && testSheet(shown)] : waitingOn === undefined ? [] : [needsYou(list, waitingOn, states) ? askSheet(waitingOn) : cutSheet(waitingOn)]
     return (
       <Box flexDirection="column" minHeight={Math.max(0, e.props.scroll?.bodyRows ?? 0)}>
         {loading !== '' && <Text color="claude">◐ {loading}</Text>}

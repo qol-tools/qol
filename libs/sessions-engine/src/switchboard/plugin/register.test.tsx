@@ -195,12 +195,12 @@ test('a report reaches the model as its first sentence and the pane shows the fo
 
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect((await boardLines(ui)).filter(line => /needs you|^ASKS YOU|^Build artifacts|answer/.test(line))).toEqual([
-      'ASKS YOU',
+    expect((await boardLines(ui)).filter(line => /needs you|ASKS YOU|^Build artifacts|answer|switchboard/.test(line))).toEqual([
+      'CC-AGENT-LIST-POLISH ASKS YOU',
       'Build artifacts, block hook and block stats?',
       'answer     build all three, in that order',
       'y: send the answerdismiss',
-      '● cc-agent-list-polish  needs you',
+      'writing to  ● switchboard  idle',
       rowText('1: ● cc-agent-list-polish ◉', '', 'needs you'),
     ])
     await ui.unmount()
@@ -278,7 +278,7 @@ test('a fork that asked the user still needs you after turns the user did not st
     expect(await boardText($)).toContain(`shot-fork: I was wrong about the tray: it passes the hotkey on in milliseconds. (${at}) (needs the user, agent id q1)`)
   }
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
-  expect((await boardLines(ui)).filter(line => line === 'ASKS YOU' || line === 'YOUR TEST' || line === ask || /^1: /.test(line))).toEqual(['ASKS YOU', ask, rowText('1: ● shot-fork ◉', '', 'needs you')])
+  expect((await boardLines(ui)).filter(line => line.endsWith('ASKS YOU') || line === 'YOUR TEST' || line === ask || /^1: /.test(line))).toEqual(['SHOT-FORK ASKS YOU', ask, rowText('1: ● shot-fork ◉', '', 'needs you')])
   await ui.unmount()
   expect(needYouCount(store.get('board:switchboard-session') as any[])).toBe(1)
   await $.turn.start({ turnId: 'q1-user', agentId: 'q1', text: fromUser('why is the tray not the slow part?') })
@@ -432,8 +432,8 @@ test('a turn that ends with nothing stated needs you for a fork the switchboard 
   ])
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
   const reported = await boardLines(ui)
-  expect(reported.filter(line => ['REPORT', 'ASKS YOU', 'FAILED'].includes(line))).toEqual(['REPORT'])
-  expect(reported[reported.indexOf('REPORT') + 1]).toBe('The Kept goods tab is in. Nothing is committed.')
+  expect(reported.filter(line => / (REPORT|ASKS YOU|FAILED)$/.test(line))).toEqual(['TOP-FORK REPORT'])
+  expect(reported[reported.indexOf('TOP-FORK REPORT') + 1]).toBe('The Kept goods tab is in. Nothing is committed.')
   await ui.unmount()
   await deliver($, notification('t1', 'top-fork: top', 'The Kept goods tab is in. Nothing is committed.'))
   expect(await boardText($)).toContain('(needs the user, agent id t1)')
@@ -1340,17 +1340,19 @@ test("in a fork's view the board details that fork as the one written to, and in
   const inFork = await $.ui.mount({ ...PANE, surface: 'terminal', props: propsIn('a8') })
   const forkDrawn = await boardLines(inFork)
   expect([forkDrawn.find(line => line.startsWith('writing to')), ...forkDrawn.slice(-2)]).toEqual(['writing to  ● asking-fork  needs you', '─'.repeat(60), rowText('1: ● asking-fork', '', 'needs you')])
-  expect(forkDrawn).not.toContain('ASKS YOU')
+  expect(forkDrawn).not.toContain('ASKING-FORK ASKS YOU')
   expect(await inFork.find({ type: 'Text', text: 'amber' })).toBeUndefined()
   await inFork.unmount()
   const inOther = await $.ui.mount({ ...PANE, surface: 'terminal', props: propsIn('not-a-fork') })
   const otherDrawn = await boardLines(inOther)
-  expect(otherDrawn.slice(otherDrawn.indexOf('ASKS YOU'), otherDrawn.indexOf('ASKS YOU') + 6)).toEqual(['ASKS YOU', 'Which colour?', '', 'answer     amber', '', 'y: send the answerdismiss'])
-  expect(otherDrawn).toContain('● asking-fork  needs you')
+  const askAt = otherDrawn.indexOf('ASKING-FORK ASKS YOU')
+  expect(otherDrawn.slice(askAt, askAt + 6)).toEqual(['ASKING-FORK ASKS YOU', 'Which colour?', '', 'answer     amber', '', 'y: send the answerdismiss'])
+  expect(otherDrawn).toContain('writing to  ● switchboard  idle')
+  expect(otherDrawn).not.toContain('Goal')
   await inOther.unmount()
 })
 
-test('every state draws the session in view right over the fork list, with what reads like a page over it: a fork that asks, the same fork written to, and a fork with a test', async ($, on) => {
+test('every state draws the session in view right over the fork list, with what reads like a page over it: the switchboard while a fork asks, that fork written to, and a fork with a test', async ($, on) => {
   engine(on)
   on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -1364,16 +1366,17 @@ test('every state draws the session in view right over the fork list, with what 
     const titleAt = lines.indexOf(title)
     return { lines, goalAt: lines.indexOf('Goal'), titleAt, ruleAt: lines.indexOf('─'.repeat(60)), tags: lines[titleAt + 1] ?? '' }
   }
-  const asking = await layout('● asking-fork  needs you')
-  expect(asking.goalAt).toBe(0)
-  expect(asking.lines.indexOf('ASKS YOU')).toBeGreaterThan(asking.goalAt)
-  expect(asking.titleAt).toBeGreaterThan(asking.lines.indexOf('ASKS YOU'))
-  expect([asking.ruleAt - asking.titleAt, asking.tags]).toEqual([2, 'work  0m ago'])
+  const asking = await layout('writing to  ● switchboard  idle')
+  expect(asking.goalAt).toBe(-1)
+  expect(asking.lines.indexOf('ASKING-FORK ASKS YOU')).toBeGreaterThanOrEqual(0)
+  expect(asking.titleAt).toBeGreaterThan(asking.lines.indexOf('ASKING-FORK ASKS YOU'))
+  expect(asking.lines.filter(line => line.startsWith('● asking-fork'))).toEqual([])
+  expect(asking.ruleAt - asking.titleAt).toBe(2)
   await $.prompt.change({ origin: { kind: 'composer' }, text: ' asking-fork ', cursor: 13 })
   await settle()
   const writing = await layout('writing to  ● asking-fork  needs you')
-  expect(writing.lines).not.toContain('ASKS YOU')
-  expect([writing.goalAt, writing.ruleAt - writing.titleAt]).toEqual([0, 2])
+  expect(writing.lines).not.toContain('ASKING-FORK ASKS YOU')
+  expect([writing.goalAt, writing.ruleAt - writing.titleAt, writing.tags]).toEqual([0, 2, '  []work  0m ago'])
   await $.prompt.change({ origin: { kind: 'composer' }, text: '', cursor: 0 })
   await spawn($, 'e1', 'test-fork: tests')
   await states($, 'e1', 'test', 'Open the map and press F.')
@@ -1717,7 +1720,7 @@ test('until the open reaches it, a fork cut off mid-turn waits in the board deta
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, isFocused: false } })
     expect((await listLines(ui)).slice(0, 4)).toEqual(['◐ Bringing back 3 forks…', rowText('1: ● asked-fork', '', 'stopped mid-turn'), rowText('2: ● mid-fork', '', 'stopped mid-turn'), rowText('3: ● done-fork', '', 'merged')])
-    expect(await ui.find({ type: 'Text', text: 'mid-turn by a restart' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^ASKED-FORK STOPPED MID-TURN BY A RESTART$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: NEEDS_YOU })).toBeUndefined()
     await ui.unmount()
   }
@@ -1726,7 +1729,7 @@ test('until the open reaches it, a fork cut off mid-turn waits in the board deta
   await ui.press({ key: 'dismiss-w1' })
   await ui.press({ key: 'continue-m1' })
   expect(sent.map(one => [one.to, one.text])).toEqual([['m1', 'The switchboard restarted, which stopped your turn. Continue your work from where you left off.']])
-  expect(await ui.find({ type: 'Text', text: 'mid-turn by a restart' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /STOPPED MID-TURN BY A RESTART$/ })).toBeUndefined()
   await ui.unmount()
   const after = String((await $.tool.call({ tool: 'mcp__qol-switchboard__fork_board' })).result)
   expect(after).toContain('[fork board] mid-fork (working, agent id m1)')
@@ -1744,10 +1747,10 @@ test('sub-forks a restart stopped sit under their parent row and its detail, and
   await settle()
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, isFocused: false } })
   expect((await listLines(ui)).slice(0, 4)).toEqual(['◐ Bringing back 3 forks…', rowText('1: ● parent-fork', '', 'idle'), rowText('   └ a: ● sub-two', '', 'stopped mid-turn'), rowText('   └ b: ● sub-one', '', 'stopped mid-turn')])
-  expect(await ui.find({ type: 'Text', text: '2 sub-forks mid-turn by a restart' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'PARENT-FORK 2 SUB-FORKS STOPPED MID-TURN BY A RESTART' })).toBeDefined()
   await ui.press({ key: 'continue-p1' })
   expect(sent.map(one => one.to).sort()).toEqual(['s1', 's2'])
-  expect(await ui.find({ type: 'Text', text: /mid-turn by a restart/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /STOPPED MID-TURN BY A RESTART/ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -2120,7 +2123,7 @@ test('the board and the band say the switchboard is starting until the forks a r
     await settle()
   }
   expect(await ui.find({ type: 'Text', text: /Bringing back/ })).toBeUndefined()
-  expect(await ui.findAll({ type: 'Text', text: NEEDS_YOU })).toHaveLength(3)
+  expect(await ui.findAll({ type: 'Text', text: NEEDS_YOU })).toHaveLength(2)
   await ui.unmount()
 })
 
