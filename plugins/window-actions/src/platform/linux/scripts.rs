@@ -189,10 +189,29 @@ fn move_monitor_script(delta: i32) -> String {
 
         win.move_resize_frame(true, newX, newY, newWidth, newHeight);
 
-        'Moved from monitor ' + beforeMonitor + ' to ' + targetMonitor + ' | fullscreen=' + win.is_fullscreen();
+        'Moved from monitor ' + beforeMonitor + ' to ' + targetMonitor
+            + ' | fullscreen=' + win.is_fullscreen()
+            + ' | landed=' + win.get_monitor()
+            + ' | xid=' + win.get_xwindow();
 "#
     );
     focused_window_script(&body)
+}
+
+pub fn place_on_monitor_script(xid: u32, monitor: i32) -> String {
+    format!(
+        r#"
+    const placed = global.get_window_actors()
+        .map(actor => actor.meta_window)
+        .find(candidate => candidate.get_xwindow() === {xid});
+    if (!placed) {{
+        'ERROR: The window to move is gone';
+    }} else {{
+        placed.move_to_monitor({monitor});
+        'landed=' + placed.get_monitor();
+    }}
+"#
+    )
 }
 
 #[cfg(test)]
@@ -280,6 +299,38 @@ mod tests {
                 "{direction}: the window must move to the monitor picked from that order\n{script}",
             );
         }
+    }
+
+    #[test]
+    fn monitor_moves_report_where_the_window_landed() {
+        for script in [move_monitor_left_script(), move_monitor_right_script()] {
+            for field in [
+                "' | fullscreen=' + win.is_fullscreen()",
+                "' | landed=' + win.get_monitor()",
+                "' | xid=' + win.get_xwindow()",
+            ] {
+                assert!(
+                    script.contains(field),
+                    "the move must report {field} so a window that stayed is seen\n{script}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn placing_a_window_names_it_by_xid_and_never_by_focus() {
+        let script = place_on_monitor_script(222_298_113, 1);
+
+        assert!(script.contains("candidate.get_xwindow() === 222298113"));
+        assert!(script.contains("placed.move_to_monitor(1);"));
+        assert!(script.contains("'landed=' + placed.get_monitor();"));
+        assert!(
+            !script.contains("focus_window"),
+            "focus can change between the move and the retry\n{script}",
+        );
+        let gone = script.find("'ERROR: The window to move is gone';").unwrap();
+        let mutation = script.find("placed.move_to_monitor(").unwrap();
+        assert!(gone < mutation, "{script}");
     }
 
     #[test]
