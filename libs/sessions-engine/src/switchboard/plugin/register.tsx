@@ -1219,6 +1219,9 @@ export const cutIn = (list: Entry[], entry: Entry): Entry[] => [entry, ...forksU
 export const stoppedFamilies = (list: Entry[], states: Record<string, RunState> = runStates): Entry[] =>
   list.filter(entry => parentOf(list, entry) === undefined && !needsYou(list, entry, states) && cutIn(list, entry).length > 0)
 
+export const waitingFork = (list: Entry[], needs: readonly Entry[], states: Record<string, RunState> = runStates): Entry | undefined =>
+  needs.find(entry => needsYou(list, entry, states)) ?? stoppedFamilies(list, states).sort((a, b) => a.at - b.at)[0]
+
 export const needYouCount = (list: Entry[], states: Record<string, RunState> = runStates): number =>
   list.filter(entry => needsYou(list, entry, states)).length + stoppedFamilies(list, states).length
 
@@ -6040,7 +6043,7 @@ export const register: Register = on => {
     const closedRows = isClosedShown ? recent : recent.filter(hasOpenPull)
     const firstAsk = needs.find(entry => entry.recommend !== undefined)
     const shown = target
-    const waitingOn = target === undefined ? (needs[0] ?? cut[0]) : undefined
+    const waitingOn = target === undefined ? waitingFork(list, needs, states) : undefined
     detailFork = shown?.agentId
     refreshDetails($, ledger.filter(pull => isOpen(pull) || pull.agentId === shown?.agentId), details, now)
     refreshStrays($, ledger.filter(pull => list.some(entry => entry.agentId === pull.agentId)), now)

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { afterSpace, backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths } from '../hooks/register'
+import { afterSpace, backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -5616,6 +5616,16 @@ test('a fork whose watched pull requests all sit in the merge queue reads mergin
   expect(shownState(fork('queued'), [], states)).toEqual({ label: 'merging #7' })
   expect(shownState(fork('mixed'), [], states)).toEqual({ label: 'waiting #7,#8', state: 'waiting' })
   expect(readText([fork('queued')], undefined, [{ agentId: 'queued', pullRequest: url(7), number: 7, isWatched: true }], states, details)).toContain('(merging, its pull request is in the merge queue, counted done, agent id queued) [#7 merging]')
+})
+
+test('on the switchboard the board puts up the oldest fork that asks, else the oldest stopped one, never a fork listed only for an unwatched pull request', () => {
+  const fork = (agentId: string, at: number, extra: object = {}): any => ({ agentId, name: `${agentId}-fork: words`, kind: 'note', headline: 'Done.', report: 'Done.', at, isWorking: false, isDismissed: false, hasNewReply: false, ...extra })
+  const lost = fork('lost', 1)
+  const stopped = fork('stopped', 2, { isInterrupted: true })
+  const asking = fork('asking', 3, { kind: 'ask', ask: 'Amber or teal?' })
+  expect(waitingFork([lost, stopped], [lost], {})?.agentId).toBe('stopped')
+  expect(waitingFork([lost, stopped, asking], [lost, asking], {})?.agentId).toBe('asking')
+  expect(waitingFork([lost], [lost], {})).toBeUndefined()
 })
 
 test("a top-level fork's board line lists the open pull requests of its sub-forks and needs the user when nothing watches one", () => {
