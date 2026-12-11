@@ -109,10 +109,11 @@ fn parse_monitor_move(output: &str) -> Option<(i32, i32)> {
 
 fn field<'a>(output: &'a str, key: &str) -> Option<&'a str> {
     let value = output.split(key).nth(1)?;
-    let end = value
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    let end = digits
         .find(|character: char| !character.is_ascii_alphanumeric())
-        .unwrap_or(value.len());
-    Some(&value[..end])
+        .unwrap_or(digits.len());
+    Some(&value[..value.len() - digits.len() + end])
 }
 
 fn reveal_taskbar() -> Result<(), String> {
@@ -337,19 +338,40 @@ mod tests {
 
     #[test]
     fn reads_the_reply_cinnamon_sends() {
-        let reply = "\"Moved from monitor 0 to 1 | fullscreen=true | landed=0 | xid=222298113\"";
+        let report = |landed, fullscreen| MoveReport {
+            from: 0,
+            to: 1,
+            landed,
+            fullscreen,
+            xid: XID,
+        };
+        let cases = [
+            (
+                "\"Moved from monitor 0 to 1 | fullscreen=true | landed=0 | xid=222298113\"",
+                Some(report(0, true)),
+            ),
+            (
+                "\"Moved from monitor 0 to 1 | fullscreen=false | landed=1 | xid=222298113\"",
+                Some(report(1, false)),
+            ),
+            (
+                "\"Moved from monitor 0 to 1 | fullscreen=false | landed=-1 | xid=222298113\"",
+                Some(report(-1, false)),
+            ),
+            ("\"Moved from monitor 0 to 1\"", None),
+            (
+                "\"Moved from monitor 0 to 1 | fullscreen=true | landed= | xid=222298113\"",
+                None,
+            ),
+            (
+                "\"Moved from monitor 0 to 1 | fullscreen=true | landed=0 | xid=-5\"",
+                None,
+            ),
+        ];
 
-        assert_eq!(
-            MoveReport::parse(reply),
-            Some(MoveReport {
-                from: 0,
-                to: 1,
-                landed: 0,
-                fullscreen: true,
-                xid: XID,
-            })
-        );
-        assert_eq!(MoveReport::parse("\"Moved from monitor 0 to 1\""), None);
+        for (reply, expected) in cases {
+            assert_eq!(MoveReport::parse(reply), expected, "reply: {reply}");
+        }
     }
 
     #[test]

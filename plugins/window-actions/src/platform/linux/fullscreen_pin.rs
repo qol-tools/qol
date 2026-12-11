@@ -31,7 +31,8 @@ pub(super) fn release(window: u32) -> Result<(), String> {
     )
     .map_err(|error| failed("send the fullscreen monitors release", error))?
     .check()
-    .map_err(|error| failed("deliver the fullscreen monitors release", error))
+    .map_err(|error| failed("deliver the fullscreen monitors release", error))?;
+    Ok(())
 }
 
 fn release_message(window: u32, atom: u32) -> ClientMessageEvent {
