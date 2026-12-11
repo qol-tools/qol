@@ -1,0 +1,47 @@
+[plugin]
+id = "qol-image-viewer"
+uid = "2d5d2f78-a7b8-4c8b-82ea-9cbe05f4cec1"
+name = "Image Viewer"
+icon = "qol"
+description = "View pictures, and step through the rest of their folder, in one window"
+version = "0.1.0"
+author = "KMRH47"
+platforms = ["linux", "macos", "windows"]
+
+[config.scope]
+keys = "os"
+wheel = "core"
+title_bar = "os"
+
+[runtime]
+command = "qol-image-viewer"
+
+[action.view]
+label = "View Image"
+args = ["view"]
+hotkey = false
+
+[action.settings]
+label = "Settings"
+kind = "settings"
+picture = "gear"
+args = ["settings"]
+
+[capabilities]
+gpui = true
+doctor = true
+
+[menu]
+label = "Image Viewer"
+items = []
+
+[daemon]
+enabled = true
+inherit_listener = true
+command = "qol-image-viewer"
+socket = "/tmp/qol-image-viewer.sock"
+
+[[dependencies.binaries]]
+name = "qol-image-viewer"
+repo = "qol-tools/qol-image-viewer"
+pattern = "qol-image-viewer-{os}-{arch}"

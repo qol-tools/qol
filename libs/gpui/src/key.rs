@@ -13,6 +13,7 @@ enum Press {
     Type,
     Drag,
     Held,
+    Wheel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,7 @@ impl Key {
     pub const TYPE: Self = Self::press(Press::Type);
     pub const DRAG: Self = Self::press(Press::Drag);
     pub const CTRL: Self = Self::press(Press::Held).ctrl();
+    pub const WHEEL: Self = Self::press(Press::Wheel);
 
     const fn press(press: Press) -> Self {
         Self { mods: 0, press }
@@ -105,6 +107,20 @@ impl Key {
         Some(self.strike(key_name(key)))
     }
 
+    pub fn matches(self, keystroke: &Keystroke) -> bool {
+        let Press::Key(key) = self.press else {
+            return false;
+        };
+        let wanted = self.strike(key_name(key));
+        let shift_types_it = matches!(key, grammar::Key::Symbol(_)) && !wanted.modifiers.shift;
+        let pressed = keystroke.modifiers;
+        keystroke.key == wanted.key
+            && pressed.control == wanted.modifiers.control
+            && pressed.alt == wanted.modifiers.alt
+            && pressed.platform == wanted.modifiers.platform
+            && (shift_types_it || pressed.shift == wanted.modifiers.shift)
+    }
+
     pub fn cap_keystrokes(self) -> Vec<Option<Keystroke>> {
         let arrows: &[NamedKey] = match self.press {
             Press::UpDown => &[NamedKey::Up, NamedKey::Down],
@@ -115,7 +131,9 @@ impl Key {
                 NamedKey::Up,
                 NamedKey::Down,
             ],
-            Press::Key(_) | Press::Type | Press::Drag | Press::Held => return Vec::new(),
+            Press::Key(_) | Press::Type | Press::Drag | Press::Held | Press::Wheel => {
+                return Vec::new()
+            }
         };
         let lead = self.caps().len().saturating_sub(arrows.len());
         std::iter::repeat_with(|| None)
@@ -166,6 +184,11 @@ impl Key {
             Press::Type => vec![Cap::Text("type".to_owned())],
             Press::Drag => vec![Cap::Text("drag".to_owned())],
             Press::Held => chord::held_caps(&mods),
+            Press::Wheel => {
+                let mut caps = chord::modifier_caps(&mods);
+                chord::push(&mut caps, Cap::Text("wheel".to_owned()));
+                caps
+            }
         }
     }
 }
@@ -327,8 +350,125 @@ mod tests {
     }
 
     #[test]
+    fn a_key_matches_the_keystroke_it_names_and_nothing_else() {
+        let none = Modifiers::default();
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        let cases = [
+            ("left", Key::LEFT, stroke("left", none), true),
+            (
+                "left with ctrl held",
+                Key::LEFT,
+                stroke("left", ctrl),
+                false,
+            ),
+            ("ctrl+left", Key::LEFT.ctrl(), stroke("left", ctrl), true),
+            (
+                "ctrl+left without ctrl",
+                Key::LEFT.ctrl(),
+                stroke("left", none),
+                false,
+            ),
+            ("another key", Key::LEFT, stroke("right", none), false),
+            ("a letter", Key::letter('a'), stroke("a", none), true),
+            (
+                "a letter with shift",
+                Key::letter('a'),
+                stroke("a", shift),
+                false,
+            ),
+            (
+                "shift+a",
+                Key::letter('a').shift(),
+                stroke("a", shift),
+                true,
+            ),
+            (
+                "a symbol typed with shift",
+                Key::symbol('+'),
+                stroke("+", shift),
+                true,
+            ),
+            (
+                "a symbol typed without shift",
+                Key::symbol('+'),
+                stroke("+", none),
+                true,
+            ),
+            (
+                "a symbol with ctrl held",
+                Key::symbol('+'),
+                stroke("+", ctrl),
+                false,
+            ),
+        ];
+        for (name, key, keystroke, expected) in cases {
+            assert_eq!(key.matches(&keystroke), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_parsed_key_matches_its_keystroke() {
+        let ctrl_shift = Modifiers {
+            control: true,
+            shift: true,
+            ..Modifiers::default()
+        };
+        let cases = [
+            ("PageUp", stroke("pageup", Modifiers::default())),
+            ("Plus", stroke("+", Modifiers::default())),
+            ("Escape", stroke("escape", Modifiers::default())),
+            ("ctrl+shift+f5", stroke("f5", ctrl_shift)),
+        ];
+        for (spec, keystroke) in cases {
+            let key = Key::parse(spec).expect(spec);
+            assert!(key.matches(&keystroke), "{spec}");
+        }
+    }
+
+    #[test]
+    fn a_composite_key_matches_no_keystroke() {
+        for key in [Key::TYPE, Key::DRAG, Key::CTRL, Key::UP_DOWN, Key::WHEEL] {
+            assert!(
+                !key.matches(&stroke("up", Modifiers::default())),
+                "key: {key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_wheel_names_its_modifiers_before_it() {
+        assert_eq!(Key::WHEEL.caps(), [Cap::Text("wheel".into())]);
+        assert_eq!(Key::WHEEL.keystroke(), None);
+        assert!(Key::WHEEL.cap_keystrokes().is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ctrl_wheel_reads_as_one_word_on_linux() {
+        assert_eq!(Key::WHEEL.ctrl().caps(), [Cap::Text("ctrl+wheel".into())]);
+        assert_eq!(
+            Key::WHEEL.secondary().caps(),
+            [Cap::Text("ctrl+wheel".into())]
+        );
+    }
+
+    #[test]
     fn typing_dragging_and_held_keys_have_no_keystroke() {
-        for key in [Key::TYPE, Key::DRAG, Key::CTRL, Key::UP_DOWN, Key::ARROWS] {
+        for key in [
+            Key::TYPE,
+            Key::DRAG,
+            Key::CTRL,
+            Key::UP_DOWN,
+            Key::ARROWS,
+            Key::WHEEL,
+        ] {
             assert_eq!(key.keystroke(), None, "key: {key:?}");
         }
     }

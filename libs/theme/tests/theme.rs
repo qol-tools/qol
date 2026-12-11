@@ -2474,6 +2474,7 @@ fn the_depth_ladders_hold_their_approved_values() {
     assert_eq!(qol_theme::OPACITY_FILL_HELD, 0.45);
     assert_eq!(qol_theme::LEVEL_LIT_MILLI, 550);
     assert_eq!(qol_theme::SHADE_WELL, 0x0000_0017);
+    assert_eq!(qol_theme::SHADE_PICTURE, 0x0000_0029);
     assert_eq!(qol_theme::ACTION_CIRCLE_HOVER_HALO, 6.0);
     for (theme, system) in [
         (ThemeMode::Light, LIGHT_SYSTEM),

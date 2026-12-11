@@ -224,6 +224,14 @@ impl Browser {
             .map(|&index| &self.listing.entries()[index])
     }
 
+    pub fn shown_files(&self) -> impl Iterator<Item = &Path> {
+        self.rows
+            .iter()
+            .map(|&index| &self.listing.entries()[index])
+            .filter(|entry| !entry.opens_as_folder)
+            .map(|entry| entry.path.as_path())
+    }
+
     pub fn cursor(&self) -> usize {
         self.cursor
     }

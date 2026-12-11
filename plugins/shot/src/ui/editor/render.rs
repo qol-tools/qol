@@ -178,7 +178,11 @@ impl Render for EditorView {
             viewport.height.to_f64() as f32,
         );
         let area = image_area(viewport);
-        let display = fit_display(self.document.width, self.document.height, area);
+        let display = qol_gpui::picture::fit::fit_within(
+            (self.document.width as f32, self.document.height as f32),
+            area,
+            true,
+        );
         kit.window()
             .id("shot-editor")
             .track_focus(&self.focus_handle)
@@ -249,7 +253,11 @@ pub(super) fn editor_layout(width: u32, height: u32, monitor: (f32, f32)) -> Edi
         .clamp(1.0, MAX_IMAGE_WIDTH);
     let max_height = (monitor.1 - 2.0 * qol_gpui::placement::CORNER_MARGIN - chrome_height())
         .clamp(1.0, MAX_IMAGE_HEIGHT);
-    let image = fit_image(width, height, max_width, max_height);
+    let image = qol_gpui::picture::fit::fit_within(
+        (width as f32, height as f32),
+        (max_width, max_height),
+        false,
+    );
     EditorLayout {
         image,
         window: (
@@ -271,24 +279,6 @@ fn image_area(viewport: (f32, f32)) -> (f32, f32) {
         (viewport.0 - 2.0 * SPACE_PAD).max(1.0),
         (viewport.1 - chrome_height()).max(1.0),
     )
-}
-
-fn fit_display(width: u32, height: u32, area: (f32, f32)) -> (f32, f32) {
-    if width == 0 || height == 0 {
-        return area;
-    }
-    let scale = (area.0 / width as f32).min(area.1 / height as f32);
-    (width as f32 * scale, height as f32 * scale)
-}
-
-fn fit_image(width: u32, height: u32, max_width: f32, max_height: f32) -> (f32, f32) {
-    if width == 0 || height == 0 {
-        return (max_width, max_height);
-    }
-    let scale = (max_width / width as f32)
-        .min(max_height / height as f32)
-        .min(1.0);
-    (width as f32 * scale, height as f32 * scale)
 }
 
 pub(super) fn normalized_pointer(
@@ -336,11 +326,10 @@ fn display_paths(strokes: &[PenStroke], bounds: Bounds<Pixels>) -> Vec<(gpui::Pa
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        editor_layout, editor_min_size, fit_display, fit_image, image_area, normalized_pointer,
-    };
+    use super::{editor_layout, editor_min_size, image_area, normalized_pointer};
     use crate::capture::annotation::NormalizedPoint;
     use gpui::{point, px, size, Bounds};
+    use qol_gpui::picture::fit::fit_within;
 
     #[test]
     fn editor_layout_preserves_aspect_and_stays_inside_monitor() {
@@ -363,8 +352,7 @@ mod tests {
 
     #[test]
     fn image_fit_does_not_upscale_small_screenshots() {
-        assert_eq!(fit_image(80, 60, 1000.0, 680.0), (80.0, 60.0));
-        assert_eq!(fit_image(2000, 1000, 1000.0, 680.0), (1000.0, 500.0));
+        assert_eq!(editor_layout(80, 60, (1920.0, 1080.0)).image, (80.0, 60.0));
     }
 
     #[test]
@@ -377,7 +365,11 @@ mod tests {
         ];
         for (width, height, monitor) in cases {
             let layout = editor_layout(width, height, monitor);
-            let display = fit_display(width, height, image_area(layout.window));
+            let display = fit_within(
+                (width as f32, height as f32),
+                image_area(layout.window),
+                true,
+            );
             assert!(
                 (display.0 - layout.image.0).abs() < 0.01
                     && (display.1 - layout.image.1).abs() < 0.01,
@@ -397,7 +389,7 @@ mod tests {
         ];
         for ((width, height), viewport) in cases {
             let area = image_area(viewport);
-            let display = fit_display(width, height, area);
+            let display = fit_within((width as f32, height as f32), area, true);
             assert!(display.0 <= area.0 + 0.01 && display.1 <= area.1 + 0.01);
             assert!(
                 (display.0 - area.0).abs() < 0.01 || (display.1 - area.1).abs() < 0.01,

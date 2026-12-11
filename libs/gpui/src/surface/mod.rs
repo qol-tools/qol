@@ -562,7 +562,7 @@ impl Surface {
         self
     }
 
-    pub(crate) fn retain_on_dismiss(mut self) -> Self {
+    pub fn retain_on_dismiss(mut self) -> Self {
         self.retain_on_dismiss = true;
         self
     }
@@ -1478,7 +1478,7 @@ impl<V: Render + 'static> OpenedSurface<V> {
 }
 
 impl<V: Render + Focusable + 'static> OpenedSurface<V> {
-    pub(crate) fn is_visible(&self) -> bool {
+    pub fn is_visible(&self) -> bool {
         self.visible.get()
     }
 
@@ -1487,6 +1487,10 @@ impl<V: Render + Focusable + 'static> OpenedSurface<V> {
     }
 
     pub fn present(&mut self, tracker: &MonitorTracker, cx: &mut App) -> bool {
+        self.present_on(tracker.snapshot_monitor().as_ref(), cx)
+    }
+
+    pub fn present_on(&mut self, monitor: Option<&ActiveMonitor>, cx: &mut App) -> bool {
         if self.handle.update(cx, |_, _, _| ()).is_err() {
             return false;
         }
@@ -1498,7 +1502,7 @@ impl<V: Render + Focusable + 'static> OpenedSurface<V> {
                     .set(self.dismisser.state.generation.get().wrapping_add(1));
                 self.reveal_pending.set(false);
             }
-            let active = tracker.snapshot_monitor();
+            let active = monitor.cloned();
             let restored = self
                 .dismisser
                 .state

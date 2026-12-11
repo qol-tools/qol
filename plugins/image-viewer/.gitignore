@@ -1,0 +1,7 @@
+config.json
+*.log
+.DS_Store
+target/
+qol-image-viewer
+qol-image-viewer.new
+.cargo/config.toml

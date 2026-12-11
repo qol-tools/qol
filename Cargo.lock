@@ -6801,6 +6801,7 @@ dependencies = [
  "qol-platform",
  "qol-plugin-api",
  "qol-plugin-daemon",
+ "qol-plugin-ids",
  "qol-process",
  "qol-sync",
  "qol-watch",
@@ -6862,6 +6863,7 @@ dependencies = [
  "qol-connection-health",
  "qol-conventions",
  "qol-hotkeys",
+ "qol-image-scale",
  "qol-platform",
  "qol-process",
  "qol-runtime",
@@ -6979,6 +6981,30 @@ version = "1.0.0"
 dependencies = [
  "image",
  "proptest",
+]
+
+[[package]]
+name = "qol-image-viewer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures",
+ "gpui",
+ "log",
+ "qol-apps",
+ "qol-config",
+ "qol-conventions",
+ "qol-gpui",
+ "qol-headless",
+ "qol-log",
+ "qol-platform",
+ "qol-plugin-api",
+ "qol-plugin-daemon",
+ "qol-runtime",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]

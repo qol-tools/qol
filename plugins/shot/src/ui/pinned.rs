@@ -1,3 +1,4 @@
+use qol_gpui::image::decode::{decode_file, DecodedImage};
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::TextStyle;
 use qol_gpui::Icon;
@@ -85,7 +86,7 @@ struct PinReveal {
     size: Size<Pixels>,
 }
 
-type FullResolutionImage = anyhow::Result<(Arc<RenderImage>, u32, u32)>;
+type FullResolutionImage = anyhow::Result<DecodedImage>;
 
 fn spawn_full_resolution_load(
     file_ready: CaptureFileReady,
@@ -95,9 +96,7 @@ fn spawn_full_resolution_load(
     let worker = std::thread::Builder::new()
         .name("qol-shot-pin-image".to_string())
         .spawn(move || {
-            let result = file_ready
-                .wait()
-                .and_then(|()| crate::ui::preview::read_render_image(&path));
+            let result = file_ready.wait().and_then(|()| decode_file(&path, None));
             let _ = sender.send(result);
         })
         .map_err(|error| anyhow::anyhow!("failed to start pinned image worker: {error}"))?;
@@ -578,15 +577,16 @@ impl PinnedView {
         if !self.active || self.reveal_generation != generation {
             return;
         }
-        let (image, width, height) = match result {
-            Ok(image) => image,
+        let decoded = match result {
+            Ok(decoded) => decoded,
             Err(error) => {
                 qol_runtime::probe!("SHOT_PIN_IMAGE", "generation={generation} state=failed");
                 log::warn!("full-resolution pinned image failed: {error:#}");
                 return;
             }
         };
-        crate::ui::release_image(self.image.replace(image), window);
+        let (width, height) = (decoded.width, decoded.height);
+        crate::ui::release_image(self.image.replace(decoded.image), window);
         qol_runtime::probe!(
             "SHOT_PIN_IMAGE",
             "generation={generation} state=upgraded dims={width}x{height} ms={}",

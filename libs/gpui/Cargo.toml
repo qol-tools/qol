@@ -10,7 +10,17 @@ log.workspace = true
 anyhow = "1"
 futures = "0.3"
 gpui.workspace = true
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = [
+  "png",
+  "jpeg",
+  "gif",
+  "webp",
+  "bmp",
+  "tiff",
+  "ico",
+  "tga",
+  "qoi",
+] }
 qrcode = { version = "0.14", default-features = false }
 resvg = { version = "0.45", default-features = false, features = ["text"] }
 smallvec = "1.13"
@@ -22,6 +32,7 @@ qol-connection-health.workspace = true
 qol-color.workspace = true
 qol-conventions.workspace = true
 qol-hotkeys.workspace = true
+qol-image-scale.workspace = true
 qol-platform.workspace = true
 qol-process.workspace = true
 qol-runtime.workspace = true

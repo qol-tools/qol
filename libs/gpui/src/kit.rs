@@ -12,8 +12,8 @@ use crate::key::Key;
 use crate::text::{cased, TextStyled};
 use qol_theme::{
     clear, count_disc, status_look, translucent, Alpha, Shadow, StatusTone, TextStyle,
-    FOCUS_RING_EDGE, FOCUS_RING_HALO, LINE, OPACITY_DISABLED, SHADE_WELL, SHADOW_FLOAT,
-    SHADOW_RAISED, STATUS_DOT, STATUS_DOT_HALO,
+    FOCUS_RING_EDGE, FOCUS_RING_HALO, LINE, OPACITY_DISABLED, SHADE_PICTURE, SHADE_WELL,
+    SHADOW_FLOAT, SHADOW_RAISED, STATUS_DOT, STATUS_DOT_HALO,
 };
 
 pub const HEADER_HEIGHT: f32 = qol_theme::HEIGHT_BAND;
@@ -582,6 +582,46 @@ impl Kit {
             .gap(px(qol_theme::SPACE_SNUG))
             .child(self.chip(Chip::Key(key), self.grounds.pane))
             .child(label.into())
+    }
+
+    pub fn hint_keys(&self, keys: &[Key], label: impl Into<SharedString>) -> Div {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(qol_theme::SPACE_SNUG))
+            .children(
+                keys.iter()
+                    .map(|key| self.chip(Chip::Key(*key), self.grounds.pane)),
+            )
+            .child(label.into())
+    }
+
+    pub fn hint_readout(&self) -> Div {
+        div()
+            .flex_none()
+            .ml_auto()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(qol_theme::SPACE_GUTTER))
+    }
+
+    pub fn readout_value(&self, text: impl Into<SharedString>) -> Div {
+        div()
+            .flex_none()
+            .text(TextStyle::Code)
+            .text_color(rgb(self.grounds.pane.ink))
+            .child(text.into())
+    }
+
+    pub fn picture_ground(&self) -> Div {
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(rgb(self.grounds.pane.bg))
+            .child(div().absolute().inset_0().bg(rgba(SHADE_PICTURE)))
     }
 
     pub fn hint_button(

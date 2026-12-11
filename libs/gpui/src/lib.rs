@@ -27,6 +27,7 @@ pub mod monitor_frame;
 pub mod motion;
 pub mod next_frame;
 pub mod phantom_nav;
+pub mod picture;
 pub mod pictures;
 pub mod placement;
 pub mod platform;

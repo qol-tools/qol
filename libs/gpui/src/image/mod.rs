@@ -1,3 +1,5 @@
+pub mod decode;
+
 use std::sync::Arc;
 
 use ::image::{Frame, ImageBuffer, Rgba};

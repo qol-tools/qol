@@ -3,15 +3,16 @@ use qol_gpui::Key;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result};
 use gpui::*;
 use qol_gpui::color_wheel::{ColorWheel, ColorWheelPopup, WheelCallbacks, WheelStyle};
 use qol_gpui::history::UndoHistory;
+use qol_gpui::image::decode::{decode_file, DecodedImage};
 use qol_gpui::kit::next_selectable;
 use qol_gpui::monitor::{ActiveMonitor, MonitorTracker};
+use qol_gpui::picture::fit::fit_within;
 use qol_gpui::surface::{Surface, SurfaceDismisser, SurfaceKind, WindowMemory};
 use qol_plugin_daemon::notification::send_notification;
 
@@ -21,7 +22,7 @@ use crate::capture::screenshot::CaptureFileReady;
 use crate::config::CopyCommand;
 use crate::ui::controls::{copy_actions, SurfaceControl};
 use crate::ui::pinned::{PinnedContent, PinnedDismiss};
-use crate::ui::preview::thumbnail_size;
+use crate::ui::preview::{MAX_THUMB_H, MAX_THUMB_W};
 use crate::ui::shortcuts::shot_action_for_keystroke;
 
 mod render;
@@ -775,7 +776,7 @@ impl EditorView {
         let task = cx.background_spawn(async move {
             output.perform(&path, &strokes)?;
             match output {
-                EditorOutput::Pin => crate::ui::preview::read_render_image(&path).map(Some),
+                EditorOutput::Pin => decode_file(&path, None).map(Some),
                 EditorOutput::Save | EditorOutput::Action(_) => Ok(None),
             }
         });
@@ -796,8 +797,8 @@ impl EditorView {
                                 qol_gpui::image::forget_cached_file(view.document.path.clone(), cx);
                             }
                             match (output, pinned_image) {
-                                (EditorOutput::Pin, Some((image, width, height))) => {
-                                    view.pin_edited(image, width, height, window, cx);
+                                (EditorOutput::Pin, Some(decoded)) => {
+                                    view.pin_edited(decoded, window, cx);
                                 }
                                 (output, _) => {
                                     let title = match output {
@@ -832,18 +833,15 @@ impl EditorView {
 
     /// Pins the image just saved by the editor and stands down: the pin owns
     /// the screenshot from here, as it does when pinned from the preview.
-    fn pin_edited(
-        &mut self,
-        image: Arc<RenderImage>,
-        width: u32,
-        height: u32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn pin_edited(&mut self, decoded: DecodedImage, window: &mut Window, cx: &mut Context<Self>) {
         let content = PinnedContent {
             path: self.document.path.clone(),
-            image: Some(image),
-            size: thumbnail_size(width as f32, height as f32),
+            image: Some(decoded.image),
+            size: fit_within(
+                (decoded.width as f32, decoded.height as f32),
+                (MAX_THUMB_W, MAX_THUMB_H),
+                false,
+            ),
             file_ready: CaptureFileReady::ready(),
             started_at: Instant::now(),
         };
