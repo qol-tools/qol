@@ -8,8 +8,10 @@ use super::fullscreen_pin;
 use super::scripts;
 use super::system::{run_cinnamon_eval, run_status};
 
-const PIN_RELEASE_ATTEMPTS: u32 = 100;
-const PIN_RELEASE_POLL: Duration = Duration::from_millis(10);
+const SETTLE_POLL: Duration = Duration::from_millis(10);
+const SETTLE_CHECKS: u32 = 120;
+const SETTLED_AFTER: u32 = 20;
+const NO_MONITOR: i32 = -1;
 
 pub fn move_monitor(script: &str, reveal_taskbar_after_move: bool) -> Result<(), String> {
     let report = move_window(&CinnamonDesktop, script)?;
@@ -39,7 +41,7 @@ impl Desktop for CinnamonDesktop {
     }
 
     fn pause(&self) {
-        thread::sleep(PIN_RELEASE_POLL);
+        thread::sleep(SETTLE_POLL);
     }
 }
 
@@ -69,33 +71,47 @@ fn move_window(desktop: &impl Desktop, script: &str) -> Result<MoveReport, Strin
     let output = desktop.eval(script)?;
     let report = MoveReport::parse(&output)
         .ok_or_else(|| format!("Cinnamon answered the monitor move with {output:?}"))?;
-    if report.landed == report.to {
+    if report.from == report.to {
         return Ok(report);
     }
-    if !report.fullscreen {
+    if report.fullscreen {
+        keep_on_target(desktop, &report)?;
+    } else if report.landed != report.to {
         return Err(format!(
             "The window stayed on monitor {} instead of moving to monitor {}",
             report.landed, report.to
         ));
     }
-    desktop.release_fullscreen_pin(report.xid)?;
-    place_released_window(desktop, &report)?;
     Ok(report)
 }
 
-fn place_released_window(desktop: &impl Desktop, report: &MoveReport) -> Result<(), String> {
-    let script = scripts::place_on_monitor_script(report.xid, report.to);
-    for _ in 0..PIN_RELEASE_ATTEMPTS {
-        let output = desktop.eval(&script)?;
-        if field(&output, "landed=").and_then(|landed| landed.parse().ok()) == Some(report.to) {
-            return Ok(());
+fn keep_on_target(desktop: &impl Desktop, report: &MoveReport) -> Result<(), String> {
+    let place = scripts::place_on_monitor_script(report.xid, report.to);
+    let mut landed = report.landed;
+    let mut settled = 0;
+    for _ in 0..SETTLE_CHECKS {
+        if landed == report.to {
+            settled += 1;
+            if settled == SETTLED_AFTER {
+                return Ok(());
+            }
+        } else {
+            settled = 0;
+            desktop.release_fullscreen_pin(report.xid)?;
         }
         desktop.pause();
+        landed = monitor_after(&desktop.eval(&place)?);
     }
     Err(format!(
-        "The fullscreen window stayed on monitor {} after its monitor pin was released",
-        report.landed
+        "The fullscreen window did not stay on monitor {}: it was last on monitor {landed}",
+        report.to
     ))
+}
+
+fn monitor_after(output: &str) -> i32 {
+    field(output, "landed=")
+        .and_then(|landed| landed.parse().ok())
+        .unwrap_or(NO_MONITOR)
 }
 
 fn parse_monitor_move(output: &str) -> Option<(i32, i32)> {
@@ -246,40 +262,46 @@ fn xrandr_monitor_bounds() -> Vec<MonitorBounds> {
 mod tests {
     use std::cell::{Cell, RefCell};
 
-    use super::{move_window, scripts, Desktop, MoveReport, PIN_RELEASE_ATTEMPTS};
+    use super::{move_window, scripts, Desktop, MoveReport, SETTLED_AFTER, SETTLE_CHECKS};
 
     const RELATIVE_MOVE: &str = "move one monitor to the right";
     const XID: u32 = 222_298_113;
 
     struct FakeDesktop {
+        monitors: i32,
         monitor: Cell<i32>,
         fullscreen: bool,
         pinned: Cell<bool>,
-        release_reaches_cinnamon_after: Cell<Option<u32>>,
+        pin_lets_go: bool,
+        release_lag: u32,
+        release_on_its_way: Cell<Option<u32>>,
+        reclaims: RefCell<Vec<(u32, i32)>>,
         releases: Cell<u32>,
         relative_moves: Cell<u32>,
         placements: Cell<u32>,
         garbled: bool,
-        scripts: RefCell<Vec<String>>,
     }
 
     impl FakeDesktop {
         fn window(fullscreen: bool, pinned: bool) -> Self {
             Self {
+                monitors: 3,
                 monitor: Cell::new(0),
                 fullscreen,
                 pinned: Cell::new(pinned),
-                release_reaches_cinnamon_after: Cell::new(None),
+                pin_lets_go: true,
+                release_lag: 0,
+                release_on_its_way: Cell::new(None),
+                reclaims: RefCell::new(Vec::new()),
                 releases: Cell::new(0),
                 relative_moves: Cell::new(0),
                 placements: Cell::new(0),
                 garbled: false,
-                scripts: RefCell::new(Vec::new()),
             }
         }
 
-        fn release_lagging_by(self, placements: u32) -> Self {
-            self.release_reaches_cinnamon_after.set(Some(placements));
+        fn reclaiming(self, reclaims: impl IntoIterator<Item = (u32, i32)>) -> Self {
+            self.reclaims.borrow_mut().extend(reclaims);
             self
         }
 
@@ -289,26 +311,41 @@ mod tests {
             }
         }
 
-        fn settle_release(&self) {
-            let Some(lag) = self.release_reaches_cinnamon_after.get() else {
-                return;
-            };
-            if self.releases.get() > 0 && self.placements.get() > lag {
-                self.pinned.set(false);
+        fn deliver_release(&self) {
+            match self.release_on_its_way.get() {
+                Some(0) => {
+                    self.pinned.set(false);
+                    self.release_on_its_way.set(None);
+                }
+                Some(placements) => self.release_on_its_way.set(Some(placements - 1)),
+                None => {}
+            }
+        }
+
+        fn let_the_game_reclaim(&self) {
+            let placement = self.placements.get();
+            let reclaimed = self
+                .reclaims
+                .borrow()
+                .iter()
+                .find(|(at, _)| *at == placement)
+                .map(|(_, monitor)| *monitor);
+            if let Some(monitor) = reclaimed {
+                self.monitor.set(monitor);
+                self.pinned.set(true);
             }
         }
     }
 
     impl Desktop for FakeDesktop {
         fn eval(&self, script: &str) -> Result<String, String> {
-            self.scripts.borrow_mut().push(script.to_owned());
             if self.garbled {
                 return Ok("\"undefined\"".into());
             }
             if script == RELATIVE_MOVE {
                 self.relative_moves.set(self.relative_moves.get() + 1);
                 let from = self.monitor.get();
-                let to = from + 1;
+                let to = (from + 1) % self.monitors;
                 self.move_to(to);
                 return Ok(format!(
                     "\"Moved from monitor {from} to {to} | fullscreen={} | landed={} | xid={XID}\"",
@@ -319,10 +356,11 @@ mod tests {
             assert_eq!(
                 script,
                 scripts::place_on_monitor_script(XID, 1),
-                "a stayed window is placed by xid on the monitor the first move named"
+                "the window is placed by xid on the monitor the first move named"
             );
             self.placements.set(self.placements.get() + 1);
-            self.settle_release();
+            self.deliver_release();
+            self.let_the_game_reclaim();
             self.move_to(1);
             Ok(format!("\"landed={}\"", self.monitor.get()))
         }
@@ -330,6 +368,9 @@ mod tests {
         fn release_fullscreen_pin(&self, xid: u32) -> Result<(), String> {
             assert_eq!(xid, XID);
             self.releases.set(self.releases.get() + 1);
+            if self.pin_lets_go && self.release_on_its_way.get().is_none() {
+                self.release_on_its_way.set(Some(self.release_lag));
+            }
             Ok(())
         }
 
@@ -375,45 +416,110 @@ mod tests {
     }
 
     #[test]
-    fn a_window_that_moved_needs_nothing_more() {
-        for fullscreen in [false, true] {
-            let desktop = FakeDesktop::window(fullscreen, false);
+    fn a_window_that_is_not_fullscreen_moves_in_one_step() {
+        let desktop = FakeDesktop::window(false, false);
 
-            let report = move_window(&desktop, RELATIVE_MOVE).unwrap();
+        let report = move_window(&desktop, RELATIVE_MOVE).unwrap();
 
-            assert_eq!((report.from, report.to, report.landed), (0, 1, 1));
-            assert_eq!(desktop.releases.get(), 0, "fullscreen={fullscreen}");
-            assert_eq!(desktop.scripts.borrow().len(), 1, "fullscreen={fullscreen}");
-        }
+        assert_eq!((report.from, report.to, report.landed), (0, 1, 1));
+        assert_eq!(desktop.releases.get(), 0);
+        assert_eq!(desktop.placements.get(), 0);
+    }
+
+    #[test]
+    fn a_fullscreen_window_that_moved_is_watched_until_it_has_stayed() {
+        let desktop = FakeDesktop::window(true, false);
+
+        move_window(&desktop, RELATIVE_MOVE).unwrap();
+
+        assert_eq!(desktop.monitor.get(), 1);
+        assert_eq!(desktop.releases.get(), 0);
+        assert_eq!(desktop.placements.get(), SETTLED_AFTER - 1);
+        assert_eq!(desktop.relative_moves.get(), 1);
     }
 
     #[test]
     fn a_pinned_fullscreen_window_is_released_and_lands_one_monitor_over() {
-        for lag in 0..4 {
-            let desktop = FakeDesktop::window(true, true).release_lagging_by(lag);
+        for release_lag in 0..4 {
+            let desktop = FakeDesktop {
+                release_lag,
+                ..FakeDesktop::window(true, true)
+            };
 
             move_window(&desktop, RELATIVE_MOVE).unwrap();
 
-            assert_eq!(desktop.monitor.get(), 1, "lag={lag}");
-            assert_eq!(desktop.releases.get(), 1, "lag={lag}");
+            assert_eq!(desktop.monitor.get(), 1, "release_lag={release_lag}");
+            assert!(desktop.releases.get() >= 1, "release_lag={release_lag}");
             assert_eq!(
                 desktop.relative_moves.get(),
                 1,
-                "lag={lag}: a second relative move would carry the window two monitors over"
+                "release_lag={release_lag}: a second relative move would carry the window two monitors over"
             );
-            assert_eq!(desktop.placements.get(), lag + 1, "lag={lag}");
         }
     }
 
     #[test]
-    fn a_fullscreen_window_that_never_lands_is_an_error() {
-        let desktop = FakeDesktop::window(true, true);
+    fn a_window_the_game_claims_back_is_released_again_wherever_that_happens() {
+        for pinned in [false, true] {
+            for release_lag in 0..3 {
+                for reclaimed_at in 1..SETTLED_AFTER + 4 {
+                    for stale_monitor in [0, 2] {
+                        let desktop = FakeDesktop {
+                            release_lag,
+                            ..FakeDesktop::window(true, pinned)
+                        }
+                        .reclaiming([(reclaimed_at, stale_monitor)]);
+                        let case = format!(
+                            "pinned={pinned} release_lag={release_lag} reclaimed_at={reclaimed_at} stale_monitor={stale_monitor}"
+                        );
+
+                        move_window(&desktop, RELATIVE_MOVE).unwrap();
+
+                        assert_eq!(desktop.relative_moves.get(), 1, "{case}");
+                        if desktop.placements.get() >= reclaimed_at {
+                            assert_eq!(desktop.monitor.get(), 1, "{case}");
+                            assert!(desktop.releases.get() >= 1, "{case}");
+                            assert!(
+                                desktop.placements.get() >= reclaimed_at + SETTLED_AFTER,
+                                "{case}: the window must stay for the whole wait after the game claimed it back"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_fullscreen_window_whose_pin_never_lets_go_is_an_error() {
+        let desktop = FakeDesktop {
+            pin_lets_go: false,
+            ..FakeDesktop::window(true, true)
+        };
 
         let error = move_window(&desktop, RELATIVE_MOVE).unwrap_err();
 
-        assert!(error.contains("stayed on monitor 0"), "{error}");
-        assert_eq!(desktop.releases.get(), 1);
-        assert_eq!(desktop.placements.get(), PIN_RELEASE_ATTEMPTS);
+        assert!(
+            error.contains("did not stay on monitor 1: it was last on monitor 0"),
+            "{error}"
+        );
+        assert_eq!(desktop.placements.get(), SETTLE_CHECKS);
+        assert_eq!(desktop.relative_moves.get(), 1);
+    }
+
+    #[test]
+    fn a_game_that_claims_its_monitor_back_every_time_ends_in_an_error() {
+        let desktop = FakeDesktop::window(true, false)
+            .reclaiming((1..=SETTLE_CHECKS).map(|placement| (placement, 2)));
+
+        let error = move_window(&desktop, RELATIVE_MOVE).unwrap_err();
+
+        assert!(
+            error.contains("did not stay on monitor 1: it was last on monitor 2"),
+            "{error}"
+        );
+        assert_eq!(desktop.placements.get(), SETTLE_CHECKS);
+        assert_eq!(desktop.relative_moves.get(), 1);
     }
 
     #[test]
@@ -427,7 +533,21 @@ mod tests {
             "{error}"
         );
         assert_eq!(desktop.releases.get(), 0);
-        assert_eq!(desktop.scripts.borrow().len(), 1);
+        assert_eq!(desktop.placements.get(), 0);
+    }
+
+    #[test]
+    fn a_single_monitor_leaves_even_a_pinned_fullscreen_window_alone() {
+        let desktop = FakeDesktop {
+            monitors: 1,
+            ..FakeDesktop::window(true, true)
+        };
+
+        let report = move_window(&desktop, RELATIVE_MOVE).unwrap();
+
+        assert_eq!((report.from, report.to), (0, 0));
+        assert_eq!(desktop.releases.get(), 0);
+        assert_eq!(desktop.placements.get(), 0);
     }
 
     #[test]
