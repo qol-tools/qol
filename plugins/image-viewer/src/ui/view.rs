@@ -16,7 +16,7 @@ use qol_gpui::Key;
 
 use super::keys::{KeyBindings, ViewerKey};
 use super::pictures::Pictures;
-use super::wheel::{wheel_action, wheel_key};
+use super::wheel::wheel_action;
 use super::window_title;
 use crate::album::Album;
 use crate::config::{ViewerConfig, WheelAction, WheelConfig};
@@ -396,8 +396,8 @@ impl ViewerView {
         if let Some(decoded) = shown.filter(|_| room.0 > 0.0 && room.1 > 0.0) {
             readout = readout.child(kit.readout_value(self.zoom.readout(source_of(decoded), room)));
         }
-        let step = self.hint_keys([ViewerKey::Previous, ViewerKey::Next], WheelAction::Step);
-        let zoom = self.hint_keys([ViewerKey::ZoomIn, ViewerKey::ZoomOut], WheelAction::Zoom);
+        let step = self.hint_keys([ViewerKey::Previous, ViewerKey::Next]);
+        let zoom = self.hint_keys([ViewerKey::ZoomIn, ViewerKey::ZoomOut]);
         let fit = self.keys.first(ViewerKey::ToggleFit);
         let close = self.keys.first(ViewerKey::Close);
         kit.hint_bar()
@@ -412,12 +412,10 @@ impl ViewerView {
             .child(readout)
     }
 
-    fn hint_keys(&self, commands: [ViewerKey; 2], wheel: WheelAction) -> Vec<Key> {
+    fn hint_keys(&self, commands: [ViewerKey; 2]) -> Vec<Key> {
         commands
             .into_iter()
-            .map(|command| self.keys.first(command))
-            .chain([wheel_key(&self.wheel, wheel)])
-            .flatten()
+            .filter_map(|command| self.keys.first(command))
             .collect()
     }
 }

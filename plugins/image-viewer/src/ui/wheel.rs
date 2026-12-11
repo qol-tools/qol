@@ -1,5 +1,4 @@
 use gpui::Modifiers;
-use qol_gpui::Key;
 
 use crate::config::{WheelAction, WheelConfig};
 
@@ -19,23 +18,11 @@ pub(crate) fn wheel_action(wheel: &WheelConfig, modifiers: &Modifiers) -> WheelA
     }
 }
 
-pub(crate) fn wheel_key(wheel: &WheelConfig, action: WheelAction) -> Option<Key> {
-    [
-        (wheel.plain, Key::WHEEL),
-        (wheel.ctrl, Key::WHEEL.secondary()),
-        (wheel.shift, Key::WHEEL.shift()),
-    ]
-    .into_iter()
-    .find(|(bound, _)| *bound == action)
-    .map(|(_, key)| key)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{wheel_action, wheel_key};
+    use super::wheel_action;
     use crate::config::{WheelAction, WheelConfig};
     use gpui::Modifiers;
-    use qol_gpui::Key;
 
     fn with_shift(modifiers: Modifiers) -> Modifiers {
         Modifiers {
@@ -94,20 +81,5 @@ mod tests {
             WheelAction::Scroll
         );
         assert_eq!(wheel_action(&wheel, &Modifiers::shift()), WheelAction::Zoom);
-    }
-
-    #[test]
-    fn the_hint_names_the_first_wheel_bound_to_an_action() {
-        let wheel = WheelConfig::default();
-        assert_eq!(
-            wheel_key(&wheel, WheelAction::Zoom),
-            Some(Key::WHEEL.secondary())
-        );
-        assert_eq!(wheel_key(&wheel, WheelAction::Step), None);
-        let stepping = WheelConfig {
-            plain: WheelAction::Step,
-            ..WheelConfig::default()
-        };
-        assert_eq!(wheel_key(&stepping, WheelAction::Step), Some(Key::WHEEL));
     }
 }

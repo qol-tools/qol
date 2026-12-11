@@ -37,7 +37,7 @@ These are the default keys. Each one can be changed on the settings page.
 | `0` | Switch between fit and 100% |
 | Esc | Close the window |
 
-Stepping returns to fit. The zoom reads `fit · 12%` while a large picture is shrunk to the window and `100%` or another percentage otherwise. The hint bar names the first key of each command, and the wheel that zooms or steps.
+Stepping returns to fit. The zoom reads `fit · 12%` while a large picture is shrunk to the window and `100%` or another percentage otherwise. The hint bar names the first key of each command.
 
 ## Mouse
 
