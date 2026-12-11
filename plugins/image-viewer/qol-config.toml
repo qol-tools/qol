@@ -93,6 +93,13 @@ zoom = "Zoom at the pointer"
 step = "Previous and next picture"
 nothing = "Nothing"
 
+[field.wheel_plain.option_pictures]
+scroll = "letters:↕"
+scroll_sideways = "letters:↔"
+zoom = "letters:±"
+step = "letters:»"
+nothing = "letters:–"
+
 [field.wheel_ctrl]
 type = "select"
 config_key = "wheel.ctrl"
@@ -110,6 +117,13 @@ zoom = "Zoom at the pointer"
 step = "Previous and next picture"
 nothing = "Nothing"
 
+[field.wheel_ctrl.option_pictures]
+scroll = "letters:↕"
+scroll_sideways = "letters:↔"
+zoom = "letters:±"
+step = "letters:»"
+nothing = "letters:–"
+
 [field.wheel_shift]
 type = "select"
 config_key = "wheel.shift"
@@ -126,6 +140,13 @@ scroll_sideways = "Scroll sideways"
 zoom = "Zoom at the pointer"
 step = "Previous and next picture"
 nothing = "Nothing"
+
+[field.wheel_shift.option_pictures]
+scroll = "letters:↕"
+scroll_sideways = "letters:↔"
+zoom = "letters:±"
+step = "letters:»"
+nothing = "letters:–"
 
 [window]
 title_bar = true
