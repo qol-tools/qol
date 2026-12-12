@@ -64,9 +64,13 @@ impl CliSessionsConfig {
                     }),
                 self.switchboard_pi_effort().to_owned(),
             ),
-            _ => (
+            Some("claude") => (
                 self.switchboard_model().to_owned(),
                 self.switchboard_effort().to_owned(),
+            ),
+            _ => (
+                qol_sessions_engine::switchboard::DEFAULT_MODEL.to_owned(),
+                qol_sessions_engine::switchboard::DEFAULT_EFFORT.to_owned(),
             ),
         };
         qol_sessions_engine::switchboard::Profile {

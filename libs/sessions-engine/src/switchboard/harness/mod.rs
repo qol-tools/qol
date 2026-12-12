@@ -143,12 +143,28 @@ fn default_for_environment(path_env: Option<&str>) -> &'static dyn SwitchboardHa
             return harness;
         }
     }
+    if let (Ok(defaults), Ok(policy)) = (
+        crate::spawn::config_launch_defaults(),
+        crate::spawn::config_dispatch_policy(),
+    ) {
+        if let Some(harness) = infer_for_defaults(&policy, &defaults) {
+            return harness;
+        }
+    }
     let claude_on_path = command_exists("claude", path_env);
     let pi_on_path = command_exists("pi", path_env);
     if !claude_on_path && pi_on_path {
         return &PI;
     }
     &CLAUDE
+}
+
+fn infer_for_defaults(
+    policy: &DispatchPolicy,
+    defaults: &LaunchDefaults,
+) -> Option<&'static dyn SwitchboardHarness> {
+    let model = defaults.alias(defaults.spawn_model.clone())?;
+    infer_for_model_with(&model, policy, defaults)
 }
 
 fn command_exists(program: &str, path_env: Option<&str>) -> bool {
@@ -541,6 +557,14 @@ mod tests {
         assert_eq!(
             infer_for_model_with("claude-opus-5-5", &policy, &defaults).map(|h| h.id()),
             Some("claude")
+        );
+        let pi_defaults = LaunchDefaults {
+            spawn_model: Some("deepseek-flash".to_owned()),
+            ..LaunchDefaults::default()
+        };
+        assert_eq!(
+            infer_for_defaults(&policy, &pi_defaults).map(|h| h.id()),
+            Some("pi")
         );
     }
 }

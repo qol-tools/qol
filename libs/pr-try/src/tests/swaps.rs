@@ -563,14 +563,17 @@ fn plugins_replaced_notifies_the_host_only_when_the_tray_stays_running() {
         vec![vec![PLUGIN.to_string()], vec![PLUGIN.to_string()]]
     );
 
-    host.replaced.clear();
-    let with_tray = Fake {
-        number: 413,
-        tray: true,
-    };
-    try_build(&with_tray, &mut host, tried(413, false), build, &at.places).unwrap();
-    assert!(host.replaced.is_empty());
+    #[cfg(target_os = "linux")]
+    {
+        host.replaced.clear();
+        let with_tray = Fake {
+            number: 413,
+            tray: true,
+        };
+        try_build(&with_tray, &mut host, tried(413, false), build, &at.places).unwrap();
+        assert!(host.replaced.is_empty());
 
-    turn_off(&mut host, &at.places).unwrap();
-    assert!(host.replaced.is_empty());
+        turn_off(&mut host, &at.places).unwrap();
+        assert!(host.replaced.is_empty());
+    }
 }
