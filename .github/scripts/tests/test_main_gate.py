@@ -181,7 +181,7 @@ class PathTests(unittest.TestCase):
         for name in ["claude-review.yml", "review-override.yml", "main-gate.yml"]:
             document = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
             runs += re.findall(r"python3 .*(?:review_gate|main_gate)\.py \w+", document)
-        self.assertEqual(len(runs), 5)
+        self.assertEqual(len(runs), 6)
         for run in runs:
             with self.subTest(run=run):
                 self.assertRegex(run, r"^python3 -P \.github/scripts/(review_gate|main_gate)\.py \w+$")

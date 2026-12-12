@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -439,6 +440,56 @@ class MainTests(unittest.TestCase):
                 with redirect_stdout(out):
                     self.assertEqual(gate.main(["review_gate.py", "verdict"]), 1)
                 self.assertIn("::error::HTTP 502", out.getvalue())
+
+
+class UsageTests(unittest.TestCase):
+    def test_an_exhausted_subscription_is_usage_exhaustion(self):
+        for text in [
+            "You've hit your session limit · resets 5pm (UTC)\n",
+            "You've hit your weekly limit · resets Monday 3pm (UTC)\n",
+            "You've hit your 5-hour limit · resets 14:30 (UTC)\n",
+            "You've hit your limit · resets 5pm (UTC)\n",
+        ]:
+            with self.subTest(text=text):
+                self.assertTrue(gate.usage_exhausted(text))
+
+    def test_an_empty_api_balance_is_usage_exhaustion(self):
+        self.assertTrue(
+            gate.usage_exhausted("Credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.\n")
+        )
+
+    def test_other_review_failures_are_not_usage_exhaustion(self):
+        for text in ["", "error: 3 blocking findings", "API Error: 500 Internal Server Error", "OAuth token has expired."]:
+            with self.subTest(text=text):
+                self.assertFalse(gate.usage_exhausted(text))
+
+    def test_a_quoted_usage_line_away_from_the_tail_is_not_usage_exhaustion(self):
+        text = "\n".join(
+            ["You've hit your session limit · resets 5pm (UTC)", "Credit balance is too low", *[f"line {index}" for index in range(20)], "error: 3 blocking findings"]
+        )
+        self.assertFalse(gate.usage_exhausted(text))
+
+    def test_a_usage_line_in_the_tail_is_usage_exhaustion(self):
+        text = "\n".join(["error: something", *[f"line {index}" for index in range(20)], "Credit balance is too low"])
+        self.assertTrue(gate.usage_exhausted(text))
+
+    def test_the_usage_command_reads_the_log_and_fails_on_a_missing_one(self):
+        with tempfile.NamedTemporaryFile("w", delete=False) as handle:
+            handle.write("You've hit your session limit · resets 5pm (UTC)\n")
+        try:
+            self.assertEqual(gate.main(["review_gate.py", "usage", handle.name]), 0)
+        finally:
+            os.unlink(handle.name)
+        with tempfile.NamedTemporaryFile("w", delete=False) as handle:
+            handle.write("error: 3 blocking findings\n")
+        try:
+            self.assertEqual(gate.main(["review_gate.py", "usage", handle.name]), 1)
+        finally:
+            os.unlink(handle.name)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(gate.main(["review_gate.py", "usage", "/nonexistent/review.log"]), 1)
+        self.assertIn("::error::", out.getvalue())
 
 
 if __name__ == "__main__":
