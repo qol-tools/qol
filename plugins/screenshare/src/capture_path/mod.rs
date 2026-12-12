@@ -58,7 +58,20 @@ pub enum Pick {
 }
 
 pub trait Picker: Send + Sync {
-    fn pick(&self, preselect: Option<&str>) -> Result<Pick, PathError>;
+    fn open(&self, preselect: Option<&str>) -> Result<Box<dyn PickerWindow>, PathError>;
+}
+
+pub trait PickerWindow: Send + Sync {
+    fn wait(&self) -> Result<Pick, PathError>;
+    fn cancel(&self);
+}
+
+pub trait DisplayChanges: Send {
+    fn next_change(&mut self) -> bool;
+}
+
+pub struct Portal {
+    pub(crate) _serving: Box<dyn Send>,
 }
 
 pub trait Shims {
@@ -70,6 +83,8 @@ pub trait Shims {
 pub enum PathError {
     NotBuilt(&'static str),
     Unsupported(String),
+    Picker(String),
+    Portal(String),
 }
 
 impl fmt::Display for PathError {
@@ -77,6 +92,8 @@ impl fmt::Display for PathError {
         match self {
             Self::NotBuilt(what) => write!(formatter, "{what} is not built yet"),
             Self::Unsupported(reason) => formatter.write_str(reason),
+            Self::Picker(reason) => write!(formatter, "the monitor picker failed: {reason}"),
+            Self::Portal(reason) => write!(formatter, "the ScreenCast portal failed: {reason}"),
         }
     }
 }
@@ -95,8 +112,11 @@ pub fn release() -> Result<(), PathError> {
     platform::release(&AppShims)
 }
 
-pub fn serve(picker: Arc<dyn Picker>) -> Result<(), PathError> {
-    platform::serve(picker)
+pub fn serve(
+    picker: Arc<dyn Picker>,
+    changes: Box<dyn DisplayChanges>,
+) -> Result<Portal, PathError> {
+    platform::serve(picker, changes)
 }
 
 pub fn stream(share: &Share, on_node: &mut dyn FnMut(u32)) -> Result<(), PathError> {

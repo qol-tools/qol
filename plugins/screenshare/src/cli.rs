@@ -63,10 +63,11 @@ fn pick_command() -> Command {
         .about("Show the monitor picker and print the monitor chosen.")
         .usage(format!("{PLUGIN_ID} pick [--preselect <connector>]"))
         .detail(
-            "The daemon starts it when an app asks to share the screen. --preselect marks the \
-             monitor the picker offers first.",
+            "The daemon starts it when an app asks to share the screen. It lists the connected \
+             monitors on the active monitor; up and down move, Enter shares the highlighted \
+             monitor and Escape cancels. --preselect marks the monitor the picker offers first, \
+             else the primary monitor is offered.",
         )
-        .detail("The picker is not built yet, so it exits 1.")
         .output("Prints the chosen connector, or nothing when the picker is cancelled.")
         .exit_behavior(
             "Exits 0 when a monitor is chosen and when the picker is cancelled, 64 on a wrong \

@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::capture_path::{Frames, PathError, Picker, Provider, Report, Session, Share, Shims};
+use crate::capture_path::{
+    DisplayChanges, Frames, PathError, Picker, Portal, Provider, Report, Session, Share, Shims,
+};
 
 const UNSUPPORTED: &str = "qol-screenshare reads and provides screen frames on Linux only";
 
@@ -24,7 +26,10 @@ pub(crate) fn release(_shims: &dyn Shims) -> Result<(), PathError> {
     Err(unsupported())
 }
 
-pub(crate) fn serve(_picker: Arc<dyn Picker>) -> Result<(), PathError> {
+pub(crate) fn serve(
+    _picker: Arc<dyn Picker>,
+    _changes: Box<dyn DisplayChanges>,
+) -> Result<Portal, PathError> {
     Err(unsupported())
 }
 

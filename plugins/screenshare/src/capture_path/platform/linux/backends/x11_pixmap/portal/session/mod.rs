@@ -1,7 +1,374 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
-use crate::capture_path::{PathError, Picker};
+use qol_sync::Mutex;
 
-pub(super) fn serve(_picker: Arc<dyn Picker>) -> Result<(), PathError> {
-    Err(PathError::NotBuilt("the ScreenCast portal session"))
+use crate::capture_path::{Pick, Picker, PickerWindow, Share};
+
+pub(crate) use child::{Capture, ChildLauncher, Launcher};
+pub(crate) use reply::Reply;
+pub(crate) use state::{Answer, Monitor, Refusal, Screen};
+
+use reply::Replier;
+use state::{Effect, Outcome, Sessions};
+
+mod child;
+mod reply;
+mod state;
+
+const NODE_DEADLINE: Duration = Duration::from_secs(20);
+const SESSION_INTERFACE: &str = "org.freedesktop.impl.portal.Session";
+const CLOSED_SIGNAL: &str = "Closed";
+
+pub(crate) trait Displays: Send + Sync {
+    fn screens(&self) -> Option<Vec<Screen>>;
+}
+
+pub(crate) struct Supervisor {
+    inner: Mutex<Inner>,
+    picker: Arc<dyn Picker>,
+    launcher: Arc<dyn Launcher>,
+    displays: Arc<dyn Displays>,
+    bus: OnceLock<zbus::blocking::Connection>,
+}
+
+#[derive(Default)]
+struct Inner {
+    sessions: Sessions,
+    pickers: HashMap<String, Arc<dyn PickerWindow>>,
+    captures: HashMap<String, Arc<dyn Capture>>,
+    repliers: HashMap<String, Replier<Answer>>,
+}
+
+enum Action {
+    Open {
+        session: String,
+        request: String,
+        preselect: Option<String>,
+    },
+    Cancel(Arc<dyn PickerWindow>),
+    Launch {
+        session: String,
+        share: Share,
+    },
+    Stop(Arc<dyn Capture>),
+    Reply(Replier<Answer>, Answer),
+    Closed(String),
+}
+
+impl Supervisor {
+    pub(crate) fn new(
+        picker: Arc<dyn Picker>,
+        launcher: Arc<dyn Launcher>,
+        displays: Arc<dyn Displays>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(Inner::default()),
+            picker,
+            launcher,
+            displays,
+            bus: OnceLock::new(),
+        })
+    }
+
+    pub(crate) fn attach(&self, bus: zbus::blocking::Connection) {
+        if self.bus.set(bus).is_err() {
+            log::warn!("the ScreenCast portal was attached to a bus twice");
+        }
+    }
+
+    pub(crate) fn create(&self, session: &str, app_id: &str) -> Result<(), Refusal> {
+        self.inner.lock().sessions.create(session, app_id)
+    }
+
+    pub(crate) fn forget(&self, session: &str) {
+        self.inner.lock().sessions.forget(session);
+    }
+
+    pub(crate) fn select(
+        &self,
+        session: &str,
+        cursor: crate::capture_path::Cursor,
+    ) -> Result<(), Refusal> {
+        self.inner.lock().sessions.select(session, cursor)
+    }
+
+    pub(crate) fn start(
+        self: &Arc<Self>,
+        session: &str,
+        request: &str,
+    ) -> Result<Reply<Answer>, Refusal> {
+        let (replier, reply) = reply::reply();
+        let actions = {
+            let mut inner = self.inner.lock();
+            let effects = inner.sessions.start(session, request)?;
+            inner.repliers.insert(request.to_owned(), replier);
+            inner.settle(effects)
+        };
+        self.act(actions);
+        Ok(reply)
+    }
+
+    pub(crate) fn close_request(self: &Arc<Self>, request: &str) {
+        self.transition(|sessions| sessions.request_closed(request));
+    }
+
+    pub(crate) fn close_session(self: &Arc<Self>, session: &str) {
+        self.transition(|sessions| sessions.session_closed(session));
+    }
+
+    pub(crate) fn displays_changed(self: &Arc<Self>) {
+        if !self.inner.lock().sessions.has_screens() {
+            return;
+        }
+        let Some(screens) = self.displays.screens() else {
+            return;
+        };
+        self.transition(|sessions| sessions.displays_changed(&screens));
+    }
+
+    pub(crate) fn close_all(self: &Arc<Self>) {
+        let actions = {
+            let mut inner = self.inner.lock();
+            let effects = inner.sessions.close_all();
+            inner.settle(effects)
+        };
+        for handle in self.act(actions) {
+            if handle.join().is_err() {
+                log::warn!("a share did not end cleanly");
+            }
+        }
+    }
+
+    fn transition(self: &Arc<Self>, step: impl FnOnce(&mut Sessions) -> Vec<Effect>) {
+        let actions = {
+            let mut inner = self.inner.lock();
+            let effects = step(&mut inner.sessions);
+            inner.settle(effects)
+        };
+        self.act(actions);
+    }
+
+    fn act(self: &Arc<Self>, actions: Vec<Action>) -> Vec<JoinHandle<()>> {
+        let mut ending = Vec::new();
+        for action in actions {
+            match action {
+                Action::Open {
+                    session,
+                    request,
+                    preselect,
+                } => self.open(session, request, preselect),
+                Action::Launch { session, share } => self.launch(session, share),
+                Action::Cancel(window) => {
+                    ending.extend(spawn("picker-cancel", move || window.cancel()))
+                }
+                Action::Stop(capture) => {
+                    ending.extend(spawn("capture-stop", move || capture.stop()))
+                }
+                Action::Reply(replier, answer) => replier.send(answer),
+                Action::Closed(session) => {
+                    let supervisor = self.clone();
+                    ending.extend(spawn("session-closed", move || {
+                        supervisor.announce_closed(&session)
+                    }));
+                }
+            }
+        }
+        ending
+    }
+
+    fn open(self: &Arc<Self>, session: String, request: String, preselect: Option<String>) {
+        let supervisor = self.clone();
+        let (failed_session, failed_request) = (session.clone(), request.clone());
+        let spawned = spawn("picker", move || {
+            supervisor.pick(&session, &request, preselect.as_deref())
+        });
+        if spawned.is_none() {
+            self.transition(|sessions| {
+                sessions.picked(&failed_session, &failed_request, Outcome::Failed)
+            });
+        }
+    }
+
+    fn pick(self: &Arc<Self>, session: &str, request: &str, preselect: Option<&str>) {
+        let window: Arc<dyn PickerWindow> = match self.picker.open(preselect) {
+            Ok(window) => Arc::from(window),
+            Err(error) => {
+                log::warn!("{error}");
+                self.transition(|sessions| sessions.picked(session, request, Outcome::Failed));
+                return;
+            }
+        };
+        if !self.hold_picker(session, request, &window) {
+            window.cancel();
+            return;
+        }
+        let outcome = self.outcome(window.wait());
+        self.inner.lock().pickers.remove(session);
+        self.transition(|sessions| sessions.picked(session, request, outcome));
+    }
+
+    fn hold_picker(&self, session: &str, request: &str, window: &Arc<dyn PickerWindow>) -> bool {
+        let mut inner = self.inner.lock();
+        if !inner.sessions.is_picking(session, request) {
+            return false;
+        }
+        inner.pickers.insert(session.to_owned(), window.clone());
+        true
+    }
+
+    fn outcome(&self, picked: Result<Pick, crate::capture_path::PathError>) -> Outcome {
+        match picked {
+            Ok(Pick::Chosen(connector)) => match self.screen(&connector) {
+                Some(screen) => Outcome::Chosen(screen),
+                None => {
+                    log::warn!("the chosen monitor {connector} is not connected");
+                    Outcome::Failed
+                }
+            },
+            Ok(Pick::Cancelled) => Outcome::Cancelled,
+            Err(error) => {
+                log::warn!("{error}");
+                Outcome::Failed
+            }
+        }
+    }
+
+    fn screen(&self, connector: &str) -> Option<Screen> {
+        self.displays
+            .screens()?
+            .into_iter()
+            .find(|screen| screen.connector == connector)
+    }
+
+    fn launch(self: &Arc<Self>, session: String, share: Share) {
+        let supervisor = self.clone();
+        let failed = session.clone();
+        if spawn("capture", move || supervisor.capture(&session, &share)).is_none() {
+            self.transition(|sessions| sessions.capture_ended(&failed));
+        }
+    }
+
+    fn capture(self: &Arc<Self>, session: &str, share: &Share) {
+        let capture: Arc<dyn Capture> = match self.launcher.launch(share) {
+            Ok(capture) => Arc::from(capture),
+            Err(error) => {
+                log::warn!("{error}");
+                self.transition(|sessions| sessions.capture_ended(session));
+                return;
+            }
+        };
+        if !self.hold_capture(session, &capture) {
+            capture.stop();
+            return;
+        }
+        self.watch_node_deadline(session, &capture);
+        if let Some(node) = capture.next_node() {
+            self.transition(|sessions| sessions.node(session, node));
+        }
+        capture.wait_end();
+        self.release_capture(session, &capture);
+        self.transition(|sessions| sessions.capture_ended(session));
+    }
+
+    fn hold_capture(&self, session: &str, capture: &Arc<dyn Capture>) -> bool {
+        let mut inner = self.inner.lock();
+        if !inner.sessions.is_starting(session) {
+            return false;
+        }
+        inner.captures.insert(session.to_owned(), capture.clone());
+        true
+    }
+
+    fn release_capture(&self, session: &str, capture: &Arc<dyn Capture>) -> bool {
+        let mut inner = self.inner.lock();
+        let held = inner
+            .captures
+            .get(session)
+            .is_some_and(|current| Arc::ptr_eq(current, capture));
+        if held {
+            inner.captures.remove(session);
+        }
+        held
+    }
+
+    fn watch_node_deadline(self: &Arc<Self>, session: &str, capture: &Arc<dyn Capture>) {
+        let supervisor = Arc::downgrade(self);
+        let session = session.to_owned();
+        let capture = capture.clone();
+        spawn("capture-deadline", move || {
+            thread::sleep(NODE_DEADLINE);
+            let Some(supervisor) = supervisor.upgrade() else {
+                return;
+            };
+            let late = supervisor.inner.lock().sessions.is_starting(&session);
+            if late && supervisor.release_capture(&session, &capture) {
+                log::warn!("the capture of {session} named no PipeWire node in time");
+                capture.stop();
+            }
+        });
+    }
+
+    fn announce_closed(&self, session: &str) {
+        let Some(bus) = self.bus.get() else {
+            return;
+        };
+        if let Err(error) =
+            bus.emit_signal(None::<&str>, session, SESSION_INTERFACE, CLOSED_SIGNAL, &())
+        {
+            log::warn!("the end of {session} was not announced: {error}");
+        }
+        if let Err(error) = bus
+            .object_server()
+            .remove::<super::interface::SessionObject, _>(session)
+        {
+            log::debug!("{session} was already gone: {error}");
+        }
+    }
+}
+
+impl Inner {
+    fn settle(&mut self, effects: Vec<Effect>) -> Vec<Action> {
+        effects
+            .into_iter()
+            .filter_map(|effect| self.action(effect))
+            .collect()
+    }
+
+    fn action(&mut self, effect: Effect) -> Option<Action> {
+        match effect {
+            Effect::OpenPicker {
+                session,
+                request,
+                preselect,
+            } => Some(Action::Open {
+                session,
+                request,
+                preselect,
+            }),
+            Effect::ClosePicker { session } => self.pickers.remove(&session).map(Action::Cancel),
+            Effect::Launch { session, share } => Some(Action::Launch { session, share }),
+            Effect::StopCapture { session } => self.captures.remove(&session).map(Action::Stop),
+            Effect::Answer { request, answer } => self
+                .repliers
+                .remove(&request)
+                .map(|replier| Action::Reply(replier, answer)),
+            Effect::Closed { session } => Some(Action::Closed(session)),
+        }
+    }
+}
+
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Option<JoinHandle<()>> {
+    match thread::Builder::new()
+        .name(format!("qol-screenshare-{name}"))
+        .spawn(work)
+    {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            log::error!("cannot start the {name} thread: {error}");
+            None
+        }
+    }
 }

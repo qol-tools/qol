@@ -1,9 +1,124 @@
-use crate::capture_path::{PathError, Pick, Picker};
+use std::io::Read;
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::time::Duration;
+
+use qol_process::OwnedProcessTree;
+use qol_sync::Mutex;
+
+use crate::capture_path::{PathError, Pick, Picker, PickerWindow};
+
+const CANCEL_GRACE: Duration = Duration::from_secs(2);
 
 pub(super) struct ChildPicker;
 
 impl Picker for ChildPicker {
-    fn pick(&self, _preselect: Option<&str>) -> Result<Pick, PathError> {
-        Err(PathError::NotBuilt("the picker child"))
+    fn open(&self, preselect: Option<&str>) -> Result<Box<dyn PickerWindow>, PathError> {
+        let binary = std::env::current_exe().map_err(|error| {
+            PathError::Picker(format!("the plugin binary is not found: {error}"))
+        })?;
+        let mut command = Command::new(binary);
+        command
+            .args(pick_args(preselect))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        let (mut child, tree) = qol_process::spawn_owned(command)
+            .map_err(|error| PathError::Picker(format!("the picker did not start: {error}")))?;
+        let stdout = child.stdout.take();
+        Ok(Box::new(PickerChild {
+            child: Mutex::new(Some((child, tree))),
+            stdout: Mutex::new(stdout),
+        }))
+    }
+}
+
+struct PickerChild {
+    child: Mutex<Option<(Child, OwnedProcessTree)>>,
+    stdout: Mutex<Option<ChildStdout>>,
+}
+
+impl PickerWindow for PickerChild {
+    fn wait(&self) -> Result<Pick, PathError> {
+        let printed = self.printed()?;
+        let Some((mut child, _tree)) = self.child.lock().take() else {
+            return Ok(Pick::Cancelled);
+        };
+        let status = child
+            .wait()
+            .map_err(|error| PathError::Picker(format!("the picker was lost: {error}")))?;
+        if !status.success() {
+            return Err(PathError::Picker(format!(
+                "the picker exited with {status}"
+            )));
+        }
+        Ok(pick_from(&printed))
+    }
+
+    fn cancel(&self) {
+        let Some((mut child, tree)) = self.child.lock().take() else {
+            return;
+        };
+        if let Err(error) = tree.terminate_and_wait(&mut child, CANCEL_GRACE) {
+            log::warn!("the picker did not close cleanly: {error}");
+        }
+    }
+}
+
+impl PickerChild {
+    fn printed(&self) -> Result<String, PathError> {
+        let mut printed = String::new();
+        if let Some(stdout) = self.stdout.lock().as_mut() {
+            stdout.read_to_string(&mut printed).map_err(|error| {
+                PathError::Picker(format!("the picker answer is unreadable: {error}"))
+            })?;
+        }
+        Ok(printed)
+    }
+}
+
+fn pick_args(preselect: Option<&str>) -> Vec<&str> {
+    let mut args = vec!["pick"];
+    if let Some(connector) = preselect {
+        args.extend(["--preselect", connector]);
+    }
+    args
+}
+
+fn pick_from(printed: &str) -> Pick {
+    match printed.trim() {
+        "" => Pick::Cancelled,
+        connector => Pick::Chosen(connector.to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pick_args, pick_from};
+    use crate::capture_path::Pick;
+
+    #[test]
+    fn the_picker_answer_is_one_connector_or_nothing() {
+        let cases = [
+            ("DP-2\n", Pick::Chosen("DP-2".into())),
+            ("HDMI-0", Pick::Chosen("HDMI-0".into())),
+            ("  eDP-1 \r\n", Pick::Chosen("eDP-1".into())),
+            ("", Pick::Cancelled),
+            ("\n", Pick::Cancelled),
+            (" \t\n", Pick::Cancelled),
+        ];
+        for (printed, pick) in cases {
+            assert_eq!(pick_from(printed), pick, "printed: {printed:?}");
+        }
+    }
+
+    #[test]
+    fn the_picker_is_asked_to_preselect_only_a_known_monitor() {
+        let cases: [(Option<&str>, &[&str]); 2] = [
+            (None, &["pick"]),
+            (Some("DP-2"), &["pick", "--preselect", "DP-2"]),
+        ];
+        for (preselect, args) in cases {
+            assert_eq!(pick_args(preselect), args, "preselect: {preselect:?}");
+        }
     }
 }

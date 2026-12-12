@@ -5,18 +5,24 @@ edition = "2021"
 
 [dependencies]
 anyhow = "1"
+gpui.workspace = true
 log.workspace = true
+qol-gpui.workspace = true
 qol-headless.workspace = true
 qol-log.workspace = true
 qol-platform.workspace = true
 qol-plugin-daemon.workspace = true
+qol-process.workspace = true
+qol-runtime.workspace = true
+qol-sync.workspace = true
+qol-windowing.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 workspace-hack.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 qol-host-defaults.workspace = true
-qol-process.workspace = true
+zbus = { version = "5.16.0", features = ["blocking-api"] }
 
 [build-dependencies]
 qol-conventions.workspace = true
@@ -26,6 +32,7 @@ qol-plugin-api.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 tempfile = "3"
+zbus = { version = "5.16.0", features = ["blocking-api", "p2p"] }
 
 [lints]
 workspace = true

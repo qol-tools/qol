@@ -7574,8 +7574,10 @@ name = "qol-screenshare"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "gpui",
  "log",
  "qol-conventions",
+ "qol-gpui",
  "qol-headless",
  "qol-host-defaults",
  "qol-log",
@@ -7583,10 +7585,14 @@ dependencies = [
  "qol-plugin-api",
  "qol-plugin-daemon",
  "qol-process",
+ "qol-runtime",
+ "qol-sync",
+ "qol-windowing",
  "serde",
  "serde_json",
  "tempfile",
  "workspace-hack",
+ "zbus",
 ]
 
 [[package]]
@@ -12650,6 +12656,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "url",
+ "uuid",
  "winnow 1.0.3",
  "zvariant_derive",
  "zvariant_utils",

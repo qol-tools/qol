@@ -190,9 +190,9 @@ x11 = { version = "2", default-features = false, features = ["xcursor", "xfixes"
 x11rb = { version = "0.13", default-features = false, features = ["allow-unsafe-code", "composite", "cursor", "randr", "shm", "sync", "xinput", "xkb"] }
 x11rb-protocol = { version = "0.13", default-features = false, features = ["composite", "randr", "resource_manager", "shm", "sync", "xinput", "xkb"] }
 yoke = { version = "0.8", features = ["derive"] }
-zbus = { version = "5", features = ["url"] }
+zbus = { version = "5", features = ["p2p", "url"] }
 zerofrom = { version = "0.1", default-features = false, features = ["alloc", "derive"] }
-zvariant = { version = "5", features = ["enumflags2", "gvariant", "url"] }
+zvariant = { version = "5", features = ["enumflags2", "gvariant", "url", "uuid"] }
 zvariant_utils = { version = "3", features = ["gvariant"] }
 
 [target.x86_64-unknown-linux-gnu.build-dependencies]
@@ -247,10 +247,10 @@ x11 = { version = "2", default-features = false, features = ["xcursor", "xfixes"
 x11rb = { version = "0.13", default-features = false, features = ["allow-unsafe-code", "composite", "cursor", "randr", "shm", "sync", "xinput", "xkb"] }
 x11rb-protocol = { version = "0.13", default-features = false, features = ["composite", "randr", "resource_manager", "shm", "sync", "xinput", "xkb"] }
 yoke = { version = "0.8", features = ["derive"] }
-zbus = { version = "5", features = ["url"] }
+zbus = { version = "5", features = ["p2p", "url"] }
 zbus_macros = { version = "5", features = ["blocking-api", "gvariant"] }
 zerofrom = { version = "0.1", default-features = false, features = ["alloc", "derive"] }
-zvariant = { version = "5", features = ["enumflags2", "gvariant", "url"] }
+zvariant = { version = "5", features = ["enumflags2", "gvariant", "url", "uuid"] }
 zvariant_derive = { version = "5", features = ["gvariant"] }
 zvariant_utils = { version = "3", features = ["gvariant"] }
 

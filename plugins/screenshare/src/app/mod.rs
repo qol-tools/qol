@@ -1,11 +1,11 @@
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::thread;
 
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
 
-use crate::capture_path;
+use crate::capture_path::{self, Portal};
 
+mod displays;
 mod picker;
 
 const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
@@ -14,11 +14,12 @@ const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
 };
 
 pub fn run() -> ExitCode {
-    serve_portal();
-    let claimed = claim();
+    let portal = serve_portal();
+    let claimed = portal.is_some() && claim();
     let listened = core_daemon::run_stateful_request_listener(&DAEMON_CONFIG, (), |_, request| {
         handle(&request.action)
     });
+    drop(portal);
     if claimed {
         release();
     }
@@ -32,16 +33,16 @@ pub fn run() -> ExitCode {
     }
 }
 
-fn serve_portal() {
-    let spawned = thread::Builder::new()
-        .name("qol-screenshare-portal".into())
-        .spawn(|| {
-            if let Err(error) = capture_path::serve(Arc::new(picker::ChildPicker)) {
-                log::warn!("the ScreenCast portal is not served: {error}");
-            }
-        });
-    if let Err(error) = spawned {
-        log::error!("cannot start the ScreenCast portal thread: {error}");
+fn serve_portal() -> Option<Portal> {
+    let changes = Box::new(displays::RuntimeDisplays::default());
+    match capture_path::serve(Arc::new(picker::ChildPicker), changes) {
+        Ok(portal) => Some(portal),
+        Err(error) => {
+            log::warn!(
+                "the ScreenCast portal is not served, so the GPU capture path stays off: {error}"
+            );
+            None
+        }
     }
 }
 
