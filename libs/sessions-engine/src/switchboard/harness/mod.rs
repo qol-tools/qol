@@ -298,7 +298,7 @@ mod tests {
         let facts = [switchboard_facts()];
         assert_eq!(
             live_switchboard(&Second, &interpreter, &facts).map(|held| held.id.to_string()),
-            Some("7".to_owned())
+            Some("kitty:7".to_owned())
         );
         assert!(
             live_switchboard(&Claude, &interpreter, &facts).is_none(),
