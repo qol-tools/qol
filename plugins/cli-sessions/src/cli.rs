@@ -128,9 +128,7 @@ fn switchboard_here(args: &[String]) -> CommandResult {
     log::set_max_level(log::LevelFilter::Warn);
     let profile = match switchboard_profile_from_args(args) {
         Ok(profile) => profile,
-        Err(error) => {
-            return CommandResult::usage_error(format!("{PLUGIN_ID} {SWITCHBOARD}: {error:#}"))
-        }
+        Err(error) => return CommandResult::usage(format!("{PLUGIN_ID} {SWITCHBOARD}: {error:#}")),
     };
     match qol_sessions_engine::switchboard::here(&profile) {
         Ok(Some(code)) => CommandResult::new("", "", code),
