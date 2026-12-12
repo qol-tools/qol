@@ -6560,7 +6560,7 @@ dependencies = [
 
 [[package]]
 name = "qol-cli-sessions"
-version = "0.197.0"
+version = "0.197.2"
 dependencies = [
  "anyhow",
  "gpui",
@@ -7959,7 +7959,7 @@ dependencies = [
 
 [[package]]
 name = "qol-window-actions"
-version = "2.88.1"
+version = "2.88.2"
 dependencies = [
  "log",
  "proptest",
