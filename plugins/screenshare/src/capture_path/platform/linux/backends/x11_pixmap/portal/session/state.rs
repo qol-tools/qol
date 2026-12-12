@@ -638,6 +638,16 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_request_closing_leaves_the_pick_open() {
+        let mut sessions = picking("app");
+
+        assert_eq!(sessions.request_closed(ASK_AGAIN), Vec::new());
+
+        assert!(sessions.is_picking(FIRST, ASK));
+        assert!(!sessions.has_screens());
+    }
+
+    #[test]
     fn every_way_a_start_ends_early_answers_once_and_releases_its_child() {
         let picker_closed = Effect::ClosePicker {
             session: FIRST.to_owned(),
@@ -645,7 +655,7 @@ mod tests {
         let capture_stopped = Effect::StopCapture {
             session: FIRST.to_owned(),
         };
-        let cases: [EndingCase; 9] = [
+        let cases: [EndingCase; 8] = [
             (
                 "the picker is cancelled",
                 picking("app"),
@@ -693,12 +703,6 @@ mod tests {
                 streaming(),
                 Box::new(|sessions: &mut Sessions| sessions.session_closed(FIRST)),
                 vec![capture_stopped.clone()],
-            ),
-            (
-                "an unknown request closes",
-                picking("app"),
-                Box::new(|sessions: &mut Sessions| sessions.request_closed(ASK_AGAIN)),
-                Vec::new(),
             ),
         ];
         for (name, mut sessions, call, expected) in cases {

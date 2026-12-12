@@ -44,18 +44,18 @@ pub(super) fn opener_shim(opener: &Path, env: &[(OsString, Option<OsString>)]) -
     let mut text = HEADER.to_vec();
     text.extend_from_slice(b"exec env");
     for (name, value) in env {
-        match value {
-            Some(value) => {
-                let mut word = name.clone();
-                word.push("=");
-                word.push(value);
-                text.push(b' ');
-                text.extend(quoted(&word));
-            }
-            None => {
-                text.extend_from_slice(b" -u ");
-                text.extend(quoted(name));
-            }
+        if value.is_none() {
+            text.extend_from_slice(b" -u ");
+            text.extend(quoted(name));
+        }
+    }
+    for (name, value) in env {
+        if let Some(value) = value {
+            let mut word = name.clone();
+            word.push("=");
+            word.push(value);
+            text.push(b' ');
+            text.extend(quoted(&word));
         }
     }
     text.push(b' ');
@@ -151,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn the_opener_shim_sets_and_clears_each_variable_before_the_opener() {
+    fn the_opener_shim_clears_then_sets_each_variable_before_the_opener() {
         let env = [
             (OsString::from("A_TYPE"), Some(OsString::from("x11"))),
             (OsString::from("B_DISPLAY"), None),
@@ -161,7 +161,7 @@ mod tests {
 
         assert_eq!(
             String::from_utf8(text).unwrap(),
-            "#!/bin/sh\n# qol-screenshare start shim\nexec env 'A_TYPE=x11' -u 'B_DISPLAY' \
+            "#!/bin/sh\n# qol-screenshare start shim\nexec env -u 'B_DISPLAY' 'A_TYPE=x11' \
              'C_VALUE=it'\\''s' '/x/y/open' \"$@\"\n"
         );
     }
