@@ -8,19 +8,18 @@ use crate::capture_path::{
     Cursor, Frames, PathError, Picker, Provider, Report, Session, Share, Shims,
 };
 
-use backends::x11_pixmap::capture::{self, CaptureError};
-use backends::x11_pixmap::{pipewire, portal, route};
+use backends::x11_pixmap::capture::CursorMode;
+use backends::x11_pixmap::pipewire::{self, StreamError};
+use backends::x11_pixmap::{portal, route};
 
 mod backends;
 mod probe;
 
 const CURRENT_DESKTOP: &str = "XDG_CURRENT_DESKTOP";
 
-impl From<CaptureError> for PathError {
-    fn from(error: CaptureError) -> Self {
-        match error {
-            CaptureError::NotBuilt => PathError::NotBuilt("monitor capture"),
-        }
+impl From<StreamError> for PathError {
+    fn from(error: StreamError) -> Self {
+        PathError::Fault(error.to_string())
     }
 }
 
@@ -44,8 +43,11 @@ pub(crate) fn serve(picker: Arc<dyn Picker>) -> Result<(), PathError> {
 }
 
 pub(crate) fn stream(share: &Share, on_node: &mut dyn FnMut(u32)) -> Result<(), PathError> {
-    capture::open(&share.monitor, share.cursor == Cursor::Embedded)?;
-    pipewire::publish(on_node)
+    let cursor = match share.cursor {
+        Cursor::Hidden => CursorMode::Hidden,
+        Cursor::Embedded => CursorMode::Embedded,
+    };
+    pipewire::publish(&share.monitor, cursor, on_node).map_err(PathError::from)
 }
 
 pub(crate) fn support() -> Result<&'static str, String> {

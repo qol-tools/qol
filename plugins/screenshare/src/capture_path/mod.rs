@@ -70,13 +70,14 @@ pub trait Shims {
 pub enum PathError {
     NotBuilt(&'static str),
     Unsupported(String),
+    Fault(String),
 }
 
 impl fmt::Display for PathError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotBuilt(what) => write!(formatter, "{what} is not built yet"),
-            Self::Unsupported(reason) => formatter.write_str(reason),
+            Self::Unsupported(reason) | Self::Fault(reason) => formatter.write_str(reason),
         }
     }
 }
