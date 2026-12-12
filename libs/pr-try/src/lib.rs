@@ -173,10 +173,25 @@ pub fn try_build(
             .plugins
             .iter()
             .any(|swapped| swapped.id == plugin.id && swapped.kind == SwapKind::Added);
+        if recorded_added && !plugin.plugin_toml {
+            host.say(&format!(
+                "  {}: the new build carries no plugin.toml",
+                plugin.id
+            ));
+            let recorded = state
+                .plugins
+                .iter()
+                .find(|recorded| recorded.id == plugin.id)
+                .cloned();
+            if let Some(swapped) = recorded {
+                remove_added(places, &mut state, host, tray_starts, &swapped)?;
+            }
+            continue;
+        }
         if recorded_added || !target.is_file() {
             if !recorded_added {
                 if let added::Verdict::Skip(reason) =
-                    added::Verdict::of(places, &plugin.id, plugin.plugin_toml)?
+                    added::Verdict::of(places, &plugin.id, plugin.plugin_toml)
                 {
                     host.say(&format!("  {}: {reason}", plugin.id));
                     continue;
@@ -377,7 +392,12 @@ fn remove_added(
     tray_starts: Option<&str>,
     swapped: &install::Swapped,
 ) -> Result<()> {
-    added::unlist(places, swapped)?;
+    if let Err(error) = added::unlist(places, swapped) {
+        host.say(&format!(
+            "  {}: its entry stays in the tray's plugin list: {error:#}",
+            swapped.id
+        ));
+    }
     let stopped = match tray_starts {
         Some(_) => None,
         None => Some(match host.reload_plugin(&swapped.id) {

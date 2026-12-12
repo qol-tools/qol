@@ -14,19 +14,22 @@ pub(crate) enum Verdict {
 }
 
 impl Verdict {
-    pub(crate) fn of(places: &Places, id: &str, carries_plugin_toml: bool) -> Result<Self> {
+    pub(crate) fn of(places: &Places, id: &str, carries_plugin_toml: bool) -> Self {
         let folder = places.plugins.join(id);
-        Ok(if !carries_plugin_toml {
-            Self::Skip("not installed here, skipped")
-        } else if fs::symlink_metadata(&folder).is_ok() {
-            Self::Skip("its folder here holds no build of it, skipped")
-        } else if !plugin_list::kept(&places.config) {
-            Self::Skip("the tray has not listed its plugins here yet, skipped")
-        } else if plugin_list::lists(&places.config, id)? {
-            Self::Skip("listed from another folder here, skipped")
-        } else {
-            Self::Add
-        })
+        if !carries_plugin_toml {
+            return Self::Skip("not installed here, skipped");
+        }
+        if fs::symlink_metadata(&folder).is_ok() {
+            return Self::Skip("its folder here holds no build of it, skipped");
+        }
+        if !plugin_list::kept(&places.config) {
+            return Self::Skip("the tray has not listed its plugins here yet, skipped");
+        }
+        match plugin_list::lists(&places.config, id) {
+            Ok(true) => Self::Skip("listed from another folder here, skipped"),
+            Ok(false) => Self::Add,
+            Err(_) => Self::Skip("the tray's plugin list is unreadable, skipped"),
+        }
     }
 }
 
