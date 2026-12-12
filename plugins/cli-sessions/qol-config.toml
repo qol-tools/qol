@@ -53,7 +53,7 @@ section = "switchboard"
 config_key = "switchboard_harness"
 label = "Switchboard harness"
 description = "Which agent harness runs the switchboard and its forks."
-card_description = "Which agent harness runs the switchboard."
+card_description = "Which harness runs the switchboard."
 default = "auto"
 options = ["auto", "claude", "pi"]
 
