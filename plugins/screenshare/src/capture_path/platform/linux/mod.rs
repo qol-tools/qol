@@ -28,15 +28,47 @@ pub(crate) fn report() -> Report {
     decide(session(), &other_backends(), route::claimed())
 }
 
+trait RouteSteps {
+    fn apply(&self) -> Result<(), PathError>;
+    fn verify(&self) -> Result<(), PathError>;
+    fn restore(&self) -> Result<(), PathError>;
+}
+
+struct PortalRoute;
+
+impl RouteSteps for PortalRoute {
+    fn apply(&self) -> Result<(), PathError> {
+        route::apply()
+    }
+
+    fn verify(&self) -> Result<(), PathError> {
+        route::verify()
+    }
+
+    fn restore(&self) -> Result<(), PathError> {
+        route::restore()
+    }
+}
+
 pub(crate) fn claim(shims: &dyn Shims) -> Result<(), PathError> {
     if let Some(refusal) = refusal() {
         return Err(PathError::Refused(refusal));
     }
-    route::apply()?;
-    route::verify()?;
-    shims
-        .install_shims()
-        .map_err(|error| undo_claim(shims, error))
+    claim_steps(shims, &PortalRoute)
+}
+
+fn claim_steps(shims: &dyn Shims, route: &dyn RouteSteps) -> Result<(), PathError> {
+    match route.apply() {
+        Ok(()) => {}
+        Err(PathError::Refused(Refusal::Owned)) => {
+            return Err(PathError::Refused(Refusal::Owned));
+        }
+        Err(error) => return Err(undo_claim(shims, route, error)),
+    }
+    route
+        .verify()
+        .and_then(|()| shims.install_shims())
+        .map_err(|error| undo_claim(shims, route, error))
 }
 
 pub(crate) fn release(shims: &dyn Shims) -> Result<(), PathError> {
@@ -57,11 +89,11 @@ pub(crate) fn refusal() -> Option<Refusal> {
     refuse(session, &backends, &report, route::refusal)
 }
 
-fn undo_claim(shims: &dyn Shims, error: PathError) -> PathError {
+fn undo_claim(shims: &dyn Shims, route: &dyn RouteSteps, error: PathError) -> PathError {
     if let Err(shim_error) = shims.remove_shims() {
         log::warn!("the start shims could not be removed after a failed claim: {shim_error}");
     }
-    if let Err(route_error) = route::restore() {
+    if let Err(route_error) = route.restore() {
         log::warn!("the portal route could not be taken away after a failed claim: {route_error}");
     }
     error
@@ -300,6 +332,117 @@ mod tests {
                 "the route is asked only when nothing else refused: {session:?} {report:?}"
             );
         }
+    }
+
+    struct Steps {
+        log: std::cell::RefCell<Vec<&'static str>>,
+        apply: Result<(), PathError>,
+        verify: Result<(), PathError>,
+        install: Result<(), PathError>,
+    }
+
+    impl Steps {
+        fn new(
+            apply: Result<(), PathError>,
+            verify: Result<(), PathError>,
+            install: Result<(), PathError>,
+        ) -> Self {
+            Self {
+                log: std::cell::RefCell::new(Vec::new()),
+                apply,
+                verify,
+                install,
+            }
+        }
+
+        fn step(
+            &self,
+            name: &'static str,
+            result: &Result<(), PathError>,
+        ) -> Result<(), PathError> {
+            self.log.borrow_mut().push(name);
+            result.clone()
+        }
+    }
+
+    impl RouteSteps for Steps {
+        fn apply(&self) -> Result<(), PathError> {
+            self.step("apply", &self.apply)
+        }
+
+        fn verify(&self) -> Result<(), PathError> {
+            self.step("verify", &self.verify)
+        }
+
+        fn restore(&self) -> Result<(), PathError> {
+            self.step("restore", &Ok(()))
+        }
+    }
+
+    impl Shims for Steps {
+        fn install_shims(&self) -> Result<(), PathError> {
+            self.step("install", &self.install)
+        }
+
+        fn remove_shims(&self) -> Result<(), PathError> {
+            self.step("remove", &Ok(()))
+        }
+
+        fn running_on_path(&self) -> Result<Vec<u32>, PathError> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn claimed_with(steps: &Steps) -> (Result<(), PathError>, Vec<&'static str>) {
+        let result = claim_steps(steps, steps);
+        (result, steps.log.borrow().clone())
+    }
+
+    #[test]
+    fn a_claim_that_succeeds_keeps_the_route_and_the_shims() {
+        let (result, log) = claimed_with(&Steps::new(Ok(()), Ok(()), Ok(())));
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(log, ["apply", "verify", "install"]);
+    }
+
+    #[test]
+    fn shims_that_cannot_be_installed_take_the_route_away() {
+        let held = PathError::Shims("another qol-screenshare daemon holds the path".into());
+        let (result, log) = claimed_with(&Steps::new(Ok(()), Ok(()), Err(held.clone())));
+
+        assert_eq!(result, Err(held));
+        assert_eq!(log, ["apply", "verify", "install", "remove", "restore"]);
+    }
+
+    #[test]
+    fn a_claim_that_fails_partway_leaves_no_route() {
+        let failed = PathError::Route("the frontend did not restart".into());
+        let cases = [
+            (
+                Steps::new(Err(failed.clone()), Ok(()), Ok(())),
+                vec!["apply", "remove", "restore"],
+            ),
+            (
+                Steps::new(Ok(()), Err(failed.clone()), Ok(())),
+                vec!["apply", "verify", "remove", "restore"],
+            ),
+        ];
+        for (steps, expected) in cases {
+            let (result, log) = claimed_with(&steps);
+
+            assert_eq!(result, Err(failed.clone()), "log: {log:?}");
+            assert_eq!(log, expected);
+        }
+    }
+
+    #[test]
+    fn a_route_another_process_owns_is_left_alone() {
+        let owned = PathError::Refused(Refusal::Owned);
+        let (result, log) = claimed_with(&Steps::new(Err(owned.clone()), Ok(()), Ok(())));
+
+        assert_eq!(result, Err(owned));
+        assert_eq!(log, ["apply"]);
     }
 
     #[test]

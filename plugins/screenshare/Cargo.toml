@@ -17,7 +17,6 @@ workspace-hack.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 qol-config.workspace = true
-qol-fs.workspace = true
 qol-host-defaults.workspace = true
 qol-host-session.workspace = true
 qol-process.workspace = true

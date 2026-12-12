@@ -1,8 +1,10 @@
 use qol_plugin_daemon::notification::{self, Notification, NotificationLevel};
 
+use crate::capture_path::PathError;
 use crate::start::{Notice, StartError};
 
 const SWITCHED_OFF_KEY: &str = "switched-off";
+const CLAIM_FAILED_KEY: &str = "claim-failed";
 
 pub(super) fn announce(notices: Result<Vec<Notice>, StartError>) {
     match notices {
@@ -13,6 +15,17 @@ pub(super) fn announce(notices: Result<Vec<Notice>, StartError>) {
 
 pub(super) fn switched_off(reason: &str) {
     show(&switched_off_toast(reason));
+}
+
+pub(super) fn tells_claim_failure(error: &PathError) -> bool {
+    match error {
+        PathError::Refused(_) | PathError::Route(_) => true,
+        PathError::NotBuilt(_) | PathError::Unsupported(_) | PathError::Shims(_) => false,
+    }
+}
+
+pub(super) fn claim_failed(error: &PathError) {
+    show(&claim_failed_toast(error));
 }
 
 fn show(notification: &Notification) {
@@ -69,6 +82,14 @@ fn switched_off_toast(reason: &str) -> Notification {
     )
 }
 
+fn claim_failed_toast(error: &PathError) -> Notification {
+    warning(
+        CLAIM_FAILED_KEY.into(),
+        "Screen sharing from the graphics card is off".into(),
+        format!("Apps share the old way: {error}."),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -109,6 +130,33 @@ mod tests {
                 toast.body
             );
         }
+    }
+
+    #[test]
+    fn only_a_refused_claim_or_a_route_that_failed_is_told() {
+        let cases = [
+            (
+                PathError::Refused(crate::capture_path::Refusal::Owned),
+                true,
+            ),
+            (
+                PathError::Refused(crate::capture_path::Refusal::NoRuntimeFolder),
+                true,
+            ),
+            (
+                PathError::Route("the frontend did not restart".into()),
+                true,
+            ),
+            (PathError::NotBuilt("the portal"), false),
+            (PathError::Unsupported("elsewhere".into()), false),
+            (PathError::Shims("held".into()), false),
+        ];
+        for (error, told) in cases {
+            assert_eq!(tells_claim_failure(&error), told, "error: {error:?}");
+        }
+        let toast = claim_failed_toast(&PathError::Route("the frontend did not restart".into()));
+        assert_eq!(toast.meta.key.as_deref(), Some(CLAIM_FAILED_KEY));
+        assert!(toast.body.contains("the frontend did not restart"));
     }
 
     #[test]

@@ -1,11 +1,11 @@
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
 
-use crate::capture_path;
+use crate::capture_path::{self, PathError, Refusal};
 use crate::start::{self, BreakerVerdict, ShareOutcome};
 
 mod notices;
@@ -19,8 +19,12 @@ const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
 };
 
 pub fn run() -> ExitCode {
-    serve_portal();
-    claim();
+    let portal = serve_portal();
+    if portal.as_ref().is_some_and(portal_serving) {
+        claim();
+    } else {
+        log::warn!("the GPU capture path stays off: the ScreenCast portal is not served");
+    }
     let listened = core_daemon::run_stateful_request_listener(&DAEMON_CONFIG, (), |_, request| {
         handle(&request.action)
     });
@@ -35,7 +39,7 @@ pub fn run() -> ExitCode {
     }
 }
 
-fn serve_portal() {
+fn serve_portal() -> Option<JoinHandle<()>> {
     let spawned = thread::Builder::new()
         .name("qol-screenshare-portal".into())
         .spawn(|| {
@@ -43,9 +47,17 @@ fn serve_portal() {
                 log::warn!("the ScreenCast portal is not served: {error}");
             }
         });
-    if let Err(error) = spawned {
-        log::error!("cannot start the ScreenCast portal thread: {error}");
+    match spawned {
+        Ok(portal) => Some(portal),
+        Err(error) => {
+            log::error!("cannot start the ScreenCast portal thread: {error}");
+            None
+        }
     }
+}
+
+fn portal_serving(portal: &JoinHandle<()>) -> bool {
+    !portal.is_finished()
 }
 
 pub fn share_ended(outcome: &ShareOutcome) {
@@ -79,7 +91,19 @@ fn claim() {
             CLAIMED.store(true, Ordering::SeqCst);
             notices::announce(start::notices_after_claim());
         }
-        Err(error) => log::warn!("the GPU capture path stays off: {error}"),
+        Err(error) => claim_failed(&error),
+    }
+}
+
+fn claim_failed(error: &PathError) {
+    log::warn!("the GPU capture path stays off: {error}");
+    if !matches!(error, PathError::Refused(Refusal::Owned)) {
+        if let Err(release_error) = capture_path::release() {
+            log::warn!("what a failed claim left could not be cleaned up: {release_error}");
+        }
+    }
+    if notices::tells_claim_failure(error) {
+        notices::claim_failed(error);
     }
 }
 

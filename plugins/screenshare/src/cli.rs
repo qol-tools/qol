@@ -10,7 +10,7 @@ use qol_headless::{
 use qol_platform::Os;
 use serde_json::json;
 
-use crate::capture_path::{self, Cursor, Frames, Pick, Provider, Report, Session, Share};
+use crate::capture_path::{self, Cursor, Frames, Pick, Provider, Refusal, Report, Session, Share};
 use crate::start::{self, StartRequest};
 use crate::{PLUGIN_ID, VERSION};
 
@@ -22,6 +22,7 @@ const FRONTEND_CHECK: &str = "portal_frontend";
 const BACKEND_CHECK: &str = "other_screencast_backend";
 const LEFTOVER_CHECK: &str = "proof_of_concept_files";
 const REPORT_CHECK: &str = "capture_path";
+const REFUSAL_CHECK: &str = "claim_refusal";
 
 pub fn exit_code(args: Vec<OsString>) -> ExitCode {
     if let Some(request) = passthrough_start(&args) {
@@ -291,6 +292,11 @@ fn doctor_checks() -> Vec<DoctorCheck> {
             "Report who provides screen frames and how they arrive.",
             || Ok(report_result(&capture_path::report())),
         ),
+        DoctorCheck::new(
+            REFUSAL_CHECK,
+            "Say what keeps qol from claiming the GPU capture path, if anything.",
+            || Ok(refusal_result(capture_path::refusal())),
+        ),
     ]
 }
 
@@ -398,6 +404,19 @@ fn report_result(report: &Report) -> DoctorCheckResult {
     }
 }
 
+fn refusal_result(refusal: Option<Refusal>) -> DoctorCheckResult {
+    match refusal {
+        None => DoctorCheckResult::ok(
+            REFUSAL_CHECK,
+            "Nothing keeps qol from claiming the GPU capture path.",
+        ),
+        Some(refusal) => DoctorCheckResult::warn(
+            REFUSAL_CHECK,
+            format!("qol does not claim the GPU capture path: {refusal}."),
+        ),
+    }
+}
+
 fn provider_words(provider: Provider) -> &'static str {
     match provider {
         Provider::Host => "The desktop provides screen frames",
@@ -423,13 +442,14 @@ mod tests {
     use super::*;
 
     const COMMANDS: [&str; 5] = ["capture", "pick", "start", "version", "doctor"];
-    const CHECKS: [&str; 6] = [
+    const CHECKS: [&str; 7] = [
         PLATFORM_CHECK,
         SESSION_CHECK,
         FRONTEND_CHECK,
         BACKEND_CHECK,
         LEFTOVER_CHECK,
         REPORT_CHECK,
+        REFUSAL_CHECK,
     ];
 
     fn strings(args: &[&str]) -> Vec<String> {
@@ -720,6 +740,12 @@ mod tests {
                 "this system is not supported",
             ),
             (session_result(Session::X11), DoctorStatus::Ok, "X11"),
+            (refusal_result(None), DoctorStatus::Ok, "Nothing keeps qol"),
+            (
+                refusal_result(Some(Refusal::Owned)),
+                DoctorStatus::Warn,
+                "another qol-screenshare process owns the portal route",
+            ),
             (
                 session_result(Session::Wayland),
                 DoctorStatus::Warn,

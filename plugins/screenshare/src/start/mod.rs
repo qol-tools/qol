@@ -32,7 +32,6 @@ pub const ON_PATH_VAR: &str = "QOL_SCREENSHARE_PATH";
 const SEARCH_PATH_VAR: &str = "PATH";
 const OPENERS_DIR: &str = "openers";
 const SHIM_MODE: u32 = 0o755;
-const SHIMS_NOT_BUILT: &str = "the start shims";
 
 static HELD: OnceLock<File> = OnceLock::new();
 
@@ -134,7 +133,7 @@ impl Shims for AppShims {
     }
 
     fn running_on_path(&self) -> Result<Vec<u32>, PathError> {
-        Err(PathError::NotBuilt(SHIMS_NOT_BUILT))
+        running_on_path_with(platform::running_copies)
     }
 }
 
@@ -385,6 +384,27 @@ fn candidates_in(
     notices
 }
 
+fn running_on_path_with(
+    copies: impl Fn(&AppRow) -> io::Result<Vec<RunningCopy>>,
+) -> Result<Vec<u32>, PathError> {
+    let mut pids = Vec::new();
+    for app in APPS.iter() {
+        let running = copies(app).map_err(|error| {
+            PathError::Shims(format!(
+                "cannot list the running copies of {}: {error}",
+                app.name
+            ))
+        })?;
+        pids.extend(
+            running
+                .into_iter()
+                .filter(|copy| copy.on_path)
+                .map(|copy| copy.pid),
+        );
+    }
+    Ok(pids)
+}
+
 fn record_share_in(state_dir: &Path, outcome: &ShareOutcome) -> Result<BreakerVerdict, StartError> {
     let path = state_dir.join(breaker::BREAKER_FILE);
     let (next, verdict) = read_breaker(state_dir).after(outcome);
@@ -471,6 +491,22 @@ mod tests {
             );
             assert_eq!(launch.set, set, "args: {args:?}");
         }
+    }
+
+    #[test]
+    fn only_copies_started_on_the_path_keep_the_route() {
+        let copy = |pid, on_path| RunningCopy {
+            pid,
+            started: 1,
+            on_path,
+        };
+        let listed = running_on_path_with(|_: &AppRow| {
+            Ok(vec![copy(1, true), copy(2, false), copy(3, true)])
+        });
+        let unlisted = running_on_path_with(|_: &AppRow| Err(io::Error::other("no proc")));
+
+        assert_eq!(listed, Ok(vec![1, 3]));
+        assert!(matches!(unlisted, Err(PathError::Shims(reason)) if reason.contains("no proc")));
     }
 
     #[test]
