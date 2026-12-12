@@ -68,42 +68,34 @@ claude = "letters:CC"
 pi = "letters:PI"
 
 [field.switchboard_model]
-type = "string"
+type = "select"
 section = "switchboard"
 config_key = "switchboard_model"
 label = "Switchboard model"
 description = "The Claude model the switchboard chat runs on."
-card_description = "The model the switchboard runs on."
+card_description = "The Claude model for switchboard."
 default = "claude-sonnet-5-5"
-placeholder = "claude-sonnet-5-5"
+query = "switchboard_claude_models"
+lookup_label = "models"
 
 [field.switchboard_model.show_when]
 field = "switchboard_harness"
 equals = "claude"
-
-[field.switchboard_pi_model]
-type = "string"
-section = "switchboard"
-config_key = "switchboard_pi_model"
-label = "Switchboard model"
-description = "The Pi model the switchboard chat runs on (blank uses sessions.toml)."
-card_description = "The Pi model for the switchboard."
-default = ""
-placeholder = "deepseek-flash"
-
-[field.switchboard_pi_model.show_when]
-field = "switchboard_harness"
-equals = "pi"
 
 [field.switchboard_effort]
 type = "select"
 section = "switchboard"
 config_key = "switchboard_effort"
 label = "Switchboard effort"
-description = "How hard the switchboard thinks before each short reply."
-card_description = "How hard the switchboard thinks."
+description = "How hard the Claude switchboard thinks before each short reply."
+card_description = "How hard the Claude model thinks."
 default = "medium"
-options = ["low", "medium", "high", "xhigh", "max"]
+query = "switchboard_claude_efforts"
+lookup_label = "effort levels"
+
+[field.switchboard_effort.show_when]
+field = "switchboard_harness"
+equals = "claude"
 
 [field.switchboard_effort.option_labels]
 low = "Low"
@@ -112,12 +104,45 @@ high = "High"
 xhigh = "Extra high"
 max = "Max"
 
-[field.switchboard_effort.option_pictures]
-low = "letters:lo"
-medium = "letters:med"
-high = "letters:hi"
-xhigh = "letters:xhi"
-max = "letters:max"
+[field.switchboard_pi_model]
+type = "select"
+section = "switchboard"
+config_key = "switchboard_pi_model"
+label = "Switchboard model"
+description = "The Pi model the switchboard chat runs on."
+card_description = "The Pi model for the switchboard."
+default = ""
+query = "switchboard_pi_models"
+lookup_label = "models"
+
+[field.switchboard_pi_model.show_when]
+field = "switchboard_harness"
+equals = "pi"
+
+[field.switchboard_pi_model.option_labels]
+"" = "Default (from sessions.toml)"
+
+[field.switchboard_pi_effort]
+type = "select"
+section = "switchboard"
+config_key = "switchboard_pi_effort"
+label = "Switchboard effort"
+description = "How hard the Pi switchboard thinks before each short reply."
+card_description = "How hard the Pi model thinks."
+default = "medium"
+query = "switchboard_pi_efforts"
+lookup_label = "effort levels"
+
+[field.switchboard_pi_effort.show_when]
+field = "switchboard_harness"
+equals = "pi"
+
+[field.switchboard_pi_effort.option_labels]
+low = "Low"
+medium = "Medium"
+high = "High"
+xhigh = "Extra high"
+max = "Max"
 
 [window]
 title_bar = false

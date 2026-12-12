@@ -15,6 +15,7 @@ switchboard_harness = "core"
 switchboard_model = "core"
 switchboard_pi_model = "core"
 switchboard_effort = "core"
+switchboard_pi_effort = "core"
 title_bar = "os"
 
 [runtime]

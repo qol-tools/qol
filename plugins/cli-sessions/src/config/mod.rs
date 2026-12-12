@@ -20,6 +20,7 @@ pub struct CliSessionsConfig {
     pub switchboard_model: Option<String>,
     pub switchboard_pi_model: Option<String>,
     pub switchboard_effort: Option<String>,
+    pub switchboard_pi_effort: Option<String>,
     pub title_bar: bool,
 }
 
@@ -47,21 +48,31 @@ impl CliSessionsConfig {
             .unwrap_or(qol_sessions_engine::switchboard::DEFAULT_EFFORT)
     }
 
+    pub fn switchboard_pi_effort(&self) -> &str {
+        non_blank(self.switchboard_pi_effort.as_deref())
+            .unwrap_or(qol_sessions_engine::switchboard::DEFAULT_EFFORT)
+    }
+
     pub fn switchboard_profile(&self) -> qol_sessions_engine::switchboard::Profile {
         let harness = self.switchboard_harness().map(str::to_owned);
-        let model = match harness.as_deref() {
-            Some("pi") => self
-                .switchboard_pi_model()
-                .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    qol_sessions_engine::switchboard::default_model_for_harness(Some("pi"))
-                }),
-            _ => self.switchboard_model().to_owned(),
+        let (model, effort) = match harness.as_deref() {
+            Some("pi") => (
+                self.switchboard_pi_model()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        qol_sessions_engine::switchboard::default_model_for_harness(Some("pi"))
+                    }),
+                self.switchboard_pi_effort().to_owned(),
+            ),
+            _ => (
+                self.switchboard_model().to_owned(),
+                self.switchboard_effort().to_owned(),
+            ),
         };
         qol_sessions_engine::switchboard::Profile {
             harness,
             model,
-            effort: self.switchboard_effort().to_owned(),
+            effort,
         }
     }
 }
@@ -111,6 +122,7 @@ mod tests {
         assert_eq!(defaults.switchboard_model(), "claude-sonnet-5-5");
         assert_eq!(defaults.switchboard_pi_model(), None);
         assert_eq!(defaults.switchboard_effort(), "medium");
+        assert_eq!(defaults.switchboard_pi_effort(), "medium");
     }
 
     #[test]

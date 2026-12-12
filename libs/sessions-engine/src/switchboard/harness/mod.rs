@@ -185,12 +185,36 @@ pub(super) struct Launch {
     pub(super) explicit_home: Option<PathBuf>,
 }
 
+pub fn model_options(harness_id: &str) -> Vec<String> {
+    by_id(harness_id)
+        .map(|harness| harness.model_options())
+        .unwrap_or_default()
+}
+
+pub fn effort_options(harness_id: &str, model: &str) -> Vec<(&'static str, &'static str)> {
+    by_id(harness_id)
+        .map(|harness| harness.effort_options(model))
+        .unwrap_or_default()
+}
+
 pub(super) trait SwitchboardHarness: Send + Sync {
     fn id(&self) -> &'static str;
     fn default_model(&self) -> &'static str;
     fn default_effort(&self) -> &'static str;
     fn resolved_default_model(&self) -> String {
         self.default_model().to_owned()
+    }
+    fn model_options(&self) -> Vec<String> {
+        vec![self.resolved_default_model()]
+    }
+    fn effort_options(&self, _model: &str) -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("low", "Low"),
+            ("medium", "Medium"),
+            ("high", "High"),
+            ("xhigh", "Extra high"),
+            ("max", "Max"),
+        ]
     }
     fn fork_defaults(&self, warn: &mut dyn FnMut(String)) -> ForkDefaults;
     fn home(&self, cwd: &Path, warn: &mut dyn FnMut(String)) -> Result<Home>;

@@ -93,6 +93,39 @@ impl SwitchboardHarness for Pi {
         resolved_default_model_from_policy().unwrap_or_else(|| FALLBACK_DEFAULT_MODEL.to_owned())
     }
 
+    fn model_options(&self) -> Vec<String> {
+        let mut models = match (
+            crate::spawn::config_launch_defaults(),
+            crate::spawn::config_dispatch_policy(),
+        ) {
+            (Ok(defaults), Ok(policy)) => admitted_models_for(TOOL, &[], &defaults, &policy),
+            _ => Vec::new(),
+        };
+        if models.is_empty() {
+            models.push(FALLBACK_DEFAULT_MODEL.to_owned());
+        }
+        models
+    }
+
+    fn effort_options(&self, model: &str) -> Vec<(&'static str, &'static str)> {
+        let lower = model.trim().to_ascii_lowercase();
+        if lower.contains("flash") || lower.contains("mini") || lower.contains("haiku") {
+            return vec![
+                ("low", "Low"),
+                ("medium", "Medium"),
+                ("high", "High"),
+                ("xhigh", "Extra high"),
+            ];
+        }
+        vec![
+            ("low", "Low"),
+            ("medium", "Medium"),
+            ("high", "High"),
+            ("xhigh", "Extra high"),
+            ("max", "Max"),
+        ]
+    }
+
     fn fork_defaults(&self, warn: &mut dyn FnMut(String)) -> ForkDefaults {
         match (
             crate::spawn::config_launch_defaults(),

@@ -53,6 +53,30 @@ impl SwitchboardHarness for Claude {
         DEFAULT_EFFORT
     }
 
+    fn model_options(&self) -> Vec<String> {
+        let mut models = ForkAgent::configured()
+            .map(|fork| fork.models)
+            .unwrap_or_default();
+        if !models.iter().any(|model| model == DEFAULT_MODEL) {
+            models.insert(0, DEFAULT_MODEL.to_owned());
+        }
+        models
+    }
+
+    fn effort_options(&self, model: &str) -> Vec<(&'static str, &'static str)> {
+        let lower = model.trim().to_ascii_lowercase();
+        if lower == "haiku" || lower.starts_with("claude-haiku-") {
+            return vec![("low", "Low"), ("medium", "Medium"), ("high", "High")];
+        }
+        vec![
+            ("low", "Low"),
+            ("medium", "Medium"),
+            ("high", "High"),
+            ("xhigh", "Extra high"),
+            ("max", "Max"),
+        ]
+    }
+
     fn fork_defaults(&self, warn: &mut dyn FnMut(String)) -> ForkDefaults {
         let fork = ForkAgent::system(warn);
         ForkDefaults {

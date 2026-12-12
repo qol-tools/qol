@@ -32,8 +32,8 @@ mod stitch;
 mod turn;
 mod update;
 
-pub use self::harness::default_model_for_harness;
 use self::harness::SwitchboardHarness;
+pub use self::harness::{default_model_for_harness, effort_options, model_options};
 use super::agent_policy::{AgentAssignment, AgentDispatch, AssignmentRequest};
 use super::fork::flag_value;
 pub(super) use super::spawn::LANE_EXEC_PREFIX;

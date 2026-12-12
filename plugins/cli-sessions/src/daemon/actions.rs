@@ -59,8 +59,51 @@ fn parse_command(cmd: &str) -> ReadResult<Command> {
             open_switchboard();
             ReadResult::Handled
         }
+        "switchboard_claude_models" => ReadResult::HandledWithData(model_select_options("claude")),
+        "switchboard_claude_efforts" => {
+            let cfg = crate::config::load();
+            ReadResult::HandledWithData(effort_select_options("claude", cfg.switchboard_model()))
+        }
+        "switchboard_pi_models" => ReadResult::HandledWithData(model_select_options("pi")),
+        "switchboard_pi_efforts" => {
+            let cfg = crate::config::load();
+            let model = cfg
+                .switchboard_pi_model()
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    qol_sessions_engine::switchboard::default_model_for_harness(Some("pi"))
+                });
+            ReadResult::HandledWithData(effort_select_options("pi", &model))
+        }
         _ => ReadResult::Fallback,
     }
+}
+
+fn model_select_options(harness: &str) -> serde_json::Value {
+    let options: Vec<serde_json::Value> = qol_sessions_engine::switchboard::model_options(harness)
+        .into_iter()
+        .map(|model| {
+            serde_json::json!({
+                "value": model,
+                "label": model,
+            })
+        })
+        .collect();
+    serde_json::Value::Array(options)
+}
+
+fn effort_select_options(harness: &str, model: &str) -> serde_json::Value {
+    let options: Vec<serde_json::Value> =
+        qol_sessions_engine::switchboard::effort_options(harness, model)
+            .into_iter()
+            .map(|(value, label)| {
+                serde_json::json!({
+                    "value": value,
+                    "label": label,
+                })
+            })
+            .collect();
+    serde_json::Value::Array(options)
 }
 
 fn open_switchboard() {
