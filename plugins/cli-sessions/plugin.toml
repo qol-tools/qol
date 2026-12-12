@@ -11,7 +11,9 @@ platforms = ["linux", "macos", "windows"]
 [config.scope]
 corner = "core"
 service_commands = "core"
+switchboard_harness = "core"
 switchboard_model = "core"
+switchboard_pi_model = "core"
 switchboard_effort = "core"
 title_bar = "os"
 
