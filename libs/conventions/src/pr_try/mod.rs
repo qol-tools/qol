@@ -42,6 +42,22 @@ pub struct SwappedPlugin {
     pub id: String,
     pub target: PathBuf,
     pub backup: PathBuf,
+    #[serde(default, skip_serializing_if = "SwapKind::is_replaced")]
+    pub kind: SwapKind,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SwapKind {
+    #[default]
+    Replaced,
+    Added,
+}
+
+impl SwapKind {
+    pub fn is_replaced(&self) -> bool {
+        *self == Self::Replaced
+    }
 }
 
 impl TryRecord {
@@ -52,7 +68,7 @@ impl TryRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{record_path, short_sha, ListedBuild, SwappedPlugin, TryRecord};
+    use super::{record_path, short_sha, ListedBuild, SwapKind, SwappedPlugin, TryRecord};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -90,6 +106,7 @@ mod tests {
             id: "qol-launcher".into(),
             target: "/p".into(),
             backup: "/b".into(),
+            kind: SwapKind::Replaced,
         };
         for (record, active) in [
             (TryRecord::default(), false),
@@ -135,6 +152,30 @@ mod tests {
         assert_eq!(record.pull_request, Some(412));
         assert_eq!(record.tray, None);
         assert_eq!(record.installed_tray, None);
+    }
+
+    #[test]
+    fn an_added_plugin_is_marked_and_a_replaced_one_reads_as_before() {
+        let swapped = |kind| SwappedPlugin {
+            id: "qol-demo".into(),
+            target: "/p/qol-demo".into(),
+            backup: "/b/qol-demo".into(),
+            kind,
+        };
+        let replaced = serde_json::to_string(&swapped(SwapKind::Replaced)).unwrap();
+        assert_eq!(
+            replaced,
+            r#"{"id":"qol-demo","target":"/p/qol-demo","backup":"/b/qol-demo"}"#
+        );
+        let added = serde_json::to_string(&swapped(SwapKind::Added)).unwrap();
+        assert!(added.ends_with(r#","kind":"added"}"#), "{added}");
+        for (text, kind) in [(replaced, SwapKind::Replaced), (added, SwapKind::Added)] {
+            assert_eq!(
+                serde_json::from_str::<SwappedPlugin>(&text).unwrap(),
+                swapped(kind),
+                "{text}"
+            );
+        }
     }
 
     #[test]
