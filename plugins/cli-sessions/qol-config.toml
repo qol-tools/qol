@@ -54,14 +54,16 @@ config_key = "switchboard_harness"
 label = "Switchboard harness"
 description = "Which agent harness runs the switchboard and its forks."
 card_description = "Which harness runs the switchboard."
-default = "claude"
-options = ["claude", "pi"]
+default = "auto"
+options = ["auto", "claude", "pi"]
 
 [field.switchboard_harness.option_labels]
+auto = "Auto"
 claude = "Claude Code"
 pi = "Pi"
 
 [field.switchboard_harness.option_pictures]
+auto = "letters:AU"
 claude = "letters:CC"
 pi = "letters:PI"
 

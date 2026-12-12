@@ -107,7 +107,7 @@ mod tests {
             defaults.service_commands.is_empty(),
             "service_commands defaults to an empty editable list"
         );
-        assert_eq!(defaults.switchboard_harness(), Some("claude"));
+        assert_eq!(defaults.switchboard_harness(), None);
         assert_eq!(defaults.switchboard_model(), "claude-sonnet-5-5");
         assert_eq!(defaults.switchboard_pi_model(), None);
         assert_eq!(defaults.switchboard_effort(), "medium");
