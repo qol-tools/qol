@@ -133,9 +133,11 @@ mod tests {
         }
     }
 
+    type WordsCase = (u32, u32, Vec<c_ulong>, Option<Vec<u32>>);
+
     #[test]
     fn cursor_words_keep_their_low_argb_bits_and_must_fill_the_image() {
-        let cases: [(u32, u32, Vec<c_ulong>, Option<Vec<u32>>); 6] = [
+        let cases: [WordsCase; 6] = [
             (
                 2,
                 1,
