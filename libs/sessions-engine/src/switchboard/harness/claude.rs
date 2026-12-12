@@ -14,8 +14,8 @@ use super::super::commands::CommandNode;
 use super::super::rows;
 use super::super::{
     accounts, adopt, agents, auth, chords, hooks, marks_dir, paths, plugin, record_descriptions,
-    resume, turn, LaunchPlan, CLI_SESSIONS_BINARY, DEFAULT_EFFORT, DEFAULT_MODEL, HOOK,
-    SWITCHBOARD_KEY,
+    resume, turn, LaunchPlan, CLI_SESSIONS_BINARY, DEFAULT_EFFORT, DEFAULT_MODEL, HOOK, MARKS_ENV,
+    PAGES_ENV, SWITCHBOARD_KEY,
 };
 use super::{Home, Launch, SwitchboardHarness};
 use crate::contract::SWITCHBOARD_TOOLS;
@@ -329,9 +329,7 @@ const CLI_SESSIONS_ENV: &str = "QOL_CLI_SESSIONS";
 const RETIRED_WAKE_FILE: &str = "wake.json";
 const WATCHES_ENV: &str = "QOL_SWITCHBOARD_WATCHES";
 const KNOCKS_ENV: &str = "QOL_SWITCHBOARD_KNOCKS";
-const PAGES_ENV: &str = "QOL_SWITCHBOARD_PAGES";
 const STATE_LOOKS_ENV: &str = "QOL_SWITCHBOARD_STATE_LOOKS";
-const MARKS_ENV: &str = "QOL_SWITCHBOARD_MARKS";
 const MODELS_ENV: &str = "QOL_SWITCHBOARD_MODELS";
 const CHORDS_ENV: &str = "QOL_SWITCHBOARD_CHORDS";
 

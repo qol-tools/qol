@@ -281,6 +281,8 @@ fn login_shell_path() -> Option<String> {
 }
 
 const MARKS_DIR: &str = "marks";
+pub(super) const MARKS_ENV: &str = "QOL_SWITCHBOARD_MARKS";
+pub(super) const PAGES_ENV: &str = "QOL_SWITCHBOARD_PAGES";
 
 fn marks_dir(cwd: &Path) -> PathBuf {
     cwd.join(MARKS_DIR)

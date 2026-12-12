@@ -368,7 +368,7 @@ fn usage(harness: &dyn SwitchboardHarness) -> String {
         harness
             .hook_names()
             .iter()
-            .filter(|name| !shared.iter().any(|(known, _)| known == name))
+            .filter(|name| !shared.iter().any(|(known, _)| known == *name))
             .map(|name| (*name).to_owned()),
     );
     format!("usage: switchboard hook <{} ...>", verbs.join("|"))
