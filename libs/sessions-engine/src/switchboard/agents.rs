@@ -13,7 +13,7 @@ use crate::launch::LaunchDefaults;
 
 pub(super) const AGENT: &str = "switchboard";
 const CLAUDE: &str = "claude";
-const CLAUDE_FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
+pub(super) const CLAUDE_FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
 const SESSIONS_TOOLS: &str = "mcp__sessions__*";
 pub(super) const REVIEW_LANES: [&str; 14] = [
     "qol-code-review:correctness-reviewer",
@@ -138,25 +138,6 @@ pub(super) fn admitted_models_for(
         }
     }
     models
-}
-
-pub(super) fn configured_models_for(
-    tool: &str,
-    families: &[&str],
-    warn: &mut dyn FnMut(String),
-) -> Vec<String> {
-    match (
-        crate::spawn::config_launch_defaults(),
-        crate::spawn::config_dispatch_policy(),
-    ) {
-        (Ok(defaults), Ok(policy)) => admitted_models_for(tool, families, &defaults, &policy),
-        (defaults, policy) => {
-            for error in [defaults.err(), policy.err()].into_iter().flatten() {
-                warn(format!("forks use the default model: {error:#}"));
-            }
-            Vec::new()
-        }
-    }
 }
 
 pub(super) fn admit_model(model: &str) -> anyhow::Result<()> {

@@ -1,8 +1,7 @@
-use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use qol_terminal_sessions::cli::{CliLaunchProgram, CliSessionInterpreter};
 
 use super::chords;
@@ -77,7 +76,7 @@ pub(super) fn resolve(
     Ok(default_for_environment(path_env))
 }
 
-pub(super) fn default_model_for_harness(harness_id: Option<&str>) -> String {
+pub fn default_model_for_harness(harness_id: Option<&str>) -> String {
     match harness_id
         .map(str::trim)
         .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case(DEFAULT_AUTO))
@@ -163,22 +162,6 @@ fn command_exists(program: &str, path_env: Option<&str>) -> bool {
         let candidate = dir.join(program);
         candidate.is_file() || candidate.with_extension("exe").is_file()
     })
-}
-
-pub(super) fn command_names() -> Vec<&'static str> {
-    let mut names = BTreeSet::new();
-    for harness in all() {
-        for hook in harness.hook_names() {
-            names.insert(*hook);
-        }
-    }
-    names.into_iter().collect()
-}
-
-pub(super) fn _known_hook(name: &str) -> bool {
-    all()
-        .iter()
-        .any(|harness| harness.hook_names().contains(&name))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

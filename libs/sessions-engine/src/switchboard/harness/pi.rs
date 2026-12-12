@@ -39,6 +39,7 @@ const AUTH_COMMAND: &str = "auth";
 const PI_HOME_ENV: &str = "PI_CODING_AGENT_DIR";
 const PI_CONTEXT_LAYOUT: ContextLayout<'_> = ContextLayout {
     instruction_files: &["AGENTS.md", "CLAUDE.md"],
+    memory_dir: None,
 };
 
 const CLI_SESSIONS_ENV: &str = "QOL_CLI_SESSIONS";
@@ -145,7 +146,7 @@ impl SwitchboardHarness for Pi {
     fn here_launch(&self, plan: &LaunchPlan, model: &str) -> Result<CliLaunchProgram> {
         let tool = CliToolId::new(TOOL.to_owned())
             .map_err(|error| anyhow!("invalid tool `{TOOL}`: {error}"))?;
-        let mut args = launch_flags(&tool, Some(model), Some(&plan.effort))?;
+        let mut args = launch_flags::launch_flags(&tool, Some(model), Some(&plan.effort))?;
         args.extend(profile_args(plan));
         let mut launch = CliLaunchProgram::new(TOOL);
         launch.args = args;
@@ -377,7 +378,11 @@ fn fork_context_hook(args: &[OsString]) -> Result<Vec<String>> {
         .map(Path::new)
         .filter(|path| !path.as_os_str().is_empty())
         .ok_or_else(|| anyhow!("{FORK_CONTEXT} takes a project directory path"))?;
-    let parts = parts_with_layout(project, &PI_CONTEXT_LAYOUT);
+    let parts = parts_with_layout(
+        project,
+        &PI_CONTEXT_LAYOUT,
+        paths::switchboard_dir().as_deref(),
+    );
     if let Some(index_arg) = args.get(1).and_then(|arg| arg.to_str()) {
         let index: usize = index_arg
             .parse()

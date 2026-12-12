@@ -36,6 +36,7 @@ pub use self::harness::default_model_for_harness;
 use self::harness::SwitchboardHarness;
 use super::agent_policy::{AgentAssignment, AgentDispatch, AssignmentRequest};
 use super::fork::flag_value;
+pub(super) use super::spawn::LANE_EXEC_PREFIX;
 use super::spawn::{
     config_dispatch_policy, config_spawn_cap, config_surface, launch_detached, resolve_spawn_cap,
     SpawnCapConfig, SpawnLedger, SpawnLocks,
