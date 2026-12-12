@@ -311,7 +311,7 @@ fn resolved_default_model_from_policy() -> Option<String> {
     let defaults = crate::spawn::config_launch_defaults().ok()?;
     let policy = crate::spawn::config_dispatch_policy().ok()?;
     if let Some(spawn_model) = defaults
-        .alias(defaults.spawn_model.clone())
+        .alias(policy.default_model.clone())
         .filter(|model| admit_for(TOOL, &[], model, &defaults, &policy).is_ok())
     {
         return Some(spawn_model);

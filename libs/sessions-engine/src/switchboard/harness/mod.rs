@@ -163,7 +163,7 @@ fn infer_for_defaults(
     policy: &DispatchPolicy,
     defaults: &LaunchDefaults,
 ) -> Option<&'static dyn SwitchboardHarness> {
-    let model = defaults.alias(defaults.spawn_model.clone())?;
+    let model = defaults.alias(policy.default_model.clone())?;
     infer_for_model_with(&model, policy, defaults)
 }
 
@@ -558,12 +558,12 @@ mod tests {
             infer_for_model_with("claude-opus-5-5", &policy, &defaults).map(|h| h.id()),
             Some("claude")
         );
-        let pi_defaults = LaunchDefaults {
-            spawn_model: Some("deepseek-flash".to_owned()),
-            ..LaunchDefaults::default()
+        let pi_policy = DispatchPolicy {
+            default_model: Some("deepseek-flash".to_owned()),
+            ..policy.clone()
         };
         assert_eq!(
-            infer_for_defaults(&policy, &pi_defaults).map(|h| h.id()),
+            infer_for_defaults(&pi_policy, &defaults).map(|h| h.id()),
             Some("pi")
         );
     }
