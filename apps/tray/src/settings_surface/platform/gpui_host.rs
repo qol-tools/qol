@@ -18,6 +18,7 @@ use qol_gpui::toast::{Toast, ToastHost, ToastLayout, ToastTone};
 use qol_host_defaults::RowControl;
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
 use qol_runtime::protocol::{DaemonRequest, DaemonResponse, NotificationLayout, NotificationMeta};
+use sha2::{Digest, Sha256};
 
 use crate::features::host_defaults::{self, PluginRow};
 use crate::settings_surface::{CoreTool, HostBoot};
@@ -426,18 +427,27 @@ fn run_host(initial: Option<String>) -> anyhow::Result<()> {
         let tracker = MonitorTracker::start(cx);
         let toast_host = ToastHost::new(tracker.clone());
         let host = Rc::new(RefCell::new(SettingsWindowHost::default()));
+        let loaded_stamp = Rc::new(RefCell::new(None));
         host.borrow_mut()
             .set_custom_notifier(custom_notifier(toast_host.clone()));
         if let Some(plugin_id) = initial {
             let activation_host = host.clone();
+            let activation_stamp = loaded_stamp.clone();
             let activation_tracker = tracker.clone();
             cx.spawn(async move |cx| {
-                activate(activation_host.clone(), activation_tracker, plugin_id, cx).await;
+                activate(
+                    activation_host.clone(),
+                    activation_stamp,
+                    activation_tracker,
+                    plugin_id,
+                    cx,
+                )
+                .await;
                 remember_active_page(&activation_host, cx);
             })
             .detach();
         }
-        spawn_command_loop(command_rx, host, tracker, toast_host, cx);
+        spawn_command_loop(command_rx, host, loaded_stamp, tracker, toast_host, cx);
     });
     core_daemon::cleanup(&config);
     Ok(())
@@ -446,12 +456,14 @@ fn run_host(initial: Option<String>) -> anyhow::Result<()> {
 fn spawn_command_loop(
     command_rx: mpsc::Receiver<Command>,
     host: Rc<RefCell<SettingsWindowHost>>,
+    loaded_stamp: Rc<RefCell<Option<PanelContractStamp>>>,
     tracker: MonitorTracker,
     toast_host: ToastHost,
     cx: &mut App,
 ) {
     qol_gpui::command_loop::spawn_command_loop(cx, command_rx, move |cx, command| {
         let host = host.clone();
+        let loaded_stamp = loaded_stamp.clone();
         let tracker = tracker.clone();
         let toast_host = toast_host.clone();
         async move {
@@ -461,7 +473,7 @@ fn spawn_command_loop(
                         "SURFACE_ACTIVATION",
                         "plugin={plugin_id} phase=command outcome=received"
                     );
-                    activate(host.clone(), tracker, plugin_id, &cx).await;
+                    activate(host.clone(), loaded_stamp, tracker, plugin_id, &cx).await;
                     remember_active_page(&host, &cx);
                     LoopFlow::Continue
                 }
@@ -490,7 +502,7 @@ fn spawn_command_loop(
                     LoopFlow::Continue
                 }
                 Command::PluginsChanged => {
-                    refresh_open_panel(host, tracker, &cx).await;
+                    refresh_open_panel(host, loaded_stamp, tracker, &cx).await;
                     LoopFlow::Continue
                 }
                 Command::Kill => {
@@ -633,6 +645,7 @@ fn toast_tone(level: &str) -> ToastTone {
 
 async fn refresh_open_panel(
     host: Rc<RefCell<SettingsWindowHost>>,
+    loaded_stamp: Rc<RefCell<Option<PanelContractStamp>>>,
     tracker: MonitorTracker,
     cx: &gpui::AsyncApp,
 ) {
@@ -641,19 +654,28 @@ async fn refresh_open_panel(
         return;
     };
     let loaded = cx
-        .background_spawn(async move { load_unified_panel() })
+        .background_spawn(async move { load_unified_panel_with_stamp() })
         .await;
     let refreshed = match loaded {
-        Ok((mut panel, runtimes)) => {
+        Ok((mut panel, runtimes, stamp)) => {
             panel.focus = Some(focus);
             match qol_gpui::settings_panel::prepare_many_from_async(panel, runtimes, cx).await {
                 Ok(prepared) => {
                     let custom_factories = super::native_tools::factories(CoreTool::Plugins);
-                    cx.update(move |cx| {
-                        host.borrow_mut()
-                            .refresh_prepared(prepared, custom_factories, &tracker, cx)
-                    })
-                    .and_then(|result| result)
+                    let result = cx
+                        .update(move |cx| {
+                            host.borrow_mut().refresh_prepared(
+                                prepared,
+                                custom_factories,
+                                &tracker,
+                                cx,
+                            )
+                        })
+                        .and_then(|result| result);
+                    if matches!(result, Ok(true)) {
+                        *loaded_stamp.borrow_mut() = Some(stamp);
+                    }
+                    result
                 }
                 Err(error) => Err(error),
             }
@@ -667,15 +689,28 @@ async fn refresh_open_panel(
 
 async fn activate(
     host: Rc<RefCell<SettingsWindowHost>>,
+    loaded_stamp: Rc<RefCell<Option<PanelContractStamp>>>,
     tracker: MonitorTracker,
     plugin_id: String,
     cx: &gpui::AsyncApp,
 ) {
     cx.background_spawn(async { super::native_tools::check_updates() })
         .await;
+    let previous_stamp = loaded_stamp.borrow().clone();
+    let contracts_stale = match previous_stamp {
+        Some(previous) => {
+            cx.background_spawn(async move {
+                current_panel_contract_stamp().is_ok_and(|current| current != previous)
+            })
+            .await
+        }
+        None => false,
+    };
     if let Some(tool) = CoreTool::from_wire_id(&plugin_id) {
         let page_id = tool.page_wire_id().to_string();
-        let focused = if matches!(tool, CoreTool::AddHotkey | CoreTool::AddShortcut) {
+        let force_replace =
+            contracts_stale || matches!(tool, CoreTool::AddHotkey | CoreTool::AddShortcut);
+        let focused = if force_replace {
             Ok(false)
         } else {
             let activation_host = host.clone();
@@ -696,10 +731,10 @@ async fn activate(
             return;
         }
         let loaded = cx
-            .background_spawn(async move { load_unified_panel() })
+            .background_spawn(async move { load_unified_panel_with_stamp() })
             .await;
         let activation = match loaded {
-            Ok((mut panel, runtimes)) => {
+            Ok((mut panel, runtimes, stamp)) => {
                 if !panel
                     .sources
                     .iter()
@@ -717,25 +752,30 @@ async fn activate(
                             let activation_host = host.clone();
                             let activation_tracker = tracker.clone();
                             let custom_factories = super::native_tools::factories(tool);
-                            cx.update(move |cx| {
-                                let mut host = activation_host.borrow_mut();
-                                if matches!(tool, CoreTool::AddHotkey | CoreTool::AddShortcut) {
-                                    host.activate_prepared_with_custom_force(
-                                        prepared,
-                                        custom_factories,
-                                        &activation_tracker,
-                                        cx,
-                                    )
-                                } else {
-                                    host.activate_prepared_with_custom(
-                                        prepared,
-                                        custom_factories,
-                                        &activation_tracker,
-                                        cx,
-                                    )
-                                }
-                            })
-                            .and_then(|result| result)
+                            let result = cx
+                                .update(move |cx| {
+                                    let mut host = activation_host.borrow_mut();
+                                    if force_replace {
+                                        host.activate_prepared_with_custom_force(
+                                            prepared,
+                                            custom_factories,
+                                            &activation_tracker,
+                                            cx,
+                                        )
+                                    } else {
+                                        host.activate_prepared_with_custom(
+                                            prepared,
+                                            custom_factories,
+                                            &activation_tracker,
+                                            cx,
+                                        )
+                                    }
+                                })
+                                .and_then(|result| result);
+                            if result.is_ok() {
+                                *loaded_stamp.borrow_mut() = Some(stamp);
+                            }
+                            result
                         }
                         Err(error) => Err(error),
                     }
@@ -760,38 +800,40 @@ async fn activate(
         }
         return;
     }
-    let focused_host = host.clone();
-    let focused_tracker = tracker.clone();
-    let focused_plugin_id = plugin_id.clone();
-    match cx.update(move |cx| {
-        focused_host
-            .borrow_mut()
-            .present_active(&focused_plugin_id, &focused_tracker, cx)
-    }) {
-        Ok(true) => {
-            qol_runtime::probe!(
-                "SURFACE_ACTIVATION",
-                "plugin={plugin_id} phase=activate outcome=focused visible_windows=1"
-            );
-            return;
-        }
-        Ok(false) => {}
-        Err(error) => {
-            #[cfg(not(debug_assertions))]
-            let _ = &error;
-            qol_runtime::probe!(
-                "SURFACE_ACTIVATION",
-                "plugin={plugin_id} phase=activate outcome=app_update_failed error={error}"
-            );
-            return;
+    if !contracts_stale {
+        let focused_host = host.clone();
+        let focused_tracker = tracker.clone();
+        let focused_plugin_id = plugin_id.clone();
+        match cx.update(move |cx| {
+            focused_host
+                .borrow_mut()
+                .present_active(&focused_plugin_id, &focused_tracker, cx)
+        }) {
+            Ok(true) => {
+                qol_runtime::probe!(
+                    "SURFACE_ACTIVATION",
+                    "plugin={plugin_id} phase=activate outcome=focused visible_windows=1"
+                );
+                return;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                #[cfg(not(debug_assertions))]
+                let _ = &error;
+                qol_runtime::probe!(
+                    "SURFACE_ACTIVATION",
+                    "plugin={plugin_id} phase=activate outcome=app_update_failed error={error}"
+                );
+                return;
+            }
         }
     }
 
     let loaded = cx
-        .background_spawn(async move { load_unified_panel() })
+        .background_spawn(async move { load_unified_panel_with_stamp() })
         .await;
     let activation = match loaded {
-        Ok((mut panel, runtimes)) => {
+        Ok((mut panel, runtimes, stamp)) => {
             if !panel
                 .sources
                 .iter()
@@ -809,15 +851,30 @@ async fn activate(
                     Ok(prepared) => {
                         let activation_host = host.clone();
                         let custom_factories = super::native_tools::factories(CoreTool::Shortcuts);
-                        cx.update(move |cx| {
-                            activation_host.borrow_mut().activate_prepared_with_custom(
-                                prepared,
-                                custom_factories,
-                                &tracker,
-                                cx,
-                            )
-                        })
-                        .and_then(|result| result)
+                        let result = cx
+                            .update(move |cx| {
+                                let mut host = activation_host.borrow_mut();
+                                if contracts_stale {
+                                    host.activate_prepared_with_custom_force(
+                                        prepared,
+                                        custom_factories,
+                                        &tracker,
+                                        cx,
+                                    )
+                                } else {
+                                    host.activate_prepared_with_custom(
+                                        prepared,
+                                        custom_factories,
+                                        &tracker,
+                                        cx,
+                                    )
+                                }
+                            })
+                            .and_then(|result| result);
+                        if result.is_ok() {
+                            *loaded_stamp.borrow_mut() = Some(stamp);
+                        }
+                        result
                     }
                     Err(error) => Err(error),
                 }
@@ -1078,8 +1135,60 @@ fn read_only_control() -> toml::Table {
     ])
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PluginContractStamp {
+    id: String,
+    path: std::path::PathBuf,
+    manifest: Option<[u8; 32]>,
+    config: Option<[u8; 32]>,
+    runtime: Option<[u8; 32]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PanelContractStamp {
+    plugins: Vec<PluginContractStamp>,
+}
+
+fn contract_file_digest(path: &Path) -> Option<[u8; 32]> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(Sha256::digest(bytes).into())
+}
+
+fn stamp_for_resolved(resolved: &[crate::plugins::resolver::ResolvedPlugin]) -> PanelContractStamp {
+    let mut plugins: Vec<PluginContractStamp> = resolved
+        .iter()
+        .map(|plugin| PluginContractStamp {
+            id: plugin.id.to_string(),
+            path: plugin.path.clone(),
+            manifest: contract_file_digest(&plugin.path.join("plugin.toml")),
+            config: contract_file_digest(&crate::plugins::paths::config_contract_path(
+                &plugin.path,
+            )),
+            runtime: contract_file_digest(&crate::plugins::paths::runable_contract_path(
+                &plugin.path,
+            )),
+        })
+        .collect();
+    plugins.sort_by(|left, right| {
+        left.id
+            .cmp(&right.id)
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    PanelContractStamp { plugins }
+}
+
+fn current_panel_contract_stamp() -> anyhow::Result<PanelContractStamp> {
+    Ok(stamp_for_resolved(&resolved_plugins()?))
+}
+
+#[cfg(test)]
 fn load_unified_panel() -> anyhow::Result<(SettingsPanel, Vec<SettingsRuntime>)> {
     load_unified_panel_with(&host_defaults::row_for_plugin)
+}
+
+fn load_unified_panel_with_stamp(
+) -> anyhow::Result<(SettingsPanel, Vec<SettingsRuntime>, PanelContractStamp)> {
+    load_unified_panel_inner(&host_defaults::row_for_plugin)
 }
 
 struct EligiblePlugin {
@@ -1089,9 +1198,17 @@ struct EligiblePlugin {
     row: Option<PluginRow>,
 }
 
+#[cfg(test)]
 fn load_unified_panel_with(
     host_rows: HostRows<'_>,
 ) -> anyhow::Result<(SettingsPanel, Vec<SettingsRuntime>)> {
+    let (panel, runtimes, _) = load_unified_panel_inner(host_rows)?;
+    Ok((panel, runtimes))
+}
+
+fn load_unified_panel_inner(
+    host_rows: HostRows<'_>,
+) -> anyhow::Result<(SettingsPanel, Vec<SettingsRuntime>, PanelContractStamp)> {
     let (core_panel, core_runtime) = load_core_panel();
     let mut sources = vec![core_panel
         .sources
@@ -1126,6 +1243,7 @@ fn load_unified_panel_with(
     }
     let mut eligible = Vec::new();
     let resolved = resolved_plugins()?;
+    let stamp = stamp_for_resolved(&resolved);
     let installed_plugins = resolved.len();
     for resolved in resolved {
         let manifest = match crate::plugins::manifest::PluginManifest::read_from_dir(&resolved.path)
@@ -1190,6 +1308,7 @@ fn load_unified_panel_with(
             dev: !crate::mode::is_production_mode(),
         },
         runtimes,
+        stamp,
     ))
 }
 
@@ -2446,5 +2565,71 @@ items = []
     fn readiness_wait_times_out_without_a_mark() {
         let readiness = HostReadiness::new();
         assert!(!readiness.wait(std::time::Duration::from_millis(20)));
+    }
+
+    #[test]
+    fn panel_contract_stamp_detects_replaced_config_contract() {
+        let _env = crate::test_support::env_lock().blocking_lock();
+        let root = tempfile::tempdir().unwrap();
+        let _path_root = crate::paths::push_test_path_root(root.path());
+        install_test_plugin(
+            root.path(),
+            "qol-cli-sessions",
+            r#"
+manifest_version = 2
+
+[plugin]
+id = "qol-cli-sessions"
+name = "CLI Sessions"
+description = "Switchboard"
+version = "0.1.0"
+
+[menu]
+label = "CLI Sessions"
+items = []
+"#,
+            Some(
+                r#"
+schema_version = 1
+
+[field.mode]
+type = "string"
+label = "Mode"
+default = "a"
+"#,
+            ),
+        );
+        let plugin_root = root.path().join("installed").join("qol-cli-sessions");
+
+        let (before_panel, _, before_stamp) = super::load_unified_panel_with_stamp().unwrap();
+        assert_eq!(super::current_panel_contract_stamp().unwrap(), before_stamp);
+        assert!(before_panel
+            .sources
+            .iter()
+            .any(|source| source.plugin_id == "qol-cli-sessions"
+                && source.contract.contains("default = \"a\"")));
+
+        std::fs::write(
+            plugin_root.join("qol-config.toml"),
+            r#"
+schema_version = 1
+
+[field.mode]
+type = "string"
+label = "Mode"
+default = "b"
+"#,
+        )
+        .unwrap();
+
+        let after_stamp = super::current_panel_contract_stamp().unwrap();
+        assert_ne!(after_stamp, before_stamp);
+        let (after_panel, _, reloaded_stamp) = super::load_unified_panel_with_stamp().unwrap();
+        assert_eq!(reloaded_stamp, after_stamp);
+        assert!(after_panel
+            .sources
+            .iter()
+            .any(|source| source.plugin_id == "qol-cli-sessions"
+                && source.contract.contains("default = \"b\"")));
     }
 }

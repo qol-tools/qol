@@ -37,6 +37,7 @@ pub trait Host {
     ) -> Result<TrayBack>;
     fn running_install(&self, downloads: &Path) -> Result<Option<PathBuf>>;
     fn catch_up(&mut self, put_back: &[String]);
+    fn plugins_replaced(&mut self, _plugin_ids: &[String]) {}
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -125,6 +126,7 @@ pub fn try_build(
         previous_tray.as_ref().map(|_| INSTALLED_TRAY_STARTS)
     };
     let mut waiting = Vec::new();
+    let mut reloaded = Vec::new();
     let switching = state.pull_request.is_some_and(|other| other != number);
     let dropped = |swapped: &install::Swapped| switching || !carried.replaces(&swapped.id);
     if switching || state.plugins.iter().any(dropped) {
@@ -145,6 +147,11 @@ pub fn try_build(
             &mut waiting,
             &dropped,
         );
+        if restore_starts.is_none() {
+            for id in &put_back {
+                push_unique(&mut reloaded, id);
+            }
+        }
         let kept = put_back
             .into_iter()
             .filter(|id| !carried.replaces(id))
@@ -194,6 +201,7 @@ pub fn try_build(
             continue;
         }
         let restart = daemon::restart(&places.pids, &plugin.id, &target)?;
+        push_unique(&mut reloaded, &plugin.id);
         host.say(&format!(
             "  {} {}: {}",
             plugin.id,
@@ -231,6 +239,8 @@ pub fn try_build(
             back.said
         ));
         restart_unless_started(places, host, &back, &waiting)?;
+    } else if !reloaded.is_empty() {
+        host.plugins_replaced(&reloaded);
     }
     let state = State::load(&places.state)?;
     if state.plugins.is_empty() && state.tray.is_none() {
@@ -335,7 +345,11 @@ fn put_back_tray(
     waiting: &[Waiting],
 ) -> Result<()> {
     let Some(try_binary) = state.tray.clone() else {
-        return State::clear(&places.state);
+        State::clear(&places.state)?;
+        if !put_back.is_empty() {
+            host.plugins_replaced(put_back);
+        }
+        return Ok(());
     };
     put_back.push(TRAY_BINARY.to_string());
     let installed = installed_tray(state)?;
@@ -357,11 +371,22 @@ fn restart_unless_started(
     if back.started {
         return Ok(());
     }
+    let mut reloaded = Vec::new();
     for plugin in waiting {
         let restart = daemon::restart(&places.pids, &plugin.id, &plugin.target)?;
+        push_unique(&mut reloaded, &plugin.id);
         host.say(&format!("  {}: {}", plugin.id, restart.describe()));
     }
+    if !reloaded.is_empty() {
+        host.plugins_replaced(&reloaded);
+    }
     Ok(())
+}
+
+fn push_unique(list: &mut Vec<String>, id: &str) {
+    if !list.iter().any(|existing| existing == id) {
+        list.push(id.to_string());
+    }
 }
 
 fn keep_on_failure<T>(put_back: Result<T>, kept: &State, path: &Path) -> Result<T> {

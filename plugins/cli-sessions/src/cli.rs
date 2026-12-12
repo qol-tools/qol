@@ -44,8 +44,8 @@ pub fn exit_code(args: impl IntoIterator<Item = String>) -> ExitCode {
         if let Some(engine_args) = engine_help(command, rest) {
             return sessions(&engine_args).emit();
         }
-        if command == SWITCHBOARD && rest == [HERE] {
-            return switchboard_here().emit();
+        if command == SWITCHBOARD && rest.iter().any(|arg| arg == HERE) {
+            return switchboard_here(rest).emit();
         }
     }
     app().run(args)
@@ -84,9 +84,52 @@ fn record(args: &[String]) -> CommandResult {
     CommandResult::new(format!("{stdout}\n"), "", code)
 }
 
-fn switchboard_here() -> CommandResult {
+fn switchboard_profile_from_args(
+    args: &[String],
+) -> anyhow::Result<qol_sessions_engine::switchboard::Profile> {
+    let mut profile = crate::config::load().switchboard_profile();
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            HERE => {}
+            "--harness" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or_else(|| anyhow::anyhow!("--harness requires a value"))?;
+                profile.harness = Some(value.clone());
+                if !args.iter().any(|arg| arg == "--model") {
+                    profile.model =
+                        qol_sessions_engine::switchboard::default_model_for_harness(Some(value));
+                }
+            }
+            "--model" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or_else(|| anyhow::anyhow!("--model requires a value"))?;
+                profile.model = value.clone();
+            }
+            "--effort" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or_else(|| anyhow::anyhow!("--effort requires a value"))?;
+                profile.effort = value.clone();
+            }
+            other => anyhow::bail!("unexpected argument `{other}`"),
+        }
+        index += 1;
+    }
+    Ok(profile)
+}
+
+fn switchboard_here(args: &[String]) -> CommandResult {
     log::set_max_level(log::LevelFilter::Warn);
-    let profile = crate::config::load().switchboard_profile();
+    let profile = match switchboard_profile_from_args(args) {
+        Ok(profile) => profile,
+        Err(error) => return CommandResult::usage(format!("{PLUGIN_ID} {SWITCHBOARD}: {error:#}")),
+    };
     match qol_sessions_engine::switchboard::here(&profile) {
         Ok(Some(code)) => CommandResult::new("", "", code),
         Ok(None) => CommandResult::new("", "", qol_sessions_engine::switchboard::HERE_TAKEN_EXIT),
@@ -319,17 +362,16 @@ where
         .command(
             Command::new(SWITCHBOARD)
                 .about("Open the switchboard, the one chat that starts, continues, lists, closes and messages your sessions.")
-                .usage(format!("{PLUGIN_ID} {SWITCHBOARD} [{HERE}]"))
+                .usage(format!("{PLUGIN_ID} {SWITCHBOARD} [{HERE}] [--harness auto|claude|pi] [--model MODEL] [--effort LEVEL]"))
                 .detail("Focuses the live switchboard, or opens one in a new kitty window; with no kitty running it starts kitty for it.")
-                .detail("New work, a new or empty session, and a closed conversation you bring back run as forks, which are Claude Code subagents inside the one switchboard chat instead of a terminal each; a closed conversation's fork shows that conversation since its last compaction in its view and carries it on. Open a fork by its number on the fork board, or select it in the agent list under the prompt while the board is closed, to talk to it. A terminal opens only for another tool, a conversation with no transcript, or when you ask for one.")
-                .detail("Each open starts a new, empty switchboard conversation. The fork board keeps the forks of earlier conversations, and each unfinished one (it needs you, waits on a pull request, or was mid-turn at close) gets one short message that puts it back in the agent list; a fork that was mid-turn is told to continue. A conversation you /resume yourself keeps the system prompt it started with, so a hook hands it the current instructions when it resumes and after a compaction.")
-                .detail(format!("{HERE} makes the calling kitty window the switchboard when none is live; when one is, it starts nothing and exits {}, so a wrapper like clauded starts its usual chat.", qol_sessions_engine::switchboard::HERE_TAKEN_EXIT))
-                .detail(format!("The model and effort come from the Switchboard settings: {} at {} effort unless changed.", qol_sessions_engine::switchboard::DEFAULT_MODEL, qol_sessions_engine::switchboard::DEFAULT_EFFORT))
-                .output(format!("One line saying what was focused, opened or started on stdout; with {HERE} this process becomes claude."))
+                .detail("New work, a new or empty session, and a closed conversation you bring back run as forks inside the one switchboard chat instead of a terminal each; a closed conversation's fork shows its conversation history and carries it on. Open a fork by its number on the fork board, or select it in the agent list/switcher, to talk to it. A terminal opens only for another tool, a conversation with no transcript, or when you ask for one.")
+                .detail("Each open starts a new, empty switchboard conversation. The fork board keeps the forks of earlier conversations, and each unfinished one gets brought back automatically according to the active harness (Claude Code or Pi).")
+                .detail(format!("{HERE} makes the calling kitty window the switchboard when none is live; when one is, it starts nothing and exits {}, so a wrapper starts its usual chat.", qol_sessions_engine::switchboard::HERE_TAKEN_EXIT))
+                .detail(format!("The harness, model and effort come from the Switchboard settings (defaulting to auto / {} at {} effort unless changed).", qol_sessions_engine::switchboard::DEFAULT_MODEL, qol_sessions_engine::switchboard::DEFAULT_EFFORT))
+                .output(format!("One line saying what was focused, opened or started on stdout; with {HERE} this process becomes the selected harness."))
                 .exit_behavior(format!("With {HERE}, exits {} when a switchboard is already live. Exits non-zero when the switchboard cannot be focused, opened or started.", qol_sessions_engine::switchboard::HERE_TAKEN_EXIT))
                 .run_plain_text(|context| {
-                    reject_args(context.args())?;
-                    let profile = crate::config::load().switchboard_profile();
+                    let profile = switchboard_profile_from_args(context.args())?;
                     let opened = qol_sessions_engine::switchboard::open(&profile)?;
                     Ok(PlainTextOutput::text(opened.summary()))
                 }),

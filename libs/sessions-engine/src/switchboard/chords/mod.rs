@@ -36,6 +36,13 @@ impl Bound {
     }
 }
 
+pub(super) fn runtime_only() -> Bound {
+    Bound {
+        launch: launch_id(),
+        chords: wanted(),
+    }
+}
+
 struct Binding {
     bound: Vec<ChordCommand>,
     warnings: Vec<String>,

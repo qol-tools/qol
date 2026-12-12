@@ -165,10 +165,7 @@ mod tests {
             assert!(!MODULE.contains(retired), "{retired}");
         }
         for retired in ["take over", "the stopped fork's own description"] {
-            assert!(
-                !super::super::SWITCHBOARD_ROLE.contains(retired),
-                "{retired}"
-            );
+            assert!(!super::super::role(&[]).contains(retired), "{retired}");
         }
         assert!(MODULE_TESTS.contains("reaches it in its own conversation under a new id"));
     }

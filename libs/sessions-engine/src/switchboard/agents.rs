@@ -13,7 +13,7 @@ use crate::launch::LaunchDefaults;
 
 pub(super) const AGENT: &str = "switchboard";
 const CLAUDE: &str = "claude";
-const CLAUDE_FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
+pub(super) const CLAUDE_FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
 const SESSIONS_TOOLS: &str = "mcp__sessions__*";
 pub(super) const REVIEW_LANES: [&str; 14] = [
     "qol-code-review:correctness-reviewer",
@@ -80,17 +80,28 @@ impl ForkAgent {
     }
 }
 
+#[cfg(test)]
 fn admit(model: &str, defaults: &LaunchDefaults, policy: &DispatchPolicy) -> anyhow::Result<()> {
+    admit_for(CLAUDE, &CLAUDE_FAMILIES, model, defaults, policy)
+}
+
+pub(super) fn admit_for(
+    tool: &str,
+    families: &[&str],
+    model: &str,
+    defaults: &LaunchDefaults,
+    policy: &DispatchPolicy,
+) -> anyhow::Result<()> {
     let named = defaults.alias(Some(model.to_owned())).unwrap_or_default();
     let listed = |id: &str| -> anyhow::Result<()> {
         enforce_allowed_model(id, &policy.allowed_models)?;
-        enforce_tool_model(CLAUDE, id, &policy.tool_models)
+        enforce_tool_model(tool, id, &policy.tool_models)
     };
     let by_name = listed(&named);
-    if by_name.is_ok() || !CLAUDE_FAMILIES.contains(&named.as_str()) {
+    if by_name.is_ok() || !families.contains(&named.as_str()) {
         return by_name;
     }
-    let family = format!("claude-{named}-");
+    let family = format!("{tool}-{named}-");
     listed(&family).with_context(|| {
         format!(
             "`{named}` is Claude Code's name for its newest {family}* model, so it launches only where every {family}* model may; a full model id on a `Model:` line under the Project line is checked on its own"
@@ -99,18 +110,31 @@ fn admit(model: &str, defaults: &LaunchDefaults, policy: &DispatchPolicy) -> any
 }
 
 fn fork_models(defaults: &LaunchDefaults, policy: &DispatchPolicy) -> Vec<String> {
-    let declared = policy.tool_models.get(CLAUDE).into_iter().flatten();
+    admitted_models_for(CLAUDE, &CLAUDE_FAMILIES, defaults, policy)
+}
+
+pub(super) fn admitted_models_for(
+    tool: &str,
+    families: &[&str],
+    defaults: &LaunchDefaults,
+    policy: &DispatchPolicy,
+) -> Vec<String> {
+    let declared = policy.tool_models.get(tool).into_iter().flatten();
     let mut models: Vec<String> = declared
-        .filter(|model| !model.contains('*') && admit(model, defaults, policy).is_ok())
+        .filter(|model| {
+            !model.contains('*') && admit_for(tool, families, model, defaults, policy).is_ok()
+        })
         .cloned()
         .collect();
-    for family in CLAUDE_FAMILIES {
-        let named = defaults.alias(Some(family.to_owned())).unwrap_or_default();
-        let prefix = format!("claude-{family}-");
+    for family in families {
+        let named = defaults
+            .alias(Some((*family).to_owned()))
+            .unwrap_or_default();
+        let prefix = format!("{tool}-{family}-");
         let is_listed = models
             .iter()
             .any(|model| *model == named || model.starts_with(&prefix));
-        if !is_listed && admit(family, defaults, policy).is_ok() {
+        if !is_listed && admit_for(tool, families, family, defaults, policy).is_ok() {
             models.push(named);
         }
     }
@@ -118,15 +142,27 @@ fn fork_models(defaults: &LaunchDefaults, policy: &DispatchPolicy) -> Vec<String
 }
 
 pub(super) fn admit_model(model: &str) -> anyhow::Result<()> {
+    admit_model_for(CLAUDE, &CLAUDE_FAMILIES, model)
+}
+
+pub(super) fn admit_model_for(tool: &str, families: &[&str], model: &str) -> anyhow::Result<()> {
     let defaults = crate::spawn::config_launch_defaults()?;
     let policy = crate::spawn::config_dispatch_policy()?;
-    admit(model, &defaults, &policy)
+    admit_for(tool, families, model, &defaults, &policy)
 }
 
 pub(super) fn model_admitted_as(model: &str) -> anyhow::Result<String> {
+    model_admitted_for(CLAUDE, &CLAUDE_FAMILIES, model)
+}
+
+pub(super) fn model_admitted_for(
+    tool: &str,
+    families: &[&str],
+    model: &str,
+) -> anyhow::Result<String> {
     let defaults = crate::spawn::config_launch_defaults()?;
     let policy = crate::spawn::config_dispatch_policy()?;
-    admit(model, &defaults, &policy)?;
+    admit_for(tool, families, model, &defaults, &policy)?;
     Ok(defaults.alias(Some(model.to_owned())).unwrap_or_default())
 }
 

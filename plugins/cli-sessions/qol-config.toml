@@ -47,15 +47,51 @@ placeholder = "e.g. cargo watch"
 label = "Switchboard"
 description = "The one control chat that starts, continues, lists and closes your sessions."
 
+[field.switchboard_harness]
+type = "select"
+section = "switchboard"
+config_key = "switchboard_harness"
+label = "Switchboard harness"
+description = "Which agent harness runs the switchboard and its forks."
+card_description = "Which harness runs the switchboard."
+default = "claude"
+options = ["claude", "pi"]
+
+[field.switchboard_harness.option_labels]
+claude = "Claude Code"
+pi = "Pi"
+
+[field.switchboard_harness.option_pictures]
+claude = "letters:CC"
+pi = "letters:PI"
+
 [field.switchboard_model]
 type = "string"
 section = "switchboard"
 config_key = "switchboard_model"
 label = "Switchboard model"
-description = "The model the switchboard chat runs on."
+description = "The Claude model the switchboard chat runs on."
 card_description = "The model the switchboard runs on."
 default = "claude-sonnet-5-5"
 placeholder = "claude-sonnet-5-5"
+
+[field.switchboard_model.show_when]
+field = "switchboard_harness"
+equals = "claude"
+
+[field.switchboard_pi_model]
+type = "string"
+section = "switchboard"
+config_key = "switchboard_pi_model"
+label = "Switchboard model"
+description = "The Pi model the switchboard chat runs on (blank uses sessions.toml)."
+card_description = "The Pi model for the switchboard."
+default = ""
+placeholder = "deepseek-flash"
+
+[field.switchboard_pi_model.show_when]
+field = "switchboard_harness"
+equals = "pi"
 
 [field.switchboard_effort]
 type = "select"

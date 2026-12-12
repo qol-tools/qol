@@ -16,12 +16,13 @@ use crate::features::plugin_store::github::Actions;
 use crate::features::profile::pull_request_builds;
 use crate::installer::trial::Trial;
 use qol_conventions::pr_try::{
-    DISMISS_ACTION as DISMISS, END_ACTION as END, TRY_ACTION as TRY,
-    TRY_WITH_TRAY_ACTION as TRY_WITH_TRAY,
+    DISMISS_ACTION as DISMISS, END_ACTION as END, RELOAD_PLUGINS_ACTION as RELOAD_PLUGINS,
+    TRY_ACTION as TRY, TRY_WITH_TRAY_ACTION as TRY_WITH_TRAY,
 };
 
 const BUSY: &str = "A pull request build is already loading";
 const NO_NUMBER: &str = "Choose a pull request";
+const NO_PLUGIN: &str = "Choose a plugin";
 const NO_PLACES: &str = "Couldn't find where qol keeps its files";
 const NO_START: &str = "Couldn't start getting the build";
 const LIST_FAILED: &str = "Couldn't list the pull request builds";
@@ -164,6 +165,22 @@ pub(super) fn post_action(
                 *job = None;
             }
             action_ok("Dismissed")
+        }
+        RELOAD_PLUGINS => {
+            let Some(id) = request.id.as_deref() else {
+                return Some(action_error(StatusCode::BAD_REQUEST, NO_PLUGIN));
+            };
+            if let Err(message) =
+                crate::features::plugin_store::server::helpers::validate_plugin_id(id)
+            {
+                return Some(action_error(StatusCode::BAD_REQUEST, message));
+            }
+            let state = state.clone();
+            let plugin_id = id.to_string();
+            tokio::task::spawn_blocking(move || {
+                reload_replaced_plugins(&state, &[plugin_id]);
+            });
+            action_ok("Reloading")
         }
         _ => return None,
     };
@@ -368,6 +385,22 @@ impl Host for TrayHost {
             }
         });
     }
+
+    fn plugins_replaced(&mut self, plugin_ids: &[String]) {
+        reload_replaced_plugins(&self.state, plugin_ids);
+    }
+}
+
+fn reload_replaced_plugins(state: &AppState, plugin_ids: &[String]) {
+    if plugin_ids.is_empty() {
+        return;
+    }
+    for id in plugin_ids {
+        crate::features::plugin_store::server::helpers::reload_plugin_and_notify_without_profile_sync(
+            state, id,
+        );
+    }
+    crate::settings_surface::plugins_changed();
 }
 
 fn installed_unless_tried(current: PathBuf, downloads: &Path) -> Option<PathBuf> {
@@ -481,7 +514,7 @@ mod tests {
             assert!(refused(action, false), "{action}");
             assert!(!refused(action, true), "{action}");
         }
-        for action in [END, DISMISS, "check_updates"] {
+        for action in [END, DISMISS, RELOAD_PLUGINS, "check_updates"] {
             assert!(!refused(action, false), "{action}");
         }
     }
