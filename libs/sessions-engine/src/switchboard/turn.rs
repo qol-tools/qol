@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{anyhow, bail, Context, Result};
 use qol_agent_launch::account::{self, LaneExecCommand};
+use qol_agent_launch::setup;
 use qol_terminal_sessions::cli::{CliLaunchProgram, CliSessionInterpreter, CliToolId};
 use serde::Serialize;
 use serde_json::Value;
@@ -27,6 +28,7 @@ use crate::fork::flag_value;
 pub(super) const FORK_TURN: &str = "fork-turn";
 const TURNS_DIR: &str = "fork-turns";
 const CLAUDE: &str = "claude";
+const ARTIFACT_ENV: &str = "CLAUDE_CODE_ARTIFACT";
 const HEADLESS_SESSION: &str = "headlessSession";
 const ACCOUNT: &str = "account";
 const PID_WAIT: Duration = Duration::from_secs(15);
@@ -681,6 +683,22 @@ fn claude_args(args: &TurnArgs, wait: &Wait) -> Vec<String> {
     claude
 }
 
+fn enable_artifacts(command: &mut Command) {
+    command.env(ARTIFACT_ENV, "1");
+}
+
+fn apply_launch_defaults(launch: &mut CliLaunchProgram) {
+    let Some(path) = setup::path() else {
+        return;
+    };
+    match setup::claude_launch_defaults(&path) {
+        Ok(defaults) => defaults.apply(launch, |name| std::env::var_os(name).is_some()),
+        Err(error) => {
+            log::warn!("the launch defaults were not applied to this fork turn: {error:#}")
+        }
+    }
+}
+
 fn run_claude(
     args: &TurnArgs,
     wait: &Wait,
@@ -691,6 +709,7 @@ fn run_claude(
     let tool = claude_tool()?;
     let mut launch = CliLaunchProgram::new(CLAUDE);
     launch.args = claude_args(args, wait);
+    apply_launch_defaults(&mut launch);
     account::apply(
         &mut launch,
         &tool,
@@ -701,6 +720,7 @@ fn run_claude(
         .with_context(|| format!("failed to open {}", args.prompt_file.display()))?;
     let mut command = Command::new(&launch.program);
     qol_agent_homes::scrub_claude_session_env(&mut command);
+    enable_artifacts(&mut command);
     let status = command
         .args(&launch.args)
         .envs(launch.env.iter().map(|(name, value)| (name, value)))

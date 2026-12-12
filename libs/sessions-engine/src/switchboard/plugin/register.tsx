@@ -4249,7 +4249,7 @@ const headlessFork = async ($: EngineInterface, e: HeadlessStart, cwd: string, c
   await markWorking($, agentId, description, cwd, e.parentAgentId, claimed?.key)
   if (claimed !== undefined) await recordPart($, claimed.key, agentId)
   headlessStarted.add(e.description)
-  return { deny: `The fork ${keyName(description)} started on ${account.label} as a headless fork, and its report comes to the board like any fork's.` }
+  return { deny: `Not an error: the fork ${keyName(description)} started on ${account.label} as a headless fork, and its report comes to the board like any fork's.` }
 }
 
 type Route = { account: Account } | { refused: string } | undefined

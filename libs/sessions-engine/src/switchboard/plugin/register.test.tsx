@@ -7752,7 +7752,7 @@ test('a new fork on another account is never spawned in process: its engine spaw
   const rig = headlessRig(on)
   const { started, id } = await startOnWork($, rig)
   expect(started.agentId).toBeUndefined()
-  expect(started.deny).toBe("The fork work-fork started on work as a headless fork, and its report comes to the board like any fork's.")
+  expect(started.deny).toBe("Not an error: the fork work-fork started on work as a headless fork, and its report comes to the board like any fork's.")
   expect(rig.spawned).toEqual([])
   expect(rig.sent).toEqual([])
   expect(rig.turns).toHaveLength(1)
