@@ -313,6 +313,24 @@ fn locate(args: &TurnArgs) -> Result<PathBuf> {
     Ok(transcript)
 }
 
+fn brought_from_earlier(transcript: &Path, fork: &str) -> Result<bool> {
+    let Some(conversation) = transcript.parent().and_then(Path::parent) else {
+        return Ok(false);
+    };
+    let (Some(conversations), Some(current)) = (
+        conversation.parent(),
+        conversation.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return Ok(false);
+    };
+    super::adopt::bring_here(conversations, current, fork).with_context(|| {
+        format!(
+            "failed to bring {fork} from an earlier switchboard conversation into {}",
+            conversation.display()
+        )
+    })
+}
+
 fn ensure_transcript(
     transcript: &Path,
     fork: &str,
@@ -328,6 +346,9 @@ fn ensure_transcript(
             return Err(error)
                 .with_context(|| format!("failed to inspect {}", transcript.display()))
         }
+    }
+    if brought_from_earlier(transcript, fork)? {
+        return Ok(());
     }
     let description = description
         .map(str::trim)
@@ -1214,6 +1235,41 @@ mod tests {
         let before = fs::read(meta_path(&transcript_file)).unwrap();
         ensure_transcript(&transcript_file, "a1", Some("other"), cwd, "work").unwrap();
         assert_eq!(fs::read(meta_path(&transcript_file)).unwrap(), before);
+    }
+
+    #[test]
+    fn a_fork_of_the_switchboard_before_its_restart_is_brought_into_the_new_conversation() {
+        let root = tempfile::tempdir().unwrap();
+        let older = root.path().join("older").join("subagents");
+        fs::create_dir_all(&older).unwrap();
+        let row = r#"{"agentId":"a1","type":"user","sessionId":"s1"}"#;
+        fs::write(older.join("agent-a1.jsonl"), format!("{row}\n")).unwrap();
+        fs::write(
+            older.join("agent-a1.meta.json"),
+            json!({"agentType": "project-fork", "description": "account-friction", "cwd": "/work/app", "account": "claudedd", "headlessSession": "s1"}).to_string(),
+        )
+        .unwrap();
+        let transcript_file = root
+            .path()
+            .join("current")
+            .join("subagents")
+            .join("agent-a1.jsonl");
+        ensure_transcript(
+            &transcript_file,
+            "a1",
+            None,
+            Path::new("/work/app"),
+            "claudedd",
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&transcript_file).unwrap(),
+            format!("{row}\n")
+        );
+        let meta: Value =
+            serde_json::from_slice(&fs::read(meta_path(&transcript_file)).unwrap()).unwrap();
+        assert_eq!(meta[HEADLESS_SESSION], json!("s1"));
+        assert_eq!(meta[ACCOUNT], json!("claudedd"));
     }
 
     #[test]

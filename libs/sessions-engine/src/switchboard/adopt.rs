@@ -217,11 +217,26 @@ fn bring(found: &Candidate, subagents: &Path, agent_id: &str) -> Result<()> {
         .with_context(|| format!("failed to create {}", subagents.display()))?;
     let transcript = subagents.join(format!("{AGENT_PREFIX}{agent_id}{TRANSCRIPT_SUFFIX}"));
     let meta = subagents.join(format!("{AGENT_PREFIX}{agent_id}{META_SUFFIX}"));
+    qol_fs::atomic_write(&meta, resumable_meta(&found.meta).to_string().as_bytes())
+        .with_context(|| format!("failed to write {}", meta.display()))?;
     if found.agent_id != agent_id || !share_transcript(&found.transcript, &transcript) {
         copy_transcript(&found.transcript, &transcript, &found.agent_id, agent_id)?;
     }
-    qol_fs::atomic_write(&meta, resumable_meta(&found.meta).to_string().as_bytes())
-        .with_context(|| format!("failed to write {}", meta.display()))
+    Ok(())
+}
+
+pub(super) fn bring_here(conversations: &Path, current: &str, agent_id: &str) -> Result<bool> {
+    let Some(found) = find(conversations, current, agent_id)
+        .filter(|found| found.agent_id == agent_id && !found.is_current)
+    else {
+        return Ok(false);
+    };
+    bring(
+        &found,
+        &conversations.join(current).join("subagents"),
+        agent_id,
+    )?;
+    Ok(true)
 }
 
 pub(super) fn fresh_id(seed: &str) -> String {
@@ -542,6 +557,36 @@ mod tests {
         assert_eq!(
             (again.agent_id.as_str(), again.brought),
             ("a1", Brought::Here)
+        );
+    }
+
+    #[test]
+    fn bringing_here_takes_a_fork_of_an_earlier_conversation_only_by_its_id() {
+        let root = tempfile::tempdir().unwrap();
+        let conversations = root.path();
+        let headless = r#","account":"claudedd","headlessSession":"s1""#;
+        fork(
+            conversations,
+            "older",
+            "a1",
+            &meta("account-friction: fix it", headless),
+            &rows("a1"),
+        );
+        fs::create_dir_all(conversations.join("current")).unwrap();
+        assert!(!bring_here(conversations, "current", "account-friction").unwrap());
+        assert!(!bring_here(conversations, "current", "a2").unwrap());
+        assert!(bring_here(conversations, "current", "a1").unwrap());
+        let here = conversations.join("current/subagents");
+        assert!(crate::file_link::is_same_file(
+            &conversations.join("older/subagents/agent-a1.jsonl"),
+            &here.join("agent-a1.jsonl")
+        ));
+        let brought = read_meta(here.join("agent-a1.meta.json"));
+        assert_eq!(brought["account"], "claudedd");
+        assert_eq!(brought["headlessSession"], "s1");
+        assert!(
+            !bring_here(conversations, "current", "a1").unwrap(),
+            "a fork already in this conversation is left alone"
         );
     }
 
