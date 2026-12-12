@@ -1,16 +1,88 @@
+use std::thread;
+use std::time::Duration;
+
 use qol_plugin_daemon::notification::{self, Notification, NotificationLevel};
 
 use crate::capture_path::PathError;
-use crate::start::{Notice, StartError};
+use crate::start::{self, Notice, StartError};
 
 const SWITCHED_OFF_KEY: &str = "switched-off";
 const CLAIM_FAILED_KEY: &str = "claim-failed";
+const WATCH_EVERY: Duration = Duration::from_secs(2);
+const CLOSED_SHOWN_FOR: Duration = Duration::from_secs(8);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OldWayCopy {
+    key: String,
+    name: &'static str,
+    pid: u32,
+    started: u64,
+}
 
 pub(super) fn announce(notices: Result<Vec<Notice>, StartError>) {
     match notices {
-        Ok(notices) => notices.iter().for_each(|notice| show(&toast(notice))),
+        Ok(notices) => {
+            notices.iter().for_each(|notice| show(&toast(notice)));
+            watch_until_closed(notices.iter().filter_map(old_way_copy).collect());
+        }
         Err(error) => log::warn!("cannot tell which apps run outside the GPU path: {error}"),
     }
+}
+
+fn old_way_copy(notice: &Notice) -> Option<OldWayCopy> {
+    match notice {
+        Notice::RunningOutside {
+            name, pid, started, ..
+        } => Some(OldWayCopy {
+            key: notice.key(),
+            name: *name,
+            pid: *pid,
+            started: *started,
+        }),
+        Notice::ForeignShim { .. } | Notice::ShimsOffPath { .. } => None,
+    }
+}
+
+fn watch_until_closed(mut open: Vec<OldWayCopy>) {
+    if open.is_empty() {
+        return;
+    }
+    let spawned = thread::Builder::new()
+        .name("screenshare-old-way".into())
+        .spawn(move || {
+            while !open.is_empty() {
+                thread::sleep(WATCH_EVERY);
+                let still_runs = |copy: &OldWayCopy| start::copy_still_runs(copy.pid, copy.started);
+                for closed in take_closed(&mut open, still_runs) {
+                    show(&closed_toast(&closed));
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        log::warn!("the old way notices stay up after their apps quit: {error}");
+    }
+}
+
+fn take_closed(
+    open: &mut Vec<OldWayCopy>,
+    still_runs: impl Fn(&OldWayCopy) -> bool,
+) -> Vec<OldWayCopy> {
+    let (running, closed) = std::mem::take(open).into_iter().partition(still_runs);
+    *open = running;
+    closed
+}
+
+fn closed_toast(copy: &OldWayCopy) -> Notification {
+    Notification::new(
+        format!("{} closed", copy.name),
+        format!(
+            "Start {} again and it shares from the graphics card.",
+            copy.name
+        ),
+    )
+    .level(NotificationLevel::Info)
+    .key(copy.key.clone())
+    .stay(CLOSED_SHOWN_FOR)
 }
 
 pub(super) fn switched_off(reason: &str) {
@@ -160,6 +232,38 @@ mod tests {
         let toast = claim_failed_toast(&PathError::Route("the frontend did not restart".into()));
         assert_eq!(toast.meta.key.as_deref(), Some(CLAIM_FAILED_KEY));
         assert!(toast.body.contains("the frontend did not restart"));
+    }
+
+    #[test]
+    fn a_copy_that_quit_swaps_its_warning_for_a_closed_toast_that_fades() {
+        let outside = |pid| Notice::RunningOutside {
+            name: "Foo",
+            command: "foo",
+            pid,
+            started: 7,
+        };
+        let notices = [
+            outside(1),
+            outside(2),
+            Notice::ShimsOffPath {
+                dir: PathBuf::from("/a/bin"),
+            },
+        ];
+        let mut open: Vec<OldWayCopy> = notices.iter().filter_map(old_way_copy).collect();
+        assert_eq!(open.len(), 2);
+
+        let closed = take_closed(&mut open, |copy| copy.pid == 2);
+
+        assert_eq!(open.iter().map(|copy| copy.pid).collect::<Vec<_>>(), [2]);
+        assert_eq!(closed.len(), 1);
+        let toast = closed_toast(&closed[0]);
+        assert_eq!(toast.meta.key, Some(outside(1).key()));
+        assert_eq!(toast.level, NotificationLevel::Info);
+        assert_eq!(
+            toast.meta.duration_ms,
+            Some(CLOSED_SHOWN_FOR.as_millis() as u64)
+        );
+        assert_eq!(toast.title, "Foo closed");
     }
 
     #[test]

@@ -175,6 +175,10 @@ pub fn notices_after_claim() -> Result<Vec<Notice>, StartError> {
     Ok(due)
 }
 
+pub fn copy_still_runs(pid: u32, started: u64) -> bool {
+    qol_process::process_start_time(pid).is_some_and(|now| started == 0 || now == started)
+}
+
 pub fn record_share(outcome: &ShareOutcome) -> Result<BreakerVerdict, StartError> {
     record_share_in(&platform::ensure_state_dir()?, outcome)
 }
