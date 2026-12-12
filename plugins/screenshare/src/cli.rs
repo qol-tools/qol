@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -22,11 +23,27 @@ const BACKEND_CHECK: &str = "other_screencast_backend";
 const LEFTOVER_CHECK: &str = "proof_of_concept_files";
 const REPORT_CHECK: &str = "capture_path";
 
-pub fn exit_code(args: Vec<String>) -> ExitCode {
-    match passthrough_start(&args) {
-        Some(request) => start_now(&request).emit(),
-        None => app().run(args),
+pub fn exit_code(args: Vec<OsString>) -> ExitCode {
+    if let Some(request) = passthrough_start(&args) {
+        return start_now(&request).emit();
     }
+    match utf8_args(args) {
+        Ok(args) => app().run(args),
+        Err(problem) => Execution::usage(problem).emit(),
+    }
+}
+
+fn utf8_args(args: Vec<OsString>) -> Result<Vec<String>, String> {
+    args.into_iter()
+        .map(|arg| {
+            arg.into_string().map_err(|arg| {
+                format!(
+                    "`{}` is not valid UTF-8; only start passes such arguments on",
+                    arg.to_string_lossy()
+                )
+            })
+        })
+        .collect()
 }
 
 fn app() -> HeadlessApp {
@@ -85,12 +102,19 @@ fn start_command() -> Command {
              the path claimed it adds that app's start environment; in every other case it \
              changes nothing.",
         )
-        .detail("Everything after -- reaches the app as given, help and --json included.")
-        .detail("Starting apps is not built yet, so it exits 1.")
+        .detail(
+            "Everything after -- reaches the app as given, byte for byte, help and --json \
+             included.",
+        )
+        .detail(
+            "The daemon counts as alive while it holds its lock in $XDG_RUNTIME_DIR, so a shim \
+             left behind by a crash starts the app unchanged. A file found on PATH that is a qol \
+             start shim is never started.",
+        )
         .output("Prints nothing: the app replaces this process.")
         .exit_behavior(
-            "Never returns once the app starts. Exits 64 on a wrong call and 1 when the app \
-             cannot start.",
+            "Never returns once the app starts. Exits 64 on a wrong call and 1 when no real \
+             <command> is on PATH or it cannot start.",
         )
         .run_result(|context| Ok(start_with(context.args())))
 }
@@ -178,7 +202,7 @@ fn parse_preselect(args: &[String]) -> Result<Option<String>, String> {
     }
 }
 
-fn passthrough_start(args: &[String]) -> Option<StartRequest> {
+fn passthrough_start(args: &[OsString]) -> Option<StartRequest> {
     match args {
         [first, rest @ ..]
             if first == "start"
@@ -199,20 +223,33 @@ fn start_with(args: &[String]) -> Execution {
     }
 }
 
-fn parse_start(args: &[String]) -> Result<StartRequest, String> {
-    let (command, app_args) = match args {
-        [] => return Err("start needs the <command> to start".into()),
-        [command] => (command, &[][..]),
-        [command, separator, rest @ ..] if separator == PASSTHROUGH => (command, rest),
+fn parse_start<A: AsRef<OsStr>>(args: &[A]) -> Result<StartRequest, String> {
+    let Some((command, rest)) = args.split_first() else {
+        return Err("start needs the <command> to start".into());
+    };
+    let command = start_command_name(command.as_ref())?;
+    let app_args = match rest {
+        [] => rest,
+        [separator, app_args @ ..] if separator.as_ref() == PASSTHROUGH => app_args,
         _ => return Err("start takes <command> -- <args>".into()),
     };
-    if command.is_empty() || command.starts_with('-') {
-        return Err(format!("`{command}` is not a command to start"));
-    }
     Ok(StartRequest {
-        command: command.clone(),
-        args: app_args.to_vec(),
+        command: command.to_string(),
+        args: app_args
+            .iter()
+            .map(|arg| arg.as_ref().to_os_string())
+            .collect(),
     })
+}
+
+fn start_command_name(command: &OsStr) -> Result<&str, String> {
+    match command.to_str() {
+        Some(name) if !name.is_empty() && !name.starts_with('-') && !name.contains('/') => Ok(name),
+        _ => Err(format!(
+            "`{}` is not a command to start",
+            command.to_string_lossy()
+        )),
+    }
 }
 
 fn start_now(request: &StartRequest) -> Execution {
@@ -399,6 +436,10 @@ mod tests {
         args.iter().map(|arg| arg.to_string()).collect()
     }
 
+    fn os_strings(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
     #[test]
     fn help_lists_every_command() {
         let help = app().execute(strings(&["help"]));
@@ -582,10 +623,10 @@ mod tests {
         let request = |command: &str, args: &[&str]| {
             Ok(StartRequest {
                 command: command.to_string(),
-                args: strings(args),
+                args: os_strings(args),
             })
         };
-        let cases: [(&[&str], Result<StartRequest, String>); 8] = [
+        let cases: [(&[&str], Result<StartRequest, String>); 10] = [
             (&["app"], request("app", &[])),
             (&["app", "--"], request("app", &[])),
             (
@@ -600,9 +641,18 @@ mod tests {
             (&["--", "app"], Err("`--` is not a command to start".into())),
             (&["-app"], Err("`-app` is not a command to start".into())),
             (&[""], Err("`` is not a command to start".into())),
+            (
+                &["/a/app"],
+                Err("`/a/app` is not a command to start".into()),
+            ),
+            (
+                &["a/app", "--"],
+                Err("`a/app` is not a command to start".into()),
+            ),
         ];
         for (args, expected) in cases {
             assert_eq!(parse_start(&strings(args)), expected, "args: {args:?}");
+            assert_eq!(parse_start(&os_strings(args)), expected, "args: {args:?}");
         }
     }
 
@@ -620,14 +670,40 @@ mod tests {
         for (args, passthrough) in cases {
             let expected = passthrough.map(|rest| StartRequest {
                 command: "app".into(),
-                args: strings(rest),
+                args: os_strings(rest),
             });
             assert_eq!(
-                passthrough_start(&strings(args)),
+                passthrough_start(&os_strings(args)),
                 expected,
                 "args: {args:?}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shim_call_keeps_arguments_that_are_not_utf8() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let raw = OsString::from_vec(b"a\xffb".to_vec());
+        let mut args = os_strings(&["start", "app", "--", "x"]);
+        args.push(raw.clone());
+
+        assert_eq!(
+            passthrough_start(&args),
+            Some(StartRequest {
+                command: "app".into(),
+                args: vec![OsString::from("x"), raw.clone()],
+            })
+        );
+        assert!(utf8_args(vec![OsString::from("doctor"), raw])
+            .is_err_and(|problem| problem.contains("not valid UTF-8")));
+        assert!(passthrough_start(&[
+            OsString::from("start"),
+            OsString::from_vec(b"\xff".to_vec()),
+            OsString::from("--")
+        ])
+        .is_none());
     }
 
     #[test]

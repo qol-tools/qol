@@ -1,0 +1,503 @@
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::symlink;
+use std::process::Output;
+
+use tempfile::TempDir;
+
+use super::*;
+use crate::start::lock::{self, CLAIMED_FILE, LOCK_FILE};
+use crate::start::shim::{self, ShimFile};
+use crate::start::{
+    candidates_in, install_in, plan_launch, read_breaker, record_share_in, remove_in, search,
+    BreakerVerdict, Layout, Notice, PathState, ShareOutcome, StartRequest, APPS,
+};
+
+const SHELL: &str = "/bin/sh";
+const COMMAND: &str = "qol-test-app";
+const SYSTEM_DIRS: [&str; 2] = ["/usr/bin", "/bin"];
+const PRINT_ARGS: &str = "for a in \"$@\"; do printf ' [%s]' \"$a\"; done; printf '\\n'\n";
+
+struct Host {
+    _root: TempDir,
+    shims: PathBuf,
+    real: PathBuf,
+    other: PathBuf,
+    state: PathBuf,
+    plugin: PathBuf,
+}
+
+fn host() -> Host {
+    let root = tempfile::tempdir().unwrap();
+    let dir = |name: &str| {
+        let path = root.path().join(name);
+        fs::create_dir(&path).unwrap();
+        path
+    };
+    let (shims, real, other, state) = (dir("shims"), dir("real"), dir("other"), dir("state"));
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+    let plugin = root.path().join("plugin");
+    Host {
+        _root: root,
+        shims,
+        real,
+        other,
+        state,
+        plugin,
+    }
+}
+
+fn executable(path: &Path, text: &str) {
+    fs::write(path, text).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn search_path(dirs: &[&Path]) -> OsString {
+    std::env::join_paths(
+        dirs.iter()
+            .map(|dir| dir.to_path_buf())
+            .chain(SYSTEM_DIRS.iter().map(PathBuf::from)),
+    )
+    .unwrap()
+}
+
+fn layout(host: &Host, dirs: &[&Path]) -> Layout {
+    Layout {
+        shim_dir: Some(host.shims.clone()),
+        state_dir: host.state.clone(),
+        plugin: host.plugin.clone(),
+        search_path: search_path(dirs),
+    }
+}
+
+fn app_shim(host: &Host) -> PathBuf {
+    host.shims.join(APPS[0].command)
+}
+
+fn test_shim(host: &Host) -> PathBuf {
+    let path = host.shims.join(COMMAND);
+    let text = shim::start_shim(&host.plugin, &path, COMMAND);
+    executable(&path, std::str::from_utf8(&text).unwrap());
+    path
+}
+
+fn real_program(host: &Host) -> PathBuf {
+    let path = host.real.join(COMMAND);
+    executable(&path, &format!("#!/bin/sh\nprintf real\n{PRINT_ARGS}"));
+    path
+}
+
+fn run_shim(shim: &Path, search_path: &OsStr, args: &[&OsStr]) -> Output {
+    Command::new(SHELL)
+        .arg(shim)
+        .args(args)
+        .env("PATH", search_path)
+        .output()
+        .unwrap()
+}
+
+fn no_copies(_: &AppRow) -> io::Result<Vec<RunningCopy>> {
+    Ok(Vec::new())
+}
+
+#[test]
+fn the_path_counts_as_claimed_only_while_the_daemon_holds_its_lock() {
+    let host = host();
+    assert_eq!(lock::path_state(&host.state), PathState::DaemonGone);
+
+    let held = lock::take(&host.state).unwrap();
+    assert_eq!(lock::path_state(&host.state), PathState::Released);
+
+    lock::mark_claimed(&host.state).unwrap();
+    assert_eq!(lock::path_state(&host.state), PathState::Claimed);
+
+    drop(held);
+    assert!(host.state.join(LOCK_FILE).is_file());
+    assert!(host.state.join(CLAIMED_FILE).is_file());
+    assert_eq!(lock::path_state(&host.state), PathState::DaemonGone);
+}
+
+#[test]
+fn a_second_daemon_never_takes_the_path() {
+    let host = host();
+    let first = lock::take(&host.state).unwrap();
+
+    assert_eq!(lock::take(&host.state).unwrap_err(), StartError::Held);
+    assert_eq!(lock::path_state(&host.state), PathState::Released);
+
+    drop(first);
+    assert!(lock::take(&host.state).is_ok());
+}
+
+#[test]
+fn shims_come_with_the_claim_and_go_with_the_release() {
+    let host = host();
+    let layout = layout(&host, &[&host.shims, &host.real]);
+
+    for _ in 0..2 {
+        install_in(&layout).unwrap();
+        assert_eq!(shim::classify(&app_shim(&host)).unwrap(), ShimFile::Ours);
+        assert!(is_executable(&app_shim(&host)));
+        assert!(host.state.join(CLAIMED_FILE).is_file());
+    }
+    let text = fs::read_to_string(app_shim(&host)).unwrap();
+    assert!(text.contains(&format!("plugin='{}'", host.plugin.display())));
+
+    for _ in 0..2 {
+        remove_in(&layout).unwrap();
+        assert_eq!(shim::classify(&app_shim(&host)).unwrap(), ShimFile::Absent);
+        assert!(!host.state.join(CLAIMED_FILE).exists());
+    }
+}
+
+#[test]
+fn a_file_qol_did_not_write_is_left_alone_and_reported() {
+    let host = host();
+    let layout = layout(&host, &[&host.shims, &host.real]);
+    let target = host.real.join("target");
+    fs::write(&target, "#!/bin/sh\necho mine\n").unwrap();
+    for kind in ["user script", "symlink", "broken symlink", "folder"] {
+        let path = app_shim(&host);
+        match kind {
+            "user script" => executable(&path, "#!/bin/sh\necho mine\n"),
+            "symlink" => symlink(&target, &path).unwrap(),
+            "broken symlink" => symlink("/a/b/gone", &path).unwrap(),
+            _ => fs::create_dir(&path).unwrap(),
+        }
+        let before = fs::symlink_metadata(&path).unwrap();
+
+        install_in(&layout).unwrap();
+        let notices = candidates_in(&layout, no_copies);
+        remove_in(&layout).unwrap();
+
+        let after = fs::symlink_metadata(&path).unwrap();
+        assert_eq!(after.ino(), before.ino(), "kind: {kind}");
+        assert_eq!(after.mtime(), before.mtime(), "kind: {kind}");
+        assert_eq!(
+            shim::classify(&path).unwrap(),
+            ShimFile::Foreign,
+            "kind: {kind}"
+        );
+        assert_eq!(
+            notices,
+            vec![Notice::ForeignShim {
+                name: APPS[0].name,
+                path: path.clone(),
+            }],
+            "kind: {kind}"
+        );
+        if after.is_dir() {
+            fs::remove_dir(&path).unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_shim_folder_off_path_gets_no_shim_and_is_reported() {
+    let host = host();
+    let layout = layout(&host, &[&host.real]);
+
+    install_in(&layout).unwrap();
+
+    assert_eq!(shim::classify(&app_shim(&host)).unwrap(), ShimFile::Absent);
+    assert_eq!(
+        candidates_in(&layout, no_copies),
+        vec![Notice::ShimsOffPath {
+            dir: host.shims.clone()
+        }]
+    );
+}
+
+#[test]
+fn the_real_program_is_never_the_shim_itself() {
+    let host = host();
+    let shim = test_shim(&host);
+    let real = real_program(&host);
+    let linked = host.other.join("linked");
+    symlink(&host.shims, &linked).unwrap();
+    let copy = host.other.join("copy");
+    fs::create_dir(&copy).unwrap();
+    fs::copy(&shim, copy.join(COMMAND)).unwrap();
+    let not_executable = host.other.join("plain");
+    fs::create_dir(&not_executable).unwrap();
+    fs::write(not_executable.join(COMMAND), "#!/bin/sh\n").unwrap();
+    let cases: [&[&Path]; 5] = [
+        &[&host.shims, &host.real],
+        &[&host.shims, &host.shims, &host.real],
+        &[&linked, &host.shims, &host.real],
+        &[&host.shims, &copy, &not_executable, &host.real],
+        &[Path::new(""), &host.shims, &host.real],
+    ];
+    for dirs in cases {
+        let path = search_path(dirs);
+
+        assert_eq!(
+            search::real_program(COMMAND, &path, Some(&shim)),
+            Some(real.clone()),
+            "dirs: {dirs:?}"
+        );
+        let output = run_shim(&shim, &path, &[OsStr::new("a b")]);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "real [a b]\n",
+            "dirs: {dirs:?} stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn without_a_real_program_the_shim_fails_instead_of_calling_itself() {
+    let host = host();
+    let shim = test_shim(&host);
+    let path = search_path(&[&host.shims, &host.shims]);
+
+    assert_eq!(search::real_program(COMMAND, &path, Some(&shim)), None);
+    let output = run_shim(&shim, &path, &[]);
+    assert_eq!(output.status.code(), Some(127));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not found"));
+}
+
+#[test]
+fn the_shim_hands_every_start_to_the_plugin_while_it_is_installed() {
+    let host = host();
+    let shim = test_shim(&host);
+    real_program(&host);
+    executable(
+        &host.plugin,
+        &format!("#!/bin/sh\nprintf plugin\n{PRINT_ARGS}"),
+    );
+    let path = search_path(&[&host.shims, &host.real]);
+
+    let output = run_shim(
+        &shim,
+        &path,
+        &[OsStr::new("--x"), OsStr::new("a b"), OsStr::new("")],
+    );
+
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("plugin [start] [{COMMAND}] [--] [--x] [a b] []\n")
+    );
+}
+
+#[test]
+fn with_the_plugin_gone_the_shim_starts_the_real_program_untouched() {
+    let host = host();
+    let shim = test_shim(&host);
+    real_program(&host);
+    let path = search_path(&[&host.shims, &host.real]);
+    let bytes = OsStr::from_bytes(b"a\xffb");
+
+    let output = run_shim(
+        &shim,
+        &path,
+        &[OsStr::new("--x"), bytes, OsStr::new("$HOME")],
+    );
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"real [--x] [a\xffb] [$HOME]\n".to_vec());
+}
+
+#[test]
+fn arguments_that_are_not_utf8_reach_the_app_byte_for_byte() {
+    let raw = OsString::from_vec(b"\xff\xfe-x".to_vec());
+    let request = StartRequest {
+        command: COMMAND.into(),
+        args: vec![raw.clone(), OsString::from("y")],
+    };
+
+    let launch = plan_launch(&request, PathBuf::from("/a/app"), None);
+
+    assert_eq!(launch.args, vec![raw, OsString::from("y")]);
+    assert!(launch.set.is_empty());
+}
+
+#[test]
+fn the_opener_shim_gives_the_opener_the_real_session() {
+    let host = host();
+    let opener = host.real.join("opener");
+    executable(
+        &opener,
+        "#!/bin/sh\nprintf '%s|%s|%s\\n' \"${QOL_TEST_A-unset}\" \"${QOL_TEST_B-unset}\" \"$1\"\n",
+    );
+    let path = host.other.join("opener");
+    let env = [
+        (
+            OsString::from("QOL_TEST_A"),
+            Some(OsString::from("it's x11")),
+        ),
+        (OsString::from("QOL_TEST_B"), None),
+    ];
+    executable(
+        &path,
+        std::str::from_utf8(&shim::opener_shim(&opener, &env)).unwrap(),
+    );
+
+    let output = Command::new(SHELL)
+        .arg(&path)
+        .arg("https://a.b/?q=1&r='2'")
+        .env("PATH", search_path(&[]))
+        .env("QOL_TEST_A", "wayland")
+        .env("QOL_TEST_B", "fake")
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "it's x11|unset|https://a.b/?q=1&r='2'\n"
+    );
+}
+
+#[test]
+fn only_running_copies_outside_the_path_are_candidates() {
+    let host = host();
+    let layout = layout(&host, &[&host.shims, &host.real]);
+    install_in(&layout).unwrap();
+    let copies = |_: &AppRow| {
+        Ok(vec![
+            RunningCopy {
+                pid: 10,
+                started: 1,
+                on_path: false,
+            },
+            RunningCopy {
+                pid: 20,
+                started: 2,
+                on_path: true,
+            },
+            RunningCopy {
+                pid: 30,
+                started: 3,
+                on_path: false,
+            },
+        ])
+    };
+
+    let pids: Vec<u32> = candidates_in(&layout, copies)
+        .into_iter()
+        .map(|notice| match notice {
+            Notice::RunningOutside { pid, .. } => pid,
+            other => panic!("notice: {other:?}"),
+        })
+        .collect();
+
+    assert_eq!(pids, vec![10, 30]);
+}
+
+#[test]
+fn two_failed_shares_switch_the_path_off_across_a_daemon_restart() {
+    let host = host();
+    let failed = |reason: &str| ShareOutcome::Failed(reason.into());
+
+    assert_eq!(
+        record_share_in(&host.state, &failed("a")).unwrap(),
+        BreakerVerdict::Keep
+    );
+    assert_eq!(
+        record_share_in(&host.state, &ShareOutcome::Shared).unwrap(),
+        BreakerVerdict::Keep
+    );
+    assert_eq!(
+        record_share_in(&host.state, &failed("b")).unwrap(),
+        BreakerVerdict::Keep
+    );
+    assert_eq!(read_breaker(&host.state).off_reason(), None);
+    assert_eq!(
+        record_share_in(&host.state, &failed("c")).unwrap(),
+        BreakerVerdict::SwitchOff("c".into())
+    );
+    assert_eq!(
+        record_share_in(&host.state, &failed("d")).unwrap(),
+        BreakerVerdict::Keep
+    );
+    assert_eq!(read_breaker(&host.state).off_reason(), Some("c"));
+}
+
+#[test]
+fn the_state_folder_must_be_private_to_the_user() {
+    let host = host();
+    assert_eq!(private_to_user(&host.state), Ok(()));
+
+    fs::set_permissions(&host.state, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(
+        private_to_user(&host.state),
+        Err(StartError::StateFolder(_))
+    ));
+
+    let linked = host.other.join("state-link");
+    symlink(&host.real, &linked).unwrap();
+    assert!(private_to_user(&linked).is_err());
+    assert!(private_to_user(&host.other.join("missing")).is_err());
+}
+
+#[test]
+fn one_copy_is_the_top_process_of_each_tree() {
+    let entry = |pid: u32, parent: u32, exe: &str| ProcessEntry {
+        pid,
+        parent,
+        exe: exe.into(),
+    };
+    let entries = [
+        entry(1, 0, "systemd"),
+        entry(10, 1, "Foo"),
+        entry(11, 10, "Foo"),
+        entry(12, 11, "Foo"),
+        entry(13, 10, "helper"),
+        entry(14, 13, "Foo"),
+        entry(20, 1, "sh"),
+        entry(21, 20, "Foo"),
+        entry(30, 99, "Foo"),
+        entry(40, 1, "Food"),
+        entry(50, 1, "AVeryLongProce"),
+        entry(51, 1, "AVeryLongProces"),
+    ];
+    let cases = [
+        ("Foo", vec![10, 14, 21, 30]),
+        ("Food", vec![40]),
+        ("AVeryLongProcessName", vec![51]),
+        ("Bar", vec![]),
+    ];
+    for (process, pids) in cases {
+        assert_eq!(top_copies(&entries, process), pids, "process: {process}");
+    }
+}
+
+#[test]
+fn a_copy_is_on_the_path_when_its_start_marked_it() {
+    let cases: [(&[u8], bool); 6] = [
+        (b"", false),
+        (b"A=1\0QOL_SCREENSHARE_PATH=foo\0", true),
+        (b"QOL_SCREENSHARE_PATH=\0", true),
+        (b"XQOL_SCREENSHARE_PATH=foo\0", false),
+        (b"QOL_SCREENSHARE_PATHS=foo\0", false),
+        (b"A=QOL_SCREENSHARE_PATH=foo", false),
+    ];
+    for (environ, on_path) in cases {
+        assert_eq!(
+            marks_path(environ),
+            on_path,
+            "environ: {:?}",
+            String::from_utf8_lossy(environ)
+        );
+    }
+}
+
+#[test]
+fn the_login_time_comes_from_the_session_or_the_boot() {
+    let session = "# This is private data. Do not parse.\nUID=1000\nREALTIME=1797055150595660\n\
+                   MONOTONIC=17507247\n";
+    assert_eq!(
+        session_realtime(session),
+        Some(Duration::from_micros(1_797_055_150_595_660))
+    );
+    assert_eq!(session_realtime("UID=1000\n"), None);
+    assert_eq!(session_realtime("REALTIME=x\n"), None);
+    assert_eq!(
+        kernel_boot("cpu 1 2 3\nbtime 1797055132\nprocesses 9\n"),
+        Some(Duration::from_secs(1_797_055_132))
+    );
+    assert_eq!(kernel_boot("cpu 1 2 3\n"), None);
+}

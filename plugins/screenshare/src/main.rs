@@ -1,9 +1,10 @@
+use std::ffi::OsString;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     qol_log::init_stderr();
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if qol_plugin_daemon::daemon::launched_as_daemon(&args) {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if args.is_empty() && qol_plugin_daemon::daemon::launched_as_daemon(&[]) {
         return qol_screenshare::app::run();
     }
     qol_screenshare::cli::exit_code(args)

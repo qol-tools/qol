@@ -1,12 +1,17 @@
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
 
 use crate::capture_path;
+use crate::start::{self, BreakerVerdict, ShareOutcome};
 
+mod notices;
 mod picker;
+
+static CLAIMED: AtomicBool = AtomicBool::new(false);
 
 const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
     socket: SocketSource::EnvRequired,
@@ -15,13 +20,11 @@ const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
 
 pub fn run() -> ExitCode {
     serve_portal();
-    let claimed = claim();
+    claim();
     let listened = core_daemon::run_stateful_request_listener(&DAEMON_CONFIG, (), |_, request| {
         handle(&request.action)
     });
-    if claimed {
-        release();
-    }
+    release();
     core_daemon::cleanup(&DAEMON_CONFIG);
     match listened {
         Ok(()) => ExitCode::SUCCESS,
@@ -45,17 +48,45 @@ fn serve_portal() {
     }
 }
 
-fn claim() -> bool {
-    match capture_path::claim() {
-        Ok(()) => true,
-        Err(error) => {
-            log::warn!("the GPU capture path stays off: {error}");
-            false
+pub fn share_ended(outcome: &ShareOutcome) {
+    match start::record_share(outcome) {
+        Ok(BreakerVerdict::Keep) => {}
+        Ok(BreakerVerdict::SwitchOff(reason)) => {
+            release();
+            notices::switched_off(&reason);
         }
+        Err(error) => log::warn!("the failed shares are not counted: {error}"),
+    }
+}
+
+fn claim() {
+    if let Err(error) = start::hold_daemon_lock() {
+        log::warn!("the GPU capture path stays off: {error}");
+        return;
+    }
+    match start::switched_off() {
+        Ok(Some(reason)) => {
+            log::info!("the GPU capture path stays off until the next login: {reason}");
+            return;
+        }
+        Ok(None) => {}
+        Err(error) => {
+            log::warn!("cannot read whether the GPU capture path was switched off: {error}")
+        }
+    }
+    match capture_path::claim() {
+        Ok(()) => {
+            CLAIMED.store(true, Ordering::SeqCst);
+            notices::announce(start::notices_after_claim());
+        }
+        Err(error) => log::warn!("the GPU capture path stays off: {error}"),
     }
 }
 
 fn release() {
+    if !CLAIMED.swap(false, Ordering::SeqCst) {
+        return;
+    }
     if let Err(error) = capture_path::release() {
         log::warn!("the GPU capture path could not be released: {error}");
     }

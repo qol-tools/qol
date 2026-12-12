@@ -402,9 +402,10 @@ fn take_away_after(context: &Context<'_>, error: PathError) -> PathError {
 fn reason(error: &PathError) -> String {
     match error {
         PathError::Route(reason) => reason.clone(),
-        PathError::NotBuilt(_) | PathError::Unsupported(_) | PathError::Refused(_) => {
-            error.to_string()
-        }
+        PathError::NotBuilt(_)
+        | PathError::Unsupported(_)
+        | PathError::Refused(_)
+        | PathError::Shims(_) => error.to_string(),
     }
 }
 

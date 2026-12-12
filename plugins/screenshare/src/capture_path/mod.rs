@@ -136,6 +136,7 @@ pub enum PathError {
     Unsupported(String),
     Refused(Refusal),
     Route(String),
+    Shims(String),
 }
 
 impl fmt::Display for PathError {
@@ -145,6 +146,7 @@ impl fmt::Display for PathError {
             Self::Unsupported(reason) => formatter.write_str(reason),
             Self::Refused(refusal) => write!(formatter, "the path stays off: {refusal}"),
             Self::Route(reason) => write!(formatter, "the portal route: {reason}"),
+            Self::Shims(reason) => write!(formatter, "the start shims: {reason}"),
         }
     }
 }
