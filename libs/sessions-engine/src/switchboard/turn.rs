@@ -938,24 +938,6 @@ mod tests {
         rows.iter().map(|row| format!("{row}\n")).collect()
     }
 
-    fn turn_args() -> TurnArgs {
-        let flags = [
-            "--conversations",
-            "/c",
-            "--conversation",
-            "c1",
-            "--fork",
-            "a1",
-            "--account",
-            "work",
-            "--cwd",
-            "/p",
-            "--prompt-file",
-            "/f",
-        ];
-        parse(&flags.map(OsString::from)).unwrap()
-    }
-
     fn fresh_wait() -> Wait {
         Wait {
             session: "s".to_owned(),
