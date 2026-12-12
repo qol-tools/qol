@@ -217,11 +217,12 @@ fn bring(found: &Candidate, subagents: &Path, agent_id: &str) -> Result<()> {
         .with_context(|| format!("failed to create {}", subagents.display()))?;
     let transcript = subagents.join(format!("{AGENT_PREFIX}{agent_id}{TRANSCRIPT_SUFFIX}"));
     let meta = subagents.join(format!("{AGENT_PREFIX}{agent_id}{META_SUFFIX}"));
+    qol_fs::atomic_write(&meta, resumable_meta(&found.meta).to_string().as_bytes())
+        .with_context(|| format!("failed to write {}", meta.display()))?;
     if found.agent_id != agent_id || !share_transcript(&found.transcript, &transcript) {
         copy_transcript(&found.transcript, &transcript, &found.agent_id, agent_id)?;
     }
-    qol_fs::atomic_write(&meta, resumable_meta(&found.meta).to_string().as_bytes())
-        .with_context(|| format!("failed to write {}", meta.display()))
+    Ok(())
 }
 
 pub(super) fn bring_here(conversations: &Path, current: &str, agent_id: &str) -> Result<bool> {
