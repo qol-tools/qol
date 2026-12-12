@@ -25,6 +25,8 @@ pub(crate) struct PluginBuild {
     pub(crate) bin_name: String,
     #[serde(default)]
     pub(crate) contract_files: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) plugin_toml: bool,
 }
 
 pub(crate) fn read(path: &Path) -> Result<Manifest> {
@@ -158,6 +160,24 @@ mod tests {
             let build = carried(serde_json::json!([name]));
             assert!(build.check(412, HEAD, LINUX).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn a_plugin_carries_its_plugin_toml_only_when_the_manifest_says_so() {
+        assert!(!manifest(|_| {}).plugins[0].plugin_toml);
+        let build = manifest(|value| value["plugins"][0]["plugin_toml"] = true.into());
+        build.check(412, HEAD, LINUX).unwrap();
+        assert!(build.plugins[0].plugin_toml);
+    }
+
+    #[test]
+    fn fields_the_reader_does_not_know_are_ignored() {
+        let build = manifest(|value| {
+            value["later"] = "field".into();
+            value["plugins"][0]["later"] = serde_json::json!({"nested": [1, 2]});
+        });
+        build.check(412, HEAD, LINUX).unwrap();
+        assert_eq!(build.plugins[0].id, "qol-cli-sessions");
     }
 
     #[test]

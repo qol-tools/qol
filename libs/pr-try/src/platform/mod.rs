@@ -6,11 +6,11 @@ mod linux;
 mod macos;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) use fallback::{prepare_plugin, prepare_tray, tray_binary};
+pub(crate) use fallback::{make_runnable, prepare_plugin, prepare_tray, tray_binary};
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{prepare_plugin, prepare_tray, tray_binary};
+pub(crate) use linux::{make_runnable, prepare_plugin, prepare_tray, tray_binary};
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{prepare_plugin, prepare_tray, tray_binary};
+pub(crate) use macos::{make_runnable, prepare_plugin, prepare_tray, tray_binary};
 
 use anyhow::{bail, Result};
 use qol_platform::Os;

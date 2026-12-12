@@ -1,4 +1,5 @@
 use anyhow::{bail, Context, Result};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -6,6 +7,7 @@ const TAR: &str = "/usr/bin/tar";
 const CODESIGN: &str = "/usr/bin/codesign";
 const AD_HOC: &str = "-";
 const TRAY_ARCHIVE: &str = "qol-tray-macos-aarch64.tar.gz";
+const RUNNABLE: u32 = 0o755;
 
 pub(crate) fn tray_binary(tray_dir: &Path) -> Result<PathBuf> {
     let archive = tray_dir.join(TRAY_ARCHIVE);
@@ -34,6 +36,15 @@ pub(crate) fn prepare_tray(binary: &Path) -> Result<()> {
 
 pub(crate) fn prepare_plugin(binary: &Path, bin_name: &str) -> Result<()> {
     sign(AD_HOC, binary, Some(bin_name))
+}
+
+pub(crate) fn make_runnable(binary: &Path) -> Result<()> {
+    let mode = std::fs::metadata(binary)
+        .with_context(|| format!("reading {}", binary.display()))?
+        .permissions()
+        .mode();
+    std::fs::set_permissions(binary, std::fs::Permissions::from_mode(mode | RUNNABLE))
+        .with_context(|| format!("making {} runnable", binary.display()))
 }
 
 fn bundle_binary(tray_dir: &Path) -> PathBuf {

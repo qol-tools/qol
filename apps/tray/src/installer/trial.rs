@@ -45,7 +45,7 @@ fn from_record(record: &TryRecord, standing_in: bool) -> Option<Trial> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use qol_conventions::pr_try::SwappedPlugin;
+    use qol_conventions::pr_try::{SwapKind, SwappedPlugin};
 
     fn record(tray: bool, plugins: &[&str]) -> TryRecord {
         TryRecord {
@@ -57,6 +57,7 @@ mod tests {
                     id: (*id).into(),
                     target: "/p".into(),
                     backup: "/b".into(),
+                    kind: SwapKind::Replaced,
                 })
                 .collect(),
             tray: tray.then(|| "/cache/tray/qol-tray".into()),
