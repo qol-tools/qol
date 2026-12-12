@@ -2572,7 +2572,8 @@ items = []
         let _env = crate::test_support::env_lock().blocking_lock();
         let root = tempfile::tempdir().unwrap();
         let _path_root = crate::paths::push_test_path_root(root.path());
-        let plugin_root = install_test_plugin(
+        install_test_plugin(
+            root.path(),
             "qol-cli-sessions",
             r#"
 manifest_version = 2
@@ -2598,6 +2599,7 @@ default = "a"
 "#,
             ),
         );
+        let plugin_root = root.path().join("installed").join("qol-cli-sessions");
 
         let (before_panel, _, before_stamp) = super::load_unified_panel_with_stamp().unwrap();
         assert_eq!(super::current_panel_contract_stamp().unwrap(), before_stamp);
