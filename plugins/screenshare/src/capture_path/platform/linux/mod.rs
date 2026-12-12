@@ -5,7 +5,7 @@ use qol_host_defaults::xdg::{desktops_from, XdgDirs};
 use qol_platform::{LinuxDisplayBackend, Os};
 
 use crate::capture_path::{
-    Cursor, Frames, PathError, Picker, Provider, Report, Session, Share, Shims,
+    Cursor, Frames, PathError, Picker, Provider, Refusal, Report, Session, Share, Shims,
 };
 
 use backends::x11_pixmap::capture::{self, CaptureError};
@@ -29,14 +29,92 @@ pub(crate) fn report() -> Report {
 }
 
 pub(crate) fn claim(shims: &dyn Shims) -> Result<(), PathError> {
+    if let Some(refusal) = refusal() {
+        return Err(PathError::Refused(refusal));
+    }
     route::apply()?;
     route::verify()?;
-    shims.install_shims()
+    shims
+        .install_shims()
+        .map_err(|error| undo_claim(shims, error))
 }
 
 pub(crate) fn release(shims: &dyn Shims) -> Result<(), PathError> {
-    shims.remove_shims()?;
-    route::restore()
+    route::own()?;
+    let removed = shims.remove_shims();
+    let restored = if keeps_route(shims.running_on_path()) {
+        Ok(())
+    } else {
+        route::restore()
+    };
+    removed.and(restored)
+}
+
+pub(crate) fn refusal() -> Option<Refusal> {
+    let session = session();
+    let backends = other_backends();
+    let report = decide(session, &backends, route::claimed());
+    refuse(session, &backends, &report, route::refusal)
+}
+
+fn undo_claim(shims: &dyn Shims, error: PathError) -> PathError {
+    if let Err(shim_error) = shims.remove_shims() {
+        log::warn!("the start shims could not be removed after a failed claim: {shim_error}");
+    }
+    if let Err(route_error) = route::restore() {
+        log::warn!("the portal route could not be taken away after a failed claim: {route_error}");
+    }
+    error
+}
+
+fn keeps_route(running: Result<Vec<u32>, PathError>) -> bool {
+    match running {
+        Ok(pids) if pids.is_empty() => false,
+        Ok(pids) => {
+            log::info!(
+                "the portal route stays while {} app(s) started on the path still run",
+                pids.len()
+            );
+            true
+        }
+        Err(error) => {
+            log::warn!(
+                "whether an app started on the path still runs is unknown, so the portal route \
+                 is taken away: {error}"
+            );
+            false
+        }
+    }
+}
+
+fn refuse(
+    session: Session,
+    backends: &Result<Vec<String>, String>,
+    report: &Report,
+    route: impl FnOnce() -> Option<Refusal>,
+) -> Option<Refusal> {
+    if session != Session::X11 {
+        return Some(Refusal::NotX11(session));
+    }
+    match backends {
+        Err(reason) => return Some(Refusal::Unreadable(reason.clone())),
+        Ok(found) if !found.is_empty() => return Some(Refusal::OtherBackend(found.clone())),
+        Ok(_) => {}
+    }
+    if let Some(reason) = unsupported(report) {
+        return Some(Refusal::Unsupported(reason));
+    }
+    route()
+}
+
+fn unsupported(report: &Report) -> Option<String> {
+    match (&report.provider, &report.frames) {
+        (Provider::None | Provider::Qol, Frames::Memory | Frames::OnCard) => None,
+        (_, Frames::Unknown(reason)) => Some(reason.clone()),
+        (provider, frames) => Some(format!(
+            "the report says {provider:?} provides frames that arrive as {frames:?}"
+        )),
+    }
 }
 
 pub(crate) fn serve(picker: Arc<dyn Picker>) -> Result<(), PathError> {
@@ -139,6 +217,103 @@ mod tests {
 
     fn answer(provider: Provider, frames: Frames) -> Report {
         Report { provider, frames }
+    }
+
+    #[test]
+    fn claiming_is_refused_with_the_first_reason_that_applies() {
+        let none: Result<Vec<String>, String> = Ok(Vec::new());
+        let other: Result<Vec<String>, String> = Ok(vec!["cast.portal".into()]);
+        let unread: Result<Vec<String>, String> = Err("portals unreadable".into());
+        let free = answer(Provider::None, Frames::Memory);
+        let ours = answer(Provider::Qol, Frames::OnCard);
+        let unknown = answer(Provider::None, Frames::Unknown("no claim record".into()));
+        let host = answer(Provider::Host, Frames::UnknownUntilStream);
+        let busy = Some(Refusal::Owned);
+        let cases = [
+            (
+                Session::Wayland,
+                &none,
+                &free,
+                None,
+                Some(Refusal::NotX11(Session::Wayland)),
+                false,
+            ),
+            (
+                Session::Unknown,
+                &none,
+                &free,
+                None,
+                Some(Refusal::NotX11(Session::Unknown)),
+                false,
+            ),
+            (
+                Session::X11,
+                &unread,
+                &free,
+                None,
+                Some(Refusal::Unreadable("portals unreadable".into())),
+                false,
+            ),
+            (
+                Session::X11,
+                &other,
+                &free,
+                busy.clone(),
+                Some(Refusal::OtherBackend(vec!["cast.portal".into()])),
+                false,
+            ),
+            (
+                Session::X11,
+                &none,
+                &unknown,
+                busy.clone(),
+                Some(Refusal::Unsupported("no claim record".into())),
+                false,
+            ),
+            (
+                Session::X11,
+                &none,
+                &host,
+                None,
+                Some(Refusal::Unsupported(
+                    "the report says Host provides frames that arrive as UnknownUntilStream".into(),
+                )),
+                false,
+            ),
+            (Session::X11, &none, &free, busy.clone(), busy.clone(), true),
+            (Session::X11, &none, &free, None, None, true),
+            (Session::X11, &none, &ours, None, None, true),
+        ];
+        for (session, backends, report, route, expected, asks_route) in cases {
+            let asked = std::cell::Cell::new(false);
+            let refusal = refuse(session, backends, report, || {
+                asked.set(true);
+                route.clone()
+            });
+            assert_eq!(
+                refusal, expected,
+                "session: {session:?} backends: {backends:?} report: {report:?}"
+            );
+            assert_eq!(
+                asked.get(),
+                asks_route,
+                "the route is asked only when nothing else refused: {session:?} {report:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_route_stays_at_release_only_while_an_app_on_the_path_runs() {
+        let cases = [
+            (Ok(Vec::new()), false),
+            (Ok(vec![42]), true),
+            (Ok(vec![42, 43]), true),
+            (Err(PathError::NotBuilt("the start shims")), false),
+            (Err(PathError::Unsupported("unknown".into())), false),
+        ];
+        for (running, kept) in cases {
+            assert_eq!(keeps_route(running.clone()), kept, "running: {running:?}");
+        }
     }
 
     #[test]

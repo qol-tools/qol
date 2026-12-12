@@ -64,12 +64,78 @@ pub trait Picker: Send + Sync {
 pub trait Shims {
     fn install_shims(&self) -> Result<(), PathError>;
     fn remove_shims(&self) -> Result<(), PathError>;
+    fn running_on_path(&self) -> Result<Vec<u32>, PathError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    NotX11(Session),
+    Unsupported(String),
+    Unreadable(String),
+    OtherBackend(Vec<String>),
+    PortalDirSet(String),
+    ProofOfConcept(PathBuf),
+    NoRuntimeFolder,
+    Owned,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotX11(session) => write!(
+                formatter,
+                "qol provides screen frames only in an X11 session, and this session is {}",
+                session_label(*session)
+            ),
+            Self::Unsupported(reason) => {
+                write!(
+                    formatter,
+                    "the capture path is not supported here: {reason}"
+                )
+            }
+            Self::Unreadable(reason) => write!(
+                formatter,
+                "what claiming the path depends on could not be read: {reason}"
+            ),
+            Self::OtherBackend(backends) => write!(
+                formatter,
+                "another ScreenCast backend is installed ({}), so the stock install provides \
+                 screen sharing",
+                backends.join(", ")
+            ),
+            Self::PortalDirSet(value) => write!(
+                formatter,
+                "the portal frontend already reads its portals from {value}"
+            ),
+            Self::ProofOfConcept(path) => write!(
+                formatter,
+                "the proof of concept is installed ({}); run its scripts/uninstall.sh",
+                path.display()
+            ),
+            Self::NoRuntimeFolder => {
+                formatter.write_str("the session has no runtime folder for the portal route")
+            }
+            Self::Owned => {
+                formatter.write_str("another qol-screenshare process owns the portal route")
+            }
+        }
+    }
+}
+
+fn session_label(session: Session) -> &'static str {
+    match session {
+        Session::X11 => "X11",
+        Session::Wayland => "Wayland",
+        Session::Unknown => "of an unknown type",
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathError {
     NotBuilt(&'static str),
     Unsupported(String),
+    Refused(Refusal),
+    Route(String),
 }
 
 impl fmt::Display for PathError {
@@ -77,6 +143,8 @@ impl fmt::Display for PathError {
         match self {
             Self::NotBuilt(what) => write!(formatter, "{what} is not built yet"),
             Self::Unsupported(reason) => formatter.write_str(reason),
+            Self::Refused(refusal) => write!(formatter, "the path stays off: {refusal}"),
+            Self::Route(reason) => write!(formatter, "the portal route: {reason}"),
         }
     }
 }
@@ -93,6 +161,10 @@ pub fn claim() -> Result<(), PathError> {
 
 pub fn release() -> Result<(), PathError> {
     platform::release(&AppShims)
+}
+
+pub fn refusal() -> Option<Refusal> {
+    platform::refusal()
 }
 
 pub fn serve(picker: Arc<dyn Picker>) -> Result<(), PathError> {

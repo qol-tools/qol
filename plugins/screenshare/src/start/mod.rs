@@ -40,4 +40,8 @@ impl Shims for AppShims {
     fn remove_shims(&self) -> Result<(), PathError> {
         Err(PathError::NotBuilt(SHIMS_NOT_BUILT))
     }
+
+    fn running_on_path(&self) -> Result<Vec<u32>, PathError> {
+        Err(PathError::NotBuilt(SHIMS_NOT_BUILT))
+    }
 }
