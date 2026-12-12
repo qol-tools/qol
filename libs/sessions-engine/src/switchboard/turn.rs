@@ -27,6 +27,7 @@ use crate::fork::flag_value;
 pub(super) const FORK_TURN: &str = "fork-turn";
 const TURNS_DIR: &str = "fork-turns";
 const CLAUDE: &str = "claude";
+const ARTIFACT_ENV: &str = "CLAUDE_CODE_ARTIFACT";
 const HEADLESS_SESSION: &str = "headlessSession";
 const ACCOUNT: &str = "account";
 const PID_WAIT: Duration = Duration::from_secs(15);
@@ -681,6 +682,10 @@ fn claude_args(args: &TurnArgs, wait: &Wait) -> Vec<String> {
     claude
 }
 
+fn enable_artifacts(command: &mut Command) {
+    command.env(ARTIFACT_ENV, "1");
+}
+
 fn run_claude(
     args: &TurnArgs,
     wait: &Wait,
@@ -701,6 +706,7 @@ fn run_claude(
         .with_context(|| format!("failed to open {}", args.prompt_file.display()))?;
     let mut command = Command::new(&launch.program);
     qol_agent_homes::scrub_claude_session_env(&mut command);
+    enable_artifacts(&mut command);
     let status = command
         .args(&launch.args)
         .envs(launch.env.iter().map(|(name, value)| (name, value)))
