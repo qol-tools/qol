@@ -554,9 +554,11 @@ mod tests {
         }
     }
 
+    type PickCase = (&'static [&'static str], Result<Option<String>, String>);
+
     #[test]
     fn pick_takes_at_most_one_preselected_monitor() {
-        let cases: [(&[&str], Result<Option<String>, String>); 6] = [
+        let cases: [PickCase; 6] = [
             (&[], Ok(None)),
             (&["--preselect", "DP-2"], Ok(Some("DP-2".into()))),
             (&["--preselect"], Err("--preselect needs a value".into())),

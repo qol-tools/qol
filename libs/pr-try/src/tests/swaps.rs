@@ -714,9 +714,11 @@ fn a_tray_that_reloads_starts_and_stops_the_added_plugin() {
     }
 }
 
+type SkippedCase = (&'static str, bool, fn(&Machine), &'static str);
+
 #[test]
 fn a_plugin_that_cannot_be_added_is_skipped_and_nothing_of_it_is_written() {
-    let cases: [(&str, bool, fn(&Machine), &str); 5] = [
+    let cases: [SkippedCase; 5] = [
         (
             "a build from before plugin.toml travelled",
             false,
@@ -832,9 +834,11 @@ fn a_new_build_reinstalls_an_added_plugin_and_one_that_drops_it_removes_it() {
         .contains(&format!("  {NEW}: removed; {RESTART_TO_STOP}")));
 }
 
+type CrashStep = (&'static str, fn(&Machine, &Path));
+
 #[test]
 fn off_after_a_crash_at_any_install_step_removes_what_the_step_left() {
-    let steps: [(&str, fn(&Machine, &Path)); 4] = [
+    let steps: [CrashStep; 4] = [
         ("recorded, nothing written", |_, _| {}),
         ("staged", |at, _| {
             let staging = at.places.plugins.join(format!(".pr-try-{NEW}"));
