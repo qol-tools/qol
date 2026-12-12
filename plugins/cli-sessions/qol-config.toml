@@ -104,6 +104,13 @@ high = "High"
 xhigh = "Extra high"
 max = "Max"
 
+[field.switchboard_effort.option_pictures]
+low = "letters:lo"
+medium = "letters:med"
+high = "letters:hi"
+xhigh = "letters:xhi"
+max = "letters:max"
+
 [field.switchboard_pi_model]
 type = "select"
 section = "switchboard"
@@ -121,6 +128,9 @@ equals = "pi"
 
 [field.switchboard_pi_model.option_labels]
 "" = "Default (from sessions.toml)"
+
+[field.switchboard_pi_model.option_pictures]
+"" = "letters:DF"
 
 [field.switchboard_pi_effort]
 type = "select"
@@ -143,6 +153,13 @@ medium = "Medium"
 high = "High"
 xhigh = "Extra high"
 max = "Max"
+
+[field.switchboard_pi_effort.option_pictures]
+low = "letters:lo"
+medium = "letters:med"
+high = "letters:hi"
+xhigh = "letters:xhi"
+max = "letters:max"
 
 [window]
 title_bar = false
