@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
@@ -21,6 +22,8 @@ OVERRIDE_WORKFLOW_PATH = ".github/workflows/review-override.yml"
 OVERRIDE_EVENT = "issue_comment"
 OWNER = "KMRH47"
 RECORD = re.compile(r"<!-- qol-review-override ([0-9a-f]{40}) (\S+) (\d+) -->")
+USAGE = re.compile(r"^You've hit your .*?limit · resets .+$", re.MULTILINE)
+NO_CREDIT = "Credit balance is too low"
 TRIGGER = re.compile(r"review override for comment (\d+)")
 EDITS_QUERY = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on IssueComment { id lastEditedAt editor { login } includesCreatedEdit } } }"
 EDITS_BATCH = 100
@@ -145,6 +148,10 @@ def verdict(env: dict, summary: str | None) -> int:
     return 0
 
 
+def usage_exhausted(text: str) -> bool:
+    return bool(USAGE.search(text)) or NO_CREDIT in text
+
+
 def end_if_superseded(repo: str, head_sha: str, run_id: str, sleep: Callable[[float], None] = time.sleep) -> int:
     newer = [run for run in review_runs(repo, head_sha) if run["id"] > int(run_id)]
     if not newer:
@@ -204,12 +211,18 @@ def main(argv: list[str]) -> int:
             return verdict(env, env.get("GITHUB_STEP_SUMMARY"))
         if command == "superseded":
             return end_if_superseded(env["GITHUB_REPOSITORY"], env["HEAD_SHA"], env["GITHUB_RUN_ID"])
+        if command == "usage":
+            path = argv[2] if len(argv) > 2 else ""
+            if not path:
+                print("usage: review_gate.py usage <log>", file=sys.stderr)
+                return 2
+            return 0 if usage_exhausted(Path(path).read_text(encoding="utf-8", errors="replace")) else 1
         if command == "override":
             return apply_override(env["GITHUB_REPOSITORY"], env["PR_NUMBER"], env["COMMENT"], env["ACTOR"], env["GITHUB_RUN_ID"])
-    except (RuntimeError, KeyError, json.JSONDecodeError) as error:
+    except (RuntimeError, KeyError, OSError, json.JSONDecodeError) as error:
         print(f"::error::{error}")
         return 1
-    print("usage: review_gate.py verdict|superseded|override", file=sys.stderr)
+    print("usage: review_gate.py verdict|superseded|override|usage", file=sys.stderr)
     return 2
 
 
