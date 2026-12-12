@@ -4,8 +4,11 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use qol_terminal_sessions::cli::CliSessionInterpreter;
-use qol_terminal_sessions::{SessionFacts, SessionFocus, SpawnKey, TerminalSessionService};
+use qol_terminal_sessions::cli::{CliLaunchProgram, CliSessionInterpreter, CliToolId};
+use qol_terminal_sessions::{
+    SessionFacts, SessionFocus, SessionSpawner, SpawnIdentity, SpawnKey, SpawnRequest,
+    SpawnSurface, TerminalSessionService,
+};
 use serde::Serialize;
 
 mod accounts;
@@ -14,6 +17,7 @@ mod adopt_session;
 mod agents;
 mod auth;
 mod background;
+mod chooser;
 mod chords;
 mod commands;
 mod context;
@@ -200,6 +204,7 @@ impl LaunchPlan {
 pub(super) struct SwitchboardArgs {
     pub(super) help: bool,
     pub(super) here: bool,
+    pub(super) choose: bool,
     pub(super) harness: Option<String>,
     pub(super) model: Option<String>,
     pub(super) effort: Option<String>,
@@ -382,6 +387,83 @@ fn start_kitty_args(exe: &Path, profile: &Profile) -> Vec<OsString> {
     }
     args.extend(["--model", &profile.model, "--effort", &profile.effort].map(OsString::from));
     args
+}
+
+fn start_kitty_chooser(exe: &Path, profile: &Profile) -> Result<Opened> {
+    let program = kitty_program();
+    let mut args: Vec<OsString> = vec!["--detach".into(), "--".into(), exe.into()];
+    args.extend(["sessions", "switchboard", "--here", "--choose"].map(OsString::from));
+    args.extend(["--model", &profile.model, "--effort", &profile.effort].map(OsString::from));
+    let mut command = Command::new(&program);
+    command.args(args);
+    qol_agent_homes::scrub_claude_session_env(&mut command);
+    if let Some(dir) = qol_platform::launch_working_dir() {
+        command.current_dir(dir);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| {
+            format!(
+                "the switchboard runs in kitty, and no kitty is running or could be started ({}); install kitty or start it, then try again",
+                program.display()
+            )
+        })?;
+    Ok(Opened::StartedKitty {
+        program: program.to_string_lossy().into_owned(),
+    })
+}
+
+fn launch_chooser_in_kitty(
+    terminals: &TerminalSessionService,
+    surface: Option<&str>,
+    profile: &Profile,
+) -> Result<Opened> {
+    let exe = std::env::current_exe()
+        .map(qol_conventions::artifact::normalized_executable)
+        .context("cannot resolve this executable for kitty")?;
+    let mut launch = CliLaunchProgram::new(exe.to_string_lossy().into_owned());
+    launch.args = vec![
+        "sessions".to_owned(),
+        "switchboard".to_owned(),
+        "--here".to_owned(),
+        "--choose".to_owned(),
+        "--model".to_owned(),
+        profile.model.clone(),
+        "--effort".to_owned(),
+        profile.effort.clone(),
+    ];
+    let spawn_surface = match surface {
+        Some("os-window") => SpawnSurface::OsWindow,
+        _ => SpawnSurface::Tab,
+    };
+    let request = SpawnRequest {
+        identity: SpawnIdentity {
+            key: SpawnKey::new("switchboard-choose".to_owned())
+                .map_err(|error| anyhow!("invalid chooser key: {error}"))?,
+            tool: CliToolId::new(harness::active().id().to_owned())
+                .map_err(|error| anyhow!("invalid tool id: {error}"))?,
+            surface: spawn_surface,
+        },
+        launch,
+        cwd: neutral_cwd()?,
+        title: Some(SWITCHBOARD_KEY.to_owned()),
+        in_active_window: true,
+    };
+    let id = match terminals.spawn(&request) {
+        Ok(id) => id,
+        Err(_) => return start_kitty_chooser(&exe, profile),
+    };
+    if let Ok(snapshot) = terminals.snapshot() {
+        if let Some(session) = snapshot.sessions().iter().find(|s| s.id == id) {
+            let _ = focus(terminals, session);
+        }
+    }
+    Ok(Opened::Focused {
+        session: id.to_string(),
+    })
 }
 
 fn start_kitty(profile: &Profile) -> Result<Opened> {
@@ -663,12 +745,22 @@ fn open_resolved(
     if explicit_harness.is_none() {
         let terminals = super::service()?;
         let interpreter = CliSessionInterpreter::system();
-        if let Ok(snapshot) = terminals.snapshot() {
+        let snapshot = terminals.snapshot().ok();
+        if let Some(snapshot) = snapshot.as_ref() {
             if let Some((_, held)) = live_any_switchboard(&interpreter, snapshot.sessions()) {
                 return Ok(Opened::Focused {
                     session: focus(&terminals, held)?,
                 });
             }
+            if !explicit_model && !snapshot.sessions().is_empty() {
+                return launch_chooser_in_kitty(&terminals, surface, profile);
+            }
+        }
+        if !explicit_model {
+            let exe = std::env::current_exe()
+                .map(qol_conventions::artifact::normalized_executable)
+                .context("cannot resolve this executable for kitty")?;
+            return start_kitty_chooser(&exe, profile);
         }
     }
     let harness = resolve_harness_for_profile(profile, explicit_model, path.as_deref())?;
@@ -890,14 +982,22 @@ pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec
     }
     let parsed = parse_args(args)?;
     let path = login_shell_path();
-    let harness =
+    let default_harness =
         resolve_harness_for_profile(&parsed.profile(), parsed.model.is_some(), path.as_deref())?;
     if parsed.help {
-        return Ok(vec![help_with(harness)]);
+        return Ok(vec![help_with(default_harness)]);
     }
-    let profile = resolve_profile_for_launch(harness, &parsed.profile(), parsed.model.is_some());
     if parsed.here {
-        return match here_with(harness, &profile, warn)? {
+        let chosen = if parsed.choose {
+            match chooser::choose_harness(default_harness)? {
+                Some(harness) => harness,
+                None => return Ok(Vec::new()),
+            }
+        } else {
+            default_harness
+        };
+        let profile = resolve_profile_for_launch(chosen, &parsed.profile(), parsed.model.is_some());
+        return match here_with(chosen, &profile, warn)? {
             None => bail!("a switchboard is already live, so this window started nothing"),
             Some(0) => Ok(Vec::new()),
             Some(code) => bail!("the switchboard exited {code}"),
@@ -933,6 +1033,7 @@ pub(super) fn parse_args(args: &[OsString]) -> Result<SwitchboardArgs> {
                 return Ok(parsed);
             }
             "--here" => parsed.here = true,
+            "--choose" => parsed.choose = true,
             "--harness" => parsed.harness = Some(flag_value(args, &mut index, "--harness")?),
             "--model" => parsed.model = Some(flag_value(args, &mut index, "--model")?),
             "--effort" => parsed.effort = Some(flag_value(args, &mut index, "--effort")?),

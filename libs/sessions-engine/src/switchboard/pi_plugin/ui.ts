@@ -99,7 +99,13 @@ function renderBoardLines(supervisor: ForkSupervisor, width: number, theme: Them
 	}
 
 	if (rows.length === 0) {
-		lines.push(theme.fg("dim", "No active forks yet."));
+		lines.push(
+			truncateToWidth(
+				theme.bold("fork board") +
+					theme.fg("dim", " · no open forks · ask the switchboard to start work · ctrl+x tab board"),
+				width,
+			),
+		);
 	} else {
 		rows.forEach((row, index) => {
 			const num = index < 9 ? `${index + 1}` : "·";
