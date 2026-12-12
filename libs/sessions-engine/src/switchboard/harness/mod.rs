@@ -1,29 +1,197 @@
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
-use qol_agent_launch::account::LaneExecCommand;
+use anyhow::{anyhow, bail, Result};
 use qol_terminal_sessions::cli::{CliLaunchProgram, CliSessionInterpreter};
 
-use super::agents::ForkAgent;
 use super::chords;
 use super::commands::CommandNode;
 use super::LaunchPlan;
+use crate::agent_policy::{enforce_tool_model, DispatchPolicy};
+use crate::launch::LaunchDefaults;
 
 mod claude;
+mod pi;
 
 pub(super) use self::claude::Claude;
+pub(super) use self::pi::Pi;
+
+pub(super) const HARNESS_ENV: &str = "QOL_SWITCHBOARD_HARNESS";
+const DEFAULT_AUTO: &str = "auto";
 
 static CLAUDE: Claude = Claude;
+static PI: Pi = Pi;
+static ALL: [&dyn SwitchboardHarness; 2] = [&CLAUDE, &PI];
 
 pub(super) fn active() -> &'static dyn SwitchboardHarness {
     &CLAUDE
+}
+
+pub(super) fn all() -> &'static [&'static dyn SwitchboardHarness] {
+    &ALL
+}
+
+pub(super) fn by_id(id: &str) -> Result<&'static dyn SwitchboardHarness> {
+    let trimmed = id.trim();
+    all()
+        .iter()
+        .copied()
+        .find(|harness| harness.id().eq_ignore_ascii_case(trimmed))
+        .ok_or_else(|| {
+            let names: Vec<&str> = all().iter().map(|harness| harness.id()).collect();
+            anyhow!(
+                "unknown switchboard harness `{}`; expected one of: {}",
+                id,
+                names.join(", ")
+            )
+        })
+}
+
+pub(super) fn active_for_env() -> Result<&'static dyn SwitchboardHarness> {
+    match std::env::var(HARNESS_ENV) {
+        Ok(value) if !value.trim().is_empty() => by_id(&value),
+        _ => Ok(active()),
+    }
+}
+
+pub(super) fn resolve(
+    explicit_harness: Option<&str>,
+    explicit_model: Option<&str>,
+    path_env: Option<&str>,
+) -> Result<&'static dyn SwitchboardHarness> {
+    if let Some(harness) = explicit_harness
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case(DEFAULT_AUTO))
+    {
+        return by_id(harness);
+    }
+    if let Some(model) = explicit_model
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if let Some(harness) = infer_for_model(model) {
+            return Ok(harness);
+        }
+    }
+    Ok(default_for_environment(path_env))
+}
+
+pub(super) fn default_model_for_harness(harness_id: Option<&str>) -> String {
+    match harness_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case(DEFAULT_AUTO))
+        .and_then(|id| by_id(id).ok())
+    {
+        Some(harness) => harness.resolved_default_model(),
+        None => resolve(None, None, None)
+            .map(|harness| harness.resolved_default_model())
+            .unwrap_or_else(|_| active().resolved_default_model()),
+    }
+}
+
+fn infer_for_model(model: &str) -> Option<&'static dyn SwitchboardHarness> {
+    let defaults = crate::spawn::config_launch_defaults().ok()?;
+    let policy = crate::spawn::config_dispatch_policy().ok()?;
+    infer_for_model_with(model, &policy, &defaults)
+}
+
+fn infer_for_model_with(
+    model: &str,
+    policy: &DispatchPolicy,
+    defaults: &LaunchDefaults,
+) -> Option<&'static dyn SwitchboardHarness> {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if super::agents::admit_for(
+        "claude",
+        &super::agents::CLAUDE_FAMILIES,
+        trimmed,
+        defaults,
+        policy,
+    )
+    .is_ok()
+        && is_claude_model_name(trimmed, defaults)
+    {
+        return Some(&CLAUDE);
+    }
+    if policy
+        .tool_models
+        .get("pi")
+        .is_some_and(|list| !list.is_empty())
+        && enforce_tool_model("pi", trimmed, &policy.tool_models).is_ok()
+        && !is_claude_model_name(trimmed, defaults)
+    {
+        return Some(&PI);
+    }
+    None
+}
+
+fn is_claude_model_name(model: &str, defaults: &LaunchDefaults) -> bool {
+    let resolved = defaults.alias(Some(model.to_owned())).unwrap_or_default();
+    let lower = resolved.to_ascii_lowercase();
+    lower.starts_with("claude-")
+        || super::agents::CLAUDE_FAMILIES
+            .iter()
+            .any(|family| *family == lower)
+}
+
+fn default_for_environment(path_env: Option<&str>) -> &'static dyn SwitchboardHarness {
+    if let Ok(value) = std::env::var(HARNESS_ENV) {
+        if let Ok(harness) = by_id(&value) {
+            return harness;
+        }
+    }
+    let claude_on_path = command_exists("claude", path_env);
+    let pi_on_path = command_exists("pi", path_env);
+    if !claude_on_path && pi_on_path {
+        return &PI;
+    }
+    &CLAUDE
+}
+
+fn command_exists(program: &str, path_env: Option<&str>) -> bool {
+    let candidates = path_env
+        .map(std::ffi::OsString::from)
+        .or_else(|| std::env::var_os("PATH"));
+    let Some(paths) = candidates else {
+        return false;
+    };
+    std::env::split_paths(&paths).any(|dir| {
+        let candidate = dir.join(program);
+        candidate.is_file() || candidate.with_extension("exe").is_file()
+    })
+}
+
+pub(super) fn command_names() -> Vec<&'static str> {
+    let mut names = BTreeSet::new();
+    for harness in all() {
+        for hook in harness.hook_names() {
+            names.insert(*hook);
+        }
+    }
+    names.into_iter().collect()
+}
+
+pub(super) fn _known_hook(name: &str) -> bool {
+    all()
+        .iter()
+        .any(|harness| harness.hook_names().contains(&name))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Home {
     pub(super) home: PathBuf,
     pub(super) explicit: Option<PathBuf>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct ForkDefaults {
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    pub(super) models: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,19 +204,18 @@ pub(super) struct Launch {
 
 pub(super) trait SwitchboardHarness: Send + Sync {
     fn id(&self) -> &'static str;
+    fn default_model(&self) -> &'static str;
+    fn default_effort(&self) -> &'static str;
+    fn resolved_default_model(&self) -> String {
+        self.default_model().to_owned()
+    }
+    fn fork_defaults(&self, warn: &mut dyn FnMut(String)) -> ForkDefaults;
     fn home(&self, cwd: &Path, warn: &mut dyn FnMut(String)) -> Result<Home>;
     fn launch(&self, plan: &LaunchPlan) -> Result<Launch>;
-    fn here_launch(
-        &self,
-        plan: &LaunchPlan,
-        model: &str,
-        lane_exec: &LaneExecCommand,
-    ) -> Result<CliLaunchProgram>;
+    fn here_launch(&self, plan: &LaunchPlan, model: &str) -> Result<CliLaunchProgram>;
     fn role(&self, projects: &[String]) -> String;
     fn role_revision(&self) -> String;
     fn prepare(&self, plan: &LaunchPlan, warn: &mut dyn FnMut(String)) -> Result<()>;
-    fn fork_agent(&self, warn: &mut dyn FnMut(String)) -> ForkAgent;
-    fn configured_fork_agent(&self) -> Result<ForkAgent, Vec<anyhow::Error>>;
     fn bind_chords(
         &self,
         interpreter: &CliSessionInterpreter,
@@ -65,8 +232,8 @@ pub(super) trait SwitchboardHarness: Send + Sync {
     fn auth(&self, args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec<String>>;
     fn command_tree(&self) -> (Option<String>, Vec<CommandNode>);
     fn help(&self) -> String;
-    fn stale_assets(&self, dir: &Path, fork: Option<&ForkAgent>) -> Vec<String>;
-    fn write_assets(&self, dir: &Path, fork: Option<&ForkAgent>) -> Result<()>;
+    fn stale_assets(&self, dir: &Path, warn: &mut dyn FnMut(String)) -> Vec<String>;
+    fn write_assets(&self, dir: &Path, warn: &mut dyn FnMut(String)) -> Result<()>;
 }
 
 #[cfg(test)]
@@ -100,6 +267,18 @@ mod tests {
             "second"
         }
 
+        fn default_model(&self) -> &'static str {
+            "second-model"
+        }
+
+        fn default_effort(&self) -> &'static str {
+            "medium"
+        }
+
+        fn fork_defaults(&self, _warn: &mut dyn FnMut(String)) -> ForkDefaults {
+            ForkDefaults::default()
+        }
+
         fn home(&self, cwd: &Path, _warn: &mut dyn FnMut(String)) -> Result<Home> {
             Ok(Home {
                 home: cwd.join("second-home"),
@@ -116,12 +295,7 @@ mod tests {
             })
         }
 
-        fn here_launch(
-            &self,
-            _plan: &LaunchPlan,
-            _model: &str,
-            _lane_exec: &LaneExecCommand,
-        ) -> Result<CliLaunchProgram> {
+        fn here_launch(&self, _plan: &LaunchPlan, _model: &str) -> Result<CliLaunchProgram> {
             Ok(CliLaunchProgram::new("second"))
         }
 
@@ -133,16 +307,8 @@ mod tests {
             "second revision.".to_owned()
         }
 
-        fn prepare(&self, plan: &LaunchPlan, _warn: &mut dyn FnMut(String)) -> Result<()> {
-            self.write_assets(&plan.cwd, None)
-        }
-
-        fn fork_agent(&self, _warn: &mut dyn FnMut(String)) -> ForkAgent {
-            ForkAgent::default()
-        }
-
-        fn configured_fork_agent(&self) -> Result<ForkAgent, Vec<anyhow::Error>> {
-            Ok(ForkAgent::default())
+        fn prepare(&self, plan: &LaunchPlan, warn: &mut dyn FnMut(String)) -> Result<()> {
+            self.write_assets(&plan.cwd, warn)
         }
 
         fn bind_chords(
@@ -182,7 +348,7 @@ mod tests {
             "second help".to_owned()
         }
 
-        fn stale_assets(&self, dir: &Path, _fork: Option<&ForkAgent>) -> Vec<String> {
+        fn stale_assets(&self, dir: &Path, _warn: &mut dyn FnMut(String)) -> Vec<String> {
             let current = std::fs::read_to_string(dir.join(SECOND_ASSET)).ok();
             if current.as_deref() == Some(SECOND_BODY) {
                 return Vec::new();
@@ -190,7 +356,7 @@ mod tests {
             vec![SECOND_ASSET.to_owned()]
         }
 
-        fn write_assets(&self, dir: &Path, _fork: Option<&ForkAgent>) -> Result<()> {
+        fn write_assets(&self, dir: &Path, _warn: &mut dyn FnMut(String)) -> Result<()> {
             std::fs::create_dir_all(dir)?;
             std::fs::write(dir.join(SECOND_ASSET), SECOND_BODY)?;
             Ok(())
@@ -310,7 +476,7 @@ mod tests {
     fn a_second_harness_owns_its_assets_and_hooks() {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(
-            Second.stale_assets(root.path(), None),
+            Second.stale_assets(root.path(), &mut |_| {}),
             [SECOND_ASSET.to_owned()]
         );
 
@@ -349,5 +515,25 @@ mod tests {
             ]
         );
         assert_eq!(active().id(), "claude");
+        assert_eq!(by_id("pi").unwrap().id(), "pi");
+        assert_eq!(by_id("claude").unwrap().id(), "claude");
+        assert!(by_id("unknown").is_err());
+
+        let policy = DispatchPolicy {
+            tool_models: std::collections::BTreeMap::from([
+                ("pi".to_owned(), vec!["deepseek-flash".to_owned()]),
+                ("claude".to_owned(), vec!["claude-opus-*".to_owned()]),
+            ]),
+            ..DispatchPolicy::default()
+        };
+        let defaults = LaunchDefaults::default();
+        assert_eq!(
+            infer_for_model_with("deepseek-flash", &policy, &defaults).map(|h| h.id()),
+            Some("pi")
+        );
+        assert_eq!(
+            infer_for_model_with("claude-opus-5-5", &policy, &defaults).map(|h| h.id()),
+            Some("claude")
+        );
     }
 }

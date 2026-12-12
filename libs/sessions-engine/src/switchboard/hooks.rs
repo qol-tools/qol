@@ -8,7 +8,7 @@ use qol_platform::windows_path::strip_verbatim;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use super::agents::{admit_model, model_admitted_as};
+use super::agents::{admit_model, model_admitted_as, model_admitted_for};
 use super::context;
 use super::fork_state::{self, ForkState};
 use super::harness::SwitchboardHarness;
@@ -83,7 +83,7 @@ fn canonical(path: &Path) -> Result<PathBuf, std::io::Error> {
     fs::canonicalize(path).map(strip_verbatim)
 }
 
-fn check_project(prompt: &str) -> Result<(), String> {
+pub(super) fn check_project(prompt: &str) -> Result<(), String> {
     let first = prompt.lines().next().unwrap_or_default().trim();
     let Some(written) = first.strip_prefix(PROJECT_PREFIX).map(str::trim) else {
         return Err(format!(
@@ -257,7 +257,7 @@ fn role_refresh(
     )
 }
 
-fn current_role(harness: &dyn SwitchboardHarness, cwd: Option<&str>) -> String {
+pub(super) fn current_role(harness: &dyn SwitchboardHarness, cwd: Option<&str>) -> String {
     let projects = match (crate::spawn::SpawnLedger::system(), cwd) {
         (Ok(ledger), Some(cwd)) => ledger.recent_cwds(super::PROJECTS_SHOWN, Path::new(cwd)),
         _ => Vec::new(),
@@ -352,6 +352,16 @@ pub(super) fn admit_model_hook(model: &str) -> Result<Vec<String>> {
     Ok(vec![model_verdict(model, &model_admitted_as)])
 }
 
+pub(super) fn admit_model_hook_for(
+    tool: &str,
+    families: &[&str],
+    model: &str,
+) -> Result<Vec<String>> {
+    Ok(vec![model_verdict(model, &|id| {
+        model_admitted_for(tool, families, id)
+    })])
+}
+
 fn usage(harness: &dyn SwitchboardHarness) -> String {
     let shared: [(&str, &str); 5] = [
         (ROLE_REFRESH, " N"),
@@ -375,7 +385,7 @@ fn usage(harness: &dyn SwitchboardHarness) -> String {
 }
 
 pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec<String>> {
-    run_with(super::harness::active(), args, warn)
+    run_with(super::harness::active_for_env()?, args, warn)
 }
 
 pub(super) fn run_with(
@@ -387,6 +397,9 @@ pub(super) fn run_with(
         .first()
         .and_then(|arg| arg.to_str())
         .ok_or_else(|| anyhow!("{}", usage(harness)))?;
+    if let Some(result) = harness.hook(name, &args[1..], warn) {
+        return result;
+    }
     match name {
         AGENT_ROWS => super::rows::run(),
         FORK_STATES => {
@@ -434,12 +447,7 @@ pub(super) fn run_with(
             let refresh = role_refresh(part, &payload, &transcript, &revision, &role);
             Ok(refresh.into_iter().collect())
         }
-        other => {
-            if let Some(result) = harness.hook(other, &args[1..], warn) {
-                return result;
-            }
-            bail!("unknown switchboard hook `{other}`")
-        }
+        other => bail!("unknown switchboard hook `{other}`"),
     }
 }
 

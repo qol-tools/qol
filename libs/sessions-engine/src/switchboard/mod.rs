@@ -23,6 +23,7 @@ mod harness;
 mod hooks;
 mod limits;
 mod paths;
+mod pi_plugin;
 mod plugin;
 mod resume;
 mod rows;
@@ -31,14 +32,14 @@ mod stitch;
 mod turn;
 mod update;
 
+pub use self::harness::default_model_for_harness;
 use self::harness::SwitchboardHarness;
 use super::agent_policy::{AgentAssignment, AgentDispatch, AssignmentRequest};
 use super::fork::flag_value;
 use super::spawn::{
     config_dispatch_policy, config_spawn_cap, config_surface, launch_detached, resolve_spawn_cap,
-    SpawnCapConfig, SpawnLedger, SpawnLocks, LANE_EXEC_PREFIX,
+    SpawnCapConfig, SpawnLedger, SpawnLocks,
 };
-use qol_agent_launch::account::LaneExecCommand;
 
 pub const SWITCHBOARD_KEY: &str = "switchboard";
 pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
@@ -59,6 +60,7 @@ const LOGIN_ENV_LIMIT: usize = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
+    pub harness: Option<String>,
     pub model: String,
     pub effort: String,
 }
@@ -66,6 +68,7 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            harness: None,
             model: DEFAULT_MODEL.to_owned(),
             effort: DEFAULT_EFFORT.to_owned(),
         }
@@ -123,12 +126,14 @@ pub(super) struct LaunchPlan {
     pub(super) mcp_program: PathBuf,
     pub(super) projects: Vec<String>,
     pub(super) path: Option<String>,
-    home: harness::Home,
-    fork: agents::ForkAgent,
-    watches: Option<PathBuf>,
-    knocks: Option<PathBuf>,
-    pages: Option<PathBuf>,
-    chords: chords::Bound,
+    pub(super) home: harness::Home,
+    pub(super) fork_model: Option<String>,
+    pub(super) fork_effort: Option<String>,
+    pub(super) admitted_models: Vec<String>,
+    pub(super) watches: Option<PathBuf>,
+    pub(super) knocks: Option<PathBuf>,
+    pub(super) pages: Option<PathBuf>,
+    pub(super) chords: chords::Bound,
 }
 
 impl LaunchPlan {
@@ -145,7 +150,9 @@ impl LaunchPlan {
             mcp_program,
             projects: Vec::new(),
             path: None,
-            fork: agents::ForkAgent::default(),
+            fork_model: None,
+            fork_effort: None,
+            admitted_models: Vec::new(),
             watches: None,
             knocks: None,
             pages: None,
@@ -162,9 +169,12 @@ impl LaunchPlan {
     ) -> Result<Self> {
         let cwd = neutral_cwd()?;
         let home = harness.home(&cwd, warn)?;
+        let fork = harness.fork_defaults(warn);
         let watches = crate::fork_watch::WatchStore::system().ok();
         Ok(Self {
-            fork: harness.fork_agent(warn),
+            fork_model: fork.model,
+            fork_effort: fork.effort,
+            admitted_models: fork.models,
             home,
             watches: watches.map(|store| store.dir().to_path_buf()),
             knocks: crate::knocks::dir(),
@@ -189,6 +199,7 @@ impl LaunchPlan {
 pub(super) struct SwitchboardArgs {
     pub(super) help: bool,
     pub(super) here: bool,
+    pub(super) harness: Option<String>,
     pub(super) model: Option<String>,
     pub(super) effort: Option<String>,
     pub(super) surface: Option<String>,
@@ -197,8 +208,16 @@ pub(super) struct SwitchboardArgs {
 impl SwitchboardArgs {
     fn profile(&self) -> Profile {
         let defaults = Profile::default();
+        let model = self
+            .model
+            .clone()
+            .unwrap_or_else(|| match self.harness.as_deref() {
+                Some(harness) => harness::default_model_for_harness(Some(harness)),
+                None => defaults.model,
+            });
         Profile {
-            model: self.model.clone().unwrap_or(defaults.model),
+            harness: self.harness.clone(),
+            model,
             effort: self.effort.clone().unwrap_or(defaults.effort),
         }
     }
@@ -225,6 +244,15 @@ fn live_switchboard<'a>(
 ) -> Option<&'a SessionFacts> {
     sessions.iter().find(|facts| {
         holds_switchboard_key(facts) && interpreter.describe(facts).tool.id.as_str() == harness.id()
+    })
+}
+
+fn live_any_switchboard<'a>(
+    interpreter: &CliSessionInterpreter,
+    sessions: &'a [SessionFacts],
+) -> Option<(&'static dyn SwitchboardHarness, &'a SessionFacts)> {
+    harness::all().iter().find_map(|&harness| {
+        live_switchboard(harness, interpreter, sessions).map(|facts| (harness, facts))
     })
 }
 
@@ -342,18 +370,16 @@ fn kitty_program() -> PathBuf {
 
 fn start_kitty_args(exe: &Path, profile: &Profile) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["--detach".into(), "--".into(), exe.into()];
-    args.extend(
-        [
-            "sessions",
-            "switchboard",
-            "--here",
-            "--model",
-            &profile.model,
-            "--effort",
-            &profile.effort,
-        ]
-        .map(OsString::from),
-    );
+    args.extend(["sessions", "switchboard", "--here"].map(OsString::from));
+    if let Some(harness) = profile
+        .harness
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"))
+    {
+        args.extend(["--harness", harness].map(OsString::from));
+    }
+    args.extend(["--model", &profile.model, "--effort", &profile.effort].map(OsString::from));
     args
 }
 
@@ -577,13 +603,76 @@ fn launch_with(
     })
 }
 
+fn resolve_profile_for_launch(
+    harness: &dyn SwitchboardHarness,
+    profile: &Profile,
+    explicit_model: bool,
+) -> Profile {
+    let model = if !explicit_model
+        && harness.id() != harness::active().id()
+        && profile.model == DEFAULT_MODEL
+    {
+        harness.resolved_default_model()
+    } else {
+        profile.model.clone()
+    };
+    let effort = if profile.effort.is_empty() {
+        harness.default_effort().to_owned()
+    } else {
+        profile.effort.clone()
+    };
+    Profile {
+        harness: Some(harness.id().to_owned()),
+        model,
+        effort,
+    }
+}
+
+fn resolve_harness_for_profile(
+    profile: &Profile,
+    explicit_model: bool,
+    path: Option<&str>,
+) -> Result<&'static dyn SwitchboardHarness> {
+    let model = explicit_model
+        .then_some(profile.model.as_str())
+        .or_else(|| {
+            (!profile.model.is_empty() && profile.model != DEFAULT_MODEL)
+                .then_some(profile.model.as_str())
+        });
+    harness::resolve(profile.harness.as_deref(), model, path)
+}
+
 pub fn open(profile: &Profile) -> Result<Opened> {
-    open_on(
-        harness::active(),
-        profile,
-        Some(SWITCHBOARD_SURFACE),
-        &mut |text| log::warn!("{text}"),
-    )
+    let mut warn = |text: String| log::warn!("{text}");
+    open_resolved(profile, false, Some(SWITCHBOARD_SURFACE), &mut warn)
+}
+
+fn open_resolved(
+    profile: &Profile,
+    explicit_model: bool,
+    surface: Option<&str>,
+    warn: &mut dyn FnMut(String),
+) -> Result<Opened> {
+    let path = login_shell_path();
+    let explicit_harness = profile
+        .harness
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"));
+    if explicit_harness.is_none() {
+        let terminals = super::service()?;
+        let interpreter = CliSessionInterpreter::system();
+        if let Ok(snapshot) = terminals.snapshot() {
+            if let Some((_, held)) = live_any_switchboard(&interpreter, snapshot.sessions()) {
+                return Ok(Opened::Focused {
+                    session: focus(&terminals, held)?,
+                });
+            }
+        }
+    }
+    let harness = resolve_harness_for_profile(profile, explicit_model, path.as_deref())?;
+    let resolved = resolve_profile_for_launch(harness, profile, explicit_model);
+    open_on(harness, &resolved, surface, warn)
 }
 
 fn open_on(
@@ -712,7 +801,10 @@ impl Drop for Detached {
 /// Runs the switchboard in the calling kitty window and returns its exit code once it
 /// exits, or returns None without starting anything when a switchboard is already live.
 pub fn here(profile: &Profile) -> Result<Option<u8>> {
-    here_with(harness::active(), profile, &mut |text| log::warn!("{text}"))
+    let path = login_shell_path();
+    let harness = resolve_harness_for_profile(profile, false, path.as_deref())?;
+    let resolved = resolve_profile_for_launch(harness, profile, false);
+    here_with(harness, &resolved, &mut |text| log::warn!("{text}"))
 }
 
 fn here_with(
@@ -725,9 +817,10 @@ fn here_with(
     let locks = SpawnLocks::system()?;
     let path = login_shell_path();
     let guard = locks.acquire(&switchboard_key()?).ok();
-    let live = terminals.snapshot().ok().is_some_and(|snapshot| {
-        live_switchboard(harness, &interpreter, snapshot.sessions()).is_some()
-    });
+    let live = terminals
+        .snapshot()
+        .ok()
+        .is_some_and(|snapshot| live_any_switchboard(&interpreter, snapshot.sessions()).is_some());
     match here_step(guard.is_some(), live) {
         HereStep::Taken => Ok(None),
         HereStep::Become => {
@@ -742,8 +835,7 @@ fn here_with(
             let (model, _) = admitted_model(harness, &system_dispatch()?, &plan)?;
             plan.chords = harness.bind_chords(&interpreter, &plan, warn);
             let _chords = chords::ReleaseAtExit::of(&plan.chords);
-            let launch =
-                harness.here_launch(&plan, &model, &LaneExecCommand::current(LANE_EXEC_PREFIX)?)?;
+            let launch = harness.here_launch(&plan, &model)?;
             prepare(harness, &plan, warn)?;
             // The window outlives the switchboard (a wrapper's shell), so its tag is removed
             // on exit; a kept tag makes the next chat in the window pass for the switchboard.
@@ -781,7 +873,7 @@ pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec
             return hooks::run(rest, warn);
         }
         if hook == auth::AUTH {
-            return harness::active().auth(rest, warn);
+            return harness::active_for_env()?.auth(rest, warn);
         }
         if hook == commands::COMMANDS {
             return commands::run(rest);
@@ -790,25 +882,29 @@ pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec
             return update::run(rest, warn);
         }
         if let Some(name) = hook.to_str() {
-            if let Some(result) = harness::active().hook(name, rest, warn) {
+            if let Some(result) = harness::active_for_env()?.hook(name, rest, warn) {
                 return result;
             }
         }
     }
     let parsed = parse_args(args)?;
+    let path = login_shell_path();
+    let harness =
+        resolve_harness_for_profile(&parsed.profile(), parsed.model.is_some(), path.as_deref())?;
     if parsed.help {
-        return Ok(vec![help()]);
+        return Ok(vec![help_with(harness)]);
     }
+    let profile = resolve_profile_for_launch(harness, &parsed.profile(), parsed.model.is_some());
     if parsed.here {
-        return match here_with(harness::active(), &parsed.profile(), warn)? {
+        return match here_with(harness, &profile, warn)? {
             None => bail!("a switchboard is already live, so this window started nothing"),
             Some(0) => Ok(Vec::new()),
             Some(code) => bail!("the switchboard exited {code}"),
         };
     }
-    let outcome = open_on(
-        harness::active(),
+    let outcome = open_resolved(
         &parsed.profile(),
+        parsed.model.is_some(),
         Some(parsed.surface.as_deref().unwrap_or(SWITCHBOARD_SURFACE)),
         warn,
     )?;
@@ -836,6 +932,7 @@ pub(super) fn parse_args(args: &[OsString]) -> Result<SwitchboardArgs> {
                 return Ok(parsed);
             }
             "--here" => parsed.here = true,
+            "--harness" => parsed.harness = Some(flag_value(args, &mut index, "--harness")?),
             "--model" => parsed.model = Some(flag_value(args, &mut index, "--model")?),
             "--effort" => parsed.effort = Some(flag_value(args, &mut index, "--effort")?),
             "--surface" => parsed.surface = Some(flag_value(args, &mut index, "--surface")?),
@@ -1152,12 +1249,33 @@ mod tests {
         assert_eq!(parsed.profile(), Profile::default());
         assert!(!parsed.here);
 
+        let parsed = parse_args(&args(&[
+            "--here",
+            "--harness",
+            "pi",
+            "--model",
+            "deepseek-flash",
+            "--effort",
+            "medium",
+        ]))
+        .unwrap();
+        assert!(parsed.here);
+        assert_eq!(
+            parsed.profile(),
+            Profile {
+                harness: Some("pi".to_owned()),
+                model: "deepseek-flash".to_owned(),
+                effort: "medium".to_owned(),
+            }
+        );
+
         let parsed =
             parse_args(&args(&["--here", "--model", "opus", "--effort", "medium"])).unwrap();
         assert!(parsed.here);
         assert_eq!(
             parsed.profile(),
             Profile {
+                harness: None,
                 model: "opus".to_owned(),
                 effort: "medium".to_owned(),
             }

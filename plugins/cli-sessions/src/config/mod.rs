@@ -16,6 +16,7 @@ pub fn contract() -> &'static str {
 pub struct CliSessionsConfig {
     pub corner: Option<String>,
     pub service_commands: Vec<String>,
+    pub switchboard_harness: Option<String>,
     pub switchboard_model: Option<String>,
     pub switchboard_effort: Option<String>,
     pub title_bar: bool,
@@ -24,6 +25,11 @@ pub struct CliSessionsConfig {
 impl CliSessionsConfig {
     pub fn corner(&self) -> Corner {
         parse_corner(self.corner.as_deref().unwrap_or_default())
+    }
+
+    pub fn switchboard_harness(&self) -> Option<&str> {
+        non_blank(self.switchboard_harness.as_deref())
+            .filter(|value| !value.eq_ignore_ascii_case("auto"))
     }
 
     pub fn switchboard_model(&self) -> &str {
@@ -37,8 +43,26 @@ impl CliSessionsConfig {
     }
 
     pub fn switchboard_profile(&self) -> qol_sessions_engine::switchboard::Profile {
+        let harness = self.switchboard_harness().map(str::to_owned);
+        let model = match (
+            non_blank(self.switchboard_model.as_deref()),
+            harness.as_deref(),
+        ) {
+            (Some(explicit), Some(id))
+                if id != "claude"
+                    && explicit == qol_sessions_engine::switchboard::DEFAULT_MODEL =>
+            {
+                qol_sessions_engine::switchboard::default_model_for_harness(Some(id))
+            }
+            (Some(explicit), _) => explicit.to_owned(),
+            (None, Some(id)) if id != "claude" => {
+                qol_sessions_engine::switchboard::default_model_for_harness(Some(id))
+            }
+            (None, _) => self.switchboard_model().to_owned(),
+        };
         qol_sessions_engine::switchboard::Profile {
-            model: self.switchboard_model().to_owned(),
+            harness,
+            model,
             effort: self.switchboard_effort().to_owned(),
         }
     }
@@ -85,6 +109,7 @@ mod tests {
             defaults.service_commands.is_empty(),
             "service_commands defaults to an empty editable list"
         );
+        assert_eq!(defaults.switchboard_harness(), None);
         assert_eq!(defaults.switchboard_model(), "claude-sonnet-5-5");
         assert_eq!(defaults.switchboard_effort(), "medium");
     }
@@ -92,18 +117,33 @@ mod tests {
     #[test]
     fn blank_switchboard_fields_fall_back_to_the_profile_defaults() {
         let config = CliSessionsConfig {
+            switchboard_harness: Some("auto".to_owned()),
             switchboard_model: Some("  ".to_owned()),
             switchboard_effort: Some(String::new()),
             ..CliSessionsConfig::default()
         };
+        assert_eq!(config.switchboard_harness(), None);
         assert_eq!(config.switchboard_model(), "claude-sonnet-5-5");
         assert_eq!(config.switchboard_effort(), "medium");
 
+        let pi_config = CliSessionsConfig {
+            switchboard_harness: Some("pi".to_owned()),
+            switchboard_model: Some("claude-sonnet-5-5".to_owned()),
+            ..CliSessionsConfig::default()
+        };
+        assert_eq!(pi_config.switchboard_harness(), Some("pi"));
+        assert_ne!(
+            pi_config.switchboard_profile().model,
+            qol_sessions_engine::switchboard::DEFAULT_MODEL
+        );
+
         let config = CliSessionsConfig {
+            switchboard_harness: Some("claude".to_owned()),
             switchboard_model: Some("claude-opus-5-5".to_owned()),
             switchboard_effort: Some("high".to_owned()),
             ..CliSessionsConfig::default()
         };
+        assert_eq!(config.switchboard_harness(), Some("claude"));
         assert_eq!(config.switchboard_model(), "claude-opus-5-5");
         assert_eq!(config.switchboard_effort(), "high");
     }

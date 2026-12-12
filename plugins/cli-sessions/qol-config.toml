@@ -47,6 +47,26 @@ placeholder = "e.g. cargo watch"
 label = "Switchboard"
 description = "The one control chat that starts, continues, lists and closes your sessions."
 
+[field.switchboard_harness]
+type = "select"
+section = "switchboard"
+config_key = "switchboard_harness"
+label = "Switchboard harness"
+description = "Which agent harness runs the switchboard and its forks."
+card_description = "Which agent harness runs the switchboard."
+default = "auto"
+options = ["auto", "claude", "pi"]
+
+[field.switchboard_harness.option_labels]
+auto = "Auto"
+claude = "Claude Code"
+pi = "Pi"
+
+[field.switchboard_harness.option_pictures]
+auto = "letters:AU"
+claude = "letters:CC"
+pi = "letters:PI"
+
 [field.switchboard_model]
 type = "string"
 section = "switchboard"

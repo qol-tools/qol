@@ -4,14 +4,13 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Result};
 use serde_json::json;
 
-use super::agents::ForkAgent;
 use super::harness::{self, SwitchboardHarness};
 use super::paths;
 
 pub(super) const UPDATE: &str = "update";
 
 pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec<String>> {
-    run_with(harness::active(), args, warn)
+    run_with(harness::active_for_env()?, args, warn)
 }
 
 pub(super) fn run_with(
@@ -27,46 +26,31 @@ pub(super) fn run_with(
     run_in(harness, &dir, warn)
 }
 
-pub(super) fn run_in(
+pub(in crate::switchboard) fn run_in(
     harness: &dyn SwitchboardHarness,
     dir: &Path,
     warn: &mut dyn FnMut(String),
 ) -> Result<Vec<String>> {
-    let fork = harness
-        .configured_fork_agent()
-        .map_err(|errors| {
-            for error in errors {
-                warn(format!("the fork agent files stay as they are: {error:#}"));
-            }
-        })
-        .ok();
-    let stale = stale_with(harness, dir, fork.as_ref());
+    let stale = harness.stale_assets(dir, warn);
     if !stale.is_empty() {
-        harness.write_assets(dir, fork.as_ref())?;
+        harness.write_assets(dir, warn)?;
     }
     Ok(vec![json!({ "stale": stale }).to_string()])
-}
-
-fn stale_with(
-    harness: &dyn SwitchboardHarness,
-    dir: &Path,
-    fork: Option<&ForkAgent>,
-) -> Vec<String> {
-    harness.stale_assets(dir, fork)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    use super::super::agents::ForkAgent;
+    use super::super::harness::Claude;
     use super::super::plugin;
 
     #[test]
     fn a_fresh_folder_is_stale_until_written_and_then_current() {
         let root = tempfile::TempDir::new().unwrap();
         let fork = ForkAgent::default();
-        let claude = harness::Claude;
-        let before = stale_with(&claude, root.path(), Some(&fork));
+        let before = Claude::stale_assets_for(root.path(), Some(&fork));
         assert!(
             before.contains(&"plugin/hooks/register.tsx".to_owned()),
             "{before:?}"
@@ -78,9 +62,9 @@ mod tests {
             "{before:?}"
         );
 
-        claude.write_assets(root.path(), Some(&fork)).unwrap();
+        Claude::write_assets_for(root.path(), Some(&fork)).unwrap();
         assert_eq!(
-            stale_with(&claude, root.path(), Some(&fork)),
+            Claude::stale_assets_for(root.path(), Some(&fork)),
             Vec::<String>::new()
         );
 
@@ -92,7 +76,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            stale_with(&claude, root.path(), Some(&fork)),
+            Claude::stale_assets_for(root.path(), Some(&fork)),
             vec![
                 "plugin/hooks/register.tsx".to_owned(),
                 "plugin/hooks/register.ts".to_owned()
@@ -100,9 +84,9 @@ mod tests {
         );
         let agent = root.path().join(".claude/agents/project-fork.md");
         std::fs::write(&agent, "an older prompt").unwrap();
-        assert!(stale_with(&claude, root.path(), Some(&fork))
+        assert!(Claude::stale_assets_for(root.path(), Some(&fork))
             .contains(&".claude/agents/project-fork.md".to_owned()));
-        assert!(!stale_with(&claude, root.path(), None)
+        assert!(!Claude::stale_assets_for(root.path(), None)
             .iter()
             .any(|file| file.starts_with(".claude/agents/")));
     }

@@ -17,8 +17,9 @@ use super::super::{
     resume, turn, LaunchPlan, CLI_SESSIONS_BINARY, DEFAULT_EFFORT, DEFAULT_MODEL, HOOK, MARKS_ENV,
     PAGES_ENV, SWITCHBOARD_KEY,
 };
-use super::{Home, Launch, SwitchboardHarness};
+use super::{ForkDefaults, Home, Launch, SwitchboardHarness};
 use crate::contract::SWITCHBOARD_TOOLS;
+use crate::spawn::LANE_EXEC_PREFIX;
 
 const TOOL: &str = "claude";
 
@@ -44,6 +45,23 @@ impl SwitchboardHarness for Claude {
         TOOL
     }
 
+    fn default_model(&self) -> &'static str {
+        DEFAULT_MODEL
+    }
+
+    fn default_effort(&self) -> &'static str {
+        DEFAULT_EFFORT
+    }
+
+    fn fork_defaults(&self, warn: &mut dyn FnMut(String)) -> ForkDefaults {
+        let fork = ForkAgent::system(warn);
+        ForkDefaults {
+            model: fork.model,
+            effort: fork.effort,
+            models: fork.models,
+        }
+    }
+
     fn home(&self, cwd: &Path, warn: &mut dyn FnMut(String)) -> Result<Home> {
         let explicit = paths::launch_config_dir(cwd, warn)?;
         let home = explicit.clone().unwrap_or_else(paths::claude_home);
@@ -59,13 +77,8 @@ impl SwitchboardHarness for Claude {
         })
     }
 
-    fn here_launch(
-        &self,
-        plan: &LaunchPlan,
-        model: &str,
-        lane_exec: &LaneExecCommand,
-    ) -> Result<CliLaunchProgram> {
-        here_launch(plan, model, lane_exec)
+    fn here_launch(&self, plan: &LaunchPlan, model: &str) -> Result<CliLaunchProgram> {
+        here_launch(plan, model, &LaneExecCommand::current(LANE_EXEC_PREFIX)?)
     }
 
     fn role(&self, projects: &[String]) -> String {
@@ -78,14 +91,6 @@ impl SwitchboardHarness for Claude {
 
     fn prepare(&self, plan: &LaunchPlan, warn: &mut dyn FnMut(String)) -> Result<()> {
         prepare(plan, warn)
-    }
-
-    fn fork_agent(&self, warn: &mut dyn FnMut(String)) -> ForkAgent {
-        ForkAgent::system(warn)
-    }
-
-    fn configured_fork_agent(&self) -> Result<ForkAgent, Vec<anyhow::Error>> {
-        ForkAgent::configured()
     }
 
     fn bind_chords(
@@ -137,7 +142,22 @@ impl SwitchboardHarness for Claude {
         help()
     }
 
-    fn stale_assets(&self, dir: &Path, fork: Option<&ForkAgent>) -> Vec<String> {
+    fn stale_assets(&self, dir: &Path, warn: &mut dyn FnMut(String)) -> Vec<String> {
+        let fork = configured_fork(warn);
+        Self::stale_assets_for(dir, fork.as_ref())
+    }
+
+    fn write_assets(&self, dir: &Path, warn: &mut dyn FnMut(String)) -> Result<()> {
+        let fork = configured_fork(warn);
+        Self::write_assets_for(dir, fork.as_ref())
+    }
+}
+
+impl Claude {
+    pub(in crate::switchboard) fn stale_assets_for(
+        dir: &Path,
+        fork: Option<&ForkAgent>,
+    ) -> Vec<String> {
         plugin::stale(&plugin::dir(dir))
             .into_iter()
             .map(|relative| format!("plugin/{relative}"))
@@ -148,12 +168,33 @@ impl SwitchboardHarness for Claude {
             .collect()
     }
 
-    fn write_assets(&self, dir: &Path, fork: Option<&ForkAgent>) -> Result<()> {
+    pub(in crate::switchboard) fn write_assets_for(
+        dir: &Path,
+        fork: Option<&ForkAgent>,
+    ) -> Result<()> {
         plugin::write(&plugin::dir(dir))?;
         if let Some(fork) = fork {
             agents::write_agent_files(dir, fork)?;
         }
         Ok(())
+    }
+}
+
+fn configured_fork(warn: &mut dyn FnMut(String)) -> Option<ForkAgent> {
+    ForkAgent::configured()
+        .map_err(|errors| {
+            for error in errors {
+                warn(format!("the fork agent files stay as they are: {error:#}"));
+            }
+        })
+        .ok()
+}
+
+fn fork_agent_from_plan(plan: &LaunchPlan) -> ForkAgent {
+    ForkAgent {
+        model: plan.fork_model.clone(),
+        effort: plan.fork_effort.clone(),
+        models: plan.admitted_models.clone(),
     }
 }
 
@@ -184,7 +225,7 @@ fn model_id(args: &[OsString]) -> Result<&str> {
 }
 
 fn prepare(plan: &LaunchPlan, warn: &mut dyn FnMut(String)) -> Result<()> {
-    agents::write_agent_files(&plan.cwd, &plan.fork)?;
+    agents::write_agent_files(&plan.cwd, &fork_agent_from_plan(plan))?;
     plugin::write(&plugin::dir(&plan.cwd))?;
     for failure in paths::gather_conversations(&plan.home.home, &plan.cwd, &paths::gather_homes()) {
         warn(format!(
@@ -279,7 +320,7 @@ pub(super) fn profile_args(plan: &LaunchPlan) -> Vec<String> {
         "--settings".to_owned(),
         agents::settings_json(&plan.mcp_program),
         "--agents".to_owned(),
-        agents::agents_json(&plan.fork),
+        agents::agents_json(&fork_agent_from_plan(plan)),
         "--agent".to_owned(),
         agents::AGENT.to_owned(),
         "--plugin-dir".to_owned(),
@@ -302,7 +343,7 @@ fn claude_env(plan: &LaunchPlan) -> Vec<(String, String)> {
             (MARKS_ENV.to_owned(), text(&marks_dir(&plan.cwd))),
             (
                 MODELS_ENV.to_owned(),
-                serde_json::json!(plan.fork.models).to_string(),
+                serde_json::json!(plan.admitted_models).to_string(),
             ),
             (CHORDS_ENV.to_owned(), plan.chords.handoff()),
         ])
@@ -403,7 +444,9 @@ mod tests {
                 home: PathBuf::from("/home/u/.claude"),
                 explicit: None,
             },
-            fork: agents::ForkAgent::default(),
+            fork_model: None,
+            fork_effort: None,
+            admitted_models: Vec::new(),
             watches: None,
             knocks: None,
             pages: None,
@@ -546,10 +589,7 @@ mod tests {
             watches: Some(PathBuf::from("/data/sessions/fork-watches")),
             knocks: Some(PathBuf::from("/data/sessions/knocks")),
             pages: Some(PathBuf::from("/data/sessions/pages")),
-            fork: agents::ForkAgent {
-                models: vec!["claude-opus-5-5".to_owned(), "haiku".to_owned()],
-                ..agents::ForkAgent::default()
-            },
+            admitted_models: vec!["claude-opus-5-5".to_owned(), "haiku".to_owned()],
             ..plan(&[])
         };
         assert_eq!(

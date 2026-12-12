@@ -8,6 +8,11 @@ pub(super) const PART_SLOTS: usize = 4;
 const INSTRUCTION_FILES: [&str; 3] = ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"];
 const MEMORY_INDEX: &str = "MEMORY.md";
 
+pub(super) struct ContextLayout<'a> {
+    pub(super) instruction_files: &'a [&'a str],
+    pub(super) memory_dir: Option<&'a Path>,
+}
+
 struct Section {
     label: Option<PathBuf>,
     text: String,
@@ -27,7 +32,11 @@ fn ends_with_newline(text: String) -> String {
     }
 }
 
-fn sections(cwd: &Path, config_home: &Path, switchboard_dir: Option<&Path>) -> Vec<Section> {
+fn sections(
+    cwd: &Path,
+    layout: &ContextLayout<'_>,
+    switchboard_dir: Option<&Path>,
+) -> Vec<Section> {
     let mut sections = vec![Section {
         label: None,
         text: format!(
@@ -41,7 +50,7 @@ fn sections(cwd: &Path, config_home: &Path, switchboard_dir: Option<&Path>) -> V
         if switchboard_dir.is_some_and(|own| own.starts_with(dir)) {
             continue;
         }
-        for name in INSTRUCTION_FILES {
+        for name in layout.instruction_files {
             let path = dir.join(name);
             if let Some(text) = read_text(&path) {
                 sections.push(Section {
@@ -55,25 +64,26 @@ fn sections(cwd: &Path, config_home: &Path, switchboard_dir: Option<&Path>) -> V
             }
         }
     }
-    let memory_dir = conversations_dir(config_home, cwd).join("memory");
-    let index = memory_dir.join(MEMORY_INDEX);
-    if let Some(text) = read_text(&index) {
+    if let Some(memory_dir) = layout.memory_dir {
+        let index = memory_dir.join(MEMORY_INDEX);
+        if let Some(text) = read_text(&index) {
+            sections.push(Section {
+                text: format!(
+                    "Contents of {} (your auto-memory index):\n\n{}\n",
+                    index.display(),
+                    ends_with_newline(text)
+                ),
+                label: Some(index),
+            });
+        }
         sections.push(Section {
             text: format!(
-                "Contents of {} (your auto-memory index):\n\n{}\n",
-                index.display(),
-                ends_with_newline(text)
+                "Your auto-memory folder is {}. Save a memory there as one file per fact, plus a one-line pointer to it in {MEMORY_INDEX}.\n",
+                memory_dir.display()
             ),
-            label: Some(index.clone()),
+            label: Some(memory_dir.to_path_buf()),
         });
     }
-    sections.push(Section {
-        text: format!(
-            "Your auto-memory folder is {}. Save a memory there as one file per fact, plus a one-line pointer to it in {MEMORY_INDEX}.\n",
-            memory_dir.display()
-        ),
-        label: Some(memory_dir),
-    });
     sections
 }
 
@@ -140,14 +150,46 @@ fn cut_notice(undelivered: &[&Path]) -> String {
 }
 
 pub(super) fn whole(cwd: &Path, config_home: &Path, switchboard_dir: Option<&Path>) -> String {
-    sections(cwd, config_home, switchboard_dir)
+    let memory_dir = conversations_dir(config_home, cwd).join("memory");
+    whole_with_layout(
+        cwd,
+        &ContextLayout {
+            instruction_files: &INSTRUCTION_FILES,
+            memory_dir: Some(&memory_dir),
+        },
+        switchboard_dir,
+    )
+}
+
+pub(super) fn whole_with_layout(
+    cwd: &Path,
+    layout: &ContextLayout<'_>,
+    switchboard_dir: Option<&Path>,
+) -> String {
+    sections(cwd, layout, switchboard_dir)
         .into_iter()
         .map(|section| section.text)
         .collect()
 }
 
 pub(super) fn parts(cwd: &Path, config_home: &Path, switchboard_dir: Option<&Path>) -> Vec<String> {
-    let sections = sections(cwd, config_home, switchboard_dir);
+    let memory_dir = conversations_dir(config_home, cwd).join("memory");
+    parts_with_layout(
+        cwd,
+        &ContextLayout {
+            instruction_files: &INSTRUCTION_FILES,
+            memory_dir: Some(&memory_dir),
+        },
+        switchboard_dir,
+    )
+}
+
+pub(super) fn parts_with_layout(
+    cwd: &Path,
+    layout: &ContextLayout<'_>,
+    switchboard_dir: Option<&Path>,
+) -> Vec<String> {
+    let sections = sections(cwd, layout, switchboard_dir);
     let text: String = sections
         .iter()
         .map(|section| section.text.as_str())
