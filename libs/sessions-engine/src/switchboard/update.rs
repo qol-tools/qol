@@ -4,54 +4,69 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Result};
 use serde_json::json;
 
-use super::agents::{self, ForkAgent};
-use super::{paths, plugin};
+use super::agents::ForkAgent;
+use super::harness::{self, SwitchboardHarness};
+use super::paths;
 
 pub(super) const UPDATE: &str = "update";
 
 pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec<String>> {
+    run_with(harness::active(), args, warn)
+}
+
+pub(super) fn run_with(
+    harness: &dyn SwitchboardHarness,
+    args: &[OsString],
+    warn: &mut dyn FnMut(String),
+) -> Result<Vec<String>> {
     if !args.is_empty() {
         bail!("usage: qol sessions switchboard update");
     }
     let dir =
         paths::switchboard_dir().ok_or_else(|| anyhow!("the sessions data folder is not known"))?;
-    let fork = ForkAgent::configured()
+    run_in(harness, &dir, warn)
+}
+
+pub(super) fn run_in(
+    harness: &dyn SwitchboardHarness,
+    dir: &Path,
+    warn: &mut dyn FnMut(String),
+) -> Result<Vec<String>> {
+    let fork = harness
+        .configured_fork_agent()
         .map_err(|errors| {
             for error in errors {
                 warn(format!("the fork agent files stay as they are: {error:#}"));
             }
         })
         .ok();
-    let stale = stale(&dir, fork.as_ref());
+    let stale = stale_with(harness, dir, fork.as_ref());
     if !stale.is_empty() {
-        plugin::write(&plugin::dir(&dir))?;
-        if let Some(fork) = &fork {
-            agents::write_agent_files(&dir, fork)?;
-        }
+        harness.write_assets(dir, fork.as_ref())?;
     }
     Ok(vec![json!({ "stale": stale }).to_string()])
 }
 
-fn stale(dir: &Path, fork: Option<&ForkAgent>) -> Vec<String> {
-    plugin::stale(&plugin::dir(dir))
-        .into_iter()
-        .map(|relative| format!("plugin/{relative}"))
-        .chain(
-            fork.map(|fork| agents::stale_agent_files(dir, fork))
-                .unwrap_or_default(),
-        )
-        .collect()
+fn stale_with(
+    harness: &dyn SwitchboardHarness,
+    dir: &Path,
+    fork: Option<&ForkAgent>,
+) -> Vec<String> {
+    harness.stale_assets(dir, fork)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    use super::super::plugin;
+
     #[test]
     fn a_fresh_folder_is_stale_until_written_and_then_current() {
         let root = tempfile::TempDir::new().unwrap();
         let fork = ForkAgent::default();
-        let before = stale(root.path(), Some(&fork));
+        let claude = harness::Claude;
+        let before = stale_with(&claude, root.path(), Some(&fork));
         assert!(
             before.contains(&"plugin/hooks/register.tsx".to_owned()),
             "{before:?}"
@@ -63,9 +78,11 @@ mod tests {
             "{before:?}"
         );
 
-        plugin::write(&plugin::dir(root.path())).unwrap();
-        agents::write_agent_files(root.path(), &fork).unwrap();
-        assert_eq!(stale(root.path(), Some(&fork)), Vec::<String>::new());
+        claude.write_assets(root.path(), Some(&fork)).unwrap();
+        assert_eq!(
+            stale_with(&claude, root.path(), Some(&fork)),
+            Vec::<String>::new()
+        );
 
         let module = plugin::dir(root.path()).join("hooks/register.tsx");
         std::fs::write(&module, "an older build").unwrap();
@@ -75,7 +92,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            stale(root.path(), Some(&fork)),
+            stale_with(&claude, root.path(), Some(&fork)),
             vec![
                 "plugin/hooks/register.tsx".to_owned(),
                 "plugin/hooks/register.ts".to_owned()
@@ -83,10 +100,9 @@ mod tests {
         );
         let agent = root.path().join(".claude/agents/project-fork.md");
         std::fs::write(&agent, "an older prompt").unwrap();
-        assert!(
-            stale(root.path(), Some(&fork)).contains(&".claude/agents/project-fork.md".to_owned())
-        );
-        assert!(!stale(root.path(), None)
+        assert!(stale_with(&claude, root.path(), Some(&fork))
+            .contains(&".claude/agents/project-fork.md".to_owned()));
+        assert!(!stale_with(&claude, root.path(), None)
             .iter()
             .any(|file| file.starts_with(".claude/agents/")));
     }

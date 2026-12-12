@@ -11,6 +11,7 @@ use serde_json::{json, Map, Value};
 use super::agents::{admit_model, model_admitted_as};
 use super::context;
 use super::fork_state::{self, ForkState};
+use super::harness::SwitchboardHarness;
 use super::paths::{claude_home, switchboard_dir};
 use super::plugin;
 use super::resume::FORK_AGENT;
@@ -22,14 +23,13 @@ pub(super) const FORK_STATES: &str = "fork-states";
 pub(super) const FOLD_TRANSCRIPTS: &str = "fold-transcripts";
 pub(super) const FORK_SAID: &str = "fork-said";
 pub(super) const ROLE_REFRESH: &str = "role-refresh";
-const RELEASE_CHORDS: &str = super::chords::RELEASE;
-const ADMIT_MODEL: &str = "admit-model";
+pub(super) const ADMIT_MODEL: &str = "admit-model";
 pub(super) const ROLE_REFRESH_SLOTS: usize = 3;
 pub(super) const ROLE_REFRESH_SOURCES: &str = "resume|compact";
 const COMPACT_BOUNDARY: &str = "\"compact_boundary\"";
 const ROLE_REFRESH_LEAD: &str = "The switchboard's instructions changed after this conversation started, and a resumed conversation keeps the system prompt it started with. The instructions below are the current ones: where they differ from the switchboard instructions in your system prompt, follow these.\n\n";
-const RETIRED_POST_AGENT: &str = "post-agent";
-const RETIRED_WORKTREE_CREATE: &str = "worktree-create";
+pub(super) const RETIRED_POST_AGENT: &str = "post-agent";
+pub(super) const RETIRED_WORKTREE_CREATE: &str = "worktree-create";
 const RETIRED_PINS: &str = "fork-pins";
 const PROJECT_PREFIX: &str = "Project:";
 const LAUNCHER_PREFIX: &str = "Launcher: ";
@@ -257,12 +257,12 @@ fn role_refresh(
     )
 }
 
-fn current_role(cwd: Option<&str>) -> String {
+fn current_role(harness: &dyn SwitchboardHarness, cwd: Option<&str>) -> String {
     let projects = match (crate::spawn::SpawnLedger::system(), cwd) {
         (Ok(ledger), Some(cwd)) => ledger.recent_cwds(super::PROJECTS_SHOWN, Path::new(cwd)),
         _ => Vec::new(),
     };
-    super::role(&projects)
+    super::role_with(harness, &projects)
 }
 
 fn state_entry(state: &ForkState) -> Value {
@@ -334,20 +334,61 @@ fn read_payload() -> Result<Payload> {
     serde_json::from_str(&raw).context("the hook payload is not valid JSON")
 }
 
+pub(super) fn pre_agent_hook() -> Result<Vec<String>> {
+    let mut lines = Vec::new();
+    if let Verdict::Deny(reason) = pre_agent(&read_payload()?, &admit_model) {
+        lines.push(deny_json(&reason));
+    }
+    Ok(lines)
+}
+
+pub(super) fn fork_context_hook(part: usize) -> Result<Vec<String>> {
+    let payload = read_payload()?;
+    let context = fork_context(part, &payload, &claude_home(), switchboard_dir().as_deref())?;
+    Ok(context.into_iter().collect())
+}
+
+pub(super) fn admit_model_hook(model: &str) -> Result<Vec<String>> {
+    Ok(vec![model_verdict(model, &model_admitted_as)])
+}
+
+fn usage(harness: &dyn SwitchboardHarness) -> String {
+    let shared: [(&str, &str); 5] = [
+        (ROLE_REFRESH, " N"),
+        (AGENT_ROWS, ""),
+        (FORK_STATES, ""),
+        (FORK_SAID, ""),
+        (FOLD_TRANSCRIPTS, " DIR"),
+    ];
+    let mut verbs = shared
+        .iter()
+        .map(|(name, takes)| format!("{name}{takes}"))
+        .collect::<Vec<_>>();
+    verbs.extend(
+        harness
+            .hook_names()
+            .iter()
+            .filter(|name| !shared.iter().any(|(known, _)| known == name))
+            .map(|name| (*name).to_owned()),
+    );
+    format!("usage: switchboard hook <{} ...>", verbs.join("|"))
+}
+
 pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec<String>> {
-    let name = args.first().and_then(|arg| arg.to_str()).ok_or_else(|| {
-        anyhow!(
-            "usage: switchboard hook <{PRE_AGENT}|{FORK_CONTEXT} N|{ROLE_REFRESH} N|{AGENT_ROWS}|{FORK_STATES}|{FORK_SAID}|{FOLD_TRANSCRIPTS} DIR|{RELEASE_CHORDS} LAUNCH|{ADMIT_MODEL} MODEL|{}|{} NAME|{} ...>",
-            super::accounts::ACCOUNTS,
-            super::accounts::NEW_FORKS_ACCOUNT,
-            super::turn::FORK_TURN
-        )
-    })?;
+    run_with(super::harness::active(), args, warn)
+}
+
+pub(super) fn run_with(
+    harness: &dyn SwitchboardHarness,
+    args: &[OsString],
+    warn: &mut dyn FnMut(String),
+) -> Result<Vec<String>> {
+    let name = args
+        .first()
+        .and_then(|arg| arg.to_str())
+        .ok_or_else(|| anyhow!("{}", usage(harness)))?;
     match name {
         AGENT_ROWS => super::rows::run(),
-        super::accounts::ACCOUNTS => super::accounts::run_accounts(&args[1..]),
-        super::accounts::NEW_FORKS_ACCOUNT => super::accounts::run_new_forks_account(&args[1..]),
-        super::turn::FORK_TURN => super::turn::run(&args[1..]),
         FORK_STATES => {
             let mut raw = String::new();
             std::io::stdin()
@@ -376,39 +417,6 @@ pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec
             let folded = serde_json::to_string(&super::fold::fold(&conversations))?;
             Ok(vec![folded])
         }
-        RELEASE_CHORDS => {
-            super::chords::run_release(&args[1..], warn)?;
-            Ok(Vec::new())
-        }
-        ADMIT_MODEL => {
-            let model = args
-                .get(1)
-                .and_then(|arg| arg.to_str())
-                .ok_or_else(|| anyhow!("{ADMIT_MODEL} takes a model id"))?;
-            Ok(vec![model_verdict(model, &model_admitted_as)])
-        }
-        RETIRED_POST_AGENT => Ok(Vec::new()),
-        RETIRED_WORKTREE_CREATE => bail!(
-            "this switchboard was started by an older CLI Sessions whose forks ran in worktree isolation; close the switchboard and open it again to start forks"
-        ),
-        PRE_AGENT => {
-            let mut lines = Vec::new();
-            if let Verdict::Deny(reason) = pre_agent(&read_payload()?, &admit_model) {
-                lines.push(deny_json(&reason));
-            }
-            Ok(lines)
-        }
-        FORK_CONTEXT => {
-            let part = args
-                .get(1)
-                .and_then(|arg| arg.to_str())
-                .and_then(|arg| arg.parse::<usize>().ok())
-                .ok_or_else(|| anyhow!("{FORK_CONTEXT} takes a part number"))?;
-            let payload = read_payload()?;
-            let context =
-                fork_context(part, &payload, &claude_home(), switchboard_dir().as_deref())?;
-            Ok(context.into_iter().collect())
-        }
         ROLE_REFRESH => {
             let part = args
                 .get(1)
@@ -421,11 +429,17 @@ pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec
                 .as_deref()
                 .and_then(|path| fs::read_to_string(path).ok())
                 .unwrap_or_default();
-            let role = || current_role(payload.cwd.as_deref());
-            let refresh = role_refresh(part, &payload, &transcript, &super::role_revision(), &role);
+            let role = || current_role(harness, payload.cwd.as_deref());
+            let revision = harness.role_revision();
+            let refresh = role_refresh(part, &payload, &transcript, &revision, &role);
             Ok(refresh.into_iter().collect())
         }
-        other => bail!("unknown switchboard hook `{other}`"),
+        other => {
+            if let Some(result) = harness.hook(other, &args[1..], warn) {
+                return result;
+            }
+            bail!("unknown switchboard hook `{other}`")
+        }
     }
 }
 
@@ -853,7 +867,7 @@ mod tests {
             FORK_STATES,
             FORK_SAID,
             FOLD_TRANSCRIPTS,
-            RELEASE_CHORDS,
+            super::super::chords::RELEASE,
             ADMIT_MODEL,
             super::super::accounts::ACCOUNTS,
             super::super::accounts::NEW_FORKS_ACCOUNT,

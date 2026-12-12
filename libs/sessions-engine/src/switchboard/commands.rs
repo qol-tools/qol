@@ -25,12 +25,8 @@ pub(super) fn run(args: &[OsString]) -> Result<Vec<String>> {
     if !args.is_empty() {
         bail!("usage: qol sessions switchboard commands");
     }
-    let auth = super::auth::offered();
-    let tree = Tree {
-        status: auth.status,
-        commands: vec![auth.command],
-    };
-    Ok(vec![serde_json::to_string(&tree)?])
+    let (status, commands) = super::harness::active().command_tree();
+    Ok(vec![serde_json::to_string(&Tree { status, commands })?])
 }
 
 #[cfg(test)]
