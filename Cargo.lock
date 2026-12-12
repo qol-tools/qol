@@ -7597,6 +7597,7 @@ dependencies = [
  "tempfile",
  "workspace-hack",
  "zbus",
+ "zvariant",
 ]
 
 [[package]]
