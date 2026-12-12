@@ -4,6 +4,7 @@ use serde::Deserialize;
 use std::time::{Duration, Instant};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
+const RELOAD_TIMEOUT: Duration = Duration::from_secs(5);
 const CHECK_WAIT: Duration = Duration::from_secs(90);
 const UPDATE_WAIT: Duration = Duration::from_secs(300);
 const POLL: Duration = Duration::from_secs(1);
@@ -37,6 +38,23 @@ pub(super) fn catch_up(put_back: &[String]) {
     }
     if let Err(error) = run(put_back) {
         println!("  updates: {error:#}; the tray's Updates page installs them");
+    }
+}
+
+pub(super) fn reload_plugins(plugin_ids: &[String]) {
+    if plugin_ids.is_empty() {
+        return;
+    }
+    let Ok(token) = qol_plugin_api::host_exec::read_auth_token() else {
+        return;
+    };
+    let client = Client::tray(token).with_io_timeout(RELOAD_TIMEOUT);
+    for id in plugin_ids {
+        let _ = action(
+            &client,
+            qol_conventions::pr_try::RELOAD_PLUGINS_ACTION,
+            Some(id),
+        );
     }
 }
 

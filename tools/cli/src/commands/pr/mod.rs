@@ -118,6 +118,10 @@ impl Host for Console {
     fn catch_up(&mut self, put_back: &[String]) {
         updates::catch_up(put_back);
     }
+
+    fn plugins_replaced(&mut self, plugin_ids: &[String]) {
+        updates::reload_plugins(plugin_ids);
+    }
 }
 
 fn parse(args: &[OsString]) -> Result<Request> {
