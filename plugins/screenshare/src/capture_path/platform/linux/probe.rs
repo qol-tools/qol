@@ -358,13 +358,13 @@ mod tests {
         let portal = dirs
             .data_home
             .join("xdg-desktop-portal/portals/xcast.portal");
-        std::os::unix::fs::symlink(root.path().join("gone"), &portal).unwrap();
         write(
             &dirs
                 .data_home
                 .join("xdg-desktop-portal/portals/xcast.portal.disabled-1"),
             "",
         );
+        std::os::unix::fs::symlink(root.path().join("gone"), &portal).unwrap();
         assert_eq!(leftovers(&dirs), vec![dropin, portal]);
     }
 
