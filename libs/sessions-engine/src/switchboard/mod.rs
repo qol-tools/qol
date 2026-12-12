@@ -6,8 +6,8 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use qol_terminal_sessions::cli::{CliLaunchProgram, CliSessionInterpreter, CliToolId};
 use qol_terminal_sessions::{
-    SessionFacts, SessionFocus, SessionSpawner, SpawnIdentity, SpawnKey, SpawnRequest,
-    SpawnSurface, TerminalSessionService,
+    SessionFacts, SessionFocus, SpawnIdentity, SpawnKey, SpawnRequest, SpawnSurface,
+    TerminalSessionService,
 };
 use serde::Serialize;
 
