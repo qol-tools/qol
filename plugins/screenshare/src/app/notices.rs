@@ -35,7 +35,7 @@ fn old_way_copy(notice: &Notice) -> Option<OldWayCopy> {
             name, pid, started, ..
         } => Some(OldWayCopy {
             key: notice.key(),
-            name: *name,
+            name,
             pid: *pid,
             started: *started,
         }),
