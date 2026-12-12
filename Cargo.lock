@@ -7927,7 +7927,7 @@ dependencies = [
 
 [[package]]
 name = "qol-window-actions"
-version = "2.88.1"
+version = "2.88.2"
 dependencies = [
  "log",
  "proptest",
