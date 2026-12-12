@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{anyhow, bail, Context, Result};
 use qol_agent_launch::account::{self, LaneExecCommand};
-use qol_agent_launch::setup;
+use qol_agent_launch::setup::{self, LaunchDefaults};
 use qol_terminal_sessions::cli::{CliLaunchProgram, CliSessionInterpreter, CliToolId};
 use serde::Serialize;
 use serde_json::Value;
@@ -683,20 +683,47 @@ fn claude_args(args: &TurnArgs, wait: &Wait) -> Vec<String> {
     claude
 }
 
-fn enable_artifacts(command: &mut Command) {
-    command.env(ARTIFACT_ENV, "1");
+fn read_launch_defaults() -> Result<LaunchDefaults> {
+    match setup::path() {
+        Some(path) => setup::claude_launch_defaults(&path),
+        None => Ok(LaunchDefaults::default()),
+    }
 }
 
-fn apply_launch_defaults(launch: &mut CliLaunchProgram) {
-    let Some(path) = setup::path() else {
-        return;
-    };
-    match setup::claude_launch_defaults(&path) {
-        Ok(defaults) => defaults.apply(launch, |name| std::env::var_os(name).is_some()),
-        Err(error) => {
-            log::warn!("the launch defaults were not applied to this fork turn: {error:#}")
-        }
-    }
+fn defaults_or_note(read: Result<LaunchDefaults>, log: &mut impl Write) -> LaunchDefaults {
+    read.unwrap_or_else(|error| {
+        let note = format!("the launch defaults were not applied to this fork turn: {error:#}");
+        log::warn!("{note}");
+        let _ = writeln!(log, "{note}");
+        LaunchDefaults::default()
+    })
+}
+
+fn is_inherited(name: &str, scrubbed: &[OsString]) -> bool {
+    std::env::var_os(name).is_some() && !scrubbed.iter().any(|gone| gone == name)
+}
+
+fn launch_with_defaults(
+    args: &TurnArgs,
+    wait: &Wait,
+    defaults: &LaunchDefaults,
+    is_inherited: impl Fn(&str) -> bool,
+) -> CliLaunchProgram {
+    let mut launch = CliLaunchProgram::new(CLAUDE);
+    launch.args = claude_args(args, wait);
+    defaults.apply(&mut launch, is_inherited);
+    launch
+}
+
+fn child_command(launch: &CliLaunchProgram, cwd: &Path) -> Command {
+    let mut command = Command::new(&launch.program);
+    qol_agent_homes::scrub_claude_session_env(&mut command);
+    command
+        .env(ARTIFACT_ENV, "1")
+        .args(&launch.args)
+        .envs(launch.env.iter().map(|(name, value)| (name, value)))
+        .current_dir(cwd);
+    command
 }
 
 fn run_claude(
@@ -707,9 +734,10 @@ fn run_claude(
     log: &fs::File,
 ) -> Result<Option<i32>> {
     let tool = claude_tool()?;
-    let mut launch = CliLaunchProgram::new(CLAUDE);
-    launch.args = claude_args(args, wait);
-    apply_launch_defaults(&mut launch);
+    let defaults = defaults_or_note(read_launch_defaults(), &mut &*log);
+    let scrubbed = qol_agent_homes::inherited_claude_session_env();
+    let mut launch =
+        launch_with_defaults(args, wait, &defaults, |name| is_inherited(name, &scrubbed));
     account::apply(
         &mut launch,
         &tool,
@@ -718,13 +746,7 @@ fn run_claude(
     )?;
     let prompt = fs::File::open(&args.prompt_file)
         .with_context(|| format!("failed to open {}", args.prompt_file.display()))?;
-    let mut command = Command::new(&launch.program);
-    qol_agent_homes::scrub_claude_session_env(&mut command);
-    enable_artifacts(&mut command);
-    let status = command
-        .args(&launch.args)
-        .envs(launch.env.iter().map(|(name, value)| (name, value)))
-        .current_dir(cwd)
+    let status = child_command(&launch, cwd)
         .stdin(prompt)
         .stdout(log.try_clone().context("failed to share the turn log")?)
         .stderr(log.try_clone().context("failed to share the turn log")?)
@@ -914,6 +936,99 @@ mod tests {
 
     fn joined(rows: &[String]) -> String {
         rows.iter().map(|row| format!("{row}\n")).collect()
+    }
+
+    fn turn_args() -> TurnArgs {
+        let flags = [
+            "--conversations",
+            "/c",
+            "--conversation",
+            "c1",
+            "--fork",
+            "a1",
+            "--account",
+            "work",
+            "--cwd",
+            "/p",
+            "--prompt-file",
+            "/f",
+        ];
+        parse(&flags.map(OsString::from)).unwrap()
+    }
+
+    fn fresh_wait() -> Wait {
+        Wait {
+            session: "s".to_owned(),
+            rows: 0,
+        }
+    }
+
+    fn fork_defaults() -> LaunchDefaults {
+        LaunchDefaults {
+            env: vec![("QOL_FORK_TURN_TEST_ENV".to_owned(), "63999".to_owned())],
+            args: vec!["--append-system-prompt".to_owned(), "think".to_owned()],
+        }
+    }
+
+    fn env_of(command: &Command, name: &str) -> Option<OsString> {
+        command
+            .get_envs()
+            .find(|(set, _)| *set == name)
+            .and_then(|(_, value)| value.map(OsString::from))
+    }
+
+    #[test]
+    fn a_fork_turn_command_carries_the_artifact_switch_the_launch_env_and_the_launch_words() {
+        let launch = launch_with_defaults(&turn_args(), &fresh_wait(), &fork_defaults(), |_| false);
+        assert_eq!(launch.args[..3], ["--append-system-prompt", "think", "-p"]);
+
+        let command = child_command(&launch, Path::new("/p"));
+
+        assert_eq!(env_of(&command, ARTIFACT_ENV), Some(OsString::from("1")));
+        assert_eq!(
+            env_of(&command, "QOL_FORK_TURN_TEST_ENV"),
+            Some(OsString::from("63999"))
+        );
+        assert_eq!(command.get_current_dir(), Some(Path::new("/p")));
+        assert_eq!(
+            command.get_args().map(OsString::from).collect::<Vec<_>>(),
+            launch.args.iter().map(OsString::from).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_variable_the_child_inherits_beats_the_launch_env_and_a_scrubbed_one_does_not() {
+        let kept = launch_with_defaults(&turn_args(), &fresh_wait(), &fork_defaults(), |_| true);
+        assert!(kept.env.is_empty());
+
+        let applied =
+            launch_with_defaults(&turn_args(), &fresh_wait(), &fork_defaults(), |_| false);
+        assert_eq!(
+            applied.env,
+            [("QOL_FORK_TURN_TEST_ENV".to_owned(), "63999".to_owned())]
+        );
+
+        let scrubbed = [OsString::from("PATH")];
+        assert!(is_inherited("PATH", &[]));
+        assert!(!is_inherited("PATH", &scrubbed));
+        assert!(!is_inherited("QOL_NO_SUCH_VARIABLE_ANYWHERE", &[]));
+    }
+
+    #[test]
+    fn a_launch_defaults_error_goes_to_the_turn_log_and_the_turn_runs_without_defaults() {
+        let mut log = Vec::new();
+        let defaults = defaults_or_note(Err(anyhow!("launch.claude needs env as a map")), &mut log);
+        assert_eq!(defaults, LaunchDefaults::default());
+        let text = String::from_utf8(log).unwrap();
+        assert!(text.contains("launch defaults were not applied"), "{text}");
+        assert!(text.contains("launch.claude needs env as a map"), "{text}");
+
+        let mut quiet = Vec::new();
+        assert_eq!(
+            defaults_or_note(Ok(fork_defaults()), &mut quiet),
+            fork_defaults()
+        );
+        assert!(quiet.is_empty());
     }
 
     #[test]
