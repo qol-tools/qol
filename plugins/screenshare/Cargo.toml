@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 anyhow = "1"
 log.workspace = true
+qol-fs.workspace = true
 qol-headless.workspace = true
 qol-log.workspace = true
 qol-platform.workspace = true

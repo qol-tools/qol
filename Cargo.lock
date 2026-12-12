@@ -7576,6 +7576,7 @@ dependencies = [
  "anyhow",
  "log",
  "qol-conventions",
+ "qol-fs",
  "qol-headless",
  "qol-host-defaults",
  "qol-log",
