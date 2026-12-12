@@ -76,7 +76,7 @@ Sync rewrites a merged file with its keys sorted, so no reader may depend on the
 | `token_env` | qol, account-profiles | Optional. The variable the key's value is exported as; `CLAUDE_CODE_OAUTH_TOKEN` when absent, `ANTHROPIC_API_KEY` for an API key account. |
 | `purpose` | account-profiles | Optional. A line describing the account; account-profiles asks for it when a person adds an account, and every reader accepts an account without one. |
 | `marketplaces` | account-profiles | The marketplace names the account uses; today the kitty marketplace refresh helper reads them. |
-| `launch.<harness>.env`, `.args` | account-profiles | Variables and argument words every launch of that harness gets. Sessions that qol starts do not get them yet. |
+| `launch.<harness>.env`, `.args` | account-profiles, qol | Variables and argument words every launch of that harness gets. qol applies `launch.claude` to a switchboard fork that runs headless on another account: a variable the fork's environment already sets is kept, and the words go before the fork's own unless that exact run is already there. Other sessions that qol starts do not get them yet. |
 | `defaults.claude.account`, `.forks` | qol | The account names new sessions and new switchboard forks start on, on every PC. See "Default account". |
 | `defaults.claude.devices.<device id>.account`, `.forks` | qol | The same picks for one PC only, which win over the shared ones on that PC. |
 

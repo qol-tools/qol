@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{anyhow, bail, Context, Result};
 use qol_agent_launch::account::{self, LaneExecCommand};
+use qol_agent_launch::setup;
 use qol_terminal_sessions::cli::{CliLaunchProgram, CliSessionInterpreter, CliToolId};
 use serde::Serialize;
 use serde_json::Value;
@@ -686,6 +687,18 @@ fn enable_artifacts(command: &mut Command) {
     command.env(ARTIFACT_ENV, "1");
 }
 
+fn apply_launch_defaults(launch: &mut CliLaunchProgram) {
+    let Some(path) = setup::path() else {
+        return;
+    };
+    match setup::claude_launch_defaults(&path) {
+        Ok(defaults) => defaults.apply(launch, |name| std::env::var_os(name).is_some()),
+        Err(error) => {
+            log::warn!("the launch defaults were not applied to this fork turn: {error:#}")
+        }
+    }
+}
+
 fn run_claude(
     args: &TurnArgs,
     wait: &Wait,
@@ -696,6 +709,7 @@ fn run_claude(
     let tool = claude_tool()?;
     let mut launch = CliLaunchProgram::new(CLAUDE);
     launch.args = claude_args(args, wait);
+    apply_launch_defaults(&mut launch);
     account::apply(
         &mut launch,
         &tool,
