@@ -7569,6 +7569,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "qol-screenshare"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "qol-conventions",
+ "qol-headless",
+ "qol-host-defaults",
+ "qol-log",
+ "qol-platform",
+ "qol-plugin-api",
+ "qol-plugin-daemon",
+ "qol-process",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "workspace-hack",
+]
+
+[[package]]
 name = "qol-search"
 version = "0.2.1"
 dependencies = [

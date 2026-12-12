@@ -50,6 +50,7 @@ qol-image-scale = { path = "libs/image-scale" }
 qol-gpui = { path = "libs/gpui" }
 qol-theme = { path = "libs/theme" }
 qol-headless = { path = "libs/headless" }
+qol-host-defaults = { path = "libs/host-defaults" }
 qol-host-fixes = { path = "libs/host-fixes" }
 qol-host-session = { path = "libs/host-session" }
 qol-hotkeys = { path = "libs/hotkeys" }

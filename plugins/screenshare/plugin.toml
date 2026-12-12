@@ -1,0 +1,32 @@
+[plugin]
+id = "qol-screenshare"
+uid = "80f36718-0744-402b-b96d-23a853564a3b"
+name = "Screen Share"
+icon = "qol"
+description = "Share your screen from frames that stay on the graphics card"
+version = "0.1.0"
+author = "KMRH47"
+platforms = ["linux"]
+
+[build]
+test_platforms = ["macos", "windows"]
+
+[runtime]
+command = "qol-screenshare"
+
+[daemon]
+enabled = true
+command = "qol-screenshare"
+socket = "/tmp/qol-screenshare.sock"
+
+[capabilities]
+doctor = true
+
+[menu]
+label = "Screen Share"
+items = []
+
+[[dependencies.binaries]]
+name = "qol-screenshare"
+repo = "qol-tools/qol-screenshare"
+pattern = "qol-screenshare-{os}-{arch}"
