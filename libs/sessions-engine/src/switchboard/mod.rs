@@ -127,14 +127,14 @@ pub(super) struct LaunchPlan {
     pub(super) mcp_program: PathBuf,
     pub(super) projects: Vec<String>,
     pub(super) path: Option<String>,
-    pub(super) home: harness::Home,
+    home: harness::Home,
     pub(super) fork_model: Option<String>,
     pub(super) fork_effort: Option<String>,
     pub(super) admitted_models: Vec<String>,
     pub(super) watches: Option<PathBuf>,
     pub(super) knocks: Option<PathBuf>,
     pub(super) pages: Option<PathBuf>,
-    pub(super) chords: chords::Bound,
+    chords: chords::Bound,
 }
 
 impl LaunchPlan {

@@ -80,6 +80,7 @@ impl ForkAgent {
     }
 }
 
+#[cfg(test)]
 fn admit(model: &str, defaults: &LaunchDefaults, policy: &DispatchPolicy) -> anyhow::Result<()> {
     admit_for(CLAUDE, &CLAUDE_FAMILIES, model, defaults, policy)
 }
