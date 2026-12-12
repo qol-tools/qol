@@ -463,6 +463,16 @@ class UsageTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(gate.usage_exhausted(text))
 
+    def test_a_quoted_usage_line_away_from_the_tail_is_not_usage_exhaustion(self):
+        text = "\n".join(
+            ["You've hit your session limit · resets 5pm (UTC)", "Credit balance is too low", *[f"line {index}" for index in range(20)], "error: 3 blocking findings"]
+        )
+        self.assertFalse(gate.usage_exhausted(text))
+
+    def test_a_usage_line_in_the_tail_is_usage_exhaustion(self):
+        text = "\n".join(["error: something", *[f"line {index}" for index in range(20)], "Credit balance is too low"])
+        self.assertTrue(gate.usage_exhausted(text))
+
     def test_the_usage_command_reads_the_log_and_fails_on_a_missing_one(self):
         with tempfile.NamedTemporaryFile("w", delete=False) as handle:
             handle.write("You've hit your session limit · resets 5pm (UTC)\n")

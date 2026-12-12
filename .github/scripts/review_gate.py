@@ -149,7 +149,8 @@ def verdict(env: dict, summary: str | None) -> int:
 
 
 def usage_exhausted(text: str) -> bool:
-    return bool(USAGE.search(text)) or NO_CREDIT in text
+    tail = [line for line in text.splitlines() if line.strip()][-5:]
+    return any(USAGE.search(line) for line in tail) or any(NO_CREDIT in line for line in tail)
 
 
 def end_if_superseded(repo: str, head_sha: str, run_id: str, sleep: Callable[[float], None] = time.sleep) -> int:
