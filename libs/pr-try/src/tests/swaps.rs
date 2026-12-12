@@ -716,7 +716,7 @@ fn a_tray_that_reloads_starts_and_stops_the_added_plugin() {
 
 #[test]
 fn a_plugin_that_cannot_be_added_is_skipped_and_nothing_of_it_is_written() {
-    let cases: [(&str, bool, fn(&Machine), &str); 4] = [
+    let cases: [(&str, bool, fn(&Machine), &str); 5] = [
         (
             "a build from before plugin.toml travelled",
             false,
@@ -748,6 +748,15 @@ fn a_plugin_that_cannot_be_added_is_skipped_and_nothing_of_it_is_written() {
                 plugin_list::add(&config, NEW, Path::new("/src/qol-new")).unwrap();
             },
             "listed from another folder here, skipped",
+        ),
+        (
+            "an unreadable plugin list",
+            true,
+            |at| {
+                let config = listing(at);
+                fs::write(config.join("plugin-registry.json"), "not json").unwrap();
+            },
+            "the tray's plugin list is unreadable, skipped",
         ),
     ];
     for (case, plugin_toml, arrange, reason) in cases {
@@ -872,5 +881,54 @@ fn off_after_a_crash_at_any_install_step_removes_what_the_step_left() {
         assert_eq!(left, [PLUGIN], "step: {step}");
         assert_eq!(listed(&config), Vec::<String>::new(), "step: {step}");
         assert!(!at.places.state.exists(), "step: {step}");
+    }
+}
+
+#[test]
+fn off_with_an_unreadable_plugin_list_still_removes_the_added_plugin_and_puts_back_the_rest() {
+    let at = machine();
+    let config = listing(&at);
+    let mut host = Recorder::default();
+    try_adding(&at, &mut host, true);
+    fs::write(config.join("plugin-registry.json"), "not json").unwrap();
+    host.lines.clear();
+    assert_eq!(turn_off(&mut host, &at.places).unwrap(), [PLUGIN]);
+    assert!(!new_folder(&at).exists());
+    assert_eq!(fs::read(&at.plugin).unwrap(), b"installed");
+    assert!(!at.places.state.exists());
+    let kept = format!("  {NEW}: its entry stays in the tray's plugin list");
+    assert!(
+        host.lines.iter().any(|line| line.starts_with(&kept)),
+        "{:?}",
+        host.lines
+    );
+    assert!(host
+        .lines
+        .contains(&format!("  {NEW}: removed; {RESTART_TO_STOP}")));
+}
+
+#[test]
+fn a_new_build_without_plugin_toml_removes_the_added_plugin_and_tries_the_rest() {
+    let at = machine();
+    let config = listing(&at);
+    let mut host = Recorder::default();
+    try_adding(&at, &mut host, true);
+    host.lines.clear();
+    assert_eq!(try_adding(&at, &mut host, false), Tried::Installed);
+    assert!(!new_folder(&at).exists());
+    assert_eq!(listed(&config), Vec::<String>::new());
+    let ids: Vec<_> = State::load(&at.places.state)
+        .unwrap()
+        .plugins
+        .into_iter()
+        .map(|swapped| swapped.id)
+        .collect();
+    assert_eq!(ids, [PLUGIN]);
+    assert_ne!(fs::read(&at.plugin).unwrap(), b"installed");
+    for line in [
+        format!("  {NEW}: the new build carries no plugin.toml"),
+        format!("  {NEW}: removed; {RESTART_TO_STOP}"),
+    ] {
+        assert!(host.lines.contains(&line), "{line}: {:?}", host.lines);
     }
 }
