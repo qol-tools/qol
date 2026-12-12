@@ -1,13 +1,13 @@
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
 
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
 
-use crate::capture_path::{self, PathError, Refusal};
+use crate::capture_path::{self, PathError, Portal, Refusal};
 use crate::start::{self, BreakerVerdict, ShareOutcome};
 
+mod displays;
 mod notices;
 mod picker;
 
@@ -20,14 +20,13 @@ const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
 
 pub fn run() -> ExitCode {
     let portal = serve_portal();
-    if portal.as_ref().is_some_and(portal_serving) {
+    if portal.is_some() {
         claim();
-    } else {
-        log::warn!("the GPU capture path stays off: the ScreenCast portal is not served");
     }
     let listened = core_daemon::run_stateful_request_listener(&DAEMON_CONFIG, (), |_, request| {
         handle(&request.action)
     });
+    drop(portal);
     release();
     core_daemon::cleanup(&DAEMON_CONFIG);
     match listened {
@@ -39,25 +38,21 @@ pub fn run() -> ExitCode {
     }
 }
 
-fn serve_portal() -> Option<JoinHandle<()>> {
-    let spawned = thread::Builder::new()
-        .name("qol-screenshare-portal".into())
-        .spawn(|| {
-            if let Err(error) = capture_path::serve(Arc::new(picker::ChildPicker)) {
-                log::warn!("the ScreenCast portal is not served: {error}");
-            }
-        });
-    match spawned {
+fn serve_portal() -> Option<Portal> {
+    let changes = Box::new(displays::RuntimeDisplays::default());
+    match capture_path::serve(
+        Arc::new(picker::ChildPicker),
+        changes,
+        Arc::new(share_ended),
+    ) {
         Ok(portal) => Some(portal),
         Err(error) => {
-            log::error!("cannot start the ScreenCast portal thread: {error}");
+            log::warn!(
+                "the GPU capture path stays off: the ScreenCast portal is not served: {error}"
+            );
             None
         }
     }
-}
-
-fn portal_serving(portal: &JoinHandle<()>) -> bool {
-    !portal.is_finished()
 }
 
 pub fn share_ended(outcome: &ShareOutcome) {

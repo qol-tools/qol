@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::start::AppShims;
+use crate::start::{AppShims, ShareOutcome};
 
 mod platform;
 
@@ -58,7 +58,22 @@ pub enum Pick {
 }
 
 pub trait Picker: Send + Sync {
-    fn pick(&self, preselect: Option<&str>) -> Result<Pick, PathError>;
+    fn open(&self, preselect: Option<&str>) -> Result<Box<dyn PickerWindow>, PathError>;
+}
+
+pub trait PickerWindow: Send + Sync {
+    fn wait(&self) -> Result<Pick, PathError>;
+    fn cancel(&self);
+}
+
+pub trait DisplayChanges: Send {
+    fn next_change(&mut self) -> bool;
+}
+
+pub type ShareEnded = Arc<dyn Fn(&ShareOutcome) + Send + Sync>;
+
+pub struct Portal {
+    pub(crate) _serving: Box<dyn Send>,
 }
 
 pub trait Shims {
@@ -170,8 +185,12 @@ pub fn refusal() -> Option<Refusal> {
     platform::refusal()
 }
 
-pub fn serve(picker: Arc<dyn Picker>) -> Result<(), PathError> {
-    platform::serve(picker)
+pub fn serve(
+    picker: Arc<dyn Picker>,
+    changes: Box<dyn DisplayChanges>,
+    ended: ShareEnded,
+) -> Result<Portal, PathError> {
+    platform::serve(picker, changes, ended)
 }
 
 pub fn stream(share: &Share, on_node: &mut dyn FnMut(u32)) -> Result<(), PathError> {

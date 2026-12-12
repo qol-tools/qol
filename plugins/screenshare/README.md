@@ -20,7 +20,7 @@ qol-screenshare help
 - On Wayland the desktop provides screen frames, so qol only reports.
 - The plugin ships on Linux only.
 - `doctor` is read-only. It checks the operating system, the session type, the xdg-desktop-portal version, whether another ScreenCast backend is installed, whether the proof of concept's files are still installed, and who provides screen frames and how they arrive.
-- `capture`, `pick` and `start` are the commands the daemon, the portal and the start shims run. `capture` and `pick` are not built yet and exit 1.
+- `capture`, `pick` and `start` are the commands the daemon, the portal and the start shims run. The daemon serves the ScreenCast portal itself and asks with `pick` which monitor to share, so every share shows the picker on the active monitor.
 - While the daemon holds the path it writes one start shim per known app, today `~/.local/bin/discord`, and only where no file is. `start` adds the app's start environment only while the daemon holds its lock and the path is claimed; otherwise, and when the plugin is gone, the shim starts the real program unchanged. A file there that qol did not write is left alone and named in a notification.
 - An app that was already running when the path was claimed gets one notification per running copy, never in the first two minutes after login. Two failed shares in a row switch the path off until the next login, with one notification.
 

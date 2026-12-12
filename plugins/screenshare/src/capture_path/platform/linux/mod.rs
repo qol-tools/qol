@@ -5,7 +5,8 @@ use qol_host_defaults::xdg::{desktops_from, XdgDirs};
 use qol_platform::{LinuxDisplayBackend, Os};
 
 use crate::capture_path::{
-    Cursor, Frames, PathError, Picker, Provider, Refusal, Report, Session, Share, Shims,
+    Cursor, DisplayChanges, Frames, PathError, Picker, Portal, Provider, Refusal, Report, Session,
+    Share, ShareEnded, Shims,
 };
 
 use backends::x11_pixmap::capture::CursorMode;
@@ -148,8 +149,12 @@ fn unsupported(report: &Report) -> Option<String> {
     }
 }
 
-pub(crate) fn serve(picker: Arc<dyn Picker>) -> Result<(), PathError> {
-    portal::serve(picker)
+pub(crate) fn serve(
+    picker: Arc<dyn Picker>,
+    changes: Box<dyn DisplayChanges>,
+    ended: ShareEnded,
+) -> Result<Portal, PathError> {
+    portal::serve(picker, changes, ended)
 }
 
 pub(crate) fn stream(share: &Share, on_node: &mut dyn FnMut(u32)) -> Result<(), PathError> {
