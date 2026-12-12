@@ -137,13 +137,14 @@ pub enum PathError {
     Refused(Refusal),
     Route(String),
     Shims(String),
+    Fault(String),
 }
 
 impl fmt::Display for PathError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotBuilt(what) => write!(formatter, "{what} is not built yet"),
-            Self::Unsupported(reason) => formatter.write_str(reason),
+            Self::Unsupported(reason) | Self::Fault(reason) => formatter.write_str(reason),
             Self::Refused(refusal) => write!(formatter, "the path stays off: {refusal}"),
             Self::Route(reason) => write!(formatter, "the portal route: {reason}"),
             Self::Shims(reason) => write!(formatter, "the start shims: {reason}"),

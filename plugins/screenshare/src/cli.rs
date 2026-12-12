@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 use qol_headless::{
     Command, DoctorCheck, DoctorCheckResult, Execution, HeadlessApp, OutputSink, PlainTextOutput,
-    EXIT_SUCCESS, EXIT_USAGE,
+    EXIT_RUNTIME_ERROR, EXIT_SUCCESS, EXIT_USAGE,
 };
 use qol_platform::Os;
 use serde_json::json;
@@ -68,12 +68,15 @@ fn capture_command() -> Command {
              connector, such as DP-1. --cursor hidden leaves the pointer out of the frames, \
              embedded draws it in. It streams until stdin closes or it gets SIGTERM.",
         )
-        .detail("Streaming is not built yet, so every share exits 1.")
+        .detail(
+            "Frames are copied on the graphics card from the monitor into X pixmaps and handed \
+             to PipeWire as DMA-BUF, at the rate the consumer negotiates and at most 60 a second.",
+        )
         .output("Prints one line `node <id>` once the PipeWire node exists.")
         .exit_behavior(
             "Exits 0 on a clean stop, 64 on a wrong flag, and 1 with one line on stderr on a fault.",
         )
-        .run_streaming(|context, sink| run_capture(context.args(), sink))
+        .run_streaming(|context, sink| Ok(run_capture(context.args(), sink)))
 }
 
 fn pick_command() -> Command {
@@ -133,16 +136,31 @@ fn version_line() -> String {
     format!("{PLUGIN_ID} {VERSION}")
 }
 
-fn run_capture(args: &[String], sink: &mut dyn OutputSink) -> Result<u8> {
+fn run_capture(args: &[String], sink: &mut dyn OutputSink) -> u8 {
     let share = match parse_share(args) {
         Ok(share) => share,
         Err(problem) => {
             sink.stderr(&format!("{problem}\n"));
-            return Ok(EXIT_USAGE);
+            return EXIT_USAGE;
         }
     };
-    capture_path::stream(&share, &mut |node| sink.stdout(&format!("node {node}\n")))?;
-    Ok(EXIT_SUCCESS)
+    let streamed = capture_path::stream(&share, &mut |node| sink.stdout(&node_line(node)));
+    match streamed {
+        Ok(()) => EXIT_SUCCESS,
+        Err(error) => {
+            sink.stderr(&fault_line(&error.to_string()));
+            EXIT_RUNTIME_ERROR
+        }
+    }
+}
+
+fn node_line(node: u32) -> String {
+    format!("node {node}\n")
+}
+
+fn fault_line(fault: &str) -> String {
+    let words: Vec<&str> = fault.split_whitespace().collect();
+    format!("{PLUGIN_ID} capture: {}\n", words.join(" "))
 }
 
 fn parse_share(args: &[String]) -> Result<Share, String> {
@@ -616,6 +634,32 @@ mod tests {
     }
 
     type PickCase = (&'static [&'static str], Result<Option<String>, String>);
+
+    #[test]
+    fn capture_prints_the_node_line_and_one_fault_line() {
+        assert_eq!(node_line(42), "node 42\n");
+        assert_eq!(node_line(u32::MAX), "node 4294967295\n");
+        let cases = [
+            (
+                "monitor `DP-9` is not connected; none is",
+                "qol-screenshare capture: monitor `DP-9` is not connected; none is\n",
+            ),
+            (
+                "the PipeWire stream failed:\nno  more\tbuffers\n",
+                "qol-screenshare capture: the PipeWire stream failed: no more buffers\n",
+            ),
+            ("", "qol-screenshare capture: \n"),
+        ];
+        for (fault, expected) in cases {
+            let line = fault_line(fault);
+            assert_eq!(
+                line,
+                expected.replace("qol-screenshare", PLUGIN_ID),
+                "fault: {fault:?}"
+            );
+            assert_eq!(line.matches('\n').count(), 1, "fault: {fault:?}");
+        }
+    }
 
     #[test]
     fn pick_takes_at_most_one_preselected_monitor() {

@@ -16,6 +16,7 @@ serde_json.workspace = true
 workspace-hack.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 qol-config.workspace = true
 qol-host-defaults.workspace = true
 qol-host-session.workspace = true

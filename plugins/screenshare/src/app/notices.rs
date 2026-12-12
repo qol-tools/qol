@@ -20,7 +20,10 @@ pub(super) fn switched_off(reason: &str) {
 pub(super) fn tells_claim_failure(error: &PathError) -> bool {
     match error {
         PathError::Refused(_) | PathError::Route(_) => true,
-        PathError::NotBuilt(_) | PathError::Unsupported(_) | PathError::Shims(_) => false,
+        PathError::NotBuilt(_)
+        | PathError::Unsupported(_)
+        | PathError::Shims(_)
+        | PathError::Fault(_) => false,
     }
 }
 

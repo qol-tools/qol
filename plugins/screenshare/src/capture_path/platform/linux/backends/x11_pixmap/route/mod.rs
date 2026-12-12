@@ -405,7 +405,8 @@ fn reason(error: &PathError) -> String {
         PathError::NotBuilt(_)
         | PathError::Unsupported(_)
         | PathError::Refused(_)
-        | PathError::Shims(_) => error.to_string(),
+        | PathError::Shims(_)
+        | PathError::Fault(_) => error.to_string(),
     }
 }
 
