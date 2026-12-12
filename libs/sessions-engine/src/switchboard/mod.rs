@@ -483,6 +483,7 @@ fn admitted_model(
     Ok((model, admission.assignment))
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn launch(
     terminals: &TerminalSessionService,
