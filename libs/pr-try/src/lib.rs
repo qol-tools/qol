@@ -1,13 +1,15 @@
+mod added;
 mod contracts;
 mod daemon;
 mod install;
 mod manifest;
 mod platform;
+mod plugin_list;
 mod source;
 mod unpack;
 
 use anyhow::{Context, Result};
-use install::Restored;
+use install::{Restored, SwapKind};
 use qol_conventions::pr_try::short_sha;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -25,6 +27,10 @@ pub const REPO: &str = "qol-tools/qol";
 pub const TRAY_BINARY: &str = qol_conventions::artifact::TRAY_HOST_BINARY_NAME;
 const INSTALLED_TRAY_STARTS: &str = "the installed tray starts it";
 const TRAY_BUILD_STARTS: &str = "the tray build starts it";
+const TRAY_STARTED_IT: &str = "the tray started it";
+const RESTART_TO_START: &str = "restart qol-tray to start it";
+const TRAY_STOPPED_IT: &str = "the tray stopped it";
+const RESTART_TO_STOP: &str = "restart qol-tray to stop its daemon";
 
 pub trait Host {
     fn say(&mut self, line: &str);
@@ -37,6 +43,9 @@ pub trait Host {
     ) -> Result<TrayBack>;
     fn running_install(&self, downloads: &Path) -> Result<Option<PathBuf>>;
     fn catch_up(&mut self, put_back: &[String]);
+    fn reload_plugin(&mut self, _id: &str) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -155,12 +164,57 @@ pub fn try_build(
 
     host.say(&format!("pull request #{number} at {}", short_sha(&head)));
     for plugin in &carried.plugins {
-        let source = dir.join("plugins").join(&plugin.tag).join(&plugin.file);
+        let build_dir = dir.join("plugins").join(&plugin.tag);
+        let source = build_dir.join(&plugin.file);
         install::verify_binary(&source, &plugin.bin_name)?;
         platform::prepare_plugin(&source, &plugin.bin_name)?;
         let target = places.plugins.join(&plugin.id).join(&plugin.bin_name);
-        if !target.is_file() {
-            host.say(&format!("  {}: not installed here, skipped", plugin.id));
+        let recorded_added = state
+            .plugins
+            .iter()
+            .any(|swapped| swapped.id == plugin.id && swapped.kind == SwapKind::Added);
+        if recorded_added && !plugin.plugin_toml {
+            host.say(&format!(
+                "  {}: the new build carries no plugin.toml",
+                plugin.id
+            ));
+            let recorded = state
+                .plugins
+                .iter()
+                .find(|recorded| recorded.id == plugin.id)
+                .cloned();
+            if let Some(swapped) = recorded {
+                remove_added(places, &mut state, host, tray_starts, &swapped)?;
+            }
+            continue;
+        }
+        if recorded_added || !target.is_file() {
+            if !recorded_added {
+                if let added::Verdict::Skip(reason) =
+                    added::Verdict::of(places, &plugin.id, plugin.plugin_toml)
+                {
+                    host.say(&format!("  {}: {reason}", plugin.id));
+                    continue;
+                }
+            }
+            state.pull_request = Some(number);
+            state.head_sha = Some(head.clone());
+            let addition = added::Addition {
+                id: &plugin.id,
+                build: &build_dir,
+                binary: &source,
+                bin_name: &plugin.bin_name,
+                contract_files: plugin.contract_files.as_deref().unwrap_or_default(),
+            };
+            added::install(&addition, places, &mut state, &places.state)?;
+            let loaded = match tray_starts {
+                Some(starts) => starts.to_string(),
+                None => started_by_reload(host, &plugin.id),
+            };
+            host.say(&format!(
+                "  {} {}: installed as a new plugin; {loaded}",
+                plugin.id, plugin.version
+            ));
             continue;
         }
         let backup = places.backup_for(&plugin.id, &plugin.bin_name);
@@ -302,6 +356,10 @@ fn restore_plugins(
         .cloned()
         .collect();
     for swapped in restoring {
+        if swapped.kind == SwapKind::Added {
+            remove_added(places, state, host, tray_starts, &swapped)?;
+            continue;
+        }
         contracts::restore(folder(&swapped.target)?, folder(&swapped.backup)?)?;
         let restored = install::restore(&swapped)?;
         state.plugins.retain(|kept| kept.id != swapped.id);
@@ -325,6 +383,45 @@ fn restore_plugins(
         }
     }
     Ok(())
+}
+
+fn remove_added(
+    places: &Places,
+    state: &mut State,
+    host: &mut dyn Host,
+    tray_starts: Option<&str>,
+    swapped: &install::Swapped,
+) -> Result<()> {
+    if let Err(error) = added::unlist(places, swapped) {
+        host.say(&format!(
+            "  {}: its entry stays in the tray's plugin list: {error:#}",
+            swapped.id
+        ));
+    }
+    let stopped = match tray_starts {
+        Some(_) => None,
+        None => Some(match host.reload_plugin(&swapped.id) {
+            Ok(true) => TRAY_STOPPED_IT.to_string(),
+            Ok(false) => RESTART_TO_STOP.to_string(),
+            Err(error) => format!("the tray could not unload it: {error:#}"),
+        }),
+    };
+    added::remove(swapped)?;
+    state.plugins.retain(|kept| kept.id != swapped.id);
+    state.save(&places.state)?;
+    host.say(&match stopped {
+        Some(stopped) => format!("  {}: removed; {stopped}", swapped.id),
+        None => format!("  {}: removed", swapped.id),
+    });
+    Ok(())
+}
+
+fn started_by_reload(host: &mut dyn Host, id: &str) -> String {
+    match host.reload_plugin(id) {
+        Ok(true) => TRAY_STARTED_IT.to_string(),
+        Ok(false) => RESTART_TO_START.to_string(),
+        Err(error) => format!("the tray could not load it: {error:#}"),
+    }
 }
 
 fn put_back_tray(

@@ -9,6 +9,10 @@ pub(crate) fn tray_binary(tray_dir: &Path) -> Result<PathBuf> {
 }
 
 pub(crate) fn prepare_tray(binary: &Path) -> Result<()> {
+    make_runnable(binary)
+}
+
+pub(crate) fn make_runnable(binary: &Path) -> Result<()> {
     let mode = std::fs::metadata(binary)
         .with_context(|| format!("reading {}", binary.display()))?
         .permissions()

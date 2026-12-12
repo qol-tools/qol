@@ -7466,6 +7466,7 @@ dependencies = [
  "qol-artifact",
  "qol-config",
  "qol-conventions",
+ "qol-dev-build",
  "qol-fs",
  "qol-platform",
  "qol-process",
@@ -7566,6 +7567,37 @@ dependencies = [
  "windows-sys 0.59.0",
  "workspace-hack",
  "zeroize",
+]
+
+[[package]]
+name = "qol-screenshare"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "libc",
+ "log",
+ "qol-config",
+ "qol-conventions",
+ "qol-fs",
+ "qol-gpui",
+ "qol-headless",
+ "qol-host-defaults",
+ "qol-host-session",
+ "qol-log",
+ "qol-platform",
+ "qol-plugin-api",
+ "qol-plugin-daemon",
+ "qol-process",
+ "qol-runtime",
+ "qol-sync",
+ "qol-windowing",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "workspace-hack",
+ "zbus",
+ "zvariant",
 ]
 
 [[package]]
@@ -12629,6 +12661,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "url",
+ "uuid",
  "winnow 1.0.3",
  "zvariant_derive",
  "zvariant_utils",
