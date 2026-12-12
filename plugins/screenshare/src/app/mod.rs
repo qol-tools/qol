@@ -39,10 +39,9 @@ pub fn run() -> ExitCode {
 }
 
 fn serve_portal() -> Option<Portal> {
-    let changes = Box::new(displays::RuntimeDisplays::default());
     match capture_path::serve(
         Arc::new(picker::ChildPicker),
-        changes,
+        displays::from_tray(),
         Arc::new(share_ended),
     ) {
         Ok(portal) => Some(portal),
