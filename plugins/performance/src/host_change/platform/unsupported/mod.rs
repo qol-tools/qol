@@ -24,11 +24,10 @@ pub(crate) fn remove(_app: &AppRow) -> Result<Undone, ChangeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::apps::APPS;
 
     #[test]
     fn every_answer_says_the_change_is_unavailable() {
-        let app = &APPS[0];
+        let app = &AppRow::discord();
         let unavailable = ChangeError::Unavailable(UNSUPPORTED.to_string());
         assert_eq!(
             state(app),
@@ -40,7 +39,6 @@ mod tests {
         );
         assert_eq!(remove(app).unwrap_err(), unavailable);
         let prepared = Prepared {
-            steps: Vec::new(),
             wrapper: String::new(),
             launcher: Path::new("/usr/bin/app").to_path_buf(),
         };

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use qol_plugin_daemon::notification::{Notification, NotificationLayout, NotificationLevel};
 
-use crate::apps::{self, AppRow, CensusError, CopyId, Evidence, Launch, RunningCopy};
+use crate::apps::{self, AppRow, CensusError, CopyId, Launch, RunningCopy};
 use crate::host_change::{self, ChangeState};
 use crate::start::{self, Notice};
 
@@ -22,8 +22,8 @@ enum Offer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OpenOffer {
     key: String,
-    app: &'static str,
-    name: &'static str,
+    app: String,
+    name: String,
     pid: u32,
     started: u64,
 }
@@ -33,8 +33,9 @@ pub(super) fn watch() {
         .name("performance-offers".into())
         .spawn(|| {
             let mut open = Vec::new();
+            let mut known = apps::remembered();
             loop {
-                scan(&mut open);
+                scan(&mut open, &mut known);
                 thread::sleep(SCAN_EVERY);
             }
         });
@@ -43,9 +44,18 @@ pub(super) fn watch() {
     }
 }
 
-fn scan(open: &mut Vec<OpenOffer>) {
+fn scan(open: &mut Vec<OpenOffer>, known: &mut Vec<AppRow>) {
     for toast in close_finished(open, still_runs, is_on) {
         notices::show(&toast);
+    }
+    let now = settings::known_apps();
+    if now != *known {
+        *known = now;
+        if CLAIMED.load(Ordering::SeqCst) {
+            if let Err(error) = start::refresh_shims() {
+                log::warn!("a newly seen app gets no start shim: {error}");
+            }
+        }
     }
     if !CLAIMED.load(Ordering::SeqCst) || !settings::offers_enabled() {
         return;
@@ -68,10 +78,10 @@ fn announce(notice: &Notice, open: &mut Vec<OpenOffer>) {
 }
 
 fn offer_copy(command: &str, pid: u32, open: &mut Vec<OpenOffer>) {
-    let Some(app) = apps::by_command(command).filter(|app| tells_about(app)) else {
+    let Some(app) = apps::by_command(command) else {
         return;
     };
-    let copies = match apps::running(app) {
+    let copies = match apps::running(&app) {
         Ok(copies) => copies,
         Err(CensusError::Unsupported(why)) => {
             log::debug!("the running copies of {} are not listed: {why}", app.name);
@@ -84,29 +94,25 @@ fn offer_copy(command: &str, pid: u32, open: &mut Vec<OpenOffer>) {
     };
     let Some(copy) = copies
         .iter()
-        .find(|copy| copy.id.pid == pid && lacks_path(&copy.launch, app))
+        .find(|copy| copy.id.pid == pid && lacks_path(&copy.launch, &app))
     else {
         return;
     };
-    let Some(offer) = offer_for(&host_change::state(app)) else {
+    let Some(offer) = offer_for(&host_change::state(&app)) else {
         return;
     };
-    notices::show(&offer_toast(app, offer));
-    open.push(open_offer(app, copy));
+    notices::show(&offer_toast(&app, offer));
+    open.push(open_offer(&app, copy));
 }
 
 fn open_offer(app: &AppRow, copy: &RunningCopy) -> OpenOffer {
     OpenOffer {
         key: offer_key(app),
-        app: app.id,
-        name: app.name,
+        app: app.id.clone(),
+        name: app.name.clone(),
         pid: copy.id.pid,
         started: copy.id.started,
     }
-}
-
-fn tells_about(app: &AppRow) -> bool {
-    matches!(app.evidence, Evidence::Verified)
 }
 
 fn lacks_path(launch: &Launch, app: &AppRow) -> bool {
@@ -126,10 +132,10 @@ fn offer_key(app: &AppRow) -> String {
 }
 
 fn offer_toast(app: &AppRow, offer: Offer) -> Notification {
-    let name = app.name;
+    let name = &app.name;
     match offer {
         Offer::TurnOn => Notification::new(
-            format!("{name} can run much faster"),
+            format!("{name} can share your screen much faster"),
             format!(
                 "{name} started without qol's faster path, so sharing your screen from it is \
                  slow. Click here to turn the faster path on."
@@ -162,9 +168,7 @@ fn still_runs(offer: &OpenOffer) -> bool {
 }
 
 fn is_on(offer: &OpenOffer) -> bool {
-    apps::row(offer.app)
-        .map(host_change::state)
-        .is_some_and(|state| matches!(state, ChangeState::On))
+    apps::row(&offer.app).is_some_and(|app| matches!(host_change::state(&app), ChangeState::On))
 }
 
 fn close_finished(
@@ -189,7 +193,7 @@ fn close_finished(
 }
 
 fn closed_toast(copy: &OpenOffer, path_is_on: bool) -> Notification {
-    let name = copy.name;
+    let name = &copy.name;
     let body = if path_is_on {
         format!("Start {name} again and it runs on the faster path.")
     } else {
@@ -208,8 +212,8 @@ mod tests {
 
     use super::*;
 
-    fn discord() -> &'static AppRow {
-        apps::row("discord").expect("the app table has Discord")
+    fn discord() -> AppRow {
+        AppRow::discord()
     }
 
     fn paths(ids: &[&str]) -> Launch {
@@ -218,10 +222,10 @@ mod tests {
 
     fn open(pid: u32) -> OpenOffer {
         open_offer(
-            discord(),
+            &discord(),
             &RunningCopy {
                 id: CopyId { pid, started: 7 },
-                app: "discord",
+                app: "discord".into(),
                 launch: paths(&[]),
             },
         )
@@ -237,23 +241,8 @@ mod tests {
             (Launch::Unreadable("no access".into()), false),
         ];
         for (index, (launch, miss)) in cases.into_iter().enumerate() {
-            assert_eq!(lacks_path(&launch, discord()), miss, "case: {index}");
+            assert_eq!(lacks_path(&launch, &discord()), miss, "case: {index}");
         }
-    }
-
-    #[test]
-    fn only_a_verified_app_is_told_about() {
-        let told: Vec<&str> = apps::APPS
-            .iter()
-            .filter(|app| tells_about(app))
-            .map(|app| app.id)
-            .collect();
-
-        assert!(told.contains(&"discord"));
-        assert!(apps::APPS
-            .iter()
-            .filter(|app| matches!(app.evidence, Evidence::Unverified))
-            .all(|app| !tells_about(app)));
     }
 
     #[test]
@@ -271,9 +260,9 @@ mod tests {
 
     #[test]
     fn the_turn_on_offer_stays_until_dismissed_and_a_click_opens_the_settings() {
-        let toast = offer_toast(discord(), Offer::TurnOn);
+        let toast = offer_toast(&discord(), Offer::TurnOn);
 
-        assert_eq!(toast.title, "Discord can run much faster");
+        assert_eq!(toast.title, "Discord can share your screen much faster");
         assert_eq!(toast.meta.key.as_deref(), Some("offer-discord"));
         assert_eq!(toast.layout, Some(NotificationLayout::banner(None)));
         assert_eq!(toast.meta.duration_ms, Some(0));
@@ -285,7 +274,7 @@ mod tests {
 
     #[test]
     fn the_restart_offer_says_to_restart_and_has_no_click() {
-        let toast = offer_toast(discord(), Offer::Restart);
+        let toast = offer_toast(&discord(), Offer::Restart);
 
         assert_eq!(toast.title, "Discord needs a restart");
         assert_eq!(toast.meta.key.as_deref(), Some("offer-discord"));
@@ -349,8 +338,8 @@ mod tests {
     #[test]
     fn no_offer_text_holds_an_em_dash() {
         let toasts = [
-            offer_toast(discord(), Offer::TurnOn),
-            offer_toast(discord(), Offer::Restart),
+            offer_toast(&discord(), Offer::TurnOn),
+            offer_toast(&discord(), Offer::Restart),
             closed_toast(&open(1), true),
             closed_toast(&open(1), false),
         ];

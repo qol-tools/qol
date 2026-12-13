@@ -6,7 +6,7 @@ use std::process::Output;
 use tempfile::TempDir;
 
 use super::*;
-use crate::apps::{self, AppRow, CensusError, CopyId, RunningCopy, APPS};
+use crate::apps::{self, AppRow, CensusError, CopyId, RunningCopy};
 use crate::start::lock::{self, CLAIMED_FILE, LOCK_FILE};
 use crate::start::shim::{self, ShimFile};
 use crate::start::{
@@ -72,7 +72,11 @@ fn layout(host: &Host, dirs: &[&Path]) -> Layout {
 }
 
 fn app_shim(host: &Host) -> PathBuf {
-    host.shims.join(APPS[0].command)
+    host.shims.join(AppRow::discord().command_name())
+}
+
+fn known() -> Vec<AppRow> {
+    vec![AppRow::discord(), AppRow::slack()]
 }
 
 fn test_shim(host: &Host) -> PathBuf {
@@ -136,7 +140,7 @@ fn shims_come_with_the_claim_and_go_with_the_release() {
     let layout = layout(&host, &[&host.shims, &host.real]);
 
     for _ in 0..2 {
-        install_in(&layout).unwrap();
+        install_in(&layout, &known()).unwrap();
         assert_eq!(shim::classify(&app_shim(&host)).unwrap(), ShimFile::Ours);
         assert!(is_executable(&app_shim(&host)));
         assert!(host.state.join(CLAIMED_FILE).is_file());
@@ -167,8 +171,8 @@ fn a_file_qol_did_not_write_is_left_alone_and_reported() {
         }
         let before = fs::symlink_metadata(&path).unwrap();
 
-        install_in(&layout).unwrap();
-        let notices = candidates_in(&layout, no_copies);
+        install_in(&layout, &known()).unwrap();
+        let notices = candidates_in(&layout, &known(), no_copies);
         remove_in(&layout).unwrap();
 
         let after = fs::symlink_metadata(&path).unwrap();
@@ -182,7 +186,7 @@ fn a_file_qol_did_not_write_is_left_alone_and_reported() {
         assert_eq!(
             notices,
             vec![Notice::ForeignShim {
-                name: APPS[0].name,
+                name: "Discord".into(),
                 path: path.clone(),
             }],
             "kind: {kind}"
@@ -200,11 +204,11 @@ fn a_shim_folder_off_path_gets_no_shim_and_is_reported() {
     let host = host();
     let layout = layout(&host, &[&host.real]);
 
-    install_in(&layout).unwrap();
+    install_in(&layout, &known()).unwrap();
 
     assert_eq!(shim::classify(&app_shim(&host)).unwrap(), ShimFile::Absent);
     assert_eq!(
-        candidates_in(&layout, no_copies),
+        candidates_in(&layout, &known(), no_copies),
         vec![Notice::ShimsOffPath {
             dir: host.shims.clone()
         }]
@@ -357,15 +361,15 @@ fn the_opener_shim_gives_the_opener_the_real_session() {
 fn only_running_copies_outside_the_path_are_candidates() {
     let host = host();
     let layout = layout(&host, &[&host.shims, &host.real]);
-    install_in(&layout).unwrap();
+    install_in(&layout, &known()).unwrap();
     let paths = |ids: &[&str]| apps::Launch::Paths(ids.iter().map(|id| id.to_string()).collect());
     let copy = |pid, started, launch| RunningCopy {
         id: CopyId { pid, started },
-        app: APPS[0].id,
+        app: "discord".into(),
         launch,
     };
     let copies = |app: &AppRow| {
-        Ok(match app.id {
+        Ok(match app.id.as_str() {
             "discord" => vec![
                 copy(10, 1, paths(&[])),
                 copy(20, 2, paths(&["gpu_capture"])),
@@ -376,7 +380,7 @@ fn only_running_copies_outside_the_path_are_candidates() {
         })
     };
 
-    let found: Vec<(u32, u64)> = candidates_in(&layout, copies)
+    let found: Vec<(u32, u64)> = candidates_in(&layout, &known(), copies)
         .into_iter()
         .map(|notice| match notice {
             Notice::RunningOutside { pid, started, .. } => (pid, started),
@@ -384,39 +388,60 @@ fn only_running_copies_outside_the_path_are_candidates() {
         })
         .collect();
 
-    assert_eq!(found, vec![(10, 1), (30, 3)]);
+    assert_eq!(found, vec![(10, 1), (30, 3), (50, 5)]);
 }
 
 #[test]
 fn a_census_that_cannot_answer_raises_no_notice() {
     let host = host();
     let layout = layout(&host, &[&host.shims, &host.real]);
-    install_in(&layout).unwrap();
+    install_in(&layout, &known()).unwrap();
 
-    let notices = candidates_in(&layout, |_: &AppRow| Err(CensusError::Io("no proc".into())));
+    let notices = candidates_in(&layout, &known(), |_: &AppRow| {
+        Err(CensusError::Io("no proc".into()))
+    });
 
     assert!(notices.is_empty(), "notices: {notices:?}");
 }
 
 #[test]
-fn only_verified_apps_get_a_start_shim() {
+fn every_known_app_gets_a_start_shim_named_by_its_command_and_none_else_does() {
     let host = host();
     let layout = layout(&host, &[&host.shims, &host.real]);
 
-    install_in(&layout).unwrap();
+    install_in(&layout, &known()).unwrap();
 
-    for app in APPS.iter() {
-        let expected = if app.evidence == apps::Evidence::Verified {
-            ShimFile::Ours
-        } else {
-            ShimFile::Absent
-        };
+    for app in known() {
         assert_eq!(
-            shim::classify(&host.shims.join(app.command)).unwrap(),
-            expected,
+            shim::classify(&host.shims.join(app.command_name())).unwrap(),
+            ShimFile::Ours,
             "row: {app:?}"
         );
     }
+    assert_eq!(
+        shim::classify(&host.shims.join("other")).unwrap(),
+        ShimFile::Absent
+    );
+}
+
+#[test]
+fn the_release_removes_every_shim_qol_wrote_even_for_an_app_no_longer_known() {
+    let host = host();
+    let layout = layout(&host, &[&host.shims, &host.real]);
+    install_in(&layout, &known()).unwrap();
+    let mine = host.shims.join("mine");
+    executable(&mine, "#!/bin/sh\necho mine\n");
+
+    remove_in(&layout).unwrap();
+
+    for app in known() {
+        assert_eq!(
+            shim::classify(&host.shims.join(app.command_name())).unwrap(),
+            ShimFile::Absent,
+            "row: {app:?}"
+        );
+    }
+    assert_eq!(shim::classify(&mine).unwrap(), ShimFile::Foreign);
 }
 
 #[test]

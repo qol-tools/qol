@@ -8,13 +8,13 @@ pub(super) const LOGIN_QUIET: Duration = Duration::from_secs(120);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
     RunningOutside {
-        name: &'static str,
-        command: &'static str,
+        name: String,
+        command: String,
         pid: u32,
         started: u64,
     },
     ForeignShim {
-        name: &'static str,
+        name: String,
         path: PathBuf,
     },
     ShimsOffPath {
@@ -81,8 +81,8 @@ mod tests {
 
     fn copy(pid: u32, started: u64) -> Notice {
         Notice::RunningOutside {
-            name: "Foo",
-            command: "foo",
+            name: "Foo".into(),
+            command: "foo".into(),
             pid,
             started,
         }
@@ -90,7 +90,7 @@ mod tests {
 
     fn foreign(path: &str) -> Notice {
         Notice::ForeignShim {
-            name: "Foo",
+            name: "Foo".into(),
             path: PathBuf::from(path),
         }
     }

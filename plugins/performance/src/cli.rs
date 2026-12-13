@@ -110,7 +110,7 @@ fn start_command() -> Command {
             "{PLUGIN_ID} start <command> [--real <path>] -- <args>"
         ))
         .detail(
-            "The start shim qol creates in ~/.local/bin for a known app runs it. It starts the \
+            "The start shim qol creates in ~/.local/bin for a remembered app runs it. It starts the \
              real <command> found later on PATH with <args> unchanged. With the daemon alive and \
              the path claimed it adds that app's start environment; in every other case it \
              changes nothing.",
@@ -146,19 +146,17 @@ fn settings_command() -> Command {
         .about("Open the Performance settings in the qol settings surface.")
         .usage(format!("{PLUGIN_ID} settings"))
         .detail(
-            "The settings page lists the apps that can run faster, each with a Turn on or Turn \
-             off button, and holds the switch that lets qol offer the faster path when an app \
-             starts without it.",
+            "The settings page lists the apps qol has seen run that can start faster, each with a \
+             switch that turns the faster path on or off after asking, and holds the switch that \
+             lets qol offer the faster path when an app starts without it.",
         )
         .detail(
             "The daemon answers these actions on its socket, and the settings page and the \
-             notices call them: apps lists every app with its state and what can be done; \
-             turn_on takes an app and shows a notice that lists what changes and asks for a \
-             click; confirm_turn_on takes an app and the digest of that notice, asks for the \
-             password once and turns the faster path on; turn_off takes an app and gives its \
-             launcher back; open_settings opens this page. Turning on changes the system \
-             launcher of the app so every start takes the faster path, restarts a running copy \
-             and can be undone with turn_off.",
+             notices call them: apps lists every app seen with its state; turn_on takes an app, \
+             asks for the password once and turns the faster path on; turn_off takes an app and \
+             gives its launcher back; open_settings opens this page. Turning on changes the \
+             system launcher of the app so every start takes the faster path, restarts a \
+             running copy and can be undone with turn_off.",
         )
         .output("No stdout on success.")
         .exit_behavior("Exits non-zero if the settings surface cannot be opened.")
@@ -402,21 +400,28 @@ fn doctor_checks() -> Vec<DoctorCheck> {
 }
 
 struct LauncherEntry {
-    app: &'static AppRow,
+    app: AppRow,
     state: ChangeState,
     installed: bool,
 }
 
 fn launcher_entries() -> Vec<LauncherEntry> {
     let search_path = std::env::var_os("PATH").unwrap_or_default();
-    apps::APPS
-        .iter()
+    apps::remembered()
+        .into_iter()
         .map(|app| LauncherEntry {
+            state: host_change::state(&app),
+            installed: launcher_installed(&app.command, &search_path),
             app,
-            state: host_change::state(app),
-            installed: on_search_path(app.command, &search_path),
         })
         .collect()
+}
+
+fn launcher_installed(command: &str, search_path: &OsStr) -> bool {
+    if Path::new(command).is_absolute() {
+        return Path::new(command).is_file();
+    }
+    on_search_path(command, search_path)
 }
 
 fn on_search_path(command: &str, search_path: &OsStr) -> bool {
@@ -433,7 +438,7 @@ fn launcher_word(state: &ChangeState) -> &'static str {
 }
 
 fn launcher_problem(entry: &LauncherEntry) -> Option<String> {
-    let name = entry.app.name;
+    let name = &entry.app.name;
     match &entry.state {
         ChangeState::Drifted(why) => Some(format!(
             "{name}: the launcher qol wrote was changed since ({why})."
@@ -461,7 +466,7 @@ fn launchers_result(entries: &[LauncherEntry]) -> DoctorCheckResult {
         let on: Vec<&str> = entries
             .iter()
             .filter(|entry| matches!(entry.state, ChangeState::On))
-            .map(|entry| entry.app.name)
+            .map(|entry| entry.app.name.as_str())
             .collect();
         let message = if on.is_empty() {
             "No system launcher is changed by qol and none is in the way.".to_string()
@@ -1085,9 +1090,9 @@ mod tests {
         }
     }
 
-    fn entry(command: &str, state: ChangeState, installed: bool) -> LauncherEntry {
+    fn entry(app: AppRow, state: ChangeState, installed: bool) -> LauncherEntry {
         LauncherEntry {
-            app: apps::by_command(command).expect("the app table has the command"),
+            app,
             state,
             installed,
         }
@@ -1098,7 +1103,7 @@ mod tests {
         let cases = [
             (
                 vec![entry(
-                    "discord",
+                    AppRow::discord(),
                     ChangeState::Drifted("the wrapper differs".into()),
                     true,
                 )],
@@ -1108,7 +1113,7 @@ mod tests {
             ),
             (
                 vec![entry(
-                    "discord",
+                    AppRow::discord(),
                     ChangeState::Unavailable("no dpkg".into()),
                     true,
                 )],
@@ -1118,7 +1123,7 @@ mod tests {
             ),
             (
                 vec![entry(
-                    "discord",
+                    AppRow::discord(),
                     ChangeState::Unavailable("no dpkg".into()),
                     false,
                 )],
@@ -1127,13 +1132,13 @@ mod tests {
                 false,
             ),
             (
-                vec![entry("discord", ChangeState::Off, true)],
+                vec![entry(AppRow::discord(), ChangeState::Off, true)],
                 DoctorStatus::Ok,
                 "none is in the way",
                 false,
             ),
             (
-                vec![entry("discord", ChangeState::On, true)],
+                vec![entry(AppRow::discord(), ChangeState::On, true)],
                 DoctorStatus::Ok,
                 "Discord is as qol left it",
                 false,
@@ -1154,7 +1159,7 @@ mod tests {
     #[test]
     fn the_launcher_fix_names_turning_it_off_and_on() {
         let result = launchers_result(&[entry(
-            "discord",
+            AppRow::discord(),
             ChangeState::Drifted("changed".into()),
             true,
         )]);
@@ -1168,8 +1173,12 @@ mod tests {
     #[test]
     fn the_launcher_details_name_every_app_with_its_state() {
         let result = launchers_result(&[
-            entry("discord", ChangeState::On, true),
-            entry("slack", ChangeState::Unavailable("not here".into()), false),
+            entry(AppRow::discord(), ChangeState::On, true),
+            entry(
+                AppRow::slack(),
+                ChangeState::Unavailable("not here".into()),
+                false,
+            ),
         ]);
 
         assert_eq!(
@@ -1191,6 +1200,23 @@ mod tests {
 
         assert!(on_search_path("app", &search_path));
         assert!(!on_search_path("other", &search_path));
+        std::fs::remove_dir_all(&folder).expect("the folder goes away");
+    }
+
+    #[test]
+    fn an_absolute_command_is_installed_when_its_file_exists_and_a_bare_one_by_search() {
+        let folder =
+            std::env::temp_dir().join(format!("qol-performance-launcher-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder to search");
+        std::fs::write(folder.join("app"), b"").expect("a file to find");
+        let search_path = std::env::join_paths([&folder]).expect("a joinable path");
+        let named = folder.join("app");
+        let gone = folder.join("gone");
+
+        assert!(launcher_installed(named.to_str().unwrap(), OsStr::new("")));
+        assert!(!launcher_installed(gone.to_str().unwrap(), &search_path));
+        assert!(launcher_installed("app", &search_path));
+        assert!(!launcher_installed("other", &search_path));
         std::fs::remove_dir_all(&folder).expect("the folder goes away");
     }
 

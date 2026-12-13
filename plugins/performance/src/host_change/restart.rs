@@ -73,8 +73,8 @@ mod tests {
 
     #[test]
     fn no_copies_means_nothing_is_stopped_or_reopened() {
-        let app = apps::by_command("discord").expect("the app table lists Discord");
-        let result = restart(app, Path::new("/nonexistent/launcher"), &[]);
+        let app = AppRow::discord();
+        let result = restart(&app, Path::new("/nonexistent/launcher"), &[]);
         assert_eq!(result, Ok(Applied::Done));
     }
 

@@ -51,6 +51,8 @@ pub(super) enum FormAnswer {
     Save,
     Discard,
     Fill(usize),
+    Confirm,
+    Decline,
 }
 
 #[derive(Debug)]

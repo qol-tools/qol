@@ -90,7 +90,7 @@ mod tests {
     fn a_shim_notice_is_a_warning_kept_until_dismissed_under_its_own_key() {
         let notices = [
             Notice::ForeignShim {
-                name: "Foo",
+                name: "Foo".into(),
                 path: PathBuf::from("/a/bin/foo"),
             },
             Notice::ShimsOffPath {
@@ -118,8 +118,8 @@ mod tests {
     #[test]
     fn a_copy_running_outside_is_not_a_shim_toast() {
         let notice = Notice::RunningOutside {
-            name: "Foo",
-            command: "foo",
+            name: "Foo".into(),
+            command: "foo".into(),
             pid: 1,
             started: 1,
         };

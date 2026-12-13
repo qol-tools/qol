@@ -325,6 +325,7 @@ impl Toast {
                     rule: 1.0,
                     cool: 1.0,
                     roll: None,
+                    wrap: false,
                 },
                 crate::kit::kit(),
                 None,

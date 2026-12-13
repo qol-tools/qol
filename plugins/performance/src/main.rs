@@ -79,29 +79,23 @@ mod tests {
 
         let apps = config.field("apps").expect("the apps list must exist");
         assert_eq!(apps.query.as_deref(), Some("apps"));
-        let rows: Vec<(&str, Option<&str>)> = apps
-            .row_actions
-            .iter()
-            .map(|action| (action.action.as_str(), action.when.as_deref()))
-            .collect();
-        assert_eq!(
-            rows,
-            [
-                ("turn_on", Some("can_turn_on")),
-                ("turn_off", Some("can_turn_off"))
-            ]
-        );
-        for action in &apps.row_actions {
-            let input = action.input.as_ref().expect("a row action carries its app");
-            assert_eq!(input.get("app").map(String::as_str), Some("{id}"));
-        }
+        assert!(apps.row_actions.is_empty());
+        let toggle = apps.row_toggle.as_ref().expect("the apps list toggles");
+        assert_eq!(toggle.action, "turn_on");
+        assert_eq!(toggle.active_action, "turn_off");
+        assert_eq!(toggle.active_when, "on");
+        let input = toggle.input.as_ref().expect("the toggle carries its app");
+        assert_eq!(input.get("app").map(String::as_str), Some("{id}"));
+        let confirm_on = toggle.confirm_on.as_ref().expect("turning on asks");
+        assert_eq!(confirm_on.title, "Turn on the faster path for {name}?");
+        assert_eq!(confirm_on.yes, "Turn on");
+        let confirm_off = toggle.confirm_off.as_ref().expect("turning off asks");
+        assert_eq!(confirm_off.title, "Turn off the faster path for {name}?");
+        assert_eq!(confirm_off.yes, "Turn off");
         assert!(config.field("offer_faster_paths").is_some());
         let mut actions: Vec<&str> = runtime.actions.keys().map(String::as_str).collect();
         actions.sort_unstable();
-        assert_eq!(
-            actions,
-            ["confirm_turn_on", "open_settings", "turn_off", "turn_on"]
-        );
+        assert_eq!(actions, ["open_settings", "turn_off", "turn_on"]);
         assert!(runtime.queries.contains_key("apps"));
     }
 

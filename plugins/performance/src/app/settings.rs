@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::apps::{AppRow, Evidence, APPS};
-use crate::host_change::ChangeState;
+use crate::apps::{self, AppRow};
+use crate::host_change::{self, ChangeState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -24,15 +24,31 @@ pub(super) fn offers_enabled() -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct AppListRow {
-    id: &'static str,
-    name: &'static str,
+    id: String,
+    name: String,
     state_text: String,
-    can_turn_on: bool,
-    can_turn_off: bool,
+    on: bool,
 }
 
-pub(super) fn app_rows(state_of: impl Fn(&AppRow) -> ChangeState) -> Value {
-    let rows: Vec<AppListRow> = APPS
+pub(super) fn known_apps() -> Vec<AppRow> {
+    match apps::refresh(is_changed) {
+        Ok(apps) => apps,
+        Err(error) => {
+            log::debug!("the running apps are not looked at: {error}");
+            apps::remembered()
+        }
+    }
+}
+
+fn is_changed(app: &AppRow) -> bool {
+    matches!(
+        host_change::state(app),
+        ChangeState::On | ChangeState::Drifted(_)
+    )
+}
+
+pub(super) fn app_rows(known: &[AppRow], state_of: impl Fn(&AppRow) -> ChangeState) -> Value {
+    let rows: Vec<AppListRow> = known
         .iter()
         .map(|app| app_row(app, &state_of(app)))
         .collect();
@@ -41,28 +57,17 @@ pub(super) fn app_rows(state_of: impl Fn(&AppRow) -> ChangeState) -> Value {
 
 fn app_row(app: &AppRow, state: &ChangeState) -> AppListRow {
     AppListRow {
-        id: app.id,
-        name: app.name,
-        state_text: state_text(app, state),
-        can_turn_on: matches!(state, ChangeState::Off),
-        can_turn_off: matches!(state, ChangeState::On | ChangeState::Drifted(_)),
+        id: app.id.clone(),
+        name: app.name.clone(),
+        state_text: state_text(state),
+        on: matches!(state, ChangeState::On | ChangeState::Drifted(_)),
     }
 }
 
-fn state_text(app: &AppRow, state: &ChangeState) -> String {
+fn state_text(state: &ChangeState) -> String {
     match state {
-        ChangeState::Off => match app.evidence {
-            Evidence::Verified => "Off. Starts the usual way.".into(),
-            Evidence::Unverified => {
-                "Off. Starts the usual way. qol has not tested this app yet.".into()
-            }
-        },
-        ChangeState::On => match app.evidence {
-            Evidence::Verified => "On. Every start takes the faster path.".into(),
-            Evidence::Unverified => {
-                "On. Every start takes the faster path. qol has not tested this app yet.".into()
-            }
-        },
+        ChangeState::Off => "Off. Starts the usual way.".into(),
+        ChangeState::On => "On. Every start takes the faster path.".into(),
         ChangeState::Drifted(why) => {
             format!("Something changed it since qol turned it on: {why}. Turn it off and on again.")
         }
@@ -72,35 +77,20 @@ fn state_text(app: &AppRow, state: &ChangeState) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::apps;
-
     use super::*;
 
-    fn discord() -> &'static AppRow {
-        apps::row("discord").expect("the app table has Discord")
-    }
-
     #[test]
-    fn only_the_states_that_can_move_enable_their_button() {
+    fn only_a_turned_on_or_drifted_app_shows_as_on() {
         let cases = [
-            (ChangeState::Off, true, false),
-            (ChangeState::On, false, true),
-            (
-                ChangeState::Drifted("the wrapper differs".into()),
-                false,
-                true,
-            ),
-            (
-                ChangeState::Unavailable("dpkg is missing".into()),
-                false,
-                false,
-            ),
+            (ChangeState::Off, false),
+            (ChangeState::On, true),
+            (ChangeState::Drifted("the wrapper differs".into()), true),
+            (ChangeState::Unavailable("dpkg is missing".into()), false),
         ];
-        for (index, (state, can_turn_on, can_turn_off)) in cases.into_iter().enumerate() {
-            let row = app_row(discord(), &state);
+        for (index, (state, on)) in cases.into_iter().enumerate() {
+            let row = app_row(&AppRow::discord(), &state);
 
-            assert_eq!(row.can_turn_on, can_turn_on, "case: {index}");
-            assert_eq!(row.can_turn_off, can_turn_off, "case: {index}");
+            assert_eq!(row.on, on, "case: {index}");
         }
     }
 
@@ -119,7 +109,7 @@ mod tests {
             ),
         ];
         for (state, words) in cases {
-            let row = app_row(discord(), &state);
+            let row = app_row(&AppRow::discord(), &state);
 
             assert!(row.state_text.contains(words), "text: {}", row.state_text);
             assert!(
@@ -131,23 +121,25 @@ mod tests {
     }
 
     #[test]
-    fn an_app_qol_has_not_tested_says_so() {
-        let untested = apps::APPS
-            .iter()
-            .find(|app| matches!(app.evidence, Evidence::Unverified))
-            .expect("the table has an untested app");
-
-        assert!(app_row(untested, &ChangeState::Off)
-            .state_text
-            .contains("not tested"));
-        assert!(!app_row(discord(), &ChangeState::Off)
-            .state_text
-            .contains("not tested"));
+    fn no_row_claims_an_app_is_untested() {
+        for state in [ChangeState::Off, ChangeState::On] {
+            assert!(!app_row(&AppRow::slack(), &state)
+                .state_text
+                .contains("tested"));
+        }
     }
 
     #[test]
-    fn the_query_lists_every_app_in_table_order() {
-        let payload = app_rows(|_| ChangeState::Off);
+    fn the_query_lists_every_known_app_in_the_order_given() {
+        let known = [AppRow::slack(), AppRow::discord()];
+
+        let payload = app_rows(&known, |app| {
+            if app.id == "slack" {
+                ChangeState::On
+            } else {
+                ChangeState::Off
+            }
+        });
 
         let ids: Vec<&str> = payload["items"]
             .as_array()
@@ -155,9 +147,19 @@ mod tests {
             .iter()
             .filter_map(|row| row["id"].as_str())
             .collect();
-        assert_eq!(ids, APPS.iter().map(|app| app.id).collect::<Vec<_>>());
-        assert_eq!(payload["count"], APPS.len());
-        assert_eq!(payload["items"][0]["can_turn_on"], true);
+        assert_eq!(ids, ["slack", "discord"]);
+        assert_eq!(payload["count"], 2);
+        assert_eq!(payload["items"][0]["on"], true);
+        assert_eq!(payload["items"][1]["on"], false);
+        assert_eq!(payload["items"][0]["name"], "Slack");
+    }
+
+    #[test]
+    fn no_known_app_is_an_empty_list() {
+        let payload = app_rows(&[], |_| ChangeState::Off);
+
+        assert_eq!(payload["count"], 0);
+        assert_eq!(payload["items"], json!([]));
     }
 
     #[test]

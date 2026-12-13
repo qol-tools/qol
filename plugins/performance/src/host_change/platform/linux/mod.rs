@@ -31,12 +31,8 @@ pub(crate) fn prepare(app: &AppRow, plugin_binary: &Path) -> Result<Prepared, Ch
     match inspect(app) {
         Inspection::Off(launcher) => {
             let real = real_path(&launcher);
-            let wrapper = wrapper::render(plugin_binary, app.command, &real)?;
-            Ok(Prepared {
-                steps: steps(app, &launcher, &real),
-                wrapper,
-                launcher,
-            })
+            let wrapper = wrapper::render(plugin_binary, app.command_name(), &real)?;
+            Ok(Prepared { wrapper, launcher })
         }
         Inspection::Ours(_, Standing::Intact(_)) => Err(ChangeError::Refused(format!(
             "{} already starts on the faster path.",
@@ -72,42 +68,5 @@ pub(crate) fn remove(app: &AppRow) -> Result<Undone, ChangeError> {
         Inspection::Ours(launcher, Standing::Drifted(Drift::RealMissing)) => Err(
             ChangeError::Refused(Drift::RealMissing.text(app, &launcher)),
         ),
-    }
-}
-
-fn steps(app: &AppRow, launcher: &Path, real: &Path) -> Vec<String> {
-    vec![
-        format!(
-            "Move the real {} launcher from {} to {}, using the package manager's own move-aside tool so updates keep working.",
-            app.name,
-            launcher.display(),
-            real.display()
-        ),
-        format!(
-            "Put a small starter at {} that starts {} on the faster path, and starts the real {} as usual if qol is ever removed.",
-            launcher.display(),
-            app.name,
-            app.name
-        ),
-        "Turn it off here at any time to put everything back.".to_string(),
-    ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_consent_steps_name_the_app_and_both_paths_in_plain_words() {
-        let app = crate::apps::by_command("discord").expect("the app table lists Discord");
-        let steps = steps(
-            app,
-            Path::new("/usr/bin/discord"),
-            Path::new("/usr/bin/discord.qol-real"),
-        );
-        assert_eq!(steps.len(), 3);
-        assert!(steps[0].contains("/usr/bin/discord to /usr/bin/discord.qol-real"));
-        assert!(steps[1].contains(app.name));
-        assert!(steps.iter().all(|step| !step.contains('\u{2014}')));
     }
 }

@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use qol_platform::CaptureSession;
 
-use crate::apps::{self, AppRow, CensusError, Evidence, RunningCopy, APPS, GPU_CAPTURE};
+use crate::apps::{self, AppRow, CensusError, RunningCopy, GPU_CAPTURE};
 use crate::capture_path::{PathError, Shims};
 
 use self::breaker::Breaker;
@@ -118,7 +118,7 @@ pub struct AppShims;
 impl Shims for AppShims {
     fn install_shims(&self) -> Result<(), PathError> {
         hold_daemon_lock()?;
-        install_in(&Layout::current()?)?;
+        install_in(&Layout::current()?, &turned_on())?;
         Ok(())
     }
 
@@ -131,7 +131,7 @@ impl Shims for AppShims {
     }
 
     fn running_on_path(&self) -> Result<Vec<u32>, PathError> {
-        running_on_path_with(apps::running)
+        running_on_path_with(&apps::remembered(), apps::running)
     }
 }
 
@@ -171,13 +171,24 @@ pub fn hold_daemon_lock() -> Result<(), StartError> {
 
 pub fn notices_after_claim() -> Result<Vec<Notice>, StartError> {
     let layout = Layout::current()?;
-    let candidates = candidates_in(&layout, apps::running);
+    let candidates = candidates_in(&layout, &apps::remembered(), apps::running);
     let right_after_login = notice::right_after_login(platform::login_age());
     let path = layout.state_dir.join(notice::NOTIFIED_FILE);
     let (due, current) = notice::due(candidates, &seen_notices(&path), right_after_login);
     qol_fs::atomic_write(&path, notice::render_seen(&current).as_bytes())
         .map_err(|error| StartError::io("keep the notices already shown", &path, &error))?;
     Ok(due)
+}
+
+pub fn refresh_shims() -> Result<(), StartError> {
+    install_in(&Layout::current()?, &turned_on())
+}
+
+fn turned_on() -> Vec<AppRow> {
+    apps::remembered()
+        .into_iter()
+        .filter(|app| crate::host_change::state(app) == crate::host_change::ChangeState::On)
+        .collect()
 }
 
 pub fn record_share(outcome: &ShareOutcome) -> Result<BreakerVerdict, StartError> {
@@ -301,10 +312,10 @@ fn openers(
         .map_err(|error| StartError::io("put the opener shims on PATH", &dir, &error))
 }
 
-fn install_in(layout: &Layout) -> Result<(), StartError> {
+fn install_in(layout: &Layout, apps: &[AppRow]) -> Result<(), StartError> {
     match layout.reachable_shim_dir() {
         Some(shim_dir) => {
-            for app in shimmed() {
+            for app in apps {
                 install_shim(&layout.plugin, shim_dir, app);
             }
         }
@@ -319,13 +330,9 @@ fn install_in(layout: &Layout) -> Result<(), StartError> {
     lock::mark_claimed(&layout.state_dir)
 }
 
-fn shimmed() -> impl Iterator<Item = &'static AppRow> {
-    APPS.iter().filter(|app| app.evidence == Evidence::Verified)
-}
-
 fn install_shim(plugin: &Path, shim_dir: &Path, app: &AppRow) {
-    let path = shim_dir.join(app.command);
-    let text = shim::start_shim(plugin, &path, app.command);
+    let path = shim_dir.join(app.command_name());
+    let text = shim::start_shim(plugin, &path, app.command_name());
     let written = match shim::classify(&path) {
         Ok(ShimFile::Absent) => platform::create_executable(&path, &text),
         Ok(ShimFile::Ours) => qol_fs::atomic_write_durable_mode(&path, &text, SHIM_MODE),
@@ -347,12 +354,7 @@ fn install_shim(plugin: &Path, shim_dir: &Path, app: &AppRow) {
 fn remove_in(layout: &Layout) -> Result<(), StartError> {
     lock::mark_released(&layout.state_dir)?;
     if let Some(shim_dir) = &layout.shim_dir {
-        for app in APPS.iter() {
-            let path = shim_dir.join(app.command);
-            if let Err(error) = shim::remove_if_ours(&path) {
-                log::warn!("cannot remove the start shim {}: {error}", path.display());
-            }
-        }
+        remove_shims_in(shim_dir);
     }
     let openers = layout.state_dir.join(OPENERS_DIR);
     match std::fs::remove_dir_all(&openers) {
@@ -363,8 +365,20 @@ fn remove_in(layout: &Layout) -> Result<(), StartError> {
     Ok(())
 }
 
+fn remove_shims_in(shim_dir: &Path) {
+    let Ok(listing) = std::fs::read_dir(shim_dir) else {
+        return;
+    };
+    for path in listing.flatten().map(|file| file.path()) {
+        if let Err(error) = shim::remove_if_ours(&path) {
+            log::warn!("cannot remove the start shim {}: {error}", path.display());
+        }
+    }
+}
+
 fn candidates_in(
     layout: &Layout,
+    apps: &[AppRow],
     copies: impl Fn(&AppRow) -> Result<Vec<RunningCopy>, CensusError>,
 ) -> Vec<Notice> {
     let mut notices = Vec::new();
@@ -373,11 +387,15 @@ fn candidates_in(
             notices.push(Notice::ShimsOffPath { dir: dir.clone() });
         }
     }
-    for app in shimmed() {
-        if let Some(path) = layout.shim_dir.as_ref().map(|dir| dir.join(app.command)) {
+    for app in apps {
+        if let Some(path) = layout
+            .shim_dir
+            .as_ref()
+            .map(|dir| dir.join(app.command_name()))
+        {
             if shim::classify(&path).is_ok_and(|file| file == ShimFile::Foreign) {
                 notices.push(Notice::ForeignShim {
-                    name: app.name,
+                    name: app.name.clone(),
                     path,
                 });
             }
@@ -388,8 +406,8 @@ fn candidates_in(
                     .into_iter()
                     .filter(|copy| copy.launch.lacks(GPU_CAPTURE))
                     .map(|copy| Notice::RunningOutside {
-                        name: app.name,
-                        command: app.command,
+                        name: app.name.clone(),
+                        command: app.command_name().to_string(),
                         pid: copy.id.pid,
                         started: copy.id.started,
                     }),
@@ -401,10 +419,11 @@ fn candidates_in(
 }
 
 fn running_on_path_with(
+    apps: &[AppRow],
     copies: impl Fn(&AppRow) -> Result<Vec<RunningCopy>, CensusError>,
 ) -> Result<Vec<u32>, PathError> {
     let mut pids = Vec::new();
-    for app in APPS.iter() {
+    for app in apps {
         let running = copies(app).map_err(|error| {
             PathError::Shims(format!(
                 "cannot list the running copies of {}: {error}",
@@ -518,13 +537,14 @@ mod tests {
     fn only_copies_started_on_the_path_keep_the_route() {
         let copy = |pid, launch| RunningCopy {
             id: apps::CopyId { pid, started: 1 },
-            app: "foo",
+            app: "foo".into(),
             launch,
         };
         let paths =
             |ids: &[&str]| apps::Launch::Paths(ids.iter().map(|id| id.to_string()).collect());
-        let listed = running_on_path_with(|app: &AppRow| {
-            if app.id != APPS[0].id {
+        let apps = [AppRow::discord(), AppRow::slack()];
+        let listed = running_on_path_with(&apps, |app: &AppRow| {
+            if app.id != "discord" {
                 return Ok(Vec::new());
             }
             Ok(vec![
@@ -534,7 +554,8 @@ mod tests {
                 copy(4, apps::Launch::Unreadable("denied".into())),
             ])
         });
-        let unlisted = running_on_path_with(|_: &AppRow| Err(CensusError::Io("no proc".into())));
+        let unlisted =
+            running_on_path_with(&apps, |_: &AppRow| Err(CensusError::Io("no proc".into())));
 
         assert_eq!(listed, Ok(vec![1, 3]));
         assert!(matches!(unlisted, Err(PathError::Shims(reason)) if reason.contains("no proc")));

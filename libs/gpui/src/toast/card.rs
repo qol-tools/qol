@@ -128,34 +128,106 @@ fn detail_words(message: &SharedString) -> SharedString {
     }
 }
 
+fn framed_height(toast: &Toast, detail_lines: usize) -> f32 {
+    words_height(toast, detail_lines) + 2.0 * qol_theme::LINE
+}
+
+fn body_height(framed: f32) -> f32 {
+    use qol_theme::toast::{HEIGHT, HEIGHT_STEP};
+    ((framed / HEIGHT_STEP).ceil() * HEIGHT_STEP).max(HEIGHT)
+}
+
 /// The card's height for its words: the source line, the title, the detail
 /// lines, the window's border and the button bar, never less than the
 /// resting card.
 pub(super) fn fit_height(toast: &Toast, detail_lines: usize) -> f32 {
-    use qol_theme::toast::{ACTION_BAR, HEIGHT, HEIGHT_STEP};
-    let framed = words_height(toast, detail_lines) + 2.0 * qol_theme::LINE;
-    let body = ((framed / HEIGHT_STEP).ceil() * HEIGHT_STEP).max(HEIGHT);
+    let body = body_height(framed_height(toast, detail_lines));
     if toast.actions.is_empty() {
         body
     } else {
-        body + ACTION_BAR
+        body + qol_theme::toast::ACTION_BAR
     }
 }
 
-pub(super) fn measured_height(toast: &Toast, window: &mut Window) -> f32 {
-    let lines = if toast.message.is_empty() || toast.message_is_path {
-        1
+fn weighted_face(style: TextStyle) -> Font {
+    let spec = style.spec();
+    let mut face = font(spec.face.family());
+    face.weight = FontWeight(f32::from(spec.weight));
+    face
+}
+
+fn wrapped(window: &mut Window, text: &str, style: TextStyle, width: f32) -> usize {
+    crate::text::wrapped_line_count(window, text, weighted_face(style), style.spec().size, width)
+}
+
+fn extra_height(
+    title_lines: usize,
+    detail_lines: usize,
+    detail_shown: usize,
+    detail_style: TextStyle,
+) -> f32 {
+    let beyond = |lines: usize, shown: usize| lines.saturating_sub(shown) as f32;
+    (line_of(TextStyle::Title) * beyond(title_lines, 1)
+        + line_of(detail_style) * beyond(detail_lines, detail_shown))
+    .min(super::pile::GROWTH_MAX)
+}
+
+pub(super) struct Measure {
+    pub height: f32,
+    pub extra: f32,
+    pub slack: f32,
+}
+
+pub(super) fn measure(toast: &Toast, window: &mut Window, reveals: bool) -> Measure {
+    let (style, shown, text) = if toast.message_is_path {
+        (TextStyle::Code, 1, file_name(&toast.message))
     } else {
-        let spec = TextStyle::Detail.spec();
-        crate::text::wrapped_line_count(
-            window,
-            &detail_words(&toast.message),
-            font(spec.face.family()),
-            spec.size,
-            detail_width(toast),
+        (
+            TextStyle::Detail,
+            DETAIL_LINES,
+            detail_words(&toast.message),
         )
     };
-    fit_height(toast, lines)
+    let width = detail_width(toast);
+    let measured = !toast.message.is_empty() && (reveals || !toast.message_is_path);
+    let detail_lines = if measured {
+        wrapped(window, &text, style, width)
+    } else {
+        1
+    };
+    let framed = framed_height(toast, detail_lines);
+    let extra = if reveals {
+        let title_lines = wrapped(window, &toast.title, TextStyle::Title, width);
+        extra_height(title_lines, detail_lines, shown, style)
+    } else {
+        0.0
+    };
+    Measure {
+        height: fit_height(toast, detail_lines),
+        extra,
+        slack: body_height(framed) - framed,
+    }
+}
+
+pub(super) fn banner_extra(toast: &Toast, window: &mut Window, width: f32) -> f32 {
+    let value = toast.value.as_ref().map_or("", |value| value.as_ref());
+    let (_, value, _) = split_value(&toast.title, Some(value));
+    let title_lines = if value.is_empty() {
+        wrapped(window, &toast.title, TextStyle::Title, width)
+    } else {
+        1
+    };
+    let detail_lines = if toast.message.is_empty() {
+        1
+    } else {
+        wrapped(
+            window,
+            &detail_words(&toast.message),
+            TextStyle::Detail,
+            width,
+        )
+    };
+    extra_height(title_lines, detail_lines, 1, TextStyle::Detail)
 }
 
 pub(super) fn lone(row: &SlabSnapshotRow, host: Option<Host>, now: Instant) -> Div {
@@ -169,6 +241,7 @@ pub(super) fn lone(row: &SlabSnapshotRow, host: Option<Host>, now: Instant) -> D
                 content: 1.0,
                 interactive: host.is_some(),
                 age: age_label(now.saturating_duration_since(row.created)),
+                full_text: None,
             },
             kit,
             host,
@@ -185,6 +258,7 @@ pub(super) struct Banner {
     pub rule: f32,
     pub cool: f32,
     pub roll: Option<Roll>,
+    pub wrap: bool,
 }
 
 pub(super) struct Roll {
@@ -199,6 +273,7 @@ pub(super) fn message(row: &SlabSnapshotRow, banner: Banner, kit: Kit, host: Opt
         content: banner.content,
         interactive: host.is_some(),
         age: String::new(),
+        full_text: None,
     };
     let mut words = div()
         .w_full()
@@ -210,15 +285,18 @@ pub(super) fn message(row: &SlabSnapshotRow, banner: Banner, kit: Kit, host: Opt
         .px(px(qol_theme::toast::CLOSE))
         .child(banner_title(row, &banner, ground));
     if !row.toast.message.is_empty() {
-        words = words.child(
-            div()
-                .w_full()
-                .text_center()
-                .text_scaled(TextStyle::Detail, 1.0)
-                .text_color(rgb(ground.soft))
-                .truncate()
-                .child(row.toast.message.clone()),
-        );
+        let detail = div()
+            .w_full()
+            .text_center()
+            .text_scaled(TextStyle::Detail, 1.0)
+            .text_color(rgb(ground.soft));
+        words = words.child(if banner.wrap {
+            detail
+                .clamps(usize::MAX)
+                .child(detail_words(&row.toast.message))
+        } else {
+            detail.truncate().child(row.toast.message.clone())
+        });
     }
     let body = div()
         .size_full()
@@ -251,13 +329,17 @@ fn banner_title(row: &SlabSnapshotRow, banner: &Banner, ground: Ground) -> Div {
     let (before, value, after) =
         split_value(title, row.toast.value.as_ref().map(|value| value.as_ref()));
     if value.is_empty() {
-        return div()
+        let line = div()
             .w_full()
             .text_center()
             .text_scaled(TextStyle::Title, 1.0)
-            .text_color(lit)
-            .truncate()
-            .child(SharedString::from(title.to_string()));
+            .text_color(lit);
+        let line = if banner.wrap {
+            line.clamps(usize::MAX)
+        } else {
+            line.truncate()
+        };
+        return line.child(SharedString::from(title.to_string()));
     }
     let rolling = banner.roll.as_ref().filter(|roll| roll.progress < 1.0);
     let value_chars = rolled(
@@ -345,6 +427,7 @@ pub(super) struct CardParts {
     pub content: f32,
     pub interactive: bool,
     pub age: String,
+    pub full_text: Option<f32>,
 }
 
 pub(super) fn content(
@@ -477,6 +560,16 @@ fn source_line(row: &SlabSnapshotRow, parts: &CardParts, ground: Ground) -> Div 
 
 fn text_column(row: &SlabSnapshotRow, parts: &CardParts, ground: Ground, kit: Kit) -> Div {
     let scale = parts.scale;
+    let full = parts.full_text;
+    let title = div()
+        .w_full()
+        .text_scaled(TextStyle::Title, scale)
+        .text_color(rgb(ground.ink));
+    let title = if full.is_some() {
+        title.clamps(usize::MAX)
+    } else {
+        title.truncate()
+    };
     let column = div()
         .flex_grow()
         .min_w_0()
@@ -484,36 +577,42 @@ fn text_column(row: &SlabSnapshotRow, parts: &CardParts, ground: Ground, kit: Ki
         .h_full()
         .flex()
         .flex_col()
-        .justify_center()
         .gap(px(qol_theme::SPACE_STACK * scale))
         .py(px(qol_theme::SPACE_CELL * scale))
         .pr(px(qol_theme::toast::CLOSE * scale))
+        .map(|column| match full {
+            Some(slack) => column
+                .justify_start()
+                .pt(px((qol_theme::SPACE_CELL + slack / 2.0) * scale)),
+            None => column.justify_center(),
+        })
         .child(source_line(row, parts, ground))
-        .child(
-            div()
-                .w_full()
-                .text_scaled(TextStyle::Title, scale)
-                .truncate()
-                .text_color(rgb(ground.ink))
-                .child(row.toast.title.clone()),
-        );
+        .child(title.child(row.toast.title.clone()));
     if row.toast.message.is_empty() {
         return column;
     }
     let opens = parts.interactive && row.toast.activation.is_some();
     let detail = |ink: u32| {
         if row.toast.message_is_path {
-            div()
+            let line = div()
                 .w_full()
                 .text_scaled(TextStyle::Code, scale)
-                .truncate()
-                .text_color(rgb(ink))
-                .child(file_name(&row.toast.message))
+                .text_color(rgb(ink));
+            let line = if full.is_some() {
+                line.clamps(usize::MAX)
+            } else {
+                line.truncate()
+            };
+            line.child(file_name(&row.toast.message))
         } else {
             div()
                 .w_full()
                 .text_scaled(TextStyle::Detail, scale)
-                .clamps(DETAIL_LINES)
+                .clamps(if full.is_some() {
+                    usize::MAX
+                } else {
+                    DETAIL_LINES
+                })
                 .text_color(rgb(ink))
                 .child(detail_words(&row.toast.message))
         }
@@ -689,8 +788,13 @@ pub(super) fn card_id(id: RowId) -> (&'static str, u64) {
 mod tests {
     use std::time::Duration;
 
-    use super::{age_label, detail_words, fit_height, tone_ground, words_height};
+    use super::{
+        age_label, body_height, detail_words, extra_height, fit_height, framed_height, line_of,
+        tone_ground, words_height, DETAIL_LINES,
+    };
+    use crate::toast::pile::GROWTH_MAX;
     use crate::toast::{Toast, ToastLayout, ToastTone};
+    use qol_theme::TextStyle;
 
     #[test]
     fn a_card_is_as_tall_as_its_words_and_never_below_the_resting_card() {
@@ -717,6 +821,53 @@ mod tests {
         );
         let asking = plain.action("Open", |_| Ok(()));
         assert_eq!(fit_height(&asking, 1), short + qol_theme::toast::ACTION_BAR);
+    }
+
+    #[test]
+    fn a_banner_grows_by_the_lines_it_adds_and_never_past_its_cap() {
+        let banner = |title, detail| extra_height(title, detail, 1, TextStyle::Detail);
+        assert_eq!(banner(1, 1), 0.0);
+        assert_eq!(banner(0, 0), 0.0);
+        assert_eq!(banner(1, 3), 2.0 * line_of(TextStyle::Detail));
+        assert_eq!(banner(2, 1), line_of(TextStyle::Title));
+        assert_eq!(
+            banner(2, 3),
+            line_of(TextStyle::Title) + 2.0 * line_of(TextStyle::Detail)
+        );
+        assert_eq!(banner(1, 500), GROWTH_MAX);
+    }
+
+    #[test]
+    fn a_corner_card_grows_only_by_the_lines_beyond_those_it_already_shows() {
+        let card = |title, detail| extra_height(title, detail, DETAIL_LINES, TextStyle::Detail);
+        assert_eq!(card(1, 1), 0.0);
+        assert_eq!(card(1, 2), 0.0);
+        assert_eq!(card(1, 3), line_of(TextStyle::Detail));
+        assert_eq!(card(2, 2), line_of(TextStyle::Title));
+        assert_eq!(
+            card(3, 5),
+            2.0 * line_of(TextStyle::Title) + 3.0 * line_of(TextStyle::Detail)
+        );
+        assert_eq!(card(1, 500), GROWTH_MAX);
+        assert_eq!(
+            extra_height(1, 3, 1, TextStyle::Code),
+            2.0 * line_of(TextStyle::Code)
+        );
+        assert_eq!(extra_height(1, 1, 1, TextStyle::Code), 0.0);
+    }
+
+    #[test]
+    fn the_slack_under_the_resting_words_is_what_the_height_step_rounds_up() {
+        let toast = Toast::new("title", "detail", ToastLayout::default());
+        for lines in 1..=DETAIL_LINES {
+            let framed = framed_height(&toast, lines);
+            let slack = body_height(framed) - framed;
+            assert!(slack >= 0.0, "{lines}");
+            assert!((framed + slack - fit_height(&toast, lines)).abs() < 0.001);
+            if framed >= qol_theme::toast::HEIGHT {
+                assert!(slack < qol_theme::toast::HEIGHT_STEP, "{lines}");
+            }
+        }
     }
 
     #[test]

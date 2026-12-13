@@ -1,84 +1,105 @@
 use std::collections::BTreeSet;
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use qol_platform::CaptureRecipe;
+use qol_sync::Mutex;
 
 mod platform;
+mod store;
 
 pub const PATHS_VAR: &str = "QOL_PERFORMANCE_PATHS";
 
 const PATH_SEPARATOR: &str = ",";
+
+static REFRESH: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PathId(pub &'static str);
 
 pub const GPU_CAPTURE: PathId = PathId("gpu_capture");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Evidence {
-    Verified,
-    Unverified,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppRow {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub command: &'static str,
-    pub process: &'static str,
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub process: String,
     pub recipe: CaptureRecipe,
-    pub paths: &'static [PathId],
-    pub evidence: Evidence,
+    pub paths: Vec<PathId>,
 }
 
-pub static APPS: [AppRow; 4] = [
-    AppRow {
-        id: "discord",
-        name: "Discord",
-        command: "discord",
-        process: "Discord",
-        recipe: CaptureRecipe::OzoneSwitch,
-        paths: &[GPU_CAPTURE],
-        evidence: Evidence::Verified,
-    },
-    AppRow {
-        id: "slack",
-        name: "Slack",
-        command: "slack",
-        process: "slack",
-        recipe: CaptureRecipe::OzoneSwitch,
-        paths: &[GPU_CAPTURE],
-        evidence: Evidence::Unverified,
-    },
-    AppRow {
-        id: "google-chrome",
-        name: "Google Chrome",
-        command: "google-chrome-stable",
-        process: "chrome",
-        recipe: CaptureRecipe::OzoneSwitch,
-        paths: &[GPU_CAPTURE],
-        evidence: Evidence::Unverified,
-    },
-    AppRow {
-        id: "chromium",
-        name: "Chromium",
-        command: "chromium",
-        process: "chromium",
-        recipe: CaptureRecipe::OzoneSwitch,
-        paths: &[GPU_CAPTURE],
-        evidence: Evidence::Unverified,
-    },
-];
-
-pub fn row(id: &str) -> Option<&'static AppRow> {
-    APPS.iter().find(|row| row.id == id)
+pub fn row(id: &str) -> Option<AppRow> {
+    remembered().into_iter().find(|row| row.id == id)
 }
 
-pub fn by_command(command: &str) -> Option<&'static AppRow> {
-    APPS.iter().find(|row| row.command == command)
+pub fn by_command(command: &str) -> Option<AppRow> {
+    remembered()
+        .into_iter()
+        .find(|row| row.command_name() == command)
+}
+
+pub fn remembered() -> Vec<AppRow> {
+    store_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| store::parse(&text))
+        .unwrap_or_default()
+}
+
+pub fn refresh(changed: impl Fn(&AppRow) -> bool) -> Result<Vec<AppRow>, CensusError> {
+    let _turn = REFRESH.lock();
+    let stored = remembered();
+    let seen = platform::detect()?;
+    let merged = store::merge(stored.clone(), seen, |app| {
+        platform::entry_listed(app) || changed(app)
+    });
+    if merged != stored {
+        remember(&merged);
+    }
+    Ok(merged)
+}
+
+fn store_path() -> Option<PathBuf> {
+    platform::store_dir().map(|dir| dir.join(store::FILE))
+}
+
+fn remember(apps: &[AppRow]) {
+    let Some(path) = store_path() else {
+        log::warn!("the apps seen so far are not kept: no folder for the plugin state");
+        return;
+    };
+    if let Err(error) = qol_fs::atomic_write(&path, store::render(apps).as_bytes()) {
+        log::warn!(
+            "cannot keep the apps seen so far at {}: {error}",
+            path.display()
+        );
+    }
 }
 
 impl AppRow {
+    pub fn detected(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        command: impl Into<String>,
+        process: impl Into<String>,
+    ) -> AppRow {
+        AppRow {
+            id: id.into(),
+            name: name.into(),
+            command: command.into(),
+            process: process.into(),
+            recipe: CaptureRecipe::OzoneSwitch,
+            paths: vec![GPU_CAPTURE],
+        }
+    }
+
+    pub fn command_name(&self) -> &str {
+        Path::new(&self.command)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(&self.command)
+    }
+
     pub fn paths_value(&self) -> String {
         self.paths
             .iter()
@@ -119,7 +140,7 @@ impl Launch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunningCopy {
     pub id: CopyId,
-    pub app: &'static str,
+    pub app: String,
     pub launch: Launch,
 }
 
@@ -150,66 +171,51 @@ pub fn still_runs(copy: CopyId) -> bool {
 }
 
 #[cfg(test)]
+impl AppRow {
+    pub(crate) fn discord() -> AppRow {
+        AppRow::detected("discord", "Discord", "/usr/bin/discord", "Discord")
+    }
+
+    pub(crate) fn slack() -> AppRow {
+        AppRow::detected("slack", "Slack", "/usr/bin/slack", "slack")
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn every_row_names_a_bare_command_and_a_unique_id() {
-        for (index, app) in APPS.iter().enumerate() {
-            assert!(!app.id.is_empty(), "row: {app:?}");
-            assert!(!app.name.is_empty(), "row: {app:?}");
-            assert!(!app.process.is_empty(), "row: {app:?}");
-            assert!(!app.paths.is_empty(), "row: {app:?}");
-            for word in [app.id, app.command] {
-                assert!(!word.is_empty(), "row: {app:?}");
-                assert!(!word.contains(['/', ' ', '\'', '"', ',']), "row: {app:?}");
-                assert!(!word.starts_with('-'), "row: {app:?}");
-            }
-            assert_eq!(
-                APPS.iter().position(|other| other.id == app.id),
-                Some(index),
-                "row: {app:?}"
-            );
-            assert_eq!(
-                APPS.iter().position(|other| other.command == app.command),
-                Some(index),
-                "row: {app:?}"
-            );
-            assert_eq!(row(app.id), Some(app), "row: {app:?}");
-            assert_eq!(by_command(app.command), Some(app), "row: {app:?}");
-        }
+    fn a_detected_app_takes_the_faster_path_by_the_ozone_switch() {
+        let app = AppRow::discord();
+
+        assert_eq!(app.recipe, CaptureRecipe::OzoneSwitch);
+        assert_eq!(app.paths, vec![GPU_CAPTURE]);
+        assert_eq!(app.paths_value(), "gpu_capture");
     }
 
     #[test]
-    fn only_discord_is_verified() {
-        for app in APPS.iter() {
-            let expected = if app.id == "discord" {
-                Evidence::Verified
-            } else {
-                Evidence::Unverified
-            };
-            assert_eq!(app.evidence, expected, "row: {app:?}");
-        }
-    }
+    fn the_command_name_is_the_file_name_of_the_command() {
+        let cases = [
+            ("/usr/bin/discord", "discord"),
+            ("/usr/share/code/code", "code"),
+            ("slack", "slack"),
+            ("/opt/My App/my-app", "my-app"),
+        ];
+        for (command, name) in cases {
+            let app = AppRow::detected("id", "Name", command, "proc");
 
-    #[test]
-    fn an_id_or_command_outside_the_table_has_no_row() {
-        for word in ["", "Discord", "discord ", "foo", "/usr/bin/discord"] {
-            assert_eq!(row(word), None, "id: {word:?}");
-            assert_eq!(by_command(word), None, "command: {word:?}");
+            assert_eq!(app.command_name(), name, "command: {command}");
         }
-        assert_eq!(row("google-chrome-stable"), None);
-        assert_eq!(by_command("google-chrome"), None);
     }
 
     #[test]
     fn the_paths_value_lists_every_path_id_comma_separated() {
         let two = AppRow {
-            paths: &[GPU_CAPTURE, PathId("other")],
-            ..APPS[0]
+            paths: vec![GPU_CAPTURE, PathId("other")],
+            ..AppRow::discord()
         };
 
-        assert_eq!(APPS[0].paths_value(), "gpu_capture");
         assert_eq!(two.paths_value(), "gpu_capture,other");
     }
 

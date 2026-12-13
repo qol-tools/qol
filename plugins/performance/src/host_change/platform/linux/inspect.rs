@@ -55,7 +55,7 @@ impl Drift {
 pub(super) fn inspect(app: &AppRow) -> Inspection {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let Some(launcher) = find(app.command, &path, home.as_deref()) else {
+    let Some(launcher) = launcher_of(&app.command, &path, home.as_deref()) else {
         return Inspection::Unavailable(format!(
             "{} is not installed in a system folder.",
             app.name
@@ -128,6 +128,15 @@ fn standing(launcher: &Path, real: &Path) -> Standing {
         .map_or(Standing::Drifted(Drift::WrapperEdited), Standing::Intact)
 }
 
+fn launcher_of(command: &str, search: &OsStr, home: Option<&Path>) -> Option<PathBuf> {
+    if !Path::new(command).is_absolute() {
+        return find(command, search, home);
+    }
+    Some(PathBuf::from(command))
+        .filter(|candidate| fs::symlink_metadata(candidate).is_ok())
+        .filter(|candidate| candidate.to_str().is_some())
+}
+
 fn find(command: &str, search: &OsStr, home: Option<&Path>) -> Option<PathBuf> {
     std::env::split_paths(search)
         .filter(|dir| dir.is_absolute())
@@ -175,6 +184,27 @@ mod tests {
         assert_eq!(find("app", &search(&[&mine]), Some(&home)), None);
         assert_eq!(find("missing", &search(&[&system]), Some(&home)), None);
         assert_eq!(find("app", &search(&[&mine]), None), Some(mine.join("app")));
+    }
+
+    #[test]
+    fn an_absolute_command_is_the_launcher_where_it_stands_and_a_bare_one_is_searched() {
+        let root = tempfile::tempdir().unwrap();
+        let system = root.path().join("usr-bin");
+        fs::create_dir_all(&system).unwrap();
+        fs::write(system.join("app"), "x").unwrap();
+        let named = system.join("app");
+        let elsewhere = search(&[root.path()]);
+
+        assert_eq!(
+            launcher_of(named.to_str().unwrap(), &elsewhere, None),
+            Some(named.clone())
+        );
+        assert_eq!(
+            launcher_of(system.join("gone").to_str().unwrap(), &elsewhere, None),
+            None
+        );
+        assert_eq!(launcher_of("app", &search(&[&system]), None), Some(named));
+        assert_eq!(launcher_of("app", &elsewhere, None), None);
     }
 
     #[test]

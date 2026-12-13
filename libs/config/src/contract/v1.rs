@@ -308,6 +308,17 @@ pub struct RowToggleSpec {
     pub active_when: String,
     #[serde(default)]
     pub input: Option<IndexMap<String, String>>,
+    #[serde(default)]
+    pub confirm_on: Option<RowToggleConfirmSpec>,
+    #[serde(default)]
+    pub confirm_off: Option<RowToggleConfirmSpec>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct RowToggleConfirmSpec {
+    pub title: String,
+    pub detail: String,
+    pub yes: String,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -1136,6 +1147,11 @@ active_action = "disable"
 active_when = "enabled"
 input = { address = "{address}" }
 
+[field.devices.row_toggle.confirm_on]
+title = "Turn on {name}?"
+detail = "It starts using the faster path."
+yes = "Turn on"
+
 [field.managed]
 type = "string_array"
 default = []
@@ -1154,6 +1170,11 @@ hidden = true
             toggle.input.as_ref().and_then(|input| input.get("address")),
             Some(&"{address}".to_string())
         );
+        let confirm = toggle.confirm_on.as_ref().expect("confirm on");
+        assert_eq!(confirm.title, "Turn on {name}?");
+        assert_eq!(confirm.detail, "It starts using the faster path.");
+        assert_eq!(confirm.yes, "Turn on");
+        assert_eq!(toggle.confirm_off, None);
         let managed = spec.field("managed").expect("managed");
         assert_eq!(managed.hidden, Some(true));
         assert!(managed.has_stored_value());

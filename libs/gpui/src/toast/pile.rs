@@ -18,6 +18,7 @@ const LEAVE_SCALE: f32 = qol_theme::toast::LEAVE_SCALE;
 const EDGE_FLOOR: f32 = qol_theme::toast::EDGE_FLOOR;
 pub(super) const GLIDE: Motion = Motion::QUICK;
 pub(super) const LIST_STEP: f32 = CARD_HEIGHT + LIST_GAP;
+pub(super) const GROWTH_MAX: f32 = CARD_HEIGHT * 3.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Frame {
@@ -99,13 +100,45 @@ pub(super) fn edge_count(count: usize) -> usize {
     count.saturating_sub(1).min(MAX_EDGES)
 }
 
+pub(super) fn grown_height(rest: f32, extra: f32, open: f32) -> f32 {
+    rest + extra.clamp(0.0, GROWTH_MAX) * open.clamp(0.0, 1.0)
+}
+
+pub(super) fn reveals(count: usize, grow: f32, open: f32, focus: &[f32]) -> Vec<f32> {
+    let open = if count >= 2 { open } else { 0.0 };
+    let focused = |index: usize| focus.get(index).copied().unwrap_or(0.0) * open;
+    (0..count)
+        .map(|index| {
+            if index == 0 {
+                (grow * (1.0 - open)).max(focused(0))
+            } else {
+                focused(index)
+            }
+        })
+        .collect()
+}
+
+pub(super) fn grown_heights(heights: &[f32], extras: &[f32], reveals: &[f32]) -> Vec<f32> {
+    heights
+        .iter()
+        .enumerate()
+        .map(|(index, &rest)| {
+            grown_height(
+                rest,
+                extras.get(index).copied().unwrap_or(0.0),
+                reveals.get(index).copied().unwrap_or(0.0),
+            )
+        })
+        .collect()
+}
+
 pub(super) fn layout(heights: &[f32], grow: f32, open: f32, focus: &[f32], scroll: f32) -> Pile {
     let count = heights.len();
     let newest_height = heights.first().copied().unwrap_or(CARD_HEIGHT);
-    let focus_of = |index: usize| focus.get(index).copied().unwrap_or(0.0);
     let piled = count >= 2;
     let open = if piled { open } else { 0.0 };
-    let newest_scale = 1.0 + (GROW - 1.0) * (grow * (1.0 - open)).max(focus_of(0) * open);
+    let reveal = reveals(count, grow, open, focus);
+    let newest_scale = 1.0 + (GROW - 1.0) * reveal.first().copied().unwrap_or(0.0);
     let strip_height = if piled {
         STRIP_HEIGHT * newest_scale
     } else {
@@ -156,7 +189,7 @@ pub(super) fn layout(heights: &[f32], grow: f32, open: f32, focus: &[f32], scrol
             height: own_height,
         };
         listed_bottom += own_height + LIST_GAP;
-        let scale = 1.0 + (GROW - 1.0) * focus_of(index) * open;
+        let scale = 1.0 + (GROW - 1.0) * reveal[index];
         let place = resting
             .lerp(grown, grow)
             .lerp(listed, open)
@@ -701,6 +734,121 @@ mod tests {
             edge_fade(room / 2.0, room, LIST_STEP, LIST_STEP),
             1.0
         ));
+    }
+
+    fn bottom_of(pile: &Pile, index: usize) -> f32 {
+        let frame = pile.cards[index].frame;
+        pile.height - frame.top - frame.height
+    }
+
+    #[test]
+    fn a_card_grows_by_its_extra_only_as_far_as_it_is_revealed() {
+        assert_eq!(grown_height(84.0, 40.0, 0.0), 84.0);
+        assert_eq!(grown_height(84.0, 40.0, 0.5), 104.0);
+        assert_eq!(grown_height(84.0, 40.0, 1.0), 124.0);
+        assert_eq!(grown_height(84.0, 0.0, 1.0), 84.0);
+        assert_eq!(grown_height(84.0, 1.0e6, 1.0), 84.0 + GROWTH_MAX);
+        assert_eq!(grown_height(84.0, 40.0, 2.0), 124.0);
+        assert_eq!(grown_height(84.0, 40.0, -1.0), 84.0);
+    }
+
+    #[test]
+    fn a_resting_pile_reveals_only_its_newest_card_and_an_open_list_the_focused_one() {
+        assert_eq!(reveals(3, 1.0, 0.0, &[0.0, 1.0, 1.0]), vec![1.0, 0.0, 0.0]);
+        assert_eq!(reveals(3, 0.5, 0.0, &[]), vec![0.5, 0.0, 0.0]);
+        assert_eq!(reveals(3, 1.0, 1.0, &[0.0, 1.0, 0.0]), vec![0.0, 1.0, 0.0]);
+        assert_eq!(reveals(3, 1.0, 1.0, &[1.0]), vec![1.0, 0.0, 0.0]);
+        assert_eq!(reveals(1, 1.0, 1.0, &[1.0]), vec![1.0]);
+        assert!(reveals(0, 1.0, 0.0, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_cards_beyond_a_growing_one_move_up_by_exactly_what_it_adds() {
+        let extras = [0.0, 40.0, 0.0, 0.0];
+        let heights = even(4);
+        let rest = layout(&heights, 1.0, 1.0, &[], 0.0);
+        for reveal in [0.0, 0.25, 0.5, 1.0] {
+            let shown = grown_heights(&heights, &extras, &[0.0, reveal, 0.0, 0.0]);
+            let pile = layout(&shown, 1.0, 1.0, &[], 0.0);
+            let added = 40.0 * reveal;
+            assert!(close(bottom_of(&pile, 0), bottom_of(&rest, 0)), "{reveal}");
+            assert!(close(bottom_of(&pile, 1), bottom_of(&rest, 1)), "{reveal}");
+            for index in 2..4 {
+                assert!(
+                    close(bottom_of(&pile, index), bottom_of(&rest, index) + added),
+                    "{reveal} {index}"
+                );
+            }
+            assert!(close(pile.height, rest.height + added), "{reveal}");
+        }
+    }
+
+    #[test]
+    fn the_listed_cards_keep_one_gap_between_them_while_one_is_open() {
+        let heights = [CARD_HEIGHT, 120.0, 88.0, CARD_HEIGHT];
+        let extras = [0.0, 0.0, 56.0, 0.0];
+        let shown = grown_heights(&heights, &extras, &[0.0, 0.0, 0.5, 0.0]);
+        let pile = layout(&shown, 1.0, 1.0, &[], 0.0);
+        for pair in pile.cards.windows(2) {
+            let gap = pair[0].frame.top - (pair[1].frame.top + pair[1].frame.height);
+            assert!(close(gap, LIST_GAP), "{gap}");
+        }
+        assert!(close(pile.cards[2].frame.height, 88.0 + 28.0));
+    }
+
+    #[test]
+    fn the_older_edges_ride_up_with_a_growing_newest_card() {
+        let heights = even(4);
+        let rest = layout(&heights, 1.0, 0.0, &[], 0.0);
+        let shown = grown_heights(&heights, &[60.0, 0.0, 0.0, 0.0], &reveals(4, 1.0, 0.0, &[]));
+        let pile = layout(&shown, 1.0, 0.0, &[], 0.0);
+        let rise = 60.0 * GROW;
+        assert!(close(
+            pile.cards[0].frame.height,
+            (CARD_HEIGHT + 60.0) * GROW
+        ));
+        for index in 1..4 {
+            assert!(close(
+                pile.cards[0].frame.top - pile.cards[index].frame.top,
+                rest.cards[0].frame.top - rest.cards[index].frame.top
+            ));
+        }
+        assert!(close(pile.height, rest.height + rise));
+        assert!(close(bottom_of(&pile, 0), bottom_of(&rest, 0)));
+        let band = pile.band.unwrap();
+        assert!(close(band.top, 0.0), "the words row stays the window top");
+    }
+
+    #[test]
+    fn the_window_still_bounds_every_visible_part_with_a_grown_card() {
+        let heights = even(5);
+        let extras = [90.0, 0.0, 70.0, 0.0, 0.0];
+        for (grow, open, focus) in [
+            (0.5, 0.0, [0.0; 5]),
+            (1.0, 0.0, [0.0; 5]),
+            (1.0, 0.5, [0.0, 0.0, 1.0, 0.0, 0.0]),
+            (1.0, 1.0, [0.0, 0.0, 1.0, 0.0, 0.0]),
+        ] {
+            let shown = grown_heights(&heights, &extras, &reveals(5, grow, open, &focus));
+            let pile = layout(&shown, grow, open, &focus, 0.0);
+            for card in pile.cards.iter().filter(|card| card.opacity > 0.0) {
+                let frame = card.frame;
+                assert!(frame.left >= -0.01 && frame.top >= -0.01, "{grow} {open}");
+                assert!(frame.left + frame.width <= pile.width + 0.01);
+                assert!(frame.top + frame.height <= pile.height + 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_that_shows_everything_leaves_the_pile_as_it_was() {
+        let heights = even(3);
+        let shown = grown_heights(&heights, &[0.0; 3], &reveals(3, 1.0, 0.0, &[]));
+        assert_eq!(shown, heights);
+        assert_eq!(
+            layout(&shown, 1.0, 0.0, &[], 0.0),
+            layout(&heights, 1.0, 0.0, &[], 0.0)
+        );
     }
 
     #[test]
