@@ -345,7 +345,7 @@ mod tests {
         let nothing = resolves(&[("/usr/bin/sudo", "/usr/bin/sudo")]);
         let exe = Path::new("/home/a/.config/discord/app-1.0.1/Discord");
 
-        assert_eq!(identify(&[mine.clone()], exe, &nothing), None);
+        assert_eq!(identify(std::slice::from_ref(&mine), exe, &nothing), None);
         assert_eq!(
             identify(
                 &[mine, entry("discord", Some("/usr/bin/discord"), None)],
