@@ -884,6 +884,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn start_takes_the_real_program_before_the_separator() {
         let request = |real: Option<&str>, args: &[&str]| {
@@ -931,6 +932,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_system_launcher_call_with_the_real_program_bypasses_the_command_parser() {
         let args = os_strings(&["start", "app", "--real", "/a/app.qol-real", "--", "help"]);
