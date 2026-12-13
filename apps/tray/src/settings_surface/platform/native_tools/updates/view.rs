@@ -61,6 +61,27 @@ enum PageRow {
     PullRequestBuild(BuildRow),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PageTryOutcome {
+    Idle,
+    Wait,
+    AskTray,
+    Failed(String),
+    Done,
+}
+
+fn page_try_outcome(trying: Option<u64>, job: Option<&Job>) -> PageTryOutcome {
+    let Some(number) = trying else {
+        return PageTryOutcome::Idle;
+    };
+    match job {
+        Some(Job::Getting { number: getting }) if *getting == number => PageTryOutcome::Wait,
+        Some(Job::NeedsTray { number: needs }) if *needs == number => PageTryOutcome::AskTray,
+        Some(Job::Failed { message }) => PageTryOutcome::Failed(message.clone()),
+        _ => PageTryOutcome::Done,
+    }
+}
+
 type Fold = Option<(usize, String)>;
 
 struct Card {
@@ -166,6 +187,7 @@ pub(super) struct UpdatesView {
     last_render: Option<Instant>,
     poll_skipped: bool,
     reloading: bool,
+    trying: Option<u64>,
     card: Option<Card>,
     closing: Option<Card>,
     question_closing: Option<SettingsQuestion<TrayAnswer>>,
@@ -199,6 +221,7 @@ impl UpdatesView {
             last_render: None,
             poll_skipped: false,
             reloading: false,
+            trying: None,
             card: None,
             closing: None,
             question_closing: None,
@@ -309,6 +332,20 @@ impl UpdatesView {
             .as_ref()
             .and_then(|snapshot| snapshot.pull_request_build.clone());
         let Some(card) = self.card.as_mut() else {
+            match page_try_outcome(self.trying, job.as_ref()) {
+                PageTryOutcome::Idle | PageTryOutcome::Wait => {}
+                PageTryOutcome::AskTray => {
+                    self.trying = None;
+                    self.open_card(cx);
+                }
+                PageTryOutcome::Failed(message) => {
+                    self.trying = None;
+                    self.fail(&message, cx);
+                }
+                PageTryOutcome::Done => {
+                    self.trying = None;
+                }
+            }
             return;
         };
         if card.question.as_ref().is_some_and(SettingsQuestion::busy) {
@@ -473,6 +510,7 @@ impl UpdatesView {
     }
 
     fn open_card(&mut self, cx: &mut Context<Self>) {
+        self.trying = None;
         self.mark = deck::row_mark(&self.row_bounds, self.selected, self.body_bounds.get());
         self.closing = None;
         self.card = Some(Card::new());
@@ -664,6 +702,15 @@ impl UpdatesView {
         let Some(action) = rows.get(self.selected).and_then(PageRow::action).cloned() else {
             return;
         };
+        if let RowAction::TryPullRequest(number) = action {
+            if self.needs_tray() == Some(number) {
+                self.open_card(cx);
+                return;
+            }
+            if !self.pending {
+                self.trying = Some(number);
+            }
+        }
         self.run_action(action, cx);
     }
 
@@ -715,6 +762,7 @@ impl UpdatesView {
     }
 
     fn stop_trying(&mut self) {
+        self.trying = None;
         if let Some(card) = self.card.as_mut() {
             card.trying = None;
             if let Some(question) = card.question.as_mut() {
@@ -1583,5 +1631,35 @@ mod tests {
                 "index={index}"
             );
         }
+    }
+
+    #[test]
+    fn page_try_outcome_tracks_summary_initiated_pr_updates() {
+        assert_eq!(
+            page_try_outcome(None, Some(&Job::NeedsTray { number: 720 })),
+            PageTryOutcome::Idle
+        );
+        assert_eq!(
+            page_try_outcome(Some(720), Some(&Job::Getting { number: 720 })),
+            PageTryOutcome::Wait
+        );
+        assert_eq!(
+            page_try_outcome(Some(720), Some(&Job::NeedsTray { number: 720 })),
+            PageTryOutcome::AskTray
+        );
+        assert_eq!(
+            page_try_outcome(
+                Some(720),
+                Some(&Job::Failed {
+                    message: "boom".to_string()
+                })
+            ),
+            PageTryOutcome::Failed("boom".to_string())
+        );
+        assert_eq!(page_try_outcome(Some(720), None), PageTryOutcome::Done);
+        assert_eq!(
+            page_try_outcome(Some(720), Some(&Job::NeedsTray { number: 999 })),
+            PageTryOutcome::Done
+        );
     }
 }
