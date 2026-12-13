@@ -6,6 +6,7 @@ use crate::host_change::{ChangeError, ChangeState, Prepared, Undone};
 use self::inspect::{inspect, Drift, Inspection, Standing};
 use self::script::real_path;
 
+mod digest;
 mod dpkg;
 mod inspect;
 mod mount;

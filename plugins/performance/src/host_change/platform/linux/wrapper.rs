@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::host_change::digest::sha256_hex;
+use super::digest::sha256_hex;
 use crate::host_change::ChangeError;
 
 const SHEBANG: &str = "#!/bin/sh\n";

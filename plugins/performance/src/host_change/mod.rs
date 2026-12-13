@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 
 use crate::apps::{self, AppRow, CensusError, CopyId, Launch};
 
-mod digest;
 mod platform;
 mod restart;
 

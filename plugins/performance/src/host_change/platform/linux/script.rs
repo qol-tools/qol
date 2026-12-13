@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use qol_host_fixes::elevation::PrivilegedExit;
 
-use crate::host_change::digest::sha256_hex;
+use super::digest::sha256_hex;
 use crate::host_change::{ChangeError, Undone};
 
 pub(super) type Run<'a> = &'a dyn Fn(&str, &str, &[String]) -> anyhow::Result<()>;
