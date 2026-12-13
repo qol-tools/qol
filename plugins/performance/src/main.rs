@@ -51,6 +51,21 @@ mod tests {
             .any(|action| action.id == "settings"));
     }
 
+    #[test]
+    fn every_action_the_daemon_takes_is_in_the_manifest_catalog() {
+        let catalog = manifest().executable_action_ids();
+        let runtime = include_str!("../qol-runtime.toml");
+        let declared: Vec<&str> = runtime
+            .lines()
+            .filter_map(|line| line.strip_prefix("[action."))
+            .filter_map(|rest| rest.strip_suffix(']'))
+            .collect();
+        assert!(!declared.is_empty());
+        for action in declared {
+            assert!(catalog.contains(action), "action: {action}");
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_settings_contract_validates_with_its_runtime() {

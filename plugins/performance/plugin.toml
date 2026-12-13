@@ -23,6 +23,22 @@ kind = "settings"
 picture = "gear"
 args = ["settings"]
 
+[action.open_settings]
+label = "Open Performance Settings"
+args = ["settings"]
+
+[action.turn_on]
+label = "Turn On the Faster Path"
+args = ["turn_on"]
+
+[action.confirm_turn_on]
+label = "Confirm the Faster Path"
+args = ["confirm_turn_on"]
+
+[action.turn_off]
+label = "Turn Off the Faster Path"
+args = ["turn_off"]
+
 [daemon]
 enabled = true
 command = "qol-performance"
