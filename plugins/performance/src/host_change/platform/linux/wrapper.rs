@@ -4,7 +4,7 @@ use crate::host_change::digest::sha256_hex;
 use crate::host_change::ChangeError;
 
 const SHEBANG: &str = "#!/bin/sh\n";
-const MARKER: &str = "# qol-performance-wrapper sha256:";
+const MARKER: &str = "# qol-performance-wrapper v2 sha256:";
 
 pub(super) fn render(
     plugin_binary: &Path,
@@ -71,7 +71,7 @@ mod tests {
     #[test]
     fn the_starter_is_plain_sh_that_falls_back_to_the_real_launcher() {
         let text = rendered();
-        assert!(text.starts_with("#!/bin/sh\n# qol-performance-wrapper sha256:"));
+        assert!(text.starts_with("#!/bin/sh\n# qol-performance-wrapper v2 sha256:"));
         assert!(text.contains(
             "if [ \"$(id -u)\" != 0 ] && [ -x '/opt/qol/performance' ] && [ -O '/opt/qol/performance' ] && [ -z \"$(find '/opt/qol/performance' -maxdepth 0 -perm /022 2>/dev/null)\" ]; then\n"
         ));
