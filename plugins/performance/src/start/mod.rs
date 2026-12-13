@@ -523,7 +523,10 @@ mod tests {
         };
         let paths =
             |ids: &[&str]| apps::Launch::Paths(ids.iter().map(|id| id.to_string()).collect());
-        let listed = running_on_path_with(|_: &AppRow| {
+        let listed = running_on_path_with(|app: &AppRow| {
+            if app.id != APPS[0].id {
+                return Ok(Vec::new());
+            }
             Ok(vec![
                 copy(1, paths(&["gpu_capture"])),
                 copy(2, paths(&[])),

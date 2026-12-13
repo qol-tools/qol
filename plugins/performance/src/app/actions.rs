@@ -103,7 +103,8 @@ struct Busy(&'static str);
 
 impl Busy {
     fn take(app: &AppRow) -> Option<Busy> {
-        BUSY.lock().insert(app.id).then_some(Busy(app.id))
+        let taken = BUSY.lock().insert(app.id);
+        taken.then(|| Busy(app.id))
     }
 }
 
