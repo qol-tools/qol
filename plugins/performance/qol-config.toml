@@ -14,7 +14,7 @@ section = "categories"
 
 [section.apps]
 label = "Detected apps"
-description = "Turning this on changes how the app starts. Turn it off to restore its usual startup."
+description = "Your choices apply each time these apps start."
 page = "screen_sharing"
 
 [field.apps]

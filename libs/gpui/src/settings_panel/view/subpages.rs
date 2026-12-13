@@ -1049,6 +1049,7 @@ mod tests {
             let slot = inline_slot_index(control, Some(needle), 0).expect("search hit");
             let item = inline_slot_item(control, None, slot).expect("same item on the page");
             assert_eq!(item.id, id);
+            assert_eq!(item.subtitle, None);
             let behavior = inline_behavior(&rows, apps, item);
             assert_eq!(behavior, InlineBehavior::Toggle(on));
             assert_eq!(behavior.hint(), Some("flip"));
@@ -1056,9 +1057,21 @@ mod tests {
             let mut question = confirm_question(&toggle, !on).expect("confirm the change");
             assert!(question.title().contains(item.label.as_str()));
             assert_eq!(question.answers()[0].label, label);
+            assert_eq!(question.answers()[1].label, "Cancel");
+            assert!(question
+                .answers()
+                .iter()
+                .all(|answer| answer.detail.is_empty()));
+            assert_eq!(question.hints().left[0].label, label.to_lowercase());
             assert_eq!(
                 question.on_key("return", None),
                 QuestionKey::Answer(FormAnswer::Confirm)
+            );
+            question.on_key("down", None);
+            assert_eq!(question.hints().left[0].label, "cancel");
+            assert_eq!(
+                question.on_key("enter", None),
+                QuestionKey::Answer(FormAnswer::Decline)
             );
         }
     }

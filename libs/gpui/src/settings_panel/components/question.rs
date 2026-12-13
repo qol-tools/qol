@@ -132,15 +132,15 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
         confirm: A,
         decline: A,
     ) -> Self {
+        let yes = yes.into();
+        let verb = yes.to_lowercase();
         Self::new(title, detail)
-            .answer(
-                SettingsAnswer::new(confirm, yes, "Goes ahead now.", "yes").tone(HintTone::Save),
-            )
+            .answer(SettingsAnswer::new(confirm, yes, "", verb).tone(HintTone::Save))
             .answer(SettingsAnswer::new(
                 decline,
-                "No",
-                "Leaves it the way it is.",
-                "no",
+                sentence(words::CANCEL),
+                "",
+                words::CANCEL,
             ))
     }
 
@@ -284,27 +284,20 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
         } else {
             answer.detail.clone()
         };
+        let detail = (!detail.is_empty()).then_some(detail);
         let label = match answer.tone {
-            HintTone::Plain => settings_label_group(answer.label.clone(), Some(detail), row, kit),
-            HintTone::Save => inked_label_group(
-                answer.label.clone(),
-                Some(detail),
-                kit.palette.success,
-                row,
-                kit,
-            ),
-            HintTone::Discard => inked_label_group(
-                answer.label.clone(),
-                Some(detail),
-                kit.palette.danger,
-                row,
-                kit,
-            ),
+            HintTone::Plain => settings_label_group(answer.label.clone(), detail, row, kit),
+            HintTone::Save => {
+                inked_label_group(answer.label.clone(), detail, kit.palette.success, row, kit)
+            }
+            HintTone::Discard => {
+                inked_label_group(answer.label.clone(), detail, kit.palette.danger, row, kit)
+            }
         };
         let end = if running {
             settings_value_group()
                 .child(settings_action_spinner((id, index), kit).size(px(SPINNER_SIZE)))
-        } else if self.busy.is_some() {
+        } else if self.busy.is_some() || answer.label.eq_ignore_ascii_case(&answer.verb) {
             settings_value_group()
         } else {
             settings_value_group().child(settings_tag(
