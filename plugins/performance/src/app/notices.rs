@@ -1,4 +1,4 @@
-use qol_plugin_daemon::notification::{self, Notification, NotificationLayout, NotificationLevel};
+use qol_plugin_daemon::notification::{self, Notification, NotificationLevel};
 
 use crate::capture_path::PathError;
 use crate::start::Notice;
@@ -33,9 +33,7 @@ pub(super) fn show(notification: &Notification) {
 pub(super) fn warning(key: String, title: String, body: String) -> Notification {
     Notification::new(title, body)
         .level(NotificationLevel::Warn)
-        .layout(NotificationLayout::banner(None))
         .key(key)
-        .until_dismissed()
 }
 
 pub(super) fn shim_toast(notice: &Notice) -> Option<Notification> {
@@ -87,7 +85,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_shim_notice_is_a_warning_kept_until_dismissed_under_its_own_key() {
+    fn a_shim_notice_is_a_timed_warning_under_its_own_key() {
         let notices = [
             Notice::ForeignShim {
                 name: "Foo".into(),
@@ -106,7 +104,8 @@ mod tests {
 
             assert_eq!(toast.level, NotificationLevel::Warn, "notice: {notice:?}");
             assert_eq!(toast.meta.key, Some(notice.key()), "notice: {notice:?}");
-            assert_eq!(toast.meta.duration_ms, Some(0), "notice: {notice:?}");
+            assert_eq!(toast.layout, None, "notice: {notice:?}");
+            assert_eq!(toast.meta.duration_ms, None, "notice: {notice:?}");
             assert!(
                 toast.body.contains(words),
                 "notice: {notice:?} body: {}",

@@ -1,10 +1,9 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
 
 use qol_plugin_daemon::daemon::ReadResult;
-use qol_plugin_daemon::notification::{Notification, NotificationLayout, NotificationLevel};
+use qol_plugin_daemon::notification::{Notification, NotificationLevel};
 use qol_runtime::protocol::DaemonRequest;
 use qol_sync::Mutex;
 use serde_json::Value;
@@ -14,7 +13,6 @@ use crate::host_change::{self, Applied, ChangeError, Undone};
 
 use super::{notices, settings};
 
-const OUTCOME_SHOWN_FOR: Duration = Duration::from_secs(10);
 const OPEN_SETTINGS_ACTION: &str = "open_settings";
 
 static BUSY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -146,9 +144,7 @@ fn turn_off(app: AppRow) {
 fn outcome(app: &AppRow, level: NotificationLevel, title: String, body: String) -> Notification {
     Notification::new(title, body)
         .level(level)
-        .layout(NotificationLayout::banner(None))
         .key(change_key(app))
-        .stay(OUTCOME_SHOWN_FOR)
 }
 
 fn copies_words(count: usize) -> String {
@@ -359,11 +355,8 @@ mod tests {
 
             assert_eq!(toast.title, title);
             assert_eq!(toast.meta.key.as_deref(), Some("change-discord"), "{title}");
-            assert_eq!(
-                toast.meta.duration_ms,
-                Some(OUTCOME_SHOWN_FOR.as_millis() as u64),
-                "{title}"
-            );
+            assert_eq!(toast.layout, None, "{title}");
+            assert_eq!(toast.meta.duration_ms, None, "{title}");
             if let Some(words) = words {
                 assert!(toast.body.contains(words), "body: {}", toast.body);
             }
