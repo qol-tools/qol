@@ -76,10 +76,7 @@ fn app_input(input: &Value, find: impl Fn(&str) -> Option<AppRow>) -> Result<App
 fn run(request: Request) -> ReadResult<()> {
     match request {
         Request::Lifecycle => ReadResult::Handled,
-        Request::Apps => ReadResult::HandledWithData(settings::app_rows(
-            &settings::known_apps(),
-            host_change::state,
-        )),
+        Request::Apps => ReadResult::HandledWithData(settings::listing()),
         Request::OpenSettings => match open_settings() {
             Ok(()) => ReadResult::Handled,
             Err(error) => {
@@ -119,6 +116,7 @@ fn in_background(app: AppRow, work: impl FnOnce(AppRow) + Send + 'static) -> Rea
         .name(format!("performance-{}", app.id))
         .spawn(move || {
             work(app);
+            settings::refresh_listing(&apps::remembered());
             drop(busy);
         });
     match spawned {

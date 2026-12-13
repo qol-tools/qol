@@ -1,3 +1,4 @@
+use qol_sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -21,6 +22,8 @@ impl Default for OfferConfig {
 pub(super) fn offers_enabled() -> bool {
     qol_runtime::plugin_config::load::<OfferConfig>().offer_faster_paths
 }
+
+static LISTING: Mutex<Option<Value>> = Mutex::new(None);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct AppListRow {
@@ -47,7 +50,20 @@ fn is_changed(app: &AppRow) -> bool {
     )
 }
 
-pub(super) fn app_rows(known: &[AppRow], state_of: impl Fn(&AppRow) -> ChangeState) -> Value {
+pub(super) fn listing() -> Value {
+    if let Some(rows) = LISTING.lock().clone() {
+        return rows;
+    }
+    refresh_listing(&known_apps())
+}
+
+pub(super) fn refresh_listing(known: &[AppRow]) -> Value {
+    let rows = app_rows(known, host_change::state);
+    *LISTING.lock() = Some(rows.clone());
+    rows
+}
+
+fn app_rows(known: &[AppRow], state_of: impl Fn(&AppRow) -> ChangeState) -> Value {
     let rows: Vec<AppListRow> = known
         .iter()
         .map(|app| app_row(app, &state_of(app)))

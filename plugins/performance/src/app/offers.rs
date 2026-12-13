@@ -49,6 +49,7 @@ fn scan(open: &mut Vec<OpenOffer>, known: &mut Vec<AppRow>) {
         notices::show(&toast);
     }
     let now = settings::known_apps();
+    settings::refresh_listing(&now);
     if now != *known {
         *known = now;
         if CLAIMED.load(Ordering::SeqCst) {
