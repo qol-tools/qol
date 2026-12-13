@@ -12,7 +12,7 @@ pub static APPS: [AppRow; 1] = [AppRow {
     command: "discord",
     name: "Discord",
     process: "Discord",
-    recipe: CaptureRecipe::SessionValue,
+    recipe: CaptureRecipe::OzoneSwitch,
 }];
 
 pub fn row(command: &str) -> Option<&'static AppRow> {
