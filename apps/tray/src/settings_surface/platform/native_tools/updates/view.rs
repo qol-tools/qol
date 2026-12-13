@@ -1479,7 +1479,8 @@ fn value_tone(tone: ValueTone) -> SettingsValueTone {
 mod tests {
     use super::super::model::{Summary, TargetRow, TargetState, UpdatesSnapshot, ValueTone};
     use super::{
-        fade_opacity, finished, navigable, nearest_navigable, rows_for, PageRow, Selection,
+        fade_opacity, finished, navigable, nearest_navigable, page_try_outcome, rows_for, Job,
+        PageRow, PageTryOutcome, Selection,
     };
     use std::collections::BTreeSet;
     use std::time::Duration;
