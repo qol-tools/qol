@@ -4,14 +4,13 @@ use std::time::Duration;
 
 use qol_plugin_daemon::notification::{Notification, NotificationLayout, NotificationLevel};
 
-use crate::apps::{self, AppRow, CensusError, CopyId, Launch, RunningCopy};
+use crate::apps::{self, AppRow, CensusError, Launch};
 use crate::host_change::{self, ChangeState};
 use crate::start::{self, Notice};
 
 use super::{actions, notices, settings, CLAIMED};
 
 const SCAN_EVERY: Duration = Duration::from_secs(2);
-const CLOSED_SHOWN_FOR: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Offer {
@@ -19,23 +18,13 @@ enum Offer {
     Restart,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct OpenOffer {
-    key: String,
-    app: String,
-    name: String,
-    pid: u32,
-    started: u64,
-}
-
 pub(super) fn watch() {
     let spawned = thread::Builder::new()
         .name("performance-offers".into())
         .spawn(|| {
-            let mut open = Vec::new();
             let mut known = apps::remembered();
             loop {
-                scan(&mut open, &mut known);
+                scan(&mut known);
                 thread::sleep(SCAN_EVERY);
             }
         });
@@ -44,10 +33,7 @@ pub(super) fn watch() {
     }
 }
 
-fn scan(open: &mut Vec<OpenOffer>, known: &mut Vec<AppRow>) {
-    for toast in close_finished(open, still_runs, is_on) {
-        notices::show(&toast);
-    }
+fn scan(known: &mut Vec<AppRow>) {
     let now = settings::known_apps();
     settings::refresh_listing(&now);
     if now != *known {
@@ -62,14 +48,14 @@ fn scan(open: &mut Vec<OpenOffer>, known: &mut Vec<AppRow>) {
         return;
     }
     match start::notices_after_claim() {
-        Ok(due) => due.iter().for_each(|notice| announce(notice, open)),
+        Ok(due) => due.iter().for_each(announce),
         Err(error) => log::warn!("cannot tell which apps run outside the GPU path: {error}"),
     }
 }
 
-fn announce(notice: &Notice, open: &mut Vec<OpenOffer>) {
+fn announce(notice: &Notice) {
     match notice {
-        Notice::RunningOutside { command, pid, .. } => offer_copy(command, *pid, open),
+        Notice::RunningOutside { command, pid, .. } => offer_copy(command, *pid),
         Notice::ForeignShim { .. } | Notice::ShimsOffPath { .. } => {
             if let Some(toast) = notices::shim_toast(notice) {
                 notices::show(&toast);
@@ -78,7 +64,7 @@ fn announce(notice: &Notice, open: &mut Vec<OpenOffer>) {
     }
 }
 
-fn offer_copy(command: &str, pid: u32, open: &mut Vec<OpenOffer>) {
+fn offer_copy(command: &str, pid: u32) {
     let Some(app) = apps::by_command(command) else {
         return;
     };
@@ -93,27 +79,16 @@ fn offer_copy(command: &str, pid: u32, open: &mut Vec<OpenOffer>) {
             return;
         }
     };
-    let Some(copy) = copies
+    if !copies
         .iter()
-        .find(|copy| copy.id.pid == pid && lacks_path(&copy.launch, &app))
-    else {
+        .any(|copy| copy.id.pid == pid && lacks_path(&copy.launch, &app))
+    {
         return;
-    };
+    }
     let Some(offer) = offer_for(&host_change::state(&app)) else {
         return;
     };
     notices::show(&offer_toast(&app, offer));
-    open.push(open_offer(&app, copy));
-}
-
-fn open_offer(app: &AppRow, copy: &RunningCopy) -> OpenOffer {
-    OpenOffer {
-        key: offer_key(app),
-        app: app.id.clone(),
-        name: app.name.clone(),
-        pid: copy.id.pid,
-        started: copy.id.started,
-    }
 }
 
 fn lacks_path(launch: &Launch, app: &AppRow) -> bool {
@@ -161,52 +136,6 @@ fn offer_toast(app: &AppRow, offer: Offer) -> Notification {
     }
 }
 
-fn still_runs(offer: &OpenOffer) -> bool {
-    apps::still_runs(CopyId {
-        pid: offer.pid,
-        started: offer.started,
-    })
-}
-
-fn is_on(offer: &OpenOffer) -> bool {
-    apps::row(&offer.app).is_some_and(|app| matches!(host_change::state(&app), ChangeState::On))
-}
-
-fn close_finished(
-    open: &mut Vec<OpenOffer>,
-    still_runs: impl Fn(&OpenOffer) -> bool,
-    is_on: impl Fn(&OpenOffer) -> bool,
-) -> Vec<Notification> {
-    let (running, closed): (Vec<OpenOffer>, Vec<OpenOffer>) =
-        std::mem::take(open).into_iter().partition(still_runs);
-    *open = running;
-    let mut told: Vec<&str> = Vec::new();
-    let mut toasts = Vec::new();
-    for copy in &closed {
-        let key = copy.key.as_str();
-        if open.iter().any(|other| other.key == key) || told.contains(&key) {
-            continue;
-        }
-        told.push(key);
-        toasts.push(closed_toast(copy, is_on(copy)));
-    }
-    toasts
-}
-
-fn closed_toast(copy: &OpenOffer, path_is_on: bool) -> Notification {
-    let name = &copy.name;
-    let body = if path_is_on {
-        format!("Start {name} again and it runs on the faster path.")
-    } else {
-        format!("Turn on the faster path in Performance settings to start {name} on it.")
-    };
-    Notification::new(format!("{name} closed"), body)
-        .level(NotificationLevel::Info)
-        .layout(NotificationLayout::banner(None))
-        .key(copy.key.clone())
-        .stay(CLOSED_SHOWN_FOR)
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -219,17 +148,6 @@ mod tests {
 
     fn paths(ids: &[&str]) -> Launch {
         Launch::Paths(ids.iter().map(|id| id.to_string()).collect::<BTreeSet<_>>())
-    }
-
-    fn open(pid: u32) -> OpenOffer {
-        open_offer(
-            &discord(),
-            &RunningCopy {
-                id: CopyId { pid, started: 7 },
-                app: "discord".into(),
-                launch: paths(&[]),
-            },
-        )
     }
 
     #[test]
@@ -285,64 +203,10 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_that_quit_swaps_its_offer_for_a_closed_toast_that_fades() {
-        let mut offers = vec![open(1)];
-
-        let toasts = close_finished(&mut offers, |_| false, |_| true);
-
-        assert!(offers.is_empty());
-        assert_eq!(toasts.len(), 1);
-        assert_eq!(toasts[0].title, "Discord closed");
-        assert_eq!(toasts[0].meta.key.as_deref(), Some("offer-discord"));
-        assert_eq!(toasts[0].level, NotificationLevel::Info);
-        assert_eq!(
-            toasts[0].meta.duration_ms,
-            Some(CLOSED_SHOWN_FOR.as_millis() as u64)
-        );
-        assert!(toasts[0].body.contains("runs on the faster path"));
-    }
-
-    #[test]
-    fn the_closed_toast_points_to_the_settings_while_the_path_is_off() {
-        let mut offers = vec![open(1)];
-
-        let toasts = close_finished(&mut offers, |_| false, |_| false);
-
-        assert!(toasts[0].body.contains("Performance settings"));
-    }
-
-    #[test]
-    fn a_copy_that_still_runs_keeps_its_offer_and_says_nothing() {
-        let mut offers = vec![open(1), open(2)];
-
-        let toasts = close_finished(&mut offers, |offer| offer.pid == 2, |_| true);
-
-        assert_eq!(
-            offers.iter().map(|offer| offer.pid).collect::<Vec<_>>(),
-            [2]
-        );
-        assert!(toasts.is_empty());
-    }
-
-    #[test]
-    fn two_copies_of_one_app_share_a_toast_that_closes_only_with_the_last() {
-        let mut offers = vec![open(1), open(2), open(3)];
-
-        let first = close_finished(&mut offers, |offer| offer.pid != 1, |_| true);
-        let rest = close_finished(&mut offers, |_| false, |_| true);
-
-        assert!(first.is_empty());
-        assert_eq!(rest.len(), 1);
-        assert!(offers.is_empty());
-    }
-
-    #[test]
     fn no_offer_text_holds_an_em_dash() {
         let toasts = [
             offer_toast(&discord(), Offer::TurnOn),
             offer_toast(&discord(), Offer::Restart),
-            closed_toast(&open(1), true),
-            closed_toast(&open(1), false),
         ];
         for toast in toasts {
             assert!(!toast.title.contains('\u{2014}'), "title: {}", toast.title);
