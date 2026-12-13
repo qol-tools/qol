@@ -10,6 +10,40 @@ use super::mount::read_only;
 use super::script::real_path;
 use super::wrapper;
 
+const GENERAL_LAUNCHERS: [&str; 30] = [
+    "sh",
+    "bash",
+    "dash",
+    "zsh",
+    "fish",
+    "ksh",
+    "csh",
+    "tcsh",
+    "env",
+    "sudo",
+    "su",
+    "doas",
+    "pkexec",
+    "runuser",
+    "setpriv",
+    "nohup",
+    "nice",
+    "timeout",
+    "xargs",
+    "flatpak",
+    "snap",
+    "firejail",
+    "bwrap",
+    "python3",
+    "perl",
+    "ruby",
+    "node",
+    "java",
+    "xdg-open",
+    "systemd-run",
+];
+const RAISED_RIGHTS: u32 = 0o6000;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Inspection {
     Off(PathBuf),
@@ -77,6 +111,11 @@ pub(super) fn inspect(app: &AppRow) -> Inspection {
 }
 
 fn untouched(launcher: PathBuf, text: &str, real: &Path) -> Inspection {
+    if general_launcher(&launcher) {
+        return Inspection::Unavailable(format!(
+            "{text} starts other programs, so qol will not touch it."
+        ));
+    }
     if let Err(why) = plain_root_file(&launcher) {
         return Inspection::Unavailable(why);
     }
@@ -155,7 +194,20 @@ fn plain_root_file(path: &Path) -> Result<(), String> {
     if metadata.uid() != 0 {
         return Err(format!("{} is not owned by the system.", path.display()));
     }
+    if metadata.mode() & RAISED_RIGHTS != 0 {
+        return Err(format!(
+            "{} runs with raised rights, so qol will not touch it.",
+            path.display()
+        ));
+    }
     Ok(())
+}
+
+fn general_launcher(launcher: &Path) -> bool {
+    launcher
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| GENERAL_LAUNCHERS.contains(&name))
 }
 
 #[cfg(test)]
@@ -225,6 +277,22 @@ mod tests {
         assert!(plain_root_file(&root.path().join("gone")).is_err());
         let owned_by_system = fs::metadata(&file).unwrap().uid() == 0;
         assert_eq!(plain_root_file(&file).is_ok(), owned_by_system);
+    }
+
+    #[test]
+    fn a_shell_interpreter_or_privilege_tool_is_never_wrapped() {
+        for name in ["sh", "bash", "env", "sudo", "pkexec", "flatpak", "python3"] {
+            assert!(
+                general_launcher(&Path::new("/usr/bin").join(name)),
+                "{name}"
+            );
+        }
+        for name in ["discord", "slack", "code"] {
+            assert!(
+                !general_launcher(&Path::new("/usr/bin").join(name)),
+                "{name}"
+            );
+        }
     }
 
     #[test]

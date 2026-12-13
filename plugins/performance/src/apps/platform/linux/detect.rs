@@ -152,6 +152,7 @@ mod tests {
             name: id.to_uppercase(),
             program: Some(program.into()),
             wm_class: None,
+            system: true,
         }
     }
 

@@ -15,6 +15,7 @@ pub(super) struct Entry {
     pub(super) name: String,
     pub(super) program: Option<String>,
     pub(super) wm_class: Option<String>,
+    pub(super) system: bool,
 }
 
 pub(super) fn application_dirs(home: Option<&Path>) -> Vec<PathBuf> {
@@ -35,6 +36,9 @@ pub(super) fn scan(dirs: &[PathBuf]) -> Vec<Entry> {
         let Ok(listing) = fs::read_dir(dir) else {
             continue;
         };
+        let system = SYSTEM_APPLICATIONS
+            .iter()
+            .any(|folder| dir == Path::new(folder));
         let mut files: Vec<(String, PathBuf)> = listing
             .flatten()
             .filter_map(|file| {
@@ -45,13 +49,16 @@ pub(super) fn scan(dirs: &[PathBuf]) -> Vec<Entry> {
             .collect();
         files.sort();
         for (id, path) in files {
-            if entries.iter().any(|entry| entry.id == id) {
+            if entries
+                .iter()
+                .any(|entry| entry.id == id && entry.system == system)
+            {
                 continue;
             }
             let Ok(text) = fs::read_to_string(&path) else {
                 continue;
             };
-            entries.extend(parse(&id, &text));
+            entries.extend(parse(&id, &text).map(|entry| Entry { system, ..entry }));
         }
     }
     entries
@@ -92,6 +99,7 @@ pub(super) fn parse(id: &str, text: &str) -> Option<Entry> {
         wm_class: wm_class
             .filter(|class| !class.is_empty())
             .map(str::to_string),
+        system: false,
     })
 }
 
@@ -182,7 +190,7 @@ pub(super) fn identify<'a>(
     });
     by_program.or_else(|| {
         let file = exe.file_name()?.to_str()?.to_lowercase();
-        entries.iter().find(|entry| {
+        entries.iter().filter(|entry| entry.system).find(|entry| {
             entry.id.to_lowercase() == file
                 || entry
                     .wm_class
@@ -205,6 +213,7 @@ mod tests {
             name: id.to_uppercase(),
             program: program.map(str::to_string),
             wm_class: wm_class.map(str::to_string),
+            system: true,
         }
     }
 
@@ -324,6 +333,27 @@ mod tests {
         assert_eq!(
             identify(&by_id, exe, &nothing).map(|entry| entry.id.as_str()),
             Some("discord")
+        );
+    }
+
+    #[test]
+    fn a_name_match_needs_an_entry_from_a_system_folder() {
+        let mine = Entry {
+            system: false,
+            ..entry("discord", Some("/usr/bin/sudo"), Some("discord"))
+        };
+        let nothing = resolves(&[("/usr/bin/sudo", "/usr/bin/sudo")]);
+        let exe = Path::new("/home/a/.config/discord/app-1.0.1/Discord");
+
+        assert_eq!(identify(&[mine.clone()], exe, &nothing), None);
+        assert_eq!(
+            identify(
+                &[mine, entry("discord", Some("/usr/bin/discord"), None)],
+                exe,
+                &nothing
+            )
+            .and_then(|found| found.program.as_deref()),
+            Some("/usr/bin/discord")
         );
     }
 
