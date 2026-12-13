@@ -1804,6 +1804,14 @@ pub(super) fn inline_empty_text(control: &RowControl) -> String {
     }
 }
 
+pub(super) fn inline_slot_index(
+    control: &RowControl,
+    needle: Option<&str>,
+    slot: usize,
+) -> Option<usize> {
+    inline_item_indices(control, needle).get(slot).copied()
+}
+
 pub(super) fn inline_slot_item<'a>(
     control: &'a RowControl,
     needle: Option<&str>,
@@ -1812,7 +1820,7 @@ pub(super) fn inline_slot_item<'a>(
     let RowControl::List { items, .. } = control else {
         return None;
     };
-    let index = *inline_item_indices(control, needle).get(slot)?;
+    let index = inline_slot_index(control, needle, slot)?;
     items.get(index)
 }
 

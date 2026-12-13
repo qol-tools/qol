@@ -82,8 +82,8 @@ fn app_row(app: &AppRow, state: &ChangeState) -> AppListRow {
 
 fn state_text(state: &ChangeState) -> String {
     match state {
-        ChangeState::Off => "Off. Starts the usual way.".into(),
-        ChangeState::On => "On. Every start takes the faster path.".into(),
+        ChangeState::Off => "Off. Uses the app’s usual screen capture.".into(),
+        ChangeState::On => "On. Uses GPU screen capture at startup.".into(),
         ChangeState::Drifted(why) => {
             format!("Something changed it since qol turned it on: {why}. Turn it off and on again.")
         }

@@ -2478,7 +2478,7 @@ impl SettingsPanelView {
             RowControl::Action { .. } => self.dispatch_action(cx),
             RowControl::Status { .. } => {}
             RowControl::List { actions, .. } if actions.inline => {
-                self.open_inline_item(selected, cx);
+                self.activate_inline_item(selected, cx);
                 cx.notify();
             }
             RowControl::List { items, finder, .. } if !items.is_empty() || finder.is_some() => {
@@ -5171,6 +5171,9 @@ impl SettingsPanelView {
             RowControl::Action { .. } => Some(RUN_VERB),
             RowControl::Select { .. } | RowControl::MultiSelect { .. } => Some("choose"),
             RowControl::Color(_) => Some("pick"),
+            RowControl::List { actions, .. } if actions.inline => {
+                self.inline_enter_hint(self.level().selected)
+            }
             RowControl::List { items, finder, .. } if !items.is_empty() || finder.is_some() => {
                 Some("open")
             }
