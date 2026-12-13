@@ -255,8 +255,9 @@ export default function piSwitchboardExtension(pi: ExtensionAPI): void {
 		if (route.kind === "focus") {
 			supervisor.writingToKey = route.keyName;
 			const target = supervisor.state.forks.find((f) => f.keyName === route.keyName);
-			if (target) {
+			if (target?.unread) {
 				target.unread = false;
+				supervisor.saveBoard();
 			}
 			ui.refresh();
 			return { action: "handled" as const };

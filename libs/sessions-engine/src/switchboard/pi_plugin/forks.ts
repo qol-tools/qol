@@ -14,6 +14,7 @@ import {
 	HANDOFF_PREFIX,
 	PEER_MESSAGE_PREFIX,
 	resolveForkByQuery,
+	sanitizeBoardState,
 	validateKeyName,
 	validateSubforkWord,
 } from "./board.ts";
@@ -155,12 +156,13 @@ export class ForkSupervisor {
 		}
 		try {
 			const parsed = JSON.parse(fs.readFileSync(this.boardFile, "utf8")) as Partial<BoardState>;
-			return {
-				version: 1,
-				forks: Array.isArray(parsed.forks) ? parsed.forks : [],
-				closedOrder: Array.isArray(parsed.closedOrder) ? parsed.closedOrder : [],
-				newForksAccount: parsed.newForksAccount,
-			};
+			const { state, removed } = sanitizeBoardState(parsed);
+			if (removed > 0) {
+				const tmp = `${this.boardFile}.tmp.${process.pid}`;
+				fs.writeFileSync(tmp, JSON.stringify(state, null, 2), "utf8");
+				fs.renameSync(tmp, this.boardFile);
+			}
+			return state;
 		} catch {
 			return emptyBoard();
 		}
@@ -258,64 +260,8 @@ export class ForkSupervisor {
 		]);
 	}
 
-	private hydrateOpenRecords(): number {
-		const raw = this.runRecord(["list"]);
-		if (!raw) {
-			return 0;
-		}
-		let records: Array<{
-			key?: string;
-			description?: string;
-			project?: string;
-			status?: string;
-			parts?: Array<{ agent_id?: string; transcript?: string; model?: string }>;
-		}>;
-		try {
-			const parsed = JSON.parse(raw);
-			records = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.records) ? parsed.records : [];
-		} catch {
-			return 0;
-		}
-		let added = 0;
-		for (const rec of records) {
-			const keyName = rec.key?.trim();
-			const status = rec.status?.toLowerCase();
-			if (!keyName || status === "done" || status === "stopped" || status === "archived") {
-				continue;
-			}
-			if (this.state.forks.some((f) => f.keyName === keyName)) {
-				continue;
-			}
-			const latestPart = rec.parts?.[rec.parts.length - 1];
-			const id = latestPart?.agent_id ?? `rec-${crypto.randomBytes(4).toString("hex")}`;
-			this.state.forks.push({
-				id,
-				keyName,
-				friendly: rec.description?.trim() || keyName,
-				project: rec.project?.trim() || this.env.projects[0] || process.cwd(),
-				sessionFile: latestPart?.transcript || path.join(this.env.sessionsDir, `${id}.jsonl`),
-				model: latestPart?.model || this.env.defaultModel,
-				effort: this.env.defaultEffort,
-				needs: "nothing",
-				status: "idle",
-				unread: false,
-				closed: false,
-				lastActiveMs: Date.now(),
-				tokensUsed: 0,
-				prs: [],
-				recentTools: [],
-				toolCounts: {},
-				messages: [],
-				watchUrls: [],
-			});
-			added++;
-		}
-		return added;
-	}
-
 	recoverFromStartup(): { broughtBack: number } {
-		const hydrated = this.hydrateOpenRecords();
-		let broughtBack = hydrated;
+		let broughtBack = 0;
 		for (const row of this.state.forks) {
 			if (row.closed) {
 				continue;
