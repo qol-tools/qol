@@ -86,6 +86,12 @@ mod tests {
         assert_eq!(toggle.active_when, "on");
         let input = toggle.input.as_ref().expect("the toggle carries its app");
         assert_eq!(input.get("app").map(String::as_str), Some("{id}"));
+        let confirm_on = toggle.confirm_on.as_ref().expect("turning on asks");
+        assert_eq!(confirm_on.title, "Turn on GPU screen capture for {name}?");
+        assert_eq!(confirm_on.yes, "Turn on");
+        let confirm_off = toggle.confirm_off.as_ref().expect("turning off asks");
+        assert_eq!(confirm_off.title, "Turn off GPU screen capture for {name}?");
+        assert_eq!(confirm_off.yes, "Turn off");
         assert!(config.field("offer_faster_paths").is_some());
         let mut actions: Vec<&str> = runtime.actions.keys().map(String::as_str).collect();
         actions.sort_unstable();

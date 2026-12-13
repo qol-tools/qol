@@ -29,8 +29,7 @@ static LISTING: Mutex<Option<Value>> = Mutex::new(None);
 struct AppListRow {
     id: String,
     name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    state_text: Option<String>,
+    state_text: String,
     on: bool,
 }
 
@@ -81,11 +80,14 @@ fn app_row(app: &AppRow, state: &ChangeState) -> AppListRow {
     }
 }
 
-fn state_text(state: &ChangeState) -> Option<String> {
+fn state_text(state: &ChangeState) -> String {
     match state {
-        ChangeState::Off | ChangeState::On => None,
-        ChangeState::Drifted(why) => Some(why.clone()),
-        ChangeState::Unavailable(why) => Some(format!("Not available: {why}")),
+        ChangeState::Off => "Off. Uses the app’s usual screen capture.".into(),
+        ChangeState::On => "On. Uses GPU screen capture at startup.".into(),
+        ChangeState::Drifted(why) => {
+            format!("Something changed it since qol turned it on: {why}. Turn it off and on again.")
+        }
+        ChangeState::Unavailable(why) => format!("Not available: {why}"),
     }
 }
 
@@ -109,21 +111,38 @@ mod tests {
     }
 
     #[test]
-    fn only_problems_add_a_subtitle_to_the_app_name() {
-        for state in [ChangeState::Off, ChangeState::On] {
-            let payload = app_rows(&[AppRow::slack()], |_| state.clone());
-            assert!(payload["items"][0].get("state_text").is_none());
+    fn a_row_says_in_words_where_its_state_stands() {
+        let cases = [
+            (ChangeState::Off, "Off."),
+            (ChangeState::On, "On."),
+            (
+                ChangeState::Drifted("the wrapper differs".into()),
+                "the wrapper differs",
+            ),
+            (
+                ChangeState::Unavailable("Discord is not installed".into()),
+                "Not available: Discord is not installed",
+            ),
+        ];
+        for (state, words) in cases {
+            let row = app_row(&AppRow::discord(), &state);
+
+            assert!(row.state_text.contains(words), "text: {}", row.state_text);
+            assert!(
+                !row.state_text.contains('\u{2014}'),
+                "text: {}",
+                row.state_text
+            );
         }
-        let missing = ChangeState::Unavailable("Discord is not installed".into());
-        let changed = ChangeState::Drifted("The launcher changed.".into());
-        assert_eq!(
-            state_text(&missing).as_deref(),
-            Some("Not available: Discord is not installed")
-        );
-        assert_eq!(
-            state_text(&changed).as_deref(),
-            Some("The launcher changed.")
-        );
+    }
+
+    #[test]
+    fn no_row_claims_an_app_is_untested() {
+        for state in [ChangeState::Off, ChangeState::On] {
+            assert!(!app_row(&AppRow::slack(), &state)
+                .state_text
+                .contains("tested"));
+        }
     }
 
     #[test]
