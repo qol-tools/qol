@@ -1,0 +1,32 @@
+[plugin]
+id = "qol-performance"
+uid = "80f36718-0744-402b-b96d-23a853564a3b"
+name = "Performance"
+icon = "qol"
+description = "Start apps on the faster paths this computer offers"
+version = "0.1.0"
+author = "KMRH47"
+platforms = ["linux"]
+
+[build]
+test_platforms = ["macos", "windows"]
+
+[runtime]
+command = "qol-performance"
+
+[daemon]
+enabled = true
+command = "qol-performance"
+socket = "/tmp/qol-performance.sock"
+
+[capabilities]
+doctor = true
+
+[menu]
+label = "Performance"
+items = []
+
+[[dependencies.binaries]]
+name = "qol-performance"
+repo = "qol-tools/qol-performance"
+pattern = "qol-performance-{os}-{arch}"

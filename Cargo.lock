@@ -7322,6 +7322,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "qol-performance"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "libc",
+ "log",
+ "qol-config",
+ "qol-conventions",
+ "qol-fs",
+ "qol-gpui",
+ "qol-headless",
+ "qol-host-defaults",
+ "qol-host-session",
+ "qol-log",
+ "qol-platform",
+ "qol-plugin-api",
+ "qol-plugin-daemon",
+ "qol-process",
+ "qol-runtime",
+ "qol-sync",
+ "qol-windowing",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "workspace-hack",
+ "zbus",
+ "zvariant",
+]
+
+[[package]]
 name = "qol-platform"
 version = "0.2.0"
 dependencies = [
@@ -7567,37 +7598,6 @@ dependencies = [
  "windows-sys 0.59.0",
  "workspace-hack",
  "zeroize",
-]
-
-[[package]]
-name = "qol-screenshare"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gpui",
- "libc",
- "log",
- "qol-config",
- "qol-conventions",
- "qol-fs",
- "qol-gpui",
- "qol-headless",
- "qol-host-defaults",
- "qol-host-session",
- "qol-log",
- "qol-platform",
- "qol-plugin-api",
- "qol-plugin-daemon",
- "qol-process",
- "qol-runtime",
- "qol-sync",
- "qol-windowing",
- "serde",
- "serde_json",
- "tempfile",
- "workspace-hack",
- "zbus",
- "zvariant",
 ]
 
 [[package]]
