@@ -3,7 +3,7 @@ id = "qol-performance"
 uid = "80f36718-0744-402b-b96d-23a853564a3b"
 name = "Performance"
 icon = "qol"
-description = "Start apps on the faster paths this computer offers"
+description = "Run apps on the faster paths this computer offers, once you turn them on"
 version = "0.1.0"
 author = "KMRH47"
 platforms = ["linux"]
@@ -11,8 +11,17 @@ platforms = ["linux"]
 [build]
 test_platforms = ["macos", "windows"]
 
+[config.scope]
+offer_faster_paths = "device"
+
 [runtime]
 command = "qol-performance"
+
+[action.settings]
+label = "Settings"
+kind = "settings"
+picture = "gear"
+args = ["settings"]
 
 [daemon]
 enabled = true

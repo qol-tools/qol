@@ -5,13 +5,6 @@ use std::time::Duration;
 pub(super) const NOTIFIED_FILE: &str = "notified";
 pub(super) const LOGIN_QUIET: Duration = Duration::from_secs(120);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RunningCopy {
-    pub pid: u32,
-    pub started: u64,
-    pub on_path: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
     RunningOutside {

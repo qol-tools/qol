@@ -1,6 +1,8 @@
 pub mod app;
+pub mod apps;
 pub mod capture_path;
 pub mod cli;
+pub mod host_change;
 pub mod start;
 pub mod ui;
 

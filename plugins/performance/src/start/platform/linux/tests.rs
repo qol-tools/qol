@@ -6,11 +6,12 @@ use std::process::Output;
 use tempfile::TempDir;
 
 use super::*;
+use crate::apps::{self, AppRow, CensusError, CopyId, RunningCopy, APPS};
 use crate::start::lock::{self, CLAIMED_FILE, LOCK_FILE};
 use crate::start::shim::{self, ShimFile};
 use crate::start::{
     candidates_in, install_in, plan_launch, read_breaker, record_share_in, remove_in, search,
-    BreakerVerdict, Layout, Notice, PathState, ShareOutcome, StartRequest, APPS,
+    BreakerVerdict, Layout, Notice, PathState, ShareOutcome, StartRequest,
 };
 
 const SHELL: &str = "/bin/sh";
@@ -96,7 +97,7 @@ fn run_shim(shim: &Path, search_path: &OsStr, args: &[&OsStr]) -> Output {
         .unwrap()
 }
 
-fn no_copies(_: &AppRow) -> io::Result<Vec<RunningCopy>> {
+fn no_copies(_: &AppRow) -> Result<Vec<RunningCopy>, CensusError> {
     Ok(Vec::new())
 }
 
@@ -306,6 +307,7 @@ fn arguments_that_are_not_utf8_reach_the_app_byte_for_byte() {
     let raw = OsString::from_vec(b"\xff\xfe-x".to_vec());
     let request = StartRequest {
         command: COMMAND.into(),
+        real: None,
         args: vec![raw.clone(), OsString::from("y")],
     };
 
@@ -356,35 +358,65 @@ fn only_running_copies_outside_the_path_are_candidates() {
     let host = host();
     let layout = layout(&host, &[&host.shims, &host.real]);
     install_in(&layout).unwrap();
-    let copies = |_: &AppRow| {
-        Ok(vec![
-            RunningCopy {
-                pid: 10,
-                started: 1,
-                on_path: false,
-            },
-            RunningCopy {
-                pid: 20,
-                started: 2,
-                on_path: true,
-            },
-            RunningCopy {
-                pid: 30,
-                started: 3,
-                on_path: false,
-            },
-        ])
+    let paths = |ids: &[&str]| apps::Launch::Paths(ids.iter().map(|id| id.to_string()).collect());
+    let copy = |pid, started, launch| RunningCopy {
+        id: CopyId { pid, started },
+        app: APPS[0].id,
+        launch,
+    };
+    let copies = |app: &AppRow| {
+        Ok(match app.id {
+            "discord" => vec![
+                copy(10, 1, paths(&[])),
+                copy(20, 2, paths(&["gpu_capture"])),
+                copy(30, 3, paths(&["other"])),
+                copy(40, 4, apps::Launch::Unreadable("denied".into())),
+            ],
+            _ => vec![copy(50, 5, paths(&[]))],
+        })
     };
 
-    let pids: Vec<u32> = candidates_in(&layout, copies)
+    let found: Vec<(u32, u64)> = candidates_in(&layout, copies)
         .into_iter()
         .map(|notice| match notice {
-            Notice::RunningOutside { pid, .. } => pid,
+            Notice::RunningOutside { pid, started, .. } => (pid, started),
             other => panic!("notice: {other:?}"),
         })
         .collect();
 
-    assert_eq!(pids, vec![10, 30]);
+    assert_eq!(found, vec![(10, 1), (30, 3)]);
+}
+
+#[test]
+fn a_census_that_cannot_answer_raises_no_notice() {
+    let host = host();
+    let layout = layout(&host, &[&host.shims, &host.real]);
+    install_in(&layout).unwrap();
+
+    let notices = candidates_in(&layout, |_: &AppRow| Err(CensusError::Io("no proc".into())));
+
+    assert!(notices.is_empty(), "notices: {notices:?}");
+}
+
+#[test]
+fn only_verified_apps_get_a_start_shim() {
+    let host = host();
+    let layout = layout(&host, &[&host.shims, &host.real]);
+
+    install_in(&layout).unwrap();
+
+    for app in APPS.iter() {
+        let expected = if app.evidence == apps::Evidence::Verified {
+            ShimFile::Ours
+        } else {
+            ShimFile::Absent
+        };
+        assert_eq!(
+            shim::classify(&host.shims.join(app.command)).unwrap(),
+            expected,
+            "row: {app:?}"
+        );
+    }
 }
 
 #[test]
@@ -431,58 +463,6 @@ fn the_state_folder_must_be_private_to_the_user() {
     symlink(&host.real, &linked).unwrap();
     assert!(private_to_user(&linked).is_err());
     assert!(private_to_user(&host.other.join("missing")).is_err());
-}
-
-#[test]
-fn one_copy_is_the_top_process_of_each_tree() {
-    let entry = |pid: u32, parent: u32, exe: &str| ProcessEntry {
-        pid,
-        parent,
-        exe: exe.into(),
-    };
-    let entries = [
-        entry(1, 0, "systemd"),
-        entry(10, 1, "Foo"),
-        entry(11, 10, "Foo"),
-        entry(12, 11, "Foo"),
-        entry(13, 10, "helper"),
-        entry(14, 13, "Foo"),
-        entry(20, 1, "sh"),
-        entry(21, 20, "Foo"),
-        entry(30, 99, "Foo"),
-        entry(40, 1, "Food"),
-        entry(50, 1, "AVeryLongProce"),
-        entry(51, 1, "AVeryLongProces"),
-    ];
-    let cases = [
-        ("Foo", vec![10, 14, 21, 30]),
-        ("Food", vec![40]),
-        ("AVeryLongProcessName", vec![51]),
-        ("Bar", vec![]),
-    ];
-    for (process, pids) in cases {
-        assert_eq!(top_copies(&entries, process), pids, "process: {process}");
-    }
-}
-
-#[test]
-fn a_copy_is_on_the_path_when_its_start_marked_it() {
-    let cases: [(&[u8], bool); 6] = [
-        (b"", false),
-        (b"A=1\0QOL_PERFORMANCE_PATH=foo\0", true),
-        (b"QOL_PERFORMANCE_PATH=\0", true),
-        (b"XQOL_PERFORMANCE_PATH=foo\0", false),
-        (b"QOL_PERFORMANCE_PATHS=foo\0", false),
-        (b"A=QOL_PERFORMANCE_PATH=foo", false),
-    ];
-    for (environ, on_path) in cases {
-        assert_eq!(
-            marks_path(environ),
-            on_path,
-            "environ: {:?}",
-            String::from_utf8_lossy(environ)
-        );
-    }
 }
 
 #[test]

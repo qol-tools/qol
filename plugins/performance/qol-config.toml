@@ -1,0 +1,38 @@
+schema_version = 1
+title = "Performance"
+description = "Run apps on the faster paths this computer offers."
+
+[section.apps]
+label = "Apps that can run faster"
+description = "Turning an app on changes how this computer starts it, so every start takes the faster path. Turning it off gives the app back its usual start."
+
+[field.apps]
+type = "list"
+label = "Apps"
+section = "apps"
+inline = true
+query = "apps"
+row_label = "{name}"
+row_subtitle = "{state_text}"
+empty_message = "No app that can run faster is known."
+
+[[field.apps.row_actions]]
+action = "turn_on"
+label = "Turn on"
+description = "Shows what changes and asks before anything is touched."
+when = "can_turn_on"
+input = { app = "{id}" }
+
+[[field.apps.row_actions]]
+action = "turn_off"
+label = "Turn off"
+description = "Gives the app back its usual start."
+when = "can_turn_off"
+input = { app = "{id}" }
+
+[field.offer_faster_paths]
+type = "boolean"
+label = "Tell me when an app can run faster"
+description = "Show a notice when an app that qol knows runs well on the faster path starts without it."
+section = "apps"
+default = true

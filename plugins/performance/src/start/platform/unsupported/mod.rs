@@ -2,7 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::start::{AppRow, Launch, RunningCopy, StartError};
+use crate::start::{Launch, StartError};
 
 pub(crate) const OPENERS: &[&str] = &[];
 
@@ -36,10 +36,6 @@ pub(crate) fn exec(_launch: &Launch) -> io::Error {
     unsupported()
 }
 
-pub(crate) fn running_copies(_app: &AppRow) -> io::Result<Vec<RunningCopy>> {
-    Err(unsupported())
-}
-
 pub(crate) fn login_age() -> Option<Duration> {
     None
 }
@@ -60,7 +56,6 @@ mod tests {
         assert!(OPENERS.is_empty());
         let unsupported_kind = |error: io::Error| error.kind() == io::ErrorKind::Unsupported;
         assert!(create_executable(Path::new("a"), b"").is_err_and(unsupported_kind));
-        assert!(running_copies(&crate::start::APPS[0]).is_err_and(unsupported_kind));
         let launch = Launch {
             program: PathBuf::from("a"),
             args: Vec::new(),

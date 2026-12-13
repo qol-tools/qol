@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -7,9 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use qol_process::ProcessEntry;
-
-use crate::start::{AppRow, Launch, RunningCopy, StartError, ON_PATH_VAR};
+use crate::start::{Launch, StartError};
 use crate::PLUGIN_ID;
 
 pub(crate) const OPENERS: &[&str] = &["xdg-open", "xdg-email"];
@@ -23,7 +20,6 @@ const KERNEL_STAT: &str = "/proc/stat";
 const OWN_PROCESS: &str = "/proc/self";
 const SESSION_REALTIME: &str = "REALTIME=";
 const KERNEL_BOOT: &str = "btime ";
-const COMM_LEN: usize = 15;
 const SHIM_MODE: u32 = 0o755;
 const STATE_MODE: u32 = 0o700;
 const OTHERS_BITS: u32 = 0o077;
@@ -80,18 +76,6 @@ pub(crate) fn exec(launch: &Launch) -> io::Error {
     command.exec()
 }
 
-pub(crate) fn running_copies(app: &AppRow) -> io::Result<Vec<RunningCopy>> {
-    let entries = qol_process::processes()?;
-    Ok(top_copies(&entries, app.process)
-        .into_iter()
-        .map(|pid| RunningCopy {
-            pid,
-            started: qol_process::process_start_time(pid).unwrap_or(0),
-            on_path: started_on_path(pid),
-        })
-        .collect())
-}
-
 pub(crate) fn login_age() -> Option<Duration> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
     let login = session_login().or_else(boot_time)?;
@@ -111,39 +95,6 @@ fn private_to_user(dir: &Path) -> Result<(), StartError> {
         "{} is not a folder only this user can open",
         dir.display()
     )))
-}
-
-fn top_copies(entries: &[ProcessEntry], process: &str) -> Vec<u32> {
-    let names: HashMap<u32, &str> = entries
-        .iter()
-        .map(|entry| (entry.pid, entry.exe.as_str()))
-        .collect();
-    entries
-        .iter()
-        .filter(|entry| comm_matches(&entry.exe, process))
-        .filter(|entry| {
-            !names
-                .get(&entry.parent)
-                .is_some_and(|parent| comm_matches(parent, process))
-        })
-        .map(|entry| entry.pid)
-        .collect()
-}
-
-fn comm_matches(comm: &str, process: &str) -> bool {
-    let wanted = &process.as_bytes()[..process.len().min(COMM_LEN)];
-    comm.as_bytes() == wanted
-}
-
-fn started_on_path(pid: u32) -> bool {
-    fs::read(format!("/proc/{pid}/environ")).is_ok_and(|environ| marks_path(&environ))
-}
-
-fn marks_path(environ: &[u8]) -> bool {
-    let prefix = format!("{ON_PATH_VAR}=");
-    environ
-        .split(|byte| *byte == 0)
-        .any(|entry| entry.starts_with(prefix.as_bytes()))
 }
 
 fn session_login() -> Option<Duration> {

@@ -1,0 +1,132 @@
+use std::path::Path;
+
+use crate::host_change::digest::sha256_hex;
+use crate::host_change::ChangeError;
+
+const SHEBANG: &str = "#!/bin/sh\n";
+const MARKER: &str = "# qol-performance-wrapper sha256:";
+
+pub(super) fn render(
+    plugin_binary: &Path,
+    command: &str,
+    real: &Path,
+) -> Result<String, ChangeError> {
+    let plugin = quoted_path(plugin_binary)?;
+    let real = quoted_path(real)?;
+    let command = quoted_word(command)?;
+    let tail = format!(
+        "if [ -x {plugin} ]; then\n  exec {plugin} start {command} --real {real} -- \"$@\"\nfi\nexec {real} \"$@\"\n"
+    );
+    let sum = sha256_hex(&[SHEBANG.as_bytes(), tail.as_bytes()]);
+    Ok(format!("{SHEBANG}{MARKER}{sum}\n{tail}"))
+}
+
+pub(super) fn verdict(content: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(content).ok()?;
+    let tail = text.strip_prefix(SHEBANG)?;
+    let (marker, tail) = tail.split_once('\n')?;
+    let recorded = marker.strip_prefix(MARKER)?;
+    let expected = sha256_hex(&[SHEBANG.as_bytes(), tail.as_bytes()]);
+    (recorded == expected).then(|| sha256_hex(&[content]))
+}
+
+fn quoted_path(path: &Path) -> Result<String, ChangeError> {
+    match path.to_str() {
+        Some(text) if path.is_absolute() && !text.contains(['\'', '\n', '\0']) => {
+            Ok(format!("'{text}'"))
+        }
+        _ => Err(unwritable(&path.display().to_string())),
+    }
+}
+
+fn quoted_word(word: &str) -> Result<String, ChangeError> {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if plain {
+        Ok(format!("'{word}'"))
+    } else {
+        Err(unwritable(word))
+    }
+}
+
+fn unwritable(text: &str) -> ChangeError {
+    ChangeError::Unavailable(format!("{text} cannot be written into a starter script."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rendered() -> String {
+        render(
+            Path::new("/opt/qol/performance"),
+            "discord",
+            Path::new("/usr/bin/discord.qol-real"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_starter_is_plain_sh_that_falls_back_to_the_real_launcher() {
+        let text = rendered();
+        assert!(text.starts_with("#!/bin/sh\n# qol-performance-wrapper sha256:"));
+        assert!(text.contains("if [ -x '/opt/qol/performance' ]; then\n"));
+        assert!(text.contains(
+            "  exec '/opt/qol/performance' start 'discord' --real '/usr/bin/discord.qol-real' -- \"$@\"\nfi\n"
+        ));
+        assert!(text.ends_with("exec '/usr/bin/discord.qol-real' \"$@\"\n"));
+    }
+
+    #[test]
+    fn a_starter_we_wrote_verifies_and_reports_its_file_sha() {
+        let text = rendered();
+        assert_eq!(
+            verdict(text.as_bytes()),
+            Some(sha256_hex(&[text.as_bytes()]))
+        );
+    }
+
+    #[test]
+    fn any_edit_or_foreign_file_fails_the_check() {
+        let text = rendered();
+        let cases = [
+            ("appended line", format!("{text}echo hi\n")),
+            ("changed path", text.replace("/opt/qol", "/opt/evil")),
+            (
+                "no marker",
+                "#!/bin/sh\nexec /usr/bin/discord.real \"$@\"\n".to_string(),
+            ),
+            ("no shebang", text.replacen("#!/bin/sh\n", "", 1)),
+            ("empty", String::new()),
+        ];
+        for (label, content) in cases {
+            assert_eq!(verdict(content.as_bytes()), None, "case: {label}");
+        }
+        assert_eq!(verdict(&[0xff, 0xfe]), None);
+    }
+
+    #[test]
+    fn paths_that_could_break_out_of_the_quotes_are_refused() {
+        let cases = [
+            ("quote", "/opt/it's/performance"),
+            ("newline", "/opt/a\nb/performance"),
+            ("relative", "performance"),
+            ("empty", ""),
+        ];
+        for (label, path) in cases {
+            let result = render(Path::new(path), "discord", Path::new("/usr/bin/real"));
+            assert!(
+                matches!(result, Err(ChangeError::Unavailable(_))),
+                "case: {label}"
+            );
+        }
+        let odd_command = render(
+            Path::new("/opt/qol/performance"),
+            "dis cord",
+            Path::new("/usr/bin/real"),
+        );
+        assert!(matches!(odd_command, Err(ChangeError::Unavailable(_))));
+    }
+}

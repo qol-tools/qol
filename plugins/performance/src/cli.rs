@@ -1,5 +1,5 @@
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Result;
@@ -10,7 +10,9 @@ use qol_headless::{
 use qol_platform::Os;
 use serde_json::json;
 
+use crate::apps::{self, AppRow};
 use crate::capture_path::{self, Cursor, Frames, Pick, Provider, Refusal, Report, Session, Share};
+use crate::host_change::{self, ChangeState};
 use crate::start::{self, StartRequest};
 use crate::{PLUGIN_ID, VERSION};
 
@@ -23,6 +25,9 @@ const BACKEND_CHECK: &str = "other_screencast_backend";
 const LEFTOVER_CHECK: &str = "proof_of_concept_files";
 const REPORT_CHECK: &str = "capture_path";
 const REFUSAL_CHECK: &str = "claim_refusal";
+const LAUNCHER_CHECK: &str = "system_launchers";
+const REAL_FLAG: &str = "--real";
+const START_USAGE: &str = "start takes <command> [--real <path>] -- <args>";
 
 pub fn exit_code(args: Vec<OsString>) -> ExitCode {
     if let Some(request) = passthrough_start(&args) {
@@ -52,6 +57,7 @@ fn app() -> HeadlessApp {
         .about("Share the screen from frames that stay on the graphics card.")
         .command(capture_command())
         .command(pick_command())
+        .command(settings_command())
         .command(start_command())
         .command(version_command())
         .doctor_checks(doctor_checks())
@@ -100,12 +106,23 @@ fn pick_command() -> Command {
 fn start_command() -> Command {
     Command::new("start")
         .about("Start an app, on the GPU capture path while the daemon holds it.")
-        .usage(format!("{PLUGIN_ID} start <command> -- <args>"))
+        .usage(format!(
+            "{PLUGIN_ID} start <command> [--real <path>] -- <args>"
+        ))
         .detail(
             "The start shim qol creates in ~/.local/bin for a known app runs it. It starts the \
              real <command> found later on PATH with <args> unchanged. With the daemon alive and \
              the path claimed it adds that app's start environment; in every other case it \
              changes nothing.",
+        )
+        .detail(
+            "--real <path> names the program to run in place of the PATH search. The system \
+             launcher qol writes for an app passes it, because the real launcher is renamed off \
+             PATH. The path must be absolute.",
+        )
+        .detail(
+            "A start on the path sets QOL_PERFORMANCE_PATHS to the path ids of the app, \
+             comma-separated, so qol can tell which copies started on it.",
         )
         .detail(
             "Everything after -- reaches the app as given, byte for byte, help and --json \
@@ -122,6 +139,41 @@ fn start_command() -> Command {
              <command> is on PATH or it cannot start.",
         )
         .run_result(|context| Ok(start_with(context.args())))
+}
+
+fn settings_command() -> Command {
+    Command::new("settings")
+        .about("Open the Performance settings in the qol settings surface.")
+        .usage(format!("{PLUGIN_ID} settings"))
+        .detail(
+            "The settings page lists the apps that can run faster, each with a Turn on or Turn \
+             off button, and holds the switch that lets qol offer the faster path when an app \
+             starts without it.",
+        )
+        .detail(
+            "The daemon answers these actions on its socket, and the settings page and the \
+             notices call them: apps lists every app with its state and what can be done; \
+             turn_on takes an app and shows a notice that lists what changes and asks for a \
+             click; confirm_turn_on takes an app and the digest of that notice, asks for the \
+             password once and turns the faster path on; turn_off takes an app and gives its \
+             launcher back; open_settings opens this page. Turning on changes the system \
+             launcher of the app so every start takes the faster path, restarts a running copy \
+             and can be undone with turn_off.",
+        )
+        .output("No stdout on success.")
+        .exit_behavior("Exits non-zero if the settings surface cannot be opened.")
+        .run_plain_text(|context| {
+            reject_args(context.args())?;
+            qol_apps::desktop_integration::open_plugin_settings_via_tray(PLUGIN_ID)?;
+            Ok(PlainTextOutput::empty())
+        })
+}
+
+fn reject_args(args: &[String]) -> Result<()> {
+    if args.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!("unexpected arguments: {}", args.join(" "))
 }
 
 fn version_command() -> Command {
@@ -224,15 +276,16 @@ fn parse_preselect(args: &[String]) -> Result<Option<String>, String> {
 
 fn passthrough_start(args: &[OsString]) -> Option<StartRequest> {
     match args {
-        [first, rest @ ..]
-            if first == "start"
-                && rest
-                    .get(1)
-                    .is_some_and(|separator| separator == PASSTHROUGH) =>
-        {
-            parse_start(rest).ok()
-        }
+        [first, rest @ ..] if first == "start" && has_separator(rest) => parse_start(rest).ok(),
         _ => None,
+    }
+}
+
+fn has_separator(rest: &[OsString]) -> bool {
+    match rest {
+        [_, separator, ..] if separator == PASSTHROUGH => true,
+        [_, flag, _, separator, ..] => flag == REAL_FLAG && separator == PASSTHROUGH,
+        _ => false,
     }
 }
 
@@ -248,18 +301,41 @@ fn parse_start<A: AsRef<OsStr>>(args: &[A]) -> Result<StartRequest, String> {
         return Err("start needs the <command> to start".into());
     };
     let command = start_command_name(command.as_ref())?;
+    let (real, rest) = split_real(rest)?;
     let app_args = match rest {
         [] => rest,
         [separator, app_args @ ..] if separator.as_ref() == PASSTHROUGH => app_args,
-        _ => return Err("start takes <command> -- <args>".into()),
+        _ => return Err(START_USAGE.into()),
     };
     Ok(StartRequest {
         command: command.to_string(),
+        real,
         args: app_args
             .iter()
             .map(|arg| arg.as_ref().to_os_string())
             .collect(),
     })
+}
+
+fn split_real<A: AsRef<OsStr>>(rest: &[A]) -> Result<(Option<PathBuf>, &[A]), String> {
+    match rest {
+        [flag, value, tail @ ..] if flag.as_ref() == REAL_FLAG => {
+            Ok((Some(real_program(value.as_ref())?), tail))
+        }
+        [flag] if flag.as_ref() == REAL_FLAG => Err(format!("{REAL_FLAG} needs a path")),
+        _ => Ok((None, rest)),
+    }
+}
+
+fn real_program(value: &OsStr) -> Result<PathBuf, String> {
+    let path = Path::new(value);
+    if value.is_empty() || value == PASSTHROUGH || !path.is_absolute() {
+        return Err(format!(
+            "{REAL_FLAG} takes an absolute path, not `{}`",
+            value.to_string_lossy()
+        ));
+    }
+    Ok(path.to_path_buf())
 }
 
 fn start_command_name(command: &OsStr) -> Result<&str, String> {
@@ -316,7 +392,95 @@ fn doctor_checks() -> Vec<DoctorCheck> {
             "Say what keeps qol from claiming the GPU capture path, if anything.",
             || Ok(refusal_result(capture_path::refusal())),
         ),
+        DoctorCheck::new(
+            LAUNCHER_CHECK,
+            "Look for a system launcher qol changed that was changed again, or one that cannot be \
+             changed.",
+            || Ok(launchers_result(&launcher_entries())),
+        ),
     ]
+}
+
+struct LauncherEntry {
+    app: &'static AppRow,
+    state: ChangeState,
+    installed: bool,
+}
+
+fn launcher_entries() -> Vec<LauncherEntry> {
+    let search_path = std::env::var_os("PATH").unwrap_or_default();
+    apps::APPS
+        .iter()
+        .map(|app| LauncherEntry {
+            app,
+            state: host_change::state(app),
+            installed: on_search_path(app.command, &search_path),
+        })
+        .collect()
+}
+
+fn on_search_path(command: &str, search_path: &OsStr) -> bool {
+    std::env::split_paths(search_path).any(|dir| dir.join(command).is_file())
+}
+
+fn launcher_word(state: &ChangeState) -> &'static str {
+    match state {
+        ChangeState::Off => "off",
+        ChangeState::On => "on",
+        ChangeState::Drifted(_) => "drifted",
+        ChangeState::Unavailable(_) => "unavailable",
+    }
+}
+
+fn launcher_problem(entry: &LauncherEntry) -> Option<String> {
+    let name = entry.app.name;
+    match &entry.state {
+        ChangeState::Drifted(why) => Some(format!(
+            "{name}: the launcher qol wrote was changed since ({why})."
+        )),
+        ChangeState::Unavailable(why) if entry.installed => Some(format!(
+            "{name}: the faster path cannot be turned on ({why})."
+        )),
+        ChangeState::Unavailable(_) | ChangeState::Off | ChangeState::On => None,
+    }
+}
+
+fn launchers_result(entries: &[LauncherEntry]) -> DoctorCheckResult {
+    let problems: Vec<String> = entries.iter().filter_map(launcher_problem).collect();
+    let details = json!({
+        "apps": entries
+            .iter()
+            .map(|entry| json!({
+                "id": entry.app.id,
+                "state": launcher_word(&entry.state),
+                "installed": entry.installed,
+            }))
+            .collect::<Vec<_>>()
+    });
+    if problems.is_empty() {
+        let on: Vec<&str> = entries
+            .iter()
+            .filter(|entry| matches!(entry.state, ChangeState::On))
+            .map(|entry| entry.app.name)
+            .collect();
+        let message = if on.is_empty() {
+            "No system launcher is changed by qol and none is in the way.".to_string()
+        } else {
+            format!(
+                "The system launcher of {} is as qol left it.",
+                on.join(", ")
+            )
+        };
+        return DoctorCheckResult::ok(LAUNCHER_CHECK, message).with_details(details);
+    }
+    let result = DoctorCheckResult::warn(LAUNCHER_CHECK, problems.join(" ")).with_details(details);
+    if entries
+        .iter()
+        .any(|entry| matches!(entry.state, ChangeState::Drifted(_)))
+    {
+        return result.with_fix("turn it off and on in Performance settings");
+    }
+    result
 }
 
 fn support_result(support: Result<&'static str, String>) -> DoctorCheckResult {
@@ -460,8 +624,8 @@ mod tests {
 
     use super::*;
 
-    const COMMANDS: [&str; 5] = ["capture", "pick", "start", "version", "doctor"];
-    const CHECKS: [&str; 7] = [
+    const COMMANDS: [&str; 6] = ["capture", "pick", "settings", "start", "version", "doctor"];
+    const CHECKS: [&str; 8] = [
         PLATFORM_CHECK,
         SESSION_CHECK,
         FRONTEND_CHECK,
@@ -469,6 +633,7 @@ mod tests {
         LEFTOVER_CHECK,
         REPORT_CHECK,
         REFUSAL_CHECK,
+        LAUNCHER_CHECK,
     ];
 
     fn strings(args: &[&str]) -> Vec<String> {
@@ -688,6 +853,7 @@ mod tests {
         let request = |command: &str, args: &[&str]| {
             Ok(StartRequest {
                 command: command.to_string(),
+                real: None,
                 args: os_strings(args),
             })
         };
@@ -699,10 +865,7 @@ mod tests {
                 request("app", &["help", "--json", "--", "-x", "a b"]),
             ),
             (&[], Err("start needs the <command> to start".into())),
-            (
-                &["app", "help"],
-                Err("start takes <command> -- <args>".into()),
-            ),
+            (&["app", "help"], Err(START_USAGE.into())),
             (&["--", "app"], Err("`--` is not a command to start".into())),
             (&["-app"], Err("`-app` is not a command to start".into())),
             (&[""], Err("`` is not a command to start".into())),
@@ -722,6 +885,71 @@ mod tests {
     }
 
     #[test]
+    fn start_takes_the_real_program_before_the_separator() {
+        let request = |real: Option<&str>, args: &[&str]| {
+            Ok(StartRequest {
+                command: "app".to_string(),
+                real: real.map(PathBuf::from),
+                args: os_strings(args),
+            })
+        };
+        let cases: [(&[&str], Result<StartRequest, String>); 9] = [
+            (
+                &["app", "--real", "/usr/bin/app.qol-real", "--", "x"],
+                request(Some("/usr/bin/app.qol-real"), &["x"]),
+            ),
+            (
+                &["app", "--real", "/usr/bin/app.qol-real"],
+                request(Some("/usr/bin/app.qol-real"), &[]),
+            ),
+            (
+                &["app", "--real", "/a", "--", "--real", "/b"],
+                request(Some("/a"), &["--real", "/b"]),
+            ),
+            (
+                &["app", "--", "--real", "/b"],
+                request(None, &["--real", "/b"]),
+            ),
+            (&["app", "--real"], Err("--real needs a path".into())),
+            (
+                &["app", "--real", "relative/app", "--"],
+                Err("--real takes an absolute path, not `relative/app`".into()),
+            ),
+            (
+                &["app", "--real", "", "--"],
+                Err("--real takes an absolute path, not ``".into()),
+            ),
+            (
+                &["app", "--real", "--", "x"],
+                Err("--real takes an absolute path, not `--`".into()),
+            ),
+            (&["app", "--real", "/a", "extra"], Err(START_USAGE.into())),
+        ];
+        for (args, expected) in cases {
+            assert_eq!(parse_start(&strings(args)), expected, "args: {args:?}");
+            assert_eq!(parse_start(&os_strings(args)), expected, "args: {args:?}");
+        }
+    }
+
+    #[test]
+    fn a_system_launcher_call_with_the_real_program_bypasses_the_command_parser() {
+        let args = os_strings(&["start", "app", "--real", "/a/app.qol-real", "--", "help"]);
+
+        assert_eq!(
+            passthrough_start(&args),
+            Some(StartRequest {
+                command: "app".into(),
+                real: Some(PathBuf::from("/a/app.qol-real")),
+                args: os_strings(&["help"]),
+            })
+        );
+        assert!(
+            passthrough_start(&os_strings(&["start", "app", "--real", "/a/app.qol-real"]))
+                .is_none()
+        );
+    }
+
+    #[test]
     fn only_a_shim_call_with_a_separator_bypasses_the_command_parser() {
         let cases: [(&[&str], Option<&[&str]>); 7] = [
             (&["start", "app", "--", "help"], Some(&["help"])),
@@ -735,6 +963,7 @@ mod tests {
         for (args, passthrough) in cases {
             let expected = passthrough.map(|rest| StartRequest {
                 command: "app".into(),
+                real: None,
                 args: os_strings(rest),
             });
             assert_eq!(
@@ -758,6 +987,7 @@ mod tests {
             passthrough_start(&args),
             Some(StartRequest {
                 command: "app".into(),
+                real: None,
                 args: vec![OsString::from("x"), raw.clone()],
             })
         );
@@ -851,6 +1081,115 @@ mod tests {
             assert_eq!(result.status, status, "result: {result:?}");
             assert!(result.message.contains(words), "result: {result:?}");
         }
+    }
+
+    fn entry(command: &str, state: ChangeState, installed: bool) -> LauncherEntry {
+        LauncherEntry {
+            app: apps::by_command(command).expect("the app table has the command"),
+            state,
+            installed,
+        }
+    }
+
+    #[test]
+    fn the_launcher_check_warns_for_a_drifted_launcher_and_an_installed_app_that_cannot_change() {
+        let cases = [
+            (
+                vec![entry(
+                    "discord",
+                    ChangeState::Drifted("the wrapper differs".into()),
+                    true,
+                )],
+                DoctorStatus::Warn,
+                "the wrapper differs",
+                true,
+            ),
+            (
+                vec![entry(
+                    "discord",
+                    ChangeState::Unavailable("no dpkg".into()),
+                    true,
+                )],
+                DoctorStatus::Warn,
+                "cannot be turned on (no dpkg)",
+                false,
+            ),
+            (
+                vec![entry(
+                    "discord",
+                    ChangeState::Unavailable("no dpkg".into()),
+                    false,
+                )],
+                DoctorStatus::Ok,
+                "none is in the way",
+                false,
+            ),
+            (
+                vec![entry("discord", ChangeState::Off, true)],
+                DoctorStatus::Ok,
+                "none is in the way",
+                false,
+            ),
+            (
+                vec![entry("discord", ChangeState::On, true)],
+                DoctorStatus::Ok,
+                "Discord is as qol left it",
+                false,
+            ),
+        ];
+        for (index, (entries, status, words, fix)) in cases.into_iter().enumerate() {
+            let result = launchers_result(&entries);
+
+            assert_eq!(result.status, status, "case: {index}");
+            assert!(
+                result.message.contains(words),
+                "case: {index} result: {result:?}"
+            );
+            assert_eq!(result.fix.is_some(), fix, "case: {index}");
+        }
+    }
+
+    #[test]
+    fn the_launcher_fix_names_turning_it_off_and_on() {
+        let result = launchers_result(&[entry(
+            "discord",
+            ChangeState::Drifted("changed".into()),
+            true,
+        )]);
+
+        assert_eq!(
+            result.fix.as_deref(),
+            Some("turn it off and on in Performance settings")
+        );
+    }
+
+    #[test]
+    fn the_launcher_details_name_every_app_with_its_state() {
+        let result = launchers_result(&[
+            entry("discord", ChangeState::On, true),
+            entry("slack", ChangeState::Unavailable("not here".into()), false),
+        ]);
+
+        assert_eq!(
+            result.details,
+            Some(json!({"apps": [
+                {"id": "discord", "state": "on", "installed": true},
+                {"id": "slack", "state": "unavailable", "installed": false},
+            ]}))
+        );
+    }
+
+    #[test]
+    fn a_command_counts_as_installed_when_a_search_path_folder_holds_it() {
+        let folder =
+            std::env::temp_dir().join(format!("qol-performance-installed-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder to search");
+        std::fs::write(folder.join("app"), b"").expect("a file to find");
+        let search_path = std::env::join_paths([&folder]).expect("a joinable path");
+
+        assert!(on_search_path("app", &search_path));
+        assert!(!on_search_path("other", &search_path));
+        std::fs::remove_dir_all(&folder).expect("the folder goes away");
     }
 
     #[test]

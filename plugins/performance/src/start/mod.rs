@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 
 use qol_platform::CaptureSession;
 
+use crate::apps::{self, AppRow, CensusError, Evidence, RunningCopy, APPS, GPU_CAPTURE};
 use crate::capture_path::{PathError, Shims};
 
 use self::breaker::Breaker;
@@ -20,14 +21,10 @@ mod notice;
 mod platform;
 mod search;
 mod shim;
-mod table;
 
 pub use breaker::{BreakerVerdict, ShareOutcome};
 pub use lock::PathState;
-pub use notice::{Notice, RunningCopy};
-pub use table::{row, AppRow, APPS};
-
-pub const ON_PATH_VAR: &str = "QOL_PERFORMANCE_PATH";
+pub use notice::Notice;
 
 const SEARCH_PATH_VAR: &str = "PATH";
 const OPENERS_DIR: &str = "openers";
@@ -38,6 +35,7 @@ static HELD: OnceLock<File> = OnceLock::new();
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartRequest {
     pub command: String,
+    pub real: Option<PathBuf>,
     pub args: Vec<OsString>,
 }
 
@@ -133,15 +131,13 @@ impl Shims for AppShims {
     }
 
     fn running_on_path(&self) -> Result<Vec<u32>, PathError> {
-        running_on_path_with(platform::running_copies)
+        running_on_path_with(apps::running)
     }
 }
 
 pub fn run(request: &StartRequest) -> Result<Infallible, StartError> {
     let search_path = std::env::var_os(SEARCH_PATH_VAR).unwrap_or_default();
-    let own_shim = platform::shim_dir().map(|dir| dir.join(&request.command));
-    let program = search::real_program(&request.command, &search_path, own_shim.as_deref())
-        .ok_or_else(|| StartError::NotFound(request.command.clone()))?;
+    let program = resolve_program(request, &search_path)?;
     let on_path = on_path(&request.command, &search_path);
     let launch = plan_launch(request, program, on_path.as_ref());
     let error = platform::exec(&launch);
@@ -149,6 +145,15 @@ pub fn run(request: &StartRequest) -> Result<Infallible, StartError> {
         program: launch.program,
         reason: error.to_string(),
     })
+}
+
+fn resolve_program(request: &StartRequest, search_path: &OsStr) -> Result<PathBuf, StartError> {
+    if let Some(real) = &request.real {
+        return Ok(real.clone());
+    }
+    let own_shim = platform::shim_dir().map(|dir| dir.join(&request.command));
+    search::real_program(&request.command, search_path, own_shim.as_deref())
+        .ok_or_else(|| StartError::NotFound(request.command.clone()))
 }
 
 pub fn hold_daemon_lock() -> Result<(), StartError> {
@@ -166,17 +171,13 @@ pub fn hold_daemon_lock() -> Result<(), StartError> {
 
 pub fn notices_after_claim() -> Result<Vec<Notice>, StartError> {
     let layout = Layout::current()?;
-    let candidates = candidates_in(&layout, platform::running_copies);
+    let candidates = candidates_in(&layout, apps::running);
     let right_after_login = notice::right_after_login(platform::login_age());
     let path = layout.state_dir.join(notice::NOTIFIED_FILE);
     let (due, current) = notice::due(candidates, &seen_notices(&path), right_after_login);
     qol_fs::atomic_write(&path, notice::render_seen(&current).as_bytes())
         .map_err(|error| StartError::io("keep the notices already shown", &path, &error))?;
     Ok(due)
-}
-
-pub fn copy_still_runs(pid: u32, started: u64) -> bool {
-    qol_process::process_start_time(pid).is_some_and(|now| started == 0 || now == started)
 }
 
 pub fn record_share(outcome: &ShareOutcome) -> Result<BreakerVerdict, StartError> {
@@ -216,25 +217,29 @@ impl Layout {
 
 struct OnPath {
     session: CaptureSession,
+    paths: String,
     search_path: Option<OsString>,
 }
 
 fn on_path(command: &str, search_path: &OsStr) -> Option<OnPath> {
-    let app = table::row(command)?;
+    let app = apps::by_command(command)?;
     let state_dir = platform::state_dir().ok()?;
     if lock::path_state(&state_dir) != PathState::Claimed {
         return None;
     }
     let session = qol_platform::capture_session(app.recipe);
+    let paths = app.paths_value();
     if session.opener_env.is_empty() {
         return Some(OnPath {
             session,
+            paths,
             search_path: None,
         });
     }
     match openers(&state_dir, command, search_path, &session) {
         Ok(search_path) => Some(OnPath {
             session,
+            paths,
             search_path: Some(search_path),
         }),
         Err(error) => {
@@ -254,8 +259,8 @@ fn plan_launch(request: &StartRequest, program: PathBuf, on_path: Option<&OnPath
     };
     let mut set = on_path.session.set.clone();
     set.push((
-        OsString::from(ON_PATH_VAR),
-        OsString::from(&request.command),
+        OsString::from(apps::PATHS_VAR),
+        OsString::from(&on_path.paths),
     ));
     if let Some(search_path) = &on_path.search_path {
         set.push((OsString::from(SEARCH_PATH_VAR), search_path.clone()));
@@ -299,7 +304,7 @@ fn openers(
 fn install_in(layout: &Layout) -> Result<(), StartError> {
     match layout.reachable_shim_dir() {
         Some(shim_dir) => {
-            for app in APPS.iter() {
+            for app in shimmed() {
                 install_shim(&layout.plugin, shim_dir, app);
             }
         }
@@ -312,6 +317,10 @@ fn install_in(layout: &Layout) -> Result<(), StartError> {
         ),
     }
     lock::mark_claimed(&layout.state_dir)
+}
+
+fn shimmed() -> impl Iterator<Item = &'static AppRow> {
+    APPS.iter().filter(|app| app.evidence == Evidence::Verified)
 }
 
 fn install_shim(plugin: &Path, shim_dir: &Path, app: &AppRow) {
@@ -356,7 +365,7 @@ fn remove_in(layout: &Layout) -> Result<(), StartError> {
 
 fn candidates_in(
     layout: &Layout,
-    copies: impl Fn(&AppRow) -> io::Result<Vec<RunningCopy>>,
+    copies: impl Fn(&AppRow) -> Result<Vec<RunningCopy>, CensusError>,
 ) -> Vec<Notice> {
     let mut notices = Vec::new();
     if let Some(dir) = &layout.shim_dir {
@@ -364,7 +373,7 @@ fn candidates_in(
             notices.push(Notice::ShimsOffPath { dir: dir.clone() });
         }
     }
-    for app in APPS.iter() {
+    for app in shimmed() {
         if let Some(path) = layout.shim_dir.as_ref().map(|dir| dir.join(app.command)) {
             if shim::classify(&path).is_ok_and(|file| file == ShimFile::Foreign) {
                 notices.push(Notice::ForeignShim {
@@ -374,14 +383,17 @@ fn candidates_in(
             }
         }
         match copies(app) {
-            Ok(running) => notices.extend(running.into_iter().filter(|copy| !copy.on_path).map(
-                |copy| Notice::RunningOutside {
-                    name: app.name,
-                    command: app.command,
-                    pid: copy.pid,
-                    started: copy.started,
-                },
-            )),
+            Ok(running) => notices.extend(
+                running
+                    .into_iter()
+                    .filter(|copy| copy.launch.lacks(GPU_CAPTURE))
+                    .map(|copy| Notice::RunningOutside {
+                        name: app.name,
+                        command: app.command,
+                        pid: copy.id.pid,
+                        started: copy.id.started,
+                    }),
+            ),
             Err(error) => log::debug!("cannot list the running copies of {}: {error}", app.name),
         }
     }
@@ -389,7 +401,7 @@ fn candidates_in(
 }
 
 fn running_on_path_with(
-    copies: impl Fn(&AppRow) -> io::Result<Vec<RunningCopy>>,
+    copies: impl Fn(&AppRow) -> Result<Vec<RunningCopy>, CensusError>,
 ) -> Result<Vec<u32>, PathError> {
     let mut pids = Vec::new();
     for app in APPS.iter() {
@@ -402,8 +414,8 @@ fn running_on_path_with(
         pids.extend(
             running
                 .into_iter()
-                .filter(|copy| copy.on_path)
-                .map(|copy| copy.pid),
+                .filter(|copy| copy.launch.includes(GPU_CAPTURE))
+                .map(|copy| copy.id.pid),
         );
     }
     Ok(pids)
@@ -436,6 +448,7 @@ mod tests {
     fn request(command: &str, args: &[&str]) -> StartRequest {
         StartRequest {
             command: command.into(),
+            real: None,
             args: args.iter().map(OsString::from).collect(),
         }
     }
@@ -447,6 +460,7 @@ mod tests {
                 leading_args: leading.iter().map(OsString::from).collect(),
                 opener_env: Vec::new(),
             },
+            paths: "gpu_capture,other".into(),
             search_path: openers.map(OsString::from),
         }
     }
@@ -482,7 +496,10 @@ mod tests {
 
             let mut set = vec![
                 (OsString::from("A_TYPE"), OsString::from("b")),
-                (OsString::from(ON_PATH_VAR), OsString::from("foo")),
+                (
+                    OsString::from(apps::PATHS_VAR),
+                    OsString::from("gpu_capture,other"),
+                ),
             ];
             if let Some(search_path) = search_path {
                 set.push((OsString::from("PATH"), OsString::from(search_path)));
@@ -499,18 +516,42 @@ mod tests {
 
     #[test]
     fn only_copies_started_on_the_path_keep_the_route() {
-        let copy = |pid, on_path| RunningCopy {
-            pid,
-            started: 1,
-            on_path,
+        let copy = |pid, launch| RunningCopy {
+            id: apps::CopyId { pid, started: 1 },
+            app: "foo",
+            launch,
         };
+        let paths =
+            |ids: &[&str]| apps::Launch::Paths(ids.iter().map(|id| id.to_string()).collect());
         let listed = running_on_path_with(|_: &AppRow| {
-            Ok(vec![copy(1, true), copy(2, false), copy(3, true)])
+            Ok(vec![
+                copy(1, paths(&["gpu_capture"])),
+                copy(2, paths(&[])),
+                copy(3, paths(&["other", "gpu_capture"])),
+                copy(4, apps::Launch::Unreadable("denied".into())),
+            ])
         });
-        let unlisted = running_on_path_with(|_: &AppRow| Err(io::Error::other("no proc")));
+        let unlisted = running_on_path_with(|_: &AppRow| Err(CensusError::Io("no proc".into())));
 
         assert_eq!(listed, Ok(vec![1, 3]));
         assert!(matches!(unlisted, Err(PathError::Shims(reason)) if reason.contains("no proc")));
+    }
+
+    #[test]
+    fn a_requested_program_replaces_the_path_search() {
+        let mut start = request("qol-test-app-not-on-any-path", &[]);
+        let search_path = OsString::from("/qol-test-empty");
+
+        assert_eq!(
+            resolve_program(&start, &search_path),
+            Err(StartError::NotFound("qol-test-app-not-on-any-path".into()))
+        );
+
+        start.real = Some(PathBuf::from("/a/app.qol-real"));
+        assert_eq!(
+            resolve_program(&start, &search_path),
+            Ok(PathBuf::from("/a/app.qol-real"))
+        );
     }
 
     #[test]

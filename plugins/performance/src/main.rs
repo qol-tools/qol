@@ -43,6 +43,54 @@ mod tests {
     }
 
     #[test]
+    fn the_manifest_offers_the_settings_action() {
+        let manifest = manifest();
+        assert!(manifest
+            .executable_actions()
+            .iter()
+            .any(|action| action.id == "settings"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_settings_contract_validates_with_its_runtime() {
+        let config =
+            qol_config::contract::parse_spec("qol-config.toml").expect("qol-config.toml invalid");
+        let runtime = qol_config::contract::parse_runtime_spec("qol-runtime.toml")
+            .expect("qol-runtime.toml invalid");
+
+        qol_config::contract::validate_contracts(&config, Some(&runtime))
+            .expect("qol-config.toml and qol-runtime.toml must validate together");
+
+        let apps = config.field("apps").expect("the apps list must exist");
+        assert_eq!(apps.query.as_deref(), Some("apps"));
+        let rows: Vec<(&str, Option<&str>)> = apps
+            .row_actions
+            .iter()
+            .map(|action| (action.action.as_str(), action.when.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("turn_on", Some("can_turn_on")),
+                ("turn_off", Some("can_turn_off"))
+            ]
+        );
+        for action in &apps.row_actions {
+            let input = action.input.as_ref().expect("a row action carries its app");
+            assert_eq!(input.get("app").map(String::as_str), Some("{id}"));
+        }
+        assert!(config.field("offer_faster_paths").is_some());
+        let mut actions: Vec<&str> = runtime.actions.keys().map(String::as_str).collect();
+        actions.sort_unstable();
+        assert_eq!(
+            actions,
+            ["confirm_turn_on", "open_settings", "turn_off", "turn_on"]
+        );
+        assert!(runtime.queries.contains_key("apps"));
+    }
+
+    #[test]
     fn the_manifest_ships_on_linux_and_tests_everywhere() {
         let manifest = manifest();
         assert_eq!(

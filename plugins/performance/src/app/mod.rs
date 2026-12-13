@@ -2,14 +2,17 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
+use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, SocketSource};
 
 use crate::capture_path::{self, PathError, Portal, Refusal};
 use crate::start::{self, BreakerVerdict, ShareOutcome};
 
+mod actions;
 mod displays;
 mod notices;
+mod offers;
 mod picker;
+mod settings;
 
 static CLAIMED: AtomicBool = AtomicBool::new(false);
 
@@ -24,7 +27,7 @@ pub fn run() -> ExitCode {
         claim();
     }
     let listened = core_daemon::run_stateful_request_listener(&DAEMON_CONFIG, (), |_, request| {
-        handle(&request.action)
+        actions::handle(request)
     });
     drop(portal);
     release();
@@ -83,7 +86,7 @@ fn claim() {
     match capture_path::claim() {
         Ok(()) => {
             CLAIMED.store(true, Ordering::SeqCst);
-            notices::announce(start::notices_after_claim());
+            offers::watch();
         }
         Err(error) => claim_failed(&error),
     }
@@ -107,42 +110,5 @@ fn release() {
     }
     if let Err(error) = capture_path::release() {
         log::warn!("the GPU capture path could not be released: {error}");
-    }
-}
-
-fn handle(action: &str) -> ReadResult<()> {
-    match action {
-        "ping" | "kill" => ReadResult::Handled,
-        other => ReadResult::Error(format!("unknown action `{other}`")),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_daemon_answers_only_its_lifecycle_actions() {
-        let cases = [
-            ("ping", true),
-            ("kill", true),
-            ("claim", false),
-            ("", false),
-            ("PING", false),
-        ];
-        for (action, handled) in cases {
-            let result = handle(action);
-            assert_eq!(
-                matches!(result, ReadResult::Handled),
-                handled,
-                "action: {action:?}"
-            );
-            if !handled {
-                assert!(
-                    matches!(&result, ReadResult::Error(message) if message.contains(action)),
-                    "action: {action:?}"
-                );
-            }
-        }
     }
 }
