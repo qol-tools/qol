@@ -255,6 +255,9 @@ pub(super) trait SwitchboardHarness: Send + Sync {
     fn home(&self, cwd: &Path, warn: &mut dyn FnMut(String)) -> Result<Home>;
     fn launch(&self, plan: &LaunchPlan) -> Result<Launch>;
     fn here_launch(&self, plan: &LaunchPlan, model: &str) -> Result<CliLaunchProgram>;
+    fn board_pane_launch(&self, _plan: &LaunchPlan, _model: &str) -> Option<CliLaunchProgram> {
+        None
+    }
     fn role(&self, projects: &[String]) -> String;
     fn role_revision(&self) -> String;
     fn prepare(&self, plan: &LaunchPlan, warn: &mut dyn FnMut(String)) -> Result<()>;

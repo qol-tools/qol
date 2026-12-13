@@ -51,6 +51,8 @@ const STATE_LOOKS_ENV: &str = "QOL_SWITCHBOARD_STATE_LOOKS";
 const MARKS_ENV: &str = "QOL_SWITCHBOARD_MARKS";
 const MODELS_ENV: &str = "QOL_SWITCHBOARD_MODELS";
 const CHORDS_ENV: &str = "QOL_SWITCHBOARD_CHORDS";
+const MODEL_ENV: &str = "QOL_SWITCHBOARD_MODEL";
+const EFFORT_ENV: &str = "QOL_SWITCHBOARD_EFFORT";
 
 const HOOK_NAMES: &[&str] = &[
     ADMIT_MODEL,
@@ -191,6 +193,22 @@ impl SwitchboardHarness for Pi {
             ));
         }
         Ok(launch)
+    }
+
+    fn board_pane_launch(&self, plan: &LaunchPlan, model: &str) -> Option<CliLaunchProgram> {
+        let mut launch = CliLaunchProgram::new("node");
+        launch.args = vec![
+            "--experimental-strip-types".to_owned(),
+            pi_plugin::board_pane(&plan.cwd)
+                .to_string_lossy()
+                .into_owned(),
+        ];
+        launch.env = pi_env(plan);
+        launch.env.push((MODEL_ENV.to_owned(), model.to_owned()));
+        launch
+            .env
+            .push((EFFORT_ENV.to_owned(), plan.effort.clone()));
+        Some(launch)
     }
 
     fn role(&self, projects: &[String]) -> String {
@@ -905,6 +923,32 @@ mod tests {
         assert!(launched.env.contains(&(
             PI_HOME_ENV.to_owned(),
             account.path().to_string_lossy().into_owned()
+        )));
+    }
+
+    #[test]
+    fn pi_board_pane_launch_runs_board_pane_ts_with_model_and_effort_env() {
+        let plan = test_plan();
+        let pane = Pi
+            .board_pane_launch(&plan, "deepseek-v4-flash")
+            .expect("pi harness spawns a right-hand board pane");
+        assert_eq!(pane.program, "node");
+        assert_eq!(pane.args[0], "--experimental-strip-types");
+        assert!(
+            pane.args[1].ends_with("pi-extension/board-pane.ts")
+                || pane.args[1].ends_with("pi-extension\\board-pane.ts"),
+            "{:?}",
+            pane.args
+        );
+        assert!(pane
+            .env
+            .contains(&(MODEL_ENV.to_owned(), "deepseek-v4-flash".to_owned())));
+        assert!(pane
+            .env
+            .contains(&(EFFORT_ENV.to_owned(), "medium".to_owned())));
+        assert!(pane.env.contains(&(
+            SWITCHBOARD_DIR_ENV.to_owned(),
+            "/data/sessions/switchboard".to_owned()
         )));
     }
 

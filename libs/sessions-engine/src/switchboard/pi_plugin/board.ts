@@ -80,6 +80,7 @@ export interface BoardState {
 	forks: ForkRow[];
 	closedOrder: string[];
 	newForksAccount?: string;
+	writingToKey?: string;
 }
 
 export interface CommandNode {
@@ -423,6 +424,7 @@ export function sanitizeBoardState(
 			forks,
 			closedOrder,
 			newForksAccount: typeof parsed.newForksAccount === "string" ? parsed.newForksAccount : undefined,
+			...(typeof parsed.writingToKey === "string" ? { writingToKey: parsed.writingToKey } : {}),
 		},
 		removed,
 	};

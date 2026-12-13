@@ -25,6 +25,7 @@ export default function piSwitchboardExtension(pi: ExtensionAPI): void {
 
 	const ui = new SwitchboardUI(pi, supervisor, (args) => runSbCommand(args));
 	let pollTimer: ReturnType<typeof setInterval> | undefined;
+	let cmdTimer: ReturnType<typeof setInterval> | undefined;
 	let updateCounter = 0;
 	let lastCtx: ExtensionContext | undefined;
 
@@ -257,8 +258,8 @@ export default function piSwitchboardExtension(pi: ExtensionAPI): void {
 			const target = supervisor.state.forks.find((f) => f.keyName === route.keyName);
 			if (target?.unread) {
 				target.unread = false;
-				supervisor.saveBoard();
 			}
+			supervisor.saveBoard();
 			ui.refresh();
 			return { action: "handled" as const };
 		}
@@ -324,6 +325,11 @@ export default function piSwitchboardExtension(pi: ExtensionAPI): void {
 		if (recovered.broughtBack > 0 && ctx.hasUI) {
 			ctx.ui.notify(`Brought back ${recovered.broughtBack} unfinished fork(s).`, "info");
 		}
+		if (!cmdTimer) {
+			cmdTimer = setInterval(() => {
+				supervisor.pollBoardCommands();
+			}, 400);
+		}
 		if (!pollTimer) {
 			pollTimer = setInterval(() => {
 				supervisor.pollBackgroundSignals();
@@ -342,6 +348,10 @@ export default function piSwitchboardExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_shutdown", () => {
+		if (cmdTimer) {
+			clearInterval(cmdTimer);
+			cmdTimer = undefined;
+		}
 		if (pollTimer) {
 			clearInterval(pollTimer);
 			pollTimer = undefined;

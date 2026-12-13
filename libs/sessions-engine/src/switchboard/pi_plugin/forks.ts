@@ -107,6 +107,7 @@ export class ForkSupervisor {
 	readonly env: SwitchboardEnv;
 	state: BoardState;
 	private readonly boardFile: string;
+	private readonly boardCmdFile: string;
 	private readonly forkStateDir: string;
 	private readonly handoffsDir: string;
 	private readonly forkRoleFile: string;
@@ -123,6 +124,7 @@ export class ForkSupervisor {
 	constructor(env: SwitchboardEnv) {
 		this.env = env;
 		this.boardFile = path.join(env.switchboardDir, "pi-board.json");
+		this.boardCmdFile = path.join(env.switchboardDir, "pi-board-cmd.json");
 		this.forkStateDir = path.join(env.switchboardDir, "pi-fork-states");
 		this.handoffsDir = path.join(env.switchboardDir, "pi-handoffs");
 		this.forkRoleFile = path.join(env.switchboardDir, "pi-fork-role.md");
@@ -132,6 +134,7 @@ export class ForkSupervisor {
 		fs.mkdirSync(this.handoffsDir, { recursive: true });
 		fs.writeFileSync(this.forkRoleFile, FORK_SYSTEM_PROMPT, "utf8");
 		this.state = this.loadBoard();
+		this.writingToKey = this.state.writingToKey;
 		this.refreshCommands();
 	}
 
@@ -169,6 +172,7 @@ export class ForkSupervisor {
 	}
 
 	saveBoard(): void {
+		this.state.writingToKey = this.writingToKey;
 		const tmp = `${this.boardFile}.tmp.${process.pid}`;
 		fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2), "utf8");
 		fs.renameSync(tmp, this.boardFile);
@@ -626,7 +630,74 @@ export class ForkSupervisor {
 		}
 	}
 
+	pollBoardCommands(): boolean {
+		if (!fs.existsSync(this.boardCmdFile)) {
+			return false;
+		}
+		const claimed = `${this.boardCmdFile}.processing.${process.pid}.${Date.now()}`;
+		try {
+			fs.renameSync(this.boardCmdFile, claimed);
+		} catch {
+			return false;
+		}
+		let raw = "";
+		try {
+			raw = fs.readFileSync(claimed, "utf8");
+		} catch {
+			return false;
+		} finally {
+			try {
+				fs.unlinkSync(claimed);
+			} catch {}
+		}
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(raw);
+		} catch {
+			return false;
+		}
+		const commands = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" ? [parsed] : [];
+		let changed = false;
+		for (const item of commands) {
+			if (!item || typeof item !== "object") {
+				continue;
+			}
+			const cmd = item as { action?: string; keyName?: string; force?: boolean };
+			if (cmd.action === "focus") {
+				if (!cmd.keyName || cmd.keyName === "switchboard") {
+					if (this.writingToKey !== undefined) {
+						this.writingToKey = undefined;
+						changed = true;
+					}
+				} else {
+					const row = resolveForkByQuery(this.state, cmd.keyName);
+					if (row && !row.closed) {
+						this.writingToKey = row.keyName;
+						if (row.unread) {
+							row.unread = false;
+						}
+						changed = true;
+					}
+				}
+			} else if (cmd.action === "close" && cmd.keyName) {
+				try {
+					this.closeFork(cmd.keyName, Boolean(cmd.force));
+					changed = true;
+				} catch {}
+			} else if (cmd.action === "interrupt" && cmd.keyName) {
+				this.interruptFork(cmd.keyName).catch(() => {});
+				changed = true;
+			}
+		}
+		if (changed) {
+			this.saveBoard();
+			this.emitChange();
+		}
+		return changed;
+	}
+
 	pollBackgroundSignals(): void {
+		this.pollBoardCommands();
 		let changed = false;
 		for (const row of this.state.forks) {
 			const taskPath = path.join(this.forkStateDir, `${row.id}.task.json`);

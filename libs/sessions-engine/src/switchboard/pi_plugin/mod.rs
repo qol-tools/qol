@@ -5,16 +5,19 @@ use anyhow::{Context, Result};
 
 const DIR: &str = "pi-extension";
 const ENTRY: &str = "index.ts";
+const BOARD_PANE: &str = "board-pane.ts";
 
 const INDEX_TS: &str = include_str!("index.ts");
 const BOARD_TS: &str = include_str!("board.ts");
+const BOARD_PANE_TS: &str = include_str!("board-pane.ts");
 const FORKS_TS: &str = include_str!("forks.ts");
 const UI_TS: &str = include_str!("ui.ts");
 const FORK_WORKER_TS: &str = include_str!("fork-worker.ts");
 
-const FILES: [(&str, &str); 5] = [
+const FILES: [(&str, &str); 6] = [
     ("index.ts", INDEX_TS),
     ("board.ts", BOARD_TS),
+    (BOARD_PANE, BOARD_PANE_TS),
     ("forks.ts", FORKS_TS),
     ("ui.ts", UI_TS),
     ("fork-worker.ts", FORK_WORKER_TS),
@@ -26,6 +29,10 @@ pub(super) fn dir(root: &Path) -> PathBuf {
 
 pub(super) fn entry(root: &Path) -> PathBuf {
     dir(root).join(ENTRY)
+}
+
+pub(super) fn board_pane(root: &Path) -> PathBuf {
+    dir(root).join(BOARD_PANE)
 }
 
 pub(super) fn stale(extension_dir: &Path) -> Vec<String> {

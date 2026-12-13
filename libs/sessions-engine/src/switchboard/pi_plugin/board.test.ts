@@ -21,6 +21,11 @@ import {
 	validateKeyName,
 	validateSubforkWord,
 } from "./board.ts";
+import {
+	enqueueBoardCommand,
+	renderBoardPane,
+	stripAnsi,
+} from "./board-pane.ts";
 import { ForkSupervisor } from "./forks.ts";
 
 const PLAIN_THEME: InlineTheme = {
@@ -301,5 +306,164 @@ describe("Pi switchboard board logic", () => {
 		assert.ok(focusedLines[0].includes("writing to fork-9"));
 		assert.ok(focusedLines.some((line) => line.includes("fork-9") && line.includes("●")));
 		assert.ok(focusedLines[focusedLines.length - 1].includes(`+${10 - MAX_INLINE_FORK_ROWS} more`));
+	});
+
+	it("renders board-pane empty state with middle status strip and switchboard footer", () => {
+		const lines = renderBoardPane(emptyBoard(), {
+			width: 72,
+			height: 20,
+			model: "deepseek-flash",
+			effort: "medium",
+			selectedIndex: 0,
+			showClosed: false,
+		});
+		assert.equal(lines.length, 20);
+		const plain = lines.map(stripAnsi);
+		assert.ok(plain[0].includes("SWITCHBOARD"));
+		assert.ok(plain.some((l) => l.includes("writing to ● switchboard") && l.includes("idle")));
+		assert.ok(plain.some((l) => l.includes("deepseek-flash (medium)") && l.includes("sessions/switchboard")));
+		assert.ok(plain.some((l) => l.includes("no open forks")));
+		assert.ok(plain[plain.length - 1].includes("switchboard"));
+	});
+
+	it("renders board-pane header, page checklist, middle strip, numbered list, PR badges and closed count", () => {
+		const pagesDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-pane-pages-"));
+		try {
+			fs.writeFileSync(
+				path.join(pagesDir, "pi-ask.json"),
+				JSON.stringify({
+					title: "Live test checklist",
+					items: [
+						{ id: "1", label: "Check pane split", checked: true },
+						{ id: "2", label: "Verify keys", checked: false },
+					],
+				}),
+				"utf8",
+			);
+			const state = emptyBoard();
+			state.writingToKey = "screen-share-poc";
+			state.forks = [
+				sampleFork({
+					id: "pi-ask",
+					keyName: "screen-share-poc",
+					needs: "answer",
+					testNote: "verify layout",
+					ask: "Does the right pane align?",
+					recommend: "yes",
+					doing: "waiting for check",
+					workingOn: "match claude split board",
+					doneWhen: "all tests pass",
+					tokensUsed: 12400,
+					prs: [{ number: 716, state: "open", checksFailed: 1 }],
+					recentTools: [{ name: "read", summary: "read: board-pane.ts", atMs: 10 }],
+					toolCounts: { read: 3, edit: 1 },
+				}),
+				sampleFork({
+					id: "pi-fail",
+					keyName: "account-session-friction",
+					status: "stopped mid-turn",
+					report: "Could not reach worker.",
+					tokensUsed: 600,
+				}),
+				sampleFork({
+					id: "pi-work",
+					keyName: "switchboard-layout",
+					status: "working",
+					prs: [{ number: 714, state: "open" }],
+				}),
+				sampleFork({
+					id: "pi-closed",
+					keyName: "old-task",
+					closed: true,
+					closedAtMs: 500,
+				}),
+			];
+			state.closedOrder = ["pi-closed"];
+
+			const lines = renderBoardPane(state, {
+				width: 80,
+				height: 28,
+				model: "deepseek-v4-flash",
+				effort: "high",
+				selectedIndex: 0,
+				showClosed: false,
+				pagesDir,
+				nowMs: 1000,
+			});
+			assert.equal(lines.length, 28);
+			const plain = lines.map(stripAnsi);
+			assert.ok(plain[0].includes("SCREEN-SHARE-POC") && plain[0].includes("NEEDS YOU"));
+			assert.ok(plain.some((l) => l.includes("ask: Does the right pane align?")));
+			assert.ok(plain.some((l) => l.includes("now waiting for check")));
+			assert.ok(plain.some((l) => l.includes("goal match claude split board")));
+			assert.ok(plain.some((l) => l.includes("done when all tests pass")));
+			assert.ok(plain.some((l) => l.includes("Live test checklist") && l.includes("1 of 2 left")));
+			assert.ok(plain.some((l) => l.includes("read: board-pane.ts")));
+			assert.ok(plain.some((l) => l.includes("writing to ● screen-share-poc")));
+			assert.ok(plain.some((l) => l.includes("deepseek-v4-flash (high)") && l.includes("13.0k tok")));
+			assert.ok(plain.some((l) => l.includes("1: ● screen-share-poc") && l.includes("#716") && l.includes("needs you (test)")));
+			assert.ok(plain.some((l) => l.includes("2: ● account-session-friction") && l.includes("failed")));
+			assert.ok(plain.some((l) => l.includes("3: ● switchboard-layout") && l.includes("#714") && l.includes("working")));
+			assert.ok(plain.some((l) => l.includes("1 closed (r shows)")));
+			assert.ok(!plain.some((l) => l.includes("old-task")));
+
+			const expanded = renderBoardPane(state, {
+				width: 80,
+				height: 28,
+				model: "deepseek-v4-flash",
+				effort: "high",
+				selectedIndex: 1,
+				showClosed: true,
+				pagesDir,
+				nowMs: 1000,
+			}).map(stripAnsi);
+			assert.ok(expanded[0].includes("ACCOUNT-SESSION-FRICTION") && expanded[0].includes("FAILED"));
+			assert.ok(expanded.some((l) => l.includes("1 closed (r hides)")));
+			assert.ok(expanded.some((l) => l.includes("old-task")));
+		} finally {
+			fs.rmSync(pagesDir, { recursive: true, force: true });
+		}
+	});
+
+	it("processes board-pane command queue for focus, interrupt and close", () => {
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-sb-cmd-"));
+		try {
+			const supervisor = new ForkSupervisor({
+				cliSessions: "/bin/false",
+				switchboardDir: tmpDir,
+				extensionDir: path.join(tmpDir, "pi-extension"),
+				sessionsDir: path.join(tmpDir, "pi-sessions"),
+				defaultModel: "deepseek-flash",
+				defaultEffort: "medium",
+				admittedModels: ["deepseek-flash"],
+				projects: [],
+			});
+			supervisor.state.forks.push(
+				sampleFork({ id: "pi-a", keyName: "alpha", status: "working", unread: true }),
+				sampleFork({ id: "pi-b", keyName: "beta", status: "idle" }),
+			);
+			supervisor.saveBoard();
+
+			enqueueBoardCommand(tmpDir, { action: "focus", keyName: "alpha" });
+			assert.equal(supervisor.pollBoardCommands(), true);
+			assert.equal(supervisor.writingToKey, "alpha");
+			assert.equal(supervisor.state.forks[0].unread, false);
+			const saved = JSON.parse(fs.readFileSync(path.join(tmpDir, "pi-board.json"), "utf8")) as {
+				writingToKey?: string;
+			};
+			assert.equal(saved.writingToKey, "alpha");
+
+			enqueueBoardCommand(tmpDir, { action: "interrupt", keyName: "alpha" });
+			enqueueBoardCommand(tmpDir, { action: "close", keyName: "beta" });
+			assert.equal(supervisor.pollBoardCommands(), true);
+			assert.equal(supervisor.state.forks[0].status, "idle");
+			assert.equal(supervisor.state.forks[1].closed, true);
+
+			enqueueBoardCommand(tmpDir, { action: "focus" });
+			assert.equal(supervisor.pollBoardCommands(), true);
+			assert.equal(supervisor.writingToKey, undefined);
+		} finally {
+			fs.rmSync(tmpDir, { recursive: true, force: true });
+		}
 	});
 });

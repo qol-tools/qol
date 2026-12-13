@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::super::agents::{admit_for, admitted_models_for};
+use super::super::agy_plugin;
 use super::super::chords;
 use super::super::commands::CommandNode;
 use super::super::context::{parts_with_layout, ContextLayout};
@@ -18,7 +19,9 @@ use super::super::{
     marks_dir, paths, LaunchPlan, CLI_SESSIONS_BINARY, DEFAULT_EFFORT, PAGES_ENV, SWITCHBOARD_KEY,
 };
 use super::{ForkDefaults, Home, Launch, SwitchboardHarness, HARNESS_ENV};
+use crate::agent_policy::{enforce_allowed_model, DispatchPolicy};
 use crate::contract::SWITCHBOARD_TOOLS;
+use crate::launch::LaunchDefaults;
 
 const TOOL: &str = "agy";
 const FALLBACK_DEFAULT_MODEL: &str = "gemini-4-neon-medium";
@@ -47,6 +50,8 @@ const KNOCKS_ENV: &str = "QOL_SWITCHBOARD_KNOCKS";
 const MARKS_ENV: &str = "QOL_SWITCHBOARD_MARKS";
 const MODELS_ENV: &str = "QOL_SWITCHBOARD_MODELS";
 const CHORDS_ENV: &str = "QOL_SWITCHBOARD_CHORDS";
+const MODEL_ENV: &str = "QOL_SWITCHBOARD_MODEL";
+const EFFORT_ENV: &str = "QOL_SWITCHBOARD_EFFORT";
 
 const HOOK_NAMES: &[&str] = &[ADMIT_MODEL, FORK_CONTEXT, chords::RELEASE];
 
@@ -81,20 +86,16 @@ impl SwitchboardHarness for Antigravity {
     }
 
     fn model_options(&self) -> Vec<String> {
-        let models = match (
+        match (
             crate::spawn::config_launch_defaults(),
             crate::spawn::config_dispatch_policy(),
         ) {
-            (Ok(defaults), Ok(policy)) => admitted_models_for(TOOL, &[], &defaults, &policy),
-            _ => Vec::new(),
-        };
-        if !models.is_empty() {
-            return models;
+            (Ok(defaults), Ok(policy)) => model_options_with(&defaults, &policy),
+            _ => FALLBACK_MODELS
+                .iter()
+                .map(|model| (*model).to_owned())
+                .collect(),
         }
-        FALLBACK_MODELS
-            .iter()
-            .map(|model| (*model).to_owned())
-            .collect()
     }
 
     fn effort_options(&self, _model: &str) -> Vec<(&'static str, &'static str)> {
@@ -159,6 +160,20 @@ impl SwitchboardHarness for Antigravity {
         Ok(launch)
     }
 
+    fn board_pane_launch(&self, plan: &LaunchPlan, model: &str) -> Option<CliLaunchProgram> {
+        let mut launch = CliLaunchProgram::new("node");
+        launch.args = vec![
+            "--experimental-strip-types".to_owned(),
+            agy_plugin::entry(&plan.cwd).to_string_lossy().into_owned(),
+        ];
+        launch.env = agy_env(plan);
+        launch.env.push((MODEL_ENV.to_owned(), model.to_owned()));
+        launch
+            .env
+            .push((EFFORT_ENV.to_owned(), plan.effort.clone()));
+        Some(launch)
+    }
+
     fn role(&self, projects: &[String]) -> String {
         role(projects)
     }
@@ -169,6 +184,7 @@ impl SwitchboardHarness for Antigravity {
 
     fn prepare(&self, plan: &LaunchPlan, warn: &mut dyn FnMut(String)) -> Result<()> {
         write_role_file(&plan.cwd, &plan.projects)?;
+        agy_plugin::write(&agy_plugin::dir(&plan.cwd))?;
         let retired = plan.cwd.join(RETIRED_WAKE_FILE);
         match fs::remove_file(&retired) {
             Ok(()) => {}
@@ -242,19 +258,27 @@ impl SwitchboardHarness for Antigravity {
     }
 
     fn stale_assets(&self, dir: &Path, _warn: &mut dyn FnMut(String)) -> Vec<String> {
+        let mut stale = Vec::new();
         let revision = role_revision();
         let current = fs::read_to_string(role_file(dir)).ok();
-        if current
+        if !current
             .as_deref()
             .is_some_and(|text| text.contains(&revision))
         {
-            return Vec::new();
+            stale.push(ROLE_FILE.to_owned());
         }
-        vec![ROLE_FILE.to_owned()]
+        stale.extend(
+            agy_plugin::stale(&agy_plugin::dir(dir))
+                .into_iter()
+                .map(|relative| format!("agy-extension/{relative}")),
+        );
+        stale
     }
 
     fn write_assets(&self, dir: &Path, _warn: &mut dyn FnMut(String)) -> Result<()> {
-        write_role_file(dir, &[])
+        write_role_file(dir, &[])?;
+        agy_plugin::write(&agy_plugin::dir(dir))?;
+        Ok(())
     }
 }
 
@@ -279,15 +303,65 @@ fn read_settings_model(home_dir: &Path) -> Option<String> {
 fn resolved_default_model_from_policy() -> Option<String> {
     let defaults = crate::spawn::config_launch_defaults().ok()?;
     let policy = crate::spawn::config_dispatch_policy().ok()?;
+    resolved_default_model_with(&defaults, &policy)
+}
+
+fn resolved_default_model_with(
+    defaults: &LaunchDefaults,
+    policy: &DispatchPolicy,
+) -> Option<String> {
     if let Some(spawn_model) = defaults
         .alias(policy.default_model.clone())
-        .filter(|model| admit_for(TOOL, &[], model, &defaults, &policy).is_ok())
+        .filter(|model| admit_for(TOOL, &[], model, defaults, policy).is_ok())
     {
         return Some(spawn_model);
     }
-    admitted_models_for(TOOL, &[], &defaults, &policy)
+    if let Some(declared) = admitted_models_for(TOOL, &[], defaults, policy)
         .into_iter()
         .next()
+    {
+        return Some(declared);
+    }
+    if let Some(fallback) = FALLBACK_MODELS
+        .iter()
+        .find(|model| admit_for(TOOL, &[], model, defaults, policy).is_ok())
+    {
+        return Some((*fallback).to_owned());
+    }
+    if !policy.tool_models.contains_key(TOOL) {
+        if let Some(allowed) = FALLBACK_MODELS
+            .iter()
+            .find(|model| enforce_allowed_model(model, &policy.allowed_models).is_ok())
+        {
+            return Some((*allowed).to_owned());
+        }
+    }
+    None
+}
+
+fn model_options_with(defaults: &LaunchDefaults, policy: &DispatchPolicy) -> Vec<String> {
+    let mut models = admitted_models_for(TOOL, &[], defaults, policy);
+    for model in FALLBACK_MODELS {
+        if admit_for(TOOL, &[], model, defaults, policy).is_ok()
+            && !models.iter().any(|existing| existing == model)
+        {
+            models.push(model.to_owned());
+        }
+    }
+    if models.is_empty() && !policy.tool_models.contains_key(TOOL) {
+        for model in FALLBACK_MODELS {
+            if enforce_allowed_model(model, &policy.allowed_models).is_ok() {
+                models.push(model.to_owned());
+            }
+        }
+    }
+    if !models.is_empty() {
+        return models;
+    }
+    FALLBACK_MODELS
+        .iter()
+        .map(|model| (*model).to_owned())
+        .collect()
 }
 
 pub(in crate::switchboard) fn role_file(cwd: &Path) -> PathBuf {
@@ -475,7 +549,10 @@ mod tests {
         let plan = test_plan(&root);
         assert_eq!(
             Antigravity.stale_assets(&plan.cwd, &mut |_| {}),
-            vec![ROLE_FILE.to_owned()]
+            vec![
+                ROLE_FILE.to_owned(),
+                "agy-extension/board-pane.ts".to_owned(),
+            ]
         );
 
         Antigravity.prepare(&plan, &mut |_| {}).unwrap();
@@ -483,6 +560,7 @@ mod tests {
         assert!(written.contains("Antigravity (`agy`)"));
         assert!(written.contains("/work/qol-monorepo"));
         assert!(written.contains(&Antigravity.role_revision()));
+        assert!(agy_plugin::entry(&plan.cwd).is_file());
         assert!(Antigravity.stale_assets(&plan.cwd, &mut |_| {}).is_empty());
 
         fs::write(role_file(&plan.cwd), "stale").unwrap();
@@ -492,6 +570,107 @@ mod tests {
         );
         Antigravity.write_assets(&plan.cwd, &mut |_| {}).unwrap();
         assert!(Antigravity.stale_assets(&plan.cwd, &mut |_| {}).is_empty());
+
+        fs::write(agy_plugin::entry(&plan.cwd), "stale").unwrap();
+        assert_eq!(
+            Antigravity.stale_assets(&plan.cwd, &mut |_| {}),
+            vec!["agy-extension/board-pane.ts".to_owned()]
+        );
+        Antigravity.write_assets(&plan.cwd, &mut |_| {}).unwrap();
+        assert!(Antigravity.stale_assets(&plan.cwd, &mut |_| {}).is_empty());
+    }
+
+    #[test]
+    fn antigravity_board_pane_launch_runs_node_with_model_and_effort() {
+        let root = tempfile::tempdir().unwrap();
+        let plan = test_plan(&root);
+        let pane = Antigravity
+            .board_pane_launch(&plan, "claude-sonnet-5-5-medium")
+            .unwrap();
+        assert_eq!(pane.program, "node");
+        assert_eq!(
+            pane.args,
+            [
+                "--experimental-strip-types".to_owned(),
+                agy_plugin::entry(&plan.cwd).to_string_lossy().into_owned(),
+            ]
+        );
+        assert!(pane
+            .env
+            .iter()
+            .any(|(k, v)| k == MODEL_ENV && v == "claude-sonnet-5-5-medium"));
+        assert!(pane.env.iter().any(|(k, v)| k == EFFORT_ENV && v == "high"));
+        assert!(pane.env.iter().any(|(k, v)| k == HARNESS_ENV && v == "agy"));
+    }
+
+    #[test]
+    fn antigravity_selects_admitted_fallback_models_from_policy() {
+        let defaults = LaunchDefaults::default();
+        let claude_only = DispatchPolicy {
+            allowed_models: vec!["claude-*".to_owned(), "deepseek-flash".to_owned()],
+            ..DispatchPolicy::default()
+        };
+        assert_eq!(
+            resolved_default_model_with(&defaults, &claude_only).as_deref(),
+            Some("claude-sonnet-5-5-medium")
+        );
+        assert_eq!(
+            model_options_with(&defaults, &claude_only),
+            vec![
+                "claude-sonnet-5-5-medium".to_owned(),
+                "claude-opus-5-5-high".to_owned(),
+            ]
+        );
+
+        let other_tools_only = DispatchPolicy {
+            allowed_models: vec!["claude-*".to_owned(), "deepseek-flash".to_owned()],
+            tool_models: std::collections::BTreeMap::from([(
+                "claude".to_owned(),
+                vec!["claude-*".to_owned()],
+            )]),
+            ..DispatchPolicy::default()
+        };
+        assert_eq!(
+            resolved_default_model_with(&defaults, &other_tools_only).as_deref(),
+            Some("claude-sonnet-5-5-medium")
+        );
+        assert_eq!(
+            model_options_with(&defaults, &other_tools_only),
+            vec![
+                "claude-sonnet-5-5-medium".to_owned(),
+                "claude-opus-5-5-high".to_owned(),
+            ]
+        );
+
+        let agy_wildcard = DispatchPolicy {
+            allowed_models: vec!["claude-*".to_owned()],
+            tool_models: std::collections::BTreeMap::from([(
+                "agy".to_owned(),
+                vec!["claude-*".to_owned()],
+            )]),
+            ..DispatchPolicy::default()
+        };
+        assert_eq!(
+            resolved_default_model_with(&defaults, &agy_wildcard).as_deref(),
+            Some("claude-sonnet-5-5-medium")
+        );
+        assert_eq!(
+            model_options_with(&defaults, &agy_wildcard),
+            vec![
+                "claude-sonnet-5-5-medium".to_owned(),
+                "claude-opus-5-5-high".to_owned(),
+            ]
+        );
+
+        let open = DispatchPolicy::default();
+        assert_eq!(
+            resolved_default_model_with(&defaults, &open).as_deref(),
+            Some("gemini-4-neon-medium")
+        );
+        assert_eq!(
+            model_options_with(&defaults, &open).len(),
+            FALLBACK_MODELS.len()
+        );
     }
 
     #[test]

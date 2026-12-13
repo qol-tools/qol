@@ -15,6 +15,7 @@ mod accounts;
 mod adopt;
 mod adopt_session;
 mod agents;
+mod agy_plugin;
 mod auth;
 mod background;
 mod chooser;
@@ -944,6 +945,9 @@ fn here_with(
             chords::pass(&terminals, &plan.chords, warn);
             drop(guard);
             let detached = Detached::register(warn);
+            let board_pane = harness
+                .board_pane_launch(&plan, &model)
+                .and_then(|pane| BoardPaneGuard::spawn(&window, &plan.cwd, &pane, warn));
             let program = resolve_program_in_env(&launch.program, &launch.env);
             let mut switchboard = Command::new(&program);
             qol_agent_homes::scrub_claude_session_env(&mut switchboard);
@@ -953,6 +957,7 @@ fn here_with(
                 .current_dir(&plan.cwd)
                 .status()
                 .with_context(|| format!("failed to run {}", harness.id()));
+            drop(board_pane);
             drop(detached);
             if let Err(error) = tag_window(&untag_args(&window)) {
                 warn(format!("the switchboard window kept its tag: {error:#}"));
@@ -963,6 +968,96 @@ fn here_with(
                     .unwrap_or(1),
             ))
         }
+    }
+}
+
+struct BoardPaneGuard {
+    kitten: PathBuf,
+    pane_id: String,
+}
+
+impl BoardPaneGuard {
+    fn spawn(
+        window: &str,
+        cwd: &Path,
+        pane: &CliLaunchProgram,
+        warn: &mut dyn FnMut(String),
+    ) -> Option<Self> {
+        let kitten = qol_terminal_sessions::kitty::locate_kitten()
+            .unwrap_or_else(|| PathBuf::from("kitten"));
+        let _ = Command::new(&kitten)
+            .args([
+                "@",
+                "goto-layout",
+                "--match",
+                &format!("id:{window}"),
+                "splits",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let program = resolve_program_in_env(&pane.program, &pane.env);
+        let mut args: Vec<OsString> = vec![
+            "@".into(),
+            "launch".into(),
+            "--type=window".into(),
+            "--location=vsplit".into(),
+            "--bias=42".into(),
+            "--dont-take-focus".into(),
+            "--match".into(),
+            format!("id:{window}").into(),
+            "--title=board".into(),
+            "--cwd".into(),
+            cwd.as_os_str().to_os_string(),
+        ];
+        for (key, value) in &pane.env {
+            args.push("--env".into());
+            args.push(format!("{key}={value}").into());
+        }
+        args.push("--".into());
+        args.push(program.into_os_string());
+        args.extend(pane.args.iter().map(OsString::from));
+        let output = match Command::new(&kitten)
+            .args(&args)
+            .stdin(Stdio::null())
+            .output()
+        {
+            Ok(output) => output,
+            Err(error) => {
+                warn(format!("failed to launch switchboard board pane: {error}"));
+                return None;
+            }
+        };
+        if !output.status.success() {
+            warn(format!(
+                "kitty could not open the switchboard board pane ({})",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+            return None;
+        }
+        let pane_id = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if pane_id.is_empty() {
+            return None;
+        }
+        Some(Self { kitten, pane_id })
+    }
+}
+
+impl Drop for BoardPaneGuard {
+    fn drop(&mut self) {
+        let _ = Command::new(&self.kitten)
+            .args([
+                "@",
+                "close-window",
+                "--no-response",
+                "--match",
+                &format!("id:{}", self.pane_id),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 

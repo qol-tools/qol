@@ -193,7 +193,7 @@ class SwitchboardEditor extends CustomEditor {
 export class SwitchboardUI {
 	private readonly pi: ExtensionAPI;
 	private readonly supervisor: ForkSupervisor;
-	private boardVisible = true;
+	private boardVisible = false;
 	private showClosed = false;
 	private overlayOpen = false;
 	private chordPrefixArmed = false;
@@ -250,6 +250,9 @@ export class SwitchboardUI {
 		const unreadCount = this.supervisor.state.forks.filter((r) => !r.closed && r.unread).length;
 
 		const statusBits = [this.supervisor.commandStatus];
+		if (this.supervisor.writingToKey) {
+			statusBits.push(`writing to ${this.supervisor.writingToKey}`);
+		}
 		if (needsCount > 0) {
 			statusBits.push(`${needsCount} need you`);
 		}
@@ -262,14 +265,10 @@ export class SwitchboardUI {
 		if (unreadCount > 0) {
 			statusBits.push(`${unreadCount} unread`);
 		}
-		if (openRows.length === 0) {
-			if (closedCount > 0) {
-				statusBits.push(`${closedCount} closed`);
-			}
-			statusBits.push("ctrl+x tab board");
-		} else if (!this.boardVisible) {
-			statusBits.push("board hidden · ctrl+x x");
+		if (openRows.length === 0 && closedCount > 0) {
+			statusBits.push(`${closedCount} closed`);
 		}
+		statusBits.push("/board");
 		ctx.ui.setStatus("switchboard", statusBits.join(" · "));
 
 		if (!this.boardVisible || openRows.length === 0) {
@@ -306,6 +305,7 @@ export class SwitchboardUI {
 				(backwards) => this.cyclePromptFork(backwards),
 				() => {
 					this.supervisor.writingToKey = undefined;
+					this.supervisor.saveBoard();
 					this.refresh();
 				},
 			),
@@ -375,8 +375,8 @@ export class SwitchboardUI {
 		this.supervisor.writingToKey = chosen.keyName;
 		if (chosen.unread) {
 			chosen.unread = false;
-			this.supervisor.saveBoard();
 		}
+		this.supervisor.saveBoard();
 		this.refresh();
 	}
 
@@ -417,8 +417,8 @@ export class SwitchboardUI {
 					this.supervisor.writingToKey = chosen.keyName;
 					if (chosen.unread) {
 						chosen.unread = false;
-						this.supervisor.saveBoard();
 					}
+					this.supervisor.saveBoard();
 					this.refresh();
 				}
 				return { consume: true };
