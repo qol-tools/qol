@@ -15,7 +15,7 @@ pub(super) fn render(
     let real = quoted_path(real)?;
     let command = quoted_word(command)?;
     let tail = format!(
-        "if [ -x {plugin} ]; then\n  exec {plugin} start {command} --real {real} -- \"$@\"\nfi\nexec {real} \"$@\"\n"
+        "if [ \"$(id -u)\" != 0 ] && [ -x {plugin} ] && [ -O {plugin} ] && [ -z \"$(find {plugin} -maxdepth 0 -perm /022 2>/dev/null)\" ]; then\n  exec {plugin} start {command} --real {real} -- \"$@\"\nfi\nexec {real} \"$@\"\n"
     );
     let sum = sha256_hex(&[SHEBANG.as_bytes(), tail.as_bytes()]);
     Ok(format!("{SHEBANG}{MARKER}{sum}\n{tail}"))
@@ -72,7 +72,9 @@ mod tests {
     fn the_starter_is_plain_sh_that_falls_back_to_the_real_launcher() {
         let text = rendered();
         assert!(text.starts_with("#!/bin/sh\n# qol-performance-wrapper sha256:"));
-        assert!(text.contains("if [ -x '/opt/qol/performance' ]; then\n"));
+        assert!(text.contains(
+            "if [ \"$(id -u)\" != 0 ] && [ -x '/opt/qol/performance' ] && [ -O '/opt/qol/performance' ] && [ -z \"$(find '/opt/qol/performance' -maxdepth 0 -perm /022 2>/dev/null)\" ]; then\n"
+        ));
         assert!(text.contains(
             "  exec '/opt/qol/performance' start 'discord' --real '/usr/bin/discord.qol-real' -- \"$@\"\nfi\n"
         ));
