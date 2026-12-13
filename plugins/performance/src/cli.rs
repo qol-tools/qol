@@ -440,9 +440,7 @@ fn launcher_word(state: &ChangeState) -> &'static str {
 fn launcher_problem(entry: &LauncherEntry) -> Option<String> {
     let name = &entry.app.name;
     match &entry.state {
-        ChangeState::Drifted(why) => Some(format!(
-            "{name}: the launcher qol wrote was changed since ({why})."
-        )),
+        ChangeState::Drifted(why) => Some(format!("{name}: {why}")),
         ChangeState::Unavailable(why) if entry.installed => Some(format!(
             "{name}: the faster path cannot be turned on ({why})."
         )),
@@ -483,7 +481,7 @@ fn launchers_result(entries: &[LauncherEntry]) -> DoctorCheckResult {
         .iter()
         .any(|entry| matches!(entry.state, ChangeState::Drifted(_)))
     {
-        return result.with_fix("turn it off and on in Performance settings");
+        return result.with_fix("check the app in Performance → Screen sharing for details");
     }
     result
 }
@@ -1157,16 +1155,17 @@ mod tests {
     }
 
     #[test]
-    fn the_launcher_fix_names_turning_it_off_and_on() {
+    fn the_launcher_check_reports_the_problem_without_assuming_the_script_changed() {
         let result = launchers_result(&[entry(
             AppRow::discord(),
-            ChangeState::Drifted("changed".into()),
+            ChangeState::Drifted("Reinstall Performance.".into()),
             true,
         )]);
 
+        assert_eq!(result.message, "Discord: Reinstall Performance.");
         assert_eq!(
             result.fix.as_deref(),
-            Some("turn it off and on in Performance settings")
+            Some("check the app in Performance → Screen sharing for details")
         );
     }
 

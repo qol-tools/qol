@@ -39,11 +39,7 @@ pub(crate) fn prepare_plugin(binary: &Path, bin_name: &str) -> Result<()> {
 }
 
 pub(crate) fn make_runnable(binary: &Path) -> Result<()> {
-    let mode = std::fs::metadata(binary)
-        .with_context(|| format!("reading {}", binary.display()))?
-        .permissions()
-        .mode();
-    std::fs::set_permissions(binary, std::fs::Permissions::from_mode(mode | RUNNABLE))
+    std::fs::set_permissions(binary, std::fs::Permissions::from_mode(RUNNABLE))
         .with_context(|| format!("making {} runnable", binary.display()))
 }
 

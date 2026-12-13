@@ -17,10 +17,22 @@ fn privileged(label: &str, script: &str, args: &[String]) -> anyhow::Result<()> 
     qol_host_fixes::elevation::run_privileged(label, script, args)
 }
 
+fn check_current_plugin() -> Result<(), String> {
+    let binary =
+        std::env::current_exe().map_err(|error| format!("Cannot locate Performance: {error}"))?;
+    wrapper::check_plugin(&binary)
+}
+
 pub(crate) fn state(app: &AppRow) -> ChangeState {
     match inspect(app) {
-        Inspection::Off(_) => ChangeState::Off,
-        Inspection::Ours(_, Standing::Intact(_)) => ChangeState::On,
+        Inspection::Off(_) => match check_current_plugin() {
+            Ok(()) => ChangeState::Off,
+            Err(reason) => ChangeState::Unavailable(reason),
+        },
+        Inspection::Ours(_, Standing::Intact(_)) => match check_current_plugin() {
+            Ok(()) => ChangeState::On,
+            Err(reason) => ChangeState::Drifted(reason),
+        },
         Inspection::Ours(launcher, Standing::Drifted(drift)) => {
             ChangeState::Drifted(drift.text(app, &launcher))
         }
@@ -31,6 +43,7 @@ pub(crate) fn state(app: &AppRow) -> ChangeState {
 pub(crate) fn prepare(app: &AppRow, plugin_binary: &Path) -> Result<Prepared, ChangeError> {
     match inspect(app) {
         Inspection::Off(launcher) => {
+            wrapper::check_plugin(plugin_binary).map_err(ChangeError::Unavailable)?;
             let real = real_path(&launcher);
             let wrapper = wrapper::render(plugin_binary, app.command_name(), &real)?;
             Ok(Prepared { wrapper, launcher })

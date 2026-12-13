@@ -598,6 +598,11 @@ impl Source for Adds {
         let build = dir.join("plugins").join(&tag);
         fs::create_dir_all(&build)?;
         fs::copy(std::env::current_exe()?, build.join(&file))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(build.join(&file), fs::Permissions::from_mode(0o775))?;
+        }
         fs::write(build.join("plugin.toml"), "[plugin]\nid = \"qol-new\"\n")?;
         fs::write(build.join("qol-config.toml"), "page")?;
         Ok(())
@@ -663,7 +668,7 @@ fn a_plugin_the_pull_request_adds_is_installed_and_off_removes_only_its_files() 
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(folder.join(NEW)).unwrap().permissions().mode();
-        assert_eq!(mode & 0o111, 0o111, "{mode:o}");
+        assert_eq!(mode & 0o777, 0o755, "{mode:o}");
     }
     assert_eq!(listed(&config), [NEW]);
     let record = State::load(&at.places.state).unwrap();

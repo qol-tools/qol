@@ -1,3 +1,5 @@
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use super::digest::sha256_hex;
@@ -5,6 +7,26 @@ use crate::host_change::ChangeError;
 
 const SHEBANG: &str = "#!/bin/sh\n";
 const MARKER: &str = "# qol-performance-wrapper v2 sha256:";
+const OWNER_EXECUTE: u32 = 0o100;
+const OTHER_WRITERS: u32 = 0o022;
+
+pub(super) fn check_plugin(binary: &Path) -> Result<(), String> {
+    let file = fs::symlink_metadata(binary)
+        .map_err(|error| format!("Cannot check {}: {error}", binary.display()))?;
+    let user = fs::metadata("/proc/self")
+        .map_err(|error| format!("Cannot check the current user: {error}"))?;
+    if !file.is_file() || file.uid() != user.uid() || file.mode() & OWNER_EXECUTE == 0 {
+        return Err(
+            "Reinstall Performance. Its executable must belong to you and be runnable.".into(),
+        );
+    }
+    if file.mode() & OTHER_WRITERS != 0 {
+        return Err(
+            "Reinstall Performance. Its executable allows other users to write to it.".into(),
+        );
+    }
+    Ok(())
+}
 
 pub(super) fn render(
     plugin_binary: &Path,
@@ -66,6 +88,25 @@ mod tests {
             Path::new("/usr/bin/discord.qol-real"),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn the_launcher_requires_an_executable_only_its_owner_can_write() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let plugin = dir.path().join("performance");
+        fs::write(&plugin, b"plugin").unwrap();
+        for (mode, accepted) in [
+            (0o775, false),
+            (0o757, false),
+            (0o644, false),
+            (0o755, true),
+            (0o700, true),
+        ] {
+            fs::set_permissions(&plugin, fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(check_plugin(&plugin).is_ok(), accepted, "{mode:o}");
+        }
     }
 
     #[test]

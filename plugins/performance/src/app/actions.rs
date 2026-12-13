@@ -164,8 +164,8 @@ fn turned_on_toast(app: &AppRow, result: &Result<Applied, ChangeError>) -> Notif
         Ok(Applied::Done) => outcome(
             app,
             NotificationLevel::Info,
-            format!("{name} runs on the faster path"),
-            format!("Every start of {name} now takes the faster path."),
+            format!("GPU capture enabled for {name}"),
+            format!("Use the usual {name} launcher to start with GPU capture."),
         ),
         Ok(Applied::DoneAppsStillOld(copies)) => outcome(
             app,
@@ -316,7 +316,7 @@ mod tests {
     fn what_turning_on_ended_in_is_told_under_the_apps_change_key() {
         let app = AppRow::discord();
         let cases = [
-            (Ok(Applied::Done), "Discord runs on the faster path", None),
+            (Ok(Applied::Done), "GPU capture enabled for Discord", None),
             (
                 Ok(Applied::DoneAppsStillOld(vec![CopyId {
                     pid: 1,

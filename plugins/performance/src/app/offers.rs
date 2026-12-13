@@ -123,11 +123,8 @@ fn offer_toast(app: &AppRow, offer: Offer) -> Notification {
         .until_dismissed()
         .activate(actions::open_settings_request()),
         Offer::Restart => Notification::new(
-            format!("{name} needs a restart"),
-            format!(
-                "qol's faster path is on, but this copy of {name} started before that. Quit \
-                 {name} and start it again to use it."
-            ),
+            format!("{name} started without GPU capture"),
+            format!("Quit {name} and reopen it from its usual launcher."),
         )
         .level(NotificationLevel::Info)
         .layout(NotificationLayout::banner(None))
@@ -195,10 +192,10 @@ mod tests {
     fn the_restart_offer_says_to_restart_and_has_no_click() {
         let toast = offer_toast(&discord(), Offer::Restart);
 
-        assert_eq!(toast.title, "Discord needs a restart");
+        assert_eq!(toast.title, "Discord started without GPU capture");
         assert_eq!(toast.meta.key.as_deref(), Some("offer-discord"));
         assert_eq!(toast.meta.duration_ms, Some(0));
-        assert!(toast.body.contains("Quit Discord and start it again"));
+        assert!(toast.body.contains("Quit Discord and reopen it"));
         assert!(toast.activate.is_none());
     }
 
