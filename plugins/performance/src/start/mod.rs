@@ -16,6 +16,7 @@ use self::breaker::Breaker;
 use self::shim::ShimFile;
 
 mod breaker;
+pub(crate) mod launches;
 mod lock;
 mod notice;
 mod platform;
@@ -140,7 +141,13 @@ pub fn run(request: &StartRequest) -> Result<Infallible, StartError> {
     let program = resolve_program(request, &search_path)?;
     let on_path = on_path(&request.command, &search_path);
     let launch = plan_launch(request, program, on_path.as_ref());
+    let record = on_path
+        .as_ref()
+        .and_then(|path| launches::record(&request.command, &path.paths));
     let error = platform::exec(&launch);
+    if let Some(file) = record {
+        let _ = std::fs::remove_file(file);
+    }
     Err(StartError::Exec {
         program: launch.program,
         reason: error.to_string(),

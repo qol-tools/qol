@@ -122,7 +122,8 @@ fn start_command() -> Command {
         )
         .detail(
             "A start on the path sets QOL_PERFORMANCE_PATHS to the path ids of the app, \
-             comma-separated, so qol can tell which copies started on it.",
+             comma-separated. A record in the session runtime folder lets qol recognize the \
+             same process even if the app clears its environment.",
         )
         .detail(
             "Everything after -- reaches the app as given, byte for byte, help and --json \

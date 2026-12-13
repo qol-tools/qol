@@ -162,7 +162,11 @@ impl fmt::Display for CensusError {
 impl std::error::Error for CensusError {}
 
 pub fn running(app: &AppRow) -> Result<Vec<RunningCopy>, CensusError> {
-    platform::running(app)
+    let mut copies = platform::running(app)?;
+    for copy in &mut copies {
+        crate::start::launches::restore(copy, app.command_name());
+    }
+    Ok(copies)
 }
 
 pub fn still_runs(copy: CopyId) -> bool {
