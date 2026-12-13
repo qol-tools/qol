@@ -362,10 +362,10 @@ where
         .command(
             Command::new(SWITCHBOARD)
                 .about("Open the switchboard, the one chat that starts, continues, lists, closes and messages your sessions.")
-                .usage(format!("{PLUGIN_ID} {SWITCHBOARD} [{HERE}] [--harness auto|claude|pi] [--model MODEL] [--effort LEVEL]"))
+                .usage(format!("{PLUGIN_ID} {SWITCHBOARD} [{HERE}] [--harness auto|claude|pi|agy] [--model MODEL] [--effort LEVEL]"))
                 .detail("Focuses the live switchboard, or opens one in a new kitty window; with no kitty running it starts kitty for it.")
                 .detail("New work, a new or empty session, and a closed conversation you bring back run as forks inside the one switchboard chat instead of a terminal each; a closed conversation's fork shows its conversation history and carries it on. Open a fork by its number on the fork board, or select it in the agent list/switcher, to talk to it. A terminal opens only for another tool, a conversation with no transcript, or when you ask for one.")
-                .detail("Each open starts a new, empty switchboard conversation. The fork board keeps the forks of earlier conversations, and each unfinished one gets brought back automatically according to the active harness (Claude Code or Pi).")
+                .detail("Each open starts a new, empty switchboard conversation. The fork board keeps the forks of earlier conversations, and each unfinished one gets brought back automatically according to the active harness (Claude Code, Pi, or Antigravity).")
                 .detail(format!("{HERE} makes the calling kitty window the switchboard when none is live; when one is, it starts nothing and exits {}, so a wrapper starts its usual chat.", qol_sessions_engine::switchboard::HERE_TAKEN_EXIT))
                 .detail(format!("The harness, model and effort come from the Switchboard settings (defaulting to auto / {} at {} effort unless changed).", qol_sessions_engine::switchboard::DEFAULT_MODEL, qol_sessions_engine::switchboard::DEFAULT_EFFORT))
                 .output(format!("One line saying what was focused, opened or started on stdout; with {HERE} this process becomes the selected harness."))

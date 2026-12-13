@@ -10,9 +10,11 @@ use super::LaunchPlan;
 use crate::agent_policy::{enforce_tool_model, DispatchPolicy};
 use crate::launch::LaunchDefaults;
 
+mod antigravity;
 mod claude;
 mod pi;
 
+pub(super) use self::antigravity::Antigravity;
 pub(super) use self::claude::Claude;
 pub(super) use self::pi::Pi;
 
@@ -21,7 +23,8 @@ const DEFAULT_AUTO: &str = "auto";
 
 static CLAUDE: Claude = Claude;
 static PI: Pi = Pi;
-static ALL: [&dyn SwitchboardHarness; 2] = [&CLAUDE, &PI];
+static ANTIGRAVITY: Antigravity = Antigravity;
+static ALL: [&dyn SwitchboardHarness; 3] = [&CLAUDE, &PI, &ANTIGRAVITY];
 
 pub(super) fn active() -> &'static dyn SwitchboardHarness {
     &CLAUDE
@@ -33,6 +36,9 @@ pub(super) fn all() -> &'static [&'static dyn SwitchboardHarness] {
 
 pub(super) fn by_id(id: &str) -> Result<&'static dyn SwitchboardHarness> {
     let trimmed = id.trim();
+    if trimmed.eq_ignore_ascii_case("antigravity") {
+        return Ok(&ANTIGRAVITY);
+    }
     all()
         .iter()
         .copied()
@@ -125,6 +131,15 @@ fn infer_for_model_with(
     {
         return Some(&PI);
     }
+    if policy
+        .tool_models
+        .get("agy")
+        .is_some_and(|list| !list.is_empty())
+        && enforce_tool_model("agy", trimmed, &policy.tool_models).is_ok()
+        && !is_claude_model_name(trimmed, defaults)
+    {
+        return Some(&ANTIGRAVITY);
+    }
     None
 }
 
@@ -153,8 +168,12 @@ fn default_for_environment(path_env: Option<&str>) -> &'static dyn SwitchboardHa
     }
     let claude_on_path = command_exists("claude", path_env);
     let pi_on_path = command_exists("pi", path_env);
+    let agy_on_path = command_exists("agy", path_env);
     if !claude_on_path && pi_on_path {
         return &PI;
+    }
+    if !claude_on_path && !pi_on_path && agy_on_path {
+        return &ANTIGRAVITY;
     }
     &CLAUDE
 }
@@ -540,11 +559,14 @@ mod tests {
         assert_eq!(active().id(), "claude");
         assert_eq!(by_id("pi").unwrap().id(), "pi");
         assert_eq!(by_id("claude").unwrap().id(), "claude");
+        assert_eq!(by_id("agy").unwrap().id(), "agy");
+        assert_eq!(by_id("antigravity").unwrap().id(), "agy");
         assert!(by_id("unknown").is_err());
 
         let policy = DispatchPolicy {
             tool_models: std::collections::BTreeMap::from([
                 ("pi".to_owned(), vec!["deepseek-flash".to_owned()]),
+                ("agy".to_owned(), vec!["gemini-4-neon-medium".to_owned()]),
                 ("claude".to_owned(), vec!["claude-opus-*".to_owned()]),
             ]),
             ..DispatchPolicy::default()
@@ -553,6 +575,10 @@ mod tests {
         assert_eq!(
             infer_for_model_with("deepseek-flash", &policy, &defaults).map(|h| h.id()),
             Some("pi")
+        );
+        assert_eq!(
+            infer_for_model_with("gemini-4-neon-medium", &policy, &defaults).map(|h| h.id()),
+            Some("agy")
         );
         assert_eq!(
             infer_for_model_with("claude-opus-5-5", &policy, &defaults).map(|h| h.id()),
@@ -566,5 +592,15 @@ mod tests {
             infer_for_defaults(&pi_policy, &defaults).map(|h| h.id()),
             Some("pi")
         );
+        let agy_policy = DispatchPolicy {
+            default_model: Some("gemini-4-neon-medium".to_owned()),
+            ..policy
+        };
+        assert_eq!(
+            infer_for_defaults(&agy_policy, &defaults).map(|h| h.id()),
+            Some("agy")
+        );
+        assert!(!model_options("agy").is_empty());
+        assert_eq!(effort_options("agy", "gemini-4-neon-medium").len(), 5);
     }
 }

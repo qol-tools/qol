@@ -19,8 +19,10 @@ pub struct CliSessionsConfig {
     pub switchboard_harness: Option<String>,
     pub switchboard_model: Option<String>,
     pub switchboard_pi_model: Option<String>,
+    pub switchboard_agy_model: Option<String>,
     pub switchboard_effort: Option<String>,
     pub switchboard_pi_effort: Option<String>,
+    pub switchboard_agy_effort: Option<String>,
     pub title_bar: bool,
 }
 
@@ -43,6 +45,10 @@ impl CliSessionsConfig {
         non_blank(self.switchboard_pi_model.as_deref())
     }
 
+    pub fn switchboard_agy_model(&self) -> Option<&str> {
+        non_blank(self.switchboard_agy_model.as_deref())
+    }
+
     pub fn switchboard_effort(&self) -> &str {
         non_blank(self.switchboard_effort.as_deref())
             .unwrap_or(qol_sessions_engine::switchboard::DEFAULT_EFFORT)
@@ -50,6 +56,11 @@ impl CliSessionsConfig {
 
     pub fn switchboard_pi_effort(&self) -> &str {
         non_blank(self.switchboard_pi_effort.as_deref())
+            .unwrap_or(qol_sessions_engine::switchboard::DEFAULT_EFFORT)
+    }
+
+    pub fn switchboard_agy_effort(&self) -> &str {
+        non_blank(self.switchboard_agy_effort.as_deref())
             .unwrap_or(qol_sessions_engine::switchboard::DEFAULT_EFFORT)
     }
 
@@ -63,6 +74,14 @@ impl CliSessionsConfig {
                         qol_sessions_engine::switchboard::default_model_for_harness(Some("pi"))
                     }),
                 self.switchboard_pi_effort().to_owned(),
+            ),
+            Some("agy") => (
+                self.switchboard_agy_model()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        qol_sessions_engine::switchboard::default_model_for_harness(Some("agy"))
+                    }),
+                self.switchboard_agy_effort().to_owned(),
             ),
             Some("claude") => (
                 self.switchboard_model().to_owned(),
@@ -125,8 +144,10 @@ mod tests {
         assert_eq!(defaults.switchboard_harness(), None);
         assert_eq!(defaults.switchboard_model(), "claude-sonnet-5-5");
         assert_eq!(defaults.switchboard_pi_model(), None);
+        assert_eq!(defaults.switchboard_agy_model(), None);
         assert_eq!(defaults.switchboard_effort(), "medium");
         assert_eq!(defaults.switchboard_pi_effort(), "medium");
+        assert_eq!(defaults.switchboard_agy_effort(), "medium");
     }
 
     #[test]
@@ -162,6 +183,16 @@ mod tests {
             pi_default.switchboard_profile().model,
             qol_sessions_engine::switchboard::DEFAULT_MODEL
         );
+
+        let agy_config = CliSessionsConfig {
+            switchboard_harness: Some("agy".to_owned()),
+            switchboard_agy_model: Some("gemini-4-neon-high".to_owned()),
+            switchboard_agy_effort: Some("high".to_owned()),
+            ..CliSessionsConfig::default()
+        };
+        assert_eq!(agy_config.switchboard_harness(), Some("agy"));
+        assert_eq!(agy_config.switchboard_profile().model, "gemini-4-neon-high");
+        assert_eq!(agy_config.switchboard_profile().effort, "high");
 
         let config = CliSessionsConfig {
             switchboard_harness: Some("claude".to_owned()),

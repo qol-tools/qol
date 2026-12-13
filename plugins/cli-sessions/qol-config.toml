@@ -55,17 +55,19 @@ label = "Switchboard harness"
 description = "Which agent harness runs the switchboard and its forks."
 card_description = "Which harness runs the switchboard."
 default = "auto"
-options = ["auto", "claude", "pi"]
+options = ["auto", "claude", "pi", "agy"]
 
 [field.switchboard_harness.option_labels]
 auto = "Auto"
 claude = "Claude Code"
 pi = "Pi"
+agy = "Antigravity"
 
 [field.switchboard_harness.option_pictures]
 auto = "letters:AU"
 claude = "letters:CC"
 pi = "letters:PI"
+agy = "letters:AG"
 
 [field.switchboard_model]
 type = "select"
@@ -155,6 +157,56 @@ xhigh = "Extra high"
 max = "Max"
 
 [field.switchboard_pi_effort.option_pictures]
+low = "letters:lo"
+medium = "letters:med"
+high = "letters:hi"
+xhigh = "letters:xhi"
+max = "letters:max"
+
+[field.switchboard_agy_model]
+type = "select"
+section = "switchboard"
+config_key = "switchboard_agy_model"
+label = "Switchboard model"
+description = "The Antigravity model the switchboard chat runs on."
+card_description = "The Antigravity model to use."
+default = ""
+query = "switchboard_agy_models"
+lookup_label = "models"
+
+[field.switchboard_agy_model.show_when]
+field = "switchboard_harness"
+equals = "agy"
+
+[field.switchboard_agy_model.option_labels]
+"" = "Default (from sessions.toml)"
+
+[field.switchboard_agy_model.option_pictures]
+"" = "letters:DF"
+
+[field.switchboard_agy_effort]
+type = "select"
+section = "switchboard"
+config_key = "switchboard_agy_effort"
+label = "Switchboard effort"
+description = "How hard the Antigravity switchboard thinks before each short reply."
+card_description = "How hard Antigravity thinks."
+default = "medium"
+query = "switchboard_agy_efforts"
+lookup_label = "effort levels"
+
+[field.switchboard_agy_effort.show_when]
+field = "switchboard_harness"
+equals = "agy"
+
+[field.switchboard_agy_effort.option_labels]
+low = "Low"
+medium = "Medium"
+high = "High"
+xhigh = "Extra high"
+max = "Max"
+
+[field.switchboard_agy_effort.option_pictures]
 low = "letters:lo"
 medium = "letters:med"
 high = "letters:hi"

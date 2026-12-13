@@ -18,3 +18,11 @@ poll_interval_ms = 5000
 [query.switchboard_pi_efforts]
 description = "Thinking levels supported by the selected Pi switchboard model"
 poll_interval_ms = 2000
+
+[query.switchboard_agy_models]
+description = "Admitted Antigravity models for the switchboard"
+poll_interval_ms = 5000
+
+[query.switchboard_agy_efforts]
+description = "Effort levels supported by the selected Antigravity switchboard model"
+poll_interval_ms = 2000

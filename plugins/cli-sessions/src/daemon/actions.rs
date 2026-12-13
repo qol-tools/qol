@@ -75,6 +75,17 @@ fn parse_command(cmd: &str) -> ReadResult<Command> {
                 });
             ReadResult::HandledWithData(effort_select_options("pi", &model))
         }
+        "switchboard_agy_models" => ReadResult::HandledWithData(model_select_options("agy")),
+        "switchboard_agy_efforts" => {
+            let cfg = crate::config::load();
+            let model = cfg
+                .switchboard_agy_model()
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    qol_sessions_engine::switchboard::default_model_for_harness(Some("agy"))
+                });
+            ReadResult::HandledWithData(effort_select_options("agy", &model))
+        }
         _ => ReadResult::Fallback,
     }
 }
