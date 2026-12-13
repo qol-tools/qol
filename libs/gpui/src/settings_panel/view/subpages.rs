@@ -32,6 +32,10 @@ pub(super) struct PendingToggle {
     turn_on: bool,
 }
 
+fn inline_item_opens(root_rows: &[Row], row_index: usize, item: &ListItem) -> bool {
+    !item_card_rows(root_rows, row_index, item).is_empty()
+}
+
 fn confirm_question(
     toggle: &ResolvedRowToggle,
     turn_on: bool,
@@ -393,7 +397,7 @@ impl SettingsPanelView {
         let Some(item) = inline_slot_item(&row.control, needle.as_deref(), slot) else {
             return;
         };
-        if item.pending || item_card_rows(&self.root().rows, row_index, item).is_empty() {
+        if item.pending || !inline_item_opens(&self.root().rows, row_index, item) {
             return;
         }
         let item_id = item.id.clone();
@@ -485,10 +489,11 @@ impl SettingsPanelView {
                     self.kit,
                 );
                 let art = inline_item_art(item);
+                let opens = inline_item_opens(&self.root().rows, index, item);
                 let lit = toggle.as_ref().is_none_or(|toggle| toggle.on);
                 let mut line = SettingsRow::setting(("settings-inline-item", key), self.kit)
                     .selected(selected, focused)
-                    .opens(toggle.is_none())
+                    .opens(toggle.is_none() && opens)
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                         if !event.standard_click() {
                             return;
@@ -509,18 +514,20 @@ impl SettingsPanelView {
                     Some(toggle) => {
                         let item_id = item.id.clone();
                         line.child(
-                            SettingsFeature::new(toggle.on, art, ground, self.kit).on_toggle(
-                                ("settings-inline-switch", key),
-                                cx.listener(move |this, _, _, cx| {
-                                    this.level_mut().selected = index;
-                                    this.set_inline_slot(index, slot);
-                                    this.take_pointer_keys();
-                                    if let Some(on) = this.inline_toggle_on(index, &item_id) {
-                                        this.dispatch_inline_toggle(index, &item_id, !on, cx);
-                                    }
-                                    cx.notify();
-                                }),
-                            ),
+                            SettingsFeature::new(toggle.on, art, ground, self.kit)
+                                .opens(opens)
+                                .on_toggle(
+                                    ("settings-inline-switch", key),
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.level_mut().selected = index;
+                                        this.set_inline_slot(index, slot);
+                                        this.take_pointer_keys();
+                                        if let Some(on) = this.inline_toggle_on(index, &item_id) {
+                                            this.dispatch_inline_toggle(index, &item_id, !on, cx);
+                                        }
+                                        cx.notify();
+                                    }),
+                                ),
                         )
                     }
                     None => line.children(
@@ -837,9 +844,13 @@ mod tests {
     use super::super::super::rows::{ListItem, PageSwitch};
     use super::super::super::SettingsDestination;
     use super::super::tests::{level, list_row};
-    use super::{complete_page_switch, confirm_question, page_level, row_is_selectable};
+    use super::{
+        complete_page_switch, confirm_question, inline_item_opens, page_level, row_is_selectable,
+    };
     use super::{RowControl, RowSection};
-    use qol_config::contract::{resolve_row_toggle, RowToggleConfirmSpec, RowToggleSpec};
+    use qol_config::contract::{
+        resolve_row_toggle, RowControlKind, RowControlSpec, RowToggleConfirmSpec, RowToggleSpec,
+    };
 
     fn confirming_toggle(on: bool, off: bool) -> RowToggleSpec {
         let confirm = |title: &str| RowToggleConfirmSpec {
@@ -914,6 +925,38 @@ mod tests {
         assert!(row_is_selectable(&row, None));
         assert!(!row_is_selectable(&row, Some("zzz")));
         assert!(row_is_selectable(&list_row(), None));
+    }
+
+    #[test]
+    fn an_inline_item_opens_only_when_it_has_something_to_show() {
+        let mut row = list_row();
+        let RowControl::List { actions, .. } = &mut row.control else {
+            unreachable!();
+        };
+        actions.inline = true;
+        assert!(!inline_item_opens(
+            std::slice::from_ref(&row),
+            0,
+            &item("a")
+        ));
+        let RowControl::List { actions, .. } = &mut row.control else {
+            unreachable!();
+        };
+        actions.controls.push(RowControlSpec {
+            control: RowControlKind::Switch,
+            label: "Light".into(),
+            description: None,
+            value_from: "on".into(),
+            action: "toggle".into(),
+            active_action: None,
+            input: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            variant: None,
+        });
+        assert!(inline_item_opens(std::slice::from_ref(&row), 0, &item("a")));
     }
 
     #[test]
