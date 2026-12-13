@@ -1,4 +1,4 @@
-use qol_plugin_daemon::notification::{self, Notification, NotificationLevel};
+use qol_plugin_daemon::notification::{self, Notification, NotificationLayout, NotificationLevel};
 
 use crate::capture_path::PathError;
 use crate::start::Notice;
@@ -33,6 +33,7 @@ pub(super) fn show(notification: &Notification) {
 pub(super) fn warning(key: String, title: String, body: String) -> Notification {
     Notification::new(title, body)
         .level(NotificationLevel::Warn)
+        .layout(NotificationLayout::banner(None))
         .key(key)
         .until_dismissed()
 }

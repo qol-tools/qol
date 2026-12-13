@@ -2,7 +2,7 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
-use qol_plugin_daemon::notification::{Notification, NotificationLevel};
+use qol_plugin_daemon::notification::{Notification, NotificationLayout, NotificationLevel};
 
 use crate::apps::{self, AppRow, CensusError, CopyId, Evidence, Launch, RunningCopy};
 use crate::host_change::{self, ChangeState};
@@ -136,6 +136,7 @@ fn offer_toast(app: &AppRow, offer: Offer) -> Notification {
             ),
         )
         .level(NotificationLevel::Info)
+        .layout(NotificationLayout::banner(None))
         .key(offer_key(app))
         .until_dismissed()
         .activate(actions::open_settings_request()),
@@ -147,6 +148,7 @@ fn offer_toast(app: &AppRow, offer: Offer) -> Notification {
             ),
         )
         .level(NotificationLevel::Info)
+        .layout(NotificationLayout::banner(None))
         .key(offer_key(app))
         .until_dismissed(),
     }
@@ -195,6 +197,7 @@ fn closed_toast(copy: &OpenOffer, path_is_on: bool) -> Notification {
     };
     Notification::new(format!("{name} closed"), body)
         .level(NotificationLevel::Info)
+        .layout(NotificationLayout::banner(None))
         .key(copy.key.clone())
         .stay(CLOSED_SHOWN_FOR)
 }
@@ -272,6 +275,7 @@ mod tests {
 
         assert_eq!(toast.title, "Discord can run much faster");
         assert_eq!(toast.meta.key.as_deref(), Some("offer-discord"));
+        assert_eq!(toast.layout, Some(NotificationLayout::banner(None)));
         assert_eq!(toast.meta.duration_ms, Some(0));
         assert!(toast.body.contains("started without qol's faster path"));
         assert!(toast.body.contains("Click here to turn"));

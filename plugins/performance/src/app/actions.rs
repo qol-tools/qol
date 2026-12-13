@@ -4,7 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use qol_plugin_daemon::daemon::ReadResult;
-use qol_plugin_daemon::notification::{Notification, NotificationLevel};
+use qol_plugin_daemon::notification::{Notification, NotificationLayout, NotificationLevel};
 use qol_runtime::protocol::DaemonRequest;
 use qol_sync::Mutex;
 use serde_json::{json, Value};
@@ -176,6 +176,7 @@ fn consent_toast(app: &AppRow, plan: &Plan) -> Notification {
         consent_body(app.name, &plan.steps),
     )
     .level(NotificationLevel::Info)
+    .layout(NotificationLayout::banner(None))
     .key(consent_key(app))
     .until_dismissed()
     .activate(DaemonRequest {
@@ -187,6 +188,7 @@ fn consent_toast(app: &AppRow, plan: &Plan) -> Notification {
 fn outcome(app: &AppRow, level: NotificationLevel, title: String, body: String) -> Notification {
     Notification::new(title, body)
         .level(level)
+        .layout(NotificationLayout::banner(None))
         .key(consent_key(app))
         .stay(OUTCOME_SHOWN_FOR)
 }
