@@ -939,7 +939,8 @@ fn here_with(
             chords::pass(&terminals, &plan.chords, warn);
             drop(guard);
             let detached = Detached::register(warn);
-            let mut switchboard = Command::new(&launch.program);
+            let program = resolve_program_in_env(&launch.program, &launch.env);
+            let mut switchboard = Command::new(&program);
             qol_agent_homes::scrub_claude_session_env(&mut switchboard);
             let ran = switchboard
                 .args(&launch.args)
@@ -958,6 +959,32 @@ fn here_with(
             ))
         }
     }
+}
+
+fn resolve_program_in_env(program: &str, env: &[(String, String)]) -> PathBuf {
+    let candidate = Path::new(program);
+    if candidate.components().count() > 1 {
+        return candidate.to_path_buf();
+    }
+    let path_value = env
+        .iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case("PATH"))
+        .map(|(_, value)| OsString::from(value))
+        .or_else(|| std::env::var_os("PATH"));
+    if let Some(paths) = path_value {
+        for dir in std::env::split_paths(&paths) {
+            let direct = dir.join(program);
+            if direct.is_file() {
+                return direct;
+            }
+            let with_exe = direct.with_extension("exe");
+            if with_exe.is_file() {
+                return with_exe;
+            }
+        }
+    }
+    candidate.to_path_buf()
 }
 
 pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec<String>> {
@@ -1387,5 +1414,14 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("--cwd"), "{error}");
+    }
+
+    #[test]
+    fn resolve_program_in_env_finds_binary_from_child_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("pi");
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+        let env = vec![("PATH".to_owned(), dir.path().to_string_lossy().into_owned())];
+        assert_eq!(resolve_program_in_env("pi", &env), bin);
     }
 }
