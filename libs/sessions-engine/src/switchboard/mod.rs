@@ -249,7 +249,12 @@ fn live_switchboard<'a>(
     sessions: &'a [SessionFacts],
 ) -> Option<&'a SessionFacts> {
     sessions.iter().find(|facts| {
-        holds_switchboard_key(facts) && interpreter.describe(facts).tool.id.as_str() == harness.id()
+        holds_switchboard_key(facts)
+            && facts
+                .spawn_identity
+                .as_ref()
+                .is_some_and(|identity| identity.tool.as_str() == harness.id())
+            && interpreter.describe(facts).tool.id.as_str() == harness.id()
     })
 }
 
