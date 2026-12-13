@@ -472,7 +472,7 @@ mod tests {
             capabilities: SessionCapabilities::ALL,
             spawn_identity: Some(SpawnIdentity {
                 key: SpawnKey::new("switchboard").unwrap(),
-                tool: CliToolId::new("claude").unwrap(),
+                tool: CliToolId::new("second").unwrap(),
                 surface: SpawnSurface::Tab,
             }),
         }
@@ -514,6 +514,12 @@ mod tests {
         assert!(
             live_switchboard(&Claude, &interpreter, &facts).is_none(),
             "a session the interpreter reads as another tool is not this harness's switchboard"
+        );
+        let mut stale = switchboard_facts();
+        stale.spawn_identity.as_mut().unwrap().tool = CliToolId::new("claude").unwrap();
+        assert!(
+            live_switchboard(&Second, &interpreter, &[stale]).is_none(),
+            "a tab tagged with another harness's tool is not this harness's switchboard"
         );
     }
 
