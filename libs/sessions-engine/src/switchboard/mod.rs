@@ -389,11 +389,23 @@ fn start_kitty_args(exe: &Path, profile: &Profile) -> Vec<OsString> {
     args
 }
 
+fn chooser_launch_args(profile: &Profile) -> Vec<String> {
+    let mut args = vec![
+        "sessions".to_owned(),
+        "switchboard".to_owned(),
+        "--here".to_owned(),
+        "--choose".to_owned(),
+    ];
+    if !profile.effort.is_empty() {
+        args.extend(["--effort".to_owned(), profile.effort.clone()]);
+    }
+    args
+}
+
 fn start_kitty_chooser(exe: &Path, profile: &Profile) -> Result<Opened> {
     let program = kitty_program();
     let mut args: Vec<OsString> = vec!["--detach".into(), "--".into(), exe.into()];
-    args.extend(["sessions", "switchboard", "--here", "--choose"].map(OsString::from));
-    args.extend(["--model", &profile.model, "--effort", &profile.effort].map(OsString::from));
+    args.extend(chooser_launch_args(profile).into_iter().map(OsString::from));
     let mut command = Command::new(&program);
     command.args(args);
     qol_agent_homes::scrub_claude_session_env(&mut command);
@@ -425,16 +437,7 @@ fn launch_chooser_in_kitty(
         .map(qol_conventions::artifact::normalized_executable)
         .context("cannot resolve this executable for kitty")?;
     let mut launch = CliLaunchProgram::new(exe.to_string_lossy().into_owned());
-    launch.args = vec![
-        "sessions".to_owned(),
-        "switchboard".to_owned(),
-        "--here".to_owned(),
-        "--choose".to_owned(),
-        "--model".to_owned(),
-        profile.model.clone(),
-        "--effort".to_owned(),
-        profile.effort.clone(),
-    ];
+    launch.args = chooser_launch_args(profile);
     let spawn_surface = match surface {
         Some("os-window") => SpawnSurface::OsWindow,
         _ => SpawnSurface::Tab,
@@ -691,10 +694,7 @@ fn resolve_profile_for_launch(
     profile: &Profile,
     explicit_model: bool,
 ) -> Profile {
-    let model = if !explicit_model
-        && harness.id() != harness::active().id()
-        && profile.model == DEFAULT_MODEL
-    {
+    let model = if !explicit_model && (profile.model.is_empty() || profile.model == DEFAULT_MODEL) {
         harness.resolved_default_model()
     } else {
         profile.model.clone()
@@ -1423,5 +1423,25 @@ mod tests {
         std::fs::write(&bin, "#!/bin/sh\n").unwrap();
         let env = vec![("PATH".to_owned(), dir.path().to_string_lossy().into_owned())];
         assert_eq!(resolve_program_in_env("pi", &env), bin);
+    }
+
+    #[test]
+    fn chooser_launch_args_omit_model_so_chosen_harness_uses_its_own_default() {
+        let args = chooser_launch_args(&Profile::default());
+        assert!(!args.iter().any(|arg| arg == "--model"));
+        let parsed = parse_args(
+            &args[2..]
+                .iter()
+                .map(OsString::from)
+                .collect::<Vec<OsString>>(),
+        )
+        .unwrap();
+        assert!(parsed.here);
+        assert!(parsed.choose);
+        assert_eq!(parsed.model, None);
+        let pi = harness::by_id("pi").unwrap();
+        let resolved = resolve_profile_for_launch(pi, &parsed.profile(), parsed.model.is_some());
+        assert_eq!(resolved.harness.as_deref(), Some("pi"));
+        assert_ne!(resolved.model, DEFAULT_MODEL);
     }
 }
