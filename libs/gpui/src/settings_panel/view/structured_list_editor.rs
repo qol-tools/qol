@@ -537,11 +537,7 @@ impl SettingsPanelView {
         true
     }
 
-    pub(super) fn push_question(
-        &mut self,
-        question: SettingsQuestion<FormAnswer>,
-        cx: &mut Context<Self>,
-    ) {
+    fn push_question(&mut self, question: SettingsQuestion<FormAnswer>, cx: &mut Context<Self>) {
         let Some(destination) = self.card_destination(question.title(), cx) else {
             return;
         };
@@ -592,10 +588,7 @@ impl SettingsPanelView {
         };
         match question.on_key(key, key_char) {
             QuestionKey::Answer(answer) => self.answer_form_question(answer, walking, cx),
-            QuestionKey::Back => {
-                self.pending_toggle = None;
-                self.pop_card(cx);
-            }
+            QuestionKey::Back => self.pop_card(cx),
             QuestionKey::Moved | QuestionKey::Held => {}
         }
         true
@@ -607,16 +600,10 @@ impl SettingsPanelView {
         walking: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        match answer {
-            FormAnswer::Confirm => return self.confirm_pending_toggle(cx),
-            FormAnswer::Decline => return self.decline_pending_toggle(cx),
-            FormAnswer::Save | FormAnswer::Discard | FormAnswer::Fill(_) => {}
-        }
         if self.level_mut().question.is_none() || self.stack.len() < 3 {
             return;
         }
         match answer {
-            FormAnswer::Confirm | FormAnswer::Decline => {}
             FormAnswer::Fill(index) => {
                 let below = self.stack.len() - 2;
                 self.select_form_row_at(below, index);
@@ -635,7 +622,7 @@ impl SettingsPanelView {
         }
     }
 
-    pub(super) fn drop_question(&mut self) {
+    fn drop_question(&mut self) {
         if self.stack.len() > 1 && self.level_mut().question.is_some() {
             self.stack.pop();
             self.card_marks.pop();

@@ -313,26 +313,6 @@ fn validate_inline_list(id: &str, field: &FieldSpec, errors: &mut Vec<Validation
             "cannot be empty",
         ));
     }
-    for (key, confirm) in [
-        ("confirm_on", toggle.confirm_on.as_ref()),
-        ("confirm_off", toggle.confirm_off.as_ref()),
-    ] {
-        let Some(confirm) = confirm else {
-            continue;
-        };
-        for (part, text) in [
-            ("title", &confirm.title),
-            ("detail", &confirm.detail),
-            ("yes", &confirm.yes),
-        ] {
-            if text.trim().is_empty() {
-                errors.push(ValidationError::new(
-                    format!("field.{id}.row_toggle.{key}.{part}"),
-                    "cannot be empty",
-                ));
-            }
-        }
-    }
 }
 
 fn validate_hidden(id: &str, field: &FieldSpec, errors: &mut Vec<ValidationError>) {
@@ -2091,24 +2071,6 @@ section = "two"
         assert_has_error(
             &blank,
             "field.devices.row_toggle.active_when",
-            "cannot be empty",
-        );
-    }
-
-    #[test]
-    fn a_row_toggle_confirm_needs_all_three_words() {
-        let spec = |confirm: &str| {
-            validate_contract(&format!(
-                "schema_version = 1\n\n[field.devices]\ntype = \"list\"\nquery = \"devices\"\ninline = true\nrow_toggle = {{ action = \"on\", active_action = \"off\", active_when = \"enabled\", {confirm} }}\n"
-            ))
-        };
-        assert!(
-            spec("confirm_on = { title = \"Sure?\", detail = \"It runs.\", yes = \"Run\" }")
-                .is_empty()
-        );
-        assert_has_error(
-            &spec("confirm_off = { title = \"Sure?\", detail = \" \", yes = \"Run\" }"),
-            "field.devices.row_toggle.confirm_off.detail",
             "cannot be empty",
         );
     }

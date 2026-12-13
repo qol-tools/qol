@@ -1,6 +1,6 @@
 use serde_json::{Map, Value};
 
-use super::{RowActionSpec, RowControlSpec, RowSliderSpec, RowToggleConfirmSpec, RowToggleSpec};
+use super::{RowActionSpec, RowControlSpec, RowSliderSpec, RowToggleSpec};
 
 const DANGER_TONE: &str = "danger";
 
@@ -21,25 +21,6 @@ pub struct ResolvedRowToggle {
     pub on: bool,
     pub turn_on: ResolvedRowAction,
     pub turn_off: ResolvedRowAction,
-    pub confirm_on: Option<ResolvedRowConfirm>,
-    pub confirm_off: Option<ResolvedRowConfirm>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedRowConfirm {
-    pub title: String,
-    pub detail: String,
-    pub yes: String,
-}
-
-impl ResolvedRowToggle {
-    pub fn confirm_for(&self, turn_on: bool) -> Option<&ResolvedRowConfirm> {
-        if turn_on {
-            self.confirm_on.as_ref()
-        } else {
-            self.confirm_off.as_ref()
-        }
-    }
 }
 
 pub fn resolve_row_actions(
@@ -82,17 +63,7 @@ pub fn resolve_row_toggle(spec: &RowToggleSpec, row: &Value) -> ResolvedRowToggl
         on: row.get(&spec.active_when).is_some_and(value_is_truthy),
         turn_on: resolve(&spec.action),
         turn_off: resolve(&spec.active_action),
-        confirm_on: resolve_confirm(spec.confirm_on.as_ref(), row),
-        confirm_off: resolve_confirm(spec.confirm_off.as_ref(), row),
     }
-}
-
-fn resolve_confirm(spec: Option<&RowToggleConfirmSpec>, row: &Value) -> Option<ResolvedRowConfirm> {
-    spec.map(|spec| ResolvedRowConfirm {
-        title: interpolate_row_template(&spec.title, row),
-        detail: interpolate_row_template(&spec.detail, row),
-        yes: interpolate_row_template(&spec.yes, row),
-    })
 }
 
 pub fn resolve_row_control_action(
@@ -255,7 +226,7 @@ mod tests {
     use super::{
         interpolate_row_template, resolve_row_actions, resolve_row_control_action,
         resolve_row_toggle, resolve_slider_action, row_template_keys, RowActionSpec, RowSliderSpec,
-        RowToggleConfirmSpec, RowToggleSpec,
+        RowToggleSpec,
     };
 
     fn action(
@@ -572,8 +543,6 @@ input = { ieee = "{ieee}", value = "{value}" }
             active_action: "disable".into(),
             active_when: "enabled".into(),
             input: Some(IndexMap::from([("id".into(), "{id}".into())])),
-            confirm_on: None,
-            confirm_off: None,
         };
         let cases = [
             (serde_json::json!({ "id": 7, "enabled": true }), true),
@@ -588,43 +557,5 @@ input = { ieee = "{ieee}", value = "{value}" }
             assert_eq!(resolved.turn_on.input["id"], serde_json::json!(7));
             assert_eq!(resolved.turn_off.input["id"], serde_json::json!(7));
         }
-    }
-
-    #[test]
-    fn a_row_toggle_confirm_interpolates_the_item_and_answers_by_direction() {
-        let confirm = |title: &str| RowToggleConfirmSpec {
-            title: title.into(),
-            detail: "Ask {name} first.".into(),
-            yes: "Go".into(),
-        };
-        let toggle = RowToggleSpec {
-            action: "enable".into(),
-            active_action: "disable".into(),
-            active_when: "enabled".into(),
-            input: None,
-            confirm_on: Some(confirm("Turn on {name}?")),
-            confirm_off: None,
-        };
-        let resolved = resolve_row_toggle(&toggle, &serde_json::json!({ "name": "Zed" }));
-        let on = resolved.confirm_for(true).expect("confirm on");
-        assert_eq!(on.title, "Turn on Zed?");
-        assert_eq!(on.detail, "Ask Zed first.");
-        assert_eq!(on.yes, "Go");
-        assert_eq!(resolved.confirm_for(false), None);
-    }
-
-    #[test]
-    fn a_row_toggle_without_a_confirm_asks_nothing() {
-        let toggle = RowToggleSpec {
-            action: "enable".into(),
-            active_action: "disable".into(),
-            active_when: "enabled".into(),
-            input: None,
-            confirm_on: None,
-            confirm_off: None,
-        };
-        let resolved = resolve_row_toggle(&toggle, &serde_json::json!({}));
-        assert_eq!(resolved.confirm_for(true), None);
-        assert_eq!(resolved.confirm_for(false), None);
     }
 }

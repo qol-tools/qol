@@ -125,25 +125,6 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
             .answer(discard_answer(discard, name, item))
     }
 
-    pub fn confirm(
-        title: impl Into<SharedString>,
-        detail: impl Into<SharedString>,
-        yes: impl Into<SharedString>,
-        confirm: A,
-        decline: A,
-    ) -> Self {
-        Self::new(title, detail)
-            .answer(
-                SettingsAnswer::new(confirm, yes, "Goes ahead now.", "yes").tone(HintTone::Save),
-            )
-            .answer(SettingsAnswer::new(
-                decline,
-                "No",
-                "Leaves it the way it is.",
-                "no",
-            ))
-    }
-
     pub fn blocked(field: &str, name: Option<&str>, item: &str, fill: A, discard: A) -> Self {
         let field = field.to_lowercase();
         Self::new(
