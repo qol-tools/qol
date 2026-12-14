@@ -258,11 +258,11 @@ impl SourceGrid {
             self.select(first, cx);
             return;
         };
-        let diagonals = self
+        let sideways_diagonals = self
             .groups
             .get(self.active)
             .is_some_and(|group| group.layout == GroupLayout::Arranged);
-        let Some(to) = navigate::step(&self.rects(), from, direction, diagonals) else {
+        let Some(to) = navigate::step(&self.rects(), from, direction, sideways_diagonals) else {
             return;
         };
         let id = self.tiles().get(to).map(|tile| tile.id.clone());

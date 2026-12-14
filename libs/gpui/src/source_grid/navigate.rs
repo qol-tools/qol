@@ -22,7 +22,7 @@ pub fn step(
     rects: &[TileRect],
     from: usize,
     direction: Direction,
-    diagonals: bool,
+    sideways_diagonals: bool,
 ) -> Option<usize> {
     let origin = rects.get(from)?;
     let candidates: Vec<Candidate> = rects
@@ -33,7 +33,7 @@ pub fn step(
         .filter(|candidate| candidate.along > EPSILON)
         .collect();
     nearest(candidates.iter().filter(|candidate| candidate.overlaps)).or_else(|| {
-        if diagonals {
+        if sideways_diagonals || matches!(direction, Direction::Up | Direction::Down) {
             nearest(candidates.iter())
         } else {
             None
@@ -171,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_touching_only_at_a_corner_is_reached_only_when_diagonals_count() {
+    fn a_corner_screen_is_reached_sideways_only_with_sideways_diagonals() {
         let tiles = [
             rect(0.0, 0.0, 100.0, 100.0),
             rect(110.0, 110.0, 100.0, 100.0),
@@ -179,7 +179,19 @@ mod tests {
         let cases = [(0, Right, 1), (0, Down, 1), (1, Left, 0), (1, Up, 0)];
         for (from, direction, to) in cases {
             assert_eq!(step(&tiles, from, direction, true), Some(to));
-            assert_eq!(step(&tiles, from, direction, false), None);
+        }
+        let rows = [
+            (0, Right, None),
+            (1, Left, None),
+            (0, Down, Some(1)),
+            (1, Up, Some(0)),
+        ];
+        for (from, direction, want) in rows {
+            assert_eq!(
+                step(&tiles, from, direction, false),
+                want,
+                "{from} {direction:?}"
+            );
         }
         assert_eq!(step(&tiles, 0, Left, true), None);
         assert_eq!(step(&tiles, 0, Up, true), None);

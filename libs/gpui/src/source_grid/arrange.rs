@@ -52,15 +52,23 @@ pub fn fit(bounds: &[Option<TileRect>], width: f32, height: f32, gap: f32) -> Ve
         .map(|rect| {
             let scaled_width = rect.width * scale;
             let scaled_height = rect.height * scale;
+            let longest = scaled_width.max(scaled_height);
             let inset = (gap / 2.0)
                 .min(scaled_width / 4.0)
                 .min(scaled_height / 4.0)
                 .max(0.0);
+            let shrink = if longest > 0.0 {
+                1.0 - 2.0 * inset / longest
+            } else {
+                1.0
+            };
+            let width = scaled_width * shrink;
+            let height = scaled_height * shrink;
             TileRect {
-                x: shift_x + (rect.x - left) * scale + inset,
-                y: shift_y + (rect.y - top) * scale + inset,
-                width: scaled_width - 2.0 * inset,
-                height: scaled_height - 2.0 * inset,
+                x: shift_x + (rect.x - left) * scale + (scaled_width - width) / 2.0,
+                y: shift_y + (rect.y - top) * scale + (scaled_height - height) / 2.0,
+                width,
+                height,
             }
         })
         .collect()
