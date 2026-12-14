@@ -179,7 +179,11 @@ impl Capture for SharedCapture {
 
     fn wait_end(&self) -> End {
         while let Life::Node(_) = self.0.next() {}
-        End::of(self.0.finished.load(Ordering::SeqCst))
+        if self.0.finished.load(Ordering::SeqCst) {
+            End::Finished
+        } else {
+            End::Died
+        }
     }
 
     fn stop(&self) {

@@ -187,7 +187,7 @@ mod tests {
             ),
         ];
         for (listed, label, caption, expected) in cases {
-            let rows = rows(&[listed.clone()], 1);
+            let rows = rows(std::slice::from_ref(&listed), 1);
             let built = tile(&rows[0]);
             assert_eq!(built.id.to_string(), "window:9", "client: {listed:?}");
             assert_eq!(built.label.to_string(), label, "client: {listed:?}");

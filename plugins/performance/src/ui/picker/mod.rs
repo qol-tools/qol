@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
-use gpui::{App, Application, AsyncApp, SharedString};
+use gpui::{App, Application, AsyncApp};
 use qol_gpui::monitor::MonitorTracker;
 use qol_gpui::source_grid::SourceGrid;
 use qol_gpui::surface::{Surface, SurfaceKind};

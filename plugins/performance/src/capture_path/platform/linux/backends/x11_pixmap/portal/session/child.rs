@@ -20,16 +20,6 @@ pub(crate) enum End {
     Died,
 }
 
-impl End {
-    pub(crate) fn of(success: bool) -> Self {
-        if success {
-            Self::Finished
-        } else {
-            Self::Died
-        }
-    }
-}
-
 pub(crate) trait Capture: Send + Sync {
     fn next_node(&self) -> Option<u32>;
     fn wait_end(&self) -> End;

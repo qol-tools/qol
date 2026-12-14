@@ -156,11 +156,18 @@ mod tests {
         assert_eq!(windows, vec!["window:30", "window:10"]);
     }
 
+    type FirstCase<'a> = (
+        &'a [MonitorRow],
+        &'a [WindowRow],
+        Option<&'a str>,
+        Option<&'a str>,
+    );
+
     #[test]
     fn the_first_selection_prefers_a_monitor_then_a_window_then_nothing() {
         let monitors = monitor_rows();
         let windows = window_rows();
-        let cases: [(&[MonitorRow], &[WindowRow], Option<&str>, Option<&str>); 6] = [
+        let cases: [FirstCase; 6] = [
             (monitors.as_slice(), windows.as_slice(), None, Some("DP-2")),
             (
                 monitors.as_slice(),
