@@ -161,23 +161,30 @@ fn arrows_move_between_screens_and_report_each_selection(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn hovering_a_screen_moves_selection_and_leaves_confirmation_to_the_user(cx: &mut TestAppContext) {
-    let (grid, cx) = open(cx, vec![desktop()], Some("a"));
-    let events = watch(&grid, cx);
-    let point = drawn(cx, 1).center();
-    cx.simulate_mouse_move(point, None, Modifiers::default());
-    cx.simulate_mouse_move(point, None, Modifiers::default());
-    assert_eq!(chosen(&grid, cx), Some(id("b")));
-    assert_eq!(*events.borrow(), vec![GridEvent::Selected(Some(id("b")))]);
-    cx.simulate_keystrokes("right enter");
-    assert_eq!(
-        *events.borrow(),
-        vec![
-            GridEvent::Selected(Some(id("b"))),
-            GridEvent::Selected(Some(id("c"))),
-            GridEvent::Chose(id("c")),
-        ]
-    );
+fn hover_and_keyboard_share_selection_in_every_layout(cx: &mut TestAppContext) {
+    for (group, index, hovered, next) in
+        [(desktop(), 1, "b", "c"), (windows_group(5), 3, "w4", "w5")]
+    {
+        let (grid, view) = open(cx, vec![group], None);
+        let events = watch(&grid, view);
+        let point = drawn(view, index).center();
+        view.simulate_mouse_move(point, None, Modifiers::default());
+        view.simulate_mouse_move(point, None, Modifiers::default());
+        assert_eq!(chosen(&grid, view), Some(id(hovered)));
+        assert_eq!(
+            *events.borrow(),
+            vec![GridEvent::Selected(Some(id(hovered)))]
+        );
+        view.simulate_keystrokes("right enter");
+        assert_eq!(
+            *events.borrow(),
+            vec![
+                GridEvent::Selected(Some(id(hovered))),
+                GridEvent::Selected(Some(id(next))),
+                GridEvent::Chose(id(next)),
+            ]
+        );
+    }
 }
 
 #[gpui::test]

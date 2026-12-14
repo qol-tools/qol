@@ -386,26 +386,17 @@ impl SourceGrid {
                 .gap(px(SPACE_CELL))
                 .h(px(layout.cell_height))
                 .children(order[first..last].iter().map(|&index| {
-                    tiles::source_tile(
-                        index,
-                        &group.tiles[index],
-                        &layout,
-                        selected == Some(index),
-                        kit,
-                    )
-                    .when(group.layout == GroupLayout::Arranged, |tile| {
-                        let id = group.tiles[index].id.clone();
-                        tile.on_mouse_move(cx.listener(
-                            move |this, event: &MouseMoveEvent, _, cx| {
-                                if event.pressed_button.is_none() {
-                                    this.select(Some(id.clone()), cx);
-                                }
-                            },
-                        ))
-                    })
-                    .on_click(cx.listener(
-                        move |this, event: &ClickEvent, _, cx| this.click(index, event, cx),
-                    ))
+                    let tile = &group.tiles[index];
+                    let id = tile.id.clone();
+                    tiles::source_tile(index, tile, &layout, selected == Some(index), kit)
+                        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                            if event.pressed_button.is_none() {
+                                this.select(Some(id.clone()), cx);
+                            }
+                        }))
+                        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                            this.click(index, event, cx)
+                        }))
                 }))
         });
         div()
