@@ -608,6 +608,16 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn('--conversation "$OUT/conversation.md"', review)
         self.assertNotIn("github.event.pull_request.body", workflow)
 
+    def test_only_a_failed_review_whose_stream_ended_on_a_usage_error_is_quota(self):
+        workflow = (ROOT / ".github/workflows/claude-review.yml").read_text()
+        review = named_step(workflow, "Review", "      ")
+        self.assertIn(
+            'if [ "$status" -ne 0 ] && [ ! -f "$OUT/review/report.json" ] &&\n'
+            '             python3 -P .github/scripts/review_gate.py usage "$OUT/stream.jsonl"; then\n'
+            '            echo "quota=true" >> "$GITHUB_OUTPUT"',
+            review,
+        )
+
     def test_a_follow_up_review_stands_only_on_a_review_of_the_same_base(self):
         workflow = (ROOT / ".github/workflows/claude-review.yml").read_text()
         last = named_step(workflow, "Find the last review", "      ")
