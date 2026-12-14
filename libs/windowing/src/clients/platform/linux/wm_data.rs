@@ -11,8 +11,10 @@ pub(super) fn words(format: u8, value: &[u8]) -> Vec<u32> {
         return Vec::new();
     }
     value
-        .chunks_exact(4)
-        .filter_map(|chunk| <[u8; 4]>::try_from(chunk).ok())
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
         .map(u32::from_ne_bytes)
         .collect()
 }

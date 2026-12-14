@@ -7,7 +7,6 @@ use qol_config::contract::{is_picture_spec, resolve_slider_action, ResolvedRowAc
 use super::super::components::{
     settings_action_spinner, settings_tag, settings_tagged_label_group, ChoiceArt, FinderPickEnd,
     RowGround, SettingsFinderLead, SettingsFinderPick, SettingsRow, SettingsValueTone,
-    SettingsWell,
 };
 use super::super::rows::{
     begin_list_item_action, filtered_list_items, item_control_rows, list_item_actions,
