@@ -7,11 +7,13 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::apps::{self, AppRow, CensusError, CopyId, RunningCopy};
+use crate::host_change::ChangeState;
 use crate::start::lock::{self, CLAIMED_FILE, LOCK_FILE};
 use crate::start::shim::{self, ShimFile};
 use crate::start::{
-    candidates_in, install_in, plan_launch, read_breaker, record_share_in, remove_in, search,
-    BreakerVerdict, Layout, Notice, PathState, ShareOutcome, StartRequest,
+    candidates_in, capture_launch, install_in, plan_launch, read_breaker, record_share_in,
+    remove_in, search, sync_shim, BreakerVerdict, Layout, Notice, PathState, ShareOutcome,
+    StartRequest,
 };
 
 const SHELL: &str = "/bin/sh";
@@ -156,6 +158,41 @@ fn shims_come_with_the_claim_and_go_with_the_release() {
 }
 
 #[test]
+fn disabling_one_app_removes_its_shim_and_the_next_stock_start_gets_an_offer() {
+    let host = host();
+    let layout = layout(&host, &[&host.shims, &host.real]);
+    let _held = lock::take(&host.state).unwrap();
+    let discord = AppRow::discord();
+    let slack = host.shims.join(AppRow::slack().command_name());
+    install_in(&layout, &known()).unwrap();
+
+    let launch = |state| capture_launch(&discord, &host.state, &layout.search_path, |_| state);
+    assert!(launch(ChangeState::On).is_some());
+    assert!(launch(ChangeState::Off).is_none());
+    sync_shim(&layout, &discord, false).unwrap();
+    assert_eq!(shim::classify(&app_shim(&host)).unwrap(), ShimFile::Absent);
+    assert_eq!(shim::classify(&slack).unwrap(), ShimFile::Ours);
+    assert_eq!(lock::path_state(&host.state), PathState::Claimed);
+
+    let notices = candidates_in(&layout, std::slice::from_ref(&discord), |app| {
+        Ok(vec![RunningCopy {
+            id: CopyId {
+                pid: 7,
+                started: 42,
+            },
+            app: app.id.clone(),
+            launch: apps::Launch::Paths(Default::default()),
+        }])
+    });
+    assert!(matches!(
+        notices.as_slice(),
+        [Notice::RunningOutside { pid: 7, .. }]
+    ));
+    sync_shim(&layout, &discord, true).unwrap();
+    assert_eq!(shim::classify(&app_shim(&host)).unwrap(), ShimFile::Ours);
+}
+
+#[test]
 fn a_file_qol_did_not_write_is_left_alone_and_reported() {
     let host = host();
     let layout = layout(&host, &[&host.shims, &host.real]);
@@ -173,6 +210,7 @@ fn a_file_qol_did_not_write_is_left_alone_and_reported() {
 
         install_in(&layout, &known()).unwrap();
         let notices = candidates_in(&layout, &known(), no_copies);
+        sync_shim(&layout, &AppRow::discord(), false).unwrap();
         remove_in(&layout).unwrap();
 
         let after = fs::symlink_metadata(&path).unwrap();

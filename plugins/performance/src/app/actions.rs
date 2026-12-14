@@ -173,6 +173,7 @@ fn turned_on_toast(app: &AppRow, result: &Result<Applied, ChangeError>) -> Notif
                 copies_words(copies.len())
             ),
         ),
+        Ok(Applied::ReopenFailed(reason)) => reopen_failed(app, "enabled", reason),
         Err(error) => failure_toast(app, "turn on", error),
     }
 }
@@ -180,12 +181,22 @@ fn turned_on_toast(app: &AppRow, result: &Result<Applied, ChangeError>) -> Notif
 fn turned_off_toast(app: &AppRow, result: &Result<Undone, ChangeError>) -> Notification {
     let name = &app.name;
     match result {
-        Ok(Undone::Restored) => outcome(
+        Ok(Undone::Restored(Applied::Done)) => outcome(
             app,
             NotificationLevel::Info,
-            format!("{name} starts the usual way again"),
-            format!("What qol changed to start {name} on the faster path is gone."),
+            format!("GPU capture disabled for {name}"),
+            format!("{name} will use its usual screen capture method."),
         ),
+        Ok(Undone::Restored(Applied::DoneAppsStillOld(copies))) => outcome(
+            app,
+            NotificationLevel::Warn,
+            format!("Restart {name} to finish turning off GPU capture"),
+            format!(
+                "{} of {name} could not be restarted. Quit {name} and open it again.",
+                copies_words(copies.len())
+            ),
+        ),
+        Ok(Undone::Restored(Applied::ReopenFailed(reason))) => reopen_failed(app, "disabled", reason),
         Ok(Undone::LeftUserChange(why)) => outcome(
             app,
             NotificationLevel::Warn,
@@ -202,6 +213,16 @@ fn turned_off_toast(app: &AppRow, result: &Result<Undone, ChangeError>) -> Notif
         ),
         Err(error) => failure_toast(app, "turn off", error),
     }
+}
+
+fn reopen_failed(app: &AppRow, state: &str, reason: &str) -> Notification {
+    let name = &app.name;
+    outcome(
+        app,
+        NotificationLevel::Warn,
+        format!("GPU capture {state} for {name}"),
+        format!("QoL couldn't reopen {name} ({reason}). Open it again manually."),
+    )
 }
 
 fn failure_toast(app: &AppRow, verb: &str, error: &ChangeError) -> Notification {
@@ -368,9 +389,22 @@ mod tests {
         let app = AppRow::discord();
         let cases = [
             (
-                Ok(Undone::Restored),
-                "Discord starts the usual way again",
+                Ok(Undone::Restored(Applied::Done)),
+                "GPU capture disabled for Discord",
                 None,
+            ),
+            (
+                Ok(Undone::Restored(Applied::DoneAppsStillOld(vec![CopyId {
+                    pid: 7,
+                    started: 1,
+                }]))),
+                "Restart Discord to finish turning off GPU capture",
+                Some("Quit Discord and open it again"),
+            ),
+            (
+                Ok(Undone::Restored(Applied::ReopenFailed("failed".into()))),
+                "GPU capture disabled for Discord",
+                Some("couldn't reopen Discord"),
             ),
             (
                 Ok(Undone::LeftUserChange("the file differs".into())),

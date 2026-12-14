@@ -92,6 +92,10 @@ mod tests {
         let confirm_off = toggle.confirm_off.as_ref().expect("turning off asks");
         assert_eq!(confirm_off.title, "Turn off GPU screen capture for {name}?");
         assert_eq!(confirm_off.yes, "Turn off");
+        for confirmation in [confirm_on, confirm_off] {
+            assert!(confirmation.detail.contains("restart"));
+            assert!(confirmation.detail.contains("active call"));
+        }
         assert!(config.field("offer_faster_paths").is_some());
         let mut actions: Vec<&str> = runtime.actions.keys().map(String::as_str).collect();
         actions.sort_unstable();

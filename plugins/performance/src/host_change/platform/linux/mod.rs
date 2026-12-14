@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::apps::AppRow;
 use crate::host_change::{ChangeError, ChangeState, Prepared, Undone};
@@ -64,7 +64,7 @@ pub(crate) fn install(prepared: &Prepared) -> Result<(), ChangeError> {
     script::install(&privileged, &prepared.launcher, &prepared.wrapper)
 }
 
-pub(crate) fn remove(app: &AppRow) -> Result<Undone, ChangeError> {
+pub(crate) fn remove(app: &AppRow) -> Result<Undone<PathBuf>, ChangeError> {
     match inspect(app) {
         Inspection::Off(_) | Inspection::Unavailable(_) => Ok(Undone::AlreadyGone),
         Inspection::Ours(launcher, Standing::Intact(sum)) => {

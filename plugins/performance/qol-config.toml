@@ -40,7 +40,7 @@ yes = "Turn on"
 
 [field.apps.row_toggle.confirm_off]
 title = "Turn off GPU screen capture for {name}?"
-detail = "QoL needs your password to restore the usual launcher."
+detail = "QoL needs your password. If {name} is running, it will restart and end any active call."
 yes = "Turn off"
 
 [section.notifications]

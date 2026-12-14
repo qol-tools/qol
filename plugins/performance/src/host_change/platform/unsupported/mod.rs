@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::apps::AppRow;
 use crate::host_change::{ChangeError, ChangeState, Prepared, Undone};
@@ -17,7 +17,7 @@ pub(crate) fn install(_prepared: &Prepared) -> Result<(), ChangeError> {
     Err(ChangeError::Unavailable(UNSUPPORTED.to_string()))
 }
 
-pub(crate) fn remove(_app: &AppRow) -> Result<Undone, ChangeError> {
+pub(crate) fn remove(_app: &AppRow) -> Result<Undone<PathBuf>, ChangeError> {
     Err(ChangeError::Unavailable(UNSUPPORTED.to_string()))
 }
 

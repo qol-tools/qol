@@ -120,14 +120,14 @@ pub(super) fn remove(
     run: Run<'_>,
     launcher: &Path,
     wrapper_sha: &str,
-) -> Result<Undone, ChangeError> {
+) -> Result<Undone<PathBuf>, ChangeError> {
     let args = [
         launcher.display().to_string(),
         real_path(launcher).display().to_string(),
         wrapper_sha.to_string(),
     ];
     match run(TURN_OFF_LABEL, REMOVE_SCRIPT, &args) {
-        Ok(()) => Ok(Undone::Restored),
+        Ok(()) => Ok(Undone::Restored(launcher.to_path_buf())),
         Err(error) => match exit_code(error) {
             Err(error) => Err(error),
             Ok(EDITED) => Ok(Undone::LeftUserChange(format!(
@@ -284,7 +284,10 @@ exit 0
         assert_eq!(mode & 0o777, 0o755);
 
         let sum = sha256_hex(&[wrapper().as_bytes()]);
-        assert_eq!(remove(&run, &launcher, &sum), Ok(Undone::Restored));
+        assert_eq!(
+            remove(&run, &launcher, &sum),
+            Ok(Undone::Restored(launcher.clone()))
+        );
         assert_eq!(fs::read_to_string(&launcher).unwrap(), "original\n");
         assert!(!real.exists());
     }
@@ -321,7 +324,10 @@ exit 0
         let launcher = rig.launcher();
         install(&run, &launcher, &wrapper()).unwrap();
         fs::remove_file(&launcher).unwrap();
-        assert_eq!(remove(&run, &launcher, ""), Ok(Undone::Restored));
+        assert_eq!(
+            remove(&run, &launcher, ""),
+            Ok(Undone::Restored(launcher.clone()))
+        );
         assert_eq!(fs::read_to_string(&launcher).unwrap(), "original\n");
     }
 

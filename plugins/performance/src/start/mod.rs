@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use qol_platform::CaptureSession;
+use qol_sync::Mutex;
 
 use crate::apps::{self, AppRow, CensusError, RunningCopy, GPU_CAPTURE};
 use crate::capture_path::{PathError, Shims};
+use crate::host_change::{self, ChangeState};
 
 use self::breaker::Breaker;
 use self::shim::ShimFile;
@@ -32,6 +34,7 @@ const OPENERS_DIR: &str = "openers";
 const SHIM_MODE: u32 = 0o755;
 
 static HELD: OnceLock<File> = OnceLock::new();
+static SHIMS: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartRequest {
@@ -119,11 +122,13 @@ pub struct AppShims;
 impl Shims for AppShims {
     fn install_shims(&self) -> Result<(), PathError> {
         hold_daemon_lock()?;
+        let _guard = SHIMS.lock();
         install_in(&Layout::current()?, &turned_on())?;
         Ok(())
     }
 
     fn remove_shims(&self) -> Result<(), PathError> {
+        let _guard = SHIMS.lock();
         if HELD.get().is_none() {
             return Err(StartError::NotHeld.into());
         }
@@ -188,13 +193,40 @@ pub fn notices_after_claim() -> Result<Vec<Notice>, StartError> {
 }
 
 pub fn refresh_shims() -> Result<(), StartError> {
-    install_in(&Layout::current()?, &turned_on())
+    let _guard = SHIMS.lock();
+    let layout = Layout::current()?;
+    if lock::path_state(&layout.state_dir) == PathState::Claimed {
+        for app in apps::remembered() {
+            sync_shim(&layout, &app, host_change::state(&app) == ChangeState::On)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn launcher_changed(app: &AppRow, enabled: bool) {
+    let _guard = SHIMS.lock();
+    if let Err(error) = Layout::current().and_then(|layout| sync_shim(&layout, app, enabled)) {
+        log::warn!("cannot update the start shim for {}: {error}", app.name);
+    }
+}
+
+fn sync_shim(layout: &Layout, app: &AppRow, enabled: bool) -> Result<(), StartError> {
+    if enabled && lock::path_state(&layout.state_dir) == PathState::Claimed {
+        if let Some(dir) = layout.reachable_shim_dir() {
+            install_shim(&layout.plugin, dir, app);
+        }
+    } else if let Some(dir) = &layout.shim_dir {
+        let path = dir.join(app.command_name());
+        shim::remove_if_ours(&path)
+            .map_err(|error| StartError::io("remove the start shim", &path, &error))?;
+    }
+    Ok(())
 }
 
 fn turned_on() -> Vec<AppRow> {
     apps::remembered()
         .into_iter()
-        .filter(|app| crate::host_change::state(app) == crate::host_change::ChangeState::On)
+        .filter(|app| host_change::state(app) == ChangeState::On)
         .collect()
 }
 
@@ -242,7 +274,16 @@ struct OnPath {
 fn on_path(command: &str, search_path: &OsStr) -> Option<OnPath> {
     let app = apps::by_command(command)?;
     let state_dir = platform::state_dir().ok()?;
-    if lock::path_state(&state_dir) != PathState::Claimed {
+    capture_launch(&app, &state_dir, search_path, host_change::state)
+}
+
+fn capture_launch(
+    app: &AppRow,
+    state_dir: &Path,
+    search_path: &OsStr,
+    state: impl FnOnce(&AppRow) -> ChangeState,
+) -> Option<OnPath> {
+    if lock::path_state(state_dir) != PathState::Claimed || state(app) != ChangeState::On {
         return None;
     }
     let session = qol_platform::capture_session(app.recipe);
@@ -254,7 +295,7 @@ fn on_path(command: &str, search_path: &OsStr) -> Option<OnPath> {
             search_path: None,
         });
     }
-    match openers(&state_dir, command, search_path, &session) {
+    match openers(state_dir, app.command_name(), search_path, &session) {
         Ok(search_path) => Some(OnPath {
             session,
             paths,

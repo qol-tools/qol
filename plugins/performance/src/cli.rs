@@ -110,10 +110,9 @@ fn start_command() -> Command {
             "{PLUGIN_ID} start <command> [--real <path>] -- <args>"
         ))
         .detail(
-            "The start shim qol creates in ~/.local/bin for a remembered app runs it. It starts the \
-             real <command> found later on PATH with <args> unchanged. With the daemon alive and \
-             the path claimed it adds that app's start environment; in every other case it \
-             changes nothing.",
+            "The launcher in ~/.local/bin runs the real <command> found later on PATH with \
+             <args> unchanged. It adds the capture environment only when the app's switch is on \
+             and the daemon holds the GPU capture path.",
         )
         .detail(
             "--real <path> names the program to run in place of the PATH search. The system \
@@ -152,12 +151,10 @@ fn settings_command() -> Command {
              lets qol offer the faster path when an app starts without it.",
         )
         .detail(
-            "The daemon answers these actions on its socket, and the settings page and the \
-             notices call them: apps lists every app seen with its state; turn_on takes an app, \
-             asks for the password once and turns the faster path on; turn_off takes an app and \
-             gives its launcher back; open_settings opens this page. Turning on changes the \
-             system launcher of the app so every start takes the faster path, restarts a \
-             running copy and can be undone with turn_off.",
+            "The daemon action apps lists detected apps and their switch states. The turn_on \
+             action installs the GPU capture launcher and turn_off restores the usual launcher. \
+             Both changes ask for your password and restart a running app if needed, ending \
+             any active call. The open_settings action opens this page.",
         )
         .output("No stdout on success.")
         .exit_behavior("Exits non-zero if the settings surface cannot be opened.")

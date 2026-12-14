@@ -111,11 +111,8 @@ fn offer_toast(app: &AppRow, offer: Offer) -> Notification {
     let name = &app.name;
     match offer {
         Offer::TurnOn => Notification::new(
-            format!("{name} can share your screen much faster"),
-            format!(
-                "{name} started without qol's faster path, so sharing your screen from it is \
-                 slow. Click here to turn the faster path on."
-            ),
+            format!("{name} started without GPU capture"),
+            "Screen sharing may run at a lower frame rate. Click to open Performance settings.",
         )
         .level(NotificationLevel::Info)
         .layout(NotificationLayout::banner(None))
@@ -178,12 +175,12 @@ mod tests {
     fn the_turn_on_offer_stays_until_dismissed_and_a_click_opens_the_settings() {
         let toast = offer_toast(&discord(), Offer::TurnOn);
 
-        assert_eq!(toast.title, "Discord can share your screen much faster");
+        assert_eq!(toast.title, "Discord started without GPU capture");
         assert_eq!(toast.meta.key.as_deref(), Some("offer-discord"));
         assert_eq!(toast.layout, Some(NotificationLayout::banner(None)));
         assert_eq!(toast.meta.duration_ms, Some(0));
-        assert!(toast.body.contains("started without qol's faster path"));
-        assert!(toast.body.contains("Click here to turn"));
+        assert!(toast.body.contains("lower frame rate"));
+        assert!(toast.body.contains("open Performance settings"));
         let activate = toast.activate.expect("a click opens the settings");
         assert_eq!(activate.action, "open_settings");
     }

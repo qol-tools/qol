@@ -3,33 +3,50 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::apps::{self, AppRow, CopyId};
+use crate::apps::{self, CopyId};
 
-use super::{Applied, ChangeError};
+use super::Applied;
 
 const STOP_WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(100);
 
-pub(super) fn restart(
-    app: &AppRow,
-    launcher: &Path,
+pub(super) fn restart(launcher: &Path, copies: &[CopyId]) -> Applied {
+    restart_with(
+        copies,
+        apps::still_runs,
+        |pid| {
+            let _ = qol_process::signal_term_pid(pid);
+        },
+        || qol_process::spawn_detached(&mut Command::new(launcher)),
+    )
+}
+
+fn restart_with(
     copies: &[CopyId],
-) -> Result<Applied, ChangeError> {
-    if copies.is_empty() {
-        return Ok(Applied::Done);
+    still_runs: impl Fn(CopyId) -> bool,
+    stop: impl Fn(u32),
+    reopen: impl FnOnce() -> std::io::Result<()>,
+) -> Applied {
+    let mut running = Vec::new();
+    for &copy in copies {
+        if copy.started != 0 && still_runs(copy) {
+            stop(copy.pid);
+            running.push(copy);
+        }
     }
-    for copy in copies.iter().filter(|copy| apps::still_runs(**copy)) {
-        let _ = qol_process::signal_term_pid(copy.pid);
+    if running.is_empty() {
+        return Applied::Done;
     }
-    let survivors = wait_for_exit(copies, STOP_WAIT, apps::still_runs);
-    if survivors.len() == copies.len() {
-        return Ok(Applied::DoneAppsStillOld(survivors));
+    let survivors = wait_for_exit(&running, STOP_WAIT, still_runs);
+    if survivors.len() < running.len() {
+        if let Err(error) = reopen() {
+            return Applied::ReopenFailed(error.to_string());
+        }
     }
-    reopen(app, launcher)?;
     if survivors.is_empty() {
-        Ok(Applied::Done)
+        Applied::Done
     } else {
-        Ok(Applied::DoneAppsStillOld(survivors))
+        Applied::DoneAppsStillOld(survivors)
     }
 }
 
@@ -52,15 +69,6 @@ fn wait_for_exit(
     }
 }
 
-fn reopen(app: &AppRow, launcher: &Path) -> Result<(), ChangeError> {
-    qol_process::spawn_detached(&mut Command::new(launcher)).map_err(|error| {
-        ChangeError::Failed(format!(
-            "The faster path is on, but {} did not reopen by itself: {error}. Open it again.",
-            app.name
-        ))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -73,9 +81,40 @@ mod tests {
 
     #[test]
     fn no_copies_means_nothing_is_stopped_or_reopened() {
-        let app = AppRow::discord();
-        let result = restart(&app, Path::new("/nonexistent/launcher"), &[]);
-        assert_eq!(result, Ok(Applied::Done));
+        let result = restart(Path::new("/nonexistent/launcher"), &[]);
+        assert_eq!(result, Applied::Done);
+    }
+
+    #[test]
+    fn a_copy_closed_during_authentication_stays_closed() {
+        let result = restart_with(
+            &[copy(7)],
+            |_| false,
+            |_| panic!("already closed"),
+            || panic!("must stay closed"),
+        );
+        assert_eq!(result, Applied::Done);
+    }
+
+    #[test]
+    fn a_running_copy_is_stopped_before_the_restored_launcher_runs() {
+        let running = Cell::new(true);
+        let reopened = Cell::new(false);
+        let result = restart_with(
+            &[copy(7)],
+            |_| running.get(),
+            |pid| {
+                assert_eq!(pid, 7);
+                running.set(false);
+            },
+            || {
+                assert!(!running.get());
+                reopened.set(true);
+                Ok(())
+            },
+        );
+        assert_eq!(result, Applied::Done);
+        assert!(reopened.get());
     }
 
     #[test]

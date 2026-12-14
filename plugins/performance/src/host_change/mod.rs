@@ -18,11 +18,12 @@ pub enum ChangeState {
 pub enum Applied {
     Done,
     DoneAppsStillOld(Vec<CopyId>),
+    ReopenFailed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Undone {
-    Restored,
+pub enum Undone<T = Applied> {
+    Restored(T),
     LeftUserChange(String),
     AlreadyGone,
 }
@@ -61,22 +62,26 @@ pub fn state(app: &AppRow) -> ChangeState {
 }
 
 pub fn apply(app: &AppRow, plugin_binary: &Path) -> Result<Applied, ChangeError> {
-    let (prepared, restarts) = derive(app, plugin_binary)?;
+    let prepared = platform::prepare(app, plugin_binary)?;
+    let copies = stale_copies(app, true)?;
     platform::install(&prepared)?;
-    restart::restart(app, &prepared.launcher, &restarts)
+    crate::start::launcher_changed(app, true);
+    Ok(restart::restart(&prepared.launcher, &copies))
 }
 
 pub fn undo(app: &AppRow) -> Result<Undone, ChangeError> {
-    platform::remove(app)
+    let copies = stale_copies(app, false)?;
+    match platform::remove(app)? {
+        Undone::Restored(launcher) => {
+            crate::start::launcher_changed(app, false);
+            Ok(Undone::Restored(restart::restart(&launcher, &copies)))
+        }
+        Undone::LeftUserChange(why) => Ok(Undone::LeftUserChange(why)),
+        Undone::AlreadyGone => Ok(Undone::AlreadyGone),
+    }
 }
 
-fn derive(app: &AppRow, plugin_binary: &Path) -> Result<(Prepared, Vec<CopyId>), ChangeError> {
-    let prepared = platform::prepare(app, plugin_binary)?;
-    let restarts = stale_copies(app)?;
-    Ok((prepared, restarts))
-}
-
-fn stale_copies(app: &AppRow) -> Result<Vec<CopyId>, ChangeError> {
+fn stale_copies(app: &AppRow, enable: bool) -> Result<Vec<CopyId>, ChangeError> {
     let copies = apps::running(app).map_err(|error| match error {
         CensusError::Unsupported(reason) => ChangeError::Unavailable(reason.to_string()),
         CensusError::Io(reason) => ChangeError::Failed(format!(
@@ -86,15 +91,16 @@ fn stale_copies(app: &AppRow) -> Result<Vec<CopyId>, ChangeError> {
     })?;
     Ok(copies
         .into_iter()
-        .filter(|copy| !on_paths(app, &copy.launch))
+        .filter(|copy| needs_restart(app, &copy.launch, enable))
         .map(|copy| copy.id)
         .collect())
 }
 
-fn on_paths(app: &AppRow, launch: &Launch) -> bool {
-    match launch {
-        Launch::Paths(found) => app.paths.iter().all(|path| found.contains(path.0)),
-        Launch::Unreadable(_) => false,
+fn needs_restart(app: &AppRow, launch: &Launch, enable: bool) -> bool {
+    if enable {
+        app.paths.iter().any(|path| !launch.includes(*path))
+    } else {
+        app.paths.iter().any(|path| launch.includes(*path))
     }
 }
 
@@ -109,7 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_counts_as_on_the_path_only_when_it_lists_every_path_of_its_app() {
+    fn only_a_copy_on_the_old_path_needs_a_restart() {
         let app = AppRow::discord();
         let wanted = app.paths.first().expect("Discord has a path").0;
         let cases = [
@@ -123,8 +129,9 @@ mod tests {
                 false,
             ),
         ];
-        for (label, launch, expected) in cases {
-            assert_eq!(on_paths(&app, &launch), expected, "case: {label}");
+        for (label, launch, on) in cases {
+            assert_eq!(needs_restart(&app, &launch, true), !on, "enable: {label}");
+            assert_eq!(needs_restart(&app, &launch, false), on, "disable: {label}");
         }
     }
 
