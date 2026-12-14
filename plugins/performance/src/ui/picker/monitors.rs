@@ -106,10 +106,9 @@ pub(super) fn snapshot_target(row: &MonitorRow) -> SnapshotTarget {
     }
 }
 
-pub(super) fn preview_targets(rows: &[MonitorRow]) -> Vec<(usize, SnapshotTarget)> {
+pub(super) fn preview_targets(rows: &[MonitorRow]) -> Vec<(String, SnapshotTarget)> {
     rows.iter()
-        .enumerate()
-        .map(|(index, row)| (index, snapshot_target(row)))
+        .map(|row| (row.connector.clone(), snapshot_target(row)))
         .collect()
 }
 
@@ -278,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn each_monitor_is_snapshotted_as_its_own_area_keyed_by_row_index() {
+    fn each_monitor_is_snapshotted_as_its_own_area_keyed_by_connector() {
         let listed = rows(&[
             snapshot("DP-0", -1920.0, false, None),
             snapshot("DP-2", 0.0, true, None),
@@ -287,7 +286,7 @@ mod tests {
             preview_targets(&listed),
             vec![
                 (
-                    0,
+                    "DP-0".to_string(),
                     SnapshotTarget::Area {
                         x: -1920,
                         y: 0,
@@ -296,7 +295,7 @@ mod tests {
                     }
                 ),
                 (
-                    1,
+                    "DP-2".to_string(),
                     SnapshotTarget::Area {
                         x: 0,
                         y: 0,

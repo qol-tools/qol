@@ -166,7 +166,7 @@ pub(crate) fn stream(
         Cursor::Hidden => CursorMode::Hidden,
         Cursor::Embedded => CursorMode::Embedded,
     };
-    pipewire::publish(&share.monitor, cursor, trace, on_node).map_err(PathError::from)
+    pipewire::publish(&share.source, cursor, trace, on_node).map_err(PathError::from)
 }
 
 pub(crate) fn support() -> Result<&'static str, String> {

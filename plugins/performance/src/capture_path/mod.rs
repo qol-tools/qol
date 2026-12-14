@@ -8,6 +8,9 @@ use serde::Serialize;
 use crate::start::{AppShims, ShareOutcome};
 
 mod platform;
+mod source;
+
+pub use source::{Source, SourceTypes};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,13 +51,13 @@ pub enum Cursor {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Share {
-    pub monitor: String,
+    pub source: Source,
     pub cursor: Cursor,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
-    Chosen(String),
+    Chosen(Source),
     Cancelled,
 }
 
@@ -127,6 +130,7 @@ fn unix_millis() -> u64 {
 pub trait Picker: Send + Sync {
     fn open(
         &self,
+        types: SourceTypes,
         preselect: Option<&str>,
         trace: PickTrace,
     ) -> Result<Box<dyn PickerWindow>, PathError>;

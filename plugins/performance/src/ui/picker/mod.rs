@@ -6,19 +6,18 @@ use gpui::{App, Application, AsyncApp, SharedString};
 use qol_gpui::monitor::MonitorTracker;
 use qol_gpui::source_grid::SourceGrid;
 use qol_gpui::surface::{Surface, SurfaceKind};
-use qol_windowing::{DisplayEnumerator, Platform};
+use qol_windowing::{clients, DisplayEnumerator, Platform};
 
-use crate::capture_path::{Pick, PickTrace};
+use crate::capture_path::{Pick, PickTrace, SourceTypes};
 use crate::PLUGIN_ID;
 
 use view::{PickerInit, PickerView};
 
 mod monitors;
+mod open_windows;
 mod previews;
+mod sources;
 mod view;
-
-const WINDOW_TITLE: &str = "Share a screen";
-const HEADING: &str = "Share a screen";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickError {
@@ -43,21 +42,47 @@ fn mark(trace: Option<PickTrace>, stage: &str) {
     }
 }
 
-pub fn pick(preselect: Option<&str>, trace: Option<PickTrace>) -> Result<Pick, PickError> {
-    mark(trace, "child_main");
-    let snapshots = Platform
-        .snapshot()
-        .map_err(|error| PickError::NoMonitors(error.to_string()))?;
-    let rows = monitors::rows(&snapshots);
-    if rows.is_empty() {
-        return Err(PickError::NoMonitors("none is connected".into()));
+fn monitor_rows(types: SourceTypes) -> Result<Vec<monitors::MonitorRow>, PickError> {
+    if !types.wants_monitors() {
+        return Ok(Vec::new());
     }
+    let listed = Platform
+        .snapshot()
+        .map(|snapshots| monitors::rows(&snapshots))
+        .map_err(|error| error.to_string());
+    match (listed, types.wants_windows()) {
+        (Ok(rows), _) if !rows.is_empty() => Ok(rows),
+        (Ok(_), false) => Err(PickError::NoMonitors("none is connected".into())),
+        (Err(reason), false) => Err(PickError::NoMonitors(reason)),
+        (Ok(_), true) => Ok(Vec::new()),
+        (Err(reason), true) => {
+            log::warn!("the picker lists no screens: {reason}");
+            Ok(Vec::new())
+        }
+    }
+}
+
+fn window_rows(types: SourceTypes) -> Vec<open_windows::WindowRow> {
+    if !types.wants_windows() {
+        return Vec::new();
+    }
+    open_windows::rows(&clients::list(), std::process::id())
+}
+
+pub fn pick(
+    types: SourceTypes,
+    preselect: Option<&str>,
+    trace: Option<PickTrace>,
+) -> Result<Pick, PickError> {
+    mark(trace, "child_main");
+    let rows = monitor_rows(types)?;
+    let windows = window_rows(types);
     mark(trace, "displays");
-    let selected = monitors::first_selected(&rows, preselect);
-    let selected = SharedString::from(rows[selected].connector.clone());
-    let group = monitors::group(&rows);
-    let window_size = SourceGrid::preferred_size(std::slice::from_ref(&group));
-    let previews = previews::start(&rows);
+    let selected = sources::first_selected(&rows, &windows, preselect);
+    let groups = sources::groups(types, &rows, &windows);
+    let heading = sources::heading(types);
+    let window_size = SourceGrid::preferred_size(&groups);
+    let previews = previews::start(sources::preview_targets(&rows, &windows));
     mark(trace, "snapshots_started");
     let answer = Rc::new(RefCell::new(None));
     let failure = Rc::new(RefCell::new(None));
@@ -69,14 +94,16 @@ pub fn pick(preselect: Option<&str>, trace: Option<PickTrace>) -> Result<Pick, P
         qol_gpui::platform::set_accessory_policy();
         let tracker = MonitorTracker::start(cx);
         let opened = Surface::new(SurfaceKind::OverlayPanel)
-            .title(WINDOW_TITLE)
+            .title(heading)
             .app_id(PLUGIN_ID)
             .size(window_size)
             .show_focused(&tracker, cx, move |_dismisser, _window, cx| {
                 PickerView::new(
                     PickerInit {
                         rows,
-                        group,
+                        windows,
+                        groups,
+                        heading,
                         selected,
                         answer: view_answer,
                         trace,

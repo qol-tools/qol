@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
-use crate::capture_path::{Cursor, Share};
+use super::child::End;
+use crate::capture_path::{Cursor, Share, Source, SourceTypes};
 use crate::start::ShareOutcome;
 
 pub(crate) const PICK_FAILED: &str = "the monitor picker gave no monitor to share";
@@ -21,16 +22,50 @@ pub(crate) struct Screen {
     pub(crate) monitor: Monitor,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pane {
+    pub(crate) xid: u32,
+    pub(crate) area: Monitor,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Target {
+    Screen(Screen),
+    Pane(Pane),
+}
+
+impl Target {
+    pub(crate) fn source(&self) -> Source {
+        match self {
+            Self::Screen(screen) => Source::Monitor(screen.connector.clone()),
+            Self::Pane(pane) => Source::Window(pane.xid),
+        }
+    }
+
+    fn screen(&self) -> Option<&Screen> {
+        match self {
+            Self::Screen(screen) => Some(screen),
+            Self::Pane(_) => None,
+        }
+    }
+}
+
+impl From<Screen> for Target {
+    fn from(screen: Screen) -> Self {
+        Self::Screen(screen)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Outcome {
-    Chosen(Screen),
+    Chosen(Target),
     Cancelled,
     Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Answer {
-    Started { node: u32, screen: Screen },
+    Started { node: u32, target: Target },
     Cancelled,
     Failed,
 }
@@ -40,6 +75,7 @@ pub(crate) enum Effect {
     OpenPicker {
         session: String,
         request: String,
+        types: SourceTypes,
         preselect: Option<String>,
     },
     ClosePicker {
@@ -81,10 +117,10 @@ enum Phase {
     Starting {
         request: String,
         cursor: Cursor,
-        screen: Screen,
+        target: Target,
     },
     Streaming {
-        screen: Screen,
+        target: Target,
     },
 }
 
@@ -100,7 +136,7 @@ impl Phase {
 
     fn screen(&self) -> Option<&Screen> {
         match self {
-            Self::Starting { screen, .. } | Self::Streaming { screen } => Some(screen),
+            Self::Starting { target, .. } | Self::Streaming { target } => target.screen(),
             Self::Created | Self::Selected(_) | Self::Picking { .. } => None,
         }
     }
@@ -108,6 +144,7 @@ impl Phase {
 
 struct Session {
     app_id: String,
+    types: SourceTypes,
     phase: Phase,
 }
 
@@ -127,6 +164,7 @@ impl Sessions {
             session.to_owned(),
             Session {
                 app_id: app_id.to_owned(),
+                types: SourceTypes::Monitors,
                 phase: Phase::Created,
             },
         );
@@ -137,13 +175,19 @@ impl Sessions {
         self.sessions.remove(session);
     }
 
-    pub(crate) fn select(&mut self, session: &str, cursor: Cursor) -> Result<(), Refusal> {
+    pub(crate) fn select(
+        &mut self,
+        session: &str,
+        cursor: Cursor,
+        types: SourceTypes,
+    ) -> Result<(), Refusal> {
         let entry = self
             .sessions
             .get_mut(session)
             .ok_or(Refusal::UnknownSession)?;
         match entry.phase {
             Phase::Created | Phase::Selected(_) => {
+                entry.types = types;
                 entry.phase = Phase::Selected(cursor);
                 Ok(())
             }
@@ -172,6 +216,7 @@ impl Sessions {
                 return Err(Refusal::Busy)
             }
         };
+        let types = entry.types;
         entry.phase = Phase::Picking {
             request: request.to_owned(),
             cursor,
@@ -179,6 +224,7 @@ impl Sessions {
         Ok(vec![Effect::OpenPicker {
             session: session.to_owned(),
             request: request.to_owned(),
+            types,
             preselect,
         }])
     }
@@ -216,18 +262,20 @@ impl Sessions {
             | Phase::Streaming { .. } => return Vec::new(),
         };
         let answer = match outcome {
-            Outcome::Chosen(screen) => {
-                self.chosen_by_app
-                    .insert(entry.app_id.clone(), screen.connector.clone());
-                self.chosen_last = Some(screen.connector.clone());
+            Outcome::Chosen(target) => {
+                if let Target::Screen(screen) = &target {
+                    self.chosen_by_app
+                        .insert(entry.app_id.clone(), screen.connector.clone());
+                    self.chosen_last = Some(screen.connector.clone());
+                }
                 let share = Share {
-                    monitor: screen.connector.clone(),
+                    source: target.source(),
                     cursor,
                 };
                 entry.phase = Phase::Starting {
                     request: request.to_owned(),
                     cursor,
-                    screen,
+                    target,
                 };
                 return vec![Effect::Launch {
                     session: session.to_owned(),
@@ -252,28 +300,28 @@ impl Sessions {
         let Some(entry) = self.sessions.get_mut(session) else {
             return Vec::new();
         };
-        let (request, screen) = match &entry.phase {
+        let (request, target) = match &entry.phase {
             Phase::Starting {
-                request, screen, ..
-            } => (request.clone(), screen.clone()),
+                request, target, ..
+            } => (request.clone(), target.clone()),
             Phase::Created
             | Phase::Selected(_)
             | Phase::Picking { .. }
             | Phase::Streaming { .. } => return Vec::new(),
         };
         entry.phase = Phase::Streaming {
-            screen: screen.clone(),
+            target: target.clone(),
         };
         vec![
             Effect::Answer {
                 request,
-                answer: Answer::Started { node, screen },
+                answer: Answer::Started { node, target },
             },
             Effect::Counted(ShareOutcome::Shared),
         ]
     }
 
-    pub(crate) fn capture_ended(&mut self, session: &str) -> Vec<Effect> {
+    pub(crate) fn capture_ended(&mut self, session: &str, end: End) -> Vec<Effect> {
         let Some(entry) = self.sessions.get_mut(session) else {
             return Vec::new();
         };
@@ -293,12 +341,13 @@ impl Sessions {
             }
             Phase::Streaming { .. } => {
                 self.sessions.remove(session);
-                vec![
-                    Effect::Closed {
-                        session: session.to_owned(),
-                    },
-                    failed(CAPTURE_DIED),
-                ]
+                let mut effects = vec![Effect::Closed {
+                    session: session.to_owned(),
+                }];
+                if end == End::Died {
+                    effects.push(failed(CAPTURE_DIED));
+                }
+                effects
             }
             Phase::Created | Phase::Selected(_) | Phase::Picking { .. } => Vec::new(),
         }
@@ -447,10 +496,10 @@ fn ending(session: &str, phase: Phase, answer: Answer) -> Vec<Effect> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Answer, Effect, Monitor, Outcome, Refusal, Screen, Sessions, CAPTURE_DIED, NO_NODE,
-        PICK_FAILED,
+        Answer, Effect, End, Monitor, Outcome, Pane, Refusal, Screen, Sessions, Target,
+        CAPTURE_DIED, NO_NODE, PICK_FAILED,
     };
-    use crate::capture_path::{Cursor, Share};
+    use crate::capture_path::{Cursor, Share, Source, SourceTypes};
     use crate::start::ShareOutcome;
 
     type RefusedCall = Box<dyn Fn(&mut Sessions) -> Result<(), Refusal>>;
@@ -483,6 +532,7 @@ mod tests {
         vec![Effect::OpenPicker {
             session: session.to_owned(),
             request: request.to_owned(),
+            types: SourceTypes::Monitors,
             preselect: preselect.map(str::to_owned),
         }]
     }
@@ -498,7 +548,7 @@ mod tests {
         vec![Effect::Launch {
             session: session.to_owned(),
             share: Share {
-                monitor: connector.to_owned(),
+                source: Source::Monitor(connector.to_owned()),
                 cursor,
             },
         }]
@@ -507,14 +557,16 @@ mod tests {
     fn picking(app: &str) -> Sessions {
         let mut sessions = Sessions::default();
         sessions.create(FIRST, app).unwrap();
-        sessions.select(FIRST, Cursor::Embedded).unwrap();
+        sessions
+            .select(FIRST, Cursor::Embedded, SourceTypes::Monitors)
+            .unwrap();
         sessions.start(FIRST, ASK).unwrap();
         sessions
     }
 
     fn starting() -> Sessions {
         let mut sessions = picking("app");
-        sessions.picked(FIRST, ASK, Outcome::Chosen(screen("DP-2", 0)));
+        sessions.picked(FIRST, ASK, Outcome::Chosen(screen("DP-2", 0).into()));
         sessions
     }
 
@@ -528,11 +580,14 @@ mod tests {
     fn a_share_goes_from_the_pick_to_a_stream_and_closes_when_its_capture_ends() {
         let mut sessions = Sessions::default();
         assert_eq!(sessions.create(FIRST, "app"), Ok(()));
-        assert_eq!(sessions.select(FIRST, Cursor::Embedded), Ok(()));
+        assert_eq!(
+            sessions.select(FIRST, Cursor::Embedded, SourceTypes::Monitors),
+            Ok(())
+        );
         assert_eq!(sessions.start(FIRST, ASK), Ok(opened(FIRST, ASK, None)));
         assert!(sessions.is_picking(FIRST, ASK));
         assert_eq!(
-            sessions.picked(FIRST, ASK, Outcome::Chosen(screen("DP-2", 0))),
+            sessions.picked(FIRST, ASK, Outcome::Chosen(screen("DP-2", 0).into())),
             launched(FIRST, "DP-2", Cursor::Embedded)
         );
         assert!(sessions.is_starting(FIRST));
@@ -543,7 +598,7 @@ mod tests {
                     ASK,
                     Answer::Started {
                         node: 7,
-                        screen: screen("DP-2", 0)
+                        target: screen("DP-2", 0).into()
                     }
                 ),
                 Effect::Counted(ShareOutcome::Shared),
@@ -551,7 +606,7 @@ mod tests {
         );
         assert!(sessions.has_screens());
         assert_eq!(
-            sessions.capture_ended(FIRST),
+            sessions.capture_ended(FIRST, End::Died),
             vec![
                 Effect::Closed {
                     session: FIRST.to_owned()
@@ -560,7 +615,7 @@ mod tests {
             ]
         );
         assert!(!sessions.has_screens());
-        assert_eq!(sessions.capture_ended(FIRST), Vec::new());
+        assert_eq!(sessions.capture_ended(FIRST, End::Died), Vec::new());
     }
 
     #[test]
@@ -569,7 +624,7 @@ mod tests {
         sessions.create(FIRST, "app").unwrap();
         sessions.start(FIRST, ASK).unwrap();
         assert_eq!(
-            sessions.picked(FIRST, ASK, Outcome::Chosen(screen("HDMI-0", 2560))),
+            sessions.picked(FIRST, ASK, Outcome::Chosen(screen("HDMI-0", 2560).into())),
             launched(FIRST, "HDMI-0", Cursor::Hidden)
         );
     }
@@ -586,13 +641,17 @@ mod tests {
             (
                 "a selection for an unknown session",
                 Sessions::default(),
-                Box::new(|sessions: &mut Sessions| sessions.select(FIRST, Cursor::Hidden)),
+                Box::new(|sessions: &mut Sessions| {
+                    sessions.select(FIRST, Cursor::Hidden, SourceTypes::Monitors)
+                }),
                 Refusal::UnknownSession,
             ),
             (
                 "a selection while the picker is open",
                 picking("app"),
-                Box::new(|sessions: &mut Sessions| sessions.select(FIRST, Cursor::Hidden)),
+                Box::new(|sessions: &mut Sessions| {
+                    sessions.select(FIRST, Cursor::Hidden, SourceTypes::Monitors)
+                }),
                 Refusal::Busy,
             ),
             (
@@ -695,7 +754,7 @@ mod tests {
             (
                 "the capture dies before its node",
                 starting(),
-                Box::new(|sessions: &mut Sessions| sessions.capture_ended(FIRST)),
+                Box::new(|sessions: &mut Sessions| sessions.capture_ended(FIRST, End::Died)),
                 vec![answered(ASK, Answer::Failed), counted_failure(NO_NODE)],
             ),
             (
@@ -709,7 +768,7 @@ mod tests {
             assert_eq!(call(&mut sessions), expected, "case: {name}");
             assert_eq!(call(&mut sessions), Vec::new(), "repeated, case: {name}");
             assert_eq!(
-                sessions.picked(FIRST, ASK, Outcome::Chosen(screen("DP-2", 0))),
+                sessions.picked(FIRST, ASK, Outcome::Chosen(screen("DP-2", 0).into())),
                 Vec::new(),
                 "a late pick, case: {name}"
             );
@@ -728,7 +787,11 @@ mod tests {
         let share = |sessions: &mut Sessions, session: &str, app: &str, connector: &str| {
             sessions.create(session, app).unwrap();
             let opened = sessions.start(session, session).unwrap();
-            sessions.picked(session, session, Outcome::Chosen(screen(connector, 0)));
+            sessions.picked(
+                session,
+                session,
+                Outcome::Chosen(screen(connector, 0).into()),
+            );
             sessions.session_closed(session);
             opened
         };
@@ -849,5 +912,158 @@ mod tests {
         );
         assert_eq!(sessions.close_all(), Vec::new());
         assert_eq!(sessions.create(FIRST, "app"), Ok(()));
+    }
+
+    fn pane(xid: u32) -> Target {
+        Target::Pane(Pane {
+            xid,
+            area: Monitor {
+                x: 120,
+                y: 80,
+                width: 1280,
+                height: 720,
+            },
+        })
+    }
+
+    fn opened_for(types: SourceTypes) -> Vec<Effect> {
+        vec![Effect::OpenPicker {
+            session: FIRST.to_owned(),
+            request: ASK.to_owned(),
+            types,
+            preselect: None,
+        }]
+    }
+
+    #[test]
+    fn the_picker_opens_for_the_source_types_the_session_selected() {
+        let cases = [
+            (Some(SourceTypes::Monitors), SourceTypes::Monitors),
+            (Some(SourceTypes::Windows), SourceTypes::Windows),
+            (Some(SourceTypes::Both), SourceTypes::Both),
+            (None, SourceTypes::Monitors),
+        ];
+        for (selected, opened) in cases {
+            let mut sessions = Sessions::default();
+            sessions.create(FIRST, "app").unwrap();
+            if let Some(types) = selected {
+                sessions.select(FIRST, Cursor::Hidden, types).unwrap();
+            }
+            assert_eq!(
+                sessions.start(FIRST, ASK),
+                Ok(opened_for(opened)),
+                "selected {selected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_selection_replaces_the_source_types() {
+        let mut sessions = Sessions::default();
+        sessions.create(FIRST, "app").unwrap();
+        sessions
+            .select(FIRST, Cursor::Hidden, SourceTypes::Both)
+            .unwrap();
+        sessions
+            .select(FIRST, Cursor::Hidden, SourceTypes::Windows)
+            .unwrap();
+        assert_eq!(
+            sessions.start(FIRST, ASK),
+            Ok(opened_for(SourceTypes::Windows))
+        );
+    }
+
+    #[test]
+    fn a_window_pick_launches_a_window_share_and_is_not_remembered_as_a_monitor() {
+        let mut sessions = Sessions::default();
+        sessions.create(FIRST, "app").unwrap();
+        sessions
+            .select(FIRST, Cursor::Embedded, SourceTypes::Windows)
+            .unwrap();
+        sessions.start(FIRST, ASK).unwrap();
+        assert_eq!(
+            sessions.picked(FIRST, ASK, Outcome::Chosen(pane(77))),
+            vec![Effect::Launch {
+                session: FIRST.to_owned(),
+                share: Share {
+                    source: Source::Window(77),
+                    cursor: Cursor::Embedded,
+                },
+            }]
+        );
+        assert_eq!(
+            sessions.node(FIRST, 9),
+            vec![
+                answered(
+                    ASK,
+                    Answer::Started {
+                        node: 9,
+                        target: pane(77)
+                    }
+                ),
+                Effect::Counted(ShareOutcome::Shared),
+            ]
+        );
+        assert_eq!(sessions.preselect(FIRST), None);
+    }
+
+    #[test]
+    fn a_window_share_ignores_display_changes_but_ends_with_its_capture() {
+        let mut sessions = Sessions::default();
+        sessions.create(FIRST, "app").unwrap();
+        sessions
+            .select(FIRST, Cursor::Hidden, SourceTypes::Windows)
+            .unwrap();
+        sessions.start(FIRST, ASK).unwrap();
+        sessions.picked(FIRST, ASK, Outcome::Chosen(pane(77)));
+        sessions.node(FIRST, 9);
+        assert!(!sessions.has_screens());
+        assert_eq!(sessions.displays_changed(&[]), Vec::new());
+        assert_eq!(
+            sessions.capture_ended(FIRST, End::Died),
+            vec![
+                Effect::Closed {
+                    session: FIRST.to_owned()
+                },
+                counted_failure(CAPTURE_DIED),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stream_that_finishes_on_its_own_closes_its_session_without_a_failure() {
+        let mut sessions = Sessions::default();
+        sessions.create(FIRST, "app").unwrap();
+        sessions
+            .select(FIRST, Cursor::Hidden, SourceTypes::Windows)
+            .unwrap();
+        sessions.start(FIRST, ASK).unwrap();
+        sessions.picked(FIRST, ASK, Outcome::Chosen(pane(77)));
+        sessions.node(FIRST, 9);
+        assert_eq!(
+            sessions.capture_ended(FIRST, End::Finished),
+            vec![Effect::Closed {
+                session: FIRST.to_owned()
+            }]
+        );
+        assert_eq!(sessions.capture_ended(FIRST, End::Finished), Vec::new());
+    }
+
+    #[test]
+    fn a_capture_that_finishes_before_its_node_still_fails_the_start() {
+        let mut sessions = starting();
+        assert_eq!(
+            sessions.capture_ended(FIRST, End::Finished),
+            vec![answered(ASK, Answer::Failed), counted_failure(NO_NODE)]
+        );
+    }
+
+    #[test]
+    fn targets_name_their_source() {
+        assert_eq!(
+            Target::from(screen("DP-2", 0)).source(),
+            Source::Monitor("DP-2".into())
+        );
+        assert_eq!(pane(4_194_311).source(), Source::Window(4_194_311));
     }
 }

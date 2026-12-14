@@ -1,32 +1,34 @@
 use std::sync::mpsc::{channel, Receiver};
 
-use qol_windowing::snapshot::{capture_scaled, Fit};
-
-use super::monitors::{self, MonitorRow};
+use qol_windowing::snapshot::{capture_scaled, Fit, SnapshotTarget};
 
 pub(super) const PREVIEW_WIDTH: usize = 480;
 pub(super) const PREVIEW_HEIGHT: usize = 270;
 
 pub(super) struct Preview {
-    pub(super) index: usize,
+    pub(super) id: String,
     pub(super) pixels: Vec<u8>,
     pub(super) width: u32,
     pub(super) height: u32,
 }
 
-pub(super) fn start(rows: &[MonitorRow]) -> Receiver<Preview> {
-    let targets = monitors::preview_targets(rows);
+pub(super) fn start(targets: Vec<(String, SnapshotTarget)>) -> Receiver<Preview> {
     let (sender, receiver) = channel();
+    if targets.is_empty() {
+        return receiver;
+    }
     let spawned = std::thread::Builder::new()
         .name("qol-performance-previews".into())
         .spawn(move || {
-            let captured = capture_scaled(&targets, PREVIEW_WIDTH, PREVIEW_HEIGHT, Fit::Contain);
+            let (ids, areas): (Vec<String>, Vec<SnapshotTarget>) = targets.into_iter().unzip();
+            let indexed: Vec<(usize, SnapshotTarget)> = areas.into_iter().enumerate().collect();
+            let captured = capture_scaled(&indexed, PREVIEW_WIDTH, PREVIEW_HEIGHT, Fit::Contain);
             for (index, image) in captured {
-                let Some(image) = image else {
+                let (Some(image), Some(id)) = (image, ids.get(index)) else {
                     continue;
                 };
                 let preview = Preview {
-                    index,
+                    id: id.clone(),
                     pixels: image.data,
                     width: image.width as u32,
                     height: image.height as u32,

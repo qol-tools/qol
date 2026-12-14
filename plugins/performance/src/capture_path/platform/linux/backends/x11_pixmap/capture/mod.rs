@@ -8,7 +8,10 @@ use cursor::EmbeddedCursor;
 use egl::{DmaBufExport, Egl};
 use monitor::Area;
 use pool::{Claim, Pool};
+use window::WindowFeed;
 use xlib::{Gc, Xid};
+
+use crate::capture_path::Source;
 
 pub(crate) use library::{Library, LoadError};
 pub(crate) use pool::MAX_FRAMES;
@@ -19,6 +22,7 @@ mod egl;
 mod library;
 mod monitor;
 mod pool;
+mod window;
 mod xlib;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +59,12 @@ pub(crate) enum CaptureError {
     MonitorNotFound {
         connector: String,
         connected: Vec<String>,
+    },
+    WindowNotFound {
+        xid: u32,
+    },
+    WindowGone {
+        xid: u32,
     },
     ExtensionMissing(&'static str),
     Egl {
@@ -103,6 +113,12 @@ impl fmt::Display for CaptureError {
                 "monitor `{connector}` is not connected; connected: {}",
                 connected.join(", ")
             ),
+            Self::WindowNotFound { xid } => {
+                write!(formatter, "window {xid} is not on screen")
+            }
+            Self::WindowGone { xid } => {
+                write!(formatter, "window {xid} was closed or hidden")
+            }
             Self::ExtensionMissing(name) => {
                 write!(formatter, "the X server lacks the {name} extension")
             }
@@ -139,20 +155,34 @@ struct Frame {
     dmabuf: DmaBufExport,
 }
 
+enum Subject {
+    Screen(Area),
+    Window(WindowFeed),
+}
+
 pub(crate) struct Capture {
     pool: Pool<Frame>,
     cursor: Option<EmbeddedCursor>,
     layout: FrameLayout,
-    area: Area,
+    subject: Subject,
     gc: Gc,
     egl: Egl,
     connection: Connection,
 }
 
 impl Capture {
-    pub(crate) fn open(connector: &str, cursor: CursorMode) -> Result<Self, CaptureError> {
-        let connection = Connection::open()?;
-        let area = monitor::find(&connection.monitors(), connector)?;
+    pub(crate) fn open(source: &Source, cursor: CursorMode) -> Result<Self, CaptureError> {
+        let mut connection = Connection::open()?;
+        let (subject, size) = match source {
+            Source::Monitor(connector) => {
+                let area = monitor::find(&connection.monitors(), connector)?;
+                (Subject::Screen(area), (area.width, area.height))
+            }
+            Source::Window(xid) => {
+                let (feed, size) = WindowFeed::open(&mut connection, *xid)?;
+                (Subject::Window(feed), size)
+            }
+        };
         let egl = Egl::open(connection.raw())?;
         let cursor = match cursor {
             CursorMode::Hidden => None,
@@ -163,12 +193,12 @@ impl Capture {
             pool: Pool::new(),
             cursor,
             layout: FrameLayout {
-                width: area.width,
-                height: area.height,
+                width: size.0,
+                height: size.1,
                 stride: 0,
                 modifier: 0,
             },
-            area,
+            subject,
             gc,
             egl,
             connection,
@@ -214,13 +244,31 @@ impl Capture {
             .attached(index)
             .map(|frame| (frame.pixmap, frame.picture))
             .ok_or(CaptureError::UnknownSlot(index))?;
-        self.connection.copy_root(self.gc, self.area, pixmap);
-        if let Some(cursor) = self.cursor.as_mut() {
-            cursor.draw(&self.connection, self.area, picture)?;
-        }
+        self.paint(pixmap, picture)?;
         self.connection.wait_for_pixmap(pixmap);
         self.connection.take_error()?;
         self.slot(index)
+    }
+
+    fn paint(&mut self, pixmap: Xid, picture: Xid) -> Result<(), CaptureError> {
+        let bounded = matches!(self.subject, Subject::Window(_));
+        let area = match &mut self.subject {
+            Subject::Screen(area) => {
+                self.connection.copy_root(self.gc, *area, pixmap);
+                Some(*area)
+            }
+            Subject::Window(feed) => {
+                feed.copy(&self.connection, self.gc, pixmap, picture)?;
+                match self.cursor {
+                    Some(_) => Some(feed.area(&self.connection)?),
+                    None => None,
+                }
+            }
+        };
+        if let (Some(cursor), Some(area)) = (self.cursor.as_mut(), area) {
+            cursor.draw(&self.connection, area, bounded, picture)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn drain_events(&mut self) {
@@ -258,9 +306,11 @@ impl Capture {
     }
 
     fn create_frame(&self) -> Result<Frame, CaptureError> {
-        let pixmap =
-            self.connection
-                .create_pixmap(self.area.width, self.area.height, xlib::SCREEN_DEPTH);
+        let pixmap = self.connection.create_pixmap(
+            self.layout.width,
+            self.layout.height,
+            xlib::SCREEN_DEPTH,
+        );
         let image = match self
             .connection
             .sync()
@@ -309,6 +359,9 @@ impl Drop for Capture {
         if let Some(cursor) = self.cursor.as_mut() {
             cursor.release(&self.connection);
         }
+        if let Subject::Window(feed) = &mut self.subject {
+            feed.release(&self.connection);
+        }
         self.connection.free_gc(self.gc);
         if let Err(error) = self.connection.sync() {
             log::debug!("the X server reported {error} while the capture closed");
@@ -341,6 +394,14 @@ mod tests {
                     connected: Vec::new(),
                 },
                 "monitor `DP-9` is not connected; none is",
+            ),
+            (
+                CaptureError::WindowNotFound { xid: 77_594_631 },
+                "window 77594631 is not on screen",
+            ),
+            (
+                CaptureError::WindowGone { xid: 77_594_631 },
+                "window 77594631 was closed or hidden",
             ),
             (
                 CaptureError::ExtensionMissing("XFIXES"),

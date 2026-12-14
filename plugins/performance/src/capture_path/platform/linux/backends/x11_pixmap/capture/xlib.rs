@@ -26,7 +26,10 @@ pub(super) const SCREEN_DEPTH: c_uint = 24;
 pub(super) const ARGB_DEPTH: c_uint = 32;
 pub(super) const PICT_STANDARD_ARGB32: c_int = 0;
 pub(super) const PICT_STANDARD_RGB24: c_int = 1;
+pub(super) const PICT_OP_SRC: c_int = 1;
 pub(super) const PICT_OP_OVER: c_int = 3;
+pub(super) const IS_VIEWABLE: c_int = 2;
+pub(super) const COMPOSITE_REDIRECT_AUTOMATIC: c_int = 0;
 pub(super) const FIXES_CURSOR_NOTIFY: c_int = 1;
 pub(super) const FIXES_DISPLAY_CURSOR_NOTIFY_MASK: c_ulong = 1;
 
@@ -43,6 +46,63 @@ pub(super) struct MonitorInfo {
     pub(super) mwidth: c_int,
     pub(super) mheight: c_int,
     pub(super) outputs: *mut Xid,
+}
+
+#[repr(C)]
+pub(super) struct WindowAttributes {
+    pub(super) x: c_int,
+    pub(super) y: c_int,
+    pub(super) width: c_int,
+    pub(super) height: c_int,
+    pub(super) border_width: c_int,
+    pub(super) depth: c_int,
+    pub(super) visual: *mut Visual,
+    pub(super) root: Xid,
+    pub(super) class: c_int,
+    pub(super) bit_gravity: c_int,
+    pub(super) win_gravity: c_int,
+    pub(super) backing_store: c_int,
+    pub(super) backing_planes: c_ulong,
+    pub(super) backing_pixel: c_ulong,
+    pub(super) save_under: Bool,
+    pub(super) colormap: Xid,
+    pub(super) map_installed: Bool,
+    pub(super) map_state: c_int,
+    pub(super) all_event_masks: c_long,
+    pub(super) your_event_mask: c_long,
+    pub(super) do_not_propagate_mask: c_long,
+    pub(super) override_redirect: Bool,
+    pub(super) screen: *mut c_void,
+}
+
+impl WindowAttributes {
+    pub(super) fn empty() -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            border_width: 0,
+            depth: 0,
+            visual: std::ptr::null_mut(),
+            root: NONE,
+            class: 0,
+            bit_gravity: 0,
+            win_gravity: 0,
+            backing_store: 0,
+            backing_planes: 0,
+            backing_pixel: 0,
+            save_under: FALSE,
+            colormap: NONE,
+            map_installed: FALSE,
+            map_state: 0,
+            all_event_masks: 0,
+            your_event_mask: 0,
+            do_not_propagate_mask: 0,
+            override_redirect: FALSE,
+            screen: std::ptr::null_mut(),
+        }
+    }
 }
 
 #[repr(C)]
@@ -99,6 +159,19 @@ type CreatePixmap = unsafe extern "C" fn(*mut Display, Xid, c_uint, c_uint, c_ui
 type FreePixmap = unsafe extern "C" fn(*mut Display, Xid) -> c_int;
 type CreateGc = unsafe extern "C" fn(*mut Display, Xid, c_ulong, *mut c_void) -> Gc;
 type FreeGc = unsafe extern "C" fn(*mut Display, Gc) -> c_int;
+type FillRectangle =
+    unsafe extern "C" fn(*mut Display, Xid, Gc, c_int, c_int, c_uint, c_uint) -> c_int;
+type GetWindowAttributes = unsafe extern "C" fn(*mut Display, Xid, *mut WindowAttributes) -> c_int;
+type TranslateCoordinates = unsafe extern "C" fn(
+    *mut Display,
+    Xid,
+    Xid,
+    c_int,
+    c_int,
+    *mut c_int,
+    *mut c_int,
+    *mut Xid,
+) -> Bool;
 type SetSubwindowMode = unsafe extern "C" fn(*mut Display, Gc, c_int) -> c_int;
 type SetGraphicsExposures = unsafe extern "C" fn(*mut Display, Gc, Bool) -> c_int;
 type CopyArea = unsafe extern "C" fn(
@@ -171,7 +244,11 @@ type FixesGetCursorImage = unsafe extern "C" fn(*mut Display) -> *mut CursorImag
 type RenderFindStandardFormat = unsafe extern "C" fn(*mut Display, c_int) -> *mut PictFormat;
 type RenderCreatePicture =
     unsafe extern "C" fn(*mut Display, Xid, *const PictFormat, c_ulong, *const c_void) -> Xid;
+type RenderFindVisualFormat = unsafe extern "C" fn(*mut Display, *const Visual) -> *mut PictFormat;
 type RenderFreePicture = unsafe extern "C" fn(*mut Display, Xid);
+type CompositeQueryExtension = unsafe extern "C" fn(*mut Display, *mut c_int, *mut c_int) -> Bool;
+type CompositeRedirectWindow = unsafe extern "C" fn(*mut Display, Xid, c_int);
+type CompositeNameWindowPixmap = unsafe extern "C" fn(*mut Display, Xid) -> Xid;
 type RenderComposite = unsafe extern "C" fn(
     *mut Display,
     c_int,
@@ -201,6 +278,9 @@ pub(super) struct Xlib {
     pub(super) free_pixmap: FreePixmap,
     pub(super) create_gc: CreateGc,
     pub(super) free_gc: FreeGc,
+    pub(super) fill_rectangle: FillRectangle,
+    pub(super) get_window_attributes: GetWindowAttributes,
+    pub(super) translate_coordinates: TranslateCoordinates,
     pub(super) set_subwindow_mode: SetSubwindowMode,
     pub(super) set_graphics_exposures: SetGraphicsExposures,
     pub(super) copy_area: CopyArea,
@@ -220,8 +300,26 @@ pub(super) struct Xlib {
     pub(super) fixes_get_cursor_image: FixesGetCursorImage,
     pub(super) render_find_standard_format: RenderFindStandardFormat,
     pub(super) render_create_picture: RenderCreatePicture,
+    pub(super) render_find_visual_format: RenderFindVisualFormat,
     pub(super) render_free_picture: RenderFreePicture,
     pub(super) render_composite: RenderComposite,
+}
+
+pub(super) struct Composite {
+    pub(super) query_extension: CompositeQueryExtension,
+    pub(super) redirect_window: CompositeRedirectWindow,
+    pub(super) name_window_pixmap: CompositeNameWindowPixmap,
+}
+
+impl Composite {
+    pub(super) fn load() -> Result<Self, LoadError> {
+        let composite = Library::open(c"libXcomposite.so.1")?;
+        Ok(Self {
+            query_extension: composite.function(c"XCompositeQueryExtension")?,
+            redirect_window: composite.function(c"XCompositeRedirectWindow")?,
+            name_window_pixmap: composite.function(c"XCompositeNameWindowPixmap")?,
+        })
+    }
 }
 
 impl Xlib {
@@ -243,6 +341,9 @@ impl Xlib {
             free_pixmap: x11.function(c"XFreePixmap")?,
             create_gc: x11.function(c"XCreateGC")?,
             free_gc: x11.function(c"XFreeGC")?,
+            fill_rectangle: x11.function(c"XFillRectangle")?,
+            get_window_attributes: x11.function(c"XGetWindowAttributes")?,
+            translate_coordinates: x11.function(c"XTranslateCoordinates")?,
             set_subwindow_mode: x11.function(c"XSetSubwindowMode")?,
             set_graphics_exposures: x11.function(c"XSetGraphicsExposures")?,
             copy_area: x11.function(c"XCopyArea")?,
@@ -262,6 +363,7 @@ impl Xlib {
             fixes_get_cursor_image: fixes.function(c"XFixesGetCursorImage")?,
             render_find_standard_format: render.function(c"XRenderFindStandardFormat")?,
             render_create_picture: render.function(c"XRenderCreatePicture")?,
+            render_find_visual_format: render.function(c"XRenderFindVisualFormat")?,
             render_free_picture: render.function(c"XRenderFreePicture")?,
             render_composite: render.function(c"XRenderComposite")?,
         })
@@ -280,6 +382,7 @@ mod tests {
             ("XRRMonitorInfo", size_of::<MonitorInfo>(), 56),
             ("XFixesCursorImage", size_of::<CursorImage>(), 48),
             ("XErrorEvent", size_of::<ErrorEvent>(), 40),
+            ("XWindowAttributes", size_of::<WindowAttributes>(), 136),
             ("XEvent", size_of::<Event>(), 192),
             ("XEvent align", align_of::<Event>(), 8),
         ];
@@ -362,6 +465,58 @@ mod tests {
                 "XErrorEvent.minor_code",
                 offset_of!(ErrorEvent, minor_code),
                 34,
+            ),
+            ("XWindowAttributes.x", offset_of!(WindowAttributes, x), 0),
+            ("XWindowAttributes.y", offset_of!(WindowAttributes, y), 4),
+            (
+                "XWindowAttributes.width",
+                offset_of!(WindowAttributes, width),
+                8,
+            ),
+            (
+                "XWindowAttributes.height",
+                offset_of!(WindowAttributes, height),
+                12,
+            ),
+            (
+                "XWindowAttributes.depth",
+                offset_of!(WindowAttributes, depth),
+                20,
+            ),
+            (
+                "XWindowAttributes.visual",
+                offset_of!(WindowAttributes, visual),
+                24,
+            ),
+            (
+                "XWindowAttributes.root",
+                offset_of!(WindowAttributes, root),
+                32,
+            ),
+            (
+                "XWindowAttributes.save_under",
+                offset_of!(WindowAttributes, save_under),
+                72,
+            ),
+            (
+                "XWindowAttributes.colormap",
+                offset_of!(WindowAttributes, colormap),
+                80,
+            ),
+            (
+                "XWindowAttributes.map_state",
+                offset_of!(WindowAttributes, map_state),
+                92,
+            ),
+            (
+                "XWindowAttributes.override_redirect",
+                offset_of!(WindowAttributes, override_redirect),
+                120,
+            ),
+            (
+                "XWindowAttributes.screen",
+                offset_of!(WindowAttributes, screen),
+                128,
             ),
             ("XEvent.type", offset_of!(Event, kind), 0),
         ];

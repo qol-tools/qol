@@ -6,12 +6,14 @@ use std::time::Duration;
 
 use qol_sync::Mutex;
 
-use crate::capture_path::{Pick, PickTrace, Picker, PickerWindow, Share, ShareEnded};
+use crate::capture_path::{
+    Cursor, Pick, PickTrace, Picker, PickerWindow, Share, ShareEnded, Source, SourceTypes,
+};
 use crate::start::ShareOutcome;
 
-pub(crate) use child::{Capture, ChildLauncher, Launcher};
+pub(crate) use child::{Capture, ChildLauncher, End, Launcher};
 pub(crate) use reply::Reply;
-pub(crate) use state::{Answer, Monitor, Refusal, Screen};
+pub(crate) use state::{Answer, Monitor, Pane, Refusal, Screen, Target};
 
 use reply::Replier;
 use state::{Effect, Outcome, Sessions};
@@ -32,6 +34,7 @@ pub(crate) fn begin_request() -> PickTrace {
 
 pub(crate) trait Displays: Send + Sync {
     fn screens(&self) -> Option<Vec<Screen>>;
+    fn pane(&self, xid: u32) -> Option<Pane>;
 }
 
 pub(crate) struct Supervisor {
@@ -56,6 +59,7 @@ enum Action {
     Open {
         session: String,
         request: String,
+        types: SourceTypes,
         preselect: Option<String>,
         trace: Option<PickTrace>,
     },
@@ -107,9 +111,10 @@ impl Supervisor {
     pub(crate) fn select(
         &self,
         session: &str,
-        cursor: crate::capture_path::Cursor,
+        cursor: Cursor,
+        types: SourceTypes,
     ) -> Result<(), Refusal> {
-        self.inner.lock().sessions.select(session, cursor)
+        self.inner.lock().sessions.select(session, cursor, types)
     }
 
     pub(crate) fn start(
@@ -177,9 +182,10 @@ impl Supervisor {
                 Action::Open {
                     session,
                     request,
+                    types,
                     preselect,
                     trace,
-                } => self.open(session, request, preselect, trace),
+                } => self.open(session, request, types, preselect, trace),
                 Action::Launch {
                     session,
                     share,
@@ -211,13 +217,14 @@ impl Supervisor {
         self: &Arc<Self>,
         session: String,
         request: String,
+        types: SourceTypes,
         preselect: Option<String>,
         trace: Option<PickTrace>,
     ) {
         let supervisor = self.clone();
         let (failed_session, failed_request) = (session.clone(), request.clone());
         let spawned = spawn("picker", move || {
-            supervisor.pick(&session, &request, preselect.as_deref(), trace)
+            supervisor.pick(&session, &request, types, preselect.as_deref(), trace)
         });
         if spawned.is_none() {
             self.transition(|sessions| {
@@ -230,11 +237,12 @@ impl Supervisor {
         self: &Arc<Self>,
         session: &str,
         request: &str,
+        types: SourceTypes,
         preselect: Option<&str>,
         trace: Option<PickTrace>,
     ) {
         let trace = trace.unwrap_or_else(begin_request);
-        let window: Arc<dyn PickerWindow> = match self.picker.open(preselect, trace) {
+        let window: Arc<dyn PickerWindow> = match self.picker.open(types, preselect, trace) {
             Ok(window) => Arc::from(window),
             Err(error) => {
                 log::warn!("{error}");
@@ -264,10 +272,10 @@ impl Supervisor {
 
     fn outcome(&self, picked: Result<Pick, crate::capture_path::PathError>) -> Outcome {
         match picked {
-            Ok(Pick::Chosen(connector)) => match self.screen(&connector) {
-                Some(screen) => Outcome::Chosen(screen),
+            Ok(Pick::Chosen(source)) => match self.target(&source) {
+                Some(target) => Outcome::Chosen(target),
                 None => {
-                    log::warn!("the chosen monitor {connector} is not connected");
+                    log::warn!("the chosen {} is not available", source.describe());
                     Outcome::Failed
                 }
             },
@@ -276,6 +284,13 @@ impl Supervisor {
                 log::warn!("{error}");
                 Outcome::Failed
             }
+        }
+    }
+
+    fn target(&self, source: &Source) -> Option<Target> {
+        match source {
+            Source::Monitor(connector) => self.screen(connector).map(Target::Screen),
+            Source::Window(xid) => self.displays.pane(*xid).map(Target::Pane),
         }
     }
 
@@ -291,7 +306,7 @@ impl Supervisor {
         let failed = session.clone();
         let work = move || supervisor.capture(&session, &share, trace);
         if spawn("capture", work).is_none() {
-            self.transition(|sessions| sessions.capture_ended(&failed));
+            self.transition(|sessions| sessions.capture_ended(&failed, End::Died));
         }
     }
 
@@ -304,7 +319,7 @@ impl Supervisor {
             }
             Err(error) => {
                 log::warn!("{error}");
-                self.transition(|sessions| sessions.capture_ended(session));
+                self.transition(|sessions| sessions.capture_ended(session, End::Died));
                 return;
             }
         };
@@ -317,9 +332,9 @@ impl Supervisor {
             trace.mark("node");
             self.transition(|sessions| sessions.node(session, node));
         }
-        capture.wait_end();
+        let end = capture.wait_end();
         self.release_capture(session, &capture);
-        self.transition(|sessions| sessions.capture_ended(session));
+        self.transition(|sessions| sessions.capture_ended(session, end));
     }
 
     fn hold_capture(&self, session: &str, capture: &Arc<dyn Capture>) -> bool {
@@ -391,12 +406,14 @@ impl Inner {
             Effect::OpenPicker {
                 session,
                 request,
+                types,
                 preselect,
             } => {
                 let trace = self.traces.get(&session).copied();
                 Some(Action::Open {
                     session,
                     request,
+                    types,
                     preselect,
                     trace,
                 })

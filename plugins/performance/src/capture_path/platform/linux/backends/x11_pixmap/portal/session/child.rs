@@ -5,7 +5,7 @@ use std::time::Duration;
 use qol_process::OwnedProcessTree;
 use qol_sync::Mutex;
 
-use crate::capture_path::{Cursor, PathError, PickTrace, Share};
+use crate::capture_path::{Cursor, PathError, PickTrace, Share, Source};
 
 const STOP_GRACE: Duration = Duration::from_secs(2);
 const NODE_PREFIX: &str = "node ";
@@ -14,9 +14,25 @@ pub(crate) trait Launcher: Send + Sync {
     fn launch(&self, share: &Share, trace: PickTrace) -> Result<Box<dyn Capture>, PathError>;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    Finished,
+    Died,
+}
+
+impl End {
+    pub(crate) fn of(success: bool) -> Self {
+        if success {
+            Self::Finished
+        } else {
+            Self::Died
+        }
+    }
+}
+
 pub(crate) trait Capture: Send + Sync {
     fn next_node(&self) -> Option<u32>;
-    fn wait_end(&self);
+    fn wait_end(&self) -> End;
     fn stop(&self);
 }
 
@@ -36,7 +52,7 @@ impl Launcher for ChildLauncher {
         let (mut child, tree) = qol_process::spawn_owned(command).map_err(|error| {
             PathError::Fault(format!(
                 "the capture of {} did not start: {error}",
-                share.monitor
+                share.source.describe()
             ))
         })?;
         let stdin = child.stdin.take();
@@ -77,17 +93,26 @@ impl Capture for CaptureChild {
         }
     }
 
-    fn wait_end(&self) {
+    fn wait_end(&self) -> End {
         if let Some(reader) = self.stdout.lock().as_mut() {
             drain(reader);
         }
         let Some((mut child, _tree)) = self.child.lock().take() else {
-            return;
+            return End::Died;
         };
         match child.wait() {
-            Ok(status) if status.success() => log::info!("a capture ended"),
-            Ok(status) => log::warn!("a capture ended with {status}"),
-            Err(error) => log::warn!("a capture could not be reaped: {error}"),
+            Ok(status) if status.success() => {
+                log::info!("a capture ended");
+                End::Finished
+            }
+            Ok(status) => {
+                log::warn!("a capture ended with {status}");
+                End::Died
+            }
+            Err(error) => {
+                log::warn!("a capture could not be reaped: {error}");
+                End::Died
+            }
         }
     }
 
@@ -128,10 +153,14 @@ fn capture_args(share: &Share, trace: PickTrace) -> Vec<String> {
         Cursor::Hidden => "hidden",
         Cursor::Embedded => "embedded",
     };
+    let (flag, value) = match &share.source {
+        Source::Monitor(connector) => ("--monitor", connector.clone()),
+        Source::Window(xid) => ("--window", xid.to_string()),
+    };
     vec![
         "capture".to_owned(),
-        "--monitor".to_owned(),
-        share.monitor.clone(),
+        flag.to_owned(),
+        value,
         "--cursor".to_owned(),
         cursor.to_owned(),
         "--trace".to_owned(),
@@ -146,7 +175,7 @@ fn node_of(line: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::{capture_args, node_of};
-    use crate::capture_path::{Cursor, PickTrace, Share};
+    use crate::capture_path::{Cursor, PickTrace, Share, Source};
 
     #[test]
     fn only_a_node_line_names_the_node() {
@@ -169,11 +198,11 @@ mod tests {
     }
 
     #[test]
-    fn the_capture_is_asked_for_the_chosen_monitor_and_cursor() {
+    fn the_capture_is_asked_for_the_chosen_source_and_cursor() {
         let cases = [
             (
                 Cursor::Hidden,
-                "DP-2",
+                Source::Monitor("DP-2".to_owned()),
                 [
                     "capture",
                     "--monitor",
@@ -186,7 +215,20 @@ mod tests {
             ),
             (
                 Cursor::Embedded,
-                "HDMI-0",
+                Source::Window(77_594_631),
+                [
+                    "capture",
+                    "--window",
+                    "77594631",
+                    "--cursor",
+                    "embedded",
+                    "--trace",
+                    "9:1700000000123",
+                ],
+            ),
+            (
+                Cursor::Embedded,
+                Source::Monitor("HDMI-0".to_owned()),
                 [
                     "capture",
                     "--monitor",
@@ -202,11 +244,8 @@ mod tests {
             request: 9,
             started_ms: 1_700_000_000_123,
         };
-        for (cursor, monitor, args) in cases {
-            let share = Share {
-                monitor: monitor.to_owned(),
-                cursor,
-            };
+        for (cursor, source, args) in cases {
+            let share = Share { source, cursor };
             assert_eq!(capture_args(&share, trace), args, "share: {share:?}");
         }
     }

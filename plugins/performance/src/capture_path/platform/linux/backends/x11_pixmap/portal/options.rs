@@ -2,10 +2,9 @@ use std::collections::HashMap;
 
 use zbus::zvariant::{OwnedValue, Value};
 
-use super::session::{Answer, Screen};
-use crate::capture_path::Cursor;
+use super::session::{Answer, Target};
+use crate::capture_path::{Cursor, SourceTypes};
 
-pub(super) const SOURCE_MONITOR: u32 = 1;
 pub(super) const CURSOR_HIDDEN: u32 = 1;
 pub(super) const CURSOR_EMBEDDED: u32 = 2;
 pub(super) const RESPONSE_SUCCESS: u32 = 0;
@@ -22,18 +21,33 @@ pub(super) type Vardict = HashMap<String, OwnedValue>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Unserved {
-    NoMonitors,
+    NoSources,
     CursorMode,
     Malformed(&'static str),
 }
 
-pub(super) fn selected_cursor(options: &Vardict) -> Result<Cursor, Unserved> {
-    if let Some(types) = options.get(TYPES) {
-        let types = u32::try_from(types).map_err(|_| Unserved::Malformed(TYPES))?;
-        if types & SOURCE_MONITOR == 0 {
-            return Err(Unserved::NoMonitors);
-        }
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Selection {
+    pub(super) cursor: Cursor,
+    pub(super) types: SourceTypes,
+}
+
+pub(super) fn selected(options: &Vardict) -> Result<Selection, Unserved> {
+    Ok(Selection {
+        cursor: selected_cursor(options)?,
+        types: selected_types(options)?,
+    })
+}
+
+fn selected_types(options: &Vardict) -> Result<SourceTypes, Unserved> {
+    let Some(types) = options.get(TYPES) else {
+        return Ok(SourceTypes::Monitors);
+    };
+    let bits = u32::try_from(types).map_err(|_| Unserved::Malformed(TYPES))?;
+    SourceTypes::from_bits(bits).ok_or(Unserved::NoSources)
+}
+
+fn selected_cursor(options: &Vardict) -> Result<Cursor, Unserved> {
     let Some(mode) = options.get(CURSOR_MODE) else {
         return Ok(Cursor::Hidden);
     };
@@ -46,12 +60,12 @@ pub(super) fn selected_cursor(options: &Vardict) -> Result<Cursor, Unserved> {
 
 pub(super) fn reply_of(answer: &Answer) -> (u32, Vardict) {
     match answer {
-        Answer::Started { node, screen } => match started(*node, screen) {
+        Answer::Started { node, target } => match started(*node, target) {
             Ok(results) => (RESPONSE_SUCCESS, results),
             Err(error) => {
                 log::warn!(
                     "the stream of {} cannot be described: {error}",
-                    screen.connector
+                    target.source().describe()
                 );
                 (RESPONSE_OTHER, Vardict::new())
             }
@@ -65,16 +79,37 @@ pub(super) fn empty_reply(response: u32) -> (u32, Vardict) {
     (response, Vardict::new())
 }
 
-fn started(node: u32, screen: &Screen) -> zbus::zvariant::Result<Vardict> {
-    let monitor = screen.monitor;
-    let properties: HashMap<String, Value<'static>> = HashMap::from([
-        ("position".to_owned(), Value::from((monitor.x, monitor.y))),
-        (
-            "size".to_owned(),
-            Value::from((monitor.width, monitor.height)),
-        ),
-        ("source_type".to_owned(), Value::from(SOURCE_MONITOR)),
-    ]);
+fn stream_properties(target: &Target) -> HashMap<String, Value<'static>> {
+    match target {
+        Target::Screen(screen) => {
+            let monitor = screen.monitor;
+            HashMap::from([
+                ("position".to_owned(), Value::from((monitor.x, monitor.y))),
+                (
+                    "size".to_owned(),
+                    Value::from((monitor.width, monitor.height)),
+                ),
+                (
+                    "source_type".to_owned(),
+                    Value::from(SourceTypes::Monitors.bits()),
+                ),
+            ])
+        }
+        Target::Pane(pane) => HashMap::from([
+            (
+                "size".to_owned(),
+                Value::from((pane.area.width, pane.area.height)),
+            ),
+            (
+                "source_type".to_owned(),
+                Value::from(SourceTypes::Windows.bits()),
+            ),
+        ]),
+    }
+}
+
+fn started(node: u32, target: &Target) -> zbus::zvariant::Result<Vardict> {
+    let properties = stream_properties(target);
     let streams = Value::from(vec![(node, properties)]);
     Ok(HashMap::from([
         (STREAMS.to_owned(), streams.try_into_owned()?),
@@ -84,8 +119,12 @@ fn started(node: u32, screen: &Screen) -> zbus::zvariant::Result<Vardict> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::session::Monitor;
+    use super::super::session::{Monitor, Pane, Screen};
     use super::*;
+
+    fn served(cursor: Cursor, types: SourceTypes) -> Result<Selection, Unserved> {
+        Ok(Selection { cursor, types })
+    }
 
     fn options(entries: &[(&str, Value<'static>)]) -> Vardict {
         entries
@@ -95,23 +134,34 @@ mod tests {
     }
 
     #[test]
-    fn a_selection_is_served_when_it_asks_for_monitors_and_a_cursor_mode_on_offer() {
+    fn a_selection_is_served_when_it_asks_for_monitors_or_windows_and_a_cursor_mode_on_offer() {
+        use Cursor::{Embedded, Hidden};
+        use SourceTypes::{Both, Monitors, Windows};
         let cases = [
-            (vec![], Ok(Cursor::Hidden)),
-            (vec![("types", Value::from(1_u32))], Ok(Cursor::Hidden)),
-            (vec![("types", Value::from(3_u32))], Ok(Cursor::Hidden)),
-            (vec![("types", Value::from(7_u32))], Ok(Cursor::Hidden)),
+            (vec![], served(Hidden, Monitors)),
             (
-                vec![("types", Value::from(2_u32))],
-                Err(Unserved::NoMonitors),
+                vec![("types", Value::from(1_u32))],
+                served(Hidden, Monitors),
             ),
+            (vec![("types", Value::from(2_u32))], served(Hidden, Windows)),
+            (vec![("types", Value::from(3_u32))], served(Hidden, Both)),
+            (
+                vec![("types", Value::from(5_u32))],
+                served(Hidden, Monitors),
+            ),
+            (vec![("types", Value::from(6_u32))], served(Hidden, Windows)),
+            (vec![("types", Value::from(7_u32))], served(Hidden, Both)),
             (
                 vec![("types", Value::from(4_u32))],
-                Err(Unserved::NoMonitors),
+                Err(Unserved::NoSources),
             ),
             (
                 vec![("types", Value::from(0_u32))],
-                Err(Unserved::NoMonitors),
+                Err(Unserved::NoSources),
+            ),
+            (
+                vec![("types", Value::from(8_u32))],
+                Err(Unserved::NoSources),
             ),
             (
                 vec![("types", Value::from("monitor"))],
@@ -119,11 +169,11 @@ mod tests {
             ),
             (
                 vec![("cursor_mode", Value::from(1_u32))],
-                Ok(Cursor::Hidden),
+                served(Hidden, Monitors),
             ),
             (
                 vec![("cursor_mode", Value::from(2_u32))],
-                Ok(Cursor::Embedded),
+                served(Embedded, Monitors),
             ),
             (
                 vec![("cursor_mode", Value::from(4_u32))],
@@ -143,19 +193,19 @@ mod tests {
             ),
             (
                 vec![
-                    ("types", Value::from(1_u32)),
+                    ("types", Value::from(2_u32)),
                     ("cursor_mode", Value::from(2_u32)),
                     ("multiple", Value::from(true)),
                     ("persist_mode", Value::from(2_u32)),
                     ("handle_token", Value::from("t1")),
                     ("not-a-portal-option", Value::from("ü")),
                 ],
-                Ok(Cursor::Embedded),
+                served(Embedded, Windows),
             ),
         ];
         for (entries, expected) in cases {
             assert_eq!(
-                selected_cursor(&options(&entries)),
+                selected(&options(&entries)),
                 expected,
                 "options: {entries:?}"
             );
@@ -173,7 +223,10 @@ mod tests {
                 height: 1080,
             },
         };
-        let (response, results) = reply_of(&Answer::Started { node: 63, screen });
+        let (response, results) = reply_of(&Answer::Started {
+            node: 63,
+            target: Target::Screen(screen),
+        });
         assert_eq!(response, RESPONSE_SUCCESS);
         assert_eq!(
             u32::try_from(&results["persist_mode"]).unwrap(),
@@ -196,7 +249,45 @@ mod tests {
         );
         assert_eq!(
             u32::try_from(&properties["source_type"]).unwrap(),
-            SOURCE_MONITOR
+            SourceTypes::Monitors.bits()
+        );
+    }
+
+    #[test]
+    fn a_started_window_share_gives_the_window_size_and_no_position() {
+        let pane = Pane {
+            xid: 77_594_631,
+            area: Monitor {
+                x: -40,
+                y: 90,
+                width: 1280,
+                height: 720,
+            },
+        };
+        let (response, results) = reply_of(&Answer::Started {
+            node: 12,
+            target: Target::Pane(pane),
+        });
+        assert_eq!(response, RESPONSE_SUCCESS);
+        let streams = <Vec<(u32, HashMap<String, OwnedValue>)>>::try_from(
+            results["streams"].try_clone().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(streams.len(), 1);
+        let (node, properties) = &streams[0];
+        assert_eq!(*node, 12);
+        assert_eq!(
+            <(i32, i32)>::try_from(properties["size"].try_clone().unwrap()).unwrap(),
+            (1280, 720)
+        );
+        assert_eq!(
+            u32::try_from(&properties["source_type"]).unwrap(),
+            SourceTypes::Windows.bits()
+        );
+        assert!(!properties.contains_key("position"));
+        assert_eq!(
+            u32::try_from(&results["persist_mode"]).unwrap(),
+            PERSIST_NEVER
         );
     }
 

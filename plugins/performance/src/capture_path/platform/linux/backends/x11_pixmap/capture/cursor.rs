@@ -2,6 +2,7 @@ use std::ffi::{c_int, c_ulong};
 
 use super::connection::{Connection, Sprite};
 use super::monitor::Area;
+use super::window::pointer_over;
 use super::xlib::Xid;
 use super::CaptureError;
 
@@ -67,6 +68,7 @@ impl EmbeddedCursor {
         &mut self,
         connection: &Connection,
         area: Area,
+        bounded: bool,
         picture: Xid,
     ) -> Result<(), CaptureError> {
         if connection.drain(Some(self.event)) {
@@ -78,6 +80,9 @@ impl EmbeddedCursor {
         let (Some(sprite), Some(pointer)) = (self.sprite.as_ref(), connection.pointer()) else {
             return Ok(());
         };
+        if bounded && !pointer_over(area, pointer) {
+            return Ok(());
+        }
         connection.composite_over(sprite, picture, placement(pointer, sprite.hotspot, area));
         Ok(())
     }

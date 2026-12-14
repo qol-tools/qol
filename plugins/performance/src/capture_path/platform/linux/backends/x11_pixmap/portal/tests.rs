@@ -16,9 +16,11 @@ use zbus::Guid;
 
 use super::callers::Callers;
 use super::interface::ScreenCast;
-use super::session::{Capture, Displays, Launcher, Monitor, Screen, Supervisor};
+use super::session::{Capture, Displays, End, Launcher, Monitor, Pane, Screen, Supervisor};
 use super::OBJECT_PATH;
-use crate::capture_path::{Cursor, PathError, Pick, PickTrace, Picker, PickerWindow, Share};
+use crate::capture_path::{
+    Cursor, PathError, Pick, PickTrace, Picker, PickerWindow, Share, Source, SourceTypes,
+};
 use crate::start::ShareOutcome;
 
 type SelectionCase = (&'static str, Vec<(&'static str, Value<'static>)>, u32);
@@ -74,6 +76,7 @@ impl PickerWindow for SharedWindow {
 struct FakePicker {
     windows: Mutex<Vec<Arc<FakeWindow>>>,
     preselects: Mutex<Vec<Option<String>>>,
+    types: Mutex<Vec<SourceTypes>>,
     traces: Mutex<Vec<PickTrace>>,
     broken: AtomicBool,
 }
@@ -81,6 +84,7 @@ struct FakePicker {
 impl Picker for FakePicker {
     fn open(
         &self,
+        types: SourceTypes,
         preselect: Option<&str>,
         trace: PickTrace,
     ) -> Result<Box<dyn PickerWindow>, PathError> {
@@ -94,6 +98,7 @@ impl Picker for FakePicker {
             cancelled: AtomicBool::new(false),
         });
         self.preselects.lock().push(preselect.map(str::to_owned));
+        self.types.lock().push(types);
         self.traces.lock().push(trace);
         self.windows.lock().push(window.clone());
         Ok(Box::new(SharedWindow(window)))
@@ -114,6 +119,7 @@ impl FakePicker {
 enum Life {
     Node(u32),
     Exit,
+    Finish,
 }
 
 struct FakeCapture {
@@ -121,6 +127,7 @@ struct FakeCapture {
     life: Mutex<Receiver<Life>>,
     sender: Sender<Life>,
     ended: AtomicBool,
+    finished: AtomicBool,
     stopped: AtomicBool,
 }
 
@@ -133,6 +140,10 @@ impl FakeCapture {
         let _ = self.sender.send(Life::Exit);
     }
 
+    fn finish(&self) {
+        let _ = self.sender.send(Life::Finish);
+    }
+
     fn stopped(&self) -> bool {
         self.stopped.load(Ordering::SeqCst)
     }
@@ -143,6 +154,11 @@ impl FakeCapture {
         }
         match self.life.lock().recv() {
             Ok(Life::Node(node)) => Life::Node(node),
+            Ok(Life::Finish) => {
+                self.finished.store(true, Ordering::SeqCst);
+                self.ended.store(true, Ordering::SeqCst);
+                Life::Exit
+            }
             Ok(Life::Exit) | Err(_) => {
                 self.ended.store(true, Ordering::SeqCst);
                 Life::Exit
@@ -157,12 +173,13 @@ impl Capture for SharedCapture {
     fn next_node(&self) -> Option<u32> {
         match self.0.next() {
             Life::Node(node) => Some(node),
-            Life::Exit => None,
+            Life::Exit | Life::Finish => None,
         }
     }
 
-    fn wait_end(&self) {
+    fn wait_end(&self) -> End {
         while let Life::Node(_) = self.0.next() {}
+        End::of(self.0.finished.load(Ordering::SeqCst))
     }
 
     fn stop(&self) {
@@ -185,6 +202,7 @@ impl Launcher for FakeLauncher {
             life: Mutex::new(life),
             sender,
             ended: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         });
         self.traces.lock().push(trace);
@@ -206,11 +224,32 @@ impl FakeLauncher {
 
 struct FakeDisplays {
     screens: Mutex<Vec<Screen>>,
+    panes: Mutex<Vec<Pane>>,
 }
 
 impl Displays for FakeDisplays {
     fn screens(&self) -> Option<Vec<Screen>> {
         Some(self.screens.lock().clone())
+    }
+
+    fn pane(&self, xid: u32) -> Option<Pane> {
+        self.panes
+            .lock()
+            .iter()
+            .find(|pane| pane.xid == xid)
+            .copied()
+    }
+}
+
+fn pane(xid: u32) -> Pane {
+    Pane {
+        xid,
+        area: Monitor {
+            x: 120,
+            y: 80,
+            width: 1280,
+            height: 720,
+        },
     }
 }
 
@@ -395,10 +434,14 @@ impl Frontend {
     }
 
     fn ready(&self, session: &'static str, app: &str, cursor_mode: u32) {
+        self.ready_for(session, app, 1, cursor_mode);
+    }
+
+    fn ready_for(&self, session: &'static str, app: &str, types: u32, cursor_mode: u32) {
         let created = self.create(FRONTEND, session, app);
         assert_eq!(self.response(created).0, SUCCESS, "CreateSession {session}");
         let chosen = [
-            ("types", Value::from(1_u32)),
+            ("types", Value::from(types)),
             ("cursor_mode", Value::from(cursor_mode)),
         ];
         let selected = self.select(FRONTEND, session, &chosen);
@@ -429,6 +472,7 @@ fn portal() -> Portal {
     let launcher = Arc::new(FakeLauncher::default());
     let displays = Arc::new(FakeDisplays {
         screens: Mutex::new(vec![screen("DP-2", 0), screen("HDMI-0", 2560)]),
+        panes: Mutex::new(vec![pane(77)]),
     });
     let outcomes = Arc::new(Mutex::new(Vec::new()));
     let recorded = outcomes.clone();
@@ -493,7 +537,7 @@ impl Portal {
         let started = self.frontend.start(FRONTEND, session, request);
         self.picker
             .window(index)
-            .choose(Pick::Chosen("DP-2".into()));
+            .choose(Pick::Chosen(Source::Monitor("DP-2".into())));
         let capture = self.launcher.capture(launched);
         capture.node(node);
         assert_eq!(
@@ -506,9 +550,9 @@ impl Portal {
 }
 
 #[test]
-fn the_backend_offers_monitors_and_both_cursor_modes_to_anyone_who_asks() {
+fn the_backend_offers_monitors_windows_and_both_cursor_modes_to_anyone_who_asks() {
     let portal = portal();
-    assert_eq!(portal.frontend.property("AvailableSourceTypes"), 1);
+    assert_eq!(portal.frontend.property("AvailableSourceTypes"), 3);
     assert_eq!(portal.frontend.property("AvailableCursorModes"), 3);
     assert_eq!(portal.frontend.property("version"), 4);
 }
@@ -521,12 +565,12 @@ fn a_share_runs_from_the_pick_to_the_stream_and_closes_when_its_capture_dies() {
     let window = portal.picker.window(0);
     portal.frontend.no_reply(started);
     assert_eq!(portal.launcher.launched(), 0);
-    window.choose(Pick::Chosen("DP-2".into()));
+    window.choose(Pick::Chosen(Source::Monitor("DP-2".into())));
     let capture = portal.launcher.capture(0);
     assert_eq!(
         capture.share,
         Share {
-            monitor: "DP-2".into(),
+            source: Source::Monitor("DP-2".into()),
             cursor: Cursor::Embedded,
         }
     );
@@ -569,6 +613,109 @@ fn one_request_number_follows_a_start_to_the_picker_and_the_capture() {
 }
 
 #[test]
+fn the_picker_opens_for_the_source_types_the_app_selected() {
+    let cases = [
+        (1_u32, SourceTypes::Monitors),
+        (2, SourceTypes::Windows),
+        (3, SourceTypes::Both),
+        (7, SourceTypes::Both),
+    ];
+    for (bits, expected) in cases {
+        let portal = portal();
+        portal.frontend.ready_for(FIRST, "app", bits, 1);
+        portal.frontend.start(FRONTEND, FIRST, ASK);
+        portal.picker.window(0);
+        assert_eq!(*portal.picker.types.lock(), vec![expected], "types {bits}");
+    }
+}
+
+#[test]
+fn a_window_share_runs_from_the_pick_to_a_stream_sized_as_the_window() {
+    let portal = portal();
+    portal.frontend.ready_for(FIRST, "app", 2, 2);
+    let started = portal.frontend.start(FRONTEND, FIRST, ASK);
+    portal
+        .picker
+        .window(0)
+        .choose(Pick::Chosen(Source::Window(77)));
+    let capture = portal.launcher.capture(0);
+    assert_eq!(
+        capture.share,
+        Share {
+            source: Source::Window(77),
+            cursor: Cursor::Embedded,
+        }
+    );
+    capture.node(21);
+    let (response, results) = portal.frontend.response(started);
+    assert_eq!(response, SUCCESS);
+    let streams = <Vec<(u32, HashMap<String, OwnedValue>)>>::try_from(
+        results["streams"].try_clone().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(streams.len(), 1);
+    assert_eq!(streams[0].0, 21);
+    assert_eq!(
+        <(i32, i32)>::try_from(streams[0].1["size"].try_clone().unwrap()).unwrap(),
+        (1280, 720)
+    );
+    assert_eq!(u32::try_from(&streams[0].1["source_type"]).unwrap(), 2);
+    assert!(!streams[0].1.contains_key("position"));
+    capture.exit();
+    assert!(portal.frontend.closed(FIRST, WAIT));
+    portal.counted(&["shared", "failed"]);
+}
+
+#[test]
+fn a_window_stream_that_finishes_closes_its_session_without_counting_a_failure() {
+    let portal = portal();
+    portal.frontend.ready_for(FIRST, "app", 2, 1);
+    let started = portal.frontend.start(FRONTEND, FIRST, ASK);
+    portal
+        .picker
+        .window(0)
+        .choose(Pick::Chosen(Source::Window(77)));
+    let capture = portal.launcher.capture(0);
+    capture.node(5);
+    assert_eq!(portal.frontend.response(started).0, SUCCESS);
+    capture.finish();
+    assert!(portal.frontend.closed(FIRST, WAIT));
+    thread::sleep(QUIET);
+    portal.counted(&["shared"]);
+}
+
+#[test]
+fn a_window_that_is_gone_when_chosen_fails_the_start() {
+    let portal = portal();
+    portal.frontend.ready_for(FIRST, "app", 2, 1);
+    let started = portal.frontend.start(FRONTEND, FIRST, ASK);
+    portal
+        .picker
+        .window(0)
+        .choose(Pick::Chosen(Source::Window(404)));
+    assert_eq!(portal.frontend.response(started).0, OTHER);
+    assert_eq!(portal.launcher.launched(), 0);
+}
+
+#[test]
+fn a_window_share_outlives_a_display_change() {
+    let portal = portal();
+    portal.frontend.ready_for(FIRST, "app", 2, 1);
+    let started = portal.frontend.start(FRONTEND, FIRST, ASK);
+    portal
+        .picker
+        .window(0)
+        .choose(Pick::Chosen(Source::Window(77)));
+    let capture = portal.launcher.capture(0);
+    capture.node(8);
+    assert_eq!(portal.frontend.response(started).0, SUCCESS);
+    *portal.displays.screens.lock() = vec![screen("DP-2", 1920)];
+    portal.supervisor.displays_changed();
+    assert!(!portal.frontend.closed(FIRST, QUIET));
+    assert!(!capture.stopped());
+}
+
+#[test]
 fn a_pick_cancelled_in_the_picker_answers_cancelled_and_starts_nothing() {
     let portal = portal();
     portal.frontend.ready(FIRST, "app", 1);
@@ -596,7 +743,10 @@ fn a_monitor_that_is_gone_when_chosen_fails_the_start() {
     let portal = portal();
     portal.frontend.ready(FIRST, "app", 1);
     let started = portal.frontend.start(FRONTEND, FIRST, ASK);
-    portal.picker.window(0).choose(Pick::Chosen("DP-9".into()));
+    portal
+        .picker
+        .window(0)
+        .choose(Pick::Chosen(Source::Monitor("DP-9".into())));
     assert_eq!(portal.frontend.response(started).0, OTHER);
     assert_eq!(portal.launcher.launched(), 0);
 }
@@ -614,7 +764,7 @@ fn closing_the_request_before_the_pick_closes_the_picker_and_starts_nothing() {
     );
     assert_eq!(portal.frontend.response(started).0, CANCELLED);
     eventually("the picker closes", || window.cancelled());
-    window.choose(Pick::Chosen("DP-2".into()));
+    window.choose(Pick::Chosen(Source::Monitor("DP-2".into())));
     thread::sleep(QUIET);
     assert_eq!(portal.launcher.launched(), 0);
 }
@@ -624,7 +774,10 @@ fn closing_the_request_after_the_pick_stops_the_capture_it_started() {
     let portal = portal();
     portal.frontend.ready(FIRST, "app", 1);
     let started = portal.frontend.start(FRONTEND, FIRST, ASK);
-    portal.picker.window(0).choose(Pick::Chosen("DP-2".into()));
+    portal
+        .picker
+        .window(0)
+        .choose(Pick::Chosen(Source::Monitor("DP-2".into())));
     let capture = portal.launcher.capture(0);
     let closed = portal.frontend.close_request(FRONTEND, ASK);
     assert_eq!(
@@ -678,7 +831,10 @@ fn a_capture_that_dies_before_its_node_fails_the_start() {
     let portal = portal();
     portal.frontend.ready(FIRST, "app", 1);
     let started = portal.frontend.start(FRONTEND, FIRST, ASK);
-    portal.picker.window(0).choose(Pick::Chosen("DP-2".into()));
+    portal
+        .picker
+        .window(0)
+        .choose(Pick::Chosen(Source::Monitor("DP-2".into())));
     portal.launcher.capture(0).exit();
     assert_eq!(portal.frontend.response(started).0, OTHER);
     assert!(!portal.frontend.closed(FIRST, QUIET));
@@ -695,7 +851,7 @@ fn a_second_start_while_a_picker_is_open_fails_at_once_and_opens_no_second_picke
     let second = portal.frontend.start(FRONTEND, SECOND, ASK_AGAIN);
     assert_eq!(portal.frontend.response(second).0, OTHER);
     assert_eq!(portal.picker.opened(), 1);
-    window.choose(Pick::Chosen("HDMI-0".into()));
+    window.choose(Pick::Chosen(Source::Monitor("HDMI-0".into())));
     portal.launcher.capture(0).node(3);
     assert_eq!(portal.frontend.response(first).0, SUCCESS);
     let third = portal.frontend.start(FRONTEND, SECOND, ASK_AGAIN);
@@ -733,7 +889,7 @@ fn unknown_options_are_ignored_and_unserved_sources_are_refused() {
     let portal = portal();
     let created = portal.frontend.create(FRONTEND, FIRST, "app");
     assert_eq!(portal.frontend.response(created).0, SUCCESS);
-    let cases: [SelectionCase; 6] = [
+    let cases: [SelectionCase; 9] = [
         ("nothing asked", vec![], SUCCESS),
         (
             "unknown options",
@@ -749,7 +905,14 @@ fn unknown_options_are_ignored_and_unserved_sources_are_refused() {
             vec![("types", Value::from(3_u32))],
             SUCCESS,
         ),
-        ("windows only", vec![("types", Value::from(2_u32))], OTHER),
+        ("windows only", vec![("types", Value::from(2_u32))], SUCCESS),
+        ("virtual only", vec![("types", Value::from(4_u32))], OTHER),
+        ("no type bit", vec![("types", Value::from(0_u32))], OTHER),
+        (
+            "monitors and virtual",
+            vec![("types", Value::from(5_u32))],
+            SUCCESS,
+        ),
         (
             "metadata cursor",
             vec![("cursor_mode", Value::from(4_u32))],

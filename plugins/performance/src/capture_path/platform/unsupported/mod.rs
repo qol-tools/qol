@@ -94,7 +94,7 @@ mod tests {
     #[test]
     fn every_action_refuses_with_the_reason() {
         let share = Share {
-            monitor: "DP-1".into(),
+            source: crate::capture_path::Source::Monitor("DP-1".into()),
             cursor: crate::capture_path::Cursor::Hidden,
         };
         let mut nodes = Vec::new();

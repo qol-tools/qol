@@ -5,7 +5,7 @@ use std::time::Duration;
 use qol_host_defaults::xdg::XdgDirs;
 use qol_host_session::{Residency, SessionStore};
 
-use crate::capture_path::{PathError, Refusal};
+use crate::capture_path::{PathError, Refusal, SourceTypes};
 
 use super::portal::BUS_NAME;
 
@@ -33,7 +33,6 @@ const SYSTEM_PORTALS: &str = "/usr/share/xdg-desktop-portal/portals";
 const SYSCONF_CONFIG: &str = "/etc/xdg-desktop-portal";
 const DATADIR_CONFIG: &str = "/usr/share/xdg-desktop-portal";
 const CURSOR_MODES: u32 = 3;
-const MONITOR_SOURCE: u32 = 1;
 const OWNER_WAIT: Duration = Duration::from_secs(10);
 const OWNER_POLL: Duration = Duration::from_millis(100);
 
@@ -361,12 +360,10 @@ fn judge(offered_before: &[String], offer: &Offer) -> Result<(), String> {
             describe(offer.cursor_modes)
         ));
     }
-    if offer
-        .source_types
-        .is_none_or(|types| types & MONITOR_SOURCE == 0)
-    {
+    let source_types = SourceTypes::Both.bits();
+    if offer.source_types != Some(source_types) {
         return Err(format!(
-            "the portal frontend offers source types {}, without monitors",
+            "the portal frontend offers source types {}, not {source_types}",
             describe(offer.source_types)
         ));
     }

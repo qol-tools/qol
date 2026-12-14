@@ -12,7 +12,8 @@ use serde_json::json;
 
 use crate::apps::{self, AppRow};
 use crate::capture_path::{
-    self, Cursor, Frames, Pick, PickTrace, Provider, Refusal, Report, Session, Share,
+    self, Cursor, Frames, Pick, PickTrace, Provider, Refusal, Report, Session, Share, Source,
+    SourceTypes,
 };
 use crate::host_change::{self, ChangeState};
 use crate::start::{self, StartRequest};
@@ -68,15 +69,18 @@ fn app() -> HeadlessApp {
 
 fn capture_command() -> Command {
     Command::new("capture")
-        .about("Stream one monitor over PipeWire for a portal share.")
+        .about("Stream one monitor or one window over PipeWire for a portal share.")
         .usage(format!(
-            "{PLUGIN_ID} capture --monitor <connector> --cursor <hidden|embedded> \
-             [--trace <request>:<started_ms>]"
+            "{PLUGIN_ID} capture (--monitor <connector> | --window <xid>) \
+             --cursor <hidden|embedded> [--trace <request>:<started_ms>]"
         ))
         .detail(
             "The daemon's ScreenCast portal starts it once per share. --monitor names the \
-             connector, such as DP-1. --cursor hidden leaves the pointer out of the frames, \
-             embedded draws it in. It streams until stdin closes or it gets SIGTERM.",
+             connector, such as DP-1. --window names an X window by its id, in decimal, and \
+             streams that window's own contents, so windows in front of it never show. Give \
+             exactly one of the two. --cursor hidden leaves the pointer out of the frames, \
+             embedded draws it in, and for a window only while the pointer is over it. It \
+             streams until stdin closes or it gets SIGTERM.",
         )
         .detail(
             "--trace <request>:<started_ms> is passed by the daemon so the share's timing lines \
@@ -85,27 +89,33 @@ fn capture_command() -> Command {
              timing lines. It is not meant to be typed.",
         )
         .detail(
-            "Frames are copied on the graphics card from the monitor into X pixmaps and handed \
-             to PipeWire as DMA-BUF, at the rate the consumer negotiates and at most 60 a second.",
+            "Frames are copied on the graphics card from the monitor or window into X pixmaps and \
+             handed to PipeWire as DMA-BUF, at the rate the consumer negotiates and at most 60 a \
+             second. A window keeps the size it had when the share started: when it grows the \
+             extra is cut off, and when it shrinks the rest is black.",
         )
         .output("Prints one line `node <id>` once the PipeWire node exists.")
         .exit_behavior(
-            "Exits 0 on a clean stop, 64 on a wrong flag, and 1 with one line on stderr on a fault.",
+            "Exits 0 on a clean stop and when the shared window is closed or hidden, 64 on a \
+             wrong flag, and 1 with one line on stderr on a fault.",
         )
         .run_streaming(|context, sink| Ok(run_capture(context.args(), sink)))
 }
 
 fn pick_command() -> Command {
     Command::new("pick")
-        .about("Show the monitor picker and print the monitor chosen.")
+        .about("Show the share picker and print the monitor or window chosen.")
         .usage(format!(
-            "{PLUGIN_ID} pick [--preselect <connector>] [--trace <request>:<started_ms>]"
+            "{PLUGIN_ID} pick [--types <1|2|3>] [--preselect <connector>] \
+             [--trace <request>:<started_ms>]"
         ))
         .detail(
-            "The daemon starts it when an app asks to share the screen. It lists the connected \
-             monitors on the active monitor; up and down move, Enter shares the highlighted \
-             monitor and Escape cancels. --preselect marks the monitor the picker offers first, \
-             else the primary monitor is offered.",
+            "The daemon starts it when an app asks to share the screen or a window. It shows \
+             the choices on the active monitor; the arrow keys move, Enter shares the \
+             highlighted one and Escape cancels. --types says what to offer: 1 the connected \
+             monitors, 2 the open windows, 3 both in two groups; without it the monitors are \
+             offered. --preselect marks the monitor the picker offers first, else the primary \
+             monitor is offered.",
         )
         .detail(
             "--trace <request>:<started_ms> is passed by the daemon so the share's timing lines \
@@ -113,10 +123,13 @@ fn pick_command() -> Command {
              milliseconds when the portal start call arrived. Without it the picker logs no \
              timing lines. It is not meant to be typed.",
         )
-        .output("Prints the chosen connector, or nothing when the picker is cancelled.")
+        .output(
+            "Prints `monitor:<connector>` or `window:<xid>` for the choice, or nothing when the \
+             picker is cancelled.",
+        )
         .exit_behavior(
-            "Exits 0 when a monitor is chosen and when the picker is cancelled, 64 on a wrong \
-             flag, and 1 when the picker cannot open.",
+            "Exits 0 when a monitor or window is chosen and when the picker is cancelled, 64 on \
+             a wrong flag, and 1 when the picker cannot open.",
         )
         .run_result(|context| run_pick(context.args()))
 }
@@ -233,23 +246,37 @@ fn fault_line(fault: &str) -> String {
 
 fn parse_share(args: &[String]) -> Result<Share, String> {
     let mut monitor = None;
+    let mut window = None;
     let mut cursor = None;
     let mut rest = args.iter();
     while let Some(flag) = rest.next() {
-        if !matches!(flag.as_str(), "--monitor" | "--cursor") {
+        if !matches!(flag.as_str(), "--monitor" | "--window" | "--cursor") {
             return Err(format!("unknown argument `{flag}`"));
         }
         let value = flag_value(flag, rest.next())?;
         match flag.as_str() {
             "--monitor" if monitor.is_none() => monitor = Some(value.to_string()),
+            "--window" if window.is_none() => window = Some(parse_window(value)?),
             "--cursor" if cursor.is_none() => cursor = Some(parse_cursor(value)?),
             _ => return Err(format!("{flag} is given twice")),
         }
     }
+    let source = match (monitor, window) {
+        (Some(_), Some(_)) => return Err("--monitor and --window cannot both be given".into()),
+        (Some(connector), None) => Source::Monitor(connector),
+        (None, Some(xid)) => Source::Window(xid),
+        (None, None) => return Err("--monitor <connector> or --window <xid> is required".into()),
+    };
     Ok(Share {
-        monitor: monitor.ok_or("--monitor <connector> is required")?,
+        source,
         cursor: cursor.ok_or("--cursor <hidden|embedded> is required")?,
     })
+}
+
+fn parse_window(value: &str) -> Result<u32, String> {
+    value
+        .parse()
+        .map_err(|_| format!("--window takes a window id number, not `{value}`"))
 }
 
 fn parse_cursor(value: &str) -> Result<Cursor, String> {
@@ -268,14 +295,14 @@ fn flag_value<'a>(flag: &str, value: Option<&'a String>) -> Result<&'a str, Stri
 }
 
 fn run_pick(args: &[String]) -> Result<Execution> {
-    let parsed = split_trace(args).and_then(|(rest, trace)| Ok((parse_preselect(&rest)?, trace)));
-    let (preselect, trace) = match parsed {
+    let parsed = split_trace(args).and_then(|(rest, trace)| Ok((parse_pick(&rest)?, trace)));
+    let (request, trace) = match parsed {
         Ok(parsed) => parsed,
         Err(problem) => return Ok(Execution::usage(problem)),
     };
     Ok(
-        match crate::ui::picker::pick(preselect.as_deref(), trace)? {
-            Pick::Chosen(connector) => Execution::success(format!("{connector}\n")),
+        match crate::ui::picker::pick(request.types, request.preselect.as_deref(), trace)? {
+            Pick::Chosen(source) => Execution::success(format!("{}\n", source.line())),
             Pick::Cancelled => Execution::success(""),
         },
     )
@@ -301,15 +328,35 @@ fn split_trace(args: &[String]) -> Result<(Vec<String>, Option<PickTrace>), Stri
     Ok((rest, trace))
 }
 
-fn parse_preselect(args: &[String]) -> Result<Option<String>, String> {
-    match args {
-        [] => Ok(None),
-        [flag, rest @ ..] if flag == "--preselect" && rest.len() <= 1 => {
-            flag_value(flag, rest.first()).map(|value| Some(value.to_string()))
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PickRequest {
+    types: SourceTypes,
+    preselect: Option<String>,
+}
+
+fn parse_pick(args: &[String]) -> Result<PickRequest, String> {
+    let mut types = None;
+    let mut preselect = None;
+    let mut rest = args.iter();
+    while let Some(flag) = rest.next() {
+        if !matches!(flag.as_str(), "--types" | "--preselect") {
+            return Err(format!("unknown argument `{flag}`"));
         }
-        [flag, ..] if flag == "--preselect" => Err("--preselect is given once".into()),
-        [other, ..] => Err(format!("unknown argument `{other}`")),
+        let value = flag_value(flag, rest.next())?;
+        match flag.as_str() {
+            "--types" if types.is_none() => types = Some(parse_types(value)?),
+            "--preselect" if preselect.is_none() => preselect = Some(value.to_string()),
+            _ => return Err(format!("{flag} is given once")),
+        }
     }
+    Ok(PickRequest {
+        types: types.unwrap_or(SourceTypes::Monitors),
+        preselect,
+    })
+}
+
+fn parse_types(value: &str) -> Result<SourceTypes, String> {
+    SourceTypes::from_flag(value).ok_or_else(|| format!("--types takes 1, 2 or 3, not `{value}`"))
 }
 
 fn passthrough_start(args: &[OsString]) -> Option<StartRequest> {
@@ -779,6 +826,18 @@ mod tests {
             vec!["capture", "--monitor", "DP-1"],
             vec!["pick", "--preselect"],
             vec!["pick", "DP-1"],
+            vec!["pick", "--types"],
+            vec!["pick", "--types", "4"],
+            vec![
+                "capture",
+                "--window",
+                "12",
+                "--monitor",
+                "DP-1",
+                "--cursor",
+                "hidden",
+            ],
+            vec!["capture", "--window", "abc", "--cursor", "hidden"],
             vec!["start"],
             vec!["start", "app", "extra"],
         ];
@@ -795,11 +854,54 @@ mod tests {
     fn capture_flags_parse_into_one_share() {
         let share = |monitor: &str, cursor| {
             Ok(Share {
-                monitor: monitor.to_string(),
+                source: Source::Monitor(monitor.to_string()),
                 cursor,
             })
         };
-        let cases: [(&[&str], Result<Share, String>); 12] = [
+        let window = |xid: u32, cursor| {
+            Ok(Share {
+                source: Source::Window(xid),
+                cursor,
+            })
+        };
+        let cases: [(&[&str], Result<Share, String>); 22] = [
+            (
+                &["--window", "77594631", "--cursor", "embedded"],
+                window(77_594_631, Cursor::Embedded),
+            ),
+            (
+                &["--cursor", "hidden", "--window", "0"],
+                window(0, Cursor::Hidden),
+            ),
+            (
+                &["--window", "4294967295", "--cursor", "hidden"],
+                window(u32::MAX, Cursor::Hidden),
+            ),
+            (
+                &["--window", "4294967296", "--cursor", "hidden"],
+                Err("--window takes a window id number, not `4294967296`".into()),
+            ),
+            (
+                &["--window", "0x1a", "--cursor", "hidden"],
+                Err("--window takes a window id number, not `0x1a`".into()),
+            ),
+            (
+                &["--window", "-3", "--cursor", "hidden"],
+                Err("--window takes a window id number, not `-3`".into()),
+            ),
+            (
+                &["--window", "5", "--monitor", "DP-1", "--cursor", "hidden"],
+                Err("--monitor and --window cannot both be given".into()),
+            ),
+            (
+                &["--window", "5", "--window", "6"],
+                Err("--window is given twice".into()),
+            ),
+            (
+                &["--window", "5"],
+                Err("--cursor <hidden|embedded> is required".into()),
+            ),
+            (&["--window"], Err("--window needs a value".into())),
             (
                 &["--monitor", "DP-1", "--cursor", "hidden"],
                 share("DP-1", Cursor::Hidden),
@@ -812,14 +914,17 @@ mod tests {
                 &["--monitor", "eDP-1 ü", "--cursor", "hidden"],
                 share("eDP-1 ü", Cursor::Hidden),
             ),
-            (&[], Err("--monitor <connector> is required".into())),
+            (
+                &[],
+                Err("--monitor <connector> or --window <xid> is required".into()),
+            ),
             (
                 &["--monitor", "DP-1"],
                 Err("--cursor <hidden|embedded> is required".into()),
             ),
             (
                 &["--cursor", "hidden"],
-                Err("--monitor <connector> is required".into()),
+                Err("--monitor <connector> or --window <xid> is required".into()),
             ),
             (
                 &["--monitor", "DP-1", "--cursor", "shown"],
@@ -842,7 +947,7 @@ mod tests {
         }
     }
 
-    type PickCase = (&'static [&'static str], Result<Option<String>, String>);
+    type PickCase = (&'static [&'static str], Result<PickRequest, String>);
     type TraceCase = (
         &'static [&'static str],
         Result<(Vec<String>, Option<PickTrace>), String>,
@@ -875,11 +980,32 @@ mod tests {
     }
 
     #[test]
-    fn pick_takes_at_most_one_preselected_monitor() {
-        let cases: [PickCase; 6] = [
-            (&[], Ok(None)),
-            (&["--preselect", "DP-2"], Ok(Some("DP-2".into()))),
+    fn pick_takes_the_source_types_and_at_most_one_preselected_monitor() {
+        let request = |types, preselect: Option<&str>| {
+            Ok(PickRequest {
+                types,
+                preselect: preselect.map(str::to_string),
+            })
+        };
+        let cases: [PickCase; 15] = [
+            (&[], request(SourceTypes::Monitors, None)),
+            (
+                &["--preselect", "DP-2"],
+                request(SourceTypes::Monitors, Some("DP-2")),
+            ),
+            (&["--types", "1"], request(SourceTypes::Monitors, None)),
+            (&["--types", "2"], request(SourceTypes::Windows, None)),
+            (&["--types", "3"], request(SourceTypes::Both, None)),
+            (
+                &["--types", "3", "--preselect", "DP-2"],
+                request(SourceTypes::Both, Some("DP-2")),
+            ),
+            (
+                &["--preselect", "HDMI-0", "--types", "2"],
+                request(SourceTypes::Windows, Some("HDMI-0")),
+            ),
             (&["--preselect"], Err("--preselect needs a value".into())),
+            (&["--types"], Err("--types needs a value".into())),
             (
                 &["--preselect", "--json"],
                 Err("--preselect needs a value".into()),
@@ -888,10 +1014,22 @@ mod tests {
                 &["--preselect", "DP-1", "--preselect", "DP-2"],
                 Err("--preselect is given once".into()),
             ),
+            (
+                &["--types", "1", "--types", "2"],
+                Err("--types is given once".into()),
+            ),
+            (
+                &["--types", "4"],
+                Err("--types takes 1, 2 or 3, not `4`".into()),
+            ),
+            (
+                &["--types", "monitor"],
+                Err("--types takes 1, 2 or 3, not `monitor`".into()),
+            ),
             (&["DP-1"], Err("unknown argument `DP-1`".into())),
         ];
         for (args, expected) in cases {
-            assert_eq!(parse_preselect(&strings(args)), expected, "args: {args:?}");
+            assert_eq!(parse_pick(&strings(args)), expected, "args: {args:?}");
         }
     }
 

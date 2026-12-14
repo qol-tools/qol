@@ -110,7 +110,7 @@ fn routed_offer() -> Offer {
             host::SCREENCAST.into(),
         ],
         cursor_modes: Some(3),
-        source_types: Some(1),
+        source_types: Some(3),
     }
 }
 
@@ -500,11 +500,13 @@ fn a_failed_verification_takes_the_route_away_at_once() {
     };
     let cases = [
         (without(host::SCREENCAST), "does not offer ScreenCast"),
-        (with(Some(1), Some(1)), "cursor modes 1, not 3"),
-        (with(Some(7), Some(1)), "cursor modes 7, not 3"),
-        (with(None, Some(1)), "cursor modes none, not 3"),
-        (with(Some(3), Some(2)), "source types 2, without monitors"),
-        (with(Some(3), None), "source types none, without monitors"),
+        (with(Some(1), Some(3)), "cursor modes 1, not 3"),
+        (with(Some(7), Some(3)), "cursor modes 7, not 3"),
+        (with(None, Some(3)), "cursor modes none, not 3"),
+        (with(Some(3), Some(1)), "source types 1, not 3"),
+        (with(Some(3), Some(2)), "source types 2, not 3"),
+        (with(Some(3), Some(7)), "source types 7, not 3"),
+        (with(Some(3), None), "source types none, not 3"),
         (without(FILE_CHOOSER), FILE_CHOOSER),
     ];
     for (offer, words) in cases {

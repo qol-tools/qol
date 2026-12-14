@@ -1,7 +1,7 @@
 use std::fmt;
 
 use super::capture::{Capture, CaptureError, CursorMode, LoadError};
-use crate::capture_path::PickTrace;
+use crate::capture_path::{PickTrace, Source};
 use ffi::Api;
 use session::Session;
 use wakeups::Wakeups;
@@ -73,21 +73,59 @@ impl fmt::Display for StreamError {
 impl std::error::Error for StreamError {}
 
 pub(crate) fn publish(
-    connector: &str,
+    source: &Source,
     cursor: CursorMode,
     trace: Option<PickTrace>,
     on_node: &mut dyn FnMut(u32),
 ) -> Result<(), StreamError> {
     let wakeups = Wakeups::open()?;
     let api = Api::load()?;
-    let capture = Capture::open(connector, cursor)?;
-    let mut session = Session::start(api, capture, connector, trace)?;
-    session.run(&wakeups, on_node)
+    let capture = Capture::open(source, cursor)?;
+    let mut session = Session::start(api, capture, &description(source), trace)?;
+    ended_cleanly(session.run(&wakeups, on_node))
+}
+
+fn ended_cleanly(run: Result<(), StreamError>) -> Result<(), StreamError> {
+    match run {
+        Err(StreamError::Capture(CaptureError::WindowGone { xid })) => {
+            log::info!("the shared window {xid} was closed or hidden, so its stream ends");
+            Ok(())
+        }
+        other => other,
+    }
+}
+
+fn description(source: &Source) -> String {
+    match source {
+        Source::Monitor(connector) => connector.clone(),
+        Source::Window(_) => source.describe(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_window_that_went_away_ends_the_stream_without_a_fault() {
+        let gone = StreamError::Capture(CaptureError::WindowGone { xid: 9 });
+        assert_eq!(ended_cleanly(Err(gone)), Ok(()));
+        assert_eq!(ended_cleanly(Ok(())), Ok(()));
+        let faults = [
+            StreamError::Capture(CaptureError::NoDisplay),
+            StreamError::Capture(CaptureError::WindowNotFound { xid: 9 }),
+            StreamError::Disconnected,
+        ];
+        for fault in faults {
+            assert_eq!(ended_cleanly(Err(fault.clone())), Err(fault));
+        }
+    }
+
+    #[test]
+    fn a_node_is_described_by_its_connector_or_its_window() {
+        assert_eq!(description(&Source::Monitor("DP-2".into())), "DP-2");
+        assert_eq!(description(&Source::Window(77_594_631)), "window 77594631");
+    }
 
     #[test]
     fn every_stream_fault_reads_as_one_line() {

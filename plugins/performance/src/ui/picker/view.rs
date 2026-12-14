@@ -10,14 +10,17 @@ use qol_gpui::source_grid::{GridEvent, SourceGrid, SourceGroup};
 use qol_windowing::MonitorBounds;
 
 use super::monitors::{self, MonitorRow};
+use super::open_windows::WindowRow;
 use super::previews::Preview;
-use super::{mark, HEADING};
+use super::{mark, sources};
 use crate::capture_path::{Pick, PickTrace};
 
 pub(super) struct PickerInit {
     pub(super) rows: Vec<MonitorRow>,
-    pub(super) group: SourceGroup,
-    pub(super) selected: SharedString,
+    pub(super) windows: Vec<WindowRow>,
+    pub(super) groups: Vec<SourceGroup>,
+    pub(super) heading: &'static str,
+    pub(super) selected: Option<SharedString>,
     pub(super) answer: Rc<RefCell<Option<Pick>>>,
     pub(super) trace: Option<PickTrace>,
     pub(super) previews: Receiver<Preview>,
@@ -26,6 +29,7 @@ pub(super) struct PickerInit {
 pub(super) struct PickerView {
     grid: Entity<SourceGrid>,
     rows: Vec<MonitorRow>,
+    windows: Vec<WindowRow>,
     selected: Option<String>,
     answer: Rc<RefCell<Option<Pick>>>,
     frame: Option<MonitorFrame>,
@@ -39,8 +43,7 @@ impl PickerView {
     pub(super) fn new(init: PickerInit, cx: &mut Context<Self>) -> Self {
         cx.on_release(|_view, cx| cx.quit()).detach();
         let selected = init.selected.clone();
-        let grid =
-            cx.new(|cx| SourceGrid::new(HEADING.into(), vec![init.group], Some(selected), cx));
+        let grid = cx.new(|cx| SourceGrid::new(init.heading.into(), init.groups, selected, cx));
         cx.subscribe(&grid, |this, _grid, event: &GridEvent, cx| {
             this.on_grid(event, cx)
         })
@@ -52,7 +55,8 @@ impl PickerView {
         Self {
             grid,
             rows: init.rows,
-            selected: Some(init.selected.to_string()),
+            windows: init.windows,
+            selected: init.selected.map(|id| id.to_string()),
             answer: init.answer,
             frame: None,
             framed: None,
@@ -68,7 +72,11 @@ impl PickerView {
                 self.selected = id.as_ref().map(|id| id.to_string());
                 cx.notify();
             }
-            GridEvent::Chose(id) => self.finish(Pick::Chosen(id.to_string()), cx),
+            GridEvent::Chose(id) => {
+                if let Some(source) = sources::source_of(&self.rows, &self.windows, id) {
+                    self.finish(Pick::Chosen(source), cx);
+                }
+            }
             GridEvent::Cancelled => self.finish(Pick::Cancelled, cx),
         }
     }
@@ -84,9 +92,6 @@ impl PickerView {
     }
 
     fn set_preview(&mut self, preview: Preview, cx: &mut Context<Self>) {
-        let Some(row) = self.rows.get(preview.index) else {
-            return;
-        };
         let Some(image) =
             qol_gpui::image::render_image(preview.pixels, preview.width, preview.height)
         else {
@@ -96,9 +101,8 @@ impl PickerView {
             self.previewed = true;
             mark(self.trace, "first_preview");
         }
-        let connector = row.connector.clone();
         self.grid
-            .update(cx, |grid, cx| grid.set_preview(&connector, image, cx));
+            .update(cx, |grid, cx| grid.set_preview(&preview.id, image, cx));
     }
 
     fn reconcile_frame(&mut self, cx: &mut Context<Self>) {

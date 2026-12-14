@@ -43,8 +43,18 @@ pub(super) struct Sprite {
     pub(super) hotspot: (i32, i32),
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct WindowState {
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) border: u32,
+    pub(super) viewable: bool,
+    pub(super) visual: *mut xlib::Visual,
+}
+
 pub(super) struct Connection {
     xlib: Xlib,
+    composite: Option<xlib::Composite>,
     display: NonNull<xlib::Display>,
     root: Xid,
 }
@@ -62,6 +72,7 @@ impl Connection {
         let root = unsafe { (xlib.default_root_window)(display.as_ptr()) };
         Ok(Self {
             xlib,
+            composite: None,
             display,
             root,
         })
@@ -133,6 +144,119 @@ impl Connection {
         // SAFETY: the name was allocated by Xlib and is freed exactly once.
         unsafe { (self.xlib.free)(name.cast()) };
         text
+    }
+
+    pub(super) fn load_composite(&mut self) -> Result<(), CaptureError> {
+        let composite = xlib::Composite::load()?;
+        let (mut event_base, mut error_base): (c_int, c_int) = (0, 0);
+        // SAFETY: the display is open and both out pointers are valid.
+        let present = unsafe {
+            (composite.query_extension)(self.display(), &mut event_base, &mut error_base)
+        };
+        if present == xlib::FALSE {
+            return Err(CaptureError::ExtensionMissing("Composite"));
+        }
+        self.composite = Some(composite);
+        Ok(())
+    }
+
+    fn composite(&self) -> Result<&xlib::Composite, CaptureError> {
+        self.composite
+            .as_ref()
+            .ok_or(CaptureError::ExtensionMissing("Composite"))
+    }
+
+    pub(super) fn window_state(&self, window: Xid) -> Option<WindowState> {
+        let mut attributes = xlib::WindowAttributes::empty();
+        // SAFETY: the display is open and attributes is a valid out struct laid out as XWindowAttributes.
+        let read =
+            unsafe { (self.xlib.get_window_attributes)(self.display(), window, &mut attributes) };
+        if read == 0 {
+            return None;
+        }
+        Some(WindowState {
+            width: u32::try_from(attributes.width).unwrap_or(0),
+            height: u32::try_from(attributes.height).unwrap_or(0),
+            border: u32::try_from(attributes.border_width).unwrap_or(0),
+            viewable: attributes.map_state == xlib::IS_VIEWABLE,
+            visual: attributes.visual,
+        })
+    }
+
+    pub(super) fn window_origin(&self, window: Xid) -> Option<(i32, i32)> {
+        let (mut x, mut y): (c_int, c_int) = (0, 0);
+        let mut child: Xid = 0;
+        // SAFETY: the display is open and every out pointer is valid.
+        let on_screen = unsafe {
+            (self.xlib.translate_coordinates)(
+                self.display(),
+                window,
+                self.root,
+                0,
+                0,
+                &mut x,
+                &mut y,
+                &mut child,
+            )
+        };
+        (on_screen != xlib::FALSE).then_some((x, y))
+    }
+
+    pub(super) fn redirect_window(&self, window: Xid) -> Result<(), CaptureError> {
+        let composite = self.composite()?;
+        // SAFETY: the display is open and Composite was queried.
+        unsafe {
+            (composite.redirect_window)(self.display(), window, xlib::COMPOSITE_REDIRECT_AUTOMATIC)
+        };
+        Ok(())
+    }
+
+    pub(super) fn name_window_pixmap(&self, window: Xid) -> Result<Xid, CaptureError> {
+        let composite = self.composite()?;
+        // SAFETY: the display is open, Composite was queried, and the window is redirected.
+        Ok(unsafe { (composite.name_window_pixmap)(self.display(), window) })
+    }
+
+    pub(super) fn window_picture(
+        &self,
+        pixmap: Xid,
+        visual: *mut xlib::Visual,
+    ) -> Result<Xid, CaptureError> {
+        // SAFETY: the display is open and the visual came from the window's attributes.
+        let format = unsafe { (self.xlib.render_find_visual_format)(self.display(), visual) };
+        if format.is_null() {
+            return Err(CaptureError::ExtensionMissing("RENDER"));
+        }
+        // SAFETY: the pixmap and format belong to this display, and no attributes are passed with a zero mask.
+        Ok(unsafe {
+            (self.xlib.render_create_picture)(self.display(), pixmap, format, 0, std::ptr::null())
+        })
+    }
+
+    pub(super) fn copy_picture(&self, from: Xid, to: Xid, origin: (i32, i32), extent: (u32, u32)) {
+        // SAFETY: both pictures belong to this display.
+        unsafe {
+            (self.xlib.render_composite)(
+                self.display(),
+                xlib::PICT_OP_SRC,
+                from,
+                xlib::NONE,
+                to,
+                origin.0,
+                origin.1,
+                0,
+                0,
+                0,
+                0,
+                extent.0,
+                extent.1,
+            )
+        };
+    }
+
+    pub(super) fn clear_pixmap(&self, gc: Gc, pixmap: Xid, size: (u32, u32)) {
+        // SAFETY: the pixmap and gc belong to this display, and the gc paints pixel zero.
+        unsafe { (self.xlib.fill_rectangle)(self.display(), pixmap, gc, 0, 0, size.0, size.1) };
     }
 
     pub(super) fn copy_gc(&self) -> Gc {

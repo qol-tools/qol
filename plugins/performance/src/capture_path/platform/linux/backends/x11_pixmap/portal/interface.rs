@@ -7,10 +7,11 @@ use zbus::{Connection, ObjectServer};
 
 use super::callers::Callers;
 use super::options::{
-    empty_reply, reply_of, selected_cursor, Vardict, CURSOR_EMBEDDED, CURSOR_HIDDEN,
-    RESPONSE_OTHER, RESPONSE_SUCCESS, SOURCE_MONITOR,
+    empty_reply, reply_of, selected, Vardict, CURSOR_EMBEDDED, CURSOR_HIDDEN, RESPONSE_OTHER,
+    RESPONSE_SUCCESS,
 };
 use super::session::{begin_request, Answer, Supervisor};
+use crate::capture_path::SourceTypes;
 
 const BACKEND_VERSION: u32 = 4;
 const SESSION_VERSION: u32 = 1;
@@ -101,14 +102,17 @@ impl ScreenCast {
             requested(&options, TYPES_OPTION),
             requested(&options, CURSOR_MODE_OPTION)
         );
-        let cursor = match selected_cursor(&options) {
-            Ok(cursor) => cursor,
+        let selection = match selected(&options) {
+            Ok(selection) => selection,
             Err(unserved) => {
                 log::warn!("SelectSources for {session} asks for what is not served: {unserved:?}");
                 return Ok(empty_reply(RESPONSE_OTHER));
             }
         };
-        match self.supervisor.select(session, cursor) {
+        match self
+            .supervisor
+            .select(session, selection.cursor, selection.types)
+        {
             Ok(()) => Ok(empty_reply(RESPONSE_SUCCESS)),
             Err(refusal) => {
                 log::warn!("SelectSources for {session} was refused: {refusal:?}");
@@ -164,7 +168,7 @@ impl ScreenCast {
 
     #[zbus(property(emits_changed_signal = "const"))]
     fn available_source_types(&self) -> u32 {
-        SOURCE_MONITOR
+        SourceTypes::Both.bits()
     }
 
     #[zbus(property(emits_changed_signal = "const"))]
