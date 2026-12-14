@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import json
 import os
 import sys
 import tempfile
@@ -279,12 +280,16 @@ class VerdictTests(unittest.TestCase):
                 self.assertIn(f"the review verdict is {review or 'missing'}", out)
                 self.assertEqual(summary, "")
 
-    def test_quota_passes_only_when_the_review_job_succeeded(self):
-        code, out, summary = self.verdict("quota", REVIEW_RESULT="success")
-        self.assertEqual(code, 0)
-        self.assertNotIn("::warning::", out)
+    def test_a_review_that_ran_out_of_usage_holds_the_pull_request(self):
+        code, out, summary = self.verdict("quota")
+        self.assertEqual(code, 1)
+        self.assertIn("::error::the review did not run because review usage ran out.", out)
         self.assertEqual(summary, "")
-        self.assertEqual(self.verdict("quota", REVIEW_RESULT="failure")[0], 1)
+
+    def test_an_owner_override_passes_a_review_that_ran_out_of_usage(self):
+        code, out, _ = self.verdict("quota", [command(), comment(gate.record(SHA, "KMRH47", RUN_ID), url="https://c/3")])
+        self.assertEqual(code, 0)
+        self.assertIn("@KMRH47 overrode the quota review verdict of 1f8c4b7: https://c/3", out)
 
     def test_an_owner_override_of_this_head_passes_and_is_recorded_in_the_check(self):
         code, out, summary = self.verdict("conditional", [command(), comment(gate.record(SHA, "KMRH47", RUN_ID), url="https://c/3")])
@@ -442,53 +447,55 @@ class MainTests(unittest.TestCase):
                 self.assertIn("::error::HTTP 502", out.getvalue())
 
 
-class UsageTests(unittest.TestCase):
-    def test_an_exhausted_subscription_is_usage_exhaustion(self):
-        for text in [
-            "You've hit your session limit · resets 5pm (UTC)\n",
-            "You've hit your weekly limit · resets Monday 3pm (UTC)\n",
-            "You've hit your 5-hour limit · resets 14:30 (UTC)\n",
-            "You've hit your limit · resets 5pm (UTC)\n",
-        ]:
-            with self.subTest(text=text):
-                self.assertTrue(gate.usage_exhausted(text))
+def stream(*events: dict) -> str:
+    return "\n".join(json.dumps(event) for event in events) + "\n"
 
-    def test_an_empty_api_balance_is_usage_exhaustion(self):
-        self.assertTrue(
-            gate.usage_exhausted("Credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.\n")
-        )
+
+def api_error(kind: str | None, parent: str | None = None) -> dict:
+    event = {"type": "assistant", "parent_tool_use_id": parent, "message": {"content": [{"type": "text", "text": "API Error"}]}}
+    if kind:
+        event["error"] = kind
+    return event
+
+
+class UsageTests(unittest.TestCase):
+    def test_a_turn_that_ended_on_a_usage_error_is_usage_exhaustion(self):
+        for kind in ["rate_limit", "billing_error"]:
+            with self.subTest(kind=kind):
+                self.assertTrue(gate.usage_exhausted(stream({"type": "system", "subtype": "init"}, api_error(kind), {"type": "result", "is_error": True})))
 
     def test_other_review_failures_are_not_usage_exhaustion(self):
-        for text in ["", "error: 3 blocking findings", "API Error: 500 Internal Server Error", "OAuth token has expired."]:
+        for text in [
+            "",
+            "not json\n",
+            stream(api_error("authentication_failed")),
+            stream(api_error("server_error")),
+            stream(api_error(None)),
+            stream({"type": "result", "is_error": True, "result": "Credit balance is too low"}),
+        ]:
             with self.subTest(text=text):
                 self.assertFalse(gate.usage_exhausted(text))
 
-    def test_a_quoted_usage_line_away_from_the_tail_is_not_usage_exhaustion(self):
-        text = "\n".join(
-            ["You've hit your session limit · resets 5pm (UTC)", "Credit balance is too low", *[f"line {index}" for index in range(20)], "error: 3 blocking findings"]
-        )
-        self.assertFalse(gate.usage_exhausted(text))
+    def test_only_the_last_main_thread_message_counts(self):
+        self.assertFalse(gate.usage_exhausted(stream(api_error("rate_limit"), api_error(None))))
+        self.assertFalse(gate.usage_exhausted(stream(api_error(None), api_error("rate_limit", parent="toolu_1"))))
+        self.assertTrue(gate.usage_exhausted(stream(api_error("billing_error"), api_error(None, parent="toolu_1"))))
 
-    def test_a_usage_line_in_the_tail_is_usage_exhaustion(self):
-        text = "\n".join(["error: something", *[f"line {index}" for index in range(20)], "Credit balance is too low"])
-        self.assertTrue(gate.usage_exhausted(text))
+    def test_a_quoted_usage_message_in_text_is_not_usage_exhaustion(self):
+        quoted = {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [{"type": "text", "text": '"error": "rate_limit" Credit balance is too low'}]}}
+        self.assertFalse(gate.usage_exhausted(stream(quoted)))
 
-    def test_the_usage_command_reads_the_log_and_fails_on_a_missing_one(self):
-        with tempfile.NamedTemporaryFile("w", delete=False) as handle:
-            handle.write("You've hit your session limit · resets 5pm (UTC)\n")
-        try:
-            self.assertEqual(gate.main(["review_gate.py", "usage", handle.name]), 0)
-        finally:
-            os.unlink(handle.name)
-        with tempfile.NamedTemporaryFile("w", delete=False) as handle:
-            handle.write("error: 3 blocking findings\n")
-        try:
-            self.assertEqual(gate.main(["review_gate.py", "usage", handle.name]), 1)
-        finally:
-            os.unlink(handle.name)
+    def test_the_usage_command_reads_the_stream_and_fails_on_a_missing_one(self):
+        for text, code in [(stream(api_error("rate_limit")), 0), (stream(api_error(None)), 1)]:
+            with tempfile.NamedTemporaryFile("w", delete=False) as handle:
+                handle.write(text)
+            try:
+                self.assertEqual(gate.main(["review_gate.py", "usage", handle.name]), code)
+            finally:
+                os.unlink(handle.name)
         out = io.StringIO()
         with redirect_stdout(out):
-            self.assertEqual(gate.main(["review_gate.py", "usage", "/nonexistent/review.log"]), 1)
+            self.assertEqual(gate.main(["review_gate.py", "usage", "/nonexistent/stream.jsonl"]), 1)
         self.assertIn("::error::", out.getvalue())
 
 
