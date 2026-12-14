@@ -18,6 +18,7 @@ pub enum ChangeState {
 pub enum Applied {
     Done,
     DoneAppsStillOld(Vec<CopyId>),
+    LeftInBackground(Vec<CopyId>),
     ReopenFailed(String),
 }
 

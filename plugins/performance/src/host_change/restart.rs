@@ -3,6 +3,8 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use qol_windowing::clients::{self, Client};
+
 use crate::apps::{self, CopyId};
 
 use super::Applied;
@@ -13,6 +15,7 @@ const POLL: Duration = Duration::from_millis(100);
 pub(super) fn restart(launcher: &Path, copies: &[CopyId]) -> Applied {
     restart_with(
         copies,
+        clients::list,
         apps::still_runs,
         |pid| {
             let _ = qol_process::signal_term_pid(pid);
@@ -23,19 +26,30 @@ pub(super) fn restart(launcher: &Path, copies: &[CopyId]) -> Applied {
 
 fn restart_with(
     copies: &[CopyId],
+    list_clients: impl FnOnce() -> Vec<Client>,
     still_runs: impl Fn(CopyId) -> bool,
     stop: impl Fn(u32),
     reopen: impl FnOnce() -> std::io::Result<()>,
 ) -> Applied {
+    if copies.is_empty() {
+        return Applied::Done;
+    }
+    let clients = list_clients();
     let mut running = Vec::new();
+    let mut background = Vec::new();
     for &copy in copies {
-        if copy.started != 0 && still_runs(copy) {
+        if copy.started == 0 || !still_runs(copy) {
+            continue;
+        }
+        if has_window(&clients, copy) {
             stop(copy.pid);
             running.push(copy);
+        } else {
+            background.push(copy);
         }
     }
     if running.is_empty() {
-        return Applied::Done;
+        return finished(background);
     }
     let survivors = wait_for_exit(&running, STOP_WAIT, still_runs);
     if survivors.len() < running.len() {
@@ -44,9 +58,21 @@ fn restart_with(
         }
     }
     if survivors.is_empty() {
-        Applied::Done
+        finished(background)
     } else {
         Applied::DoneAppsStillOld(survivors)
+    }
+}
+
+fn has_window(clients: &[Client], copy: CopyId) -> bool {
+    clients.iter().any(|client| client.pid == Some(copy.pid))
+}
+
+fn finished(background: Vec<CopyId>) -> Applied {
+    if background.is_empty() {
+        Applied::Done
+    } else {
+        Applied::LeftInBackground(background)
     }
 }
 
@@ -79,6 +105,20 @@ mod tests {
         CopyId { pid, started: 1 }
     }
 
+    fn window(pid: u32) -> Client {
+        Client {
+            window: pid,
+            pid: Some(pid),
+            title: String::new(),
+            class: String::new(),
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+            minimized: false,
+        }
+    }
+
     #[test]
     fn no_copies_means_nothing_is_stopped_or_reopened() {
         let result = restart(Path::new("/nonexistent/launcher"), &[]);
@@ -89,6 +129,7 @@ mod tests {
     fn a_copy_closed_during_authentication_stays_closed() {
         let result = restart_with(
             &[copy(7)],
+            || vec![window(7)],
             |_| false,
             |_| panic!("already closed"),
             || panic!("must stay closed"),
@@ -102,6 +143,7 @@ mod tests {
         let reopened = Cell::new(false);
         let result = restart_with(
             &[copy(7)],
+            || vec![window(7)],
             |_| running.get(),
             |pid| {
                 assert_eq!(pid, 7);
@@ -114,6 +156,65 @@ mod tests {
             },
         );
         assert_eq!(result, Applied::Done);
+        assert!(reopened.get());
+    }
+
+    #[test]
+    fn a_copy_with_no_window_is_neither_stopped_nor_reopened() {
+        let result = restart_with(
+            &[copy(7)],
+            Vec::new,
+            |_| true,
+            |_| panic!("must keep running"),
+            || panic!("must stay closed"),
+        );
+        assert_eq!(result, Applied::LeftInBackground(vec![copy(7)]));
+    }
+
+    #[test]
+    fn a_minimized_window_still_counts_as_a_window() {
+        let running = Cell::new(true);
+        let reopened = Cell::new(false);
+        let mut minimized = window(7);
+        minimized.minimized = true;
+        let result = restart_with(
+            &[copy(7)],
+            || vec![minimized],
+            |_| running.get(),
+            |_| running.set(false),
+            || {
+                reopened.set(true);
+                Ok(())
+            },
+        );
+        assert_eq!(result, Applied::Done);
+        assert!(reopened.get());
+    }
+
+    #[test]
+    fn a_windowed_and_a_windowless_copy_restart_only_the_windowed_one() {
+        let alive = Cell::new([true, true]);
+        let stopped = Cell::new(Vec::new());
+        let reopened = Cell::new(false);
+        let result = restart_with(
+            &[copy(7), copy(8)],
+            || vec![window(7), window(99)],
+            |copy| alive.get()[usize::try_from(copy.pid - 7).expect("small pid")],
+            |pid| {
+                let mut seen = stopped.take();
+                seen.push(pid);
+                stopped.set(seen);
+                let mut now = alive.get();
+                now[0] = false;
+                alive.set(now);
+            },
+            || {
+                reopened.set(true);
+                Ok(())
+            },
+        );
+        assert_eq!(result, Applied::LeftInBackground(vec![copy(8)]));
+        assert_eq!(stopped.take(), vec![7]);
         assert!(reopened.get());
     }
 

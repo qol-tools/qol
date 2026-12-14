@@ -4,6 +4,7 @@
 //! operation contract. Platform backends live in the consuming plugins and
 //! implement [`WindowOps`]; this crate holds only pure types and the trait.
 
+pub mod clients;
 pub mod focus;
 mod geometry;
 mod ops;

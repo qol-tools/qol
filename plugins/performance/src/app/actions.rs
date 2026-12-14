@@ -173,6 +173,15 @@ fn turned_on_toast(app: &AppRow, result: &Result<Applied, ChangeError>) -> Notif
                 copies_words(copies.len())
             ),
         ),
+        Ok(Applied::LeftInBackground(_)) => outcome(
+            app,
+            NotificationLevel::Info,
+            format!("GPU capture starts with {name}'s next start"),
+            format!(
+                "{name} runs in the background, so qol left it running. It uses GPU capture the \
+                 next time it starts."
+            ),
+        ),
         Ok(Applied::ReopenFailed(reason)) => reopen_failed(app, "enabled", reason),
         Err(error) => failure_toast(app, "turn on", error),
     }
@@ -194,6 +203,15 @@ fn turned_off_toast(app: &AppRow, result: &Result<Undone, ChangeError>) -> Notif
             format!(
                 "{} of {name} could not be restarted. Quit {name} and open it again.",
                 copies_words(copies.len())
+            ),
+        ),
+        Ok(Undone::Restored(Applied::LeftInBackground(_))) => outcome(
+            app,
+            NotificationLevel::Info,
+            format!("GPU capture stops with {name}'s next start"),
+            format!(
+                "{name} runs in the background, so qol left it running. It uses its usual \
+                 capture the next time it starts."
             ),
         ),
         Ok(Undone::Restored(Applied::ReopenFailed(reason))) => reopen_failed(app, "disabled", reason),
@@ -351,6 +369,17 @@ mod tests {
                 Some("2 running copies of Discord"),
             ),
             (
+                Ok(Applied::LeftInBackground(vec![CopyId {
+                    pid: 1,
+                    started: 2,
+                }])),
+                "GPU capture starts with Discord's next start",
+                Some(
+                    "Discord runs in the background, so qol left it running. It uses GPU \
+                     capture the next time it starts.",
+                ),
+            ),
+            (
                 Err(ChangeError::Dismissed),
                 "Discord was not changed",
                 Some("closed the password prompt"),
@@ -402,6 +431,17 @@ mod tests {
                 Some("Quit Discord and open it again"),
             ),
             (
+                Ok(Undone::Restored(Applied::LeftInBackground(vec![CopyId {
+                    pid: 7,
+                    started: 1,
+                }]))),
+                "GPU capture stops with Discord's next start",
+                Some(
+                    "Discord runs in the background, so qol left it running. It uses its usual \
+                     capture the next time it starts.",
+                ),
+            ),
+            (
                 Ok(Undone::Restored(Applied::ReopenFailed("failed".into()))),
                 "GPU capture disabled for Discord",
                 Some("couldn't reopen Discord"),
@@ -435,9 +475,11 @@ mod tests {
         let app = AppRow::discord();
         let failed = turned_on_toast(&app, &Err(ChangeError::Failed("x".into())));
         let done = turned_on_toast(&app, &Ok(Applied::Done));
+        let background = turned_on_toast(&app, &Ok(Applied::LeftInBackground(Vec::new())));
 
         assert_eq!(failed.level, NotificationLevel::Warn);
         assert_eq!(done.level, NotificationLevel::Info);
+        assert_eq!(background.level, NotificationLevel::Info);
     }
 
     #[test]
@@ -445,6 +487,11 @@ mod tests {
         let app = AppRow::discord();
         let toasts = [
             turned_on_toast(&app, &Ok(Applied::Done)),
+            turned_on_toast(&app, &Ok(Applied::LeftInBackground(Vec::new()))),
+            turned_off_toast(
+                &app,
+                &Ok(Undone::Restored(Applied::LeftInBackground(Vec::new()))),
+            ),
             turned_off_toast(&app, &Ok(Undone::AlreadyGone)),
             failure_toast(&app, "turn on", &ChangeError::Dismissed),
         ];
