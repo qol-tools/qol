@@ -73,7 +73,13 @@ impl PickTrace {
     }
 
     pub fn mark(&self, stage: &str) {
-        log::info!("{}", self.line(stage, unix_millis()));
+        let now_ms = unix_millis();
+        let line = self.line(stage, now_ms);
+        if opening_is_slow(stage, now_ms.saturating_sub(self.started_ms)) {
+            log::warn!("{line}, over the {OPENING_BUDGET_MS} ms budget to open the picker");
+        } else {
+            log::info!("{line}");
+        }
     }
 
     fn line(&self, stage: &str, now_ms: u64) -> String {
@@ -95,6 +101,21 @@ impl PickTrace {
             started_ms: started_ms.parse().ok()?,
         })
     }
+}
+
+const OPENING_BUDGET_MS: u64 = 300;
+const OPENING_STAGES: [&str; 7] = [
+    "picker_spawned",
+    "child_main",
+    "displays",
+    "snapshots_started",
+    "gpui_started",
+    "surface_opened",
+    "first_frame",
+];
+
+fn opening_is_slow(stage: &str, elapsed_ms: u64) -> bool {
+    elapsed_ms > OPENING_BUDGET_MS && OPENING_STAGES.contains(&stage)
 }
 
 fn unix_millis() -> u64 {
@@ -273,7 +294,26 @@ pub fn leftovers() -> Result<Vec<PathBuf>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::PickTrace;
+    use super::{opening_is_slow, PickTrace};
+
+    #[test]
+    fn only_a_stage_that_opens_the_picker_counts_against_the_budget() {
+        let cases = [
+            ("gpui_started", 900, true),
+            ("first_frame", 301, true),
+            ("first_frame", 300, false),
+            ("picker_spawned", 40, false),
+            ("chosen", 5000, false),
+            ("first_buffer", 7000, false),
+        ];
+        for (stage, elapsed_ms, slow) in cases {
+            assert_eq!(
+                opening_is_slow(stage, elapsed_ms),
+                slow,
+                "{stage} {elapsed_ms}"
+            );
+        }
+    }
 
     fn trace(request: u64, started_ms: u64) -> PickTrace {
         PickTrace {
