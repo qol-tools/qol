@@ -28,7 +28,11 @@ pub(super) fn rows(clients: &[Client], own_pid: u32) -> Vec<WindowRow> {
         }
         rows.push(WindowRow {
             xid: client.window,
-            title: client.title.clone(),
+            title: client
+                .title
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
             class: client.class.clone(),
             width: client.width,
             height: client.height,
@@ -177,6 +181,12 @@ mod tests {
                 "thunderbird",
                 "thunderbird · 1280×720",
             ),
+            (
+                client(9, None, "  Inbox\r\n  Drafts ", "mail"),
+                "Inbox Drafts",
+                "mail · 1280×720",
+            ),
+            (client(9, None, " \n ", "mail"), "mail", "mail · 1280×720"),
             (client(9, None, "Untitled", ""), "Untitled", "1280×720"),
         ];
         for (listed, label, expected) in cases {

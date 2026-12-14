@@ -51,7 +51,6 @@ fn caption_strip(tile: &SourceTile, selected: bool, kit: Kit) -> Div {
                 .min_w_0()
                 .overflow_hidden()
                 .text(TextStyle::Name)
-                .whitespace_nowrap()
                 .text_color(rgb(name_ink))
                 .child(tile.label.clone()),
         )
