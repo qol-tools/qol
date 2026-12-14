@@ -74,7 +74,7 @@ fn build_format_map(
     map
 }
 
-pub(super) fn capture_scaled(
+pub(crate) fn capture_scaled(
     targets: &[(usize, SnapshotTarget)],
     max_width: usize,
     max_height: usize,
