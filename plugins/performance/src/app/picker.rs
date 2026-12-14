@@ -5,14 +5,18 @@ use std::time::Duration;
 use qol_process::OwnedProcessTree;
 use qol_sync::Mutex;
 
-use crate::capture_path::{PathError, Pick, Picker, PickerWindow};
+use crate::capture_path::{PathError, Pick, PickTrace, Picker, PickerWindow};
 
 const CANCEL_GRACE: Duration = Duration::from_secs(2);
 
 pub(super) struct ChildPicker;
 
 impl Picker for ChildPicker {
-    fn open(&self, preselect: Option<&str>) -> Result<Box<dyn PickerWindow>, PathError> {
+    fn open(
+        &self,
+        preselect: Option<&str>,
+        trace: PickTrace,
+    ) -> Result<Box<dyn PickerWindow>, PathError> {
         let binary = std::env::current_exe().map_err(|error| {
             PathError::Fault(format!(
                 "the monitor picker cannot start: the plugin binary is not found: {error}"
@@ -20,12 +24,13 @@ impl Picker for ChildPicker {
         })?;
         let mut command = Command::new(binary);
         command
-            .args(pick_args(preselect))
+            .args(pick_args(preselect, trace))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
         let (mut child, tree) = qol_process::spawn_owned(command)
             .map_err(|error| PathError::Fault(format!("the picker did not start: {error}")))?;
+        trace.mark("picker_spawned");
         let stdout = child.stdout.take();
         Ok(Box::new(PickerChild {
             child: Mutex::new(Some((child, tree))),
@@ -76,11 +81,12 @@ impl PickerChild {
     }
 }
 
-fn pick_args(preselect: Option<&str>) -> Vec<&str> {
-    let mut args = vec!["pick"];
+fn pick_args(preselect: Option<&str>, trace: PickTrace) -> Vec<String> {
+    let mut args = vec!["pick".to_owned()];
     if let Some(connector) = preselect {
-        args.extend(["--preselect", connector]);
+        args.extend(["--preselect".to_owned(), connector.to_owned()]);
     }
+    args.extend(["--trace".to_owned(), trace.argument()]);
     args
 }
 
@@ -94,7 +100,7 @@ fn pick_from(printed: &str) -> Pick {
 #[cfg(test)]
 mod tests {
     use super::{pick_args, pick_from};
-    use crate::capture_path::Pick;
+    use crate::capture_path::{Pick, PickTrace};
 
     #[test]
     fn the_picker_answer_is_one_connector_or_nothing() {
@@ -113,12 +119,23 @@ mod tests {
 
     #[test]
     fn the_picker_is_asked_to_preselect_only_a_known_monitor() {
+        let trace = PickTrace {
+            request: 5,
+            started_ms: 1_700_000_000_123,
+        };
         let cases: [(Option<&str>, &[&str]); 2] = [
-            (None, &["pick"]),
-            (Some("DP-2"), &["pick", "--preselect", "DP-2"]),
+            (None, &["pick", "--trace", "5:1700000000123"]),
+            (
+                Some("DP-2"),
+                &["pick", "--preselect", "DP-2", "--trace", "5:1700000000123"],
+            ),
         ];
         for (preselect, args) in cases {
-            assert_eq!(pick_args(preselect), args, "preselect: {preselect:?}");
+            assert_eq!(
+                pick_args(preselect, trace),
+                args,
+                "preselect: {preselect:?}"
+            );
         }
     }
 }

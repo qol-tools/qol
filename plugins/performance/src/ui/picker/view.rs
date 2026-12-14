@@ -1,89 +1,112 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::mpsc::Receiver;
 
 use gpui::prelude::*;
-use gpui::{
-    div, px, rgb, App, Context, CursorStyle, Div, FocusHandle, Focusable, KeyDownEvent,
-    ScrollWheelEvent, Window,
-};
-use qol_gpui::kit::Chip;
+use gpui::{div, App, Context, Entity, FocusHandle, Focusable, SharedString, Window};
+use qol_gpui::command_loop::spawn_receiver_loop;
 use qol_gpui::monitor_frame::MonitorFrame;
-use qol_gpui::scroll_list::{wheel_rows, ScrollList};
-use qol_gpui::scrollbar::ScrollSource;
-use qol_gpui::surface::PanelDragArea;
-use qol_gpui::text::TextStyled;
-use qol_gpui::theme::{TextStyle, SPACE_CELL, SPACE_PAD, SPACE_STACK, SPACE_TIGHT};
-use qol_gpui::Key;
+use qol_gpui::source_grid::{GridEvent, SourceGrid, SourceGroup};
 use qol_windowing::MonitorBounds;
 
-use super::monitors::{self, MonitorRow, ROW_HEIGHT};
-use crate::capture_path::Pick;
+use super::monitors::{self, MonitorRow};
+use super::previews::Preview;
+use super::{mark, HEADING};
+use crate::capture_path::{Pick, PickTrace};
 
-const HEADING: &str = "share a screen";
-const COLOPHON: &str = "the monitor the app will see.";
+pub(super) struct PickerInit {
+    pub(super) rows: Vec<MonitorRow>,
+    pub(super) group: SourceGroup,
+    pub(super) selected: SharedString,
+    pub(super) answer: Rc<RefCell<Option<Pick>>>,
+    pub(super) trace: Option<PickTrace>,
+    pub(super) previews: Receiver<Preview>,
+}
 
 pub(super) struct PickerView {
+    grid: Entity<SourceGrid>,
     rows: Vec<MonitorRow>,
-    list: ScrollList,
-    last_shared: Option<usize>,
+    selected: Option<String>,
     answer: Rc<RefCell<Option<Pick>>>,
     frame: Option<MonitorFrame>,
     framed: Option<MonitorBounds>,
-    focus_handle: FocusHandle,
+    trace: Option<PickTrace>,
+    rendered: bool,
+    previewed: bool,
 }
 
 impl PickerView {
-    pub(super) fn new(
-        rows: Vec<MonitorRow>,
-        selected: usize,
-        last_shared: Option<usize>,
-        answer: Rc<RefCell<Option<Pick>>>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub(super) fn new(init: PickerInit, cx: &mut Context<Self>) -> Self {
         cx.on_release(|_view, cx| cx.quit()).detach();
-        let mut list = ScrollList::new(monitors::ROWS_SHOWN_AT_MOST);
-        list.selected = selected;
-        list.sync(rows.len());
+        let selected = init.selected.clone();
+        let grid =
+            cx.new(|cx| SourceGrid::new(HEADING.into(), vec![init.group], Some(selected), cx));
+        cx.subscribe(&grid, |this, _grid, event: &GridEvent, cx| {
+            this.on_grid(event, cx)
+        })
+        .detach();
+        let view = cx.weak_entity();
+        spawn_receiver_loop(cx, init.previews, move |app, preview: Preview| {
+            let _ = view.update(app, |view, cx| view.set_preview(preview, cx));
+        });
         Self {
-            rows,
-            list,
-            last_shared,
-            answer,
+            grid,
+            rows: init.rows,
+            selected: Some(init.selected.to_string()),
+            answer: init.answer,
             frame: None,
             framed: None,
-            focus_handle: cx.focus_handle(),
+            trace: init.trace,
+            rendered: false,
+            previewed: false,
         }
     }
 
-    fn choose(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(row) = self.rows.get(index) else {
-            return;
-        };
-        let pick = Pick::Chosen(row.connector.clone());
-        self.finish(pick, cx);
+    fn on_grid(&mut self, event: &GridEvent, cx: &mut Context<Self>) {
+        match event {
+            GridEvent::Selected(id) => {
+                self.selected = id.as_ref().map(|id| id.to_string());
+                cx.notify();
+            }
+            GridEvent::Chose(id) => self.finish(Pick::Chosen(id.to_string()), cx),
+            GridEvent::Cancelled => self.finish(Pick::Cancelled, cx),
+        }
     }
 
     fn finish(&mut self, pick: Pick, cx: &mut Context<Self>) {
+        match &pick {
+            Pick::Chosen(_) => mark(self.trace, "chosen"),
+            Pick::Cancelled => mark(self.trace, "cancelled"),
+        }
         self.answer.borrow_mut().replace(pick);
         self.frame = None;
         cx.quit();
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.finish(Pick::Cancelled, cx),
-            "enter" => self.choose(self.list.selected, cx),
-            "up" => self.list.move_up(),
-            "down" => self.list.move_down(self.rows.len()),
-            "home" => self.list.selected = 0,
-            "end" => self.list.selected = self.rows.len().saturating_sub(1),
-            _ => return,
+    fn set_preview(&mut self, preview: Preview, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.get(preview.index) else {
+            return;
+        };
+        let Some(image) =
+            qol_gpui::image::render_image(preview.pixels, preview.width, preview.height)
+        else {
+            return;
+        };
+        if !self.previewed {
+            self.previewed = true;
+            mark(self.trace, "first_preview");
         }
-        cx.notify();
+        let connector = row.connector.clone();
+        self.grid
+            .update(cx, |grid, cx| grid.set_preview(&connector, image, cx));
     }
 
     fn reconcile_frame(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.rows.get(self.list.selected).map(|row| row.bounds);
+        let wanted = self
+            .selected
+            .as_deref()
+            .and_then(|connector| monitors::bounds_of(&self.rows, connector))
+            .copied();
         if wanted == self.framed {
             return;
         }
@@ -113,138 +136,21 @@ impl PickerView {
             log::warn!("the picker works without its monitor frame: {error:#}");
         }
     }
-
-    fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let kit = qol_gpui::kit::kit();
-        let total = self.rows.len();
-        let range = self.list.visible_range(total);
-        let rows: Vec<_> = range
-            .clone()
-            .map(|index| {
-                div()
-                    .id(("qol-performance-monitor", index))
-                    .cursor(CursorStyle::PointingHand)
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx)))
-                    .child(monitor_row(
-                        &self.rows[index],
-                        index == self.list.selected,
-                        Some(index) == self.last_shared,
-                    ))
-            })
-            .collect();
-        div()
-            .id("qol-performance-monitors")
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
-                let rows = wheel_rows(&event.delta, ROW_HEIGHT);
-                this.list.wheel_by(rows, this.rows.len());
-                cx.notify();
-            }))
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .py(px(SPACE_TIGHT))
-            .children(rows)
-            .child(kit.scroll_cue(
-                "qol-performance-monitors-bar",
-                ScrollSource::window(
-                    range.start,
-                    range.len(),
-                    total,
-                    cx.listener(|this, at: &f32, _, cx| {
-                        this.list.seek(*at, this.rows.len());
-                        cx.notify();
-                    }),
-                ),
-                kit.grounds.pane,
-            ))
-    }
-
-    fn render_hints(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let kit = qol_gpui::kit::kit();
-        kit.hint_bar()
-            .child(kit.hint_button(
-                "qol-performance-share",
-                Key::ENTER,
-                "share",
-                cx.listener(|this, _, _, cx| this.choose(this.list.selected, cx)),
-            ))
-            .child(kit.hint(Key::UP_DOWN, "move"))
-            .child(kit.hint_button(
-                "qol-performance-cancel",
-                Key::ESC,
-                "cancel",
-                cx.listener(|this, _, _, cx| this.finish(Pick::Cancelled, cx)),
-            ))
-    }
-}
-
-fn monitor_row(row: &MonitorRow, selected: bool, last_shared: bool) -> Div {
-    let kit = qol_gpui::kit::kit();
-    let ground = kit.highlight_ground(selected);
-    let line = div()
-        .flex_none()
-        .h(px(ROW_HEIGHT))
-        .px(px(SPACE_PAD))
-        .flex()
-        .items_center()
-        .gap(px(SPACE_CELL))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(SPACE_STACK))
-                .child(
-                    div()
-                        .text(TextStyle::ListName)
-                        .text_color(rgb(ground.ink))
-                        .child(row.connector.clone()),
-                )
-                .child(
-                    div()
-                        .text(TextStyle::Detail)
-                        .text_color(rgb(ground.soft))
-                        .child(monitors::detail(row)),
-                ),
-        )
-        .children(
-            monitors::tags(row, last_shared)
-                .into_iter()
-                .map(|tag| kit.chip(Chip::Tag(tag.into()), ground)),
-        );
-    kit.highlight(line, selected)
 }
 
 impl Focusable for PickerView {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus_handle.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.grid.focus_handle(cx)
     }
 }
 
 impl Render for PickerView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.list.max_visible = monitors::rows_that_fit(f32::from(window.viewport_size().height));
-        self.list.sync(self.rows.len());
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.rendered {
+            self.rendered = true;
+            mark(self.trace, "first_frame");
+        }
         self.reconcile_frame(cx);
-        let kit = qol_gpui::kit::kit();
-        kit.window()
-            .id("qol-performance-picker")
-            .track_focus(&self.focus_handle)
-            .flex()
-            .flex_col()
-            .text_color(rgb(kit.grounds.pane.ink))
-            .on_key_down(
-                cx.listener(|this, event: &KeyDownEvent, _window, cx| this.on_key(event, cx)),
-            )
-            .child(
-                kit.heading(HEADING, Some(COLOPHON.into()))
-                    .panel_drag_area(),
-            )
-            .child(self.render_list(cx))
-            .child(self.render_hints(cx))
+        div().size_full().child(self.grid.clone())
     }
 }

@@ -8,6 +8,7 @@ pub mod focus;
 mod geometry;
 mod ops;
 pub mod platform;
+pub mod snapshot;
 mod window_id;
 
 pub mod display;

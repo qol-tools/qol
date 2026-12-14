@@ -1,6 +1,7 @@
 use std::fmt;
 
 use super::capture::{Capture, CaptureError, CursorMode, LoadError};
+use crate::capture_path::PickTrace;
 use ffi::Api;
 use session::Session;
 use wakeups::Wakeups;
@@ -74,12 +75,13 @@ impl std::error::Error for StreamError {}
 pub(crate) fn publish(
     connector: &str,
     cursor: CursorMode,
+    trace: Option<PickTrace>,
     on_node: &mut dyn FnMut(u32),
 ) -> Result<(), StreamError> {
     let wakeups = Wakeups::open()?;
     let api = Api::load()?;
     let capture = Capture::open(connector, cursor)?;
-    let mut session = Session::start(api, capture, connector)?;
+    let mut session = Session::start(api, capture, connector, trace)?;
     session.run(&wakeups, on_node)
 }
 

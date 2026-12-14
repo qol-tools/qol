@@ -1,11 +1,12 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use qol_sync::Mutex;
 
-use crate::capture_path::{Pick, Picker, PickerWindow, Share, ShareEnded};
+use crate::capture_path::{Pick, PickTrace, Picker, PickerWindow, Share, ShareEnded};
 use crate::start::ShareOutcome;
 
 pub(crate) use child::{Capture, ChildLauncher, Launcher};
@@ -22,6 +23,12 @@ mod state;
 const NODE_DEADLINE: Duration = Duration::from_secs(20);
 const SESSION_INTERFACE: &str = "org.freedesktop.impl.portal.Session";
 const CLOSED_SIGNAL: &str = "Closed";
+
+static REQUESTS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn begin_request() -> PickTrace {
+    PickTrace::begin(REQUESTS.fetch_add(1, Ordering::Relaxed))
+}
 
 pub(crate) trait Displays: Send + Sync {
     fn screens(&self) -> Option<Vec<Screen>>;
@@ -42,6 +49,7 @@ struct Inner {
     pickers: HashMap<String, Arc<dyn PickerWindow>>,
     captures: HashMap<String, Arc<dyn Capture>>,
     repliers: HashMap<String, Replier<Answer>>,
+    traces: HashMap<String, PickTrace>,
 }
 
 enum Action {
@@ -49,11 +57,13 @@ enum Action {
         session: String,
         request: String,
         preselect: Option<String>,
+        trace: Option<PickTrace>,
     },
     Cancel(Arc<dyn PickerWindow>),
     Launch {
         session: String,
         share: Share,
+        trace: Option<PickTrace>,
     },
     Stop(Arc<dyn Capture>),
     Reply(Replier<Answer>, Answer),
@@ -89,7 +99,9 @@ impl Supervisor {
     }
 
     pub(crate) fn forget(&self, session: &str) {
-        self.inner.lock().sessions.forget(session);
+        let mut inner = self.inner.lock();
+        inner.sessions.forget(session);
+        inner.traces.remove(session);
     }
 
     pub(crate) fn select(
@@ -104,12 +116,14 @@ impl Supervisor {
         self: &Arc<Self>,
         session: &str,
         request: &str,
+        trace: PickTrace,
     ) -> Result<Reply<Answer>, Refusal> {
         let (replier, reply) = reply::reply();
         let actions = {
             let mut inner = self.inner.lock();
             let effects = inner.sessions.start(session, request)?;
             inner.repliers.insert(request.to_owned(), replier);
+            inner.traces.insert(session.to_owned(), trace);
             inner.settle(effects)
         };
         self.act(actions);
@@ -164,8 +178,13 @@ impl Supervisor {
                     session,
                     request,
                     preselect,
-                } => self.open(session, request, preselect),
-                Action::Launch { session, share } => self.launch(session, share),
+                    trace,
+                } => self.open(session, request, preselect, trace),
+                Action::Launch {
+                    session,
+                    share,
+                    trace,
+                } => self.launch(session, share, trace),
                 Action::Cancel(window) => {
                     ending.extend(spawn("picker-cancel", move || window.cancel()))
                 }
@@ -188,11 +207,17 @@ impl Supervisor {
         ending
     }
 
-    fn open(self: &Arc<Self>, session: String, request: String, preselect: Option<String>) {
+    fn open(
+        self: &Arc<Self>,
+        session: String,
+        request: String,
+        preselect: Option<String>,
+        trace: Option<PickTrace>,
+    ) {
         let supervisor = self.clone();
         let (failed_session, failed_request) = (session.clone(), request.clone());
         let spawned = spawn("picker", move || {
-            supervisor.pick(&session, &request, preselect.as_deref())
+            supervisor.pick(&session, &request, preselect.as_deref(), trace)
         });
         if spawned.is_none() {
             self.transition(|sessions| {
@@ -201,8 +226,15 @@ impl Supervisor {
         }
     }
 
-    fn pick(self: &Arc<Self>, session: &str, request: &str, preselect: Option<&str>) {
-        let window: Arc<dyn PickerWindow> = match self.picker.open(preselect) {
+    fn pick(
+        self: &Arc<Self>,
+        session: &str,
+        request: &str,
+        preselect: Option<&str>,
+        trace: Option<PickTrace>,
+    ) {
+        let trace = trace.unwrap_or_else(begin_request);
+        let window: Arc<dyn PickerWindow> = match self.picker.open(preselect, trace) {
             Ok(window) => Arc::from(window),
             Err(error) => {
                 log::warn!("{error}");
@@ -214,7 +246,9 @@ impl Supervisor {
             window.cancel();
             return;
         }
-        let outcome = self.outcome(window.wait());
+        let answered = window.wait();
+        trace.mark("picker_answered");
+        let outcome = self.outcome(answered);
         self.inner.lock().pickers.remove(session);
         self.transition(|sessions| sessions.picked(session, request, outcome));
     }
@@ -252,17 +286,22 @@ impl Supervisor {
             .find(|screen| screen.connector == connector)
     }
 
-    fn launch(self: &Arc<Self>, session: String, share: Share) {
+    fn launch(self: &Arc<Self>, session: String, share: Share, trace: Option<PickTrace>) {
         let supervisor = self.clone();
         let failed = session.clone();
-        if spawn("capture", move || supervisor.capture(&session, &share)).is_none() {
+        let work = move || supervisor.capture(&session, &share, trace);
+        if spawn("capture", work).is_none() {
             self.transition(|sessions| sessions.capture_ended(&failed));
         }
     }
 
-    fn capture(self: &Arc<Self>, session: &str, share: &Share) {
-        let capture: Arc<dyn Capture> = match self.launcher.launch(share) {
-            Ok(capture) => Arc::from(capture),
+    fn capture(self: &Arc<Self>, session: &str, share: &Share, trace: Option<PickTrace>) {
+        let trace = trace.unwrap_or_else(begin_request);
+        let capture: Arc<dyn Capture> = match self.launcher.launch(share, trace) {
+            Ok(capture) => {
+                trace.mark("capture_launched");
+                Arc::from(capture)
+            }
             Err(error) => {
                 log::warn!("{error}");
                 self.transition(|sessions| sessions.capture_ended(session));
@@ -275,6 +314,7 @@ impl Supervisor {
         }
         self.watch_node_deadline(session, &capture);
         if let Some(node) = capture.next_node() {
+            trace.mark("node");
             self.transition(|sessions| sessions.node(session, node));
         }
         capture.wait_end();
@@ -352,19 +392,33 @@ impl Inner {
                 session,
                 request,
                 preselect,
-            } => Some(Action::Open {
-                session,
-                request,
-                preselect,
-            }),
+            } => {
+                let trace = self.traces.get(&session).copied();
+                Some(Action::Open {
+                    session,
+                    request,
+                    preselect,
+                    trace,
+                })
+            }
             Effect::ClosePicker { session } => self.pickers.remove(&session).map(Action::Cancel),
-            Effect::Launch { session, share } => Some(Action::Launch { session, share }),
+            Effect::Launch { session, share } => {
+                let trace = self.traces.remove(&session);
+                Some(Action::Launch {
+                    session,
+                    share,
+                    trace,
+                })
+            }
             Effect::StopCapture { session } => self.captures.remove(&session).map(Action::Stop),
             Effect::Answer { request, answer } => self
                 .repliers
                 .remove(&request)
                 .map(|replier| Action::Reply(replier, answer)),
-            Effect::Closed { session } => Some(Action::Closed(session)),
+            Effect::Closed { session } => {
+                self.traces.remove(&session);
+                Some(Action::Closed(session))
+            }
             Effect::Counted(outcome) => Some(Action::Counted(outcome)),
         }
     }

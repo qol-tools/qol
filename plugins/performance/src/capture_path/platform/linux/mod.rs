@@ -5,8 +5,8 @@ use qol_host_defaults::xdg::{desktops_from, XdgDirs};
 use qol_platform::{LinuxDisplayBackend, Os};
 
 use crate::capture_path::{
-    Cursor, DisplayChanges, Frames, PathError, Picker, Portal, Provider, Refusal, Report, Session,
-    Share, ShareEnded, Shims,
+    Cursor, DisplayChanges, Frames, PathError, PickTrace, Picker, Portal, Provider, Refusal,
+    Report, Session, Share, ShareEnded, Shims,
 };
 
 use backends::x11_pixmap::capture::CursorMode;
@@ -157,12 +157,16 @@ pub(crate) fn serve(
     portal::serve(picker, changes, ended)
 }
 
-pub(crate) fn stream(share: &Share, on_node: &mut dyn FnMut(u32)) -> Result<(), PathError> {
+pub(crate) fn stream(
+    share: &Share,
+    trace: Option<PickTrace>,
+    on_node: &mut dyn FnMut(u32),
+) -> Result<(), PathError> {
     let cursor = match share.cursor {
         Cursor::Hidden => CursorMode::Hidden,
         Cursor::Embedded => CursorMode::Embedded,
     };
-    pipewire::publish(&share.monitor, cursor, on_node).map_err(PathError::from)
+    pipewire::publish(&share.monitor, cursor, trace, on_node).map_err(PathError::from)
 }
 
 pub(crate) fn support() -> Result<&'static str, String> {

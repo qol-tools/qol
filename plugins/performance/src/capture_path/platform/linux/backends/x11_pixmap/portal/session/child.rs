@@ -5,13 +5,13 @@ use std::time::Duration;
 use qol_process::OwnedProcessTree;
 use qol_sync::Mutex;
 
-use crate::capture_path::{Cursor, PathError, Share};
+use crate::capture_path::{Cursor, PathError, PickTrace, Share};
 
 const STOP_GRACE: Duration = Duration::from_secs(2);
 const NODE_PREFIX: &str = "node ";
 
 pub(crate) trait Launcher: Send + Sync {
-    fn launch(&self, share: &Share) -> Result<Box<dyn Capture>, PathError>;
+    fn launch(&self, share: &Share, trace: PickTrace) -> Result<Box<dyn Capture>, PathError>;
 }
 
 pub(crate) trait Capture: Send + Sync {
@@ -23,13 +23,13 @@ pub(crate) trait Capture: Send + Sync {
 pub(crate) struct ChildLauncher;
 
 impl Launcher for ChildLauncher {
-    fn launch(&self, share: &Share) -> Result<Box<dyn Capture>, PathError> {
+    fn launch(&self, share: &Share, trace: PickTrace) -> Result<Box<dyn Capture>, PathError> {
         let binary = std::env::current_exe().map_err(|error| {
             PathError::Fault(format!("the qol-performance binary is not found: {error}"))
         })?;
         let mut command = Command::new(binary);
         command
-            .args(capture_args(share))
+            .args(capture_args(share, trace))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
@@ -123,12 +123,20 @@ fn drain(reader: &mut BufReader<ChildStdout>) {
     }
 }
 
-fn capture_args(share: &Share) -> [&str; 5] {
+fn capture_args(share: &Share, trace: PickTrace) -> Vec<String> {
     let cursor = match share.cursor {
         Cursor::Hidden => "hidden",
         Cursor::Embedded => "embedded",
     };
-    ["capture", "--monitor", &share.monitor, "--cursor", cursor]
+    vec![
+        "capture".to_owned(),
+        "--monitor".to_owned(),
+        share.monitor.clone(),
+        "--cursor".to_owned(),
+        cursor.to_owned(),
+        "--trace".to_owned(),
+        trace.argument(),
+    ]
 }
 
 fn node_of(line: &str) -> Option<u32> {
@@ -138,7 +146,7 @@ fn node_of(line: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::{capture_args, node_of};
-    use crate::capture_path::{Cursor, Share};
+    use crate::capture_path::{Cursor, PickTrace, Share};
 
     #[test]
     fn only_a_node_line_names_the_node() {
@@ -166,20 +174,40 @@ mod tests {
             (
                 Cursor::Hidden,
                 "DP-2",
-                ["capture", "--monitor", "DP-2", "--cursor", "hidden"],
+                [
+                    "capture",
+                    "--monitor",
+                    "DP-2",
+                    "--cursor",
+                    "hidden",
+                    "--trace",
+                    "9:1700000000123",
+                ],
             ),
             (
                 Cursor::Embedded,
                 "HDMI-0",
-                ["capture", "--monitor", "HDMI-0", "--cursor", "embedded"],
+                [
+                    "capture",
+                    "--monitor",
+                    "HDMI-0",
+                    "--cursor",
+                    "embedded",
+                    "--trace",
+                    "9:1700000000123",
+                ],
             ),
         ];
+        let trace = PickTrace {
+            request: 9,
+            started_ms: 1_700_000_000_123,
+        };
         for (cursor, monitor, args) in cases {
             let share = Share {
                 monitor: monitor.to_owned(),
                 cursor,
             };
-            assert_eq!(capture_args(&share), args, "share: {share:?}");
+            assert_eq!(capture_args(&share, trace), args, "share: {share:?}");
         }
     }
 }

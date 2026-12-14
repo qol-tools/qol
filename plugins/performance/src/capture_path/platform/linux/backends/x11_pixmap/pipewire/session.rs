@@ -15,6 +15,7 @@ use super::pod;
 use super::state::{Flow, StateChange, Step};
 use super::wakeups::Wakeups;
 use super::StreamError;
+use crate::capture_path::PickTrace;
 
 const MEDIA_CLASS: (&CStr, &CStr) = (c"media.class", c"Video/Source");
 const NODE_NAME: &CStr = c"node.name";
@@ -236,6 +237,7 @@ pub(super) struct Session {
     stream: *mut Stream,
     entered: bool,
     sequence: u64,
+    first_buffer: Option<PickTrace>,
     ticks: Ticks,
 }
 
@@ -244,6 +246,7 @@ impl Session {
         api: Api,
         capture: Capture,
         description: &str,
+        trace: Option<PickTrace>,
     ) -> Result<Self, StreamError> {
         // SAFETY: pw_init accepts null arguments and is balanced by pw_deinit in drop.
         unsafe { (api.init)(std::ptr::null_mut(), std::ptr::null_mut()) };
@@ -264,6 +267,7 @@ impl Session {
             stream: std::ptr::null_mut(),
             entered: false,
             sequence: 0,
+            first_buffer: trace,
             ticks: Ticks::default(),
         };
         session.connect(description, layout)?;
@@ -500,6 +504,11 @@ impl Session {
                 call: "pw_stream_queue_buffer",
                 code: queued,
             });
+        }
+        if self.sequence > 0 {
+            if let Some(trace) = self.first_buffer.take() {
+                trace.mark("first_buffer");
+            }
         }
         // SAFETY: the stream is live.
         if unsafe { (self.api.stream_is_driving)(self.stream) } {

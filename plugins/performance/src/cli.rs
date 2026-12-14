@@ -11,7 +11,9 @@ use qol_platform::Os;
 use serde_json::json;
 
 use crate::apps::{self, AppRow};
-use crate::capture_path::{self, Cursor, Frames, Pick, Provider, Refusal, Report, Session, Share};
+use crate::capture_path::{
+    self, Cursor, Frames, Pick, PickTrace, Provider, Refusal, Report, Session, Share,
+};
 use crate::host_change::{self, ChangeState};
 use crate::start::{self, StartRequest};
 use crate::{PLUGIN_ID, VERSION};
@@ -27,6 +29,7 @@ const REPORT_CHECK: &str = "capture_path";
 const REFUSAL_CHECK: &str = "claim_refusal";
 const LAUNCHER_CHECK: &str = "system_launchers";
 const REAL_FLAG: &str = "--real";
+const TRACE_FLAG: &str = "--trace";
 const START_USAGE: &str = "start takes <command> [--real <path>] -- <args>";
 
 pub fn exit_code(args: Vec<OsString>) -> ExitCode {
@@ -67,12 +70,19 @@ fn capture_command() -> Command {
     Command::new("capture")
         .about("Stream one monitor over PipeWire for a portal share.")
         .usage(format!(
-            "{PLUGIN_ID} capture --monitor <connector> --cursor <hidden|embedded>"
+            "{PLUGIN_ID} capture --monitor <connector> --cursor <hidden|embedded> \
+             [--trace <request>:<started_ms>]"
         ))
         .detail(
             "The daemon's ScreenCast portal starts it once per share. --monitor names the \
              connector, such as DP-1. --cursor hidden leaves the pointer out of the frames, \
              embedded draws it in. It streams until stdin closes or it gets SIGTERM.",
+        )
+        .detail(
+            "--trace <request>:<started_ms> is passed by the daemon so the share's timing lines \
+             in the log carry the same request number; <started_ms> is the Unix time in \
+             milliseconds when the portal start call arrived. Without it the capture logs no \
+             timing lines. It is not meant to be typed.",
         )
         .detail(
             "Frames are copied on the graphics card from the monitor into X pixmaps and handed \
@@ -88,12 +98,20 @@ fn capture_command() -> Command {
 fn pick_command() -> Command {
     Command::new("pick")
         .about("Show the monitor picker and print the monitor chosen.")
-        .usage(format!("{PLUGIN_ID} pick [--preselect <connector>]"))
+        .usage(format!(
+            "{PLUGIN_ID} pick [--preselect <connector>] [--trace <request>:<started_ms>]"
+        ))
         .detail(
             "The daemon starts it when an app asks to share the screen. It lists the connected \
              monitors on the active monitor; up and down move, Enter shares the highlighted \
              monitor and Escape cancels. --preselect marks the monitor the picker offers first, \
              else the primary monitor is offered.",
+        )
+        .detail(
+            "--trace <request>:<started_ms> is passed by the daemon so the share's timing lines \
+             in the log carry the same request number; <started_ms> is the Unix time in \
+             milliseconds when the portal start call arrived. Without it the picker logs no \
+             timing lines. It is not meant to be typed.",
         )
         .output("Prints the chosen connector, or nothing when the picker is cancelled.")
         .exit_behavior(
@@ -186,14 +204,15 @@ fn version_line() -> String {
 }
 
 fn run_capture(args: &[String], sink: &mut dyn OutputSink) -> u8 {
-    let share = match parse_share(args) {
-        Ok(share) => share,
+    let parsed = split_trace(args).and_then(|(rest, trace)| Ok((parse_share(&rest)?, trace)));
+    let (share, trace) = match parsed {
+        Ok(parsed) => parsed,
         Err(problem) => {
             sink.stderr(&format!("{problem}\n"));
             return EXIT_USAGE;
         }
     };
-    let streamed = capture_path::stream(&share, &mut |node| sink.stdout(&node_line(node)));
+    let streamed = capture_path::stream(&share, trace, &mut |node| sink.stdout(&node_line(node)));
     match streamed {
         Ok(()) => EXIT_SUCCESS,
         Err(error) => {
@@ -249,14 +268,37 @@ fn flag_value<'a>(flag: &str, value: Option<&'a String>) -> Result<&'a str, Stri
 }
 
 fn run_pick(args: &[String]) -> Result<Execution> {
-    let preselect = match parse_preselect(args) {
-        Ok(preselect) => preselect,
+    let parsed = split_trace(args).and_then(|(rest, trace)| Ok((parse_preselect(&rest)?, trace)));
+    let (preselect, trace) = match parsed {
+        Ok(parsed) => parsed,
         Err(problem) => return Ok(Execution::usage(problem)),
     };
-    Ok(match crate::ui::picker::pick(preselect.as_deref())? {
-        Pick::Chosen(connector) => Execution::success(format!("{connector}\n")),
-        Pick::Cancelled => Execution::success(""),
-    })
+    Ok(
+        match crate::ui::picker::pick(preselect.as_deref(), trace)? {
+            Pick::Chosen(connector) => Execution::success(format!("{connector}\n")),
+            Pick::Cancelled => Execution::success(""),
+        },
+    )
+}
+
+fn split_trace(args: &[String]) -> Result<(Vec<String>, Option<PickTrace>), String> {
+    let mut rest = Vec::with_capacity(args.len());
+    let mut trace = None;
+    let mut remaining = args.iter();
+    while let Some(arg) = remaining.next() {
+        if arg != TRACE_FLAG {
+            rest.push(arg.clone());
+            continue;
+        }
+        let value = flag_value(arg, remaining.next())?;
+        let parsed = PickTrace::parse(value).ok_or_else(|| {
+            format!("{TRACE_FLAG} takes <request>:<started_ms> as numbers, not `{value}`")
+        })?;
+        if trace.replace(parsed).is_some() {
+            return Err(format!("{TRACE_FLAG} is given once"));
+        }
+    }
+    Ok((rest, trace))
 }
 
 fn parse_preselect(args: &[String]) -> Result<Option<String>, String> {
@@ -846,6 +888,47 @@ mod tests {
         ];
         for (args, expected) in cases {
             assert_eq!(parse_preselect(&strings(args)), expected, "args: {args:?}");
+        }
+    }
+
+    #[test]
+    fn the_trace_flag_is_taken_out_before_the_other_flags_are_read() {
+        let trace = |request, started_ms| {
+            Some(PickTrace {
+                request,
+                started_ms,
+            })
+        };
+        let cases: [(&[&str], Result<(Vec<String>, Option<PickTrace>), String>); 8] = [
+            (&[], Ok((vec![], None))),
+            (
+                &["--trace", "7:1700000000123"],
+                Ok((vec![], trace(7, 1_700_000_000_123))),
+            ),
+            (
+                &["--preselect", "DP-2", "--trace", "0:0"],
+                Ok((strings(&["--preselect", "DP-2"]), trace(0, 0))),
+            ),
+            (
+                &["--trace", "3:9", "--monitor", "DP-1"],
+                Ok((strings(&["--monitor", "DP-1"]), trace(3, 9))),
+            ),
+            (&["--trace"], Err("--trace needs a value".into())),
+            (
+                &["--trace", "--monitor"],
+                Err("--trace needs a value".into()),
+            ),
+            (
+                &["--trace", "seven"],
+                Err("--trace takes <request>:<started_ms> as numbers, not `seven`".into()),
+            ),
+            (
+                &["--trace", "1:2", "--trace", "3:4"],
+                Err("--trace is given once".into()),
+            ),
+        ];
+        for (args, expected) in cases {
+            assert_eq!(split_trace(&strings(args)), expected, "args: {args:?}");
         }
     }
 

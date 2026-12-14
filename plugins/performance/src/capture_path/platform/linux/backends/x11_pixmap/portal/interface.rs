@@ -10,10 +10,12 @@ use super::options::{
     empty_reply, reply_of, selected_cursor, Vardict, CURSOR_EMBEDDED, CURSOR_HIDDEN,
     RESPONSE_OTHER, RESPONSE_SUCCESS, SOURCE_MONITOR,
 };
-use super::session::{Answer, Supervisor};
+use super::session::{begin_request, Answer, Supervisor};
 
 const BACKEND_VERSION: u32 = 4;
 const SESSION_VERSION: u32 = 1;
+const TYPES_OPTION: &str = "types";
+const CURSOR_MODE_OPTION: &str = "cursor_mode";
 
 pub(super) struct ScreenCast {
     supervisor: Arc<Supervisor>,
@@ -38,6 +40,14 @@ impl ScreenCast {
             supervisor,
             callers: Arc::new(callers),
         }
+    }
+}
+
+fn requested(options: &Vardict, key: &str) -> String {
+    match options.get(key).map(u32::try_from) {
+        Some(Ok(value)) => value.to_string(),
+        Some(Err(_)) => "malformed".to_owned(),
+        None => "unset".to_owned(),
     }
 }
 
@@ -86,6 +96,11 @@ impl ScreenCast {
     ) -> fdo::Result<(u32, Vardict)> {
         self.callers.admit(connection, &header).await?;
         let session = session_handle.as_str();
+        log::info!(
+            "SelectSources asks for types={} cursor_mode={}",
+            requested(&options, TYPES_OPTION),
+            requested(&options, CURSOR_MODE_OPTION)
+        );
         let cursor = match selected_cursor(&options) {
             Ok(cursor) => cursor,
             Err(unserved) => {
@@ -115,6 +130,8 @@ impl ScreenCast {
         #[zbus(connection)] connection: &Connection,
         #[zbus(object_server)] server: &ObjectServer,
     ) -> fdo::Result<(u32, Vardict)> {
+        let trace = begin_request();
+        trace.mark("portal_start");
         self.callers.admit(connection, &header).await?;
         let request = handle.as_str();
         let session = session_handle.as_str();
@@ -130,7 +147,7 @@ impl ScreenCast {
                 false
             }
         };
-        let answer = match self.supervisor.start(session, request) {
+        let answer = match self.supervisor.start(session, request, trace) {
             Ok(reply) => reply.await.unwrap_or(Answer::Failed),
             Err(refusal) => {
                 log::warn!("Start for {session} was refused: {refusal:?}");

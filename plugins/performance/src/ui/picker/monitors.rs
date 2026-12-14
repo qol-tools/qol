@@ -1,9 +1,11 @@
-use qol_gpui::theme::{HEIGHT_BAND, HEIGHT_HINT_BAR, LINE, LIST_ENTRY_HEIGHTS, SPACE_TIGHT};
+use gpui::SharedString;
+use qol_gpui::source_grid::{GroupLayout, SourceGroup, SourceTile, TileRect};
+use qol_windowing::snapshot::SnapshotTarget;
 use qol_windowing::{DisplaySnapshot, MonitorBounds};
 
-pub(super) const ROW_HEIGHT: f32 = LIST_ENTRY_HEIGHTS[2];
-pub(super) const ROWS_SHOWN_AT_MOST: usize = 6;
-const CHROME_HEIGHT: f32 = HEIGHT_BAND + HEIGHT_HINT_BAR + 2.0 * SPACE_TIGHT + 2.0 * LINE;
+pub(super) const GROUP_TITLE: &str = "Screens";
+pub(super) const GROUP_EMPTY: &str = "No screen is connected";
+pub(super) const PRIMARY_CAPTION: &str = "Primary";
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct MonitorRow {
@@ -53,35 +55,62 @@ pub(super) fn first_selected(rows: &[MonitorRow], preselect: Option<&str>) -> us
 
 pub(super) fn detail(row: &MonitorRow) -> String {
     let size = format!(
-        "{}x{}",
+        "{}×{}",
         row.bounds.width.round() as i64,
         row.bounds.height.round() as i64
     );
     match row.refresh_hz {
-        Some(hz) => format!("{size} · {hz} Hz"),
-        None => size,
+        Some(hz) => format!("{} · {size} · {hz} Hz", row.connector),
+        None => format!("{} · {size}", row.connector),
     }
 }
 
-pub(super) fn tags(row: &MonitorRow, last_shared: bool) -> Vec<&'static str> {
-    let mut tags = Vec::new();
-    if last_shared {
-        tags.push("last shared");
-    }
-    if row.primary {
-        tags.push("primary");
-    }
-    tags
+pub(super) fn bounds_of<'a>(rows: &'a [MonitorRow], connector: &str) -> Option<&'a MonitorBounds> {
+    rows.iter()
+        .find(|row| row.connector == connector)
+        .map(|row| &row.bounds)
 }
 
-pub(super) fn window_height(count: usize) -> f32 {
-    CHROME_HEIGHT + count.clamp(1, ROWS_SHOWN_AT_MOST) as f32 * ROW_HEIGHT
+pub(super) fn tile(row: &MonitorRow) -> SourceTile {
+    SourceTile {
+        id: SharedString::from(row.connector.clone()),
+        label: SharedString::from(row.connector.clone()),
+        caption: row.primary.then(|| SharedString::from(PRIMARY_CAPTION)),
+        detail: SharedString::from(detail(row)),
+        bounds: Some(TileRect {
+            x: row.bounds.x,
+            y: row.bounds.y,
+            width: row.bounds.width,
+            height: row.bounds.height,
+        }),
+        icon: None,
+        preview: None,
+    }
 }
 
-pub(super) fn rows_that_fit(window_height: f32) -> usize {
-    (((window_height - CHROME_HEIGHT) / ROW_HEIGHT)
-        .floor()
-        .max(1.0)) as usize
+pub(super) fn group(rows: &[MonitorRow]) -> SourceGroup {
+    SourceGroup {
+        title: GROUP_TITLE.into(),
+        layout: GroupLayout::Arranged,
+        tiles: rows.iter().map(tile).collect(),
+        empty: GROUP_EMPTY.into(),
+    }
+}
+
+pub(super) fn snapshot_target(row: &MonitorRow) -> SnapshotTarget {
+    SnapshotTarget::Area {
+        x: row.bounds.x.round() as i32,
+        y: row.bounds.y.round() as i32,
+        width: row.bounds.width.round().max(1.0) as u32,
+        height: row.bounds.height.round().max(1.0) as u32,
+    }
+}
+
+pub(super) fn preview_targets(rows: &[MonitorRow]) -> Vec<(usize, SnapshotTarget)> {
+    rows.iter()
+        .enumerate()
+        .map(|(index, row)| (index, snapshot_target(row)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -188,46 +217,105 @@ mod tests {
     }
 
     #[test]
-    fn a_row_names_its_size_its_rate_and_why_it_stands_out() {
+    fn a_tile_names_the_connector_its_mode_and_whether_it_is_primary() {
         let cases = [
             (
                 snapshot("DP-2", 0.0, true, Some(165)),
-                true,
-                "2560x1440 · 165 Hz",
-                vec!["last shared", "primary"],
+                Some("Primary"),
+                "DP-2 · 2560×1440 · 165 Hz",
             ),
             (
                 snapshot("DP-2", 0.0, false, Some(0)),
-                false,
-                "2560x1440",
-                vec![],
+                None,
+                "DP-2 · 2560×1440",
             ),
             (
-                snapshot("DP-2", 0.0, false, None),
-                true,
-                "2560x1440",
-                vec!["last shared"],
+                snapshot("HDMI-0", 0.0, false, None),
+                None,
+                "HDMI-0 · 2560×1440",
             ),
         ];
-        for (snapshot, last_shared, expected_detail, expected_tags) in cases {
+        for (snapshot, caption, expected_detail) in cases {
             let row = &rows(std::slice::from_ref(&snapshot))[0];
-            assert_eq!(detail(row), expected_detail, "row: {row:?}");
-            assert_eq!(tags(row, last_shared), expected_tags, "row: {row:?}");
+            let built = tile(row);
+            assert_eq!(built.id.to_string(), row.connector, "row: {row:?}");
+            assert_eq!(built.label.to_string(), row.connector, "row: {row:?}");
+            assert_eq!(
+                built.caption.map(|caption| caption.to_string()),
+                caption.map(String::from),
+                "row: {row:?}"
+            );
+            assert_eq!(built.detail.to_string(), expected_detail, "row: {row:?}");
+            assert_eq!(
+                built.bounds,
+                Some(TileRect {
+                    x: row.bounds.x,
+                    y: row.bounds.y,
+                    width: 2560.0,
+                    height: 1440.0,
+                }),
+                "row: {row:?}"
+            );
+            assert!(
+                built.preview.is_none() && built.icon.is_none(),
+                "row: {row:?}"
+            );
         }
     }
 
     #[test]
-    fn the_window_fits_its_rows_up_to_a_limit_and_shows_as_many_as_fit() {
-        for count in 0..=ROWS_SHOWN_AT_MOST + 3 {
-            let shown = count.clamp(1, ROWS_SHOWN_AT_MOST);
-            let height = window_height(count);
-            assert_eq!(rows_that_fit(height), shown, "count: {count}");
-            assert_eq!(
-                rows_that_fit(height - 1.0),
-                shown.saturating_sub(1).max(1),
-                "count: {count}"
-            );
-        }
-        assert_eq!(rows_that_fit(0.0), 1);
+    fn the_group_is_one_arranged_screens_group_in_row_order() {
+        let listed = rows(&[
+            snapshot("HDMI-0", 2560.0, false, None),
+            snapshot("DP-2", 0.0, true, Some(165)),
+        ]);
+        let group = group(&listed);
+        assert_eq!(group.title.to_string(), GROUP_TITLE);
+        assert_eq!(group.layout, GroupLayout::Arranged);
+        let ids: Vec<String> = group.tiles.iter().map(|tile| tile.id.to_string()).collect();
+        assert_eq!(ids, vec!["DP-2", "HDMI-0"]);
+        assert!(super::group(&[]).tiles.is_empty());
+    }
+
+    #[test]
+    fn each_monitor_is_snapshotted_as_its_own_area_keyed_by_row_index() {
+        let listed = rows(&[
+            snapshot("DP-0", -1920.0, false, None),
+            snapshot("DP-2", 0.0, true, None),
+        ]);
+        assert_eq!(
+            preview_targets(&listed),
+            vec![
+                (
+                    0,
+                    SnapshotTarget::Area {
+                        x: -1920,
+                        y: 0,
+                        width: 2560,
+                        height: 1440
+                    }
+                ),
+                (
+                    1,
+                    SnapshotTarget::Area {
+                        x: 0,
+                        y: 0,
+                        width: 2560,
+                        height: 1440
+                    }
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn bounds_are_found_by_connector_only() {
+        let listed = rows(&[snapshot("DP-2", 10.0, true, None)]);
+        assert_eq!(
+            bounds_of(&listed, "DP-2").map(|bounds| bounds.x),
+            Some(10.0)
+        );
+        assert!(bounds_of(&listed, "DP-9").is_none());
+        assert!(bounds_of(&listed, "").is_none());
     }
 }

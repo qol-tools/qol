@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::capture_path::{
-    DisplayChanges, Frames, PathError, Picker, Portal, Provider, Refusal, Report, Session, Share,
-    ShareEnded, Shims,
+    DisplayChanges, Frames, PathError, PickTrace, Picker, Portal, Provider, Refusal, Report,
+    Session, Share, ShareEnded, Shims,
 };
 
 const UNSUPPORTED: &str = "qol-performance reads and provides screen frames on Linux only";
@@ -39,7 +39,11 @@ pub(crate) fn serve(
     Err(unsupported())
 }
 
-pub(crate) fn stream(_share: &Share, _on_node: &mut dyn FnMut(u32)) -> Result<(), PathError> {
+pub(crate) fn stream(
+    _share: &Share,
+    _trace: Option<PickTrace>,
+    _on_node: &mut dyn FnMut(u32),
+) -> Result<(), PathError> {
     Err(unsupported())
 }
 
@@ -95,7 +99,7 @@ mod tests {
         };
         let mut nodes = Vec::new();
         assert_eq!(
-            stream(&share, &mut |node| nodes.push(node)),
+            stream(&share, None, &mut |node| nodes.push(node)),
             Err(unsupported())
         );
         assert!(nodes.is_empty());

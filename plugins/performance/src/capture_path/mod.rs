@@ -1,6 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
@@ -57,8 +58,57 @@ pub enum Pick {
     Cancelled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PickTrace {
+    pub request: u64,
+    pub started_ms: u64,
+}
+
+impl PickTrace {
+    pub fn begin(request: u64) -> Self {
+        Self {
+            request,
+            started_ms: unix_millis(),
+        }
+    }
+
+    pub fn mark(&self, stage: &str) {
+        log::info!("{}", self.line(stage, unix_millis()));
+    }
+
+    fn line(&self, stage: &str, now_ms: u64) -> String {
+        format!(
+            "share timing request={} stage={stage} ms={}",
+            self.request,
+            now_ms.saturating_sub(self.started_ms)
+        )
+    }
+
+    pub fn argument(&self) -> String {
+        format!("{}:{}", self.request, self.started_ms)
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let (request, started_ms) = text.split_once(':')?;
+        Some(Self {
+            request: request.parse().ok()?,
+            started_ms: started_ms.parse().ok()?,
+        })
+    }
+}
+
+fn unix_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
 pub trait Picker: Send + Sync {
-    fn open(&self, preselect: Option<&str>) -> Result<Box<dyn PickerWindow>, PathError>;
+    fn open(
+        &self,
+        preselect: Option<&str>,
+        trace: PickTrace,
+    ) -> Result<Box<dyn PickerWindow>, PathError>;
 }
 
 pub trait PickerWindow: Send + Sync {
@@ -193,8 +243,12 @@ pub fn serve(
     platform::serve(picker, changes, ended)
 }
 
-pub fn stream(share: &Share, on_node: &mut dyn FnMut(u32)) -> Result<(), PathError> {
-    platform::stream(share, on_node)
+pub fn stream(
+    share: &Share,
+    trace: Option<PickTrace>,
+    on_node: &mut dyn FnMut(u32),
+) -> Result<(), PathError> {
+    platform::stream(share, trace, on_node)
 }
 
 pub fn support() -> Result<&'static str, String> {
@@ -215,4 +269,50 @@ pub fn other_backends() -> Result<Vec<String>, String> {
 
 pub fn leftovers() -> Result<Vec<PathBuf>, String> {
     platform::leftovers()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PickTrace;
+
+    fn trace(request: u64, started_ms: u64) -> PickTrace {
+        PickTrace {
+            request,
+            started_ms,
+        }
+    }
+
+    #[test]
+    fn a_trace_argument_round_trips_and_rejects_anything_else() {
+        let cases = [
+            ("7:1700000000123", Some(trace(7, 1_700_000_000_123))),
+            ("0:0", Some(trace(0, 0))),
+            ("", None),
+            ("7", None),
+            ("7:", None),
+            (":5", None),
+            ("a:5", None),
+            ("7:b", None),
+            ("-1:5", None),
+            ("7:5:9", None),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(PickTrace::parse(text), expected, "text: {text:?}");
+        }
+        let sample = trace(3, 42);
+        assert_eq!(PickTrace::parse(&sample.argument()), Some(sample));
+    }
+
+    #[test]
+    fn a_timing_line_names_request_stage_and_elapsed_milliseconds() {
+        let started = trace(4, 1_000);
+        let cases = [
+            (1_000, "share timing request=4 stage=portal_start ms=0"),
+            (1_250, "share timing request=4 stage=portal_start ms=250"),
+            (900, "share timing request=4 stage=portal_start ms=0"),
+        ];
+        for (now, line) in cases {
+            assert_eq!(started.line("portal_start", now), line, "now: {now}");
+        }
+    }
 }

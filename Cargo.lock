@@ -8011,6 +8011,7 @@ dependencies = [
  "objc2-app-kit",
  "qol-image-scale",
  "qol-platform",
+ "qol-sync",
  "serde",
  "serde_json",
  "sha2",

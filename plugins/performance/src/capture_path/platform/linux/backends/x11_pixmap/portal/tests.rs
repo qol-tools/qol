@@ -18,7 +18,7 @@ use super::callers::Callers;
 use super::interface::ScreenCast;
 use super::session::{Capture, Displays, Launcher, Monitor, Screen, Supervisor};
 use super::OBJECT_PATH;
-use crate::capture_path::{Cursor, PathError, Pick, Picker, PickerWindow, Share};
+use crate::capture_path::{Cursor, PathError, Pick, PickTrace, Picker, PickerWindow, Share};
 use crate::start::ShareOutcome;
 
 type SelectionCase = (&'static str, Vec<(&'static str, Value<'static>)>, u32);
@@ -74,11 +74,16 @@ impl PickerWindow for SharedWindow {
 struct FakePicker {
     windows: Mutex<Vec<Arc<FakeWindow>>>,
     preselects: Mutex<Vec<Option<String>>>,
+    traces: Mutex<Vec<PickTrace>>,
     broken: AtomicBool,
 }
 
 impl Picker for FakePicker {
-    fn open(&self, preselect: Option<&str>) -> Result<Box<dyn PickerWindow>, PathError> {
+    fn open(
+        &self,
+        preselect: Option<&str>,
+        trace: PickTrace,
+    ) -> Result<Box<dyn PickerWindow>, PathError> {
         if self.broken.load(Ordering::SeqCst) {
             return Err(PathError::Fault("no display".into()));
         }
@@ -89,6 +94,7 @@ impl Picker for FakePicker {
             cancelled: AtomicBool::new(false),
         });
         self.preselects.lock().push(preselect.map(str::to_owned));
+        self.traces.lock().push(trace);
         self.windows.lock().push(window.clone());
         Ok(Box::new(SharedWindow(window)))
     }
@@ -168,10 +174,11 @@ impl Capture for SharedCapture {
 #[derive(Default)]
 struct FakeLauncher {
     captures: Mutex<Vec<Arc<FakeCapture>>>,
+    traces: Mutex<Vec<PickTrace>>,
 }
 
 impl Launcher for FakeLauncher {
-    fn launch(&self, share: &Share) -> Result<Box<dyn Capture>, PathError> {
+    fn launch(&self, share: &Share, trace: PickTrace) -> Result<Box<dyn Capture>, PathError> {
         let (sender, life) = mpsc::channel();
         let capture = Arc::new(FakeCapture {
             share: share.clone(),
@@ -180,6 +187,7 @@ impl Launcher for FakeLauncher {
             ended: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         });
+        self.traces.lock().push(trace);
         self.captures.lock().push(capture.clone());
         Ok(Box::new(SharedCapture(capture)))
     }
@@ -541,6 +549,23 @@ fn a_share_runs_from_the_pick_to_the_stream_and_closes_when_its_capture_dies() {
     assert!(portal.frontend.closed(FIRST, WAIT));
     assert!(!capture.stopped());
     portal.counted(&["shared", "failed"]);
+}
+
+#[test]
+fn one_request_number_follows_a_start_to_the_picker_and_the_capture() {
+    let portal = portal();
+    portal.frontend.ready(FIRST, "app", 2);
+    let first = portal.streaming(FIRST, ASK, 42);
+    first.exit();
+    assert!(portal.frontend.closed(FIRST, WAIT));
+    portal.frontend.ready(SECOND, "app", 2);
+    portal.streaming(SECOND, ASK_AGAIN, 43);
+    let picked: Vec<PickTrace> = portal.picker.traces.lock().clone();
+    let launched: Vec<PickTrace> = portal.launcher.traces.lock().clone();
+    assert_eq!(picked, launched);
+    assert_eq!(picked.len(), 2);
+    assert_ne!(picked[0].request, picked[1].request);
+    assert!(picked.iter().all(|trace| trace.started_ms > 0));
 }
 
 #[test]
