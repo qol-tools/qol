@@ -2701,7 +2701,7 @@ mod outline {
             "monitor bounds outside X11 coordinates"
         );
         let mut edges = [Rectangle::default(); EDGES];
-        for (inset, sides) in edges.chunks_exact_mut(SIDES).enumerate() {
+        for (inset, sides) in edges.as_chunks_mut::<SIDES>().0.iter_mut().enumerate() {
             let left = x as i32 + inset as i32;
             let top = y as i32 + inset as i32;
             let w = width as i32 - 2 * inset as i32;
