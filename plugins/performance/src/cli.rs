@@ -843,6 +843,10 @@ mod tests {
     }
 
     type PickCase = (&'static [&'static str], Result<Option<String>, String>);
+    type TraceCase = (
+        &'static [&'static str],
+        Result<(Vec<String>, Option<PickTrace>), String>,
+    );
 
     #[test]
     fn capture_prints_the_node_line_and_one_fault_line() {
@@ -899,7 +903,7 @@ mod tests {
                 started_ms,
             })
         };
-        let cases: [(&[&str], Result<(Vec<String>, Option<PickTrace>), String>); 8] = [
+        let cases: [TraceCase; 8] = [
             (&[], Ok((vec![], None))),
             (
                 &["--trace", "7:1700000000123"],
