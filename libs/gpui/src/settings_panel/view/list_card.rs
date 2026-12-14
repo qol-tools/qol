@@ -17,6 +17,7 @@ use super::super::rows::{
 };
 use super::super::SettingsDestination;
 use super::card_slider::CardSlider;
+use super::subpages::{inline_behavior, InlineBehavior};
 use super::{horizontal_step_direction, Level, LevelHeader, ListItemCard, SettingsPanelView};
 use crate::phantom_nav::NavAxis;
 use crate::pictures::PictureContext;
@@ -151,6 +152,9 @@ impl SettingsPanelView {
                 None => self.run_finder_lead(origin_row, cx),
                 Some(slot) => self.run_finder_pick(origin_row, slot, cx),
             }
+            return;
+        }
+        if self.toggle_card_item(cx) {
             return;
         }
         let slot = self.level().selected;
@@ -875,9 +879,14 @@ impl SettingsPanelView {
         let word = list_item_value_text(item);
         let tag = (!word.is_empty())
             .then(|| settings_tag(word, list_card_word_tone(item), row, self.kit));
+        let behavior = if actions.row_toggle.is_some() {
+            inline_behavior(&self.root().rows, origin_row, item)
+        } else {
+            InlineBehavior::Open
+        };
         let mut line = SettingsRow::rule(("settings-list-card-item", index), self.kit)
             .selected(selected, self.body_has_focus())
-            .opens(true)
+            .opens(behavior == InlineBehavior::Open)
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if !event.standard_click() {
                     return;
@@ -899,7 +908,20 @@ impl SettingsPanelView {
                 self.kit,
             ));
         }
-        line = line.child(SettingsWell::new(art, row, self.kit));
+        let item_id = item.id.clone();
+        line = self.inline_behavior_end(
+            line,
+            behavior,
+            Some(art),
+            row,
+            ("settings-list-card-switch", index),
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.level_mut().selected = index;
+                this.take_pointer_keys();
+                this.flip_inline_item(origin_row, &item_id, cx);
+                cx.notify();
+            }),
+        );
         if let Some((slider, value)) = slider.as_deref().and_then(|slider| {
             list_card_slider_value(slider, actions, items, filter, index)
                 .map(|value| (slider, value))

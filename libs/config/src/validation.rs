@@ -301,12 +301,6 @@ fn validate_inline_list(id: &str, field: &FieldSpec, errors: &mut Vec<Validation
     let Some(toggle) = field.row_toggle.as_ref() else {
         return;
     };
-    if !inline {
-        errors.push(ValidationError::new(
-            format!("field.{id}.row_toggle"),
-            "row_toggle requires inline = true",
-        ));
-    }
     if toggle.active_when.trim().is_empty() {
         errors.push(ValidationError::new(
             format!("field.{id}.row_toggle.active_when"),
@@ -2066,7 +2060,7 @@ section = "two"
     }
 
     #[test]
-    fn a_row_toggle_needs_an_inline_list() {
+    fn a_row_toggle_is_valid_on_an_inline_list_and_on_a_list_card() {
         let toggle =
             "row_toggle = { action = \"on\", active_action = \"off\", active_when = \"enabled\" }";
         let with = |inline: &str| {
@@ -2075,16 +2069,8 @@ section = "two"
             ))
         };
         assert!(with("inline = true").is_empty());
-        assert_has_error(
-            &with(""),
-            "field.devices.row_toggle",
-            "requires inline = true",
-        );
-        assert_has_error(
-            &with("inline = false"),
-            "field.devices.row_toggle",
-            "requires inline = true",
-        );
+        assert!(with("").is_empty());
+        assert!(with("inline = false").is_empty());
         let blank = validate_contract(
             "schema_version = 1\n\n[field.devices]\ntype = \"list\"\nquery = \"devices\"\ninline = true\nrow_toggle = { action = \"on\", active_action = \"off\", active_when = \" \" }\n",
         );

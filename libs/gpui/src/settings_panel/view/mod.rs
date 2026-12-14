@@ -5181,6 +5181,9 @@ impl SettingsPanelView {
         if let Some(state) = self.level().display_layout.as_ref() {
             return display_layout_card::enter_hint(self.level().selected, state);
         }
+        if let Some(hint) = self.card_toggle_hint() {
+            return Some(hint);
+        }
         if let Some(hint) = card_enter_hint(self.level()) {
             return Some(hint);
         }

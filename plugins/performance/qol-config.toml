@@ -13,15 +13,17 @@ description = "Choose which apps use the graphics card to capture your screen."
 section = "categories"
 
 [section.apps]
-label = "Detected apps"
-description = "Your choices apply each time these apps start."
+label = "Apps"
+description = "Apps that can capture your screen with the graphics card."
 page = "screen_sharing"
 
 [field.apps]
 type = "list"
-label = "Apps"
+label = "Detected apps"
+description = "Turn GPU screen capture on or off for each app."
+items_label = "detected apps"
+card_description = "Your choices apply each time these apps start."
 section = "apps"
-inline = true
 query = "apps"
 row_label = "{name}"
 row_subtitle = "{state_text}"
