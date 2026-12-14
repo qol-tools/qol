@@ -1176,6 +1176,7 @@ impl SettingsPanelView {
     }
 
     fn forget_last_visit(&mut self, cx: &mut Context<Self>) {
+        self.pending_toggle = None;
         self.drop_slider_press();
         self.close_display_layout(cx);
         self.stack.truncate(1);
@@ -1936,6 +1937,7 @@ impl SettingsPanelView {
     }
 
     pub(super) fn window_left(&mut self, cx: &mut Context<Self>) {
+        self.pending_toggle = None;
         self.leave_display_layout(cx);
         self.drop_monitor_frame();
         cx.notify();
@@ -2025,15 +2027,28 @@ impl SettingsPanelView {
         }
     }
 
-    fn on_capture_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if !closes_window(&event.keystroke) {
-            return;
+    fn on_capture_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if closes_window(&event.keystroke) {
+            cx.stop_propagation();
+            self.pending_toggle = None;
+            self.drop_edit();
+            self.drop_slider_press();
+            self.pause_runtime_poll();
+            self.dismisser.dismiss(cx);
+        } else if let Some(pending) = &mut self.pending_toggle {
+            cx.stop_propagation();
+            window.prevent_default();
+            if let Some(answer) = pending.prompt.on_key(&event.keystroke.key, event.is_held) {
+                self.answer_pending_toggle(answer, cx);
+            } else {
+                cx.notify();
+            }
         }
-        cx.stop_propagation();
-        self.drop_edit();
-        self.drop_slider_press();
-        self.pause_runtime_poll();
-        self.dismisser.dismiss(cx);
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -4503,6 +4518,15 @@ impl Render for SettingsPanelView {
             })
             .child(self.render_hint_bar(cx))
             .child(self.resize_canvas())
+            .when_some(self.pending_toggle.as_ref(), |root, pending| {
+                root.child(pending.prompt.render(self.kit, |answer| {
+                    cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if event.standard_click() {
+                            this.answer_pending_toggle(answer, cx);
+                        }
+                    })
+                }))
+            })
     }
 }
 
@@ -5192,6 +5216,9 @@ impl SettingsPanelView {
 
     fn render_hint_bar(&self, cx: &App) -> impl IntoElement {
         let bar = SettingsHintBar::new(self.kit);
+        if self.pending_toggle.is_some() {
+            return bar;
+        }
         if self.custom_page_shown() && self.body_has_focus() {
             if let Some(hints) = self.custom_view().and_then(|custom| custom.hints(cx)) {
                 let mut right = hints.right;

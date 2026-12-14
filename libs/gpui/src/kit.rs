@@ -776,6 +776,14 @@ impl Kit {
             .text_color(rgb(self.palette.text_primary))
     }
 
+    pub fn button_solid(&self, text: impl Into<SharedString>) -> Div {
+        let cast = self.washes.cast.rgb;
+        self.button_base(text)
+            .bg(rgb(self.palette.solid_fill))
+            .text_color(rgb(self.palette.solid_ink))
+            .hover(move |style| style.shadow(raised_shadow(cast)))
+    }
+
     pub fn button_inked(&self, ground: Ground) -> Div {
         div()
             .flex_none()

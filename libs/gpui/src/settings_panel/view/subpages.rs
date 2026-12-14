@@ -6,10 +6,9 @@ use qol_config::contract::{interpolate_row_template, resolve_row_toggle, Resolve
 
 use super::super::components::{
     settings_action_spinner, settings_description, settings_query_spinner, settings_swatch_tile,
-    settings_tag, settings_tagged_label_group, ChoiceArt, RowGround, SettingsFeature,
-    SettingsQuestion, SettingsRow, SettingsValueTone, SettingsWell,
+    settings_tag, settings_tagged_label_group, ChoiceArt, ConfirmationAnswer, RowGround,
+    SettingsConfirmation, SettingsFeature, SettingsRow, SettingsValueTone, SettingsWell,
 };
-use super::super::entry_form::FormAnswer;
 use super::super::rows::{
     begin_list_item_action, inline_empty_text, inline_item_indices, inline_line_count,
     inline_slot_index, inline_slot_item, is_inline_list, item_control_index, list_item_actions,
@@ -27,6 +26,7 @@ use crate::phantom_nav::NavAxis;
 const INLINE_ID_STRIDE: usize = 1000;
 
 pub(super) struct PendingToggle {
+    pub(super) prompt: SettingsConfirmation,
     row_index: usize,
     item_id: String,
     turn_on: bool,
@@ -68,17 +68,12 @@ fn inline_behavior(root_rows: &[Row], row_index: usize, item: &ListItem) -> Inli
     }
 }
 
-fn confirm_question(
-    toggle: &ResolvedRowToggle,
-    turn_on: bool,
-) -> Option<SettingsQuestion<FormAnswer>> {
+fn confirm_question(toggle: &ResolvedRowToggle, turn_on: bool) -> Option<SettingsConfirmation> {
     let confirm = toggle.confirm_for(turn_on)?;
-    Some(SettingsQuestion::confirm(
+    Some(SettingsConfirmation::new(
         confirm.title.clone(),
         confirm.detail.clone(),
         confirm.yes.clone(),
-        FormAnswer::Confirm,
-        FormAnswer::Decline,
     ))
 }
 
@@ -595,7 +590,7 @@ impl SettingsPanelView {
         row_index: usize,
         item_id: &str,
         turn_on: bool,
-    ) -> Option<SettingsQuestion<FormAnswer>> {
+    ) -> Option<SettingsConfirmation> {
         let RowControl::List { actions, items, .. } = &self.root().rows.get(row_index)?.control
         else {
             return None;
@@ -619,29 +614,31 @@ impl SettingsPanelView {
         turn_on: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(question) = self.inline_toggle_question(row_index, item_id, turn_on) {
+        if let Some(prompt) = self.inline_toggle_question(row_index, item_id, turn_on) {
             self.pending_toggle = Some(PendingToggle {
+                prompt,
                 row_index,
                 item_id: item_id.to_string(),
                 turn_on,
             });
-            self.push_question(question, cx);
+            cx.notify();
             return;
         }
         self.run_inline_toggle(row_index, item_id, turn_on, cx);
     }
 
-    pub(super) fn confirm_pending_toggle(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn answer_pending_toggle(
+        &mut self,
+        answer: ConfirmationAnswer,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pending) = self.pending_toggle.take() else {
             return;
         };
-        self.drop_question();
-        self.run_inline_toggle(pending.row_index, &pending.item_id, pending.turn_on, cx);
-    }
-
-    pub(super) fn decline_pending_toggle(&mut self, cx: &mut Context<Self>) {
-        self.pending_toggle = None;
-        self.pop_card(cx);
+        if answer == ConfirmationAnswer::Confirm {
+            self.run_inline_toggle(pending.row_index, &pending.item_id, pending.turn_on, cx);
+        }
+        cx.notify();
     }
 
     fn run_inline_toggle(
@@ -890,8 +887,7 @@ fn inline_item_art(item: &ListItem) -> Option<ChoiceArt> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::components::QuestionKey;
-    use super::super::super::entry_form::FormAnswer;
+    use super::super::super::components::ConfirmationAnswer;
     use super::super::super::rows::{
         apply_runtime_query, inline_slot_index, inline_slot_item, page_chain, rows_from_resolved,
         sections_from_resolved, ListItem, PageSwitch,
@@ -1055,23 +1051,17 @@ mod tests {
             assert_eq!(behavior.hint(), Some("flip"));
             let toggle = resolve_row_toggle(spec, &item.data);
             let mut question = confirm_question(&toggle, !on).expect("confirm the change");
-            assert!(question.title().contains(item.label.as_str()));
-            assert_eq!(question.answers()[0].label, label);
-            assert_eq!(question.answers()[1].label, "Cancel");
-            assert!(question
-                .answers()
-                .iter()
-                .all(|answer| answer.detail.is_empty()));
-            assert_eq!(question.hints().left[0].label, label.to_lowercase());
+            assert!(question.title.contains(item.label.as_str()));
+            assert_eq!(question.action, label);
+            assert!(question.detail.contains("password"));
             assert_eq!(
-                question.on_key("return", None),
-                QuestionKey::Answer(FormAnswer::Confirm)
+                question.on_key("return", false),
+                Some(ConfirmationAnswer::Confirm)
             );
-            question.on_key("down", None);
-            assert_eq!(question.hints().left[0].label, "cancel");
+            question.on_key("left", false);
             assert_eq!(
-                question.on_key("enter", None),
-                QuestionKey::Answer(FormAnswer::Decline)
+                question.on_key("enter", false),
+                Some(ConfirmationAnswer::Cancel)
             );
         }
     }
@@ -1123,11 +1113,11 @@ mod tests {
         let row = serde_json::json!({ "name": "Zed", "enabled": false });
         let toggle = resolve_row_toggle(&confirming_toggle(true, true), &row);
         let on = confirm_question(&toggle, true).expect("question when turning on");
-        assert_eq!(on.title(), "Turn on Zed?");
-        assert_eq!(on.colophon(), "Detail for Zed.");
-        assert_eq!(on.answers()[0].label, "Do it");
+        assert_eq!(on.title, "Turn on Zed?");
+        assert_eq!(on.detail, "Detail for Zed.");
+        assert_eq!(on.action, "Do it");
         let off = confirm_question(&toggle, false).expect("question when turning off");
-        assert_eq!(off.title(), "Turn off Zed?");
+        assert_eq!(off.title, "Turn off Zed?");
     }
 
     #[test]
@@ -1139,22 +1129,5 @@ mod tests {
         let plain = resolve_row_toggle(&confirming_toggle(false, false), &row);
         assert!(confirm_question(&plain, true).is_none());
         assert!(confirm_question(&plain, false).is_none());
-    }
-
-    #[test]
-    fn enter_answers_yes_and_escape_answers_no() {
-        let row = serde_json::json!({ "name": "Zed" });
-        let toggle = resolve_row_toggle(&confirming_toggle(true, false), &row);
-        let mut question = confirm_question(&toggle, true).expect("question");
-        assert_eq!(
-            question.on_key("enter", None),
-            QuestionKey::Answer(FormAnswer::Confirm)
-        );
-        assert_eq!(question.on_key("escape", None), QuestionKey::Back);
-        question.on_key("down", None);
-        assert_eq!(
-            question.on_key("enter", None),
-            QuestionKey::Answer(FormAnswer::Decline)
-        );
     }
 }

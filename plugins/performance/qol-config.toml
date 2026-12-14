@@ -35,12 +35,12 @@ input = { app = "{id}" }
 
 [field.apps.row_toggle.confirm_on]
 title = "Turn on GPU screen capture for {name}?"
-detail = "QoL asks for your password and restarts {name} if it’s running. This ends any active call."
+detail = "QoL needs your password. If {name} is running, it will restart and end any active call."
 yes = "Turn on"
 
 [field.apps.row_toggle.confirm_off]
 title = "Turn off GPU screen capture for {name}?"
-detail = "QoL asks for your password to restore the usual way {name} starts."
+detail = "QoL needs your password to restore the usual launcher."
 yes = "Turn off"
 
 [section.notifications]
