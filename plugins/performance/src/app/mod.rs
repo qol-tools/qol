@@ -1,6 +1,7 @@
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::thread;
 
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, SocketSource};
 
@@ -8,6 +9,7 @@ use crate::capture_path::{self, PathError, Portal, Refusal};
 use crate::start::{self, BreakerVerdict, ShareOutcome};
 
 mod actions;
+mod claim;
 mod displays;
 mod notices;
 mod offers;
@@ -84,11 +86,30 @@ fn claim() {
         }
     }
     match capture_path::claim() {
-        Ok(()) => {
-            CLAIMED.store(true, Ordering::SeqCst);
-            offers::watch();
-        }
+        Ok(()) => claimed(),
+        Err(PathError::Refused(Refusal::Owned)) => claim_once_owner_lets_go(),
         Err(error) => claim_failed(&error),
+    }
+}
+
+fn claimed() {
+    CLAIMED.store(true, Ordering::SeqCst);
+    offers::watch();
+}
+
+fn claim_once_owner_lets_go() {
+    let spawned = thread::Builder::new()
+        .name("performance-claim".into())
+        .spawn(|| {
+            match claim::once_owner_lets_go(capture_path::claim, || {
+                thread::sleep(claim::OWNER_WAIT)
+            }) {
+                Ok(()) => claimed(),
+                Err(error) => claim_failed(&error),
+            }
+        });
+    if let Err(error) = spawned {
+        log::warn!("the GPU capture path stays off: nothing waits for the last daemon: {error}");
     }
 }
 
