@@ -32,6 +32,7 @@ pub fn run() -> ExitCode {
         actions::handle(request)
     });
     drop(portal);
+    picker::shutdown();
     release();
     core_daemon::cleanup(&DAEMON_CONFIG);
     match listened {
@@ -45,7 +46,7 @@ pub fn run() -> ExitCode {
 
 fn serve_portal() -> Option<Portal> {
     match capture_path::serve(
-        Arc::new(picker::ChildPicker),
+        picker::shared(),
         displays::from_tray(),
         Arc::new(share_ended),
     ) {
@@ -94,6 +95,7 @@ fn claim() {
 
 fn claimed() {
     CLAIMED.store(true, Ordering::SeqCst);
+    picker::warm();
     offers::watch();
 }
 

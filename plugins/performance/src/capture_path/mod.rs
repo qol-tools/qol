@@ -107,13 +107,16 @@ impl PickTrace {
 }
 
 const OPENING_BUDGET_MS: u64 = 300;
-const OPENING_STAGES: [&str; 7] = [
+const OPENING_STAGES: [&str; 10] = [
     "picker_spawned",
+    "picker_sent",
+    "open_received",
     "child_main",
     "displays",
     "snapshots_started",
     "gpui_started",
     "surface_opened",
+    "surface_presented",
     "first_frame",
 ];
 
@@ -305,6 +308,9 @@ mod tests {
         let cases = [
             ("gpui_started", 900, true),
             ("first_frame", 301, true),
+            ("surface_presented", 301, true),
+            ("open_received", 301, true),
+            ("picker_sent", 301, true),
             ("first_frame", 300, false),
             ("picker_spawned", 40, false),
             ("chosen", 5000, false),

@@ -114,13 +114,18 @@ impl Kit {
     pub fn focus_ring(&self, ground: Ground, radius: f32, border: f32) -> [Div; 2] {
         focus_ring_bands(ground).map(|band| {
             let reach = band.reach + border;
+            let corner = if radius > 0.0 {
+                radius - border + reach
+            } else {
+                0.0
+            };
             div()
                 .absolute()
                 .top(px(-reach))
                 .bottom(px(-reach))
                 .left(px(-reach))
                 .right(px(-reach))
-                .rounded(px(radius - border + reach))
+                .rounded(px(corner))
                 .border(px(band.width))
                 .border_color(band.color)
         })

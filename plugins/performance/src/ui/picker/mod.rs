@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
-use gpui::{App, Application, AsyncApp};
+use gpui::{App, Application, AsyncApp, Pixels, Size};
 use qol_gpui::monitor::MonitorTracker;
 use qol_gpui::source_grid::SourceGrid;
 use qol_gpui::surface::{Surface, SurfaceKind};
@@ -11,8 +11,11 @@ use qol_windowing::{clients, DisplayEnumerator, Platform};
 use crate::capture_path::{Pick, PickTrace, SourceTypes};
 use crate::PLUGIN_ID;
 
-use view::{PickerInit, PickerView};
+pub use host::run as run_host;
 
+use view::{PickerContent, PickerInit, PickerView, Report};
+
+mod host;
 mod monitors;
 mod open_windows;
 mod previews;
@@ -69,24 +72,56 @@ fn window_rows(types: SourceTypes) -> Vec<open_windows::WindowRow> {
     open_windows::rows(&clients::list(), std::process::id())
 }
 
-pub fn pick(
+struct Prepared {
+    content: PickerContent,
+    size: Size<Pixels>,
+}
+
+fn prepare(
     types: SourceTypes,
     preselect: Option<&str>,
     trace: Option<PickTrace>,
-) -> Result<Pick, PickError> {
-    mark(trace, "child_main");
+) -> Result<Prepared, PickError> {
     let rows = monitor_rows(types)?;
     let windows = window_rows(types);
     mark(trace, "displays");
     let selected = sources::first_selected(&rows, &windows, preselect);
     let groups = sources::groups(types, &rows, &windows);
     let heading = sources::heading(types);
-    let window_size = SourceGrid::preferred_size(&groups);
+    let size = SourceGrid::preferred_size(&groups);
     let previews = previews::start(sources::preview_targets(&rows, &windows));
     mark(trace, "snapshots_started");
+    Ok(Prepared {
+        size,
+        content: PickerContent {
+            rows,
+            windows,
+            groups,
+            heading,
+            selected,
+            trace,
+            previews: Some(previews),
+        },
+    })
+}
+
+pub fn pick(
+    types: SourceTypes,
+    preselect: Option<&str>,
+    trace: Option<PickTrace>,
+) -> Result<Pick, PickError> {
+    mark(trace, "child_main");
+    let Prepared { content, size } = prepare(types, preselect, trace)?;
+    let heading = content.heading;
     let answer = Rc::new(RefCell::new(None));
     let failure = Rc::new(RefCell::new(None));
-    let view_answer = answer.clone();
+    let report: Report = {
+        let answer = answer.clone();
+        Rc::new(move |pick: Pick, cx: &mut App| {
+            answer.borrow_mut().replace(pick);
+            cx.quit();
+        })
+    };
     let reported_failure = failure.clone();
     Application::new().run(move |cx: &mut App| {
         mark(trace, "gpui_started");
@@ -96,18 +131,13 @@ pub fn pick(
         let opened = Surface::new(SurfaceKind::OverlayPanel)
             .title(heading)
             .app_id(PLUGIN_ID)
-            .size(window_size)
-            .show_focused(&tracker, cx, move |_dismisser, _window, cx| {
+            .size(size)
+            .show_focused(&tracker, cx, move |dismisser, _window, cx| {
                 PickerView::new(
                     PickerInit {
-                        rows,
-                        windows,
-                        groups,
-                        heading,
-                        selected,
-                        answer: view_answer,
-                        trace,
-                        previews,
+                        content,
+                        report,
+                        dismisser,
                     },
                     cx,
                 )

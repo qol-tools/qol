@@ -39,6 +39,10 @@ impl MonitorFrame {
         Ok(())
     }
 
+    pub fn dismiss(mut self, cx: &mut App) {
+        dismiss_all(&std::mem::take(&mut self.strips), cx);
+    }
+
     pub fn bounds(&self) -> MonitorBounds {
         self.bounds
     }

@@ -4,6 +4,12 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     qol_log::init_stderr();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|arg| arg == qol_performance::picker_link::HOST_ARGUMENT)
+    {
+        return qol_performance::ui::picker::run_host();
+    }
     if args.is_empty() && qol_plugin_daemon::daemon::launched_as_daemon(&[]) {
         return qol_performance::app::run();
     }

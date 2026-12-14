@@ -21,22 +21,22 @@ use crate::key::Key;
 use crate::kit::{kit, Kit, HEADER_HEIGHT};
 use crate::scroll_list::SelectionScroll;
 use crate::scrollbar::ScrollSource;
-use crate::surface::PanelDragArea;
+use crate::surface::{PanelDragArea, SurfaceDismisser};
 use crate::text::TextStyled;
 
-const WINDOW_WIDTH: f32 = 760.0;
-const ARRANGED_HEIGHT: f32 = 260.0;
+const TILE_WIDTH: f32 = 320.0;
+const GRID_COLUMNS: usize = 3;
 const EMPTY_HEIGHT: f32 = 160.0;
-const GRID_MIN_CELL: f32 = 200.0;
 const GRID_ROWS_SHOWN: usize = 2;
-const CAPTION_SPACE: f32 = qol_theme::HEIGHT_INLINE + SPACE_TIGHT;
 
 pub struct SourceGrid {
     heading: SharedString,
     groups: Vec<SourceGroup>,
     active: usize,
     selected: Option<SharedString>,
-    stage: (f32, f32),
+    stage_width: f32,
+    sized_for: usize,
+    surface: Option<SurfaceDismisser>,
     scroll: SelectionScroll,
     retired: Vec<Arc<RenderImage>>,
     focus_handle: FocusHandle,
@@ -58,21 +58,53 @@ fn chrome_height(groups: usize) -> f32 {
     HEADER_HEIGHT + tab_bar_height(groups) + HEIGHT_HINT_BAR + 2.0 * LINE + 2.0 * SPACE_PAD
 }
 
-fn grid_layout(width: f32) -> GridLayout {
-    grid::layout(width, GRID_MIN_CELL, SPACE_CELL, CAPTION_SPACE)
+fn columns_of(groups: &[SourceGroup]) -> usize {
+    groups
+        .iter()
+        .map(|group| match group.layout {
+            GroupLayout::Arranged => group.tiles.len(),
+            GroupLayout::Grid => GRID_COLUMNS,
+        })
+        .max()
+        .unwrap_or(1)
+        .max(1)
 }
 
-fn stage_height(group: &SourceGroup, width: f32) -> f32 {
+fn content_width(columns: usize) -> f32 {
+    columns as f32 * TILE_WIDTH + (columns - 1) as f32 * SPACE_CELL
+}
+
+fn window_width(columns: usize) -> f32 {
+    content_width(columns) + 2.0 * LINE + 2.0 * SPACE_PAD
+}
+
+fn grid_layout(groups: &[SourceGroup], width: f32) -> GridLayout {
+    grid::layout(width, columns_of(groups), SPACE_CELL)
+}
+
+fn stage_height(groups: &[SourceGroup], active: usize, width: f32) -> f32 {
+    let Some(group) = groups.get(active) else {
+        return EMPTY_HEIGHT;
+    };
     if group.tiles.is_empty() {
         return EMPTY_HEIGHT;
     }
+    let layout = grid_layout(groups, width);
+    let shown = match group.layout {
+        GroupLayout::Arranged => group.tiles.len(),
+        GroupLayout::Grid => group.tiles.len().min(GRID_ROWS_SHOWN * layout.columns),
+    };
+    grid::content_height(shown, &layout, SPACE_CELL)
+}
+
+fn display_order(group: &SourceGroup) -> Vec<usize> {
     match group.layout {
-        GroupLayout::Arranged => ARRANGED_HEIGHT,
-        GroupLayout::Grid => {
-            let layout = grid_layout(width);
-            let shown = group.tiles.len().min(GRID_ROWS_SHOWN * layout.columns);
-            grid::content_height(shown, &layout, SPACE_CELL)
+        GroupLayout::Arranged => {
+            let bounds: Vec<Option<TileRect>> =
+                group.tiles.iter().map(|tile| tile.bounds).collect();
+            arrange::display_order(&bounds)
         }
+        GroupLayout::Grid => (0..group.tiles.len()).collect(),
     }
 }
 
@@ -93,30 +125,33 @@ impl SourceGrid {
         cx.on_release(|grid: &mut SourceGrid, cx: &mut App| grid.release_all(cx))
             .detach();
         let (active, selected) = selection::initial(&groups, selected.as_ref());
-        let width = WINDOW_WIDTH - 2.0 * LINE - 2.0 * SPACE_PAD;
-        let height = groups
-            .iter()
-            .map(|group| stage_height(group, width))
-            .fold(EMPTY_HEIGHT, f32::max);
+        let width = content_width(columns_of(&groups));
         Self {
             heading,
             groups,
             active,
             selected,
-            stage: (width, height),
+            stage_width: width,
+            sized_for: 0,
+            surface: None,
             scroll: SelectionScroll::new(),
             retired: Vec::new(),
             focus_handle: cx.focus_handle(),
         }
     }
 
+    pub fn with_surface(mut self, surface: SurfaceDismisser) -> Self {
+        self.surface = Some(surface);
+        self
+    }
+
     pub fn preferred_size(groups: &[SourceGroup]) -> Size<Pixels> {
-        let width = WINDOW_WIDTH - 2.0 * LINE - 2.0 * SPACE_PAD;
-        let stage = groups
-            .iter()
-            .map(|group| stage_height(group, width))
-            .fold(EMPTY_HEIGHT, f32::max);
-        size(px(WINDOW_WIDTH), px(stage + chrome_height(groups.len())))
+        let columns = columns_of(groups);
+        let stage = stage_height(groups, 0, content_width(columns));
+        size(
+            px(window_width(columns)),
+            px(stage + chrome_height(groups.len())),
+        )
     }
 
     pub fn set_preview(&mut self, id: &str, image: Arc<RenderImage>, cx: &mut Context<Self>) {
@@ -214,15 +249,13 @@ impl SourceGrid {
         let Some(group) = self.groups.get(self.active) else {
             return Vec::new();
         };
-        let (width, height) = self.stage;
-        match group.layout {
-            GroupLayout::Arranged => {
-                let bounds: Vec<Option<TileRect>> =
-                    group.tiles.iter().map(|tile| tile.bounds).collect();
-                arrange::fit(&bounds, width, height, SPACE_CELL)
-            }
-            GroupLayout::Grid => grid::cells(group.tiles.len(), &grid_layout(width), SPACE_CELL),
+        let layout = grid_layout(&self.groups, self.stage_width);
+        let cells = grid::cells(group.tiles.len(), &layout, SPACE_CELL);
+        let mut placed = cells.clone();
+        for (position, index) in display_order(group).into_iter().enumerate() {
+            placed[index] = cells[position];
         }
+        placed
     }
 
     fn choose(&mut self, cx: &mut Context<Self>) {
@@ -258,15 +291,24 @@ impl SourceGrid {
             self.select(first, cx);
             return;
         };
-        let sideways_diagonals = self
-            .groups
-            .get(self.active)
-            .is_some_and(|group| group.layout == GroupLayout::Arranged);
-        let Some(to) = navigate::step(&self.rects(), from, direction, sideways_diagonals) else {
+        let Some(to) = navigate::step(&self.rects(), from, direction, false) else {
+            self.leave_group(direction, cx);
             return;
         };
         let id = self.tiles().get(to).map(|tile| tile.id.clone());
         self.select(id, cx);
+    }
+
+    fn leave_group(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        let target = match direction {
+            Direction::Down => self.active + 1,
+            Direction::Up => match self.active.checked_sub(1) {
+                Some(target) => target,
+                None => return,
+            },
+            Direction::Left | Direction::Right => return,
+        };
+        self.switch_group(target, cx);
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -318,44 +360,19 @@ impl SourceGrid {
                 .child(kit.empty(group.empty.clone(), None))
                 .into_any_element();
         }
-        match group.layout {
-            GroupLayout::Arranged => self.render_arranged(group, kit, cx),
-            GroupLayout::Grid => self.render_grid(group, kit, cx),
-        }
+        self.render_tiles(group, kit, cx)
     }
 
-    fn render_arranged(&self, group: &SourceGroup, kit: Kit, cx: &Context<Self>) -> AnyElement {
+    fn render_tiles(&self, group: &SourceGroup, kit: Kit, cx: &Context<Self>) -> AnyElement {
         let selected = self.selected_index();
-        let placed = self.rects();
-        div()
-            .flex_1()
-            .min_h_0()
-            .p(px(SPACE_PAD))
-            .child(
-                div().relative().size_full().children(
-                    group
-                        .tiles
-                        .iter()
-                        .zip(placed)
-                        .enumerate()
-                        .map(|(index, (tile, rect))| {
-                            tiles::arranged(index, tile, rect, selected == Some(index), kit)
-                                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                                    this.click(index, event, cx)
-                                }))
-                        }),
-                ),
-            )
-            .into_any_element()
-    }
-
-    fn render_grid(&self, group: &SourceGroup, kit: Kit, cx: &Context<Self>) -> AnyElement {
-        let selected = self.selected_index();
-        let layout = grid_layout(self.stage.0);
-        let count = group.tiles.len();
+        let layout = grid_layout(&self.groups, self.stage_width);
+        let order = display_order(group);
+        let count = order.len();
         let rows = grid::row_count(count, layout.columns);
+        let selected_position =
+            selected.and_then(|index| order.iter().position(|placed| *placed == index));
         self.scroll.follow(
-            selected.map(|index| grid::row_of(index, layout.columns)),
+            selected_position.map(|position| grid::row_of(position, layout.columns)),
             None,
             px(SPACE_INSET),
         );
@@ -368,8 +385,8 @@ impl SourceGrid {
                 .flex_row()
                 .gap(px(SPACE_CELL))
                 .h(px(layout.cell_height))
-                .children((first..last).map(|index| {
-                    tiles::grid_cell(
+                .children(order[first..last].iter().map(|&index| {
+                    tiles::source_tile(
                         index,
                         &group.tiles[index],
                         &layout,
@@ -461,11 +478,15 @@ impl Focusable for SourceGrid {
 impl Render for SourceGrid {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
-        let chrome = chrome_height(self.groups.len());
-        self.stage = (
-            (f32::from(viewport.width) - 2.0 * LINE - 2.0 * SPACE_PAD).max(0.0),
-            (f32::from(viewport.height) - chrome).max(0.0),
-        );
+        self.stage_width = (f32::from(viewport.width) - 2.0 * LINE - 2.0 * SPACE_PAD).max(0.0);
+        if self.sized_for != self.active {
+            self.sized_for = self.active;
+            if let Some(surface) = &self.surface {
+                let height = chrome_height(self.groups.len())
+                    + stage_height(&self.groups, self.active, self.stage_width);
+                surface.resize_window(size(viewport.width, px(height)), window);
+            }
+        }
         self.release_retired(window, cx);
         let kit = kit();
         kit.window()

@@ -6,12 +6,12 @@ use gpui::{
     SharedString, Stateful,
 };
 use qol_theme::{
-    translucent, Alpha, Ground, TextStyle, HEIGHT_INLINE, RADIUS_CONTROL, SPACE_CELL, SPACE_INSET,
-    SPACE_SNUG, SPACE_TIGHT,
+    translucent, Alpha, TextStyle, HEIGHT_CONTROL, HEIGHT_INLINE, OPACITY_REST, RADIUS_CONTROL,
+    SPACE_CELL, SPACE_SNUG,
 };
 
 use super::grid::GridLayout;
-use super::model::{SourceTile, TileRect};
+use super::model::SourceTile;
 use crate::kit::Kit;
 use crate::text::TextStyled;
 
@@ -28,25 +28,37 @@ fn preview_fill(preview: Option<&Arc<RenderImage>>) -> AnyElement {
     }
 }
 
-fn label_row(tile: &SourceTile, ground: Ground) -> Div {
+fn resolution(detail: &str) -> Option<&str> {
+    detail.split(" · ").find(|part| part.contains('×'))
+}
+
+fn caption_strip(tile: &SourceTile, selected: bool, kit: Kit) -> Div {
+    let pane = kit.grounds.pane;
+    let name_ink = if selected {
+        kit.palette.accent_ink
+    } else {
+        pane.ink
+    };
     div()
-        .flex_none()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(SPACE_SNUG))
-        .w_full()
-        .h(px(HEIGHT_INLINE))
-        .px(px(SPACE_INSET))
+        .h(px(HEIGHT_CONTROL))
+        .px(px(SPACE_CELL))
+        .bg(rgba(translucent(pane.bg, Alpha::Strong)))
         .when_some(tile.icon.clone(), |row, icon| {
             row.child(img(icon).flex_none().w(px(ICON_SIZE)).h(px(ICON_SIZE)))
         })
         .child(
             div()
-                .flex_1()
                 .min_w_0()
-                .text(TextStyle::ListName)
-                .text_color(rgb(ground.ink))
+                .text(TextStyle::Name)
+                .text_color(rgb(name_ink))
                 .child(tile.label.clone()),
         )
         .when_some(tile.caption.clone(), |row, caption| {
@@ -56,61 +68,23 @@ fn label_row(tile: &SourceTile, ground: Ground) -> Div {
                     .min_w_0()
                     .max_w(relative(CAPTION_SHARE))
                     .text(TextStyle::Detail)
-                    .text_color(rgb(ground.soft))
+                    .text_color(rgb(pane.soft))
                     .child(caption),
+            )
+        })
+        .when_some(resolution(&tile.detail), |row, size| {
+            row.child(
+                div()
+                    .flex_none()
+                    .ml_auto()
+                    .text(TextStyle::Detail)
+                    .text_color(rgb(pane.soft))
+                    .child(SharedString::from(size.to_owned())),
             )
         })
 }
 
-pub(super) fn arranged(
-    index: usize,
-    tile: &SourceTile,
-    rect: TileRect,
-    selected: bool,
-    kit: Kit,
-) -> Stateful<Div> {
-    let pane = kit.grounds.pane;
-    let ground = kit.highlight_ground(selected);
-    let strip = if selected {
-        rgb(ground.bg)
-    } else {
-        rgba(translucent(pane.bg, Alpha::Strong))
-    };
-    let body = kit.pointable(
-        div()
-            .w_full()
-            .h_full()
-            .relative()
-            .overflow_hidden()
-            .rounded(px(RADIUS_CONTROL))
-            .bg(rgba(pane.well.packed()))
-            .child(preview_fill(tile.preview.as_ref()))
-            .child(
-                label_row(tile, ground)
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .bg(strip),
-            ),
-        rgb(pane.lift),
-    );
-    div()
-        .id(("qol-source-tile", index))
-        .debug_selector(move || format!("qol-source-tile-{index}"))
-        .absolute()
-        .left(px(rect.x))
-        .top(px(rect.y))
-        .w(px(rect.width))
-        .h(px(rect.height))
-        .cursor(CursorStyle::PointingHand)
-        .child(body)
-        .when(selected, |tile| {
-            tile.children(kit.focus_ring(pane, RADIUS_CONTROL, 0.0))
-        })
-}
-
-pub(super) fn grid_cell(
+pub(super) fn source_tile(
     index: usize,
     tile: &SourceTile,
     grid: &GridLayout,
@@ -118,42 +92,25 @@ pub(super) fn grid_cell(
     kit: Kit,
 ) -> Stateful<Div> {
     let pane = kit.grounds.pane;
-    let ground = kit.highlight_ground(selected);
-    let preview = div()
-        .relative()
-        .flex_none()
-        .w_full()
-        .h(px(grid.preview_height))
-        .child(
-            kit.pointable(
-                div()
-                    .w_full()
-                    .h_full()
-                    .overflow_hidden()
-                    .rounded(px(RADIUS_CONTROL))
-                    .bg(rgba(pane.well.packed()))
-                    .child(preview_fill(tile.preview.as_ref())),
-                rgb(pane.lift),
-            ),
-        )
-        .when(selected, |preview| {
-            preview.children(kit.focus_ring(pane, RADIUS_CONTROL, 0.0))
-        });
-    let caption = kit
-        .highlight(label_row(tile, ground), selected)
-        .rounded(px(RADIUS_CONTROL));
+    let picture = kit.pointable(
+        kit.picture_ground()
+            .child(preview_fill(tile.preview.as_ref()))
+            .child(caption_strip(tile, selected, kit)),
+        rgb(pane.lift),
+    );
     div()
         .id(("qol-source-tile", index))
         .debug_selector(move || format!("qol-source-tile-{index}"))
+        .relative()
         .flex_none()
         .w(px(grid.cell_width))
         .h(px(grid.cell_height))
-        .flex()
-        .flex_col()
-        .gap(px(SPACE_TIGHT))
         .cursor(CursorStyle::PointingHand)
-        .child(preview)
-        .child(caption)
+        .opacity(if selected { 1.0 } else { OPACITY_REST })
+        .child(picture)
+        .when(selected, |root| {
+            root.children(kit.focus_ring(pane, 0.0, 0.0))
+        })
 }
 
 pub(super) fn group_tab(
@@ -180,4 +137,18 @@ pub(super) fn group_tab(
         active,
     )
     .rounded(px(RADIUS_CONTROL))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolution;
+
+    #[test]
+    fn the_resolution_is_the_part_of_the_detail_that_has_a_size() {
+        assert_eq!(resolution("DP-2 · 2560×1440 · 165 Hz"), Some("2560×1440"));
+        assert_eq!(resolution("firefox · 1280×720"), Some("1280×720"));
+        assert_eq!(resolution("1920×1080"), Some("1920×1080"));
+        assert_eq!(resolution("no size here"), None);
+        assert_eq!(resolution(""), None);
+    }
 }

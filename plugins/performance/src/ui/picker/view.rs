@@ -1,12 +1,12 @@
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::Receiver;
 
 use gpui::prelude::*;
-use gpui::{div, App, Context, Entity, FocusHandle, Focusable, SharedString, Window};
+use gpui::{div, App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, Window};
 use qol_gpui::command_loop::spawn_receiver_loop;
 use qol_gpui::monitor_frame::MonitorFrame;
 use qol_gpui::source_grid::{GridEvent, SourceGrid, SourceGroup};
+use qol_gpui::surface::SurfaceDismisser;
 use qol_windowing::MonitorBounds;
 
 use super::monitors::{self, MonitorRow};
@@ -15,55 +15,146 @@ use super::previews::Preview;
 use super::{mark, sources};
 use crate::capture_path::{Pick, PickTrace};
 
-pub(super) struct PickerInit {
+pub(super) type Report = Rc<dyn Fn(Pick, &mut App)>;
+
+pub(super) struct PickerContent {
     pub(super) rows: Vec<MonitorRow>,
     pub(super) windows: Vec<WindowRow>,
     pub(super) groups: Vec<SourceGroup>,
     pub(super) heading: &'static str,
     pub(super) selected: Option<SharedString>,
-    pub(super) answer: Rc<RefCell<Option<Pick>>>,
     pub(super) trace: Option<PickTrace>,
-    pub(super) previews: Receiver<Preview>,
+    pub(super) previews: Option<Receiver<Preview>>,
+}
+
+impl PickerContent {
+    fn empty() -> Self {
+        Self {
+            rows: Vec::new(),
+            windows: Vec::new(),
+            groups: Vec::new(),
+            heading: "",
+            selected: None,
+            trace: None,
+            previews: None,
+        }
+    }
+}
+
+pub(super) struct PickerInit {
+    pub(super) content: PickerContent,
+    pub(super) report: Report,
+    pub(super) dismisser: SurfaceDismisser,
 }
 
 pub(super) struct PickerView {
     grid: Entity<SourceGrid>,
+    subscription: Option<Subscription>,
     rows: Vec<MonitorRow>,
     windows: Vec<WindowRow>,
     selected: Option<String>,
-    answer: Rc<RefCell<Option<Pick>>>,
+    report: Report,
+    dismisser: SurfaceDismisser,
     frame: Option<MonitorFrame>,
     framed: Option<MonitorBounds>,
     trace: Option<PickTrace>,
     rendered: bool,
     previewed: bool,
+    live: bool,
+    epoch: u64,
 }
 
 impl PickerView {
     pub(super) fn new(init: PickerInit, cx: &mut Context<Self>) -> Self {
-        cx.on_release(|_view, cx| cx.quit()).detach();
-        let selected = init.selected.clone();
-        let grid = cx.new(|cx| SourceGrid::new(init.heading.into(), init.groups, selected, cx));
-        cx.subscribe(&grid, |this, _grid, event: &GridEvent, cx| {
-            this.on_grid(event, cx)
-        })
-        .detach();
-        let view = cx.weak_entity();
-        spawn_receiver_loop(cx, init.previews, move |app, preview: Preview| {
-            let _ = view.update(app, |view, cx| view.set_preview(preview, cx));
-        });
-        Self {
+        let grid = cx.new(|cx| SourceGrid::new("".into(), Vec::new(), None, cx));
+        let mut view = Self {
             grid,
-            rows: init.rows,
-            windows: init.windows,
-            selected: init.selected.map(|id| id.to_string()),
-            answer: init.answer,
+            subscription: None,
+            rows: Vec::new(),
+            windows: Vec::new(),
+            selected: None,
+            report: init.report.clone(),
+            dismisser: init.dismisser,
             frame: None,
             framed: None,
-            trace: init.trace,
+            trace: None,
             rendered: false,
             previewed: false,
+            live: false,
+            epoch: 0,
+        };
+        {
+            let weak = cx.weak_entity();
+            view.dismisser.on_dismiss(move |app| {
+                let _ = weak.update(app, |view, cx| view.dismissed(cx));
+            });
         }
+        cx.on_release(|view, cx| {
+            if view.live {
+                (view.report)(Pick::Cancelled, cx);
+            }
+        })
+        .detach();
+        view.open(init.content, init.report, cx);
+        view
+    }
+
+    pub(super) fn open(&mut self, content: PickerContent, report: Report, cx: &mut Context<Self>) {
+        self.report = report;
+        self.load(content, cx);
+        self.live = true;
+        self.rendered = false;
+        self.previewed = false;
+    }
+
+    pub(super) fn park(&mut self, cx: &mut Context<Self>) {
+        if self.live {
+            self.clear(cx);
+            self.dismisser.dismiss(cx);
+        }
+    }
+
+    fn clear(&mut self, cx: &mut Context<Self>) {
+        if let Some(frame) = self.frame.take() {
+            frame.dismiss(cx);
+        }
+        self.framed = None;
+        self.load(PickerContent::empty(), cx);
+        self.live = false;
+    }
+
+    fn load(&mut self, content: PickerContent, cx: &mut Context<Self>) {
+        self.epoch += 1;
+        let epoch = self.epoch;
+        let PickerContent {
+            rows,
+            windows,
+            groups,
+            heading,
+            selected,
+            trace,
+            previews,
+        } = content;
+        let initial = selected.clone();
+        let grid = cx.new(|cx| {
+            SourceGrid::new(heading.into(), groups, initial, cx)
+                .with_surface(self.dismisser.clone())
+        });
+        self.subscription = Some(cx.subscribe(&grid, |this, _grid, event: &GridEvent, cx| {
+            this.on_grid(event, cx)
+        }));
+        self.grid = grid;
+        self.rows = rows;
+        self.windows = windows;
+        self.selected = selected.map(|id| id.to_string());
+        self.trace = trace;
+        if let Some(previews) = previews {
+            let view = cx.weak_entity();
+            spawn_receiver_loop(cx, previews, move |app, preview: Preview| {
+                let _ = view.update(app, |view, cx| view.set_preview(epoch, preview, cx));
+            });
+        }
+        cx.notify();
     }
 
     fn on_grid(&mut self, event: &GridEvent, cx: &mut Context<Self>) {
@@ -82,16 +173,33 @@ impl PickerView {
     }
 
     fn finish(&mut self, pick: Pick, cx: &mut Context<Self>) {
+        if !self.live {
+            return;
+        }
         match &pick {
             Pick::Chosen(_) => mark(self.trace, "chosen"),
             Pick::Cancelled => mark(self.trace, "cancelled"),
         }
-        self.answer.borrow_mut().replace(pick);
-        self.frame = None;
-        cx.quit();
+        self.clear(cx);
+        let report = self.report.clone();
+        self.dismisser.dismiss(cx);
+        cx.defer(move |app| report(pick, app));
     }
 
-    fn set_preview(&mut self, preview: Preview, cx: &mut Context<Self>) {
+    fn dismissed(&mut self, cx: &mut Context<Self>) {
+        if !self.live {
+            return;
+        }
+        mark(self.trace, "cancelled");
+        self.clear(cx);
+        let report = self.report.clone();
+        report(Pick::Cancelled, cx);
+    }
+
+    fn set_preview(&mut self, epoch: u64, preview: Preview, cx: &mut Context<Self>) {
+        if epoch != self.epoch {
+            return;
+        }
         let Some(image) =
             qol_gpui::image::render_image(preview.pixels, preview.width, preview.height)
         else {
@@ -116,7 +224,9 @@ impl PickerView {
         }
         self.framed = wanted;
         let Some(bounds) = wanted else {
-            self.frame = None;
+            if let Some(frame) = self.frame.take() {
+                frame.dismiss(cx);
+            }
             return;
         };
         let view = cx.weak_entity();
@@ -150,7 +260,7 @@ impl Focusable for PickerView {
 
 impl Render for PickerView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.rendered {
+        if self.live && !self.rendered {
             self.rendered = true;
             mark(self.trace, "first_frame");
         }

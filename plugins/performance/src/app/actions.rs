@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::apps::{self, AppRow};
 use crate::host_change::{self, Applied, ChangeError, Undone};
 
+use super::picker::{self, Look};
 use super::{notices, settings};
 
 const OPEN_SETTINGS_ACTION: &str = "open_settings";
@@ -19,6 +20,7 @@ static BUSY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 pub(super) enum Request {
     Lifecycle,
+    Theme(Look),
     Apps,
     OpenSettings,
     TurnOn(AppRow),
@@ -47,15 +49,23 @@ fn parse(
     request: &DaemonRequest,
     find: impl Fn(&str) -> Option<AppRow>,
 ) -> Result<Request, String> {
+    if let Some(look) = theme_look(&request.action) {
+        return Ok(Request::Theme(look));
+    }
     let input = &request.input;
     match request.action.as_str() {
-        "ping" | "kill" => Ok(Request::Lifecycle),
+        "ping" | "kill" | "reload" => Ok(Request::Lifecycle),
         "apps" => Ok(Request::Apps),
         OPEN_SETTINGS_ACTION => Ok(Request::OpenSettings),
         "turn_on" => Ok(Request::TurnOn(app_input(input, find)?)),
         "turn_off" => Ok(Request::TurnOff(app_input(input, find)?)),
         other => Err(format!("unknown action `{other}`")),
     }
+}
+
+fn theme_look(action: &str) -> Option<Look> {
+    let (native, accent) = qol_plugin_daemon::daemon::theme_override_args(action)?;
+    Some((native.map(str::to_owned), accent.map(str::to_owned)))
 }
 
 fn text<'a>(input: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -74,6 +84,10 @@ fn app_input(input: &Value, find: impl Fn(&str) -> Option<AppRow>) -> Result<App
 fn run(request: Request) -> ReadResult<()> {
     match request {
         Request::Lifecycle => ReadResult::Handled,
+        Request::Theme(look) => {
+            picker::follow_look(look);
+            ReadResult::Handled
+        }
         Request::Apps => ReadResult::HandledWithData(settings::listing()),
         Request::OpenSettings => match open_settings() {
             Ok(()) => ReadResult::Handled,
@@ -284,6 +298,8 @@ mod tests {
         let cases = [
             ("ping", Value::Null, "lifecycle"),
             ("kill", Value::Null, "lifecycle"),
+            ("reload", Value::Null, "lifecycle"),
+            ("theme slate amber", Value::Null, "theme"),
             ("apps", Value::Null, "apps"),
             ("open_settings", Value::Null, "open_settings"),
             ("turn_on", app.clone(), "turn_on"),
@@ -295,12 +311,30 @@ mod tests {
             });
             let kind = match parsed {
                 Request::Lifecycle => "lifecycle",
+                Request::Theme(_) => "theme",
                 Request::Apps => "apps",
                 Request::OpenSettings => "open_settings",
                 Request::TurnOn(_) => "turn_on",
                 Request::TurnOff(_) => "turn_off",
             };
             assert_eq!(kind, expected, "action: {action:?}");
+        }
+    }
+
+    #[test]
+    fn a_theme_line_carries_the_look_the_tray_chose() {
+        let cases = [
+            ("theme", Some((None, None))),
+            ("theme slate amber", Some((Some("slate"), Some("amber")))),
+            ("theme bone -", Some((Some("bone"), None))),
+            ("theme - amber", Some((None, Some("amber")))),
+            ("themes", None),
+            ("turn_on", None),
+        ];
+        for (action, expected) in cases {
+            let expected = expected
+                .map(|(native, accent)| (native.map(str::to_owned), accent.map(str::to_owned)));
+            assert_eq!(theme_look(action), expected, "action: {action:?}");
         }
     }
 

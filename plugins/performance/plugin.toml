@@ -41,6 +41,7 @@ command = "qol-performance"
 socket = "/tmp/qol-performance.sock"
 
 [capabilities]
+gpui = true
 doctor = true
 
 [menu]
