@@ -13,7 +13,7 @@ const ID_PREFIX: &str = "window:";
 pub(super) struct WindowRow {
     pub(super) xid: u32,
     pub(super) title: String,
-    pub(super) class: String,
+    pub(super) app: String,
     pub(super) width: u32,
     pub(super) height: u32,
 }
@@ -33,12 +33,71 @@ pub(super) fn rows(clients: &[Client], own_pid: u32) -> Vec<WindowRow> {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" "),
-            class: client.class.clone(),
+            app: app_name(client),
             width: client.width,
             height: client.height,
         });
     }
     rows
+}
+
+fn app_name(client: &Client) -> String {
+    let class = client.class.trim();
+    if !class.is_empty() && class != client.title.trim() {
+        return display_name(class);
+    }
+    client
+        .pid
+        .and_then(|pid| qol_process::process_image_path(pid).ok())
+        .and_then(|path| path.file_stem()?.to_str().map(display_name))
+        .unwrap_or_else(|| display_name(class))
+}
+
+fn capitalize(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+fn display_name(id: &str) -> String {
+    if let Some(name) = id.strip_prefix("qol-") {
+        return name
+            .split('-')
+            .map(capitalize)
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    if let Some(name) = qol_app_icon::app_display_name(id).filter(|name| name != id) {
+        return capitalize(&name);
+    }
+    if id.starts_with("steam_app_") {
+        return String::new();
+    }
+    capitalize(id)
+}
+
+fn label(app: &str, title: &str) -> String {
+    if app.is_empty() {
+        return title.to_owned();
+    }
+    if title.is_empty() || app.eq_ignore_ascii_case(title) {
+        return app.to_owned();
+    }
+    for separator in [" - ", " — ", " – ", " · ", " | "] {
+        if let Some((rest, suffix)) = title.rsplit_once(separator) {
+            if app.eq_ignore_ascii_case(suffix) {
+                return format!("{app} · {rest}");
+            }
+        }
+        if let Some((prefix, rest)) = title.split_once(separator) {
+            if app.eq_ignore_ascii_case(prefix) {
+                return format!("{app} · {rest}");
+            }
+        }
+    }
+    format!("{app} · {title}")
 }
 
 pub(super) fn id_of(xid: u32) -> String {
@@ -56,22 +115,17 @@ pub(super) fn find(rows: &[WindowRow], id: &str) -> Option<u32> {
 
 pub(super) fn detail(row: &WindowRow) -> String {
     let size = format!("{}×{}", row.width, row.height);
-    if row.class.is_empty() {
+    if row.app.is_empty() {
         size
     } else {
-        format!("{} · {size}", row.class)
+        format!("{} · {size}", row.app)
     }
 }
 
 pub(super) fn tile(row: &WindowRow) -> SourceTile {
-    let label = if row.title.is_empty() {
-        &row.class
-    } else {
-        &row.title
-    };
     SourceTile {
         id: SharedString::from(id_of(row.xid)),
-        label: SharedString::from(label.clone()),
+        label: SharedString::from(label(&row.app, &row.title)),
         caption: None,
         detail: SharedString::from(detail(row)),
         bounds: None,
@@ -169,24 +223,46 @@ mod tests {
     }
 
     #[test]
-    fn the_app_class_stays_in_the_details_and_never_crowds_the_title() {
+    fn labels_lead_with_the_app_and_keep_the_title_once() {
+        for (app, title, expected) in [
+            (
+                "Discord",
+                "General | Discord Drive - Discord",
+                "Discord · General | Discord Drive",
+            ),
+            (
+                "Kitty",
+                "Continue Screen Share",
+                "Kitty · Continue Screen Share",
+            ),
+            ("Explorer", "Videos - Explorer", "Explorer · Videos"),
+            ("Signal", "signal", "Signal"),
+            ("Editor", "Editor — Notes", "Editor · Notes"),
+            ("", "World of Warcraft", "World of Warcraft"),
+            ("Mail", "", "Mail"),
+        ] {
+            assert_eq!(super::label(app, title), expected);
+        }
+    }
+
+    #[test]
+    fn window_tiles_use_a_readable_app_name_even_before_a_long_file_name() {
         let cases = [
             (
-                client(9, None, "Inbox", "thunderbird"),
-                "Inbox",
-                "thunderbird · 1280×720",
+                client(9, None, "cat.png - Image Viewer", "qol-image-viewer"),
+                "Image Viewer · cat.png",
+                "Image Viewer · 1280×720",
             ),
             (
-                client(9, None, "", "thunderbird"),
-                "thunderbird",
-                "thunderbird · 1280×720",
+                client(9, None, "  Inbox\r\n  Drafts ", "qol-mail"),
+                "Mail · Inbox Drafts",
+                "Mail · 1280×720",
             ),
             (
-                client(9, None, "  Inbox\r\n  Drafts ", "mail"),
-                "Inbox Drafts",
-                "mail · 1280×720",
+                client(9, None, " \n ", "qol-mail"),
+                "Mail",
+                "Mail · 1280×720",
             ),
-            (client(9, None, " \n ", "mail"), "mail", "mail · 1280×720"),
             (client(9, None, "Untitled", ""), "Untitled", "1280×720"),
         ];
         for (listed, label, expected) in cases {

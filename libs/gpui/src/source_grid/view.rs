@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     div, px, rgb, size, AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, Pixels, RenderImage, SharedString, Size, Window,
+    KeyDownEvent, MouseMoveEvent, Pixels, RenderImage, SharedString, Size, Window,
 };
 use qol_theme::{
     TextStyle, HEIGHT_CONTROL, HEIGHT_HINT_BAR, LINE, OPACITY_DISABLED, SPACE_CELL, SPACE_INSET,
@@ -393,6 +393,16 @@ impl SourceGrid {
                         selected == Some(index),
                         kit,
                     )
+                    .when(group.layout == GroupLayout::Arranged, |tile| {
+                        let id = group.tiles[index].id.clone();
+                        tile.on_mouse_move(cx.listener(
+                            move |this, event: &MouseMoveEvent, _, cx| {
+                                if event.pressed_button.is_none() {
+                                    this.select(Some(id.clone()), cx);
+                                }
+                            },
+                        ))
+                    })
                     .on_click(cx.listener(
                         move |this, event: &ClickEvent, _, cx| this.click(index, event, cx),
                     ))

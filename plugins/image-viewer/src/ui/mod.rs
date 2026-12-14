@@ -117,6 +117,7 @@ impl Viewer {
     ) {
         let (width, height) = window_size(monitor.as_ref().map(monitor_area));
         let surface = Surface::new(SurfaceKind::Panel)
+            .app_id(crate::PLUGIN_ID)
             .title(window_title(&album.file_name()))
             .title_bar(self.config.title_bar)
             .retain_on_dismiss()

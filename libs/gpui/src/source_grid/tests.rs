@@ -161,6 +161,26 @@ fn arrows_move_between_screens_and_report_each_selection(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn hovering_a_screen_moves_selection_and_leaves_confirmation_to_the_user(cx: &mut TestAppContext) {
+    let (grid, cx) = open(cx, vec![desktop()], Some("a"));
+    let events = watch(&grid, cx);
+    let point = drawn(cx, 1).center();
+    cx.simulate_mouse_move(point, None, Modifiers::default());
+    cx.simulate_mouse_move(point, None, Modifiers::default());
+    assert_eq!(chosen(&grid, cx), Some(id("b")));
+    assert_eq!(*events.borrow(), vec![GridEvent::Selected(Some(id("b")))]);
+    cx.simulate_keystrokes("right enter");
+    assert_eq!(
+        *events.borrow(),
+        vec![
+            GridEvent::Selected(Some(id("b"))),
+            GridEvent::Selected(Some(id("c"))),
+            GridEvent::Chose(id("c")),
+        ]
+    );
+}
+
+#[gpui::test]
 fn a_primary_click_on_a_tile_selects_and_chooses_it(cx: &mut TestAppContext) {
     let (grid, cx) = open(cx, vec![desktop()], Some("a"));
     let events = watch(&grid, cx);

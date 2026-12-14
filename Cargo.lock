@@ -7329,6 +7329,7 @@ dependencies = [
  "gpui",
  "libc",
  "log",
+ "qol-app-icon",
  "qol-apps",
  "qol-config",
  "qol-conventions",
