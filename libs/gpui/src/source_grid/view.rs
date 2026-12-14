@@ -18,7 +18,7 @@ use super::selection;
 use super::tiles;
 use crate::image_registry::REGISTRY;
 use crate::key::Key;
-use crate::kit::{kit, Kit, HEADER_HEIGHT};
+use crate::kit::{kit, Kit};
 use crate::scroll_list::SelectionScroll;
 use crate::scrollbar::ScrollSource;
 use crate::surface::{PanelDragArea, SurfaceDismisser};
@@ -55,7 +55,7 @@ fn tab_bar_height(groups: usize) -> f32 {
 }
 
 fn chrome_height(groups: usize) -> f32 {
-    HEADER_HEIGHT + tab_bar_height(groups) + HEIGHT_HINT_BAR + 2.0 * LINE + 2.0 * SPACE_PAD
+    tab_bar_height(groups) + HEIGHT_HINT_BAR + 2.0 * LINE + 2.0 * SPACE_PAD
 }
 
 fn columns_of(groups: &[SourceGroup]) -> usize {
@@ -431,20 +431,39 @@ impl SourceGrid {
             .map(|tile| tile.detail.clone())
             .unwrap_or_default();
         let nothing_chosen = self.selected.is_none();
+        let compact = self.stage_width < TILE_WIDTH * 2.0;
         kit.hint_bar()
-            .child(kit.hint(Key::ARROWS, "move"))
-            .when(self.groups.len() > 1, |bar| {
-                bar.child(kit.hint(Key::TAB, "switch"))
-            })
+            .when(compact, |bar| bar.gap(px(SPACE_INSET)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text(TextStyle::Detail)
-                    .text_color(rgb(kit.grounds.pane.soft))
-                    .text_center()
-                    .child(detail),
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_PAD))
+                    .h_full()
+                    .panel_drag_area()
+                    .child(
+                        div()
+                            .text(TextStyle::Title)
+                            .text_color(rgb(kit.grounds.pane.ink))
+                            .child(self.heading.clone()),
+                    )
+                    .when(!compact, |row| {
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text(TextStyle::Detail)
+                                .text_color(rgb(kit.grounds.pane.soft))
+                                .child(detail),
+                        )
+                    }),
             )
+            .when(!compact, |bar| bar.child(kit.hint(Key::ARROWS, "move")))
+            .when(self.groups.len() > 1 && !compact, |bar| {
+                bar.child(kit.hint(Key::TAB, "switch"))
+            })
             .child(
                 kit.hint_button(
                     "qol-source-grid-cancel",
@@ -498,7 +517,6 @@ impl Render for SourceGrid {
             .on_key_down(
                 cx.listener(|this, event: &KeyDownEvent, _window, cx| this.on_key(event, cx)),
             )
-            .child(kit.heading(self.heading.clone(), None).panel_drag_area())
             .when(self.groups.len() > 1, |root| {
                 root.child(self.render_tabs(kit, cx))
             })

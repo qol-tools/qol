@@ -1,4 +1,5 @@
 use super::model::TileRect;
+use qol_theme::HEIGHT_INLINE;
 
 pub const CELL_RATIO: f32 = 9.0 / 16.0;
 
@@ -16,7 +17,7 @@ pub fn layout(width: f32, columns: usize, gap: f32) -> GridLayout {
     GridLayout {
         columns,
         cell_width,
-        cell_height: cell_width * CELL_RATIO,
+        cell_height: cell_width * CELL_RATIO + HEIGHT_INLINE,
     }
 }
 
@@ -49,7 +50,7 @@ pub fn cells(count: usize, grid: &GridLayout, gap: f32) -> Vec<TileRect> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cells, content_height, layout, row_count, row_of, CELL_RATIO};
+    use super::{cells, content_height, layout, row_count, row_of, CELL_RATIO, HEIGHT_INLINE};
 
     #[test]
     fn the_columns_are_the_ones_asked_for_and_never_fewer_than_one() {
@@ -63,8 +64,8 @@ mod tests {
         let grid = layout(984.0, 3, 12.0);
         assert!((grid.cell_width * 3.0 + 24.0 - 984.0).abs() < 0.01);
         assert!((grid.cell_width - 320.0).abs() < 0.01);
-        assert!((grid.cell_height - grid.cell_width * CELL_RATIO).abs() < 0.01);
-        assert!((grid.cell_height - 180.0).abs() < 0.01);
+        assert!((grid.cell_height - HEIGHT_INLINE - grid.cell_width * CELL_RATIO).abs() < 0.01);
+        assert!((grid.cell_height - HEIGHT_INLINE - 180.0).abs() < 0.01);
     }
 
     #[test]

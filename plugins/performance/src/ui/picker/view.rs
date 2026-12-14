@@ -1,10 +1,11 @@
 use std::rc::Rc;
 use std::sync::mpsc::Receiver;
+use std::time::Instant;
 
 use gpui::prelude::*;
 use gpui::{div, App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, Window};
 use qol_gpui::command_loop::spawn_receiver_loop;
-use qol_gpui::monitor_frame::MonitorFrame;
+use qol_gpui::monitor_frame::MonitorOutline;
 use qol_gpui::source_grid::{GridEvent, SourceGrid, SourceGroup};
 use qol_gpui::surface::SurfaceDismisser;
 use qol_windowing::MonitorBounds;
@@ -45,6 +46,7 @@ pub(super) struct PickerInit {
     pub(super) content: PickerContent,
     pub(super) report: Report,
     pub(super) dismisser: SurfaceDismisser,
+    pub(super) outline: MonitorOutline,
 }
 
 pub(super) struct PickerView {
@@ -55,7 +57,7 @@ pub(super) struct PickerView {
     selected: Option<String>,
     report: Report,
     dismisser: SurfaceDismisser,
-    frame: Option<MonitorFrame>,
+    outline: MonitorOutline,
     framed: Option<MonitorBounds>,
     trace: Option<PickTrace>,
     rendered: bool,
@@ -75,7 +77,7 @@ impl PickerView {
             selected: None,
             report: init.report.clone(),
             dismisser: init.dismisser,
-            frame: None,
+            outline: init.outline,
             framed: None,
             trace: None,
             rendered: false,
@@ -105,6 +107,7 @@ impl PickerView {
         self.live = true;
         self.rendered = false;
         self.previewed = false;
+        self.reconcile_frame(cx);
     }
 
     pub(super) fn park(&mut self, cx: &mut Context<Self>) {
@@ -115,9 +118,7 @@ impl PickerView {
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
-        if let Some(frame) = self.frame.take() {
-            frame.dismiss(cx);
-        }
+        self.outline.hide(cx);
         self.framed = None;
         self.load(PickerContent::empty(), cx);
         self.live = false;
@@ -161,6 +162,7 @@ impl PickerView {
         match event {
             GridEvent::Selected(id) => {
                 self.selected = id.as_ref().map(|id| id.to_string());
+                self.reconcile_frame(cx);
                 cx.notify();
             }
             GridEvent::Chose(id) => {
@@ -224,31 +226,35 @@ impl PickerView {
         }
         self.framed = wanted;
         let Some(bounds) = wanted else {
-            if let Some(frame) = self.frame.take() {
-                frame.dismiss(cx);
-            }
+            self.outline.hide(cx);
             return;
         };
+        let started = Instant::now();
         let view = cx.weak_entity();
+        let epoch = self.epoch;
         cx.defer(move |cx| {
-            let _ = view.update(cx, |view, cx| view.show_frame(bounds, cx));
+            let _ = view.update(cx, |view, cx| {
+                if epoch != view.epoch || view.framed != Some(bounds) {
+                    return;
+                }
+                if let Err(error) = view.outline.show(bounds, cx) {
+                    view.outline.hide(cx);
+                    log::warn!("the picker works without its monitor frame: {error:#}");
+                    return;
+                }
+                let elapsed_us = started.elapsed().as_micros();
+                let request = view.trace.map_or(0, |trace| trace.request);
+                qol_runtime::probe!(
+                    "SHARE_PICKER",
+                    "request={request} stage=outline elapsed_us={elapsed_us}"
+                );
+                if elapsed_us >= 10_000 {
+                    log::warn!(
+                        "share timing request={request} stage=outline elapsed_us={elapsed_us}"
+                    );
+                }
+            });
         });
-    }
-
-    fn show_frame(&mut self, bounds: MonitorBounds, cx: &mut Context<Self>) {
-        if self.framed != Some(bounds) {
-            return;
-        }
-        let shown = match self.frame.as_mut() {
-            Some(frame) => frame.move_to(bounds, cx),
-            None => MonitorFrame::show(bounds, cx).map(|frame| {
-                self.frame = Some(frame);
-            }),
-        };
-        if let Err(error) = shown {
-            self.frame = None;
-            log::warn!("the picker works without its monitor frame: {error:#}");
-        }
     }
 }
 
@@ -259,12 +265,11 @@ impl Focusable for PickerView {
 }
 
 impl Render for PickerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         if self.live && !self.rendered {
             self.rendered = true;
             mark(self.trace, "first_frame");
         }
-        self.reconcile_frame(cx);
         div().size_full().child(self.grid.clone())
     }
 }

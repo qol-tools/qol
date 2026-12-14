@@ -16,11 +16,15 @@ use qol_windowing::focus::{
     self, FocusCall, FocusOps, FocusReply, FocusTarget, HandBack, HandBackEnd,
 };
 
-use super::PopupPresentation;
+use super::{NativeOutline, PopupPresentation};
 
 pub struct Platform;
 
 impl PopupPresentation for Platform {
+    fn prepare_monitor_outline() -> anyhow::Result<Option<Box<dyn NativeOutline>>> {
+        outline::prepare()
+    }
+
     fn present_topmost(title: &str) {
         force_composite_below(composite_owner(title));
         make_override_redirect(title);
@@ -2542,6 +2546,230 @@ fn intern(conn: &impl Connection, name: &[u8]) -> Option<u32> {
         .reply()
         .ok()
         .map(|r| r.atom)
+}
+
+mod outline {
+    use anyhow::{ensure, Result};
+    use qol_platform::{linux_display_backend, LinuxDisplayBackend};
+    use x11rb::connection::Connection;
+    use x11rb::protocol::shape;
+    use x11rb::protocol::xproto::{
+        ChangeWindowAttributesAux, ClipOrdering, ConfigureWindowAux, ConnectionExt,
+        CreateWindowAux, Rectangle, StackMode, Window, WindowClass,
+    };
+    use x11rb::rust_connection::RustConnection;
+    use x11rb::wrapper::ConnectionExt as _;
+
+    use crate::popup_window::NativeOutline;
+    use crate::MonitorBounds;
+
+    const SIDES: usize = 4;
+    const EDGES: usize = SIDES * 2;
+
+    pub(super) fn prepare() -> Result<Option<Box<dyn NativeOutline>>> {
+        if linux_display_backend() != LinuxDisplayBackend::X11 {
+            return Ok(None);
+        }
+        let (conn, screen) = x11rb::connect(None)?;
+        let root = &conn.setup().roots[screen];
+        ensure!(
+            root.root_depth == 24,
+            "unsupported monitor outline color depth"
+        );
+        let mut windows = [0; EDGES];
+        let colors = colors();
+        let mut pending = Vec::with_capacity(EDGES * 2);
+        for (index, window) in windows.iter_mut().enumerate() {
+            *window = conn.generate_id()?;
+            let attributes = configure_overlay_window(colors[index / SIDES]);
+            pending.push(conn.create_window(
+                0,
+                *window,
+                root.root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                x11rb::COPY_FROM_PARENT,
+                &attributes,
+            )?);
+            pending.push(shape::rectangles(
+                &conn,
+                shape::SO::SET,
+                shape::SK::INPUT,
+                ClipOrdering::UNSORTED,
+                *window,
+                0,
+                0,
+                &[],
+            )?);
+        }
+        conn.sync()?;
+        for request in pending {
+            request.check()?;
+        }
+        Ok(Some(Box::new(Outline {
+            conn,
+            windows,
+            colors,
+            visible: false,
+        })))
+    }
+
+    fn configure_overlay_window(color: u32) -> CreateWindowAux {
+        CreateWindowAux::new()
+            .override_redirect(1)
+            .background_pixel(color)
+    }
+
+    fn colors() -> [u32; 2] {
+        let palette = qol_theme::runtime_theme().system;
+        [palette.accent, palette.surface_raised]
+    }
+
+    struct Outline {
+        conn: RustConnection,
+        windows: [Window; EDGES],
+        colors: [u32; 2],
+        visible: bool,
+    }
+
+    impl NativeOutline for Outline {
+        fn show(&mut self, bounds: MonitorBounds) -> Result<()> {
+            let edges = rectangles(bounds)?;
+            let colors = colors();
+            let mut pending = Vec::with_capacity(EDGES * 2);
+            for (index, (&window, edge)) in self.windows.iter().zip(edges).enumerate() {
+                if colors != self.colors {
+                    let attributes =
+                        ChangeWindowAttributesAux::new().background_pixel(colors[index / SIDES]);
+                    pending.push(self.conn.change_window_attributes(window, &attributes)?);
+                    if self.visible {
+                        pending.push(self.conn.clear_area(false, window, 0, 0, 0, 0)?);
+                    }
+                }
+                let placement = ConfigureWindowAux::new()
+                    .x(i32::from(edge.x))
+                    .y(i32::from(edge.y))
+                    .width(u32::from(edge.width))
+                    .height(u32::from(edge.height))
+                    .stack_mode(StackMode::ABOVE);
+                pending.push(self.conn.configure_window(window, &placement)?);
+                if !self.visible {
+                    pending.push(self.conn.map_window(window)?);
+                }
+            }
+            self.conn.sync()?;
+            for request in pending {
+                request.check()?;
+            }
+            self.visible = true;
+            self.colors = colors;
+            Ok(())
+        }
+
+        fn hide(&mut self) -> Result<()> {
+            if self.visible {
+                let mut pending = Vec::with_capacity(EDGES);
+                for window in self.windows {
+                    pending.push(self.conn.unmap_window(window)?);
+                }
+                self.conn.sync()?;
+                for request in pending {
+                    request.check()?;
+                }
+                self.visible = false;
+            }
+            Ok(())
+        }
+    }
+
+    fn rectangles(bounds: MonitorBounds) -> Result<[Rectangle; EDGES]> {
+        let x = bounds.x.round();
+        let y = bounds.y.round();
+        let width = bounds.width.round();
+        let height = bounds.height.round();
+        ensure!(
+            width > 4.0
+                && height > 4.0
+                && x >= f32::from(i16::MIN)
+                && y >= f32::from(i16::MIN)
+                && x + width - 1.0 <= f32::from(i16::MAX)
+                && y + height - 1.0 <= f32::from(i16::MAX),
+            "monitor bounds outside X11 coordinates"
+        );
+        let mut edges = [Rectangle::default(); EDGES];
+        for (inset, sides) in edges.chunks_exact_mut(SIDES).enumerate() {
+            let left = x as i32 + inset as i32;
+            let top = y as i32 + inset as i32;
+            let w = width as i32 - 2 * inset as i32;
+            let h = height as i32 - 2 * inset as i32;
+            let rectangle = |x: i32, y: i32, width: i32, height: i32| Rectangle {
+                x: x as i16,
+                y: y as i16,
+                width: width as u16,
+                height: height as u16,
+            };
+            sides[0] = rectangle(left, top, w, 1);
+            sides[1] = rectangle(left, top + h - 1, w, 1);
+            sides[2] = rectangle(left, top + 1, 1, h - 2);
+            sides[3] = rectangle(left + w - 1, top + 1, 1, h - 2);
+        }
+        Ok(edges)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{rectangles, MonitorBounds};
+
+        #[test]
+        fn both_rings_cover_only_the_two_outer_pixels() {
+            for (x, y, width, height) in [
+                (-1920, 0, 1920, 1080),
+                (2560, -240, 2560, 1440),
+                (0, 0, 5, 5),
+            ] {
+                let edges = rectangles(MonitorBounds {
+                    x: x as f32,
+                    y: y as f32,
+                    width: width as f32,
+                    height: height as f32,
+                })
+                .unwrap();
+                let mut pixels = std::collections::HashSet::new();
+                for edge in edges {
+                    for dx in 0..edge.width {
+                        for dy in 0..edge.height {
+                            let col = i32::from(edge.x) + i32::from(dx) - x;
+                            let row = i32::from(edge.y) + i32::from(dy) - y;
+                            assert!((0..width).contains(&col) && (0..height).contains(&row));
+                            assert!(col < 2 || row < 2 || col >= width - 2 || row >= height - 2);
+                            assert!(pixels.insert((col, row)));
+                        }
+                    }
+                }
+                assert_eq!(
+                    pixels.len() as i32,
+                    width * height - (width - 4) * (height - 4)
+                );
+            }
+        }
+
+        #[test]
+        fn invalid_geometry_never_wraps_onto_another_display() {
+            for (x, width) in [(0.0, 4.0), (32760.0, 1920.0), (f32::NAN, 1920.0)] {
+                assert!(rectangles(MonitorBounds {
+                    x,
+                    y: 0.0,
+                    width,
+                    height: 1080.0
+                })
+                .is_err());
+            }
+        }
+    }
 }
 
 #[cfg(test)]

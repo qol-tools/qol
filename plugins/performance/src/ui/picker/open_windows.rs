@@ -68,7 +68,7 @@ pub(super) fn tile(row: &WindowRow) -> SourceTile {
     SourceTile {
         id: SharedString::from(id_of(row.xid)),
         label: SharedString::from(label.clone()),
-        caption: (!row.class.is_empty()).then(|| SharedString::from(row.class.clone())),
+        caption: None,
         detail: SharedString::from(detail(row)),
         bounds: None,
         icon: None,
@@ -165,37 +165,26 @@ mod tests {
     }
 
     #[test]
-    fn a_tile_shows_the_title_the_class_and_the_size() {
+    fn the_app_class_stays_in_the_details_and_never_crowds_the_title() {
         let cases = [
             (
                 client(9, None, "Inbox", "thunderbird"),
                 "Inbox",
-                Some("thunderbird"),
                 "thunderbird · 1280×720",
             ),
             (
                 client(9, None, "", "thunderbird"),
                 "thunderbird",
-                Some("thunderbird"),
                 "thunderbird · 1280×720",
             ),
-            (
-                client(9, None, "Untitled", ""),
-                "Untitled",
-                None,
-                "1280×720",
-            ),
+            (client(9, None, "Untitled", ""), "Untitled", "1280×720"),
         ];
-        for (listed, label, caption, expected) in cases {
+        for (listed, label, expected) in cases {
             let rows = rows(std::slice::from_ref(&listed), 1);
             let built = tile(&rows[0]);
             assert_eq!(built.id.to_string(), "window:9", "client: {listed:?}");
             assert_eq!(built.label.to_string(), label, "client: {listed:?}");
-            assert_eq!(
-                built.caption.as_ref().map(|caption| caption.to_string()),
-                caption.map(str::to_string),
-                "client: {listed:?}"
-            );
+            assert!(built.caption.is_none(), "client: {listed:?}");
             assert_eq!(built.detail.to_string(), expected, "client: {listed:?}");
             assert_eq!(detail(&rows[0]), expected, "client: {listed:?}");
             assert!(built.bounds.is_none(), "client: {listed:?}");

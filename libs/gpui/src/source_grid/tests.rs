@@ -341,7 +341,7 @@ fn the_preferred_size_follows_the_row_and_adds_a_tab_row_for_several_groups() {
 fn three_monitors_make_a_window_one_row_tall() {
     let size = SourceGrid::preferred_size(&[desktop()]);
     assert!(near(f32::from(size.width), 1018.0), "{size:?}");
-    assert!(near(f32::from(size.height), 318.0), "{size:?}");
+    assert!(near(f32::from(size.height), 282.0), "{size:?}");
 }
 
 #[test]
@@ -379,7 +379,7 @@ fn every_monitor_tile_has_the_same_size_whatever_its_resolution(cx: &mut TestApp
         ));
         assert!(within_pixel(
             f32::from(tile.size.height),
-            f32::from(tile.size.width) * 9.0 / 16.0
+            f32::from(tile.size.width) * 9.0 / 16.0 + qol_theme::HEIGHT_INLINE
         ));
     }
 }

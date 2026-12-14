@@ -5,6 +5,7 @@ use std::sync::mpsc;
 use gpui::{App, Application, Focusable};
 use qol_gpui::command_loop::{spawn_command_loop, LoopFlow};
 use qol_gpui::monitor::{ActiveMonitor, MonitorTracker};
+use qol_gpui::monitor_frame::MonitorOutline;
 use qol_gpui::surface::{OpenedSurface, Surface, SurfaceKind};
 use qol_gpui::window::MonitorKey;
 
@@ -30,6 +31,7 @@ pub fn run() -> ExitCode {
             tracker: MonitorTracker::start(cx),
             requests: Rc::new(Requests::new(replies)),
             retained: None,
+            outline: Some(MonitorOutline::prepare()),
         };
         spawn_command_loop(cx, incoming, move |cx, command| {
             let result = cx.update(|app| host.handle(command, app));
@@ -47,6 +49,7 @@ struct Host {
     tracker: MonitorTracker,
     requests: Rc<Requests>,
     retained: Option<Retained>,
+    outline: Option<MonitorOutline>,
 }
 
 struct Retained {
@@ -131,6 +134,7 @@ impl Host {
             .app_id(PLUGIN_ID)
             .size(prepared.size)
             .retain_on_dismiss();
+        let outline = self.outline.take().unwrap_or_else(MonitorOutline::prepare);
         let build =
             move |dismisser, _window: &mut gpui::Window, cx: &mut gpui::Context<PickerView>| {
                 PickerView::new(
@@ -138,6 +142,7 @@ impl Host {
                         content: prepared.content,
                         report,
                         dismisser,
+                        outline,
                     },
                     cx,
                 )

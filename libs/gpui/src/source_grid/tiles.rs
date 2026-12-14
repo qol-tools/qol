@@ -2,13 +2,9 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    div, img, px, relative, rgb, rgba, AnyElement, CursorStyle, Div, ObjectFit, RenderImage,
-    SharedString, Stateful,
+    div, img, px, rgb, AnyElement, CursorStyle, Div, ObjectFit, RenderImage, SharedString, Stateful,
 };
-use qol_theme::{
-    translucent, Alpha, TextStyle, HEIGHT_CONTROL, HEIGHT_INLINE, OPACITY_REST, RADIUS_CONTROL,
-    SPACE_CELL, SPACE_SNUG,
-};
+use qol_theme::{TextStyle, HEIGHT_INLINE, LINE, OPACITY_REST, SPACE_CELL, SPACE_INSET};
 
 use super::grid::GridLayout;
 use super::model::SourceTile;
@@ -16,7 +12,6 @@ use crate::kit::Kit;
 use crate::text::TextStyled;
 
 const ICON_SIZE: f32 = 16.0;
-const CAPTION_SHARE: f32 = 0.45;
 
 fn preview_fill(preview: Option<&Arc<RenderImage>>) -> AnyElement {
     match preview {
@@ -40,24 +35,23 @@ fn caption_strip(tile: &SourceTile, selected: bool, kit: Kit) -> Div {
         pane.ink
     };
     div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom_0()
+        .flex_none()
         .flex()
-        .flex_row()
         .items_center()
-        .gap(px(SPACE_SNUG))
-        .h(px(HEIGHT_CONTROL))
-        .px(px(SPACE_CELL))
-        .bg(rgba(translucent(pane.bg, Alpha::Strong)))
+        .gap(px(SPACE_INSET))
+        .h(px(HEIGHT_INLINE))
+        .px(px(SPACE_INSET))
+        .bg(rgb(kit.palette.surface_raised))
         .when_some(tile.icon.clone(), |row, icon| {
             row.child(img(icon).flex_none().w(px(ICON_SIZE)).h(px(ICON_SIZE)))
         })
         .child(
             div()
+                .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .text(TextStyle::Name)
+                .whitespace_nowrap()
                 .text_color(rgb(name_ink))
                 .child(tile.label.clone()),
         )
@@ -65,8 +59,6 @@ fn caption_strip(tile: &SourceTile, selected: bool, kit: Kit) -> Div {
             row.child(
                 div()
                     .flex_none()
-                    .min_w_0()
-                    .max_w(relative(CAPTION_SHARE))
                     .text(TextStyle::Detail)
                     .text_color(rgb(pane.soft))
                     .child(caption),
@@ -76,7 +68,6 @@ fn caption_strip(tile: &SourceTile, selected: bool, kit: Kit) -> Div {
             row.child(
                 div()
                     .flex_none()
-                    .ml_auto()
                     .text(TextStyle::Detail)
                     .text_color(rgb(pane.soft))
                     .child(SharedString::from(size.to_owned())),
@@ -92,12 +83,12 @@ pub(super) fn source_tile(
     kit: Kit,
 ) -> Stateful<Div> {
     let pane = kit.grounds.pane;
-    let picture = kit.pointable(
-        kit.picture_ground()
-            .child(preview_fill(tile.preview.as_ref()))
-            .child(caption_strip(tile, selected, kit)),
-        rgb(pane.lift),
-    );
+    let picture = kit
+        .picture_ground()
+        .flex_none()
+        .h(px(grid.cell_height - HEIGHT_INLINE))
+        .opacity(if selected { 1.0 } else { OPACITY_REST })
+        .child(preview_fill(tile.preview.as_ref()));
     div()
         .id(("qol-source-tile", index))
         .debug_selector(move || format!("qol-source-tile-{index}"))
@@ -106,8 +97,19 @@ pub(super) fn source_tile(
         .w(px(grid.cell_width))
         .h(px(grid.cell_height))
         .cursor(CursorStyle::PointingHand)
-        .opacity(if selected { 1.0 } else { OPACITY_REST })
+        .flex()
+        .flex_col()
         .child(picture)
+        .child(caption_strip(tile, selected, kit))
+        .when(!selected, |root| {
+            root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border(px(LINE))
+                    .border_color(rgb(pane.faint)),
+            )
+        })
         .when(selected, |root| {
             root.children(kit.focus_ring(pane, 0.0, 0.0))
         })
@@ -136,7 +138,6 @@ pub(super) fn group_tab(
             .child(title),
         active,
     )
-    .rounded(px(RADIUS_CONTROL))
 }
 
 #[cfg(test)]

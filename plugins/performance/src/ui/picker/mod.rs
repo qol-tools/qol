@@ -138,6 +138,7 @@ pub fn pick(
                         content,
                         report,
                         dismisser,
+                        outline: qol_gpui::monitor_frame::MonitorOutline::prepare(),
                     },
                     cx,
                 )

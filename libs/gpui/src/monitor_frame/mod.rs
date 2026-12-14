@@ -2,6 +2,7 @@ use anyhow::{anyhow, Result};
 use gpui::{App, AsyncApp};
 
 use crate::monitor::ActiveMonitor;
+use crate::popup_window::{prepare_monitor_outline, NativeOutline};
 use crate::surface::{Surface, SurfaceDismisser, SurfaceKind};
 use crate::MonitorBounds;
 
@@ -11,6 +12,55 @@ mod view;
 use self::view::StripView;
 
 const TITLE_PREFIX: &str = "qol-monitor-frame";
+
+pub struct MonitorOutline {
+    native: Option<Box<dyn NativeOutline>>,
+    fallback: Option<MonitorFrame>,
+}
+
+impl MonitorOutline {
+    pub fn prepare() -> Self {
+        let native = prepare_monitor_outline().unwrap_or_else(|error| {
+            log::warn!("using the GPUI monitor frame: {error:#}");
+            None
+        });
+        Self {
+            native,
+            fallback: None,
+        }
+    }
+
+    pub fn show(&mut self, bounds: MonitorBounds, cx: &mut App) -> Result<()> {
+        if let Some(native) = &mut self.native {
+            match native.show(bounds) {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    log::warn!("switching to the GPUI monitor frame: {error:#}");
+                    self.native = None;
+                }
+            }
+        }
+        match &mut self.fallback {
+            Some(frame) => frame.move_to(bounds, cx),
+            None => {
+                self.fallback = Some(MonitorFrame::show(bounds, cx)?);
+                Ok(())
+            }
+        }
+    }
+
+    pub fn hide(&mut self, cx: &mut App) {
+        if let Some(frame) = self.fallback.take() {
+            frame.dismiss(cx);
+        }
+        if let Some(native) = &mut self.native {
+            if let Err(error) = native.hide() {
+                log::warn!("closing the monitor outline after hide failed: {error:#}");
+                self.native = None;
+            }
+        }
+    }
+}
 
 pub struct MonitorFrame {
     cx: AsyncApp,
