@@ -114,7 +114,7 @@ mod tests {
         assert!(pending.cancel(4));
         assert!(!pending.deliver(4, chosen("DP-2")));
 
-        assert_eq!(answered.try_recv(), Ok(Pick::Cancelled));
+        assert_eq!(answered.try_recv(), Ok(Ok(Pick::Cancelled)));
     }
 
     #[test]
@@ -126,8 +126,8 @@ mod tests {
 
         assert_eq!(pending.lose(1), 2);
 
-        assert_eq!(old_one.try_recv(), Ok(Pick::Cancelled));
-        assert_eq!(old_two.try_recv(), Ok(Pick::Cancelled));
+        assert_eq!(old_one.try_recv(), Ok(Ok(Pick::Cancelled)));
+        assert_eq!(old_two.try_recv(), Ok(Ok(Pick::Cancelled)));
         assert!(fresh.try_recv().is_err());
         assert!(pending.deliver(3, chosen("DP-0")));
         assert_eq!(pending.lose(1), 0);
@@ -141,7 +141,7 @@ mod tests {
 
         assert_eq!(pending.lose_all(), 2);
 
-        assert_eq!(first.try_recv(), Ok(Pick::Cancelled));
-        assert_eq!(second.try_recv(), Ok(Pick::Cancelled));
+        assert_eq!(first.try_recv(), Ok(Ok(Pick::Cancelled)));
+        assert_eq!(second.try_recv(), Ok(Ok(Pick::Cancelled)));
     }
 }

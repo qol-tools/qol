@@ -71,8 +71,15 @@ fn windows_group(count: usize) -> SourceGroup {
     )
 }
 
-fn drawn(cx: &VisualTestContext, index: usize) -> gpui::Bounds<gpui::Pixels> {
-    cx.debug_bounds(&format!("qol-source-tile-{index}"))
+fn drawn(cx: &mut VisualTestContext, index: usize) -> gpui::Bounds<gpui::Pixels> {
+    const SELECTORS: [&str; 5] = [
+        "qol-source-tile-0",
+        "qol-source-tile-1",
+        "qol-source-tile-2",
+        "qol-source-tile-3",
+        "qol-source-tile-4",
+    ];
+    cx.debug_bounds(SELECTORS[index])
         .expect("the tile is drawn")
 }
 
