@@ -219,7 +219,7 @@ pub fn settings_surface_taskbar_identity() -> super::SettingsSurfaceTaskbarIdent
         app_id: qol_conventions::SETTINGS_SURFACE_APP_ID,
         display_name: qol_conventions::SETTINGS_SURFACE_DISPLAY_NAME,
         icon: super::TaskbarIconSource::DesktopEntry {
-            icon_id: qol_conventions::TRAY_ICON_NAME,
+            icon_id: qol_conventions::SETTINGS_SURFACE_APP_ID,
         },
     }
 }

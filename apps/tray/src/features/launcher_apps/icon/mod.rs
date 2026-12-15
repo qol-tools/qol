@@ -37,9 +37,22 @@ pub fn plugin_marks<'a>(plugins: impl IntoIterator<Item = &'a Plugin>) -> Plugin
         .collect()
 }
 
+fn variant(mark: Mark, role: &str) -> Mark {
+    Mark::from_name(&format!("{}-{role}", mark.name())).unwrap_or(mark)
+}
+
+pub(super) fn settings_mark(plugin: &Plugin) -> Mark {
+    variant(plugin_mark(plugin), "settings")
+}
+
 pub fn shortcut_icon(shortcut: &Shortcut, marks: &PluginMarks) -> LauncherIcon {
-    if let Some(ShortcutSource::PluginManifest { plugin_id, .. }) = &shortcut.source {
-        return LauncherIcon::Mark(marks.get(plugin_id).copied().unwrap_or(Mark::Qol));
+    if let Some(ShortcutSource::PluginManifest {
+        plugin_id,
+        shortcut_id,
+    }) = &shortcut.source
+    {
+        let mark = marks.get(plugin_id).copied().unwrap_or(Mark::Qol);
+        return LauncherIcon::Mark(variant(mark, shortcut_id));
     }
     match &shortcut.action {
         ShortcutAction::LaunchApp { app } => LauncherIcon::TargetApp(app.clone()),
@@ -92,28 +105,97 @@ mod tests {
         assert_eq!(plugin_mark(&plugin("c", Some("no-such-mark"))), Mark::Qol);
     }
 
-    #[test]
-    fn every_first_party_plugin_names_a_known_mark() {
+    fn first_party_plugins() -> Vec<Plugin> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-        let mut checked = 0;
-        for dir in std::fs::read_dir(&root).unwrap().flatten() {
-            let path = dir.path().join("plugin.toml");
-            let Ok(content) = std::fs::read_to_string(&path) else {
+        let mut plugins = Vec::new();
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let dir = entry.unwrap().path();
+            let path = dir.join("plugin.toml");
+            if !path.is_file() {
                 continue;
-            };
+            }
+            let content = std::fs::read_to_string(&path).unwrap();
             let manifest: PluginManifest = toml::from_str(&content).unwrap();
-            let icon = manifest
+            let id = manifest
                 .plugin
-                .icon
-                .unwrap_or_else(|| panic!("{} names no icon", path.display()));
-            assert!(
-                Mark::from_name(&icon).is_some(),
-                "{} names unknown icon {icon:?}",
-                path.display()
-            );
-            checked += 1;
+                .id
+                .clone()
+                .unwrap_or_else(|| panic!("{} has no plugin id", path.display()));
+            plugins.push(Plugin::new(id, manifest, dir));
         }
-        assert!(checked > 0, "no plugin manifests under {}", root.display());
+        assert!(
+            !plugins.is_empty(),
+            "no plugin manifests under {}",
+            root.display()
+        );
+        plugins
+    }
+
+    fn claim(owners: &mut HashMap<Mark, String>, mark: Mark, owner: String) {
+        assert!(
+            !matches!(
+                mark,
+                Mark::Qol | Mark::App | Mark::Link | Mark::PluginAction
+            ),
+            "{owner} has no dedicated icon"
+        );
+        if let Some(previous) = owners.insert(mark, owner.clone()) {
+            panic!("{previous} and {owner} both use {}", mark.name());
+        }
+    }
+
+    #[test]
+    fn every_first_party_plugin_has_its_own_mark() {
+        let mut owners = HashMap::new();
+        for command in crate::commands::EXPORTED {
+            claim(&mut owners, command.mark, command.label.into());
+        }
+        claim(&mut owners, Mark::Settings, "Settings".into());
+        for plugin in first_party_plugins() {
+            claim(&mut owners, plugin_mark(&plugin), plugin.id.to_string());
+        }
+    }
+
+    #[test]
+    fn built_in_launcher_entries_have_distinct_marks() {
+        use crate::features::launcher_apps::{
+            collect_command_entries, collect_plugin_settings_entries, core_settings_entry,
+        };
+        let plugins = first_party_plugins();
+        let marks = plugin_marks(&plugins);
+        let mut owners = HashMap::new();
+        for entry in collect_command_entries()
+            .into_iter()
+            .chain([core_settings_entry()])
+            .chain(collect_plugin_settings_entries(&plugins))
+        {
+            claim(&mut owners, mark_of(entry.icon), entry.display_name);
+        }
+        for plugin in &plugins {
+            if let Some(flow) = &plugin.manifest.launcher {
+                claim(&mut owners, plugin_mark(plugin), flow.title.clone());
+            }
+            for declared in plugin
+                .manifest
+                .shortcuts
+                .iter()
+                .filter(|s| s.export_to_launcher)
+            {
+                let plugin_id = plugin.id.to_string();
+                let item = shortcut(
+                    Some(ShortcutSource::PluginManifest {
+                        plugin_id: plugin_id.clone(),
+                        shortcut_id: declared.id.clone(),
+                    }),
+                    ShortcutAction::PluginAction {
+                        plugin_id,
+                        action: declared.action.clone(),
+                    },
+                );
+                let mark = mark_of(shortcut_icon(&item, &marks));
+                claim(&mut owners, mark, declared.name.clone());
+            }
+        }
     }
 
     #[test]
