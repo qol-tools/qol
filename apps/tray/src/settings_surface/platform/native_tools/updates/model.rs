@@ -135,52 +135,116 @@ impl TargetRow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PluginsRow {
+    pub(super) description: String,
+    pub(super) value: String,
+    pub(super) tone: ValueTone,
+    pub(super) attention: bool,
+    pub(super) spinner: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PageModel {
     pub(super) summary: Summary,
     pub(super) check: TargetRow,
     pub(super) host: TargetRow,
-    pub(super) plugins: Vec<TargetRow>,
-    pub(super) fold: Option<String>,
-    pub(super) plugin_total: usize,
+    pub(super) plugins: PluginsRow,
 }
 
-pub(super) fn page(snapshot: &UpdatesSnapshot, visited: &BTreeSet<String>) -> PageModel {
-    let trial = snapshot.trial.as_ref();
-    let plugins = plugin_rows(&snapshot.plugins, visited, trial);
-    let checked = !snapshot
-        .plugins
-        .iter()
-        .any(|plugin| plugin.state == TargetState::Unchecked && !visited.contains(&plugin.id));
+pub(super) fn page(snapshot: &UpdatesSnapshot) -> PageModel {
     PageModel {
         summary: summary(snapshot),
         check: check_row(snapshot),
-        host: host_row(&snapshot.host, trial),
-        fold: fold_text(snapshot.plugins.len(), plugins.len(), checked),
-        plugin_total: snapshot.plugins.len(),
-        plugins,
+        host: host_row(&snapshot.host, snapshot.trial.as_ref()),
+        plugins: plugins_row(snapshot),
     }
 }
 
-pub(super) fn plugin_rows(
-    plugins: &[UpdateTarget],
+pub(super) fn plugins_row(snapshot: &UpdatesSnapshot) -> PluginsRow {
+    let plugins = &snapshot.plugins;
+    let count = |wanted: &[TargetState]| {
+        plugins
+            .iter()
+            .filter(|plugin| wanted.contains(&plugin.state))
+            .count()
+    };
+    let description = if plugins.is_empty() {
+        "No plugins installed".to_string()
+    } else {
+        plural(plugins.len(), "plugin", "plugins")
+    };
+    let row = |value: String, tone: ValueTone, attention: bool, spinner: bool| PluginsRow {
+        description: description.clone(),
+        value,
+        tone,
+        attention,
+        spinner,
+    };
+    let failed = count(&[TargetState::Failed]);
+    if failed > 0 {
+        return row(format!("{failed} failed"), ValueTone::Danger, true, false);
+    }
+    if count(&[TargetState::Updating, TargetState::Queued]) > 0 {
+        return row("Updating".to_string(), ValueTone::Muted, false, true);
+    }
+    let available = count(&[TargetState::Available]);
+    if available > 0 {
+        let text = plural(available, "update", "updates");
+        return if snapshot.trial.is_none() {
+            row(text, ValueTone::Attention, true, false)
+        } else {
+            row(text, ValueTone::Muted, false, false)
+        };
+    }
+    if count(&[TargetState::Trial]) > 0 {
+        let text = snapshot.trial.as_ref().map_or_else(
+            || "Pull request build".to_string(),
+            |trial| format!("PR #{}", trial.pull_request),
+        );
+        return row(text, ValueTone::Normal, false, false);
+    }
+    if count(&[TargetState::Unchecked]) > 0 {
+        return row("Not checked".to_string(), ValueTone::Muted, false, false);
+    }
+    row("Up to date".to_string(), ValueTone::Muted, false, false)
+}
+
+pub(super) fn plugin_card_rows(
+    snapshot: &UpdatesSnapshot,
     visited: &BTreeSet<String>,
-    trial: Option<&Trial>,
 ) -> Vec<TargetRow> {
-    let mut rows = plugins
+    let trial = snapshot.trial.as_ref();
+    let mut rows = snapshot
+        .plugins
         .iter()
-        .filter_map(|plugin| match plugin.state {
-            TargetState::UpToDate
-            | TargetState::Unchecked
-            | TargetState::DevLinked
-            | TargetState::DevBuild => visited
-                .contains(&plugin.id)
-                .then(|| finished_row(plugin, &plugin.current)),
-            TargetState::Trial => Some(trial_row(plugin.id.clone(), plugin.name.clone(), trial)),
-            _ => Some(paused(active_row(plugin), trial)),
+        .map(|plugin| match plugin.state {
+            TargetState::Trial => trial_row(plugin.id.clone(), plugin.name.clone(), trial),
+            TargetState::UpToDate if visited.contains(&plugin.id) => {
+                finished_row(plugin, &plugin.current)
+            }
+            TargetState::UpToDate => resting_row(plugin, None),
+            TargetState::Unchecked => resting_row(plugin, Some("Not checked yet")),
+            TargetState::DevLinked => resting_row(plugin, Some("Linked to a worktree")),
+            TargetState::DevBuild => resting_row(plugin, Some("Development build")),
+            _ => paused(active_row(plugin), trial),
         })
         .collect::<Vec<_>>();
     rows.sort_by_key(|row| row.name.to_lowercase());
     rows
+}
+
+fn resting_row(plugin: &UpdateTarget, description: Option<&str>) -> TargetRow {
+    TargetRow {
+        id: plugin.id.clone(),
+        name: plugin.name.clone(),
+        value: plugin.current.clone(),
+        tone: ValueTone::Muted,
+        description: description.map(str::to_string),
+        action: None,
+        action_label: None,
+        attention: false,
+        spinner: false,
+    }
 }
 
 fn active_row(plugin: &UpdateTarget) -> TargetRow {
@@ -581,38 +645,6 @@ fn unchecked_names(snapshot: &UpdatesSnapshot) -> String {
     join_names(&names)
 }
 
-pub(super) fn fold_text(total: usize, shown: usize, checked: bool) -> Option<String> {
-    let hidden = total.saturating_sub(shown);
-    if hidden == 0 {
-        return None;
-    }
-    if !checked {
-        return Some(unchecked_fold_text(total, shown, hidden));
-    }
-    if total == 1 {
-        return Some("Your plugin is up to date.".to_string());
-    }
-    if shown == 0 {
-        return Some(format!("All {total} are up to date."));
-    }
-    if hidden == 1 {
-        return Some("The other 1 is up to date.".to_string());
-    }
-    Some(format!("The other {hidden} are up to date."))
-}
-
-fn unchecked_fold_text(total: usize, shown: usize, hidden: usize) -> String {
-    if total == 1 {
-        "Your plugin wasn't checked.".to_string()
-    } else if shown == 0 {
-        format!("Your {total} plugins weren't checked.")
-    } else if hidden == 1 {
-        "The other 1 wasn't checked.".to_string()
-    } else {
-        format!("The other {hidden} weren't checked.")
-    }
-}
-
 pub(in super::super) fn long_age(secs: u64) -> String {
     if secs < 60 {
         "less than a minute".to_string()
@@ -693,7 +725,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::{
-        can_check, check_row, fold_text, host_row, join_names, long_age, page, plugin_rows,
+        can_check, check_row, host_row, join_names, long_age, page, plugin_card_rows, plugins_row,
         summary, RowAction, SummaryDot, TargetState, Trial, UpdateTarget, UpdatesSnapshot,
         ValueTone,
     };
@@ -859,19 +891,23 @@ mod tests {
         assert_eq!(host.description.as_deref(), Some("Built from eb1f5793b"));
         assert_eq!(host.action, None);
 
-        let rows = plugin_rows(&during.plugins, &BTreeSet::new(), during.trial.as_ref());
+        let rows = plugin_card_rows(&during, &BTreeSet::new());
         let names: Vec<_> = rows
             .iter()
             .map(|row| (row.name.as_str(), row.value.as_str()))
             .collect();
         assert_eq!(
             names,
-            vec![("Launcher", "PR #435"), ("Shot", "1.0.0 \u{2192} 1.1.0")]
+            vec![
+                ("Launcher", "PR #435"),
+                ("Lights", "1.0.0"),
+                ("Shot", "1.0.0 \u{2192} 1.1.0")
+            ]
         );
-        assert_eq!(rows[1].action, None);
-        assert!(!rows[1].attention);
+        assert_eq!(rows[2].action, None);
+        assert!(!rows[2].attention);
         assert_eq!(
-            rows[1].description.as_deref(),
+            rows[2].description.as_deref(),
             Some("Waits until the try ends")
         );
     }
@@ -939,87 +975,246 @@ mod tests {
         );
     }
 
+    fn with_plugins(plugins: Vec<UpdateTarget>) -> UpdatesSnapshot {
+        snapshot(
+            target("qol-tray", "qol-tray", TargetState::UpToDate),
+            plugins,
+        )
+    }
+
     #[test]
-    fn fold_text_hides_only_when_rows_are_hidden() {
-        let cases = [
-            (0, 0, true, None),
-            (3, 3, true, None),
-            (3, 3, false, None),
-            (1, 0, true, Some("Your plugin is up to date.")),
-            (9, 1, true, Some("The other 8 are up to date.")),
-            (2, 1, true, Some("The other 1 is up to date.")),
-            (2, 0, true, Some("All 2 are up to date.")),
-            (17, 0, true, Some("All 17 are up to date.")),
-            (17, 2, true, Some("The other 15 are up to date.")),
-            (1, 0, false, Some("Your plugin wasn't checked.")),
-            (17, 0, false, Some("Your 17 plugins weren't checked.")),
-            (2, 1, false, Some("The other 1 wasn't checked.")),
-            (17, 2, false, Some("The other 15 weren't checked.")),
-        ];
-        for (total, shown, checked, expected) in cases {
-            assert_eq!(
-                fold_text(total, shown, checked).as_deref(),
-                expected,
-                "total={total} shown={shown} checked={checked}"
-            );
+    fn the_plugins_row_counts_installed_plugins_or_says_none() {
+        let none = plugins_row(&with_plugins(vec![]));
+        assert_eq!(none.description, "No plugins installed");
+        assert_eq!(none.value, "Up to date");
+
+        let one = plugins_row(&with_plugins(vec![target(
+            "cli",
+            "CLI Sessions",
+            TargetState::UpToDate,
+        )]));
+        assert_eq!(one.description, "1 plugin");
+
+        let two = plugins_row(&with_plugins(vec![
+            target("cli", "CLI Sessions", TargetState::UpToDate),
+            target("lights", "Lights", TargetState::UpToDate),
+        ]));
+        assert_eq!(two.description, "2 plugins");
+    }
+
+    #[test]
+    fn the_plugins_row_shows_failures_before_anything_else() {
+        let row = plugins_row(&with_plugins(vec![
+            target("bt", "Bluetooth", TargetState::Failed),
+            target("cli", "CLI Sessions", TargetState::Failed),
+            target("lights", "Lights", TargetState::Updating),
+            target("shot", "Shot", TargetState::Available),
+        ]));
+        assert_eq!(row.value, "2 failed");
+        assert_eq!(row.tone, ValueTone::Danger);
+        assert!(row.attention);
+        assert!(!row.spinner);
+    }
+
+    #[test]
+    fn the_plugins_row_shows_running_updates_before_waiting_ones() {
+        for running in [TargetState::Updating, TargetState::Queued] {
+            let row = plugins_row(&with_plugins(vec![
+                target("lights", "Lights", running),
+                target("shot", "Shot", TargetState::Available),
+            ]));
+            assert_eq!(row.value, "Updating", "{running:?}");
+            assert_eq!(row.tone, ValueTone::Muted);
+            assert!(row.spinner);
+            assert!(!row.attention);
         }
     }
 
     #[test]
-    fn plugin_rows_keep_only_work_and_visited_finishes_in_name_order() {
-        let plugins = vec![
-            target("qol-launcher", "Launcher", TargetState::UpToDate),
-            target("bluetooth", "Bluetooth", TargetState::Failed),
-            target("cli", "CLI Sessions", TargetState::Available),
-            target("os-themes", "OS Themes", TargetState::DevLinked),
+    fn the_plugins_row_counts_waiting_updates_and_asks_for_attention() {
+        let one = plugins_row(&with_plugins(vec![
+            target("shot", "Shot", TargetState::Available),
             target("lights", "Lights", TargetState::UpToDate),
-        ];
-        let visited = BTreeSet::from(["qol-launcher".to_string()]);
-        let rows = plugin_rows(&plugins, &visited, None);
+        ]));
+        assert_eq!(one.value, "1 update");
+        assert_eq!(one.tone, ValueTone::Attention);
+        assert!(one.attention);
+        assert!(!one.spinner);
 
-        let names = rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>();
-        assert_eq!(names, ["Bluetooth", "CLI Sessions", "Launcher"]);
-        assert_eq!(rows[0].value, "Update failed");
-        assert_eq!(rows[0].action, Some(RowAction::Update("bluetooth".into())));
-        assert!(rows[0].attention);
-        assert_eq!(rows[1].value, "1.0.0 \u{2192} 1.1.0");
-        assert_eq!(rows[1].tone, ValueTone::Attention);
-        assert_eq!(rows[2].value, "Updated to 1.0.0");
-        assert_eq!(rows[2].tone, ValueTone::Success);
-        assert_eq!(rows[2].action, None);
+        let two = plugins_row(&with_plugins(vec![
+            target("shot", "Shot", TargetState::Available),
+            target("cli", "CLI Sessions", TargetState::Available),
+        ]));
+        assert_eq!(two.value, "2 updates");
     }
 
     #[test]
-    fn plugin_rows_never_show_an_unvisited_dev_linked_plugin() {
-        let plugins = vec![target("os-themes", "OS Themes", TargetState::DevLinked)];
-        assert!(plugin_rows(&plugins, &BTreeSet::new(), None).is_empty());
+    fn the_plugins_row_mutes_waiting_updates_during_a_try() {
+        let mut during = with_plugins(vec![
+            target("launcher", "Launcher", TargetState::Trial),
+            target("shot", "Shot", TargetState::Available),
+        ]);
+        during.trial = Some(trying());
+        let row = plugins_row(&during);
+        assert_eq!(row.value, "1 update");
+        assert_eq!(row.tone, ValueTone::Muted);
+        assert!(!row.attention);
     }
 
     #[test]
-    fn an_unchecked_plugin_folds_unless_it_just_finished_updating() {
-        let plugins = vec![
+    fn the_plugins_row_names_the_tried_pull_request() {
+        let mut during = with_plugins(vec![
+            target("launcher", "Launcher", TargetState::Trial),
+            target("lights", "Lights", TargetState::UpToDate),
+        ]);
+        during.trial = Some(trying());
+        let row = plugins_row(&during);
+        assert_eq!(row.value, "PR #435");
+        assert_eq!(row.tone, ValueTone::Normal);
+        assert!(!row.attention);
+
+        during.trial = None;
+        assert_eq!(plugins_row(&during).value, "Pull request build");
+    }
+
+    #[test]
+    fn the_plugins_row_reports_unchecked_and_up_to_date() {
+        let unchecked = plugins_row(&with_plugins(vec![
             target("cli", "CLI Sessions", TargetState::Unchecked),
-            target("lights", "Lights", TargetState::Unchecked),
-        ];
-        assert!(plugin_rows(&plugins, &BTreeSet::new(), None).is_empty());
+            target("lights", "Lights", TargetState::UpToDate),
+        ]));
+        assert_eq!(unchecked.value, "Not checked");
+        assert_eq!(unchecked.tone, ValueTone::Muted);
+        assert!(!unchecked.attention);
 
-        let visited = BTreeSet::from(["cli".to_string()]);
-        let rows = plugin_rows(&plugins, &visited, None);
-        assert_eq!(rows.len(), 1);
+        let current = plugins_row(&with_plugins(vec![
+            target("cli", "CLI Sessions", TargetState::UpToDate),
+            target("os-themes", "OS Themes", TargetState::DevLinked),
+        ]));
+        assert_eq!(current.value, "Up to date");
+        assert_eq!(current.tone, ValueTone::Muted);
+        assert!(!current.attention);
+        assert!(!current.spinner);
+    }
+
+    #[test]
+    fn the_plugin_card_lists_every_plugin_in_name_order_with_its_version() {
+        let mut lights = target("lights", "lights", TargetState::UpToDate);
+        lights.current = "2.3.4".to_string();
+        let snapshot = with_plugins(vec![
+            target("qol-launcher", "Launcher", TargetState::UpToDate),
+            lights,
+            target("bluetooth", "Bluetooth", TargetState::UpToDate),
+        ]);
+        let rows = plugin_card_rows(&snapshot, &BTreeSet::new());
+        let listed = rows
+            .iter()
+            .map(|row| (row.name.as_str(), row.value.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            listed,
+            [
+                ("Bluetooth", "1.0.0"),
+                ("Launcher", "1.0.0"),
+                ("lights", "2.3.4")
+            ]
+        );
+        assert_eq!(rows[0].tone, ValueTone::Muted);
+        assert_eq!(rows[0].description, None);
+        assert_eq!(rows[0].action, None);
+        assert_eq!(rows[0].action_label, None);
+    }
+
+    #[test]
+    fn a_visited_up_to_date_plugin_reads_updated_to_its_version() {
+        let snapshot = with_plugins(vec![
+            target("qol-launcher", "Launcher", TargetState::UpToDate),
+            target("lights", "Lights", TargetState::UpToDate),
+        ]);
+        let visited = BTreeSet::from(["qol-launcher".to_string()]);
+        let rows = plugin_card_rows(&snapshot, &visited);
+        assert_eq!(rows[0].name, "Launcher");
         assert_eq!(rows[0].value, "Updated to 1.0.0");
         assert_eq!(rows[0].tone, ValueTone::Success);
+        assert_eq!(rows[1].value, "1.0.0");
+        assert_eq!(rows[1].tone, ValueTone::Muted);
+    }
 
-        let snapshot = snapshot(
-            target("qol-tray", "qol-tray", TargetState::UpToDate),
-            plugins,
-        );
+    #[test]
+    fn unchecked_dev_linked_and_dev_build_plugins_say_why_they_rest() {
+        let snapshot = with_plugins(vec![
+            target("cli", "CLI Sessions", TargetState::Unchecked),
+            target("os-themes", "OS Themes", TargetState::DevLinked),
+            target("shot", "Shot", TargetState::DevBuild),
+        ]);
+        let rows = plugin_card_rows(&snapshot, &BTreeSet::new());
+        let described = rows
+            .iter()
+            .map(|row| (row.value.as_str(), row.description.as_deref()))
+            .collect::<Vec<_>>();
         assert_eq!(
-            page(&snapshot, &visited).fold,
-            Some("The other 1 wasn't checked.".to_string())
+            described,
+            [
+                ("1.0.0", Some("Not checked yet")),
+                ("1.0.0", Some("Linked to a worktree")),
+                ("1.0.0", Some("Development build")),
+            ]
         );
+        assert!(rows
+            .iter()
+            .all(|row| row.action.is_none() && row.tone == ValueTone::Muted));
+    }
+
+    #[test]
+    fn a_visited_unchecked_plugin_still_reads_as_not_checked() {
+        let snapshot = with_plugins(vec![target("cli", "CLI Sessions", TargetState::Unchecked)]);
+        let visited = BTreeSet::from(["cli".to_string()]);
+        let rows = plugin_card_rows(&snapshot, &visited);
+        assert_eq!(rows[0].description.as_deref(), Some("Not checked yet"));
+        assert_eq!(rows[0].tone, ValueTone::Muted);
+    }
+
+    #[test]
+    fn the_plugin_card_keeps_work_rows_actionable_outside_a_try() {
+        let mut failing = target("bt", "Bluetooth", TargetState::Failed);
+        failing.error = Some("The download stopped".to_string());
+        let snapshot = with_plugins(vec![
+            target("cli", "CLI Sessions", TargetState::Available),
+            failing,
+            target("lights", "Lights", TargetState::Queued),
+        ]);
+        let rows = plugin_card_rows(&snapshot, &BTreeSet::new());
+        assert_eq!(rows[0].value, "Update failed");
+        assert_eq!(rows[0].action, Some(RowAction::Update("bt".into())));
+        assert_eq!(rows[0].action_label, Some("Retry"));
+        assert_eq!(rows[1].value, "1.0.0 \u{2192} 1.1.0");
+        assert_eq!(rows[1].tone, ValueTone::Attention);
+        assert_eq!(rows[1].action, Some(RowAction::Update("cli".into())));
+        assert_eq!(rows[1].action_label, Some("Update"));
+        assert!(rows[1].attention);
+        assert_eq!(rows[2].value, "Waiting");
+    }
+
+    #[test]
+    fn the_plugin_card_pauses_updates_during_a_try_but_still_lists_everyone() {
+        let mut during = with_plugins(vec![
+            target("launcher", "Launcher", TargetState::Trial),
+            target("shot", "Shot", TargetState::Available),
+            target("lights", "Lights", TargetState::UpToDate),
+            target("cli", "CLI Sessions", TargetState::Unchecked),
+        ]);
+        during.trial = Some(trying());
+        let rows = plugin_card_rows(&during, &BTreeSet::new());
+        let names = rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names, ["CLI Sessions", "Launcher", "Lights", "Shot"]);
+        assert_eq!(rows[1].value, "PR #435");
+        assert_eq!(rows[1].description.as_deref(), Some("Built from eb1f5793b"));
+        assert_eq!(rows[3].action, None);
+        assert!(!rows[3].attention);
+        assert_eq!(rows[3].tone, ValueTone::Muted);
         assert_eq!(
-            page(&snapshot, &BTreeSet::new()).fold,
-            Some("Your 2 plugins weren't checked.".to_string())
+            rows[3].description.as_deref(),
+            Some("Waits until the try ends")
         );
     }
 
@@ -1418,7 +1613,7 @@ mod tests {
     }
 
     #[test]
-    fn page_holds_the_groups_and_the_fold_count() {
+    fn page_holds_the_groups_and_one_plugins_row() {
         let snapshot = snapshot(
             target("qol-tray", "qol-tray", TargetState::Available),
             vec![
@@ -1426,10 +1621,10 @@ mod tests {
                 target("cli", "CLI Sessions", TargetState::Available),
             ],
         );
-        let model = page(&snapshot, &BTreeSet::new());
-        assert_eq!(model.plugin_total, 2);
-        assert_eq!(model.plugins.len(), 1);
-        assert_eq!(model.fold, Some("The other 1 is up to date.".to_string()));
+        let model = page(&snapshot);
+        assert_eq!(model.plugins.description, "2 plugins");
+        assert_eq!(model.plugins.value, "1 update");
+        assert_eq!(model.plugins.tone, ValueTone::Attention);
         assert_eq!(model.host.value, "1.0.0 \u{2192} 1.1.0");
         assert_eq!(model.summary.label, "2 updates waiting");
     }
