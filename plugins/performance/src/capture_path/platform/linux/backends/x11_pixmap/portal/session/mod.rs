@@ -387,10 +387,8 @@ impl Supervisor {
         {
             log::warn!("the end of {session} was not announced: {error}");
         }
-        if let Err(error) = bus
-            .object_server()
-            .remove::<super::interface::SessionObject, _>(session)
-        {
+        let server = bus.object_server();
+        if let Err(error) = server.remove::<super::interface::SessionObject, _>(session) {
             log::debug!("{session} was already gone: {error}");
         }
     }

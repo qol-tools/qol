@@ -21,6 +21,10 @@ pub(crate) fn remove(_app: &AppRow) -> Result<Undone<PathBuf>, ChangeError> {
     Err(ChangeError::Unavailable(UNSUPPORTED.to_string()))
 }
 
+pub(crate) fn is_wrapper(_program: &Path) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -44,8 +48,4 @@ mod tests {
         };
         assert_eq!(install(&prepared).unwrap_err(), unavailable);
     }
-}
-
-pub(crate) fn is_wrapper(_program: &std::path::Path) -> bool {
-    false
 }
