@@ -1,11 +1,11 @@
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, SocketSource};
 
-use crate::capture_path::{self, PathError, Portal, Refusal};
+use crate::capture_path::{self, PathError, Portal};
 use crate::start::{self, BreakerVerdict, ShareOutcome};
 
 mod actions;
@@ -24,14 +24,22 @@ const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
 };
 
 pub fn run() -> ExitCode {
-    let portal = serve_portal();
-    if portal.is_some() {
-        claim();
-    }
+    let (stop, stopped) = mpsc::channel();
+    let worker = thread::Builder::new()
+        .name("performance-claim".into())
+        .spawn(move || start_capture(stopped));
     let listened = core_daemon::run_stateful_request_listener(&DAEMON_CONFIG, (), |_, request| {
         actions::handle(request)
     });
-    drop(portal);
+    drop(stop);
+    match worker {
+        Ok(worker) => {
+            if worker.join().is_err() {
+                log::error!("the GPU capture worker stopped unexpectedly");
+            }
+        }
+        Err(error) => log::error!("cannot start GPU capture: {error}"),
+    }
     picker::shutdown();
     release();
     core_daemon::cleanup(&DAEMON_CONFIG);
@@ -44,20 +52,56 @@ pub fn run() -> ExitCode {
     }
 }
 
-fn serve_portal() -> Option<Portal> {
-    match capture_path::serve(
-        picker::shared(),
-        displays::from_tray(),
-        Arc::new(share_ended),
-    ) {
-        Ok(portal) => Some(portal),
+fn start_capture(stopped: mpsc::Receiver<()>) {
+    let mut portal = None;
+    let result = claim::once_owner_lets_go(
+        || {
+            if stopped.try_recv() != Err(mpsc::TryRecvError::Empty) {
+                return Ok(false);
+            }
+            acquire(&mut portal)
+        },
+        || {
+            matches!(
+                stopped.recv_timeout(claim::OWNER_WAIT),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            )
+        },
+    );
+    match result {
+        Ok(true) => {
+            CLAIMED.store(true, Ordering::SeqCst);
+            if stopped.try_recv() == Err(mpsc::TryRecvError::Empty) {
+                picker::warm();
+                offers::watch();
+            }
+            let _ = stopped.recv();
+        }
+        Ok(false) => {}
+        Err(error) => claim_failed(&error),
+    }
+}
+
+fn acquire(portal: &mut Option<Portal>) -> Result<bool, PathError> {
+    if portal.is_none() {
+        *portal = Some(capture_path::serve(
+            picker::shared(),
+            displays::from_tray(),
+            Arc::new(share_ended),
+        )?);
+    }
+    start::hold_daemon_lock().map_err(claim::lock_error)?;
+    match start::switched_off() {
+        Ok(Some(reason)) => {
+            log::info!("the GPU capture path stays off until the next login: {reason}");
+            return Ok(false);
+        }
+        Ok(None) => {}
         Err(error) => {
-            log::warn!(
-                "the GPU capture path stays off: the ScreenCast portal is not served: {error}"
-            );
-            None
+            log::warn!("cannot read whether the GPU capture path was switched off: {error}")
         }
     }
+    capture_path::claim().map(|()| true)
 }
 
 pub fn share_ended(outcome: &ShareOutcome) {
@@ -71,57 +115,8 @@ pub fn share_ended(outcome: &ShareOutcome) {
     }
 }
 
-fn claim() {
-    if let Err(error) = start::hold_daemon_lock() {
-        log::warn!("the GPU capture path stays off: {error}");
-        return;
-    }
-    match start::switched_off() {
-        Ok(Some(reason)) => {
-            log::info!("the GPU capture path stays off until the next login: {reason}");
-            return;
-        }
-        Ok(None) => {}
-        Err(error) => {
-            log::warn!("cannot read whether the GPU capture path was switched off: {error}")
-        }
-    }
-    match capture_path::claim() {
-        Ok(()) => claimed(),
-        Err(PathError::Refused(Refusal::Owned)) => claim_once_owner_lets_go(),
-        Err(error) => claim_failed(&error),
-    }
-}
-
-fn claimed() {
-    CLAIMED.store(true, Ordering::SeqCst);
-    picker::warm();
-    offers::watch();
-}
-
-fn claim_once_owner_lets_go() {
-    let spawned = thread::Builder::new()
-        .name("performance-claim".into())
-        .spawn(|| {
-            match claim::once_owner_lets_go(capture_path::claim, || {
-                thread::sleep(claim::OWNER_WAIT)
-            }) {
-                Ok(()) => claimed(),
-                Err(error) => claim_failed(&error),
-            }
-        });
-    if let Err(error) = spawned {
-        log::warn!("the GPU capture path stays off: nothing waits for the last daemon: {error}");
-    }
-}
-
 fn claim_failed(error: &PathError) {
     log::warn!("the GPU capture path stays off: {error}");
-    if !matches!(error, PathError::Refused(Refusal::Owned)) {
-        if let Err(release_error) = capture_path::release() {
-            log::warn!("what a failed claim left could not be cleaned up: {release_error}");
-        }
-    }
     if notices::tells_claim_failure(error) {
         notices::claim_failed(error);
     }
