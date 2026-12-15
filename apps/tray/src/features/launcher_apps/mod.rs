@@ -140,7 +140,7 @@ pub fn collect_plugin_settings_entries<'a>(
                 bundle_id: format!("com.qol-tools.plugin-settings.{}", id),
                 exec_args: vec!["exec".into(), id.to_string(), action.id],
                 shortcut_action: None,
-                icon: LauncherIcon::Mark(icon::plugin_mark(plugin)),
+                icon: LauncherIcon::Mark(icon::settings_mark(plugin)),
                 window_class: None,
             })
         })
@@ -495,6 +495,6 @@ mod tests {
             ]
         );
         assert!(add.shortcut_action.is_none());
-        assert!(matches!(add.icon, LauncherIcon::Mark(Mark::Shortcuts)));
+        assert!(matches!(add.icon, LauncherIcon::Mark(Mark::AddShortcut)));
     }
 }
