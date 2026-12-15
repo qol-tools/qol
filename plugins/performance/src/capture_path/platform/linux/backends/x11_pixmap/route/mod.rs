@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use qol_host_defaults::xdg::XdgDirs;
-use qol_host_session::{Residency, SessionStore};
+use qol_host_session::{HostMutation, SessionStore};
 
 use crate::capture_path::{PathError, Refusal, SourceTypes};
 
@@ -17,7 +17,7 @@ mod record;
 #[cfg(test)]
 mod tests;
 
-use host::{Host, Offer, Systemd, Wait};
+use host::{Host, Offer, Systemd};
 use ownership::Ownership;
 use plan::PORTAL_DIR_VARIABLE;
 use record::{Entry, OnDisk, Record, RouteClaim, RECORD_ID};
@@ -183,7 +183,9 @@ fn load(store: &SessionStore) -> Result<Option<Record>, PathError> {
 
 fn claimed_by(store: &SessionStore, pid: u32, alive: fn(u32) -> bool) -> Result<bool, PathError> {
     Ok(load(store)?.is_some_and(|record| {
-        record.complete && (record.owner_pid == pid || alive(record.owner_pid))
+        record.complete
+            && record.entries.iter().all(|e| e.on_disk() == OnDisk::Ours)
+            && (record.owner_pid == pid || alive(record.owner_pid))
     }))
 }
 
@@ -222,10 +224,12 @@ fn apply_in(context: &Context<'_>) -> Result<(), PathError> {
             .map_err(PathError::Route)?,
     );
     if let Some(existing) = context.load()? {
-        let planned =
-            plan::entries(&context.layout, &manager, BUS_NAME).map_err(PathError::Route)?;
-        if existing.adoptable(&planned) {
-            return adopt(context, &existing);
+        if existing.complete {
+            let planned =
+                plan::entries(&context.layout, &manager, BUS_NAME).map_err(PathError::Route)?;
+            if existing.adoptable(&planned) {
+                return adopt(context, &existing);
+            }
         }
         restore_in(context)?;
     }
@@ -294,10 +298,7 @@ fn run_step(context: &Context<'_>, record: &Record, step: Step) -> Result<(), Pa
         Step::Put(index) => put(&record.entries[index]),
         Step::Reload => context.host.reload_manager().map_err(PathError::Route),
         Step::AwaitBackend => await_owner(context.host, BUS_NAME),
-        Step::Restart => context
-            .host
-            .restart_frontend(Wait::Blocking)
-            .map_err(PathError::Route),
+        Step::Restart => context.host.restart_frontend().map_err(PathError::Route),
         Step::AwaitFrontend => await_owner(context.host, host::FRONTEND_BUS),
         Step::Complete => context
             .records()
@@ -408,36 +409,24 @@ fn reason(error: &PathError) -> String {
 }
 
 fn restore_in(context: &Context<'_>) -> Result<(), PathError> {
-    let record = match context.load() {
-        Ok(Some(record)) => record,
-        Ok(None) => return Ok(()),
-        Err(error) => return Err(drop_unreadable(context, error)),
-    };
-    let touched = record.touches_host();
-    let report = context
-        .store
-        .release_session::<RouteClaim>(crate::PLUGIN_ID, Residency::Portable);
-    let mut failures: Vec<String> = Vec::new();
-    if report.failed + report.unreadable > 0 {
-        failures.push("part of it could not be removed".into());
-    }
-    if touched {
-        failures.extend(context.host.reload_manager().err());
-        failures.extend(context.host.restart_frontend(Wait::NoBlock).err());
-    }
-    if failures.is_empty() {
+    let Some(mut record) = context.load()? else {
         return Ok(());
+    };
+    if !record.restoring && record.touches_host() {
+        record.restoring = true;
+        record.complete = false;
+        context.records().write(&record).map_err(|error| {
+            PathError::Route(format!("cannot record pending portal cleanup: {error:#}"))
+        })?;
     }
-    Err(PathError::Route(failures.join("; ")))
-}
-
-fn drop_unreadable(context: &Context<'_>, error: PathError) -> PathError {
-    log::warn!("the portal route record is dropped, because it cannot be read: {error}");
-    match context.records().delete(RECORD_ID) {
-        Ok(()) => error,
-        Err(delete_error) => PathError::Route(format!(
-            "{}; it could not be dropped either: {delete_error:#}",
-            reason(&error)
-        )),
+    let reload = record.restoring;
+    RouteClaim::restore(record).map_err(|error| PathError::Route(error.to_string()))?;
+    if reload {
+        context.host.reload_manager().map_err(PathError::Route)?;
+        context.host.restart_frontend().map_err(PathError::Route)?;
     }
+    context
+        .records()
+        .delete(RECORD_ID)
+        .map_err(|error| PathError::Route(format!("cannot clear the portal record: {error:#}")))
 }

@@ -18,12 +18,6 @@ const QUICK: Duration = Duration::from_secs(10);
 const RESTART: Duration = Duration::from_secs(60);
 const OUTPUT_LIMIT: usize = 256 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Wait {
-    Blocking,
-    NoBlock,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Offer {
     pub(super) interfaces: Vec<String>,
@@ -35,7 +29,7 @@ pub(super) trait Host {
     fn manager_environment(&self) -> Result<String, String>;
     fn frontend_environment(&self) -> Result<String, String>;
     fn reload_manager(&self) -> Result<(), String>;
-    fn restart_frontend(&self, wait: Wait) -> Result<(), String>;
+    fn restart_frontend(&self) -> Result<(), String>;
     fn has_owner(&self, bus_name: &str) -> Result<bool, String>;
     fn offered(&self) -> Result<Offer, String>;
     fn pause(&self, duration: Duration);
@@ -66,16 +60,8 @@ impl Host for Systemd {
         run(SYSTEMCTL, &["--user", "daemon-reload"], QUICK).map(|_| ())
     }
 
-    fn restart_frontend(&self, wait: Wait) -> Result<(), String> {
-        let ran = match wait {
-            Wait::Blocking => run(SYSTEMCTL, &["--user", "restart", FRONTEND_UNIT], RESTART),
-            Wait::NoBlock => run(
-                SYSTEMCTL,
-                &["--user", "--no-block", "restart", FRONTEND_UNIT],
-                QUICK,
-            ),
-        };
-        ran.map(|_| ())
+    fn restart_frontend(&self) -> Result<(), String> {
+        run(SYSTEMCTL, &["--user", "restart", FRONTEND_UNIT], RESTART).map(|_| ())
     }
 
     fn has_owner(&self, bus_name: &str) -> Result<bool, String> {

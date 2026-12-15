@@ -79,7 +79,10 @@ pub(crate) fn release(shims: &dyn Shims) -> Result<(), PathError> {
     } else {
         route::restore()
     };
-    removed.and(restored)
+    match (removed, restored) {
+        (Err(shims), Err(route)) => Err(PathError::Route(format!("{shims}. {route}"))),
+        (result, Ok(())) | (Ok(()), result) => result,
+    }
 }
 
 pub(crate) fn refusal() -> Option<Refusal> {

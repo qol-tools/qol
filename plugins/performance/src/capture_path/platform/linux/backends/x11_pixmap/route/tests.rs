@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use qol_host_session::SessionStore;
 
-use super::host::{self, Host, Offer, Wait};
+use super::host::{self, Host, Offer};
 use super::plan::{self, PORTAL_NAME};
 use super::record::Record;
 use super::{
@@ -26,7 +26,7 @@ const CINNAMON_CONFIG: &str =
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Call {
     Reload,
-    Restart(Wait),
+    Restart,
     HasOwner(String),
     Offered,
     Pause,
@@ -39,6 +39,7 @@ struct FakeHost {
     backend_owned: bool,
     routed_offer: Offer,
     routed: Cell<bool>,
+    fail: RefCell<Option<Call>>,
     calls: RefCell<Vec<Call>>,
 }
 
@@ -67,11 +68,17 @@ impl Host for FakeHost {
 
     fn reload_manager(&self) -> Result<(), String> {
         self.record(Call::Reload);
+        if *self.fail.borrow() == Some(Call::Reload) {
+            return Err("reload failed".into());
+        }
         Ok(())
     }
 
-    fn restart_frontend(&self, wait: Wait) -> Result<(), String> {
-        self.record(Call::Restart(wait));
+    fn restart_frontend(&self) -> Result<(), String> {
+        self.record(Call::Restart);
+        if *self.fail.borrow() == Some(Call::Restart) {
+            return Err("restart failed".into());
+        }
         self.routed.set(self.dropin.exists());
         Ok(())
     }
@@ -172,6 +179,7 @@ impl Fixture {
             backend_owned: true,
             routed_offer: routed_offer(),
             routed: Cell::new(false),
+            fail: RefCell::new(None),
             calls: RefCell::new(Vec::new()),
         }
     }
@@ -270,7 +278,7 @@ fn a_clean_apply_writes_the_route_and_restarts_the_frontend_after_the_backend() 
             Call::Offered,
             Call::Reload,
             Call::HasOwner(BUS_NAME.into()),
-            Call::Restart(Wait::Blocking),
+            Call::Restart,
             Call::HasOwner(host::FRONTEND_BUS.into()),
         ]
     );
@@ -349,7 +357,7 @@ fn a_crash_after_any_step_of_apply_is_recovered_by_restore() {
             "crash after {crash_after}"
         );
         let expected = if crash_after > 1 {
-            vec![Call::Reload, Call::Restart(Wait::NoBlock)]
+            vec![Call::Reload, Call::Restart]
         } else {
             Vec::new()
         };
@@ -384,6 +392,31 @@ fn a_crash_after_any_step_of_apply_is_recovered_by_the_next_apply() {
         assert!(recovered.complete, "crash after {crash_after}");
         assert_eq!(recovered.owner_pid, DAEMON, "crash after {crash_after}");
         verify_in(&next).unwrap();
+    }
+}
+
+#[test]
+fn failed_reload_or_restart_keeps_recovery_after_the_files_are_gone() {
+    for failed in [Call::Reload, Call::Restart] {
+        let root = tempfile::tempdir().unwrap();
+        let fixture = Fixture::new(root.path());
+        let host = fixture.host();
+        let context = fixture.context(&host, CRASHED);
+        apply_in(&context).unwrap();
+        host.forget_calls();
+        *host.fail.borrow_mut() = Some(failed.clone());
+        assert!(restore_in(&context).is_err());
+        assert!(fixture.tree().is_empty());
+        assert!(context.load().unwrap().unwrap().restoring);
+        if failed == Call::Reload {
+            assert_eq!(host.calls(), [Call::Reload]);
+        }
+        *host.fail.borrow_mut() = None;
+        host.forget_calls();
+        let next = fixture.context(&host, DAEMON);
+        restore_in(&next).unwrap();
+        assert_eq!(host.calls(), [Call::Reload, Call::Restart]);
+        assert_eq!(next.load().unwrap(), None);
     }
 }
 
@@ -432,10 +465,7 @@ fn restore_spares_edited_and_foreign_files() {
         "foreign\n"
     );
     assert_eq!(load(&context.store).unwrap(), None);
-    assert_eq!(
-        host.calls(),
-        vec![Call::Reload, Call::Restart(Wait::NoBlock)]
-    );
+    assert_eq!(host.calls(), vec![Call::Reload, Call::Restart]);
 }
 
 #[test]
@@ -531,7 +561,7 @@ fn a_failed_verification_takes_the_route_away_at_once() {
         assert_eq!(load(&context.store).unwrap(), None, "offer: {offer:?}");
         assert_eq!(
             host.calls(),
-            vec![Call::Offered, Call::Reload, Call::Restart(Wait::NoBlock)],
+            vec![Call::Offered, Call::Reload, Call::Restart],
             "offer: {offer:?}"
         );
     }
@@ -566,7 +596,7 @@ fn the_frontend_restarts_only_once_the_backend_owns_its_name() {
     let calls = host.calls();
     assert!(reason.contains(BUS_NAME), "{reason}");
     assert!(reason.contains("taken away again"), "{reason}");
-    assert!(!calls.contains(&Call::Restart(Wait::Blocking)), "{calls:?}");
+    assert_eq!(calls.iter().filter(|c| **c == Call::Restart).count(), 1);
     assert_eq!(
         calls.iter().filter(|call| **call == Call::Pause).count(),
         attempts
@@ -578,10 +608,7 @@ fn the_frontend_restarts_only_once_the_backend_owns_its_name() {
             .count(),
         attempts
     );
-    assert_eq!(
-        calls[calls.len() - 2..],
-        [Call::Reload, Call::Restart(Wait::NoBlock)]
-    );
+    assert_eq!(calls[calls.len() - 2..], [Call::Reload, Call::Restart]);
     assert_eq!(fixture.tree(), Vec::<String>::new());
     assert_eq!(load(&context.store).unwrap(), None);
 }

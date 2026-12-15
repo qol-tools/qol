@@ -79,6 +79,8 @@ pub(super) struct Record {
     id: String,
     pub(super) owner_pid: u32,
     pub(super) complete: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) restoring: bool,
     pub(super) offered_before: Vec<String>,
     pub(super) entries: Vec<Entry>,
 }
@@ -96,6 +98,7 @@ impl Record {
             id: RECORD_ID.to_string(),
             owner_pid,
             complete: false,
+            restoring: false,
             offered_before,
             entries,
         }
