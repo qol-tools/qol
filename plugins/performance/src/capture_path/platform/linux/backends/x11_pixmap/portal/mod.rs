@@ -23,12 +23,16 @@ const FRONTEND: &str = "org.freedesktop.portal.Desktop";
 
 struct Serving {
     supervisor: Arc<Supervisor>,
-    _connection: zbus::blocking::Connection,
+    connection: zbus::blocking::Connection,
 }
 
 impl Drop for Serving {
     fn drop(&mut self) {
+        if let Err(error) = self.connection.release_name(BUS_NAME) {
+            log::warn!("could not release {BUS_NAME}: {error}");
+        }
         self.supervisor.close_all();
+        self.supervisor.detach();
     }
 }
 
@@ -46,25 +50,39 @@ pub(crate) fn serve(
     let screen_cast = ScreenCast::new(supervisor.clone(), Callers::owner_of(FRONTEND));
     let connection = zbus::blocking::connection::Builder::session()
         .and_then(|builder| builder.serve_at(OBJECT_PATH, screen_cast))
-        .and_then(|builder| builder.name(BUS_NAME))
+        .and_then(|builder| {
+            builder
+                .allow_name_replacements(false)
+                .replace_existing_names(false)
+                .name(BUS_NAME)
+        })
         .and_then(|builder| builder.build())
-        .map_err(|error| PathError::Fault(format!("{BUS_NAME} is not served: {error}")))?;
+        .map_err(|error| {
+            if matches!(error, zbus::Error::NameTaken) {
+                return PathError::Refused(crate::capture_path::Refusal::Owned);
+            }
+            PathError::Fault(format!("{BUS_NAME} is not served: {error}"))
+        })?;
     supervisor.attach(connection.clone());
     watch_displays(supervisor.clone(), changes);
     log::info!("serving the ScreenCast portal as {BUS_NAME}");
     Ok(Portal {
         _serving: Box::new(Serving {
             supervisor,
-            _connection: connection,
+            connection,
         }),
     })
 }
 
 fn watch_displays(supervisor: Arc<Supervisor>, mut changes: Box<dyn DisplayChanges>) {
+    let supervisor = Arc::downgrade(&supervisor);
     let spawned = thread::Builder::new()
         .name("qol-performance-displays".into())
         .spawn(move || {
             while changes.next_change() {
+                let Some(supervisor) = supervisor.upgrade() else {
+                    return;
+                };
                 supervisor.displays_changed();
             }
             log::warn!("monitor changes are no longer reported, so a share outlives its monitor");

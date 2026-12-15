@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -43,7 +43,7 @@ pub(crate) struct Supervisor {
     launcher: Arc<dyn Launcher>,
     displays: Arc<dyn Displays>,
     ended: ShareEnded,
-    bus: OnceLock<zbus::blocking::Connection>,
+    bus: Mutex<Option<zbus::blocking::Connection>>,
 }
 
 #[derive(Default)]
@@ -55,19 +55,25 @@ struct Inner {
     traces: HashMap<String, PickTrace>,
 }
 
+enum CaptureEvent {
+    Node(u32),
+    Ended(End),
+    Deadline,
+}
+
 enum Action {
     Open {
         session: String,
         request: String,
         types: SourceTypes,
         preselect: Option<String>,
-        trace: Option<PickTrace>,
+        trace: PickTrace,
     },
     Cancel(Arc<dyn PickerWindow>),
     Launch {
         session: String,
         share: Share,
-        trace: Option<PickTrace>,
+        trace: PickTrace,
     },
     Stop(Arc<dyn Capture>),
     Reply(Replier<Answer>, Answer),
@@ -88,14 +94,18 @@ impl Supervisor {
             launcher,
             displays,
             ended,
-            bus: OnceLock::new(),
+            bus: Mutex::new(None),
         })
     }
 
     pub(crate) fn attach(&self, bus: zbus::blocking::Connection) {
-        if self.bus.set(bus).is_err() {
+        if self.bus.lock().replace(bus).is_some() {
             log::warn!("the ScreenCast portal was attached to a bus twice");
         }
+    }
+
+    pub(crate) fn detach(&self) {
+        self.bus.lock().take();
     }
 
     pub(crate) fn create(&self, session: &str, app_id: &str) -> Result<(), Refusal> {
@@ -219,7 +229,7 @@ impl Supervisor {
         request: String,
         types: SourceTypes,
         preselect: Option<String>,
-        trace: Option<PickTrace>,
+        trace: PickTrace,
     ) {
         let supervisor = self.clone();
         let (failed_session, failed_request) = (session.clone(), request.clone());
@@ -227,9 +237,7 @@ impl Supervisor {
             supervisor.pick(&session, &request, types, preselect.as_deref(), trace)
         });
         if spawned.is_none() {
-            self.transition(|sessions| {
-                sessions.picked(&failed_session, &failed_request, Outcome::Failed)
-            });
+            self.picked(&failed_session, &failed_request, trace, Outcome::Failed);
         }
     }
 
@@ -239,31 +247,41 @@ impl Supervisor {
         request: &str,
         types: SourceTypes,
         preselect: Option<&str>,
-        trace: Option<PickTrace>,
+        trace: PickTrace,
     ) {
-        let trace = trace.unwrap_or_else(begin_request);
         let window: Arc<dyn PickerWindow> = match self.picker.open(types, preselect, trace) {
             Ok(window) => Arc::from(window),
             Err(error) => {
                 log::warn!("{error}");
-                self.transition(|sessions| sessions.picked(session, request, Outcome::Failed));
+                self.picked(session, request, trace, Outcome::Failed);
                 return;
             }
         };
-        if !self.hold_picker(session, request, &window) {
+        if !self.hold_picker(session, request, trace, &window) {
             window.cancel();
             return;
         }
         let answered = window.wait();
         trace.mark("picker_answered");
         let outcome = self.outcome(answered);
-        self.inner.lock().pickers.remove(session);
-        self.transition(|sessions| sessions.picked(session, request, outcome));
+        self.picked(session, request, trace, outcome);
     }
 
-    fn hold_picker(&self, session: &str, request: &str, window: &Arc<dyn PickerWindow>) -> bool {
+    fn picked(self: &Arc<Self>, session: &str, request: &str, trace: PickTrace, outcome: Outcome) {
+        let actions = self.inner.lock().picked(session, request, trace, outcome);
+        self.act(actions);
+    }
+
+    fn hold_picker(
+        &self,
+        session: &str,
+        request: &str,
+        trace: PickTrace,
+        window: &Arc<dyn PickerWindow>,
+    ) -> bool {
         let mut inner = self.inner.lock();
-        if !inner.sessions.is_picking(session, request) {
+        if inner.traces.get(session) != Some(&trace) || !inner.sessions.is_picking(session, request)
+        {
             return false;
         }
         inner.pickers.insert(session.to_owned(), window.clone());
@@ -301,17 +319,16 @@ impl Supervisor {
             .find(|screen| screen.connector == connector)
     }
 
-    fn launch(self: &Arc<Self>, session: String, share: Share, trace: Option<PickTrace>) {
+    fn launch(self: &Arc<Self>, session: String, share: Share, trace: PickTrace) {
         let supervisor = self.clone();
         let failed = session.clone();
         let work = move || supervisor.capture(&session, &share, trace);
         if spawn("capture", work).is_none() {
-            self.transition(|sessions| sessions.capture_ended(&failed, End::Died));
+            self.capture_event(&failed, trace, CaptureEvent::Ended(End::Died));
         }
     }
 
-    fn capture(self: &Arc<Self>, session: &str, share: &Share, trace: Option<PickTrace>) {
-        let trace = trace.unwrap_or_else(begin_request);
+    fn capture(self: &Arc<Self>, session: &str, share: &Share, trace: PickTrace) {
         let capture: Arc<dyn Capture> = match self.launcher.launch(share, trace) {
             Ok(capture) => {
                 trace.mark("capture_launched");
@@ -319,64 +336,50 @@ impl Supervisor {
             }
             Err(error) => {
                 log::warn!("{error}");
-                self.transition(|sessions| sessions.capture_ended(session, End::Died));
+                self.capture_event(session, trace, CaptureEvent::Ended(End::Died));
                 return;
             }
         };
-        if !self.hold_capture(session, &capture) {
+        if !self.hold_capture(session, trace, &capture) {
             capture.stop();
             return;
         }
-        self.watch_node_deadline(session, &capture);
+        self.watch_node_deadline(session, trace);
         if let Some(node) = capture.next_node() {
             trace.mark("node");
-            self.transition(|sessions| sessions.node(session, node));
+            self.capture_event(session, trace, CaptureEvent::Node(node));
         }
         let end = capture.wait_end();
-        self.release_capture(session, &capture);
-        self.transition(|sessions| sessions.capture_ended(session, end));
+        self.capture_event(session, trace, CaptureEvent::Ended(end));
     }
 
-    fn hold_capture(&self, session: &str, capture: &Arc<dyn Capture>) -> bool {
+    fn hold_capture(&self, session: &str, trace: PickTrace, capture: &Arc<dyn Capture>) -> bool {
         let mut inner = self.inner.lock();
-        if !inner.sessions.is_starting(session) {
+        if inner.traces.get(session) != Some(&trace) || !inner.sessions.is_starting(session) {
             return false;
         }
         inner.captures.insert(session.to_owned(), capture.clone());
         true
     }
 
-    fn release_capture(&self, session: &str, capture: &Arc<dyn Capture>) -> bool {
-        let mut inner = self.inner.lock();
-        let held = inner
-            .captures
-            .get(session)
-            .is_some_and(|current| Arc::ptr_eq(current, capture));
-        if held {
-            inner.captures.remove(session);
-        }
-        held
+    fn capture_event(self: &Arc<Self>, session: &str, trace: PickTrace, event: CaptureEvent) {
+        let actions = self.inner.lock().capture_event(session, trace, event);
+        self.act(actions);
     }
 
-    fn watch_node_deadline(self: &Arc<Self>, session: &str, capture: &Arc<dyn Capture>) {
+    fn watch_node_deadline(self: &Arc<Self>, session: &str, trace: PickTrace) {
         let supervisor = Arc::downgrade(self);
         let session = session.to_owned();
-        let capture = capture.clone();
         spawn("capture-deadline", move || {
             thread::sleep(NODE_DEADLINE);
-            let Some(supervisor) = supervisor.upgrade() else {
-                return;
-            };
-            let late = supervisor.inner.lock().sessions.is_starting(&session);
-            if late && supervisor.release_capture(&session, &capture) {
-                log::warn!("the capture of {session} named no PipeWire node in time");
-                capture.stop();
+            if let Some(supervisor) = supervisor.upgrade() {
+                supervisor.capture_event(&session, trace, CaptureEvent::Deadline);
             }
         });
     }
 
     fn announce_closed(&self, session: &str) {
-        let Some(bus) = self.bus.get() else {
+        let Some(bus) = self.bus.lock().clone() else {
             return;
         };
         if let Err(error) =
@@ -394,6 +397,55 @@ impl Supervisor {
 }
 
 impl Inner {
+    fn picked(
+        &mut self,
+        session: &str,
+        request: &str,
+        trace: PickTrace,
+        outcome: Outcome,
+    ) -> Vec<Action> {
+        if self.traces.get(session) != Some(&trace) || !self.sessions.is_picking(session, request) {
+            return Vec::new();
+        }
+        self.pickers.remove(session);
+        let effects = self.sessions.picked(session, request, outcome);
+        if !self.sessions.is_starting(session) {
+            self.traces.remove(session);
+        }
+        self.settle(effects)
+    }
+
+    fn capture_event(
+        &mut self,
+        session: &str,
+        trace: PickTrace,
+        event: CaptureEvent,
+    ) -> Vec<Action> {
+        if self.traces.get(session) != Some(&trace) {
+            return Vec::new();
+        }
+        let effects = match event {
+            CaptureEvent::Node(node) => self.sessions.node(session, node),
+            CaptureEvent::Ended(end) => {
+                self.captures.remove(session);
+                self.traces.remove(session);
+                self.sessions.capture_ended(session, end)
+            }
+            CaptureEvent::Deadline => {
+                if !self.sessions.is_starting(session) {
+                    return Vec::new();
+                }
+                log::warn!("the capture of {session} named no PipeWire node in time");
+                let mut effects = vec![Effect::StopCapture {
+                    session: session.to_owned(),
+                }];
+                effects.extend(self.sessions.capture_ended(session, End::Died));
+                effects
+            }
+        };
+        self.settle(effects)
+    }
+
     fn settle(&mut self, effects: Vec<Effect>) -> Vec<Action> {
         effects
             .into_iter()
@@ -409,7 +461,7 @@ impl Inner {
                 types,
                 preselect,
             } => {
-                let trace = self.traces.get(&session).copied();
+                let trace = *self.traces.get(&session)?;
                 Some(Action::Open {
                     session,
                     request,
@@ -418,16 +470,22 @@ impl Inner {
                     trace,
                 })
             }
-            Effect::ClosePicker { session } => self.pickers.remove(&session).map(Action::Cancel),
+            Effect::ClosePicker { session } => {
+                self.traces.remove(&session);
+                self.pickers.remove(&session).map(Action::Cancel)
+            }
             Effect::Launch { session, share } => {
-                let trace = self.traces.remove(&session);
+                let trace = *self.traces.get(&session)?;
                 Some(Action::Launch {
                     session,
                     share,
                     trace,
                 })
             }
-            Effect::StopCapture { session } => self.captures.remove(&session).map(Action::Stop),
+            Effect::StopCapture { session } => {
+                self.traces.remove(&session);
+                self.captures.remove(&session).map(Action::Stop)
+            }
             Effect::Answer { request, answer } => self
                 .repliers
                 .remove(&request)
@@ -451,5 +509,109 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Option<JoinHandle<
             log::error!("cannot start the {name} thread: {error}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture_path::PathError;
+
+    struct Handle;
+
+    impl Capture for Handle {
+        fn next_node(&self) -> Option<u32> {
+            None
+        }
+        fn wait_end(&self) -> End {
+            End::Finished
+        }
+        fn stop(&self) {}
+    }
+
+    impl PickerWindow for Handle {
+        fn wait(&self) -> Result<Pick, PathError> {
+            Ok(Pick::Cancelled)
+        }
+        fn cancel(&self) {}
+    }
+
+    fn open(inner: &mut Inner) -> PickTrace {
+        let trace = begin_request();
+        inner.sessions.start("s", "r").unwrap();
+        inner.traces.insert("s".into(), trace);
+        inner.pickers.insert("s".into(), Arc::new(Handle));
+        trace
+    }
+
+    fn launch(inner: &mut Inner, trace: PickTrace) {
+        let pane = Pane {
+            xid: 2,
+            area: Monitor {
+                x: 0,
+                y: 0,
+                width: 10,
+                height: 10,
+            },
+        };
+        let actions = inner.picked("s", "r", trace, Outcome::Chosen(Target::Pane(pane)));
+        assert!(matches!(actions.as_slice(), [Action::Launch { .. }]));
+        inner.captures.insert("s".into(), Arc::new(Handle));
+    }
+
+    #[test]
+    fn only_the_first_of_node_and_timeout_wins() {
+        for node_first in [true, false] {
+            let mut inner = Inner::default();
+            inner.sessions.create("s", "app").unwrap();
+            let trace = open(&mut inner);
+            launch(&mut inner, trace);
+            if node_first {
+                inner.capture_event("s", trace, CaptureEvent::Node(42));
+            }
+            let actions = inner.capture_event("s", trace, CaptureEvent::Deadline);
+            assert_eq!(
+                actions.iter().any(|a| matches!(a, Action::Stop(_))),
+                !node_first
+            );
+            assert_eq!(inner.captures.contains_key("s"), node_first);
+            assert!(inner
+                .capture_event("s", trace, CaptureEvent::Node(43))
+                .is_empty());
+            assert!(inner
+                .capture_event("s", trace, CaptureEvent::Deadline)
+                .is_empty());
+        }
+    }
+
+    #[test]
+    fn a_reused_session_and_request_ignore_late_picker_and_capture_events() {
+        let mut inner = Inner::default();
+        inner.sessions.create("s", "app").unwrap();
+        let first = open(&mut inner);
+        let effects = inner.sessions.request_closed("r");
+        inner.settle(effects);
+        let second = open(&mut inner);
+        assert!(inner.picked("s", "r", first, Outcome::Cancelled).is_empty());
+        assert!(inner.pickers.contains_key("s"));
+        launch(&mut inner, second);
+        let effects = inner.sessions.request_closed("r");
+        inner.settle(effects);
+        let third = open(&mut inner);
+        launch(&mut inner, third);
+        for event in [
+            CaptureEvent::Node(1),
+            CaptureEvent::Deadline,
+            CaptureEvent::Ended(End::Died),
+        ] {
+            assert!(inner.capture_event("s", second, event).is_empty());
+        }
+        assert!(inner.sessions.is_starting("s"));
+        assert!(inner.captures.contains_key("s"));
+        inner.capture_event("s", third, CaptureEvent::Node(2));
+        assert!(inner
+            .capture_event("s", second, CaptureEvent::Ended(End::Finished))
+            .is_empty());
+        assert!(inner.captures.contains_key("s"));
     }
 }
