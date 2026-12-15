@@ -640,7 +640,7 @@ where
     )
 }
 
-fn theme_override_args(action: &str) -> Option<(Option<&str>, Option<&str>)> {
+pub fn theme_override_args(action: &str) -> Option<(Option<&str>, Option<&str>)> {
     let rest = if action == "theme" {
         ""
     } else {

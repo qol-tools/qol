@@ -1,0 +1,58 @@
+schema_version = 1
+title = "Performance"
+description = "Choose which performance improvements to use on this computer."
+
+[section.categories]
+label = "Categories"
+description = "Open a category to see what you can change on this computer."
+
+[field.screen_sharing]
+type = "page"
+label = "Screen sharing"
+description = "Choose which apps use the graphics card to capture your screen."
+section = "categories"
+
+[section.apps]
+label = "Apps"
+description = "Apps that can capture your screen with the graphics card."
+page = "screen_sharing"
+
+[field.apps]
+type = "list"
+label = "Detected apps"
+description = "Turn GPU screen capture on or off for each app."
+items_label = "detected apps"
+card_description = "Applies when the app next starts."
+section = "apps"
+query = "apps"
+row_label = "{name}"
+row_subtitle = "{state_text}"
+empty_message = "Start a supported app to see it here."
+
+[field.apps.row_toggle]
+action = "turn_on"
+active_action = "turn_off"
+active_when = "on"
+input = { app = "{id}" }
+
+[field.apps.row_toggle.confirm_on]
+title = "Turn on GPU screen capture for {name}?"
+detail = "QoL needs your password. If {name} has a window open, it restarts and ends any active call."
+yes = "Turn on"
+
+[field.apps.row_toggle.confirm_off]
+title = "Turn off GPU screen capture for {name}?"
+detail = "QoL needs your password. If {name} has a window open, it restarts and ends any active call."
+yes = "Turn off"
+
+[section.notifications]
+label = "Notifications"
+description = "These reminders leave your app settings unchanged."
+page = "screen_sharing"
+
+[field.offer_faster_paths]
+type = "boolean"
+label = "Suggest GPU screen capture"
+description = "Notify me when a supported app starts without GPU screen capture."
+section = "notifications"
+default = true

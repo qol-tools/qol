@@ -63,7 +63,9 @@ pub(crate) fn run(args: &[OsString], json: bool) -> Result<()> {
 
 fn summary(outcome: &Tried) -> &'static str {
     match outcome {
-        Tried::Installed => "`qol pr off` puts the replaced builds and the installed tray back",
+        Tried::Installed => {
+            "`qol pr off` puts the replaced builds and the installed tray back and removes the plugins it added"
+        }
         Tried::Nothing => "nothing was installed",
     }
 }

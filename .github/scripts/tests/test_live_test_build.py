@@ -164,19 +164,52 @@ class PlanTests(unittest.TestCase):
         entry = build.installed_files(build.ROOT, units["qol-cli-sessions"])
         self.assertEqual(entry["contract_files"], ["qol-config.toml", "qol-runtime.toml"])
 
-    def test_the_build_carries_each_settings_file_beside_the_binary(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            plugin = root / "plugins/demo"
-            plugin.mkdir(parents=True)
-            (plugin / "qol-config.toml").write_text("page", encoding="utf-8")
-            unit = {"dir": "plugins/demo"}
-            entry = {"tag": "qol-demo-v1.0.0", "contract_files": build.contract_files(root, unit)}
-            self.assertEqual(entry["contract_files"], ["qol-config.toml"])
-            build.stage_contract_files(root, unit, entry, root / "out")
-            staged = root / "out/plugins/qol-demo-v1.0.0"
-            self.assertEqual([path.name for path in staged.iterdir()], ["qol-config.toml"])
-            self.assertEqual((staged / "qol-config.toml").read_text(encoding="utf-8"), "page")
+    def test_the_build_carries_each_settings_file_and_the_plugin_toml_beside_the_binary(self):
+        cases = [
+            ("settings and plugin.toml", True, ["plugin.toml", "qol-config.toml"]),
+            ("settings only", False, ["qol-config.toml"]),
+        ]
+        for case, plugin_toml, expected in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                plugin = root / "plugins/demo"
+                plugin.mkdir(parents=True)
+                (plugin / "qol-config.toml").write_text("page", encoding="utf-8")
+                (plugin / "plugin.toml").write_text("[plugin]", encoding="utf-8")
+                unit = {"dir": "plugins/demo"}
+                entry = {
+                    "tag": "qol-demo-v1.0.0",
+                    "contract_files": build.contract_files(root, unit),
+                    "plugin_toml": plugin_toml,
+                }
+                self.assertEqual(entry["contract_files"], ["qol-config.toml"])
+                build.stage_plugin_files(root, unit, entry, root / "out")
+                staged = root / "out/plugins/qol-demo-v1.0.0"
+                self.assertEqual(sorted(path.name for path in staged.iterdir()), expected)
+                self.assertEqual((staged / "qol-config.toml").read_text(encoding="utf-8"), "page")
+
+    def test_every_repository_plugin_carries_its_plugin_toml(self):
+        units = build.plugin_units(build.ROOT)
+        for name, unit in units.items():
+            platforms = [platform for platform in unit["platforms"] if platform in build.PLATFORMS]
+            for platform in platforms:
+                with self.subTest(package=name, platform=platform):
+                    self.assertIs(build.installed_files(build.ROOT, unit, platform)["plugin_toml"], True)
+
+    def test_a_reader_before_plugin_toml_still_accepts_the_manifest(self):
+        units = build.plugin_units(build.ROOT)
+        entry = build.installed_files(build.ROOT, units["qol-cli-sessions"])
+        body = json.loads(json.dumps(build.manifest({"plugins": [entry["tag"]], "tray": ""}, "412", "abc", "77", [entry])))
+        self.assertEqual(body["schema"], 1)
+        old_fields = {"pull_request": int, "head_sha": str, "target": str, "plugins": list, "tray": str}
+        for field, kind in old_fields.items():
+            self.assertIsInstance(body[field], kind, field)
+        plugin = body["plugins"][0]
+        for field in ("id", "version", "tag", "file", "bin_name"):
+            self.assertIsInstance(plugin[field], str, field)
+        self.assertTrue(set(plugin["contract_files"]) <= set(build.CONTRACT_FILES), plugin)
+        self.assertNotIn(build.PLUGIN_TOML, plugin["contract_files"])
+        self.assertIs(plugin["plugin_toml"], True)
 
     def test_each_platform_names_its_own_release_file_and_target(self):
         units = build.plugin_units(build.ROOT)

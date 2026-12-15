@@ -347,6 +347,17 @@ impl Host for TrayHost {
         Ok(installed_unless_tried(current, downloads))
     }
 
+    fn reload_plugin(&mut self, id: &str) -> Result<bool> {
+        let _runtime = self.runtime.enter();
+        self.state.plugin_manager.lock().reload_plugin(id)?;
+        self.state
+            .daemon
+            .config
+            .config_changed(crate::daemon::ConfigKind::Plugins);
+        crate::settings_surface::plugins_changed();
+        Ok(true)
+    }
+
     fn catch_up(&mut self, put_back: &[String]) {
         if put_back.is_empty() {
             return;
@@ -499,6 +510,7 @@ mod tests {
                 id: "qol-demo".into(),
                 target: "/p".into(),
                 backup: "/b".into(),
+                kind: qol_conventions::pr_try::SwapKind::Added,
             }],
             ..Default::default()
         };

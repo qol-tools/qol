@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+mod capture_session;
 pub mod native;
 pub mod os;
 mod permissions;
@@ -8,6 +9,7 @@ mod secure_input;
 pub mod utf16;
 pub mod windows_path;
 
+pub use capture_session::{capture_session, capture_session_from, CaptureRecipe, CaptureSession};
 pub use os::Os;
 pub use permissions::{permission_status, request_permission, Permission, PermissionState};
 use platform::PlatformApi;

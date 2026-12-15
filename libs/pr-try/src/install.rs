@@ -4,9 +4,10 @@ use qol_conventions::pr_try::{record_path, ROOT_DIR};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub use qol_conventions::pr_try::{SwappedPlugin as Swapped, TryRecord as State};
+pub use qol_conventions::pr_try::{SwapKind, SwappedPlugin as Swapped, TryRecord as State};
 
 pub struct Places {
+    pub(crate) config: PathBuf,
     pub(crate) plugins: PathBuf,
     pub(crate) pids: PathBuf,
     pub(crate) state: PathBuf,
@@ -24,6 +25,7 @@ impl Places {
 
     pub fn under(config: &Path, data: &Path, cache: &Path) -> Self {
         Self {
+            config: config.to_path_buf(),
             plugins: config.join("plugins"),
             pids: data.join("runtime").join("pids"),
             state: record_path(data),
@@ -113,6 +115,7 @@ pub(crate) fn replace(swap: &Swap<'_>, state: &mut State, state_path: &Path) -> 
             id: swap.id.to_string(),
             target: swap.target.to_path_buf(),
             backup: swap.backup.to_path_buf(),
+            kind: SwapKind::Replaced,
         });
     }
     state.save(state_path)?;
@@ -231,6 +234,7 @@ mod tests {
             id: "qol-demo".into(),
             target: fixture.target.clone(),
             backup: fixture.places.backup_for("qol-demo", "qol-demo"),
+            kind: SwapKind::Replaced,
         }
     }
 

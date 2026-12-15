@@ -7322,6 +7322,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "qol-performance"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "libc",
+ "log",
+ "qol-app-icon",
+ "qol-apps",
+ "qol-config",
+ "qol-conventions",
+ "qol-fs",
+ "qol-gpui",
+ "qol-headless",
+ "qol-host-defaults",
+ "qol-host-fixes",
+ "qol-host-session",
+ "qol-log",
+ "qol-platform",
+ "qol-plugin-api",
+ "qol-plugin-daemon",
+ "qol-process",
+ "qol-runtime",
+ "qol-sync",
+ "qol-windowing",
+ "serde",
+ "serde_json",
+ "sha2",
+ "signal-hook",
+ "tempfile",
+ "workspace-hack",
+ "zbus",
+ "zvariant",
+]
+
+[[package]]
 name = "qol-platform"
 version = "0.2.0"
 dependencies = [
@@ -7466,6 +7502,7 @@ dependencies = [
  "qol-artifact",
  "qol-config",
  "qol-conventions",
+ "qol-dev-build",
  "qol-fs",
  "qol-platform",
  "qol-process",
@@ -7976,6 +8013,7 @@ dependencies = [
  "objc2-app-kit",
  "qol-image-scale",
  "qol-platform",
+ "qol-sync",
  "serde",
  "serde_json",
  "sha2",
@@ -12629,6 +12667,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "url",
+ "uuid",
  "winnow 1.0.3",
  "zvariant_derive",
  "zvariant_utils",

@@ -301,10 +301,10 @@ fn validate_inline_list(id: &str, field: &FieldSpec, errors: &mut Vec<Validation
     let Some(toggle) = field.row_toggle.as_ref() else {
         return;
     };
-    if !inline {
+    if field.kind != FieldKind::List || field.lead.is_some() {
         errors.push(ValidationError::new(
             format!("field.{id}.row_toggle"),
-            "row_toggle requires inline = true",
+            "row_toggle requires a list without a lead",
         ));
     }
     if toggle.active_when.trim().is_empty() {
@@ -312,6 +312,26 @@ fn validate_inline_list(id: &str, field: &FieldSpec, errors: &mut Vec<Validation
             format!("field.{id}.row_toggle.active_when"),
             "cannot be empty",
         ));
+    }
+    for (key, confirm) in [
+        ("confirm_on", toggle.confirm_on.as_ref()),
+        ("confirm_off", toggle.confirm_off.as_ref()),
+    ] {
+        let Some(confirm) = confirm else {
+            continue;
+        };
+        for (part, text) in [
+            ("title", &confirm.title),
+            ("detail", &confirm.detail),
+            ("yes", &confirm.yes),
+        ] {
+            if text.trim().is_empty() {
+                errors.push(ValidationError::new(
+                    format!("field.{id}.row_toggle.{key}.{part}"),
+                    "cannot be empty",
+                ));
+            }
+        }
     }
 }
 
@@ -2046,7 +2066,7 @@ section = "two"
     }
 
     #[test]
-    fn a_row_toggle_needs_an_inline_list() {
+    fn a_row_toggle_is_valid_on_an_inline_list_and_on_a_list_card() {
         let toggle =
             "row_toggle = { action = \"on\", active_action = \"off\", active_when = \"enabled\" }";
         let with = |inline: &str| {
@@ -2055,15 +2075,13 @@ section = "two"
             ))
         };
         assert!(with("inline = true").is_empty());
+        assert!(with("").is_empty());
+        assert!(with("inline = false").is_empty());
+        let non_list = validate_contract(&format!("schema_version = 1\n\n[field.devices]\ntype = \"boolean\"\ndefault = false\n{toggle}\n"));
         assert_has_error(
-            &with(""),
+            &non_list,
             "field.devices.row_toggle",
-            "requires inline = true",
-        );
-        assert_has_error(
-            &with("inline = false"),
-            "field.devices.row_toggle",
-            "requires inline = true",
+            "row_toggle requires a list without a lead",
         );
         let blank = validate_contract(
             "schema_version = 1\n\n[field.devices]\ntype = \"list\"\nquery = \"devices\"\ninline = true\nrow_toggle = { action = \"on\", active_action = \"off\", active_when = \" \" }\n",
@@ -2071,6 +2089,24 @@ section = "two"
         assert_has_error(
             &blank,
             "field.devices.row_toggle.active_when",
+            "cannot be empty",
+        );
+    }
+
+    #[test]
+    fn a_row_toggle_confirm_needs_all_three_words() {
+        let spec = |confirm: &str| {
+            validate_contract(&format!(
+                "schema_version = 1\n\n[field.devices]\ntype = \"list\"\nquery = \"devices\"\ninline = true\nrow_toggle = {{ action = \"on\", active_action = \"off\", active_when = \"enabled\", {confirm} }}\n"
+            ))
+        };
+        assert!(
+            spec("confirm_on = { title = \"Sure?\", detail = \"It runs.\", yes = \"Run\" }")
+                .is_empty()
+        );
+        assert_has_error(
+            &spec("confirm_off = { title = \"Sure?\", detail = \" \", yes = \"Run\" }"),
+            "field.devices.row_toggle.confirm_off.detail",
             "cannot be empty",
         );
     }

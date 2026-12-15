@@ -37,11 +37,46 @@ pub struct TryRecord {
     pub installed_tray: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct SwappedPlugin {
     pub id: String,
     pub target: PathBuf,
+    #[serde(alias = "reserved_backup")]
     pub backup: PathBuf,
+    #[serde(default)]
+    pub kind: SwapKind,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SwapKind {
+    #[default]
+    Replaced,
+    Added,
+}
+
+impl Serialize for SwappedPlugin {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+
+        let mut record = serializer.serialize_struct(
+            "SwappedPlugin",
+            match self.kind {
+                SwapKind::Replaced => 3,
+                SwapKind::Added => 4,
+            },
+        )?;
+        record.serialize_field("id", &self.id)?;
+        record.serialize_field("target", &self.target)?;
+        match self.kind {
+            SwapKind::Replaced => record.serialize_field("backup", &self.backup)?,
+            SwapKind::Added => {
+                record.serialize_field("reserved_backup", &self.backup)?;
+                record.serialize_field("kind", &self.kind)?;
+            }
+        }
+        record.end()
+    }
 }
 
 impl TryRecord {
@@ -52,7 +87,7 @@ impl TryRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{record_path, short_sha, ListedBuild, SwappedPlugin, TryRecord};
+    use super::{record_path, short_sha, ListedBuild, SwapKind, SwappedPlugin, TryRecord};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -90,6 +125,7 @@ mod tests {
             id: "qol-launcher".into(),
             target: "/p".into(),
             backup: "/b".into(),
+            kind: SwapKind::Replaced,
         };
         for (record, active) in [
             (TryRecord::default(), false),
@@ -135,6 +171,46 @@ mod tests {
         assert_eq!(record.pull_request, Some(412));
         assert_eq!(record.tray, None);
         assert_eq!(record.installed_tray, None);
+    }
+
+    #[test]
+    fn an_added_plugin_is_marked_and_a_replaced_one_reads_as_before() {
+        let swapped = |kind| SwappedPlugin {
+            id: "qol-demo".into(),
+            target: "/p/qol-demo".into(),
+            backup: "/b/qol-demo".into(),
+            kind,
+        };
+        let replaced = serde_json::to_string(&swapped(SwapKind::Replaced)).unwrap();
+        assert_eq!(
+            replaced,
+            r#"{"id":"qol-demo","target":"/p/qol-demo","backup":"/b/qol-demo"}"#
+        );
+        let added = serde_json::to_string(&swapped(SwapKind::Added)).unwrap();
+        assert!(added.ends_with(r#","kind":"added"}"#), "{added}");
+        #[derive(serde::Deserialize)]
+        struct LegacySwap {
+            backup: PathBuf,
+        }
+        assert_eq!(
+            serde_json::from_str::<LegacySwap>(&replaced)
+                .unwrap()
+                .backup,
+            PathBuf::from("/b/qol-demo")
+        );
+        assert!(serde_json::from_str::<LegacySwap>(&added).is_err());
+        let previous = added.replace("reserved_backup", "backup");
+        for (text, kind) in [
+            (replaced, SwapKind::Replaced),
+            (added, SwapKind::Added),
+            (previous, SwapKind::Added),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<SwappedPlugin>(&text).unwrap(),
+                swapped(kind),
+                "{text}"
+            );
+        }
     }
 
     #[test]

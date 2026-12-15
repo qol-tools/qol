@@ -293,6 +293,7 @@ pub(super) struct SettingsPanelView {
     deck_motion: Option<DeckMotion>,
     closing: bool,
     back_target: Option<usize>,
+    pending_toggle: Option<subpages::PendingToggle>,
     drag_gesture: Rc<RefCell<DragGestureState>>,
     card_marks: Vec<Option<f32>>,
     render_level: std::cell::Cell<usize>,
@@ -536,6 +537,7 @@ impl SettingsPanelView {
             deck_transition: TransitionTracker::default(),
             closing: false,
             back_target: None,
+            pending_toggle: None,
             drag_gesture: Rc::new(RefCell::new(DragGestureState::new(4.0))),
             card_marks: Vec::new(),
             render_level: std::cell::Cell::new(usize::MAX),
@@ -1174,6 +1176,7 @@ impl SettingsPanelView {
     }
 
     fn forget_last_visit(&mut self, cx: &mut Context<Self>) {
+        self.pending_toggle = None;
         self.drop_slider_press();
         self.close_display_layout(cx);
         self.stack.truncate(1);
@@ -1934,6 +1937,7 @@ impl SettingsPanelView {
     }
 
     pub(super) fn window_left(&mut self, cx: &mut Context<Self>) {
+        self.pending_toggle = None;
         self.leave_display_layout(cx);
         self.drop_monitor_frame();
         cx.notify();
@@ -2023,15 +2027,28 @@ impl SettingsPanelView {
         }
     }
 
-    fn on_capture_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if !closes_window(&event.keystroke) {
-            return;
+    fn on_capture_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if closes_window(&event.keystroke) {
+            cx.stop_propagation();
+            self.pending_toggle = None;
+            self.drop_edit();
+            self.drop_slider_press();
+            self.pause_runtime_poll();
+            self.dismisser.dismiss(cx);
+        } else if let Some(pending) = &mut self.pending_toggle {
+            cx.stop_propagation();
+            window.prevent_default();
+            if let Some(answer) = pending.prompt.on_key(&event.keystroke.key, event.is_held) {
+                self.answer_pending_toggle(answer, cx);
+            } else {
+                cx.notify();
+            }
         }
-        cx.stop_propagation();
-        self.drop_edit();
-        self.drop_slider_press();
-        self.pause_runtime_poll();
-        self.dismisser.dismiss(cx);
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -2476,7 +2493,7 @@ impl SettingsPanelView {
             RowControl::Action { .. } => self.dispatch_action(cx),
             RowControl::Status { .. } => {}
             RowControl::List { actions, .. } if actions.inline => {
-                self.open_inline_item(selected, cx);
+                self.activate_inline_item(selected, cx);
                 cx.notify();
             }
             RowControl::List { items, finder, .. } if !items.is_empty() || finder.is_some() => {
@@ -4501,6 +4518,15 @@ impl Render for SettingsPanelView {
             })
             .child(self.render_hint_bar(cx))
             .child(self.resize_canvas())
+            .when_some(self.pending_toggle.as_ref(), |root, pending| {
+                root.child(pending.prompt.render(self.kit, |answer| {
+                    cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if event.standard_click() {
+                            this.answer_pending_toggle(answer, cx);
+                        }
+                    })
+                }))
+            })
     }
 }
 
@@ -5155,6 +5181,9 @@ impl SettingsPanelView {
         if let Some(state) = self.level().display_layout.as_ref() {
             return display_layout_card::enter_hint(self.level().selected, state);
         }
+        if let Some(hint) = self.card_toggle_hint() {
+            return Some(hint);
+        }
         if let Some(hint) = card_enter_hint(self.level()) {
             return Some(hint);
         }
@@ -5169,6 +5198,9 @@ impl SettingsPanelView {
             RowControl::Action { .. } => Some(RUN_VERB),
             RowControl::Select { .. } | RowControl::MultiSelect { .. } => Some("choose"),
             RowControl::Color(_) => Some("pick"),
+            RowControl::List { actions, .. } if actions.inline => {
+                self.inline_enter_hint(self.level().selected)
+            }
             RowControl::List { items, finder, .. } if !items.is_empty() || finder.is_some() => {
                 Some("open")
             }
@@ -5187,6 +5219,9 @@ impl SettingsPanelView {
 
     fn render_hint_bar(&self, cx: &App) -> impl IntoElement {
         let bar = SettingsHintBar::new(self.kit);
+        if self.pending_toggle.is_some() {
+            return bar;
+        }
         if self.custom_page_shown() && self.body_has_focus() {
             if let Some(hints) = self.custom_view().and_then(|custom| custom.hints(cx)) {
                 let mut right = hints.right;

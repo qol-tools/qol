@@ -40,6 +40,7 @@ pub mod scrollbar;
 pub mod search_mark;
 pub mod selection_frame;
 pub mod settings_panel;
+pub mod source_grid;
 pub mod status_indicator;
 pub mod surface;
 pub mod text;

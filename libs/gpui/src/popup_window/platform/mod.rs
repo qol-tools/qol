@@ -8,7 +8,13 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 
+use super::NativeOutline;
+
 pub(super) trait PopupPresentation {
+    fn prepare_monitor_outline() -> anyhow::Result<Option<Box<dyn NativeOutline>>> {
+        Ok(None)
+    }
+
     fn present_topmost(title: &str);
     fn restore_composite(title: &str);
 }
@@ -52,4 +58,8 @@ pub fn present_topmost(title: &str) {
 
 pub fn restore_composite(title: &str) {
     <ActivePlatform as PopupPresentation>::restore_composite(title);
+}
+
+pub(crate) fn prepare_monitor_outline() -> anyhow::Result<Option<Box<dyn NativeOutline>>> {
+    ActivePlatform::prepare_monitor_outline()
 }

@@ -119,10 +119,7 @@ impl BannerPresenter {
         let surface = Surface::new(SurfaceKind::Toast)
             .title(&*self.title)
             .placement(layout.placement().raised(MESSAGE_RISE))
-            .size(size(
-                card.width,
-                card.height + px(MESSAGE_RISE + EDGE_STEP * MAX_EDGES as f32),
-            ))
+            .size(size(card.width, px(window_height(f32::from(card.height)))))
             .open_on(monitor.as_ref(), cx, move |dismisser, _window, _cx| {
                 BannerToastView::new(host, dismisser, card)
             })?;
@@ -315,6 +312,7 @@ struct BannerToastView {
     shape: InputShape,
     dismisser: SurfaceDismisser,
     inside: bool,
+    grow: pile::Tween,
 }
 
 impl BannerToastView {
@@ -327,6 +325,7 @@ impl BannerToastView {
             shape: InputShape::default(),
             dismisser,
             inside: false,
+            grow: pile::Tween::at(0.0),
         }
     }
 
@@ -335,6 +334,7 @@ impl BannerToastView {
             return;
         }
         self.inside = true;
+        self.grow.toward(1.0, Instant::now());
         self.host.set_hovering(true, cx);
         let title = self.dismisser.current_title();
         self.shape.sense(
@@ -357,6 +357,7 @@ impl BannerToastView {
             return;
         }
         self.inside = false;
+        self.grow.toward(0.0, Instant::now());
         self.host.set_hovering(false, cx);
         cx.notify();
     }
@@ -426,6 +427,7 @@ impl BannerToastView {
                 from: from.clone(),
                 progress: crate::motion::progress(ROLL, now.saturating_duration_since(*at)),
             }),
+            wrap: pose.wrap,
         };
         let host = front.then(|| self.card.clone());
         let mut layer = div()
@@ -467,9 +469,11 @@ impl Render for BannerToastView {
         let rows = self.host.snapshot();
         self.settle(&rows, now);
 
-        let mut moving = false;
+        let mut moving = self.grow.moving(now);
         let mut timing = false;
         let mut deepest: f32 = -1.0;
+        let mut grown: f32 = 0.0;
+        let words_width = card.0 - 2.0 * qol_theme::toast::CLOSE;
         let mut order: Vec<(f32, &Shown)> = self
             .shown
             .iter()
@@ -478,7 +482,15 @@ impl Render for BannerToastView {
         order.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut layers = Vec::with_capacity(order.len());
         for (depth, shown) in order {
-            let pose = pose(depth, card, shown.arrived, shown.left, now);
+            let mut pose = pose(depth, card, shown.arrived, shown.left, now);
+            let front = shown.left.is_none() && shown.depth.target() == 0.0;
+            let open = self.grow.value(now);
+            if front && (open > 0.0 || self.grow.target() > 0.0) {
+                let extra = card::banner_extra(&shown.row.toast, window, words_width);
+                pose.frame.height = pile::grown_height(card.1, extra, open);
+                pose.wrap = true;
+                grown = grown.max(pose.frame.height - card.1);
+            }
             let rolling = shown
                 .roll
                 .as_ref()
@@ -486,7 +498,6 @@ impl Render for BannerToastView {
             moving |= pose.moving || rolling || shown.depth.moving(now);
             deepest = deepest.max(shown.depth.target().max(depth));
             if pose.opacity > 0.0 {
-                let front = shown.left.is_none() && shown.depth.target() == 0.0;
                 timing |= front && !self.inside && shown.row.deadline.is_some();
                 layers.push(self.layer(shown, pose, front, now, kit, cx));
             }
@@ -497,7 +508,7 @@ impl Render for BannerToastView {
         let reach = if deepest < 0.0 {
             0.0
         } else {
-            card.1 + EDGE_STEP * deepest.min(MAX_EDGES as f32)
+            card.1 + (EDGE_STEP * deepest.min(MAX_EDGES as f32)).max(grown)
         };
         let title = self.dismisser.current_title();
         self.shape.reach(
@@ -516,6 +527,11 @@ struct Pose {
     opacity: f32,
     content: f32,
     moving: bool,
+    wrap: bool,
+}
+
+fn window_height(card: f32) -> f32 {
+    card + MESSAGE_RISE + (EDGE_STEP * MAX_EDGES as f32).max(pile::GROWTH_MAX)
 }
 
 fn pose(
@@ -537,6 +553,7 @@ fn pose(
         opacity,
         content: (1.0 - depth).clamp(0.0, 1.0),
         moving,
+        wrap: false,
     }
 }
 
@@ -556,7 +573,11 @@ fn message_pose(arrived: Instant, leaving: Option<Instant>, now: Instant) -> (f3
 
 #[cfg(test)]
 mod tests {
-    use super::{family_rule, message_pose, pose, same_message, MESSAGE_RULE_TRACE};
+    use super::{
+        family_rule, message_pose, pose, same_message, window_height, EDGE_STEP, MAX_EDGES,
+        MESSAGE_RISE, MESSAGE_RULE_TRACE,
+    };
+    use crate::toast::pile::{grown_height, Tween, GROWTH_MAX};
     use crate::toast::{Toast, ToastLayout};
     use std::time::{Duration, Instant};
 
@@ -599,6 +620,37 @@ mod tests {
             message_pose(start, leave(1000), at(1260)),
             (12.0, 0.0, false)
         ));
+    }
+
+    #[test]
+    fn the_card_height_eases_from_rest_to_full_and_back_over_one_settle() {
+        crate::motion::pin(true);
+        let (rest, extra) = (84.0, 40.0);
+        let start = Instant::now();
+        let at = |millis: u64| start + Duration::from_millis(millis);
+        let mut open = Tween::at(0.0);
+        assert_eq!(grown_height(rest, extra, open.value(start)), rest);
+        open.toward(1.0, start);
+        assert!(open.moving(at(90)));
+        let midway = grown_height(rest, extra, open.value(at(90)));
+        assert!(midway > rest && midway < rest + extra);
+        assert_eq!(grown_height(rest, extra, open.value(at(180))), rest + extra);
+        assert!(!open.moving(at(180)));
+        open.toward(0.0, at(180));
+        let back = grown_height(rest, extra, open.value(at(270)));
+        assert!(back > rest && back < rest + extra);
+        assert_eq!(grown_height(rest, extra, open.value(at(360))), rest);
+    }
+
+    #[test]
+    fn growth_is_capped_and_the_window_always_has_room_for_it() {
+        assert_eq!(grown_height(84.0, 0.0, 1.0), 84.0);
+        assert_eq!(grown_height(84.0, 1.0e6, 1.0), 84.0 + GROWTH_MAX);
+        assert_eq!(grown_height(84.0, 40.0, 2.0), 124.0);
+        assert_eq!(grown_height(84.0, 40.0, -1.0), 84.0);
+        let window = window_height(84.0);
+        assert!(window >= MESSAGE_RISE + grown_height(84.0, GROWTH_MAX, 1.0));
+        assert!(window >= 84.0 + MESSAGE_RISE + EDGE_STEP * MAX_EDGES as f32);
     }
 
     #[test]

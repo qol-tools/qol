@@ -9,6 +9,7 @@ use crate::kit::{Chip, Kit};
 use crate::theme::Ground;
 
 mod choice_value;
+mod confirmation;
 mod device_entry;
 mod display_layout_tile;
 mod feature;
@@ -30,6 +31,7 @@ mod toggle;
 
 use choice_value::SettingsChevron;
 pub use choice_value::{ChoiceArt, SettingsChoiceArt, SettingsWell};
+pub use confirmation::{ConfirmationAnswer, SettingsConfirmation};
 pub use device_entry::{
     settings_device_kind, settings_device_list, DeviceLight, SettingsDeviceEntry,
     DEVICE_KIND_HEIGHT, DEVICE_LIST_WIDTH,

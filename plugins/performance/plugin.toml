@@ -1,0 +1,54 @@
+[plugin]
+id = "qol-performance"
+uid = "80f36718-0744-402b-b96d-23a853564a3b"
+name = "Performance"
+icon = "qol"
+description = "Run apps on the faster paths this computer offers, once you turn them on"
+version = "0.1.0"
+author = "KMRH47"
+platforms = ["linux"]
+
+[build]
+test_platforms = ["macos", "windows"]
+
+[config.scope]
+offer_faster_paths = "device"
+
+[runtime]
+command = "qol-performance"
+
+[action.settings]
+label = "Settings"
+kind = "settings"
+picture = "gear"
+args = ["settings"]
+
+[action.open_settings]
+label = "Open Performance Settings"
+args = ["settings"]
+
+[action.turn_on]
+label = "Turn On the Faster Path"
+args = ["turn_on"]
+
+[action.turn_off]
+label = "Turn Off the Faster Path"
+args = ["turn_off"]
+
+[daemon]
+enabled = true
+command = "qol-performance"
+socket = "/tmp/qol-performance.sock"
+
+[capabilities]
+gpui = true
+doctor = true
+
+[menu]
+label = "Performance"
+items = []
+
+[[dependencies.binaries]]
+name = "qol-performance"
+repo = "qol-tools/qol-performance"
+pattern = "qol-performance-{os}-{arch}"
