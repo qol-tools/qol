@@ -3,7 +3,7 @@ use gpui::{App, AsyncApp};
 
 use crate::monitor::ActiveMonitor;
 use crate::popup_window::{prepare_monitor_outline, NativeOutline};
-use crate::surface::{Surface, SurfaceDismisser, SurfaceKind};
+use crate::surface::{Surface, SurfaceDismisser};
 use crate::MonitorBounds;
 
 mod strips;
@@ -125,7 +125,7 @@ fn open_strips(bounds: MonitorBounds, cx: &mut App) -> Result<Vec<SurfaceDismiss
     let mut opened = Vec::with_capacity(strips.len());
     for strip in strips {
         let frame = strip.frame(display);
-        let surface = Surface::new(SurfaceKind::MonitorFrame)
+        let surface = Surface::monitor_frame()
             .title(format!("{TITLE_PREFIX}-{}", strip.edge.name()))
             .placement(strip.placement)
             .size(strip.size)

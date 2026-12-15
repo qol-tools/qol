@@ -28,6 +28,7 @@ use qol_gpui::{PathEdit, PathKey};
 use qol_watch::WatchError;
 
 use super::keys::Step;
+use super::resume::Resume;
 use crate::listing::{
     self, Entry, EntryKind, Listing, ListingEvent, ListingRead, ListingState, Pass, SortOrder,
 };
@@ -66,6 +67,7 @@ pub enum PathStep {
 pub struct Drained {
     pub changed: bool,
     pub scroll: Option<f32>,
+    pub anchor: Option<(usize, f32)>,
     pub cursor_shift: isize,
     pub wake_in: Option<Duration>,
 }
@@ -99,6 +101,7 @@ pub struct Browser {
     filter: Option<TextField>,
     filtered_out: usize,
     arriving: Option<Spot>,
+    resuming: Option<Resume>,
     progressed_at: Instant,
     landing: Option<PathBuf>,
     failure: Option<String>,
@@ -140,6 +143,7 @@ impl Browser {
             filter: None,
             filtered_out: 0,
             arriving: None,
+            resuming: None,
             progressed_at: Instant::now(),
             landing: None,
             failure: None,
@@ -162,6 +166,19 @@ impl Browser {
         browser.arrive(Spot::at(start));
         browser.landing = landing;
         browser
+    }
+
+    pub fn resume(&mut self, at: Resume) {
+        if let Some(spot) = self.arriving.as_mut() {
+            spot.entry = at.selected.clone();
+        }
+        self.resuming = Some(at);
+    }
+
+    fn resumed_anchor(&mut self) -> Option<(usize, f32)> {
+        let at = self.resuming.take()?;
+        let row = self.row_of(at.anchor.as_deref()?)?;
+        Some((row, at.offset))
     }
 
     pub fn take_wakes(&mut self) -> Option<UnboundedReceiver<()>> {
@@ -438,6 +455,7 @@ impl Browser {
             if let Some((scroll, cursor_shift)) = self.settle_arrival() {
                 drained.scroll = Some(scroll);
                 drained.cursor_shift = cursor_shift;
+                drained.anchor = self.resumed_anchor();
             }
         }
         drained.changed |= self.apply_recounts(now);
@@ -817,6 +835,7 @@ impl Browser {
     }
 
     fn arrive(&mut self, spot: Spot) {
+        self.resuming = None;
         self.incoming = None;
         self.counts = LiveCounts::default();
         self.shown = spot.cursor..spot.cursor + 1;

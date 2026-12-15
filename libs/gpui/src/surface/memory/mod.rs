@@ -3,11 +3,14 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{point, px, size, App, AppContext, AsyncApp, Bounds, Pixels, Size};
+use qol_conventions::window_keys::WindowKey;
 use qol_sync::Mutex;
-use qol_window_state::{Monitor, Reopen, WindowState, WindowStateStore, SCHEMA_VERSION};
+use qol_window_state::{
+    Monitor, Reopen, WindowMode, WindowState, WindowStateStore, SCHEMA_VERSION,
+};
 use qol_windowing::{DisplayEnumerator, MonitorBounds, WindowRect};
 
 use crate::monitor::{ActiveMonitor, MonitorTracker};
@@ -16,21 +19,22 @@ use crate::placement::MonitorPlacement;
 mod platform;
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(200);
+const MODE_SETTLE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowMemory {
-    key: String,
+    key: WindowKey,
     reopen: Option<Reopen>,
 }
 
 impl WindowMemory {
     pub fn reopened_by_action(
-        key: impl Into<String>,
+        key: WindowKey,
         plugin: impl Into<String>,
         action: impl Into<String>,
     ) -> Self {
         Self {
-            key: key.into(),
+            key,
             reopen: Some(Reopen::PluginAction {
                 plugin: plugin.into(),
                 action: action.into(),
@@ -38,18 +42,15 @@ impl WindowMemory {
         }
     }
 
-    pub fn reopened_by_settings(key: impl Into<String>) -> Self {
+    pub fn reopened_by_settings(key: WindowKey) -> Self {
         Self {
-            key: key.into(),
+            key,
             reopen: Some(Reopen::Settings { page: None }),
         }
     }
 
-    pub fn size_and_place(key: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            reopen: None,
-        }
+    pub fn size_and_place(key: WindowKey) -> Self {
+        Self { key, reopen: None }
     }
 
     pub fn user_size(
@@ -60,7 +61,7 @@ impl WindowMemory {
     ) -> Option<Size<Pixels>> {
         let store = WindowStateStore::shared()?;
         fitted_user_size(
-            latest(&store, &self.key),
+            latest(&store, self.key.as_str()),
             &placement.memory_label(),
             min,
             work_area,
@@ -79,7 +80,7 @@ impl WindowMemory {
         };
         remembered.mark_user_sized();
         if remembered.capture(bounds, scale, false, cx) {
-            let key = self.key.clone();
+            let key = self.key.as_str().to_owned();
             cx.background_spawn(async move { flush_key(&key) }).detach();
         }
     }
@@ -94,6 +95,7 @@ pub(crate) enum RestoreSize {
 pub(crate) struct RestoredPlacement {
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) monitor: ActiveMonitor,
+    pub(crate) mode: WindowMode,
 }
 
 pub(crate) struct Remembered {
@@ -104,6 +106,8 @@ pub(crate) struct Remembered {
     last: RefCell<Option<WindowState>>,
     save_generation: Cell<u64>,
     user_sized: Cell<bool>,
+    view: RefCell<Option<serde_json::Value>>,
+    mode_requested_at: Cell<Option<Instant>>,
     burst_monitors: RefCell<Option<Vec<Monitor>>>,
     held: Cell<bool>,
 }
@@ -114,28 +118,28 @@ impl Remembered {
         placement: MonitorPlacement,
         cx: &mut App,
     ) -> Option<Rc<Self>> {
-        if !qol_window_state::is_valid_key(&memory.key) {
-            log::warn!(
-                "[window-state] ignoring invalid window key {:?}",
-                memory.key
-            );
+        let key = memory.key.as_str();
+        if !qol_window_state::is_valid_key(key) {
+            log::warn!("[window-state] ignoring invalid window key {key:?}");
             return None;
         }
         let store = WindowStateStore::shared()?;
         install_flush_hooks(cx);
         let default_placement = placement.memory_label();
-        let last = store
-            .load(&memory.key)
-            .filter(|state| state.default_placement == default_placement);
+        let loaded = latest(&store, key);
+        let view = loaded.as_ref().and_then(|state| state.view.clone());
+        let last = loaded.filter(|state| state.default_placement == default_placement);
         let user_sized = last.as_ref().is_some_and(|state| state.user_sized);
         Some(Rc::new(Self {
             store,
-            key: memory.key,
+            key: key.to_owned(),
             reopen: RefCell::new(memory.reopen),
             default_placement,
             last: RefCell::new(last),
             save_generation: Cell::new(0),
             user_sized: Cell::new(user_sized),
+            view: RefCell::new(view),
+            mode_requested_at: Cell::new(None),
             burst_monitors: RefCell::new(None),
             held: Cell::new(false),
         }))
@@ -145,6 +149,7 @@ impl Remembered {
         &self,
         size: RestoreSize,
         active: Option<&ActiveMonitor>,
+        prefer_saved: bool,
         cx: &App,
     ) -> Option<RestoredPlacement> {
         let mut saved = self.last.borrow().clone()?;
@@ -152,19 +157,22 @@ impl Remembered {
             saved.bounds_on_monitor.width = content.width.to_f64();
             saved.bounds_on_monitor.height = content.height.to_f64();
         }
-        let (monitor, window) = match active {
-            Some(active) => (active.clone(), placed_on(&saved, active)),
-            None => resolved(&saved, cx)?,
-        };
+        let (monitor, window) = pick_monitor(&saved, active, prefer_saved, current_monitors(cx))?;
         let window = match size {
             RestoreSize::Content(_) => with_size_of(window, saved.bounds_on_monitor),
             RestoreSize::AtLeast(min) => {
                 at_least(window, min, monitor_bounds(monitor.logical_windowed_area()))
             }
         };
+        let window = if is_wayland(cx) {
+            without_position(window, monitor_bounds(monitor.logical_windowed_area()))
+        } else {
+            window
+        };
         Some(RestoredPlacement {
             bounds: to_bounds(window),
             monitor,
+            mode: saved.mode,
         })
     }
 
@@ -181,16 +189,56 @@ impl Remembered {
         resolved(&saved, cx).map(|(monitor, _)| monitor)
     }
 
-    pub(crate) fn record_bounds(self: &Rc<Self>, bounds: Bounds<Pixels>, scale: f32, cx: &mut App) {
-        if self.held.get() {
+    pub(crate) fn record_bounds(
+        self: &Rc<Self>,
+        bounds: Bounds<Pixels>,
+        mode: WindowMode,
+        scale: f32,
+        cx: &mut App,
+    ) {
+        if self.held.get() || self.mode_is_settling(mode) {
             return;
         }
         let open = self.open();
         {
             let mut burst = self.burst_monitors.borrow_mut();
             let monitors = burst.get_or_insert_with(|| monitor_list(cx));
-            self.capture_on(bounds, scale, open, monitors);
+            self.capture_on(bounds, mode, scale, open, monitors);
         }
+        self.schedule_save(cx);
+    }
+
+    pub(crate) fn note_mode_request(&self) {
+        self.mode_requested_at.set(Some(Instant::now()));
+    }
+
+    fn mode_is_settling(&self, observed: WindowMode) -> bool {
+        observed == WindowMode::Windowed
+            && self.mode() != WindowMode::Windowed
+            && self
+                .mode_requested_at
+                .get()
+                .is_some_and(|at| at.elapsed() < MODE_SETTLE)
+    }
+
+    pub(crate) fn view(&self) -> Option<serde_json::Value> {
+        self.view.borrow().clone()
+    }
+
+    pub(crate) fn record_view(self: &Rc<Self>, view: serde_json::Value, cx: &mut App) {
+        if self.view.borrow().as_ref() == Some(&view) {
+            return;
+        }
+        *self.view.borrow_mut() = Some(view.clone());
+        let Some(mut state) = self.last.borrow().clone() else {
+            return;
+        };
+        state.view = Some(view);
+        self.queue(state);
+        self.schedule_save(cx);
+    }
+
+    fn schedule_save(self: &Rc<Self>, cx: &mut App) {
         let generation = self.save_generation.get().wrapping_add(1);
         self.save_generation.set(generation);
         let this = self.clone();
@@ -211,7 +259,7 @@ impl Remembered {
     }
 
     fn hold_on(&self, bounds: Bounds<Pixels>, scale: f32, monitors: &[Monitor]) {
-        if self.capture_on(bounds, scale, self.open(), monitors) {
+        if self.capture_on(bounds, self.mode(), scale, self.open(), monitors) {
             flush_key(&self.key);
         }
         self.held.set(true);
@@ -219,6 +267,13 @@ impl Remembered {
 
     pub(crate) fn release_bounds(&self) {
         self.held.set(false);
+    }
+
+    fn mode(&self) -> WindowMode {
+        self.last
+            .borrow()
+            .as_ref()
+            .map_or(WindowMode::Windowed, |state| state.mode)
     }
 
     fn open(&self) -> bool {
@@ -255,20 +310,30 @@ impl Remembered {
     }
 
     fn capture(&self, bounds: Bounds<Pixels>, scale: f32, open: bool, cx: &App) -> bool {
-        self.capture_on(bounds, scale, open, &monitor_list(cx))
+        self.capture_on(bounds, self.mode(), scale, open, &monitor_list(cx))
     }
 
     fn capture_on(
         &self,
         bounds: Bounds<Pixels>,
+        mode: WindowMode,
         scale: f32,
         open: bool,
         monitors: &[Monitor],
     ) -> bool {
-        let Some((monitor, bounds_on_monitor)) =
+        let Some((monitor, located)) =
             qol_window_state::locate(rect_of_bounds(bounds), scale, monitors)
         else {
             return false;
+        };
+        let normal = self
+            .last
+            .borrow()
+            .as_ref()
+            .map(|state| state.bounds_on_monitor);
+        let bounds_on_monitor = match (mode, normal) {
+            (WindowMode::Windowed, _) | (_, None) => located,
+            (_, Some(normal)) => normal,
         };
         self.queue(WindowState {
             version: SCHEMA_VERSION,
@@ -281,6 +346,8 @@ impl Remembered {
             default_placement: self.default_placement.clone(),
             reopen: self.reopen.borrow().clone(),
             user_sized: self.user_sized.get(),
+            mode,
+            view: self.view.borrow().clone(),
         });
         true
     }
@@ -351,7 +418,23 @@ fn install_flush_hooks(cx: &mut App) {
 }
 
 fn resolved(saved: &WindowState, cx: &App) -> Option<(ActiveMonitor, WindowRect)> {
-    let (monitors, natives): (Vec<_>, Vec<_>) = current_monitors(cx).into_iter().unzip();
+    pick_monitor(saved, None, false, current_monitors(cx))
+}
+
+fn pick_monitor(
+    saved: &WindowState,
+    active: Option<&ActiveMonitor>,
+    prefer_saved: bool,
+    known: Vec<(Monitor, ActiveMonitor)>,
+) -> Option<(ActiveMonitor, WindowRect)> {
+    let (monitors, natives): (Vec<_>, Vec<_>) = known.into_iter().unzip();
+    let connected = qol_window_state::saved_monitor(saved, &monitors).is_some();
+    if let Some(active) = active.filter(|_| !(prefer_saved && connected)) {
+        return Some((active.clone(), placed_on(saved, active)));
+    }
+    if !connected && !lands_on_a_monitor(saved, &monitors) {
+        return None;
+    }
     let (monitor, window) = qol_window_state::resolve(saved, &monitors)?;
     let index = monitors
         .iter()
@@ -360,6 +443,39 @@ fn resolved(saved: &WindowState, cx: &App) -> Option<(ActiveMonitor, WindowRect)
         .into_iter()
         .nth(index)
         .map(|native| (native, window))
+}
+
+fn lands_on_a_monitor(saved: &WindowState, monitors: &[Monitor]) -> bool {
+    let window = WindowRect {
+        x: f64::from(saved.monitor.bounds.x) + saved.bounds_on_monitor.x,
+        y: f64::from(saved.monitor.bounds.y) + saved.bounds_on_monitor.y,
+        ..saved.bounds_on_monitor
+    };
+    qol_window_state::locate(window, saved.scale, monitors).is_some()
+}
+
+pub(crate) fn decode_view<T: serde::de::DeserializeOwned + Default>(
+    view: Option<serde_json::Value>,
+) -> T {
+    let Some(view) = view else {
+        return T::default();
+    };
+    serde_json::from_value(view).unwrap_or_else(|error| {
+        log::warn!("[window-state] discarding saved view state: {error}");
+        T::default()
+    })
+}
+
+fn is_wayland(cx: &App) -> bool {
+    cx.compositor_name() == "Wayland"
+}
+
+fn without_position(window: WindowRect, area: MonitorBounds) -> WindowRect {
+    WindowRect {
+        x: f64::from(area.x),
+        y: f64::from(area.y),
+        ..window
+    }
 }
 
 fn placed_on(saved: &WindowState, monitor: &ActiveMonitor) -> WindowRect {

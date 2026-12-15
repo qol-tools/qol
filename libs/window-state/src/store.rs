@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use qol_runtime::probe;
 
-use super::{is_valid_key, WindowState, SCHEMA_VERSION};
+use super::{is_valid_key, WindowState, OLDEST_READABLE_VERSION, SCHEMA_VERSION};
 
 const STATE_DIR: &str = "window-state";
 const EXTENSION: &str = "json";
@@ -45,7 +45,7 @@ impl WindowStateStore {
                 return None;
             }
         };
-        let state: WindowState = match serde_json::from_slice(&bytes) {
+        let mut state: WindowState = match serde_json::from_slice(&bytes) {
             Ok(state) => state,
             Err(error) => {
                 qol_runtime::probe!("WINDOW_STATE_LOAD", "key={token} outcome=corrupt");
@@ -53,7 +53,8 @@ impl WindowStateStore {
                 return None;
             }
         };
-        if state.version != SCHEMA_VERSION || state.key != key {
+        let readable = (OLDEST_READABLE_VERSION..=SCHEMA_VERSION).contains(&state.version);
+        if !readable || state.key != key {
             qol_runtime::probe!(
                 "WINDOW_STATE_LOAD",
                 "key={token} outcome=mismatch version={}",
@@ -62,6 +63,7 @@ impl WindowStateStore {
             log::warn!("ignoring mismatched window state {}", path.display());
             return None;
         }
+        state.version = SCHEMA_VERSION;
         qol_runtime::probe!("WINDOW_STATE_LOAD", "key={token} outcome=loaded");
         Some(state)
     }
@@ -88,7 +90,11 @@ impl WindowStateStore {
             .path(&state.key)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid window key"))?;
         std::fs::create_dir_all(&self.dir)?;
-        let json = serde_json::to_vec_pretty(state).map_err(io::Error::other)?;
+        let current = WindowState {
+            version: SCHEMA_VERSION,
+            ..state.clone()
+        };
+        let json = serde_json::to_vec_pretty(&current).map_err(io::Error::other)?;
         qol_fs::atomic_write_durable(&path, &json)
     }
 

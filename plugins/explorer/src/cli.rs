@@ -25,7 +25,7 @@ fn app() -> HeadlessApp {
 
 fn app_with<Open>(open: Open, home: fn() -> Option<PathBuf>) -> HeadlessApp
 where
-    Open: Fn(PathBuf) -> Result<()> + Send + Sync + 'static,
+    Open: Fn(Option<PathBuf>) -> Result<()> + Send + Sync + 'static,
 {
     HeadlessApp::new(PLUGIN_ID, PLUGIN_ID)
         .about("Browse folders and pick files from the keyboard.")
@@ -34,7 +34,7 @@ where
             Command::new(OPEN_COMMAND)
                 .about("Open the Explorer window.")
                 .usage(format!("{PLUGIN_ID} {OPEN_COMMAND} [path]"))
-                .detail("Without a path the window opens on the home folder.")
+                .detail("Without a path the window opens where it was left, or on the home folder the first time.")
                 .detail("A file path opens the file's folder with the file selected.")
                 .detail("A path may start with ~ for the home folder.")
                 .detail("A path that starts with - is read as a flag, so write ./-name for such a folder.")
@@ -44,17 +44,17 @@ where
                 )
                 .run_result(move |context| {
                     let start = match context.args() {
-                        [] => home_folder(home)?,
+                        [] => None,
                         [flag, ..] if flag.starts_with('-') => {
                             return Ok(CommandResult::usage(format!(
                                 "{PLUGIN_ID}: unknown flag {flag:?}"
                             )))
                         }
-                        [input] => path::resolve(
+                        [input] => Some(path::resolve(
                             input,
                             &home_folder(home)?,
                             &std::env::current_dir().context("no current folder")?,
-                        ),
+                        )),
                         [_, extra, ..] => {
                             return Ok(CommandResult::usage(format!(
                                 "{PLUGIN_ID}: unexpected argument {extra:?}"
@@ -168,7 +168,7 @@ mod tests {
         Some(std::env::temp_dir().join("explorer-test-home"))
     }
 
-    fn run(args: &[&str]) -> (Execution, Vec<PathBuf>) {
+    fn run(args: &[&str]) -> (Execution, Vec<Option<PathBuf>>) {
         let opened = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&opened);
         let app = app_with(
@@ -184,15 +184,15 @@ mod tests {
     }
 
     #[test]
-    fn open_starts_on_home_or_the_given_path() {
+    fn open_starts_where_it_was_left_or_on_the_given_path() {
         let home = test_home().unwrap();
         let elsewhere = std::env::temp_dir().join("srv").join("data");
         let typed = elsewhere.to_str().unwrap();
-        let cases: [(&[&str], PathBuf); 4] = [
-            (&[], home.clone()),
-            (&["open"], home.clone()),
-            (&["open", "~/Git"], home.join("Git")),
-            (&["open", typed], elsewhere.clone()),
+        let cases: [(&[&str], Option<PathBuf>); 4] = [
+            (&[], None),
+            (&["open"], None),
+            (&["open", "~/Git"], Some(home.join("Git"))),
+            (&["open", typed], Some(elsewhere.clone())),
         ];
         for (args, expected) in cases {
             let (execution, opened) = run(args);
@@ -224,7 +224,12 @@ mod tests {
         let (execution, opened) = run(&["open", "./-name"]);
         assert_eq!(execution.exit_code, EXIT_SUCCESS);
         assert_eq!(opened.len(), 1);
-        assert!(opened[0].ends_with("-name"), "{opened:?}");
+        assert!(
+            opened[0]
+                .as_ref()
+                .is_some_and(|path| path.ends_with("-name")),
+            "{opened:?}"
+        );
     }
 
     #[test]

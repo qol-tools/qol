@@ -1,12 +1,11 @@
 use gpui::{px, size, App, Bounds, Pixels, Size, Window};
 use qol_gpui::placement::MonitorPlacement;
-use qol_gpui::surface::WindowMemory;
+use qol_gpui::surface::{window_keys, WindowMemory};
 
 use crate::monitor::ActiveMonitor;
 
 use super::layout::{min_height, MIN_WIDTH};
 
-const MEMORY_KEY: &str = "launcher";
 const PLACEMENT: MonitorPlacement = MonitorPlacement::center();
 
 pub(super) fn min_size() -> Size<Pixels> {
@@ -14,7 +13,7 @@ pub(super) fn min_size() -> Size<Pixels> {
 }
 
 pub(super) fn user_size(monitor: Option<&ActiveMonitor>) -> Option<Size<Pixels>> {
-    WindowMemory::size_and_place(MEMORY_KEY).user_size(
+    WindowMemory::size_and_place(window_keys::LAUNCHER).user_size(
         PLACEMENT,
         min_size(),
         monitor.map(ActiveMonitor::logical_work_area),
@@ -22,7 +21,7 @@ pub(super) fn user_size(monitor: Option<&ActiveMonitor>) -> Option<Size<Pixels>>
 }
 
 pub(super) fn remember(user: Size<Pixels>, window: &Window, cx: &mut App) {
-    WindowMemory::size_and_place(MEMORY_KEY).record_user_size(
+    WindowMemory::size_and_place(window_keys::LAUNCHER).record_user_size(
         PLACEMENT,
         Bounds::new(window.bounds().origin, user),
         window.scale_factor(),

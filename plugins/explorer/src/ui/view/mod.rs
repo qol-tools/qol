@@ -51,6 +51,7 @@ use qol_gpui::Icon;
 
 use super::browse::{Browser, Held, Opening, PathStep};
 use super::keys::{self, Action, Click, Resize, Step};
+use super::resume::{Start, ViewState};
 use crate::config::{ConfigSaver, ExplorerConfig, Pin, ViewSize};
 use crate::listing::{ListingState, SortBy, SortOrder};
 use crate::ops::Transfer;
@@ -126,11 +127,12 @@ pub struct ExplorerView {
     saver: ConfigSaver,
     previews: Previews,
     window: AnyWindowHandle,
+    recorded: ViewState,
 }
 
 impl ExplorerView {
     pub fn new(
-        start: PathBuf,
+        start: Start,
         home: PathBuf,
         config: ExplorerConfig,
         dismisser: SurfaceDismisser,
@@ -143,7 +145,10 @@ impl ExplorerView {
         })
         .detach();
         let (previews, readies) = Previews::new(cx);
-        let mut browser = Browser::new(start, home, config.show_hidden);
+        let mut browser = Browser::new(start.folder, home, config.show_hidden);
+        if let Some(resume) = start.resume {
+            browser.resume(resume);
+        }
         browser.resort(SortOrder::new(config.sort_by, config.sort_descending));
         let delivery = start_relay(&mut browser);
         let mut view = Self {
@@ -186,6 +191,7 @@ impl ExplorerView {
             saver: ConfigSaver::start(save_settings_keys),
             previews,
             window: window.window_handle(),
+            recorded: ViewState::default(),
         };
         view.listen(window, cx);
         Self::listen_previews(readies, cx);
@@ -682,6 +688,38 @@ impl ExplorerView {
         cx.notify();
     }
 
+    fn anchor_scroll(&self, row: usize, offset: f32) -> f32 {
+        let at = self.layout().anchored(row, offset).max(0.0);
+        if self.list_height() > 0.0 {
+            at.min(self.max_scroll())
+        } else {
+            at
+        }
+    }
+
+    fn current_view_state(&self) -> Option<ViewState> {
+        if self.browser.arriving() || self.list_height() <= 0.0 {
+            return None;
+        }
+        let (row, offset) = self.layout().anchor(self.scroll_offset());
+        Some(ViewState {
+            folder: Some(self.browser.folder().to_path_buf()),
+            selected: self.browser.cursor_entry().map(|entry| entry.path.clone()),
+            anchor: self.browser.entry(row).map(|entry| entry.path.clone()),
+            anchor_offset: offset,
+        })
+    }
+
+    fn record_view_state(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.current_view_state() else {
+            return;
+        };
+        if state != self.recorded {
+            self.dismisser.record_view_state(&state, cx);
+            self.recorded = state;
+        }
+    }
+
     fn max_scroll(&self) -> f32 {
         self.layout()
             .max_scroll(self.browser.row_count(), self.list_height())
@@ -816,7 +854,10 @@ impl ExplorerView {
                 .layout()
                 .shift(self.browser.cursor(), drained.cursor_shift);
             self.set_scroll((scroll + shift).max(0.0));
-            self.reveal_cursor();
+            match drained.anchor {
+                Some((row, offset)) => self.set_scroll(self.anchor_scroll(row, offset)),
+                None => self.reveal_cursor(),
+            }
             self.replay(cx);
         } else if drained.changed {
             self.follow_rows(drained.cursor_shift);
@@ -1265,6 +1306,7 @@ impl Render for ExplorerView {
         self.rail_width = rail_width(f32::from(viewport.width));
         self.list_width = inner_width - self.rail_width;
         self.follow_title(window);
+        self.record_view_state(cx);
         self.animate_press(window, cx);
         if self.hover.is_some() && !cx.has_active_drag() {
             self.hover = None;
