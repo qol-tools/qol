@@ -74,6 +74,7 @@ fn a_restore_lands_on_the_active_monitor_at_the_saved_offset(cx: &mut gpui::Test
     let saved = state("memory-test-active-key", true);
     let remembered = Remembered {
         store: WindowStateStore::new(dir.path()),
+        screen: ScreenStrategy::Summoned,
         key: saved.key.clone(),
         reopen: RefCell::new(None),
         default_placement: saved.default_placement.clone(),
@@ -293,6 +294,7 @@ fn held_bounds_are_saved_at_once_and_survive_later_records(cx: &mut gpui::TestAp
     let saved = state("memory-test-held-key", true);
     let remembered = Rc::new(Remembered {
         store: store.clone(),
+        screen: ScreenStrategy::Summoned,
         key: saved.key.clone(),
         reopen: RefCell::new(None),
         default_placement: saved.default_placement.clone(),
@@ -341,6 +343,7 @@ fn held_bounds_are_saved_at_once_and_survive_later_records(cx: &mut gpui::TestAp
 fn remembered_with(saved: WindowState, dir: &std::path::Path) -> Remembered {
     Remembered {
         store: WindowStateStore::new(dir),
+        screen: ScreenStrategy::Summoned,
         key: saved.key.clone(),
         reopen: RefCell::new(None),
         default_placement: saved.default_placement.clone(),
@@ -463,24 +466,24 @@ fn a_view_and_a_mode_travel_with_every_recorded_state() {
 }
 
 #[test]
-fn a_panel_reopens_on_its_saved_monitor_and_an_overlay_on_the_cursor_monitor() {
+fn a_workspace_window_reopens_on_its_saved_monitor_and_a_summoned_one_comes_to_the_active() {
     let saved = state("memory-test-pick", true);
     let left = known_monitor("id", bounds(0.0, 0.0, 1920.0, 1080.0), true);
     let right = known_monitor("right", bounds(1920.0, 0.0, 2560.0, 1440.0), false);
     let cursor = right.1.clone();
     let known = || vec![left.clone(), right.clone()];
 
-    let (panel, window) = pick_monitor(&saved, Some(&cursor), true, known()).unwrap();
-    assert_eq!(panel.bounds(), left.1.bounds());
+    let (workspace, window) = pick_monitor(&saved, Some(&cursor), true, known()).unwrap();
+    assert_eq!(workspace.bounds(), left.1.bounds());
     assert_eq!(window.x, 10.0);
 
-    let (overlay, window) = pick_monitor(&saved, Some(&cursor), false, known()).unwrap();
-    assert_eq!(overlay.bounds(), cursor.bounds());
+    let (summoned, window) = pick_monitor(&saved, Some(&cursor), false, known()).unwrap();
+    assert_eq!(summoned.bounds(), cursor.bounds());
     assert_eq!(window.x, 1930.0);
 }
 
 #[test]
-fn a_panel_whose_monitor_is_gone_takes_the_cursor_monitor_at_the_same_spot() {
+fn a_workspace_window_whose_monitor_is_gone_takes_the_cursor_monitor_at_the_same_spot() {
     let saved = state("memory-test-pick-gone", true);
     let right = known_monitor("right", bounds(1920.0, 0.0, 2560.0, 1440.0), true);
     let cursor = right.1.clone();

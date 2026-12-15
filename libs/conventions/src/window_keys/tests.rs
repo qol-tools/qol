@@ -37,3 +37,17 @@ fn keys_keep_the_names_of_the_files_already_saved() {
         ]
     );
 }
+
+#[test]
+fn summoned_windows_come_to_the_active_screen_and_workspace_windows_stay() {
+    let workspace: Vec<&str> = ALL
+        .iter()
+        .filter(|key| key.screen() == ScreenStrategy::Workspace)
+        .map(|key| key.as_str())
+        .collect();
+    assert_eq!(
+        workspace,
+        ["qol-explorer", "image-viewer", "qol-shot-editor"]
+    );
+    assert_eq!(SETTINGS.screen(), ScreenStrategy::Summoned);
+}

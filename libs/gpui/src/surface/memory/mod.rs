@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use gpui::{point, px, size, App, AppContext, AsyncApp, Bounds, Pixels, Size};
-use qol_conventions::window_keys::WindowKey;
+use qol_conventions::window_keys::{ScreenStrategy, WindowKey};
 use qol_sync::Mutex;
 use qol_window_state::{
     Monitor, Reopen, WindowMode, WindowState, WindowStateStore, SCHEMA_VERSION,
@@ -100,6 +100,7 @@ pub(crate) struct RestoredPlacement {
 
 pub(crate) struct Remembered {
     store: WindowStateStore,
+    screen: ScreenStrategy,
     key: String,
     reopen: RefCell<Option<Reopen>>,
     default_placement: String,
@@ -132,6 +133,7 @@ impl Remembered {
         let user_sized = last.as_ref().is_some_and(|state| state.user_sized);
         Some(Rc::new(Self {
             store,
+            screen: memory.key.screen(),
             key: key.to_owned(),
             reopen: RefCell::new(memory.reopen),
             default_placement,
@@ -149,9 +151,10 @@ impl Remembered {
         &self,
         size: RestoreSize,
         active: Option<&ActiveMonitor>,
-        prefer_saved: bool,
+        explicit_monitor: bool,
         cx: &App,
     ) -> Option<RestoredPlacement> {
+        let prefer_saved = !explicit_monitor && self.screen == ScreenStrategy::Workspace;
         let mut saved = self.last.borrow().clone()?;
         if let RestoreSize::Content(content) = size {
             saved.bounds_on_monitor.width = content.width.to_f64();

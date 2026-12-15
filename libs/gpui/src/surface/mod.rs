@@ -656,8 +656,7 @@ impl Surface {
                 return Err(anyhow!("a monitor frame opens on the display it names"));
             }
         };
-        let prefer_saved = matches!(self.kind, SurfaceKind::Panel);
-        self.open_placed(monitor.as_ref(), prefer_saved, cx, build)
+        self.open_placed(monitor.as_ref(), false, cx, build)
     }
 
     pub(crate) fn open_on<V: Render + 'static>(
@@ -666,13 +665,13 @@ impl Surface {
         cx: &mut App,
         build: impl FnOnce(SurfaceDismisser, &mut Window, &mut Context<V>) -> V + 'static,
     ) -> Result<OpenedSurface<V>> {
-        self.open_placed(monitor, false, cx, build)
+        self.open_placed(monitor, true, cx, build)
     }
 
     fn open_placed<V: Render + 'static>(
         self,
         monitor: Option<&ActiveMonitor>,
-        prefer_saved: bool,
+        explicit_monitor: bool,
         cx: &mut App,
         build: impl FnOnce(SurfaceDismisser, &mut Window, &mut Context<V>) -> V + 'static,
     ) -> Result<OpenedSurface<V>> {
@@ -690,7 +689,7 @@ impl Surface {
         );
         let restored = remembered
             .as_ref()
-            .and_then(|remembered| remembered.restore(restore_size, monitor, prefer_saved, cx));
+            .and_then(|remembered| remembered.restore(restore_size, monitor, explicit_monitor, cx));
         let mode = restored
             .as_ref()
             .map_or(WindowMode::Windowed, |restored| restored.mode);
@@ -1590,18 +1589,17 @@ impl<V: Render + Focusable + 'static> OpenedSurface<V> {
     }
 
     pub fn present(&mut self, tracker: &MonitorTracker, cx: &mut App) -> bool {
-        let prefer_saved = matches!(self.kind, SurfaceKind::Panel);
-        self.present_placed(tracker.snapshot_monitor().as_ref(), prefer_saved, cx)
+        self.present_placed(tracker.snapshot_monitor().as_ref(), false, cx)
     }
 
     pub fn present_on(&mut self, monitor: Option<&ActiveMonitor>, cx: &mut App) -> bool {
-        self.present_placed(monitor, false, cx)
+        self.present_placed(monitor, true, cx)
     }
 
     fn present_placed(
         &mut self,
         monitor: Option<&ActiveMonitor>,
-        prefer_saved: bool,
+        explicit_monitor: bool,
         cx: &mut App,
     ) -> bool {
         if self.handle.update(cx, |_, _, _| ()).is_err() {
@@ -1625,7 +1623,7 @@ impl<V: Render + Focusable + 'static> OpenedSurface<V> {
                     remembered.restore(
                         self.dismisser.state.restore_size(),
                         active.as_ref(),
-                        prefer_saved,
+                        explicit_monitor,
                         cx,
                     )
                 });
