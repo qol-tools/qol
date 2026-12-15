@@ -23,6 +23,8 @@ use crate::capture_path::{
 };
 use crate::start::ShareOutcome;
 
+mod shutdown;
+
 type SelectionCase = (&'static str, Vec<(&'static str, Value<'static>)>, u32);
 
 const FRONTEND: &str = ":1.10";
@@ -386,6 +388,7 @@ impl Frontend {
             let header = message.header();
             message.message_type() == MessageType::Signal
                 && header.path().map(|path| path.as_str()) == Some(session)
+                && header.interface().map(|name| name.as_str()) == Some(SESSION)
                 && header.member().map(|member| member.as_str()) == Some("Closed")
         })
         .is_some()
@@ -983,7 +986,7 @@ fn closing_everything_ends_every_share_and_answers_every_open_start() {
     let capture = portal.streaming(FIRST, ASK, 2);
     let started = portal.frontend.start(FRONTEND, SECOND, ASK_AGAIN);
     let window = portal.picker.window(1);
-    portal.supervisor.close_all();
+    drop(portal.supervisor.shutdown());
     assert!(capture.stopped());
     assert!(window.cancelled());
     assert_eq!(portal.frontend.response(started).0, OTHER);

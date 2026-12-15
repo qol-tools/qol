@@ -23,16 +23,16 @@ const FRONTEND: &str = "org.freedesktop.portal.Desktop";
 
 struct Serving {
     supervisor: Arc<Supervisor>,
-    connection: zbus::blocking::Connection,
 }
 
 impl Drop for Serving {
     fn drop(&mut self) {
-        if let Err(error) = self.connection.release_name(BUS_NAME) {
+        let Some(connection) = self.supervisor.shutdown() else {
+            return;
+        };
+        if let Err(error) = connection.release_name(BUS_NAME) {
             log::warn!("could not release {BUS_NAME}: {error}");
         }
-        self.supervisor.close_all();
-        self.supervisor.detach();
     }
 }
 
@@ -63,14 +63,11 @@ pub(crate) fn serve(
             }
             PathError::Fault(format!("{BUS_NAME} is not served: {error}"))
         })?;
-    supervisor.attach(connection.clone());
+    supervisor.attach(connection);
     watch_displays(supervisor.clone(), changes);
     log::info!("serving the ScreenCast portal as {BUS_NAME}");
     Ok(Portal {
-        _serving: Box::new(Serving {
-            supervisor,
-            connection,
-        }),
+        _serving: Box::new(Serving { supervisor }),
     })
 }
 

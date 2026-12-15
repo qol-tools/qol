@@ -14,6 +14,7 @@ mod displays;
 mod notices;
 mod offers;
 mod picker;
+mod platform;
 mod settings;
 
 static CLAIMED: AtomicBool = AtomicBool::new(false);
@@ -24,32 +25,39 @@ const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
 };
 
 pub fn run() -> ExitCode {
-    let (stop, stopped) = mpsc::channel();
-    let worker = thread::Builder::new()
-        .name("performance-claim".into())
-        .spawn(move || start_capture(stopped));
-    let listened = core_daemon::run_stateful_request_listener(&DAEMON_CONFIG, (), |_, request| {
-        actions::handle(request)
-    });
-    drop(stop);
-    match worker {
-        Ok(worker) => {
-            if worker.join().is_err() {
-                log::error!("the GPU capture worker stopped unexpectedly");
-            }
-        }
-        Err(error) => log::error!("cannot start GPU capture: {error}"),
-    }
+    let result = run_daemon(&DAEMON_CONFIG, start_capture);
     picker::shutdown();
     release();
-    core_daemon::cleanup(&DAEMON_CONFIG);
-    match listened {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            log::error!("the daemon listener failed: {error}");
+            log::error!("Performance daemon failed: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+pub(crate) fn run_daemon(
+    config: &DaemonConfig,
+    capture: impl FnOnce(mpsc::Receiver<()>) + Send + 'static,
+) -> std::io::Result<()> {
+    let (shutdown, requests) = mpsc::channel();
+    platform::on_stop(shutdown.clone())?;
+    if !core_daemon::start_request_listener(config, shutdown, actions::handle) {
+        return Err(std::io::Error::other("cannot start the daemon listener"));
+    }
+    let (stop, stopped) = mpsc::channel();
+    let worker = thread::Builder::new()
+        .name("performance-claim".into())
+        .spawn(move || capture(stopped));
+    if worker.is_ok() {
+        let _ = requests.recv();
+    }
+    core_daemon::cleanup(config);
+    drop(stop);
+    worker?
+        .join()
+        .map_err(|_| std::io::Error::other("the GPU capture worker stopped unexpectedly"))
 }
 
 fn start_capture(stopped: mpsc::Receiver<()>) {

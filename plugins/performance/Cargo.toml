@@ -30,6 +30,7 @@ qol-config.workspace = true
 qol-host-defaults.workspace = true
 qol-host-session.workspace = true
 sha2.workspace = true
+signal-hook = "0.3"
 zbus = { version = "5.16.0", features = ["blocking-api"] }
 
 [build-dependencies]

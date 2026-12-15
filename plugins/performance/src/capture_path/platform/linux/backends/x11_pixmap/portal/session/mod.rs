@@ -43,11 +43,12 @@ pub(crate) struct Supervisor {
     launcher: Arc<dyn Launcher>,
     displays: Arc<dyn Displays>,
     ended: ShareEnded,
-    bus: Mutex<Option<zbus::blocking::Connection>>,
 }
 
 #[derive(Default)]
 struct Inner {
+    bus: Option<zbus::blocking::Connection>,
+    announcements: Vec<JoinHandle<()>>,
     sessions: Sessions,
     pickers: HashMap<String, Arc<dyn PickerWindow>>,
     captures: HashMap<String, Arc<dyn Capture>>,
@@ -77,7 +78,6 @@ enum Action {
     },
     Stop(Arc<dyn Capture>),
     Reply(Replier<Answer>, Answer),
-    Closed(String),
     Counted(ShareOutcome),
 }
 
@@ -94,22 +94,21 @@ impl Supervisor {
             launcher,
             displays,
             ended,
-            bus: Mutex::new(None),
         })
     }
 
     pub(crate) fn attach(&self, bus: zbus::blocking::Connection) {
-        if self.bus.lock().replace(bus).is_some() {
+        if self.inner.lock().bus.replace(bus).is_some() {
             log::warn!("the ScreenCast portal was attached to a bus twice");
         }
     }
 
-    pub(crate) fn detach(&self) {
-        self.bus.lock().take();
-    }
-
     pub(crate) fn create(&self, session: &str, app_id: &str) -> Result<(), Refusal> {
-        self.inner.lock().sessions.create(session, app_id)
+        let mut inner = self.inner.lock();
+        if inner.bus.is_none() {
+            return Err(Refusal::Busy);
+        }
+        inner.sessions.create(session, app_id)
     }
 
     pub(crate) fn forget(&self, session: &str) {
@@ -163,17 +162,24 @@ impl Supervisor {
         self.transition(|sessions| sessions.displays_changed(&screens));
     }
 
-    pub(crate) fn close_all(self: &Arc<Self>) {
-        let actions = {
+    pub(crate) fn shutdown(self: &Arc<Self>) -> Option<zbus::blocking::Connection> {
+        let (bus, announcements, actions) = {
             let mut inner = self.inner.lock();
             let effects = inner.sessions.close_all();
-            inner.settle(effects)
+            let actions = inner.settle(effects);
+            (
+                inner.bus.take(),
+                std::mem::take(&mut inner.announcements),
+                actions,
+            )
         };
-        for handle in self.act(actions) {
+        let ending = self.act(actions);
+        for handle in announcements.into_iter().chain(ending) {
             if handle.join().is_err() {
                 log::warn!("a share did not end cleanly");
             }
         }
+        bus
     }
 
     fn transition(self: &Arc<Self>, step: impl FnOnce(&mut Sessions) -> Vec<Effect>) {
@@ -208,12 +214,6 @@ impl Supervisor {
                     ending.extend(spawn("capture-stop", move || capture.stop()))
                 }
                 Action::Reply(replier, answer) => replier.send(answer),
-                Action::Closed(session) => {
-                    let supervisor = self.clone();
-                    ending.extend(spawn("session-closed", move || {
-                        supervisor.announce_closed(&session)
-                    }));
-                }
                 Action::Counted(outcome) => {
                     let ended = self.ended.clone();
                     spawn("share-ended", move || ended(&outcome));
@@ -377,20 +377,17 @@ impl Supervisor {
             }
         });
     }
+}
 
-    fn announce_closed(&self, session: &str) {
-        let Some(bus) = self.bus.lock().clone() else {
-            return;
-        };
-        if let Err(error) =
-            bus.emit_signal(None::<&str>, session, SESSION_INTERFACE, CLOSED_SIGNAL, &())
-        {
-            log::warn!("the end of {session} was not announced: {error}");
-        }
-        let server = bus.object_server();
-        if let Err(error) = server.remove::<super::interface::SessionObject, _>(session) {
-            log::debug!("{session} was already gone: {error}");
-        }
+fn announce_closed(bus: &zbus::blocking::Connection, session: &str) {
+    if let Err(error) =
+        bus.emit_signal(None::<&str>, session, SESSION_INTERFACE, CLOSED_SIGNAL, &())
+    {
+        log::warn!("the end of {session} was not announced: {error}");
+    }
+    let server = bus.object_server();
+    if let Err(error) = server.remove::<super::interface::SessionObject, _>(session) {
+        log::debug!("{session} was already gone: {error}");
     }
 }
 
@@ -490,7 +487,12 @@ impl Inner {
                 .map(|replier| Action::Reply(replier, answer)),
             Effect::Closed { session } => {
                 self.traces.remove(&session);
-                Some(Action::Closed(session))
+                let bus = self.bus.clone()?;
+                self.announcements.retain(|handle| !handle.is_finished());
+                self.announcements.extend(spawn("session-closed", move || {
+                    announce_closed(&bus, &session)
+                }));
+                None
             }
             Effect::Counted(outcome) => Some(Action::Counted(outcome)),
         }

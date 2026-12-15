@@ -20,6 +20,7 @@ static BUSY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 pub(super) enum Request {
     Lifecycle,
+    Shutdown,
     Theme(Look),
     Apps,
     OpenSettings,
@@ -54,7 +55,8 @@ fn parse(
     }
     let input = &request.input;
     match request.action.as_str() {
-        "ping" | "kill" | "reload" => Ok(Request::Lifecycle),
+        "ping" | "reload" => Ok(Request::Lifecycle),
+        "kill" => Ok(Request::Shutdown),
         "apps" => Ok(Request::Apps),
         OPEN_SETTINGS_ACTION => Ok(Request::OpenSettings),
         "turn_on" => Ok(Request::TurnOn(app_input(input, find)?)),
@@ -84,6 +86,7 @@ fn app_input(input: &Value, find: impl Fn(&str) -> Option<AppRow>) -> Result<App
 fn run(request: Request) -> ReadResult<()> {
     match request {
         Request::Lifecycle => ReadResult::Handled,
+        Request::Shutdown => ReadResult::Command(()),
         Request::Theme(look) => {
             picker::follow_look(look);
             ReadResult::Handled
@@ -297,7 +300,7 @@ mod tests {
         let app = json!({ "app": "discord" });
         let cases = [
             ("ping", Value::Null, "lifecycle"),
-            ("kill", Value::Null, "lifecycle"),
+            ("kill", Value::Null, "shutdown"),
             ("reload", Value::Null, "lifecycle"),
             ("theme slate amber", Value::Null, "theme"),
             ("apps", Value::Null, "apps"),
@@ -311,6 +314,7 @@ mod tests {
             });
             let kind = match parsed {
                 Request::Lifecycle => "lifecycle",
+                Request::Shutdown => "shutdown",
                 Request::Theme(_) => "theme",
                 Request::Apps => "apps",
                 Request::OpenSettings => "open_settings",
@@ -378,6 +382,10 @@ mod tests {
         let refused = handle(&request("claim", Value::Null));
 
         assert!(matches!(handled, ReadResult::Handled));
+        assert!(matches!(
+            handle(&request("kill", Value::Null)),
+            ReadResult::Command(())
+        ));
         assert!(matches!(&refused, ReadResult::Error(message) if message.contains("claim")));
     }
 
