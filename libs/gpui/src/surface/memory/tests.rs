@@ -358,10 +358,7 @@ fn remembered_with(saved: WindowState, dir: &std::path::Path) -> Remembered {
 }
 
 fn known_monitor(id: &str, area: MonitorBounds, primary: bool) -> (Monitor, ActiveMonitor) {
-    let native = ActiveMonitor::from_bounds(Bounds::new(
-        point(px(area.x), px(area.y)),
-        size(px(area.width), px(area.height)),
-    ));
+    let native = ActiveMonitor::from_bounds(area);
     let monitor = Monitor {
         id: id.into(),
         connector: id.into(),
