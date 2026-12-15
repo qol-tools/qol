@@ -2,7 +2,7 @@ mod files;
 
 pub use files::MarkFiles;
 
-use crate::plugins::manifest::PluginManifest;
+use crate::plugins::manifest::{icon_name, PluginManifest};
 use crate::plugins::Plugin;
 use crate::shortcuts::model::{AppRef, Shortcut, ShortcutAction, ShortcutSource};
 use qol_theme::Mark;
@@ -21,7 +21,7 @@ pub fn plugin_mark(plugin: &Plugin) -> Mark {
 }
 
 pub fn manifest_mark(plugin_id: &str, manifest: &PluginManifest) -> Mark {
-    let Some(name) = manifest.plugin.icon.as_deref() else {
+    let Some(name) = icon_name(plugin_id, manifest) else {
         return Mark::Qol;
     };
     Mark::from_name(name).unwrap_or_else(|| {
@@ -105,6 +105,29 @@ mod tests {
         assert_eq!(plugin_mark(&plugin("c", Some("no-such-mark"))), Mark::Qol);
     }
 
+    #[test]
+    fn old_installed_manifests_use_the_trays_dedicated_marks() {
+        use qol_plugin_ids::{image_viewer, performance, template, update_manager};
+
+        for (id, legacy, expected) in [
+            (performance::ID, "qol", Mark::Performance),
+            (image_viewer::ID, "qol", Mark::ImageViewer),
+            (template::ID, "qol", Mark::Template),
+            (update_manager::ID, "updates", Mark::UpdateManager),
+        ] {
+            assert_eq!(plugin_mark(&plugin(id, Some(legacy))), expected);
+            assert_eq!(plugin_mark(&plugin(id, None)), expected);
+        }
+        assert_eq!(
+            plugin_mark(&plugin(performance::ID, Some("sound"))),
+            Mark::Sound
+        );
+        assert_eq!(
+            plugin_mark(&plugin("external", Some("updates"))),
+            Mark::Updates
+        );
+    }
+
     fn first_party_plugins() -> Vec<Plugin> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
         let mut plugins = Vec::new();
@@ -152,7 +175,10 @@ mod tests {
         }
         claim(&mut owners, Mark::Settings, "Settings".into());
         for plugin in first_party_plugins() {
-            claim(&mut owners, plugin_mark(&plugin), plugin.id.to_string());
+            let declared = plugin.manifest.plugin.icon.as_deref().unwrap();
+            let mark = Mark::from_name(declared).unwrap();
+            assert_eq!(qol_plugin_ids::icon(plugin.id.as_str()), Some(declared));
+            claim(&mut owners, mark, plugin.id.to_string());
         }
     }
 

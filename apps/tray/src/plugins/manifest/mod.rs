@@ -1,5 +1,13 @@
 pub use qol_plugin_api::manifest::*;
 
+pub(crate) fn icon_name<'a>(plugin_id: &str, manifest: &'a PluginManifest) -> Option<&'a str> {
+    let declared = manifest.plugin.icon.as_deref();
+    match declared {
+        None | Some("qol" | "updates") => qol_plugin_ids::icon(plugin_id).or(declared),
+        _ => declared,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

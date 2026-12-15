@@ -91,7 +91,10 @@ Sections:
   matching is **exact string** against `std::env::consts::OS` ("linux"/"macos"/"windows");
   `"LINUX"`, `" linux"`, `"linux "` silently match nothing, and `[]` means supported nowhere.
   Each first-party plugin names a unique `qol_theme::Mark` in `icon`. Replace
-  the template mark when creating a plugin. The launcher looks for a
+  the template mark when creating a plugin. The tray uses the icon from
+  its build for first-party plugins whose installed manifest omits the icon
+  or still names the shared mark `qol` or `updates`. This also covers
+  `qol pr try`, which keeps existing plugin manifests. The launcher looks for a
   `<mark>-settings` variant for settings and a `<mark>-<shortcut id>`
   variant for each declared shortcut. The plugin mark is the default when
   no variant exists. Keep each exported launcher entry visually distinct.
