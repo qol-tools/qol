@@ -288,10 +288,10 @@ mod tests {
         for (name, source) in icons.chain(marks).chain(desktop) {
             let image = crate::pictures::icon(&name, &source, 0x9a9aa1, 16)
                 .unwrap_or_else(|| panic!("{name} did not render"));
-            let pixels = image.as_bytes(0).unwrap();
-            let inked = pixels.chunks_exact(4).filter(|pixel| pixel[3] > 0).count();
+            let pixels = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+            let inked = pixels.iter().filter(|pixel| pixel[3] > 0).count();
             assert!(inked > 16, "{name} drew {inked} pixels");
-            let silhouette: Vec<_> = pixels.chunks_exact(4).map(|p| p[3] >= 128).collect();
+            let silhouette: Vec<_> = pixels.iter().map(|p| p[3] >= 128).collect();
             assert!(silhouette.iter().any(|&ink| ink), "{name} is blank");
             if let Some(previous) = drawings.insert(silhouette, name.clone()) {
                 panic!("{previous} and {name} have the same silhouette");
