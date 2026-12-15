@@ -35,13 +35,16 @@ pub(super) fn watch() {
 
 fn scan(known: &mut Vec<AppRow>) {
     let now = settings::known_apps();
-    settings::refresh_listing(&now);
     if now != *known {
-        *known = now;
-        if CLAIMED.load(Ordering::SeqCst) {
-            if let Err(error) = start::refresh_shims() {
-                log::warn!("a newly seen app gets no start shim: {error}");
-            }
+        settings::invalidate_listing();
+        let refresh = if CLAIMED.load(Ordering::SeqCst) {
+            start::refresh_shims()
+        } else {
+            Ok(())
+        };
+        match refresh {
+            Ok(()) => *known = now,
+            Err(error) => log::warn!("a newly seen app gets no start shim: {error}"),
         }
     }
     if !CLAIMED.load(Ordering::SeqCst) || !settings::offers_enabled() {

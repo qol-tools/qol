@@ -128,7 +128,7 @@ fn in_background(app: AppRow, work: impl FnOnce(AppRow) + Send + 'static) -> Rea
         .name(format!("performance-{}", app.id))
         .spawn(move || {
             work(app);
-            settings::refresh_listing(&apps::remembered());
+            settings::invalidate_listing();
             drop(busy);
         });
     match spawned {

@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use qol_sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -23,7 +25,8 @@ pub(super) fn offers_enabled() -> bool {
     qol_runtime::plugin_config::load::<OfferConfig>().offer_faster_paths
 }
 
-static LISTING: Mutex<Option<Value>> = Mutex::new(None);
+const MAX_AGE: Duration = Duration::from_secs(30);
+static LISTING: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct AppListRow {
@@ -52,16 +55,17 @@ fn is_changed(app: &AppRow) -> bool {
 }
 
 pub(super) fn listing() -> Value {
-    if let Some(rows) = LISTING.lock().clone() {
-        return rows;
+    let mut listing = LISTING.lock();
+    if let Some((_, rows)) = listing.as_ref().filter(|(at, _)| at.elapsed() < MAX_AGE) {
+        return rows.clone();
     }
-    refresh_listing(&known_apps())
+    let rows = app_rows(&known_apps(), host_change::state);
+    *listing = Some((Instant::now(), rows.clone()));
+    rows
 }
 
-pub(super) fn refresh_listing(known: &[AppRow]) -> Value {
-    let rows = app_rows(known, host_change::state);
-    *LISTING.lock() = Some(rows.clone());
-    rows
+pub(super) fn invalidate_listing() {
+    LISTING.lock().take();
 }
 
 fn app_rows(known: &[AppRow], state_of: impl Fn(&AppRow) -> ChangeState) -> Value {
