@@ -43,6 +43,16 @@ pub(super) fn render(
     Ok(format!("{SHEBANG}{MARKER}{sum}\n{tail}"))
 }
 
+pub(crate) fn is_wrapper(program: &Path) -> bool {
+    use std::io::Read;
+
+    let Ok(file) = fs::File::open(program) else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    file.take(64 * 1024).read_to_end(&mut bytes).is_ok() && verdict(&bytes).is_some()
+}
+
 pub(super) fn verdict(content: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(content).ok()?;
     let tail = text.strip_prefix(SHEBANG)?;
@@ -120,6 +130,16 @@ mod tests {
             "  exec '/opt/qol/performance' start 'discord' --real '/usr/bin/discord.qol-real' -- \"$@\"\nfi\n"
         ));
         assert!(text.ends_with("exec '/usr/bin/discord.qol-real' \"$@\"\n"));
+    }
+
+    #[test]
+    fn only_the_installed_wrapper_should_delegate_to_the_second_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("app");
+        fs::write(&program, rendered()).unwrap();
+        assert!(is_wrapper(&program));
+        fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+        assert!(!is_wrapper(&program));
     }
 
     #[test]

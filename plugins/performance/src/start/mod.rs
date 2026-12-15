@@ -144,7 +144,11 @@ impl Shims for AppShims {
 pub fn run(request: &StartRequest) -> Result<Infallible, StartError> {
     let search_path = std::env::var_os(SEARCH_PATH_VAR).unwrap_or_default();
     let program = resolve_program(request, &search_path)?;
-    let on_path = on_path(&request.command, &search_path);
+    let on_path = if request.real.is_none() && host_change::is_wrapper(&program) {
+        None
+    } else {
+        on_path(&request.command, &search_path)
+    };
     let launch = plan_launch(request, program, on_path.as_ref());
     let record = on_path
         .as_ref()
@@ -186,9 +190,12 @@ pub fn notices_after_claim() -> Result<Vec<Notice>, StartError> {
     let candidates = candidates_in(&layout, &apps::remembered(), apps::running);
     let right_after_login = notice::right_after_login(platform::login_age());
     let path = layout.state_dir.join(notice::NOTIFIED_FILE);
-    let (due, current) = notice::due(candidates, &seen_notices(&path), right_after_login);
-    qol_fs::atomic_write(&path, notice::render_seen(&current).as_bytes())
-        .map_err(|error| StartError::io("keep the notices already shown", &path, &error))?;
+    let previous = seen_notices(&path);
+    let (due, current) = notice::due(candidates, &previous, right_after_login);
+    if current != previous {
+        qol_fs::atomic_write(&path, notice::render_seen(&current).as_bytes())
+            .map_err(|error| StartError::io("keep the notices already shown", &path, &error))?;
+    }
     Ok(due)
 }
 
@@ -231,6 +238,8 @@ fn turned_on() -> Vec<AppRow> {
 }
 
 pub fn record_share(outcome: &ShareOutcome) -> Result<BreakerVerdict, StartError> {
+    static UPDATES: Mutex<()> = Mutex::new(());
+    let _turn = UPDATES.lock();
     record_share_in(&platform::ensure_state_dir()?, outcome)
 }
 

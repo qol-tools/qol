@@ -45,3 +45,7 @@ mod tests {
         assert_eq!(install(&prepared).unwrap_err(), unavailable);
     }
 }
+
+pub(crate) fn is_wrapper(_program: &std::path::Path) -> bool {
+    false
+}

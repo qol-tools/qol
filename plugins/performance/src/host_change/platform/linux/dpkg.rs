@@ -11,8 +11,22 @@ pub(super) enum Diversion {
 const NO_DPKG: &str = "This computer has no dpkg, so qol cannot move the launcher aside safely.";
 
 pub(super) fn diversion(launcher: &str, real: &str) -> Result<Diversion, String> {
-    let (_, list) = run("dpkg-divert", &["--list", launcher])?;
-    Ok(classify(&list, launcher, real))
+    let (success, list) = run("dpkg-divert", &["--list", launcher])?;
+    checked_diversion(success, &list, launcher, real)
+}
+
+fn checked_diversion(
+    success: bool,
+    list: &str,
+    launcher: &str,
+    real: &str,
+) -> Result<Diversion, String> {
+    if !success {
+        return Err(format!(
+            "dpkg-divert could not check {launcher}. Nothing was changed."
+        ));
+    }
+    Ok(classify(list, launcher, real))
 }
 
 pub(super) fn owns(launcher: &str) -> Result<bool, String> {
@@ -73,6 +87,15 @@ mod tests {
 
     const LAUNCHER: &str = "/usr/bin/discord";
     const REAL: &str = "/usr/bin/discord.qol-real";
+
+    #[test]
+    fn a_failed_probe_does_not_mean_no_diversion() {
+        assert!(checked_diversion(false, "", LAUNCHER, REAL).is_err());
+        assert_eq!(
+            checked_diversion(true, "", LAUNCHER, REAL),
+            Ok(Diversion::None)
+        );
+    }
 
     #[test]
     fn the_diversion_list_says_whose_move_it_is() {

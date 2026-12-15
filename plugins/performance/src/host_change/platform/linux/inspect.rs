@@ -172,7 +172,10 @@ fn launcher_of(command: &str, search: &OsStr, home: Option<&Path>) -> Option<Pat
         return find(command, search, home);
     }
     Some(PathBuf::from(command))
-        .filter(|candidate| fs::symlink_metadata(candidate).is_ok())
+        .filter(|candidate| {
+            fs::symlink_metadata(candidate).is_ok()
+                || fs::symlink_metadata(real_path(candidate)).is_ok()
+        })
         .filter(|candidate| candidate.to_str().is_some())
 }
 
@@ -257,6 +260,12 @@ mod tests {
         );
         assert_eq!(launcher_of("app", &search(&[&system]), None), Some(named));
         assert_eq!(launcher_of("app", &elsewhere, None), None);
+        let gone = system.join("gone");
+        fs::write(real_path(&gone), "original").unwrap();
+        assert_eq!(
+            launcher_of(gone.to_str().unwrap(), &elsewhere, None),
+            Some(gone.clone())
+        );
     }
 
     #[test]

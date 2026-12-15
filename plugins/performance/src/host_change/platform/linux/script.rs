@@ -26,7 +26,8 @@ sum=$4
 command -v dpkg-divert >/dev/null 2>&1 || exit 20
 [ -f "$launcher" ] && [ ! -h "$launcher" ] || exit 21
 [ ! -e "$real" ] && [ ! -h "$real" ] || exit 21
-[ -z "$(dpkg-divert --list "$launcher")" ] || exit 21
+list=$(dpkg-divert --list "$launcher") || exit 21
+[ -z "$list" ] || exit 21
 diverted=0
 tmp="$launcher.qol-$$"
 rollback() {
@@ -220,6 +221,8 @@ case "$action" in
         echo "local diversion of $file to $divert" > "$db"
         ;;
     remove)
+        [ ! -f "$dir/fail-remove" ] || exit 2
+        [ ! -f "$dir/skip-restore" ] || exit 0
         [ ! -e "$file" ] || exit 2
         line=$(cat "$db")
         mv "${line##* to }" "$file"
@@ -290,6 +293,33 @@ exit 0
         );
         assert_eq!(fs::read_to_string(&launcher).unwrap(), "original\n");
         assert!(!real.exists());
+    }
+
+    #[test]
+    fn a_failed_remove_keeps_the_starter_and_can_be_retried() {
+        for failure in ["fail-remove", "skip-restore"] {
+            let rig = Rig::new();
+            let run = |l: &str, s: &str, a: &[String]| rig.run(l, s, a);
+            let launcher = rig.launcher();
+            let marker = rig.dir.path().join("bin").join(failure);
+            install(&run, &launcher, &wrapper()).unwrap();
+            let sum = sha256_hex(&[wrapper().as_bytes()]);
+            fs::write(&marker, "").unwrap();
+            assert!(matches!(
+                remove(&run, &launcher, &sum),
+                Err(ChangeError::Failed(_))
+            ));
+            assert_eq!(fs::read_to_string(&launcher).unwrap(), wrapper());
+            assert_eq!(
+                fs::read_to_string(real_path(&launcher)).unwrap(),
+                "original\n"
+            );
+            fs::remove_file(marker).unwrap();
+            assert_eq!(
+                remove(&run, &launcher, &sum),
+                Ok(Undone::Restored(launcher.clone()))
+            );
+        }
     }
 
     #[test]

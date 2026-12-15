@@ -4,6 +4,6 @@ mod linux;
 mod unsupported;
 
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{install, prepare, remove, state};
+pub(crate) use linux::{install, is_wrapper, prepare, remove, state};
 #[cfg(not(target_os = "linux"))]
-pub(crate) use unsupported::{install, prepare, remove, state};
+pub(crate) use unsupported::{install, is_wrapper, prepare, remove, state};

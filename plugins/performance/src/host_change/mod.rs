@@ -5,6 +5,7 @@ use crate::apps::{self, AppRow, CensusError, CopyId, Launch};
 
 mod platform;
 mod restart;
+pub(crate) use platform::is_wrapper;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeState {
@@ -65,18 +66,26 @@ pub fn state(app: &AppRow) -> ChangeState {
 pub fn apply(app: &AppRow, plugin_binary: &Path) -> Result<Applied, ChangeError> {
     let prepared = platform::prepare(app, plugin_binary)?;
     let copies = stale_copies(app, true)?;
-    platform::install(&prepared)?;
+    apps::save_launcher(app, Some(&prepared.launcher)).map_err(ChangeError::Failed)?;
+    if let Err(error) = platform::install(&prepared) {
+        if state(app) == ChangeState::Off {
+            apps::save_launcher(app, None).map_err(ChangeError::Failed)?;
+        }
+        return Err(error);
+    }
     crate::start::launcher_changed(app, true);
     Ok(restart::restart(&prepared.launcher, &copies))
 }
 
 pub fn undo(app: &AppRow) -> Result<Undone, ChangeError> {
     let copies = stale_copies(app, false)?;
-    match platform::remove(app)? {
-        Undone::Restored(launcher) => {
-            crate::start::launcher_changed(app, false);
-            Ok(Undone::Restored(restart::restart(&launcher, &copies)))
-        }
+    let removed = platform::remove(app)?;
+    if !matches!(removed, Undone::LeftUserChange(_)) {
+        crate::start::launcher_changed(app, false);
+        apps::save_launcher(app, None).map_err(ChangeError::Failed)?;
+    }
+    match removed {
+        Undone::Restored(launcher) => Ok(Undone::Restored(restart::restart(&launcher, &copies))),
         Undone::LeftUserChange(why) => Ok(Undone::LeftUserChange(why)),
         Undone::AlreadyGone => Ok(Undone::AlreadyGone),
     }

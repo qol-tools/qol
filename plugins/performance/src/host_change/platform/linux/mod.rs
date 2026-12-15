@@ -12,6 +12,7 @@ mod inspect;
 mod mount;
 mod script;
 mod wrapper;
+pub(crate) use wrapper::is_wrapper;
 
 fn privileged(label: &str, script: &str, args: &[String]) -> anyhow::Result<()> {
     qol_host_fixes::elevation::run_privileged(label, script, args)
@@ -65,8 +66,13 @@ pub(crate) fn install(prepared: &Prepared) -> Result<(), ChangeError> {
 }
 
 pub(crate) fn remove(app: &AppRow) -> Result<Undone<PathBuf>, ChangeError> {
-    match inspect(app) {
-        Inspection::Off(_) | Inspection::Unavailable(_) => Ok(Undone::AlreadyGone),
+    remove_inspected(app, inspect(app))
+}
+
+fn remove_inspected(app: &AppRow, inspection: Inspection) -> Result<Undone<PathBuf>, ChangeError> {
+    match inspection {
+        Inspection::Off(_) => Ok(Undone::AlreadyGone),
+        Inspection::Unavailable(reason) => Err(ChangeError::Unavailable(reason)),
         Inspection::Ours(launcher, Standing::Intact(sum)) => {
             script::remove(&privileged, &launcher, &sum)
         }
@@ -82,5 +88,23 @@ pub(crate) fn remove(app: &AppRow) -> Result<Undone<PathBuf>, ChangeError> {
         Inspection::Ours(launcher, Standing::Drifted(Drift::RealMissing)) => Err(
             ChangeError::Refused(Drift::RealMissing.text(app, &launcher)),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_verified_off_launcher_is_already_gone() {
+        let app = AppRow::discord();
+        assert_eq!(
+            remove_inspected(&app, Inspection::Unavailable("probe failed".into())),
+            Err(ChangeError::Unavailable("probe failed".into()))
+        );
+        assert_eq!(
+            remove_inspected(&app, Inspection::Off("/usr/bin/discord".into())),
+            Ok(Undone::AlreadyGone)
+        );
     }
 }
