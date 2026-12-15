@@ -707,13 +707,13 @@ impl Surface {
         let title = reserve_surface_title(&self.title);
         let reveal_after_move = matches!(self.kind, SurfaceKind::Panel | SurfaceKind::OverlayPanel);
         let reveal_gate = supports_native_reveal_gate();
-        let native_reveal_gate = reveal_after_move && reveal_gate;
+        let native_reveal_gate = reveal_after_move && reveal_gate && mode == WindowMode::Windowed;
         let passive_reveal_gate = self.kind.opens_passively(reveal_gate);
         let retain_on_dismiss = self.retain_on_dismiss && native_reveal_gate;
         let resolved_app_id = resolved_app_id(&self.app_id, &title);
         let applies_settings_identity = resolved_app_id == qol_conventions::SETTINGS_SURFACE_APP_ID;
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(opening_bounds(mode, bounds)),
             display_id: crate::window::display_id_for_monitor(monitor, cx),
             titlebar: self.os_frame.then(|| TitlebarOptions {
                 title: Some(title.clone().into()),
@@ -828,10 +828,8 @@ impl Surface {
                 .unwrap_or(1.0);
             remembered.record_open(bounds, scale, cx);
         }
-        if mode != WindowMode::Windowed && !native_reveal_gate {
-            let _ = handle.update(cx, |_, window, _| {
-                apply_window_mode(window, mode, remembered.as_deref());
-            });
+        if let Some(remembered) = remembered.as_ref().filter(|_| mode != WindowMode::Windowed) {
+            remembered.note_mode_request();
         }
         let dismiss_state = dismisser.state.clone();
         let dismiss_visible = visible.clone();
@@ -999,6 +997,14 @@ fn window_mode(fullscreen: bool, maximized: bool) -> WindowMode {
         WindowMode::Maximized
     } else {
         WindowMode::Windowed
+    }
+}
+
+fn opening_bounds(mode: WindowMode, bounds: Bounds<Pixels>) -> WindowBounds {
+    match mode {
+        WindowMode::Windowed => WindowBounds::Windowed(bounds),
+        WindowMode::Maximized => WindowBounds::Maximized(bounds),
+        WindowMode::Fullscreen => WindowBounds::Fullscreen(bounds),
     }
 }
 
@@ -1940,15 +1946,15 @@ fn dismiss_on_close_request(window: &Window, dismisser: SurfaceDismisser, cx: &A
 mod tests {
     use super::platform::SurfacePlatform;
     use super::{
-        cancel_focus_reassert, held_look, native_min_size, panel_bounds, resized_outside,
-        resolved_app_id, restore_size, reveal_cancelled, state_restore_needs_retry, surface_look,
-        takes_user_size, window_mode, DragGestureState, RestoreSize, RetainedHide, RevealReadiness,
-        Surface, SurfaceDismisser, SurfaceKind, WindowChrome, WindowMemory, WindowMode,
-        PANEL_FOCUS_GENERATION,
+        cancel_focus_reassert, held_look, native_min_size, opening_bounds, panel_bounds,
+        resized_outside, resolved_app_id, restore_size, reveal_cancelled,
+        state_restore_needs_retry, surface_look, takes_user_size, window_mode, DragGestureState,
+        RestoreSize, RetainedHide, RevealReadiness, Surface, SurfaceDismisser, SurfaceKind,
+        WindowChrome, WindowMemory, WindowMode, PANEL_FOCUS_GENERATION,
     };
     use crate::kit::WindowLook;
     use crate::placement::MonitorPlacement;
-    use gpui::{point, px, size, Bounds, Pixels, WindowKind};
+    use gpui::{point, px, size, Bounds, Pixels, WindowBounds, WindowKind};
     use qol_conventions::window_keys;
     use std::cell::Cell;
     use std::rc::Rc;
@@ -1975,6 +1981,23 @@ mod tests {
         ] {
             assert_eq!(window_mode(fullscreen, maximized), expected);
         }
+    }
+
+    #[test]
+    fn a_window_opens_straight_into_its_saved_mode_around_its_normal_bounds() {
+        let normal = Bounds::new(point(px(40.0), px(30.0)), size(px(900.0), px(600.0)));
+        assert_eq!(
+            opening_bounds(WindowMode::Windowed, normal),
+            WindowBounds::Windowed(normal)
+        );
+        assert_eq!(
+            opening_bounds(WindowMode::Maximized, normal),
+            WindowBounds::Maximized(normal)
+        );
+        assert_eq!(
+            opening_bounds(WindowMode::Fullscreen, normal),
+            WindowBounds::Fullscreen(normal)
+        );
     }
 
     #[test]
