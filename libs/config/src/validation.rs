@@ -301,6 +301,12 @@ fn validate_inline_list(id: &str, field: &FieldSpec, errors: &mut Vec<Validation
     let Some(toggle) = field.row_toggle.as_ref() else {
         return;
     };
+    if field.kind != FieldKind::List || field.lead.is_some() {
+        errors.push(ValidationError::new(
+            format!("field.{id}.row_toggle"),
+            "row_toggle requires a list without a lead",
+        ));
+    }
     if toggle.active_when.trim().is_empty() {
         errors.push(ValidationError::new(
             format!("field.{id}.row_toggle.active_when"),
@@ -2071,6 +2077,12 @@ section = "two"
         assert!(with("inline = true").is_empty());
         assert!(with("").is_empty());
         assert!(with("inline = false").is_empty());
+        let non_list = validate_contract(&format!("schema_version = 1\n\n[field.devices]\ntype = \"boolean\"\ndefault = false\n{toggle}\n"));
+        assert_has_error(
+            &non_list,
+            "field.devices.row_toggle",
+            "row_toggle requires a list without a lead",
+        );
         let blank = validate_contract(
             "schema_version = 1\n\n[field.devices]\ntype = \"list\"\nquery = \"devices\"\ninline = true\nrow_toggle = { action = \"on\", active_action = \"off\", active_when = \" \" }\n",
         );
