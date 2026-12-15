@@ -1,13 +1,12 @@
 use qol_gpui::key::Key;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::*;
 use qol_connection_health::Level;
-use qol_gpui::activity_animation::ActivityAnimation;
 use qol_gpui::deck;
 use qol_gpui::kit::kit;
 use qol_gpui::kit::Kit;
@@ -28,11 +27,12 @@ use qol_gpui::surface::SurfaceDismisser;
 
 use super::data;
 use super::model::{
-    can_check, page, RowAction, Summary, SummaryDot, TargetRow, TargetState, UpdatesSnapshot,
-    ValueTone,
+    can_check, page, plugin_card_rows, PluginsRow, RowAction, Summary, SummaryDot, TargetRow,
+    TargetState, UpdatesSnapshot, ValueTone,
 };
 use super::pull_request_build::{self, BuildRow, CardRow, Job, TrayAnswer};
 
+const PLUGINS_TITLE: &str = "Installed plugins";
 const MAX_VISIBLE: usize = 10;
 const CARD_DEPTH: usize = 1;
 const CARD_ANIMATION: &str = "updates-card-slide";
@@ -48,7 +48,7 @@ enum Selection {
     Summary,
     Check,
     Host,
-    Plugin(String),
+    Plugins,
     PullRequestBuild,
 }
 
@@ -57,36 +57,105 @@ enum PageRow {
     Summary(Summary),
     Check(TargetRow),
     Host(TargetRow),
-    Plugin(TargetRow),
+    Plugins(PluginsRow),
     PullRequestBuild(BuildRow),
 }
 
-type Fold = Option<(usize, String)>;
-
-struct Card {
+struct BuildsCard {
     builds: Option<Result<Vec<qol_conventions::pr_try::ListedBuild>, String>>,
-    selected: usize,
-    list: ScrollList,
-    list_height: ListHeight,
     trying: Option<u64>,
     question: Option<SettingsQuestion<TrayAnswer>>,
 }
 
+enum CardKind {
+    Builds(BuildsCard),
+    Plugins,
+}
+
+struct Card {
+    kind: CardKind,
+    selected: usize,
+    list: ScrollList,
+    list_height: ListHeight,
+}
+
 impl Card {
-    fn new() -> Self {
+    fn with(kind: CardKind) -> Self {
         Self {
-            builds: None,
+            kind,
             selected: 0,
             list: ScrollList::new(MAX_VISIBLE),
             list_height: ListHeight::default(),
+        }
+    }
+
+    fn builds_card() -> Self {
+        Self::with(CardKind::Builds(BuildsCard {
+            builds: None,
             trying: None,
             question: None,
+        }))
+    }
+
+    fn plugins_card() -> Self {
+        Self::with(CardKind::Plugins)
+    }
+
+    fn builds(&self) -> Option<&BuildsCard> {
+        match &self.kind {
+            CardKind::Builds(builds) => Some(builds),
+            CardKind::Plugins => None,
+        }
+    }
+
+    fn builds_mut(&mut self) -> Option<&mut BuildsCard> {
+        match &mut self.kind {
+            CardKind::Builds(builds) => Some(builds),
+            CardKind::Plugins => None,
+        }
+    }
+
+    fn question(&self) -> Option<&SettingsQuestion<TrayAnswer>> {
+        self.builds().and_then(|builds| builds.question.as_ref())
+    }
+
+    fn question_mut(&mut self) -> Option<&mut SettingsQuestion<TrayAnswer>> {
+        self.builds_mut()
+            .and_then(|builds| builds.question.as_mut())
+    }
+
+    fn trying(&self) -> Option<u64> {
+        self.builds().and_then(|builds| builds.trying)
+    }
+
+    fn ready(&self) -> bool {
+        match &self.kind {
+            CardKind::Builds(builds) => builds.builds.is_some() && builds.trying.is_none(),
+            CardKind::Plugins => true,
         }
     }
 }
 
-fn rows_for(snapshot: &UpdatesSnapshot, shown: &BTreeSet<String>) -> (Vec<PageRow>, Fold) {
-    let model = page(snapshot, shown);
+struct TargetIds {
+    row: &'static str,
+    spinner: &'static str,
+    action: &'static str,
+}
+
+const PAGE_TARGET: TargetIds = TargetIds {
+    row: "updates-target",
+    spinner: "updates-target-spinner",
+    action: "updates-target-action",
+};
+
+const PLUGIN_TARGET: TargetIds = TargetIds {
+    row: "updates-plugin-row",
+    spinner: "updates-plugin-spinner",
+    action: "updates-plugin-action",
+};
+
+fn rows_for(snapshot: &UpdatesSnapshot) -> Vec<PageRow> {
+    let model = page(snapshot);
     let mut rows = vec![
         PageRow::Header {
             title: "Status".to_string(),
@@ -101,11 +170,10 @@ fn rows_for(snapshot: &UpdatesSnapshot, shown: &BTreeSet<String>) -> (Vec<PageRo
         PageRow::Host(model.host),
         PageRow::Header {
             title: "Plugins".to_string(),
-            detail: "Everything you installed.",
+            detail: "Open to see each one's version.",
         },
+        PageRow::Plugins(model.plugins),
     ];
-    rows.extend(model.plugins.into_iter().map(PageRow::Plugin));
-    let fold = model.fold.map(|text| (rows.len() - 1, text));
     if snapshot.can_try_pull_requests {
         rows.push(PageRow::Header {
             title: pull_request_build::GROUP.to_string(),
@@ -113,17 +181,15 @@ fn rows_for(snapshot: &UpdatesSnapshot, shown: &BTreeSet<String>) -> (Vec<PageRo
         });
         rows.push(PageRow::PullRequestBuild(pull_request_build::row(snapshot)));
     }
-    (rows, fold)
+    rows
 }
 
 impl PageRow {
     fn action(&self) -> Option<&RowAction> {
         match self {
-            PageRow::Header { .. } | PageRow::PullRequestBuild(_) => None,
+            PageRow::Header { .. } | PageRow::PullRequestBuild(_) | PageRow::Plugins(_) => None,
             PageRow::Summary(summary) => summary.action.as_ref(),
-            PageRow::Check(target) | PageRow::Host(target) | PageRow::Plugin(target) => {
-                target.action.as_ref()
-            }
+            PageRow::Check(target) | PageRow::Host(target) => target.action.as_ref(),
         }
     }
 
@@ -133,7 +199,7 @@ impl PageRow {
             PageRow::Summary(_) => Selection::Summary,
             PageRow::Check(_) => Selection::Check,
             PageRow::Host(_) => Selection::Host,
-            PageRow::Plugin(target) => Selection::Plugin(target.id.clone()),
+            PageRow::Plugins(_) => Selection::Plugins,
             PageRow::PullRequestBuild(_) => Selection::PullRequestBuild,
         })
     }
@@ -141,9 +207,10 @@ impl PageRow {
     fn action_label(&self) -> Option<&'static str> {
         match self {
             PageRow::Header { .. } => None,
+            PageRow::Plugins(_) => Some("open"),
             PageRow::PullRequestBuild(build) => build.opens.then_some("open"),
             PageRow::Summary(summary) => summary.action.as_ref().and(summary.action_label),
-            PageRow::Check(target) | PageRow::Host(target) | PageRow::Plugin(target) => {
+            PageRow::Check(target) | PageRow::Host(target) => {
                 target.action.as_ref().and(target.action_label)
             }
         }
@@ -161,7 +228,7 @@ pub(super) struct UpdatesView {
     selection: Selection,
     selected: usize,
     snapshot: Option<UpdatesSnapshot>,
-    visited: BTreeMap<String, Option<Instant>>,
+    visited: BTreeSet<String>,
     pending: bool,
     last_render: Option<Instant>,
     poll_skipped: bool,
@@ -194,7 +261,7 @@ impl UpdatesView {
             selection: Selection::None,
             selected: 0,
             snapshot: None,
-            visited: BTreeMap::new(),
+            visited: BTreeSet::new(),
             pending: false,
             last_render: None,
             poll_skipped: false,
@@ -288,11 +355,11 @@ impl UpdatesView {
     fn apply_snapshot(&mut self, snapshot: UpdatesSnapshot, cx: &mut Context<Self>) {
         if self.poll_skipped {
             self.poll_skipped = false;
-            self.visited.retain(|id, _| {
+            self.visited.retain(|id| {
                 snapshot
                     .plugins
                     .iter()
-                    .any(|plugin| &plugin.id == id && !finished(plugin.state))
+                    .any(|plugin| &plugin.id == id && has_update_work(plugin.state))
             });
         }
         self.note_visited(&snapshot);
@@ -308,43 +375,48 @@ impl UpdatesView {
             .snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.pull_request_build.clone());
-        let Some(card) = self.card.as_mut() else {
+        let Some(builds) = self.card.as_mut().and_then(Card::builds_mut) else {
             return;
         };
-        if card.question.as_ref().is_some_and(SettingsQuestion::busy) {
+        if builds.question.as_ref().is_some_and(SettingsQuestion::busy) {
             if !matches!(job, Some(Job::Getting { .. })) {
                 self.leave(cx);
             }
             return;
         }
-        let Some(number) = card.trying else {
+        let Some(number) = builds.trying else {
             return;
         };
         match job {
             Some(Job::Getting { number: getting }) if getting == number => {}
             Some(Job::NeedsTray { number: needs }) if needs == number => {
-                card.trying = None;
+                builds.trying = None;
                 self.open_question(number);
             }
             _ => {
-                card.trying = None;
+                builds.trying = None;
                 self.leave(cx);
             }
         }
     }
 
     fn open_question(&mut self, number: u64) {
-        let Some(card) = self.card.as_mut() else {
+        let Some(builds) = self.card.as_mut().and_then(Card::builds_mut) else {
             return;
         };
-        card.question = Some(pull_request_build::restart_question(number));
+        builds.question = Some(pull_request_build::restart_question(number));
         self.question_closing = None;
         self.step = self.step.wrapping_add(1);
         self.motion = Some(deck::Motion::Push);
     }
 
     fn close_question(&mut self, cx: &mut Context<Self>) {
-        let Some(question) = self.card.as_mut().and_then(|card| card.question.take()) else {
+        let Some(question) = self
+            .card
+            .as_mut()
+            .and_then(Card::builds_mut)
+            .and_then(|builds| builds.question.take())
+        else {
             return;
         };
         self.question_closing = Some(question);
@@ -357,7 +429,7 @@ impl UpdatesView {
     }
 
     fn on_question_key(&mut self, key: &str, key_char: Option<&str>, cx: &mut Context<Self>) {
-        let Some(question) = self.card.as_mut().and_then(|card| card.question.as_mut()) else {
+        let Some(question) = self.card.as_mut().and_then(Card::question_mut) else {
             return;
         };
         match question.on_key(key, key_char) {
@@ -378,7 +450,7 @@ impl UpdatesView {
                     self.leave(cx);
                     return;
                 };
-                if let Some(question) = self.card.as_mut().and_then(|card| card.question.as_mut()) {
+                if let Some(question) = self.card.as_mut().and_then(Card::question_mut) {
                     question.set_busy(Some(TrayAnswer::Restart));
                 }
                 self.run_action(RowAction::TryWithTray(number), cx);
@@ -419,39 +491,28 @@ impl UpdatesView {
 
     fn note_visited(&mut self, snapshot: &UpdatesSnapshot) {
         for plugin in &snapshot.plugins {
-            if !finished(plugin.state) {
-                self.visited.insert(plugin.id.clone(), None);
-            } else if let Some(since @ None) = self.visited.get_mut(&plugin.id) {
-                *since = Some(Instant::now());
+            if has_update_work(plugin.state) {
+                self.visited.insert(plugin.id.clone());
             }
         }
     }
 
-    fn forget_faded(&mut self) {
-        self.visited.retain(|_, since| {
-            since.is_none_or(|since| {
-                since.elapsed() < qol_theme::STAY_BRIEF + qol_theme::Motion::FADE.duration
-            })
-        });
+    fn page_rows(&self) -> Vec<PageRow> {
+        self.snapshot.as_ref().map(rows_for).unwrap_or_default()
     }
 
-    fn fading(&self) -> bool {
-        self.visited.values().any(Option::is_some)
+    fn plugin_rows(&self) -> Vec<TargetRow> {
+        self.snapshot
+            .as_ref()
+            .map(|snapshot| plugin_card_rows(snapshot, &self.visited))
+            .unwrap_or_default()
     }
 
-    fn row_opacity(&self, id: &str) -> f32 {
-        let Some(Some(since)) = self.visited.get(id) else {
-            return 1.0;
-        };
-        fade_opacity(since.elapsed(), qol_gpui::motion::moving())
-    }
-
-    fn page_rows(&self) -> (Vec<PageRow>, Fold) {
-        let Some(snapshot) = &self.snapshot else {
-            return (Vec::new(), None);
-        };
-        let shown: BTreeSet<String> = self.visited.keys().cloned().collect();
-        rows_for(snapshot, &shown)
+    fn card_len(&self, card: &Card) -> usize {
+        match &card.kind {
+            CardKind::Builds(_) => self.card_rows(card).len(),
+            CardKind::Plugins => self.plugin_rows().len(),
+        }
     }
 
     fn needs_tray(&self) -> Option<u64> {
@@ -465,19 +526,30 @@ impl UpdatesView {
             .snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.trial.as_ref());
-        let builds = match &card.builds {
+        let Some(loaded) = card.builds() else {
+            return Vec::new();
+        };
+        let builds = match &loaded.builds {
             Some(Ok(builds)) => builds.as_slice(),
             _ => &[],
         };
         pull_request_build::card_rows(builds, trial)
     }
 
-    fn open_card(&mut self, cx: &mut Context<Self>) {
+    fn push_card(&mut self, card: Card) {
         self.mark = deck::row_mark(&self.row_bounds, self.selected, self.body_bounds.get());
         self.closing = None;
-        self.card = Some(Card::new());
+        self.card = Some(card);
         self.step = self.step.wrapping_add(1);
         self.motion = Some(deck::Motion::Push);
+    }
+
+    fn open_plugins_card(&mut self) {
+        self.push_card(Card::plugins_card());
+    }
+
+    fn open_card(&mut self, cx: &mut Context<Self>) {
+        self.push_card(Card::builds_card());
         if let Some(number) = self.needs_tray() {
             self.open_question(number);
         }
@@ -502,7 +574,9 @@ impl UpdatesView {
                     let Some(mut card) = view.card.take() else {
                         return;
                     };
-                    card.builds = Some(builds);
+                    if let Some(loaded) = card.builds_mut() {
+                        loaded.builds = Some(builds);
+                    }
                     let rows = view.card_rows(&card);
                     let asked =
                         view.needs_tray()
@@ -528,8 +602,10 @@ impl UpdatesView {
         let Some(mut card) = self.card.take() else {
             return;
         };
-        card.question = None;
-        card.trying = None;
+        if let Some(builds) = card.builds_mut() {
+            builds.question = None;
+            builds.trying = None;
+        }
         self.question_closing = None;
         self.closing = Some(card);
         self.step = self.step.wrapping_add(1);
@@ -547,7 +623,7 @@ impl UpdatesView {
                 let asking = view
                     .card
                     .as_ref()
-                    .is_some_and(|card| card.question.is_some());
+                    .is_some_and(|card| card.question().is_some());
                 if asking && level >= CARD_DEPTH {
                     view.keep_tray(false, cx);
                 } else if asking {
@@ -564,12 +640,8 @@ impl UpdatesView {
         let Some(card) = &self.card else {
             return;
         };
-        let total = self.card_rows(card).len();
-        let Some(card) = self
-            .card
-            .as_mut()
-            .filter(|card| card.builds.is_some() && card.trying.is_none() && total > 0)
-        else {
+        let total = self.card_len(card);
+        let Some(card) = self.card.as_mut().filter(|card| card.ready() && total > 0) else {
             return;
         };
         let indices = (0..total).collect::<Vec<_>>();
@@ -579,14 +651,14 @@ impl UpdatesView {
     }
 
     fn choose(&mut self, cx: &mut Context<Self>) {
-        let Some(card) = self
-            .card
-            .as_ref()
-            .filter(|card| card.builds.is_some() && card.trying.is_none())
-        else {
+        let Some(card) = self.card.as_ref().filter(|card| card.ready()) else {
             return;
         };
         if self.pending {
+            return;
+        }
+        if matches!(card.kind, CardKind::Plugins) {
+            self.choose_plugin(cx);
             return;
         }
         let action = self
@@ -595,8 +667,8 @@ impl UpdatesView {
             .and_then(|row| row.action.clone());
         match action {
             Some(RowAction::TryPullRequest(number)) => {
-                if let Some(card) = self.card.as_mut() {
-                    card.trying = Some(number);
+                if let Some(builds) = self.card.as_mut().and_then(Card::builds_mut) {
+                    builds.trying = Some(number);
                 }
                 self.run_action(RowAction::TryPullRequest(number), cx);
             }
@@ -605,6 +677,19 @@ impl UpdatesView {
                 self.leave(cx);
             }
             None => self.leave(cx),
+        }
+    }
+
+    fn choose_plugin(&mut self, cx: &mut Context<Self>) {
+        let Some(selected) = self.card.as_ref().map(|card| card.selected) else {
+            return;
+        };
+        let action = self
+            .plugin_rows()
+            .get(selected)
+            .and_then(|row| row.action.clone());
+        if let Some(action) = action {
+            self.run_action(action, cx);
         }
     }
 
@@ -625,7 +710,7 @@ impl UpdatesView {
     }
 
     fn move_selection(&mut self, direction: isize) {
-        let (rows, _) = self.page_rows();
+        let rows = self.page_rows();
         let navigable = navigable(&rows);
         if navigable.is_empty() {
             return;
@@ -654,12 +739,19 @@ impl UpdatesView {
     }
 
     fn activate(&mut self, cx: &mut Context<Self>) {
-        let (rows, _) = self.page_rows();
-        if let Some(PageRow::PullRequestBuild(build)) = rows.get(self.selected) {
-            if build.opens {
-                self.open_card(cx);
+        let rows = self.page_rows();
+        match rows.get(self.selected) {
+            Some(PageRow::PullRequestBuild(build)) => {
+                if build.opens {
+                    self.open_card(cx);
+                }
+                return;
             }
-            return;
+            Some(PageRow::Plugins(_)) => {
+                self.open_plugins_card();
+                return;
+            }
+            _ => {}
         }
         let Some(action) = rows.get(self.selected).and_then(PageRow::action).cloned() else {
             return;
@@ -715,9 +807,9 @@ impl UpdatesView {
     }
 
     fn stop_trying(&mut self) {
-        if let Some(card) = self.card.as_mut() {
-            card.trying = None;
-            if let Some(question) = card.question.as_mut() {
+        if let Some(builds) = self.card.as_mut().and_then(Card::builds_mut) {
+            builds.trying = None;
+            if let Some(question) = builds.question.as_mut() {
                 question.set_busy(None);
             }
         }
@@ -753,7 +845,7 @@ impl UpdatesView {
         if self
             .card
             .as_ref()
-            .is_some_and(|card| card.question.is_some())
+            .is_some_and(|card| card.question().is_some())
         {
             self.on_question_key(key, event.keystroke.key_char.as_deref(), cx);
             cx.notify();
@@ -789,14 +881,14 @@ impl UpdatesView {
         cx.notify();
     }
 
-    fn render_body(&self, rows: &[PageRow], fold: &Fold, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(&self, rows: &[PageRow], cx: &mut Context<Self>) -> AnyElement {
         if self.snapshot.is_none() {
             return settings_busy_message("updates-loading", "Loading updates", kit())
                 .into_any_element();
         }
         let kit = kit();
         let width = deck::body_width(self.body_bounds.get());
-        if let Some(question) = self.card.as_ref().and_then(|card| card.question.as_ref()) {
+        if let Some(question) = self.card.as_ref().and_then(Card::question) {
             return deck::shell(deck::render(
                 kit,
                 self.render_question(question, cx),
@@ -830,7 +922,7 @@ impl UpdatesView {
                 },
             ));
         }
-        let page = settings_page().child(self.render_list(rows, fold, cx));
+        let page = settings_page().child(self.render_list(rows, cx));
         let Some(leaving) = &self.closing else {
             return page.into_any_element();
         };
@@ -863,7 +955,10 @@ impl UpdatesView {
     fn render_card(&self, card: &Card, live: bool, cx: &mut Context<Self>) -> Div {
         let kit = kit();
         let page = settings_page();
-        match &card.builds {
+        let CardKind::Builds(loaded) = &card.kind else {
+            return page.child(self.render_card_list(card, live, cx));
+        };
+        match &loaded.builds {
             None => page.child(settings_busy_message(
                 ("updates-card-loading", usize::from(live)),
                 "Getting pull requests",
@@ -882,8 +977,12 @@ impl UpdatesView {
 
     fn render_card_list(&self, card: &Card, live: bool, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.card_rows(card);
+        let plugins = match card.kind {
+            CardKind::Plugins => self.plugin_rows(),
+            CardKind::Builds(_) => Vec::new(),
+        };
         let focused = live && self.body_focused;
-        let total = rows.len();
+        let total = rows.len() + plugins.len();
         let range = card.list.visible_range(total);
         let mut list = settings_list()
             .id(("updates-card-list", usize::from(live)))
@@ -895,16 +994,20 @@ impl UpdatesView {
                     cx.notify();
                 }),
             );
-        let getting = card.trying.map(RowAction::TryPullRequest);
+        let getting = card.trying().map(RowAction::TryPullRequest);
         for index in range.clone() {
             let selected = live && card.selected == index;
+            if let Some(plugin) = plugins.get(index) {
+                list = list.child(self.render_plugin_row(index, plugin, selected, focused, cx));
+                continue;
+            }
             let spins = live && getting.is_some() && rows[index].action == getting;
             list = list.child(self.render_card_row(
                 index,
                 &rows[index],
                 selected,
                 focused,
-                card.trying.filter(|_| spins),
+                card.trying().filter(|_| spins),
                 cx,
             ));
         }
@@ -949,7 +1052,7 @@ impl UpdatesView {
                 if !event.standard_click() {
                     return;
                 }
-                let Some(card) = this.card.as_mut().filter(|card| card.trying.is_none()) else {
+                let Some(card) = this.card.as_mut().filter(|card| card.ready()) else {
                     return;
                 };
                 card.selected = index;
@@ -978,6 +1081,78 @@ impl UpdatesView {
                         )
                     })),
             )
+            .into_any_element()
+    }
+
+    fn render_plugin_row(
+        &self,
+        index: usize,
+        target: &TargetRow,
+        selected: bool,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.target_row(
+            &PLUGIN_TARGET,
+            index,
+            target,
+            selected,
+            focused,
+            cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if !event.standard_click() {
+                    return;
+                }
+                if let Some(card) = this.card.as_mut() {
+                    card.selected = index;
+                    card.list.selected = index;
+                }
+                this.choose_plugin(cx);
+                cx.notify();
+            }),
+        )
+    }
+
+    fn render_plugins(
+        &self,
+        index: usize,
+        plugins: &PluginsRow,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let kit = kit();
+        let selected = self.selected == index;
+        let ground = RowGround::of(selected, self.body_focused);
+        SettingsRow::setting(("updates-plugins", index), kit)
+            .selected(selected, self.body_focused)
+            .attention(plugins.attention)
+            .opens(true)
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if event.standard_click() {
+                    this.select_row(index, Selection::Plugins, cx);
+                }
+            }))
+            .child(settings_label_group(
+                PLUGINS_TITLE,
+                Some(plugins.description.clone().into()),
+                ground,
+                kit,
+            ))
+            .child(
+                settings_value_group()
+                    .children(plugins.spinner.then(|| {
+                        settings_connection_spinner(
+                            ("updates-plugins-spinner", index),
+                            self.connection(),
+                            kit,
+                        )
+                    }))
+                    .child(settings_tag(
+                        plugins.value.clone(),
+                        value_tone(plugins.tone),
+                        ground,
+                        kit,
+                    )),
+            )
+            .child(deck::bounds_recorder(Rc::clone(&self.row_bounds), index))
             .into_any_element()
     }
 
@@ -1020,7 +1195,7 @@ impl UpdatesView {
             .into_any_element()
     }
 
-    fn render_list(&self, rows: &[PageRow], fold: &Fold, cx: &mut Context<Self>) -> AnyElement {
+    fn render_list(&self, rows: &[PageRow], cx: &mut Context<Self>) -> AnyElement {
         let total = rows.len();
         let mut list = settings_list()
             .id("updates-list")
@@ -1044,9 +1219,6 @@ impl UpdatesView {
         for index in range.clone() {
             let current = self.body_focused && cursor_group == Some(index);
             list = list.child(self.render_row(index, &rows[index], current, cx));
-            if let Some((_, text)) = fold.as_ref().filter(|(at, _)| *at == index) {
-                list = list.child(self.render_fold(text));
-            }
         }
         list = list.child(self.list_height.recorder(cx.weak_entity()));
         list = list.child(kit().scroll_cue(
@@ -1057,7 +1229,7 @@ impl UpdatesView {
                 total,
                 cx.listener(move |view: &mut Self, at: &f32, _, cx| {
                     view.list.seek(*at, total);
-                    let (rows, _) = view.page_rows();
+                    let rows = view.page_rows();
                     let navigable = navigable(&rows);
                     if !navigable.is_empty() {
                         let position = nearest_navigable(&navigable, view.list.selected);
@@ -1069,21 +1241,6 @@ impl UpdatesView {
             kit().grounds.pane,
         ));
         list.into_any_element()
-    }
-
-    fn render_fold(&self, text: &str) -> Div {
-        let kit = kit();
-        div()
-            .flex_none()
-            .h(px(qol_theme::HEIGHT_CONTROL))
-            .flex()
-            .items_center()
-            .px(px(qol_theme::SPACE_INSET))
-            .child(settings_description(
-                text.to_string(),
-                RowGround::of(false, self.body_focused),
-                kit,
-            ))
     }
 
     fn render_row(
@@ -1104,20 +1261,7 @@ impl UpdatesView {
             PageRow::PullRequestBuild(build) => self.render_build(index, build, cx),
             PageRow::Check(target) => self.render_target(index, target, Selection::Check, cx),
             PageRow::Host(target) => self.render_target(index, target, Selection::Host, cx),
-            PageRow::Plugin(target) => {
-                let selection = Selection::Plugin(target.id.clone());
-                let row = self.render_target(index, target, selection, cx);
-                let opacity = self.row_opacity(&target.id);
-                if opacity < 1.0 {
-                    div()
-                        .w_full()
-                        .opacity(opacity)
-                        .child(row)
-                        .into_any_element()
-                } else {
-                    row
-                }
-            }
+            PageRow::Plugins(plugins) => self.render_plugins(index, plugins, cx),
         }
     }
 
@@ -1186,16 +1330,35 @@ impl UpdatesView {
         selection: Selection,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let kit = kit();
-        let ground = RowGround::of(self.selected == index, self.body_focused);
-        let row = SettingsRow::setting(("updates-target", index), kit)
-            .selected(self.selected == index, self.body_focused)
-            .attention(target.attention)
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+        self.target_row(
+            &PAGE_TARGET,
+            index,
+            target,
+            self.selected == index,
+            self.body_focused,
+            cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.standard_click() {
                     this.select_row(index, selection.clone(), cx);
                 }
-            }));
+            }),
+        )
+    }
+
+    fn target_row(
+        &self,
+        ids: &TargetIds,
+        index: usize,
+        target: &TargetRow,
+        selected: bool,
+        focused: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let kit = kit();
+        let ground = RowGround::of(selected, focused);
+        let row = SettingsRow::setting((ids.row, index), kit)
+            .selected(selected, focused)
+            .attention(target.attention)
+            .on_click(on_click);
         row.child(settings_label_group(
             target.name.clone(),
             target.description.clone().map(Into::into),
@@ -1205,11 +1368,7 @@ impl UpdatesView {
         .child(
             settings_value_group()
                 .children(target.spinner.then(|| {
-                    settings_connection_spinner(
-                        ("updates-target-spinner", index),
-                        self.connection(),
-                        kit,
-                    )
+                    settings_connection_spinner((ids.spinner, index), self.connection(), kit)
                 }))
                 .child(settings_tag(
                     target.value.clone(),
@@ -1219,7 +1378,7 @@ impl UpdatesView {
                 ))
                 .children(target.action_label.map(|verb| {
                     settings_action_word(
-                        ("updates-target-action", index),
+                        (ids.action, index),
                         verb.to_lowercase(),
                         false,
                         ground,
@@ -1241,11 +1400,17 @@ impl CustomSettingsBreadcrumbs for UpdatesView {
         let Some(card) = &self.card else {
             return Vec::new();
         };
-        let asking = card
-            .question
-            .as_ref()
-            .map(|question| question.title().as_str());
-        [Some(pull_request_build::TITLE), asking]
+        let (title, asking) = match &card.kind {
+            CardKind::Builds(builds) => (
+                pull_request_build::TITLE,
+                builds
+                    .question
+                    .as_ref()
+                    .map(|question| question.title().as_str()),
+            ),
+            CardKind::Plugins => (PLUGINS_TITLE, None),
+        };
+        [Some(title), asking]
             .into_iter()
             .flatten()
             .filter_map(|label| SettingsDestination::new(label).ok())
@@ -1253,10 +1418,10 @@ impl CustomSettingsBreadcrumbs for UpdatesView {
     }
 
     fn settings_hints(&self) -> Option<CustomHints> {
-        if let Some(question) = self.card.as_ref().and_then(|card| card.question.as_ref()) {
+        if let Some(question) = self.card.as_ref().and_then(Card::question) {
             return Some(question.hints());
         }
-        if let Some(number) = self.card.as_ref().and_then(|card| card.trying) {
+        if let Some(number) = self.card.as_ref().and_then(Card::trying) {
             return Some(CustomHints {
                 left: vec![SettingsHint::busy(format!("getting #{number}"))],
                 right: vec![SettingsHint::new(Key::ESC, "back")],
@@ -1264,11 +1429,20 @@ impl CustomSettingsBreadcrumbs for UpdatesView {
         }
         if let Some(card) = &self.card {
             let mut left = Vec::new();
-            let verb = self
-                .card_rows(card)
-                .get(card.selected)
-                .and_then(|row| row.verb)
-                .filter(|_| card.builds.is_some());
+            let verb: Option<String> = match &card.kind {
+                CardKind::Builds(builds) => self
+                    .card_rows(card)
+                    .get(card.selected)
+                    .and_then(|row| row.verb)
+                    .filter(|_| builds.builds.is_some())
+                    .map(str::to_string),
+                CardKind::Plugins => self
+                    .plugin_rows()
+                    .get(card.selected)
+                    .filter(|row| row.action.is_some())
+                    .and_then(|row| row.action_label)
+                    .map(str::to_lowercase),
+            };
             if let Some(verb) = verb {
                 left.push(SettingsHint::new(Key::ENTER, verb));
             }
@@ -1278,7 +1452,7 @@ impl CustomSettingsBreadcrumbs for UpdatesView {
                 right: Vec::new(),
             });
         }
-        let (rows, _) = self.page_rows();
+        let rows = self.page_rows();
         let mut left = Vec::new();
         let selected = rows.get(self.selected);
         if let Some(label) = selected.and_then(PageRow::action_label) {
@@ -1311,17 +1485,19 @@ impl Render for UpdatesView {
             self.reload(cx);
         }
         self.last_render = Some(Instant::now());
-        self.forget_faded();
-        let (rows, fold) = self.page_rows();
+        let rows = self.page_rows();
         self.sync_selection(&rows);
         self.list
             .fit_to(&self.list_height, rows.len(), SETTINGS_LIST_GAP, |index| {
-                let folded = fold.as_ref().is_some_and(|(at, _)| *at == index);
-                row_height(&rows[index], folded)
+                row_height(&rows[index])
             });
         if let Some(card) = &self.card {
-            let total = self.card_rows(card).len();
+            let total = self.card_len(card);
             if let Some(card) = self.card.as_mut() {
+                if matches!(card.kind, CardKind::Plugins) {
+                    card.selected = card.selected.min(total.saturating_sub(1));
+                    card.list.selected = card.selected;
+                }
                 card.list
                     .fit_to(&card.list_height, total, SETTINGS_LIST_GAP, |_| {
                         qol_theme::HEIGHT_SETTING_ROW
@@ -1350,47 +1526,26 @@ impl Render for UpdatesView {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .child(ActivityAnimation::new(
-                        "qol-native-updates-fade",
-                        self.fading(),
-                        self.render_body(&rows, &fold, cx),
-                    )),
+                    .child(self.render_body(&rows, cx)),
             )
     }
 }
 
-fn row_height(row: &PageRow, folded: bool) -> f32 {
-    let height = match row {
+fn row_height(row: &PageRow) -> f32 {
+    match row {
         PageRow::Header { .. } => SettingsGroupHeader::height_with_detail(),
         PageRow::Summary(_)
         | PageRow::Check(_)
         | PageRow::Host(_)
-        | PageRow::Plugin(_)
+        | PageRow::Plugins(_)
         | PageRow::PullRequestBuild(_) => qol_theme::HEIGHT_SETTING_ROW,
-    };
-    match folded {
-        true => height + SETTINGS_LIST_GAP + qol_theme::HEIGHT_CONTROL,
-        false => height,
     }
 }
 
-fn fade_opacity(elapsed: Duration, moving: bool) -> f32 {
-    if elapsed <= qol_theme::STAY_BRIEF {
-        return 1.0;
-    }
-    let fade = qol_theme::Motion::FADE;
-    let fading = elapsed - qol_theme::STAY_BRIEF;
-    1.0 - qol_gpui::motion::ease_when(
-        fade,
-        fading.as_secs_f32() / fade.duration.as_secs_f32(),
-        moving,
-    )
-}
-
-fn finished(state: TargetState) -> bool {
+fn has_update_work(state: TargetState) -> bool {
     matches!(
         state,
-        TargetState::UpToDate | TargetState::Unchecked | TargetState::DevLinked
+        TargetState::Available | TargetState::Queued | TargetState::Updating | TargetState::Failed
     )
 }
 
@@ -1430,58 +1585,43 @@ fn value_tone(tone: ValueTone) -> SettingsValueTone {
 #[cfg(test)]
 mod tests {
     use super::super::model::{Summary, TargetRow, TargetState, UpdatesSnapshot, ValueTone};
-    use super::{
-        fade_opacity, finished, navigable, nearest_navigable, rows_for, PageRow, Selection,
-    };
-    use std::collections::BTreeSet;
-    use std::time::Duration;
+    use super::{has_update_work, navigable, nearest_navigable, rows_for, PageRow, Selection};
 
-    fn snapshot(can_try_pull_requests: bool) -> UpdatesSnapshot {
-        let target = |id: &str, state: &str| {
-            format!(
-                r#"{{"id":"{id}","name":"{id}","current":"1.0.0","latest":"1.1.0","state":"{state}"}}"#
-            )
-        };
+    fn target_json(id: &str, state: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","name":"{id}","current":"1.0.0","latest":"1.1.0","state":"{state}"}}"#
+        )
+    }
+
+    fn snapshot_with(states: &[&str], can_try_pull_requests: bool) -> UpdatesSnapshot {
+        let plugins = states
+            .iter()
+            .enumerate()
+            .map(|(index, state)| target_json(&format!("plugin-{index}"), state))
+            .collect::<Vec<_>>()
+            .join(",");
         serde_json::from_str(&format!(
-            r#"{{"checking":false,"checks_enabled":true,"running":false,"last_checked_secs":60,"can_try_pull_requests":{can_try_pull_requests},"host":{},"plugins":[{},{}]}}"#,
-            target("qol-tray", "up_to_date"),
-            target("launcher", "available"),
-            target("lights", "up_to_date"),
+            r#"{{"checking":false,"checks_enabled":true,"running":false,"last_checked_secs":60,"can_try_pull_requests":{can_try_pull_requests},"host":{},"plugins":[{plugins}]}}"#,
+            target_json("qol-tray", "up_to_date"),
         ))
         .unwrap()
     }
 
+    fn snapshot(can_try_pull_requests: bool) -> UpdatesSnapshot {
+        snapshot_with(&["available", "up_to_date"], can_try_pull_requests)
+    }
+
     #[test]
     fn the_development_rows_follow_the_plugins_only_while_the_flag_is_on() {
-        let (off, off_fold) = rows_for(&snapshot(false), &BTreeSet::new());
-        let (on, on_fold) = rows_for(&snapshot(true), &BTreeSet::new());
+        let off = rows_for(&snapshot(false));
+        let on = rows_for(&snapshot(true));
         assert_eq!(on.len(), off.len() + 2);
-        assert!(matches!(off.last(), Some(PageRow::Plugin(row)) if row.id == "launcher"));
+        assert!(matches!(off.last(), Some(PageRow::Plugins(_))));
         assert!(matches!(
             &on[off.len()],
             PageRow::Header { title, .. } if title == "Development"
         ));
         assert!(matches!(on.last(), Some(PageRow::PullRequestBuild(_))));
-        let anchor = off.len() - 1;
-        assert_eq!(off_fold.as_ref().map(|fold| fold.0), Some(anchor));
-        assert_eq!(on_fold, off_fold);
-    }
-
-    #[test]
-    fn only_rows_with_nothing_left_to_do_count_as_finished() {
-        let cases = [
-            (TargetState::UpToDate, true),
-            (TargetState::Unchecked, true),
-            (TargetState::DevLinked, true),
-            (TargetState::Available, false),
-            (TargetState::Queued, false),
-            (TargetState::Updating, false),
-            (TargetState::Failed, false),
-            (TargetState::Trial, false),
-        ];
-        for (state, expected) in cases {
-            assert_eq!(finished(state), expected, "state: {state:?}");
-        }
     }
 
     fn summary() -> Summary {
@@ -1510,29 +1650,46 @@ mod tests {
     }
 
     #[test]
-    fn finished_row_holds_then_fades_out() {
-        let cases = [
-            (0, 1.0),
-            (4000, 1.0),
-            (4500, 0.03125),
-            (5000, 0.0),
-            (9000, 0.0),
-        ];
-        for (millis, expected) in cases {
-            let opacity = fade_opacity(Duration::from_millis(millis), true);
-            assert!(
-                (opacity - expected).abs() < 0.001,
-                "{millis} ms gave {opacity}"
-            );
+    fn the_plugins_stay_one_row_however_many_are_installed() {
+        for states in [vec![], vec!["available"], vec!["trial"; 23]] {
+            let rows = rows_for(&snapshot_with(&states, false));
+            let count = rows
+                .iter()
+                .filter(|row| matches!(row, PageRow::Plugins(_)))
+                .count();
+            assert_eq!(count, 1, "{} plugins", states.len());
         }
     }
 
     #[test]
-    fn finished_row_holds_then_vanishes_without_motion() {
-        let cases = [(0, 1.0), (4000, 1.0), (4001, 0.0), (9000, 0.0)];
-        for (millis, expected) in cases {
-            let opacity = fade_opacity(Duration::from_millis(millis), false);
-            assert_eq!(opacity, expected, "{millis} ms");
+    fn the_plugins_row_navigates_and_opens() {
+        let rows = rows_for(&snapshot_with(&["trial"; 23], true));
+        let navigable = navigable(&rows);
+        assert!(navigable
+            .iter()
+            .any(|(_, selection)| *selection == Selection::Plugins));
+        let row = rows
+            .iter()
+            .find(|row| matches!(row, PageRow::Plugins(_)))
+            .unwrap();
+        assert_eq!(row.action_label(), Some("open"));
+        assert_eq!(row.action(), None);
+    }
+
+    #[test]
+    fn only_rows_with_update_work_are_remembered_for_the_visit() {
+        let cases = [
+            (TargetState::UpToDate, false),
+            (TargetState::Unchecked, false),
+            (TargetState::DevLinked, false),
+            (TargetState::Trial, false),
+            (TargetState::Available, true),
+            (TargetState::Queued, true),
+            (TargetState::Updating, true),
+            (TargetState::Failed, true),
+        ];
+        for (state, expected) in cases {
+            assert_eq!(has_update_work(state), expected, "state: {state:?}");
         }
     }
 
@@ -1572,7 +1729,7 @@ mod tests {
     fn nearest_navigable_keeps_the_cursor_close_when_a_row_disappears() {
         let navigable = [
             (2usize, Selection::Summary),
-            (5, Selection::Plugin("bt".to_string())),
+            (5, Selection::Plugins),
             (9, Selection::Host),
         ];
         let cases = [(0, 0), (2, 0), (3, 1), (5, 1), (8, 2), (40, 2)];
