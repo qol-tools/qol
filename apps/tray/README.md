@@ -13,7 +13,7 @@ cargo setup
 qol install
 ```
 
-Run `qol-tray`, click the tray icon to open the UI at `http://127.0.0.1:42700`, and install plugins from the store.
+Run `qol-tray`, open Settings from its tray icon, and install plugins on the Plugins page.
 
 ## About
 
