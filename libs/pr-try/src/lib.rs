@@ -209,7 +209,7 @@ pub fn try_build(
             added::install(&addition, places, &mut state, &places.state)?;
             let loaded = match tray_starts {
                 Some(starts) => starts.to_string(),
-                None => started_by_reload(host, &plugin.id),
+                None => started_by_reload(host, &plugin.id)?,
             };
             host.say(&format!(
                 "  {} {}: installed as a new plugin; {loaded}",
@@ -416,12 +416,16 @@ fn remove_added(
     Ok(())
 }
 
-fn started_by_reload(host: &mut dyn Host, id: &str) -> String {
-    match host.reload_plugin(id) {
-        Ok(true) => TRAY_STARTED_IT.to_string(),
-        Ok(false) => RESTART_TO_START.to_string(),
-        Err(error) => format!("the tray could not load it: {error:#}"),
+fn started_by_reload(host: &mut dyn Host, id: &str) -> Result<String> {
+    let started = host.reload_plugin(id).with_context(|| {
+        format!("{id} was installed but the tray could not load it. Retry or turn off the build.")
+    })?;
+    Ok(if started {
+        TRAY_STARTED_IT
+    } else {
+        RESTART_TO_START
     }
+    .to_string())
 }
 
 fn put_back_tray(

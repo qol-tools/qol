@@ -37,12 +37,13 @@ pub struct TryRecord {
     pub installed_tray: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct SwappedPlugin {
     pub id: String,
     pub target: PathBuf,
+    #[serde(alias = "reserved_backup")]
     pub backup: PathBuf,
-    #[serde(default, skip_serializing_if = "SwapKind::is_replaced")]
+    #[serde(default)]
     pub kind: SwapKind,
 }
 
@@ -54,9 +55,27 @@ pub enum SwapKind {
     Added,
 }
 
-impl SwapKind {
-    pub fn is_replaced(&self) -> bool {
-        *self == Self::Replaced
+impl Serialize for SwappedPlugin {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+
+        let mut record = serializer.serialize_struct(
+            "SwappedPlugin",
+            match self.kind {
+                SwapKind::Replaced => 3,
+                SwapKind::Added => 4,
+            },
+        )?;
+        record.serialize_field("id", &self.id)?;
+        record.serialize_field("target", &self.target)?;
+        match self.kind {
+            SwapKind::Replaced => record.serialize_field("backup", &self.backup)?,
+            SwapKind::Added => {
+                record.serialize_field("reserved_backup", &self.backup)?;
+                record.serialize_field("kind", &self.kind)?;
+            }
+        }
+        record.end()
     }
 }
 
@@ -169,7 +188,23 @@ mod tests {
         );
         let added = serde_json::to_string(&swapped(SwapKind::Added)).unwrap();
         assert!(added.ends_with(r#","kind":"added"}"#), "{added}");
-        for (text, kind) in [(replaced, SwapKind::Replaced), (added, SwapKind::Added)] {
+        #[derive(serde::Deserialize)]
+        struct LegacySwap {
+            backup: PathBuf,
+        }
+        assert_eq!(
+            serde_json::from_str::<LegacySwap>(&replaced)
+                .unwrap()
+                .backup,
+            PathBuf::from("/b/qol-demo")
+        );
+        assert!(serde_json::from_str::<LegacySwap>(&added).is_err());
+        let previous = added.replace("reserved_backup", "backup");
+        for (text, kind) in [
+            (replaced, SwapKind::Replaced),
+            (added, SwapKind::Added),
+            (previous, SwapKind::Added),
+        ] {
             assert_eq!(
                 serde_json::from_str::<SwappedPlugin>(&text).unwrap(),
                 swapped(kind),

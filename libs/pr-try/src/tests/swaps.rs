@@ -76,6 +76,7 @@ struct Recorder {
     hand_over_fails: bool,
     tray_already_runs: bool,
     reloads: bool,
+    fail_reload: bool,
     reloaded: Vec<String>,
 }
 
@@ -126,6 +127,9 @@ impl Host for Recorder {
     }
 
     fn reload_plugin(&mut self, id: &str) -> Result<bool> {
+        if self.fail_reload {
+            anyhow::bail!("plugin refused to load");
+        }
         self.reloaded.push(id.to_string());
         Ok(self.reloads)
     }
@@ -545,6 +549,7 @@ const NEW: &str = "qol-new";
 const NEW_LINE: &str = "  qol-new 0.1.0: installed as a new plugin; ";
 
 struct Adds {
+    tray: bool,
     plugin_toml: bool,
 }
 
@@ -552,7 +557,7 @@ impl Source for Adds {
     fn pull_request(&self, number: u64) -> Result<PullRequest> {
         Fake {
             number,
-            tray: false,
+            tray: self.tray,
         }
         .pull_request(number)
     }
@@ -560,7 +565,7 @@ impl Source for Adds {
     fn live_test_runs(&self, pull: &PullRequest) -> Result<Vec<Run>> {
         Fake {
             number: 412,
-            tray: false,
+            tray: self.tray,
         }
         .live_test_runs(pull)
     }
@@ -572,7 +577,7 @@ impl Source for Adds {
     fn download(&self, run: &Run, artifact: &str, dir: &Path) -> Result<()> {
         Fake {
             number: 412,
-            tray: false,
+            tray: self.tray,
         }
         .download(run, artifact, dir)?;
         let path = dir.join("manifest.json");
@@ -635,13 +640,58 @@ fn new_folder(at: &Machine) -> PathBuf {
 
 fn try_adding(at: &Machine, host: &mut Recorder, plugin_toml: bool) -> Tried {
     try_build(
-        &Adds { plugin_toml },
+        &Adds {
+            plugin_toml,
+            tray: false,
+        },
         host,
         tried(412, true),
         host_build().unwrap(),
         &at.places,
     )
     .unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_added_plugin_and_tray_are_restored_together_and_legacy_off_cannot_consume_the_record() {
+    #[derive(serde::Deserialize)]
+    struct LegacyRecord {
+        #[serde(rename = "plugins")]
+        _plugins: Vec<LegacyPlugin>,
+    }
+    #[derive(serde::Deserialize)]
+    struct LegacyPlugin {
+        #[serde(rename = "backup")]
+        _backup: PathBuf,
+    }
+
+    let at = machine();
+    let config = listing(&at);
+    let mut host = Recorder::default();
+    let source = Adds {
+        plugin_toml: true,
+        tray: true,
+    };
+    try_build(
+        &source,
+        &mut host,
+        tried(412, false),
+        host_build().unwrap(),
+        &at.places,
+    )
+    .unwrap();
+    let record = fs::read(&at.places.state).unwrap();
+    assert!(serde_json::from_slice::<LegacyRecord>(&record).is_err());
+    assert!(State::load(&at.places.state).unwrap().tray.is_some());
+    assert_eq!(listed(&config), [NEW]);
+    assert_eq!(
+        turn_off(&mut host, &at.places).unwrap(),
+        [PLUGIN, TRAY_BINARY]
+    );
+    assert!(!new_folder(&at).exists());
+    assert!(listed(&config).is_empty());
+    assert!(!at.places.state.exists());
 }
 
 #[test]
@@ -698,6 +748,33 @@ fn a_plugin_the_pull_request_adds_is_installed_and_off_removes_only_its_files() 
     assert!(!at.places.state.exists());
     let removed = format!("  {NEW}: removed; {RESTART_TO_STOP}");
     assert!(host.lines.contains(&removed), "{:?}", host.lines);
+}
+
+#[test]
+fn a_reload_failure_is_reported_and_off_can_still_clean_up() {
+    let at = machine();
+    let config = listing(&at);
+    let mut host = Recorder {
+        fail_reload: true,
+        ..Recorder::default()
+    };
+    let source = Adds {
+        plugin_toml: true,
+        tray: false,
+    };
+    let error = try_build(
+        &source,
+        &mut host,
+        tried(412, true),
+        host_build().unwrap(),
+        &at.places,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("could not load"));
+    host.fail_reload = false;
+    turn_off(&mut host, &at.places).unwrap();
+    assert!(listed(&config).is_empty());
+    assert!(!new_folder(&at).exists());
 }
 
 #[test]
