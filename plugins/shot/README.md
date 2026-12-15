@@ -1,6 +1,6 @@
 <div align="center">
 
-# QoL Shot
+# Shot
 
 A [QoL Tray](../../apps/tray) plugin for screenshots and screen recordings.
 

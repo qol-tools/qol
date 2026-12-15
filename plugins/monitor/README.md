@@ -1,6 +1,6 @@
 <div align="center">
 
-# Monitor Plugin
+# Display
 
 Display brightness, gamma, and mode control for [QoL Tray](../../apps/tray).
 

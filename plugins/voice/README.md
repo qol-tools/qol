@@ -1,6 +1,6 @@
 <div align="center">
 
-# QoL Voice
+# Voice
 
 An interruptible speech interaction plugin for [QoL Tray](../../apps/tray).
 
