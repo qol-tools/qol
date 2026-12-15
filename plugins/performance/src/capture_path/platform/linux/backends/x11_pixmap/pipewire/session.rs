@@ -430,6 +430,9 @@ impl Session {
         }
         if let Some(format) = self.shared.format.take() {
             self.answer(&format, wakeups)?;
+            if let Some(fault) = self.shared.fault.take() {
+                return Err(fault);
+            }
         }
         for change in self.shared.states.take() {
             match flow.apply(change) {
@@ -492,11 +495,10 @@ impl Session {
         let Some(buffer) = (unsafe { raw.as_mut() }) else {
             return Ok(Tick::NoBuffer);
         };
-        if let Some(index) = slot_of(buffer) {
-            let slot = self.shared.capture.borrow_mut().fill(index)?;
-            finish_frame(buffer, slot.offset, self.shared.layout.get(), self.sequence);
-            self.sequence += 1;
-        }
+        let index = slot_of(buffer).ok_or(StreamError::NoDataPlane)?;
+        let slot = self.shared.capture.borrow_mut().fill(index)?;
+        finish_frame(buffer, slot.offset, self.shared.layout.get(), self.sequence);
+        self.sequence += 1;
         // SAFETY: the buffer was dequeued from this stream above.
         let queued = unsafe { (self.api.stream_queue_buffer)(self.stream, raw) };
         if queued < 0 {
@@ -505,10 +507,8 @@ impl Session {
                 code: queued,
             });
         }
-        if self.sequence > 0 {
-            if let Some(trace) = self.first_buffer.take() {
-                trace.mark("first_buffer");
-            }
+        if let Some(trace) = self.first_buffer.take() {
+            trace.mark("first_buffer");
         }
         // SAFETY: the stream is live.
         if unsafe { (self.api.stream_is_driving)(self.stream) } {
@@ -585,6 +585,82 @@ impl Aligned {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_valid_plane_gets_a_slot_and_frame_metadata() {
+        use super::super::ffi::{SpaBuffer, SpaChunk, SpaData, SpaMeta};
+        use std::ptr::null_mut;
+
+        let mut chunk = SpaChunk {
+            offset: 0,
+            size: 0,
+            stride: 0,
+            flags: 1,
+        };
+        let mut plane = SpaData {
+            kind: 0,
+            flags: 1,
+            fd: -1,
+            mapoffset: 0,
+            maxsize: 0,
+            data: null_mut(),
+            chunk: &mut chunk,
+        };
+        let mut header = SpaMetaHeader {
+            flags: 1,
+            offset: 0,
+            pts: 0,
+            dts_offset: 1,
+            seq: 0,
+        };
+        let mut meta = SpaMeta {
+            kind: META_HEADER,
+            size: 1,
+            data: std::ptr::from_mut(&mut header).cast(),
+        };
+        let mut spa = SpaBuffer {
+            n_metas: 1,
+            n_datas: 0,
+            metas: &mut meta,
+            datas: &mut plane,
+        };
+        let mut buffer = PwBuffer {
+            buffer: &mut spa,
+            user_data: null_mut(),
+            size: 0,
+            requested: 0,
+            time: 0,
+        };
+        let slot = FrameSlot {
+            index: 0,
+            fd: 7,
+            offset: 4,
+        };
+        let layout = FrameLayout {
+            width: 3,
+            height: 2,
+            stride: 16,
+            modifier: 0,
+        };
+        assert!(!hand_out(&mut buffer, slot, layout));
+        assert_eq!(slot_of(&buffer), None);
+        spa.n_datas = 1;
+        buffer.buffer = &mut spa;
+        assert!(hand_out(&mut buffer, slot, layout));
+        assert_eq!(slot_of(&buffer), Some(0));
+        assert_eq!((plane.kind, plane.fd, plane.maxsize), (DATA_DMABUF, 7, 32));
+        finish_frame(&mut buffer, 8, layout, 42);
+        assert_eq!(header.seq, 0);
+        assert_eq!(
+            (chunk.offset, chunk.stride, chunk.size, chunk.flags),
+            (8, 16, 32, 0)
+        );
+        meta.size = std::mem::size_of::<SpaMetaHeader>() as u32;
+        spa.metas = &mut meta;
+        buffer.buffer = &mut spa;
+        finish_frame(&mut buffer, 12, layout, 43);
+        assert_eq!((header.seq, header.flags, header.dts_offset), (43, 0, 0));
+    }
 
     #[test]
     fn aligned_pods_keep_every_byte_in_order() {

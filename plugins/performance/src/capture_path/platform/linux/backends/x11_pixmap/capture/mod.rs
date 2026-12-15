@@ -56,6 +56,7 @@ pub(crate) struct FrameSlot {
 pub(crate) enum CaptureError {
     Load(LoadError),
     NoDisplay,
+    CursorAllocation,
     MonitorNotFound {
         connector: String,
         connected: Vec<String>,
@@ -98,6 +99,7 @@ impl fmt::Display for CaptureError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Load(error) => write!(formatter, "{error}"),
+            Self::CursorAllocation => formatter.write_str("the X cursor image could not be allocated"),
             Self::NoDisplay => formatter.write_str("the X display cannot be opened"),
             Self::MonitorNotFound {
                 connector,
@@ -380,6 +382,7 @@ mod tests {
                 CaptureError::Load(LoadError::Missing(c"libEGL.so.1")),
                 "libEGL.so.1 is not installed",
             ),
+            (CaptureError::CursorAllocation, "the X cursor image could not be allocated"),
             (CaptureError::NoDisplay, "the X display cannot be opened"),
             (
                 CaptureError::MonitorNotFound {

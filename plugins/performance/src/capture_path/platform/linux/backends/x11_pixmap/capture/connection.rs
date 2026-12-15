@@ -452,6 +452,10 @@ impl Connection {
         let pixmap = self.create_pixmap(cursor.width, cursor.height, xlib::ARGB_DEPTH);
         // SAFETY: the pixmap was just created on this display; no values are passed with a zero mask.
         let gc = unsafe { (self.xlib.create_gc)(self.display(), pixmap, 0, std::ptr::null_mut()) };
+        if gc.is_null() {
+            self.free_pixmap(pixmap);
+            return Err(CaptureError::CursorAllocation);
+        }
         // SAFETY: the display is open.
         let screen = unsafe { (self.xlib.default_screen)(self.display()) };
         // SAFETY: the screen number came from this display.
@@ -472,25 +476,28 @@ impl Connection {
                 0,
             )
         };
-        if !image.is_null() {
-            // SAFETY: the image describes the buffer above, and pixmap and gc belong to this display.
-            unsafe {
-                (self.xlib.put_image)(
-                    self.display(),
-                    pixmap,
-                    gc,
-                    image,
-                    0,
-                    0,
-                    0,
-                    0,
-                    cursor.width,
-                    cursor.height,
-                )
-            };
-            // SAFETY: XFree releases only the image header, leaving the Rust-owned pixels alone.
-            unsafe { (self.xlib.free)(image) };
+        if image.is_null() {
+            self.free_gc(gc);
+            self.free_pixmap(pixmap);
+            return Err(CaptureError::CursorAllocation);
         }
+        // SAFETY: the image describes the buffer above, and pixmap and gc belong to this display.
+        unsafe {
+            (self.xlib.put_image)(
+                self.display(),
+                pixmap,
+                gc,
+                image,
+                0,
+                0,
+                0,
+                0,
+                cursor.width,
+                cursor.height,
+            )
+        };
+        // SAFETY: XFree releases only the image header, leaving the Rust-owned pixels alone.
+        unsafe { (self.xlib.free)(image) };
         self.free_gc(gc);
         let picture = match self.argb_picture(pixmap) {
             Ok(picture) => picture,
