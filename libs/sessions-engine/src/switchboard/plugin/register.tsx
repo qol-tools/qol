@@ -87,8 +87,8 @@ const PROMPT_HOOK_MS = 10_000
 const HOOK_BLOCKED = 'A prompt hook stopped this message.'
 const HOOK_NOTE = '\n\n<system-reminder>\nUserPromptSubmit hook additional context: '
 const IDLE_KEY = 'i'
-const CLOSED_KEY = 'r'
-const SUB_FORK_KEYS = 'abcdefghjklmopqstuvwz'
+const OPEN_PULLS_KEY = 'p'
+const SUB_FORK_KEYS = 'abcdefghjklmoqstuvwz'
 const ITEM_PREFIX = 'item-'
 const NOTE_KEY = 'note'
 const PAGE_INDENT = 5
@@ -120,8 +120,14 @@ const TARGET_BAND = '#1a1b20'
 const FORK_GROUND = '#2f323d'
 const PULL_BAND = '#2b2d35'
 const GOAL_BAND = '#46352f'
-const STRAYS_SHOWN = 3
 const STRAYS_LISTED = 30
+const PULLS_INLINE = 3
+const PULL_CELL = 40
+const PULL_LEAD = '   '
+const FAINT_TEXT = '#7a7a7a'
+const SESSION_LINE = /^Session:\s*([A-Za-z0-9_.-]{1,64})$/
+const CONVENTIONAL_LEAD = /^[A-Za-z]+(?:\([^)]*\))?!?:\s+/
+const LINKED_KEY = /^([A-Za-z0-9_.-]{1,64})\.json$/
 const WRITE_RETRY_MS = 250
 const WRITE_TRIES = 4
 const PULL_NUMBER = /\/pull\/([0-9]{1,10})$/
@@ -261,7 +267,7 @@ const modelsSeen = atom({ plugin: 'qol-switchboard', key: 'modelsSeen' } as cons
 const forkStates = atom({ plugin: 'qol-switchboard', key: 'forkStates' } as const, {} as Record<string, RunState>)
 const accountList = atom({ plugin: 'qol-switchboard', key: 'accounts' } as const, { switchboard: undefined, newForks: '', accounts: [] } as Accounts)
 const idleShown = atom({ plugin: 'qol-switchboard', key: 'idleShown' } as const, false)
-const closedShown = atom({ plugin: 'qol-switchboard', key: 'closedShown' } as const, false)
+const openPullsShown = atom({ plugin: 'qol-switchboard', key: 'openPullsShown' } as const, false)
 const pages = atom({ plugin: 'qol-switchboard', key: 'pages' } as const, [] as LivePage[])
 const pageCursor = atom({ plugin: 'qol-switchboard', key: 'pageCursor' } as const, '')
 const pageNoting = atom({ plugin: 'qol-switchboard', key: 'pageNoting' } as const, '')
@@ -3379,22 +3385,73 @@ const refreshDetails = ($: EngineInterface, own: readonly Pull[], details: Recor
   }
 }
 
-export const strayPullsOf = (listed: unknown, at: number): StrayPull[] =>
+export const sessionLineOf = (body: unknown): string | undefined => (typeof body === 'string' ? SESSION_LINE.exec(body.trim().split(/\r?\n/).pop()?.trim() ?? '')?.[1] : undefined)
+
+export const pullName = (title: string | undefined): string => (title ?? '').replace(CONVENTIONAL_LEAD, '')
+
+export type OpenPullKind = 'failing' | 'open' | 'merging' | 'draft'
+
+export const openPullKind = (detail: PullDetail): OpenPullKind => (detail.failed > 0 ? 'failing' : detail.merge === 'queued' ? 'merging' : detail.state === 'draft' ? 'draft' : 'open')
+
+const OPEN_PULL_RANK: Record<OpenPullKind, number> = { failing: 0, open: 1, merging: 2, draft: 3 }
+
+export const openPullsOrder = (a: StrayPull, b: StrayPull): number => OPEN_PULL_RANK[openPullKind(a.detail)] - OPEN_PULL_RANK[openPullKind(b.detail)] || a.number - b.number
+
+export const strayPullsOf = (listed: unknown, at: number, queued: readonly number[] = [], linked: Record<string, string> = {}): StrayPull[] =>
   (Array.isArray(listed) ? listed : []).flatMap((row: unknown) => {
     if (typeof row !== 'object' || row === null) return []
     const one = row as Record<string, unknown>
-    const detail = pullDetailOf(one, '', at)
+    const detail = pullDetailOf(typeof one.number === 'number' && queued.includes(one.number) ? { ...one, isInMergeQueue: true } : one, '', at)
     const login = typeof one.author === 'object' && one.author !== null ? (one.author as Record<string, unknown>).login : undefined
     if (typeof one.url !== 'string' || !PULL_REPO.test(one.url) || typeof one.number !== 'number' || detail === undefined) return []
-    return [{ url: one.url, number: one.number, author: typeof login === 'string' ? login.replace(/^app\//, '') : '', detail }]
+    const session = sessionLineOf(one.body) ?? linked[one.url]
+    return [{ url: one.url, number: one.number, author: typeof login === 'string' ? login.replace(/^app\//, '') : '', ...(session === undefined ? {} : { session }), detail }]
   })
 
 const strayTried = new Map<string, number>()
 
+const QUEUED_PULLS_QUERY = 'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:100){nodes{number isInMergeQueue}}}}'
+
+const queuedPulls = async ($: EngineInterface, repo: string): Promise<number[]> => {
+  const [owner = '', name = ''] = repo.split('/')
+  const ran = await $.process
+    .run(['gh', 'api', 'graphql', '-f', `query=${QUEUED_PULLS_QUERY}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '--jq', '[.data.repository.pullRequests.nodes[] | select(.isInMergeQueue) | .number]'], { timeoutMs: GH_TIMEOUT_MS })
+    .catch(() => undefined)
+  if (ran?.exitCode !== 0) return []
+  try {
+    const parsed: unknown = JSON.parse(ran.stdout)
+    return Array.isArray(parsed) ? parsed.filter((one): one is number => typeof one === 'number') : []
+  } catch {
+    return []
+  }
+}
+
+let linkedRead = { listing: '', linked: {} as Record<string, string> }
+
+const linkedPulls = async ($: EngineInterface): Promise<Record<string, string>> => {
+  try {
+    const folder = await $.env.get('QOL_SWITCHBOARD_PRS').catch(() => undefined)
+    if (folder === undefined || folder === '' || !(await $.fs.exists(folder))) return {}
+    const files = (await $.fs.list(folder)).filter(one => one.kind === 'file' && LINKED_KEY.test(one.name)).sort((a, b) => a.mtimeMs - b.mtimeMs)
+    const listing = files.map(one => `${one.name}:${one.size}:${one.mtimeMs}`).join('|')
+    if (listing === linkedRead.listing) return linkedRead.linked
+    const linked: Record<string, string> = {}
+    for (const file of files) {
+      const key = LINKED_KEY.exec(file.name)?.[1] ?? ''
+      const urls: unknown = await Promise.resolve($.fs.read(`${folder}/${file.name}`)).then(text => JSON.parse(String(text)) as unknown, () => [])
+      for (const url of Array.isArray(urls) ? urls : []) if (typeof url === 'string') linked[url] = key
+    }
+    linkedRead = { listing, linked }
+    return linked
+  } catch {
+    return {}
+  }
+}
+
 const fetchStrays = async ($: EngineInterface, repo: string): Promise<void> => {
-  const listed = await $.process.run(['gh', 'pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(STRAYS_LISTED), '--json', 'number,url,isDraft,state,author,statusCheckRollup,title'], { timeoutMs: GH_TIMEOUT_MS })
+  const listed = await $.process.run(['gh', 'pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(STRAYS_LISTED), '--json', 'number,url,isDraft,state,author,statusCheckRollup,title,body'], { timeoutMs: GH_TIMEOUT_MS })
   if (listed.exitCode !== 0) return
-  const rows = strayPullsOf(JSON.parse(listed.stdout), await $.clock.now())
+  const rows = strayPullsOf(JSON.parse(listed.stdout), await $.clock.now(), await queuedPulls($, repo), await linkedPulls($))
   await writeSoon($, () => update($, strayPulls, all => ({ ...all, [repo]: rows })))
 }
 
@@ -3553,8 +3610,8 @@ export const closeFork = async ($: EngineInterface): Promise<string> => {
   const [later] = CLEAR_TYPED_MS
   if (later !== undefined) $.clock.after(later, () => void dropTypedKey($, key))
   const subCount = subs.length + offBoard
-  if (subCount === 0) return `Closed ${name}. The board counts it under closed, and ${CLOSED_KEY} there lists it; its row in the agent list turns red until Claude Code drops it, within half a minute.`
-  return `Closed ${name} and its ${subForksText(subCount)}. The board counts them under closed, and ${CLOSED_KEY} there lists them; their rows in the agent list turn red until Claude Code drops them, within half a minute.`
+  if (subCount === 0) return `Closed ${name}. Its row in the agent list turns red until Claude Code drops it, within half a minute.`
+  return `Closed ${name} and its ${subForksText(subCount)}. Their rows in the agent list turn red until Claude Code drops them, within half a minute.`
 }
 
 const dropTypedKey = async ($: EngineInterface, key: string): Promise<void> => {
@@ -5062,7 +5119,7 @@ export const register: Register = on => {
       await $.command.register({ name: PANE, description: "Show the fork board: each fork's last report, what needs you first", immediate: true })
       const { keys } = await chordsOf($)
       const chord = (name: string): string => (keys[name] === undefined ? '' : ` (${keys[name]})`)
-      await $.command.register({ name: CLOSE, description: `Close the fork you write to or have open, with the sub-forks it started${chord(CLOSE)}: the board counts them under closed and they leave the agent list within half a minute`, immediate: true })
+      await $.command.register({ name: CLOSE, description: `Close the fork you write to or have open, with the sub-forks it started${chord(CLOSE)}: the board drops them and they leave the agent list within half a minute`, immediate: true })
       await $.command.register({ name: INTERRUPT, description: `Stop the running turn of the fork you write to or have open, as Esc does in a session of its own${chord(INTERRUPT)}: the fork stays open and your next message to it continues the conversation`, immediate: true })
       void Promise.all([
         $.tool.register({
@@ -5983,7 +6040,7 @@ export const register: Register = on => {
     const details = await read($, pullDetails)
     const states = withMerging(await read($, forkStates), details)
     const isRestingShown = await read($, idleShown)
-    const isClosedShown = await read($, closedShown)
+    const isPullsShown = await read($, openPullsShown)
     const choices = await read($, modelChoices)
     const seen = await read($, modelsSeen)
     await read($, detailTick)
@@ -6039,19 +6096,14 @@ export const register: Register = on => {
     const idle = top.filter(entry => !needs.includes(entry) && !cut.includes(entry) && !working.includes(entry) && !waiting.includes(entry) && !isEnded(entry)).sort((a, b) => a.at - b.at)
     const hasOpenPull = (entry: Entry) => [entry, ...familyIn(entry)].some(one => pullsOf(ledger, one.agentId).some(pull => isOpen(pull) && details[pull.pullRequest]?.merge !== 'queued'))
     const isAtRest = (entry: Entry) => ![entry, ...familyIn(entry)].some(one => isLive(list, one, states) || isCut(one)) && !hasOpenPull(entry)
-    const closedFoldable = recent.filter(entry => !hasOpenPull(entry)).length
-    const closedRows = isClosedShown ? recent : recent.filter(hasOpenPull)
+    const closedRows = recent.filter(hasOpenPull)
     const firstAsk = needs.find(entry => entry.recommend !== undefined)
     const shown = target
     const waitingOn = target === undefined ? waitingFork(list, needs, states) : undefined
     detailFork = shown?.agentId
     refreshDetails($, ledger.filter(pull => isOpen(pull) || pull.agentId === shown?.agentId), details, now)
     refreshStrays($, ledger.filter(pull => list.some(entry => entry.agentId === pull.agentId)), now)
-    const ledgered = new Set(ledger.map(pull => pull.pullRequest))
-    const strays = Object.values(await read($, strayPulls))
-      .flat()
-      .filter(one => !ledgered.has(one.url))
-      .sort((a, b) => b.detail.failed - a.detail.failed || a.number - b.number)
+    const listedPulls = Object.values(await read($, strayPulls)).flat()
     const agents: unknown = shown === undefined ? [] : await $.agent.list().catch(() => [])
     const agent = Array.isArray(agents) ? (agents as AgentInfo[]).find(one => one?.id === shown?.agentId) : undefined
     const agentTokens = agent === undefined ? undefined : await contextShown($, agent).catch(() => undefined)
@@ -6219,47 +6271,89 @@ export const register: Register = on => {
       )
     }
     const forkRows = [...needs, ...cut, ...working, ...waiting, ...idle]
-    const strayLines = [
-      ...strays.slice(0, STRAYS_SHOWN).map(one => {
-        const isFailing = one.detail.failed > 0
-        return (
-          <Box key={`stray-${one.url}`} flexDirection="row" backgroundColor={FORK_GROUND}>
-            <Box width={widths.name} flexShrink={0}>
-              <Text dimColor>{'   ○ '}</Text>
-              <Text color="warning">{'no fork  '}</Text>
-              <Text color={blue}>
-                <Link href={one.url}>{`#${one.number}`}</Link>
+    const onRows = new Set([...forkRows, ...closedRows].flatMap(entry => pullsShown(entry).map(pull => pull.pullRequest)))
+    const strays = listedPulls.filter((one, at, all) => !onRows.has(one.url) && all.findIndex(other => other.url === one.url) === at).sort(openPullsOrder)
+    const failingPulls = strays.filter(one => openPullKind(one.detail) === 'failing')
+    const restPulls = strays.filter(one => openPullKind(one.detail) !== 'failing')
+    const hasPullsFold = restPulls.length > PULLS_INLINE
+    const pullsKey: { hotkey?: string } = isFocused && shownPage === undefined ? { hotkey: OPEN_PULLS_KEY } : {}
+    const togglePulls = () => void update($, openPullsShown, was => !was)
+    const pullTone = (kind: OpenPullKind) => (kind === 'failing' ? { color: 'error' } : kind === 'merging' ? { color: 'suggestion' } : kind === 'draft' ? { color: 'warning' } : {})
+    const pullNumber = (one: StrayPull) => (
+      <Text key="number" {...pullTone(openPullKind(one.detail))}>
+        <Link href={one.url}>{`#${one.number}`}</Link>
+      </Text>
+    )
+    const pullNameText = (one: StrayPull, width: number) => <Text key="name">{` ${clip(pullName(one.detail.title), width - `#${one.number} `.length - 1)}`}</Text>
+    const pullCount = (
+      <Text key="count">
+        <Text dimColor>{`${strays.length} open pull request${strays.length === 1 ? '' : 's'}`}</Text>
+        {(['failing', 'merging', 'draft'] as const).map(kind => {
+          const count = strays.filter(one => openPullKind(one.detail) === kind).length
+          return (
+            count > 0 && (
+              <Text key={`count-${kind}`}>
+                <Text dimColor>{' · '}</Text>
+                <Text {...pullTone(kind)}>{`${count} ${kind}`}</Text>
               </Text>
-              <Text {...(isFailing ? { color: 'error' } : one.detail.state === 'draft' ? { color: 'warning' } : { dimColor: true })}>{` ${isFailing ? 'failing' : one.detail.state}`}</Text>
-            </Box>
-            {hasAccounts && (
-              <Box width={widths.account} flexShrink={0}>
-                {accountCell(undefined)}
-              </Box>
-            )}
-            <Box width={widths.pulls} flexShrink={0} />
-            <Box width={widths.state} flexShrink={0}>
-              {one.author !== '' && <Text dimColor>{clip(one.author, STATE_TEXT)}</Text>}
-            </Box>
-          </Box>
-        )
-      }),
-      ...(strays.length > STRAYS_SHOWN
-        ? [
-            <Box key="stray-more" flexDirection="row" backgroundColor={FORK_GROUND}>
-              <Text dimColor>{`   ○ ${strays.length - STRAYS_SHOWN} more with no fork`}</Text>
-            </Box>,
-          ]
-        : []),
-    ]
-    const closedFold =
-      closedFoldable === 0 ? undefined : (
-        <Box paddingLeft={2} backgroundColor={FORK_GROUND}>
-          <Button key="closed-fold" plain dimColor {...(isFocused ? { hotkey: CLOSED_KEY } : {})} onPress={() => void update($, closedShown, was => !was)}>
-            {isClosedShown ? <Text>hide closed</Text> : <Text>{`${closedFoldable} closed`}</Text>}
+            )
+          )
+        })}
+      </Text>
+    )
+    const pullsHead = (
+      <Box key="pulls-head" flexDirection="row" backgroundColor={FORK_GROUND}>
+        {hasPullsFold && isPullsShown ? (
+          <Button key="open-pulls" plain {...pullsKey} onPress={togglePulls}>
+            {pullsKey.hotkey === undefined ? PULL_LEAD : ''}
+            {pullCount}
           </Button>
+        ) : (
+          <Text>
+            {PULL_LEAD}
+            {pullCount}
+          </Text>
+        )}
+      </Box>
+    )
+    const sessionWidth = widths.account + widths.pulls - COLUMN_GAP
+    const failingLines = failingPulls.map(one => (
+      <Box key={`pull-${one.url}`} flexDirection="row" backgroundColor={FORK_GROUND}>
+        <Box width={widths.name} flexShrink={0}>
+          <Text>{PULL_LEAD}</Text>
+          {pullNumber(one)}
+          {pullNameText(one, widths.name - PULL_LEAD.length)}
         </Box>
-      )
+        <Box width={widths.account + widths.pulls} flexShrink={0}>
+          {one.session !== undefined ? <Text dimColor>{clip(one.session, sessionWidth)}</Text> : one.author !== '' && <Text color={FAINT_TEXT}>{clip(one.author, sessionWidth)}</Text>}
+        </Box>
+        <Box width={widths.state} flexShrink={0}>
+          <Text color="error">failing</Text>
+        </Box>
+      </Box>
+    ))
+    const cellsAcross = Math.max(1, Math.floor(((e.props.bodyColumns ?? 60) - PULL_LEAD.length) / PULL_CELL))
+    const restShown = hasPullsFold && !isPullsShown ? [] : restPulls
+    const restLines = Array.from({ length: Math.ceil(restShown.length / cellsAcross) }, (_, line) => (
+      <Box key={`pulls-${line}`} flexDirection="row" backgroundColor={FORK_GROUND}>
+        <Text>{PULL_LEAD}</Text>
+        {restShown.slice(line * cellsAcross, (line + 1) * cellsAcross).map(one => (
+          <Box key={`pull-${one.url}`} width={PULL_CELL} flexShrink={0}>
+            {pullNumber(one)}
+            {pullNameText(one, PULL_CELL)}
+          </Box>
+        ))}
+      </Box>
+    ))
+    const pullsFold = hasPullsFold && !isPullsShown && (
+      <Box key="pulls-fold" flexDirection="row" backgroundColor={FORK_GROUND}>
+        <Button key="open-pulls" plain dimColor {...pullsKey} onPress={togglePulls}>
+          {pullsKey.hotkey === undefined ? PULL_LEAD : ''}
+          <Text>{`${restPulls.length} more that are not failing`}</Text>
+        </Button>
+      </Box>
+    )
+    const pullSection = strays.length === 0 ? [] : [pullsHead, ...failingLines, ...restLines, pullsFold]
     const modelOf = (key: string, fallback: string | undefined, isFork: boolean) => {
       const was = seen[key]
       const choice = isFork ? choices[key] : undefined
@@ -6581,7 +6675,7 @@ export const register: Register = on => {
       )
     }
     const hasSubs = list.some(entry => parentOf(list, entry) !== undefined)
-    const keys = `digit opens a fork${hasSubs ? ' · letter opens a sub-fork' : ''}${closedFoldable > 0 ? ` · ${CLOSED_KEY} ${isClosedShown ? 'hides' : 'shows'} the closed forks` : ''} · tab walks${target === undefined ? '' : ' · tab to model or effort, arrows and enter pick'} · x closes · esc back to the prompt`
+    const keys = `digit opens a fork${hasSubs ? ' · letter opens a sub-fork' : ''}${hasPullsFold ? ` · ${OPEN_PULLS_KEY} ${isPullsShown ? 'hides' : 'shows'} the pull requests that are not failing` : ''} · tab walks${target === undefined ? '' : ' · tab to model or effort, arrows and enter pick'} · x closes · esc back to the prompt`
     const shownChecks = shownPage === undefined ? [] : checksOf(shownPage.page)
     const pageKeys = noting !== '' ? '↵ keeps the note for your next message to the fork · esc then d drops it · x closes' : `${shownChecks.length > 0 ? 'digit or tab picks a check · ' : ''}x closes · esc back to the prompt`
     const boardKeys = shownPage !== undefined ? pageKeys : keys
@@ -6900,9 +6994,8 @@ export const register: Register = on => {
         {selfFoot}
         {rule(true)}
         {rows}
-        {strayLines}
-        {closedFold}
         {closedRows.map(entry => forkRow(entry))}
+        {pullSection}
         {newForksLine}
       </Box>
     )
