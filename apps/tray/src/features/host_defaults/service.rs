@@ -5,8 +5,10 @@ use super::intent::IntentStore;
 use super::slot::LiveSlots;
 use super::store;
 use crate::hotkeys::HotkeyLayers;
-use anyhow::{Context, Result};
-use qol_host_defaults::{host, row_text, HostDefaults, Ledger, ReleaseOutcome, Role, RowControl};
+use anyhow::{bail, Context, Result};
+use qol_host_defaults::{
+    host, row_text, HostDefaults, Ledger, Lifetime, ReleaseOutcome, Report, Role, RowControl,
+};
 
 pub(crate) const ROW_QUERY: &str = "host_default";
 pub(crate) const ROW_ACTION: &str = "host_default_toggle";
@@ -19,12 +21,26 @@ pub(crate) struct PluginRow {
 }
 
 pub(crate) fn row_for_plugin(plugin_id: &str) -> Option<PluginRow> {
-    let declaration = catalog::load_plugin(plugin_id)?.main_declaration()?;
+    let plugin = catalog::load_plugin(plugin_id)?;
+    let declaration = plugin.main_declaration()?;
     let host = host();
     let ledger = store::ledger().ok();
     let held = is_held(&host, ledger.as_ref(), &declaration);
-    let report = host.probe(declaration.role);
-    let text = row_text(&report, held, store::lifetime_for_role(declaration.role))?;
+    let lifetime = store::lifetime_for_role(declaration.role);
+    let companions: Vec<(Report, Lifetime)> = plugin
+        .companions_of(declaration.role)
+        .iter()
+        .map(|companion| {
+            (
+                host.probe(companion.role),
+                store::lifetime_for_role(companion.role),
+            )
+        })
+        .collect();
+    let report = host
+        .probe(declaration.role)
+        .with_companions(lifetime, &companions);
+    let text = row_text(&report, held, lifetime)?;
     Some(PluginRow {
         label: text.label,
         description: text.description,
@@ -33,17 +49,74 @@ pub(crate) fn row_for_plugin(plugin_id: &str) -> Option<PluginRow> {
 }
 
 pub(crate) fn toggle_for_plugin(plugin_id: &str) -> Result<Option<PluginRow>> {
-    let Some(declaration) = catalog::load_plugin(plugin_id).and_then(|p| p.main_declaration())
-    else {
+    let Some(plugin) = catalog::load_plugin(plugin_id) else {
         return Ok(None);
     };
-    let held = is_held(&host(), store::ledger().ok().as_ref(), &declaration);
-    if held {
-        release_role(declaration.role)?;
+    let Some(declaration) = plugin.main_declaration() else {
+        return Ok(None);
+    };
+    let companions = plugin.companions_of(declaration.role);
+    let host = host();
+    let ledger = store::ledger().ok();
+    if is_held(&host, ledger.as_ref(), &declaration) {
+        release_with_companions(
+            declaration.role,
+            &companions,
+            |companion| is_held(&host, ledger.as_ref(), companion),
+            release_role,
+        )?;
     } else {
-        claim_declared(&declaration)?;
+        claim_with_companions(
+            &declaration,
+            &companions,
+            |companion| {
+                host.probe(companion.role)
+                    .admits(store::lifetime_for_role(companion.role))
+            },
+            claim_declared,
+            claim_on_host,
+        )?;
     }
     Ok(row_for_plugin(plugin_id))
+}
+
+fn claim_with_companions(
+    declaration: &Declaration,
+    companions: &[Declaration],
+    admits: impl Fn(&Declaration) -> bool,
+    claim_main: impl FnOnce(&Declaration) -> Result<()>,
+    claim_companion: impl Fn(&Declaration) -> Result<()>,
+) -> Result<()> {
+    claim_main(declaration)?;
+    let refused: Vec<String> = companions
+        .iter()
+        .filter(|companion| admits(companion))
+        .filter_map(|companion| {
+            claim_companion(companion)
+                .err()
+                .map(|error| format!("{}: {error:#}", companion.role.id()))
+        })
+        .collect();
+    if refused.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "{} was taken, but not {}",
+        declaration.role.id(),
+        refused.join("; ")
+    )
+}
+
+fn release_with_companions(
+    role: Role,
+    companions: &[Declaration],
+    holds: impl Fn(&Declaration) -> bool,
+    release: impl Fn(Role) -> Result<ReleaseOutcome>,
+) -> Result<()> {
+    for companion in companions.iter().filter(|companion| holds(companion)) {
+        release(companion.role)?;
+    }
+    release(role).map(drop)
 }
 
 pub(super) fn claim_declared(declaration: &Declaration) -> Result<()> {
@@ -184,7 +257,8 @@ fn slot_is_shadowed(host: &impl HostDefaults, declaration: &Declaration) -> bool
 mod tests {
     use super::*;
     use crate::plugins::PluginUid;
-    use qol_host_defaults::{Lifetime, Owner, Report, Restore, State};
+    use qol_host_defaults::{Owner, Restore, State};
+    use std::cell::RefCell;
 
     fn declaration() -> Declaration {
         Declaration {
@@ -310,6 +384,145 @@ mod tests {
         assert_eq!(ids, vec!["qol-shot", "qol-both"]);
         assert!(declared.iter().all(|d| d.role == Role::SlotScreenshot));
         assert!(declarations_for(Role::SlotDictation, &plugins).is_empty());
+    }
+
+    fn explorer(role: Role) -> Declaration {
+        Declaration {
+            plugin_id: "qol-x".to_string(),
+            uid: PluginUid::new("uid-x"),
+            role,
+            action: "open".to_string(),
+        }
+    }
+
+    #[test]
+    fn turning_a_row_on_claims_the_main_role_then_every_admitted_companion() {
+        let main = explorer(Role::FolderOpen);
+        let companions = [
+            explorer(Role::SlotFileManager),
+            explorer(Role::SlotLauncher),
+        ];
+        let cases: [(&str, bool, &[Role], Option<&str>); 4] = [
+            ("every companion admitted and taken", false, &[], None),
+            ("a companion the host refuses is skipped", true, &[], None),
+            (
+                "a companion that cannot be taken is named",
+                false,
+                &[Role::SlotFileManager],
+                Some("folder.open was taken, but not slot.file_manager: Super+E is held"),
+            ),
+            (
+                "the error lists only the refused companions",
+                false,
+                &[Role::SlotFileManager, Role::SlotLauncher],
+                Some("slot.file_manager: Super+E is held; slot.launcher: Super+E is held"),
+            ),
+        ];
+        for (label, launcher_refused, failing, error) in cases {
+            let claimed = RefCell::new(Vec::new());
+            let result = claim_with_companions(
+                &main,
+                &companions,
+                |companion| !(launcher_refused && companion.role == Role::SlotLauncher),
+                |declaration| {
+                    claimed.borrow_mut().push(declaration.role);
+                    Ok(())
+                },
+                |companion| {
+                    claimed.borrow_mut().push(companion.role);
+                    if failing.contains(&companion.role) {
+                        anyhow::bail!("Super+E is held");
+                    }
+                    Ok(())
+                },
+            );
+            let mut expected = vec![Role::FolderOpen, Role::SlotFileManager];
+            if !launcher_refused {
+                expected.push(Role::SlotLauncher);
+            }
+            assert_eq!(claimed.into_inner(), expected, "case: {label}");
+            match error {
+                None => assert!(result.is_ok(), "case: {label}"),
+                Some(text) => {
+                    let message = format!("{:#}", result.expect_err(label));
+                    assert!(message.contains(text), "case: {label}: {message}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_main_role_takes_no_companion() {
+        let claimed = RefCell::new(Vec::new());
+        let result = claim_with_companions(
+            &explorer(Role::FolderOpen),
+            &[explorer(Role::SlotFileManager)],
+            |_| true,
+            |_| Err(anyhow::anyhow!("no home folder")),
+            |companion| {
+                claimed.borrow_mut().push(companion.role);
+                Ok(())
+            },
+        );
+        assert!(result.is_err());
+        assert!(claimed.into_inner().is_empty());
+    }
+
+    #[test]
+    fn turning_a_row_off_releases_held_companions_before_the_main_role() {
+        let cases: [(&str, &[Role], Vec<Role>); 3] = [
+            (
+                "a held companion goes first",
+                &[Role::SlotFileManager],
+                vec![Role::SlotFileManager, Role::FolderOpen],
+            ),
+            (
+                "a companion not held is left alone",
+                &[],
+                vec![Role::FolderOpen],
+            ),
+            (
+                "every held companion is released",
+                &[Role::SlotFileManager, Role::SlotLauncher],
+                vec![Role::SlotFileManager, Role::SlotLauncher, Role::FolderOpen],
+            ),
+        ];
+        for (label, held, expected) in cases {
+            let released = RefCell::new(Vec::new());
+            release_with_companions(
+                Role::FolderOpen,
+                &[
+                    explorer(Role::SlotFileManager),
+                    explorer(Role::SlotLauncher),
+                ],
+                |companion| held.contains(&companion.role),
+                |role| {
+                    released.borrow_mut().push(role);
+                    Ok(ReleaseOutcome::Restored)
+                },
+            )
+            .expect(label);
+            assert_eq!(released.into_inner(), expected, "case: {label}");
+        }
+    }
+
+    #[test]
+    fn a_failed_companion_release_keeps_the_main_role() {
+        let released = RefCell::new(Vec::new());
+        let result = release_with_companions(
+            Role::FolderOpen,
+            &[explorer(Role::SlotFileManager)],
+            |_| true,
+            |role| {
+                released.borrow_mut().push(role);
+                if role == Role::SlotFileManager {
+                    anyhow::bail!("dconf is gone");
+                }
+                Ok(ReleaseOutcome::Restored)
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(released.into_inner(), vec![Role::SlotFileManager]);
     }
 
     #[test]
