@@ -50,6 +50,10 @@ app_window = true
 role = "folder.open"
 action = "open"
 
+[[default_for]]
+role = "slot.file_manager"
+action = "open"
+
 [[dependencies.binaries]]
 name = "qol-explorer"
 repo = "qol-tools/qol-explorer"
