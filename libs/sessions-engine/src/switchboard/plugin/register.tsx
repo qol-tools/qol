@@ -72,6 +72,9 @@ const TYPED_SB = /^\s*sb(?:\s|$)/
 const LEADING_SPACES = /^ +/
 const SB_TIMEOUT_MS = 60_000
 const CLEAR_TYPED_MS = [100, 300, 600]
+const CLEAR_HELD_MS = 500
+const CLEAR_HELD_TRIES = 1_200
+const HELD_SENT = 'Sent already. A Claude Code question holds the prompt, so the box empties once you answer it.'
 const TYPED_SETTLE_MS = 250
 const INTAKE_DOORS: readonly string[] = ['prompt', 'delivery', 'attachment']
 const TYPED_ORIGINS: readonly string[] = ['composer', 'bridge', 'person']
@@ -392,11 +395,38 @@ export const typedSince = (dropped: string): TypedSince => boxed => {
   return undefined
 }
 
-const clearPutBack = async ($: EngineInterface, text: string): Promise<void> => {
-  const kept = text === '' ? undefined : putBack?.(text)
-  if (kept === undefined) return
+let heldBox: TypedSince | undefined
+
+const letGoHeld = (typedAfter: TypedSince): void => {
+  if (heldBox === typedAfter) heldBox = undefined
+}
+
+const fillKept = async ($: EngineInterface, typedAfter: TypedSince, kept: string, tries?: number): Promise<void> => {
   putBack = undefined
-  await $.prompt.fill({ text: kept, mode: 'replace' })
+  const filled = await $.prompt.fill({ text: kept, mode: 'replace' })
+  const isHeld = filled?.isFilled === false && (filled.refusal === undefined || filled.refusal === 'dialog') && putBack === undefined
+  if (!isHeld || (tries ?? 0) >= CLEAR_HELD_TRIES) return letGoHeld(typedAfter)
+  putBack = typedAfter
+  if (tries === undefined && heldBox === typedAfter) return
+  heldBox = typedAfter
+  $.clock.after(CLEAR_HELD_MS, () => {
+    void (async () => {
+      const { text } = await $.prompt.read()
+      const again = text === '' ? undefined : typedAfter(text)
+      if (putBack !== typedAfter || heldBox !== typedAfter || again === undefined) {
+        if (putBack === typedAfter) putBack = undefined
+        return letGoHeld(typedAfter)
+      }
+      await fillKept($, typedAfter, again, (tries ?? 0) + 1)
+    })().catch(() => letGoHeld(typedAfter))
+  })
+}
+
+const clearPutBack = async ($: EngineInterface, text: string): Promise<void> => {
+  const typedAfter = putBack
+  const kept = text === '' ? undefined : typedAfter?.(text)
+  if (typedAfter === undefined || kept === undefined) return
+  await fillKept($, typedAfter, kept)
 }
 
 const clearBox = ($: EngineInterface, typedAfter: TypedSince, waits: readonly number[] = CLEAR_TYPED_MS): void => {
@@ -409,11 +439,20 @@ const clearBox = ($: EngineInterface, typedAfter: TypedSince, waits: readonly nu
       if (putBack !== typedAfter) return
       const kept = typedAfter(text)
       if (kept === undefined) return clearBox($, typedAfter, later)
-      putBack = undefined
-      await $.prompt.fill({ text: kept, mode: 'replace' })
+      await fillKept($, typedAfter, kept)
     })().catch(() => {})
   })
 }
+
+const sends = new WeakSet<TypedSince>()
+
+const clearSent = ($: EngineInterface, dropped: string): void => {
+  const typedAfter = typedSince(dropped)
+  sends.add(typedAfter)
+  clearBox($, typedAfter)
+}
+
+const isHeldSend = (text: string): boolean => heldBox !== undefined && sends.has(heldBox) && heldBox(text) === ''
 
 
 const clearTypedToggle = ($: EngineInterface): void => clearBox($, text => (TYPED_TOGGLE.test(text) ? '' : undefined))
@@ -5514,6 +5553,7 @@ export const register: Register = on => {
     const quiet = await quietReport($, e.text, e.command === undefined ? e.origin.kind : undefined)
     if (quiet !== undefined) return dropAs(reportLine(quiet))
     if (e.command !== undefined || e.isMeta === true || !TYPED_ORIGINS.includes(e.origin.kind)) return next(e)
+    if (isHeldSend(e.text)) return dropAs(HELD_SENT)
     await clearHookSaid($).catch(() => undefined)
     const viewing = viewedFork
     const command = afterSpace(e.text)
@@ -5576,7 +5616,7 @@ export const register: Register = on => {
       }
       const isMain = viewing === undefined
       queueSend($, keyOf(at.entry), () => sendTyped($, at, isMain))
-      clearBox($, typedSince(e.text))
+      clearSent($, e.text)
       return dropAs(`→ ${keyOf(at.entry)}`)
     } finally {
       sending = undefined
