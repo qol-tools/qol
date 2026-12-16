@@ -30,7 +30,6 @@ pub fn open(explicit: Option<PathBuf>) -> anyhow::Result<()> {
     Application::new().run(move |cx: &mut App| {
         timing.app_ready();
         qol_gpui::fonts::install(cx);
-        qol_gpui::keepalive::open_keepalive(cx, Some(PLUGIN_ID));
         qol_gpui::platform::set_accessory_policy();
         let tracker = MonitorTracker::start(cx);
         let began = timing.elapsed_ms();
