@@ -161,12 +161,13 @@ fn command(action: &str, input: serde_json::Value) -> Option<Command> {
 #[test]
 fn the_dispatcher_reads_each_action_it_serves() {
     let null = serde_json::Value::Null;
+    let folder = std::env::temp_dir().join("a b");
     let cases = [
         ("open", null.clone(), Command::Open(None)),
         (
             "open",
-            serde_json::json!({ "path": "/srv/a b" }),
-            Command::Open(Some(PathBuf::from("/srv/a b"))),
+            serde_json::json!({ "path": folder }),
+            Command::Open(Some(folder.clone())),
         ),
         ("open", serde_json::json!({}), Command::Open(None)),
         ("settings", null.clone(), Command::Settings),
