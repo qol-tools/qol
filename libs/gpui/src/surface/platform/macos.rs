@@ -1,4 +1,5 @@
 use gpui::{px, size, Pixels, Size};
+use qol_window_state::WindowMode;
 
 use super::{dimensions_match, SurfacePlatform};
 
@@ -7,6 +8,10 @@ pub(crate) struct Platform;
 impl SurfacePlatform for Platform {
     fn supports_native_reveal_gate() -> bool {
         true
+    }
+
+    fn reveal_gate_covers(mode: WindowMode) -> bool {
+        mode == WindowMode::Windowed
     }
 
     fn required_layout_epoch(current: u64) -> u64 {

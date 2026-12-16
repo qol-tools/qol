@@ -707,9 +707,11 @@ impl Surface {
         let title = reserve_surface_title(&self.title);
         let reveal_after_move = matches!(self.kind, SurfaceKind::Panel | SurfaceKind::OverlayPanel);
         let reveal_gate = supports_native_reveal_gate();
-        let native_reveal_gate = reveal_after_move && reveal_gate && mode == WindowMode::Windowed;
+        let native_reveal_gate =
+            reveal_after_move && reveal_gate && Platform::reveal_gate_covers(mode);
         let passive_reveal_gate = self.kind.opens_passively(reveal_gate);
-        let retain_on_dismiss = self.retain_on_dismiss && native_reveal_gate;
+        let retain_on_dismiss =
+            self.retain_on_dismiss && native_reveal_gate && mode == WindowMode::Windowed;
         let resolved_app_id = resolved_app_id(&self.app_id, &title);
         let applies_settings_identity = resolved_app_id == qol_conventions::SETTINGS_SURFACE_APP_ID;
         let options = WindowOptions {
@@ -1210,6 +1212,14 @@ impl RevealAnchor {
     }
 }
 
+fn reveal_origin(
+    mode: WindowMode,
+    anchor: RevealAnchor,
+    content: Size<Pixels>,
+) -> Option<Point<Pixels>> {
+    (mode == WindowMode::Windowed).then(|| anchor.origin_for(content))
+}
+
 struct PendingReveal<V: Render + 'static> {
     handle: WindowHandle<SurfaceRoot<V>>,
     title: String,
@@ -1345,7 +1355,7 @@ fn settle_then_reveal<V: Render + 'static>(pending: PendingReveal<V>, cx: &mut A
             &title,
             &fresh_frame,
             |_| reveal_cancelled(&dismiss_state, dismiss_generation),
-            || Some(anchor.origin_for(dismiss_state.size.get())),
+            || reveal_origin(mode, anchor, dismiss_state.size.get()),
         )
         .await;
         let readiness = RevealReadiness {
@@ -1947,10 +1957,10 @@ mod tests {
     use super::platform::SurfacePlatform;
     use super::{
         cancel_focus_reassert, held_look, native_min_size, opening_bounds, panel_bounds,
-        resized_outside, resolved_app_id, restore_size, reveal_cancelled,
+        resized_outside, resolved_app_id, restore_size, reveal_cancelled, reveal_origin,
         state_restore_needs_retry, surface_look, takes_user_size, window_mode, DragGestureState,
-        RestoreSize, RetainedHide, RevealReadiness, Surface, SurfaceDismisser, SurfaceKind,
-        WindowChrome, WindowMemory, WindowMode, PANEL_FOCUS_GENERATION,
+        RestoreSize, RetainedHide, RevealAnchor, RevealReadiness, Surface, SurfaceDismisser,
+        SurfaceKind, WindowChrome, WindowMemory, WindowMode, PANEL_FOCUS_GENERATION,
     };
     use crate::kit::WindowLook;
     use crate::placement::MonitorPlacement;
@@ -1998,6 +2008,26 @@ mod tests {
             opening_bounds(WindowMode::Fullscreen, normal),
             WindowBounds::Fullscreen(normal)
         );
+    }
+
+    #[test]
+    fn only_a_windowed_reveal_moves_the_window_to_its_place() {
+        let normal = Bounds::new(point(px(40.0), px(30.0)), size(px(900.0), px(600.0)));
+        let anchor = RevealAnchor {
+            placement: MonitorPlacement::center(),
+            bounds: normal,
+        };
+        for (mode, expected) in [
+            (WindowMode::Windowed, Some(normal.origin)),
+            (WindowMode::Maximized, None),
+            (WindowMode::Fullscreen, None),
+        ] {
+            assert_eq!(
+                reveal_origin(mode, anchor, normal.size),
+                expected,
+                "{mode:?}"
+            );
+        }
     }
 
     #[test]
