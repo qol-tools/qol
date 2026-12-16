@@ -1,0 +1,99 @@
+use std::fmt::{Display, Write};
+use std::path::Path;
+
+use chrono::TimeZone;
+
+use super::entry::{Entry, Event};
+
+pub const NOTHING_YET: &str = "No activity is saved yet.\n";
+
+pub fn newest(entries: &[Entry], count: usize) -> &[Entry] {
+    &entries[entries.len().saturating_sub(count)..]
+}
+
+pub fn lines<Tz>(entries: &[Entry], home: Option<&Path>, zone: &Tz) -> String
+where
+    Tz: TimeZone,
+    Tz::Offset: Display,
+{
+    if entries.is_empty() {
+        return NOTHING_YET.to_string();
+    }
+    let mut out = String::new();
+    for entry in entries {
+        let _ = writeln!(
+            out,
+            "{}  {:>7}  {}",
+            time(entry.at_ms, zone),
+            entry.pid,
+            what(&entry.event, home)
+        );
+    }
+    out
+}
+
+fn time<Tz>(at_ms: u64, zone: &Tz) -> String
+where
+    Tz: TimeZone,
+    Tz::Offset: Display,
+{
+    i64::try_from(at_ms)
+        .ok()
+        .and_then(|ms| zone.timestamp_millis_opt(ms).single())
+        .map_or_else(
+            || at_ms.to_string(),
+            |at| at.format("%Y-%m-%d %H:%M:%S").to_string(),
+        )
+}
+
+fn what(event: &Event, home: Option<&Path>) -> String {
+    match event {
+        Event::Entered { folder, via } => {
+            format!("entered {} by {}", shown(folder, home), words(via.key()))
+        }
+        Event::Acted {
+            act,
+            mode,
+            of,
+            outcome,
+            items,
+            failed,
+            folder,
+        } => {
+            let mut line = words(act.key());
+            if let Some(of) = of {
+                line.push(' ');
+                line.push_str(&words(of.key()));
+            }
+            if let Some(mode) = mode {
+                let _ = write!(line, " ({})", mode.key());
+            }
+            let noun = if *items == 1 { "item" } else { "items" };
+            let _ = write!(
+                line,
+                ", {items} {noun} in {}, {}",
+                shown(folder, home),
+                outcome.key()
+            );
+            if *failed > 0 {
+                let _ = write!(line, " ({failed} failed)");
+            }
+            line
+        }
+    }
+}
+
+fn words(key: &str) -> String {
+    key.replace('_', " ")
+}
+
+fn shown(folder: &str, home: Option<&Path>) -> String {
+    let path = Path::new(folder);
+    let Some(rest) = home.and_then(|home| path.strip_prefix(home).ok()) else {
+        return folder.to_string();
+    };
+    if rest.as_os_str().is_empty() {
+        return "~".to_string();
+    }
+    Path::new("~").join(rest).to_string_lossy().into_owned()
+}

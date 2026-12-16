@@ -5,6 +5,7 @@ mod keys;
 mod kind;
 mod resume;
 mod run;
+mod startup;
 mod trail;
 mod view;
 

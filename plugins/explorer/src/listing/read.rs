@@ -189,6 +189,7 @@ fn read_entries(
     let items = match open(folder) {
         Ok(items) => items,
         Err(error) => {
+            log::error!("could not list {}: {error}", folder.display());
             emit(ListingEvent::Failed(error));
             return None;
         }

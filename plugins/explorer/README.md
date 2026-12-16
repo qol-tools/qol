@@ -45,6 +45,15 @@ On Linux Explorer reads the system's list of mounted drives for this, which also
 On macOS and Windows, and on Linux when that list cannot be read, it compares the drive of every folder inside instead.
 A folder it cannot check either way is left alone, and the notification says so.
 
+## Activity
+
+Explorer keeps a history of what its windows did, so a problem can be traced back after the window is gone.
+An entry is added when a window enters a folder, saying how (opened, a key, a click, a menu, the path field, a pin, a drive, a crumb, back, forward or up), and when a copy, cut, paste, drop, duplicate, move to the trash, delete, rename, new folder, new file, undo or redo ends, with how it ended (done, partly done, failed, stopped or cancelled) and how many items it covered.
+Each entry also holds the time, the window's process id and the full path of the folder.
+The history is the file `activity.jsonl` in Explorer's data folder (`~/.local/share/qol-tray/qol-explorer/` on Linux), readable by your user only, one JSON object per line.
+It keeps the newest 2000 entries and at most 512 KiB, dropping the oldest first.
+`qol-explorer activity` prints the newest 50 entries, oldest first, and `qol-explorer activity <count>` prints that many; `--json` prints them as saved.
+
 ## Pinned folders
 
 Pinned folders lead the sidebar. A new install pins Home, Desktop, Documents, Downloads, Music, Pictures and Videos, and any of them can be unpinned, renamed and reordered.

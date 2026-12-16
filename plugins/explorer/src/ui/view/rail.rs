@@ -289,8 +289,13 @@ fn render_row(
     } else {
         element
     };
+    let via = if place.is_some() {
+        crate::activity::Via::Pin
+    } else {
+        crate::activity::Via::Drive
+    };
     let element = element.on_click(cx.listener(move |view, _: &ClickEvent, _window, cx| {
-        view.navigate(path.clone(), cx);
+        view.navigate(path.clone(), via, cx);
     }));
     if current {
         return kit.highlight(element, true).into_any_element();

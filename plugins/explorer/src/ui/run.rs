@@ -23,7 +23,10 @@ pub fn open(explicit: Option<PathBuf>) -> anyhow::Result<()> {
     let resumes = config.resume_last_folder;
     let failure = Rc::new(RefCell::new(None));
     let reported_failure = failure.clone();
+    super::startup::begin();
+    let recording = crate::activity::start();
     Application::new().run(move |cx: &mut App| {
+        super::startup::app_ready();
         qol_gpui::fonts::install(cx);
         qol_gpui::keepalive::open_keepalive(cx, Some(PLUGIN_ID));
         qol_gpui::platform::set_accessory_policy();
@@ -46,11 +49,15 @@ pub fn open(explicit: Option<PathBuf>) -> anyhow::Result<()> {
             ExplorerView::new(start, home, config, dismisser, window, cx)
         });
         if let Err(error) = opened {
+            super::startup::window_failed(&error);
             reported_failure.borrow_mut().replace(error);
             cx.spawn(async |cx: &mut AsyncApp| cx.update(|cx| cx.quit()))
                 .detach();
+        } else {
+            super::startup::window_opened();
         }
     });
+    drop(recording);
     let failure = failure.borrow_mut().take();
     failure.map_or(Ok(()), Err)
 }

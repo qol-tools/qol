@@ -630,7 +630,7 @@ impl ExplorerView {
             return;
         }
         let transfer = self.browser.drop_on(sources, into, copy);
-        self.browser.begin(transfer);
+        self.browser.begin_drop(transfer);
     }
 
     pub(super) fn drop_here(&mut self, sources: Vec<PathBuf>, cx: &mut Context<Self>) {

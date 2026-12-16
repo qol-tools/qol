@@ -1,10 +1,12 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use anyhow::{anyhow, Context, Result};
 use qol_headless::{Command, CommandResult, DoctorCheck, DoctorCheckResult, HeadlessApp};
 use qol_platform::Os;
 
+use crate::activity;
 use crate::nav::path;
 use crate::thumbs::{self, Flavor};
 use crate::PLUGIN_ID;
@@ -13,6 +15,8 @@ const OPEN_COMMAND: &str = "open";
 const SETTINGS_COMMAND: &str = "settings";
 const THUMBNAIL_COMMAND: &str = "thumbnail";
 const LARGE_FLAG: &str = "--large";
+const ACTIVITY_COMMAND: &str = "activity";
+const ACTIVITY_SHOWN: usize = 50;
 const SUPPORTED: [Os; 1] = [Os::Linux];
 
 pub fn exit_code(args: impl IntoIterator<Item = String>) -> ExitCode {
@@ -108,7 +112,83 @@ where
                     Ok(CommandResult::success(format!("{}\n", preview.display())))
                 }),
         )
+        .command(activity_command(
+            Arc::new(activity::file),
+            Arc::new(dirs::home_dir),
+        ))
         .doctor_checks(doctor_checks())
+}
+
+type Locate = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
+
+fn activity_command(file: Locate, home: Locate) -> Command {
+    let json_file = Arc::clone(&file);
+    Command::new(ACTIVITY_COMMAND)
+        .about("Print the folders Explorer windows entered and the file actions they took.")
+        .usage(format!("{PLUGIN_ID} {ACTIVITY_COMMAND} [count]"))
+        .detail(format!(
+            "Prints the newest {ACTIVITY_SHOWN} entries, oldest first; a count prints that many instead."
+        ))
+        .detail("A window adds an entry when it enters a folder, and when a copy, cut, paste, drop, duplicate, trash, delete, rename, new folder, new file, undo or redo ends.")
+        .detail(format!(
+            "Entries are kept in {} in Explorer's data folder, readable by your user only; past {} entries or {} KiB the oldest are dropped.",
+            activity::FILE_NAME,
+            activity::BOUNDS.entries,
+            activity::BOUNDS.bytes / 1024
+        ))
+        .output("One line per entry: local time, the window's process id, and what happened. With --json, an object with file, entries (the saved entries, oldest first) and unreadable (lines that could not be read).")
+        .exit_behavior(
+            "Exits 64 on a count that is not a positive number or a second argument (1 with --json); non-zero if the file cannot be read.",
+        )
+        .run_result(move |context| {
+            let count = match activity_count(context.args()) {
+                Ok(count) => count,
+                Err(problem) => return Ok(CommandResult::usage(problem)),
+            };
+            let (path, read) = read_activity(&file)?;
+            let shown = activity::newest(&read.entries, count);
+            let home = home();
+            let mut result =
+                CommandResult::success(activity::lines(shown, home.as_deref(), &chrono::Local));
+            if read.unreadable > 0 {
+                result.stderr = format!(
+                    "{PLUGIN_ID}: skipped {} lines of {} that could not be read\n",
+                    read.unreadable,
+                    path.display()
+                );
+            }
+            Ok(result)
+        })
+        .run_json(move |context| {
+            let count = activity_count(context.args()).map_err(|problem| anyhow!(problem))?;
+            let (path, read) = read_activity(&json_file)?;
+            Ok(serde_json::json!({
+                "file": path.to_string_lossy(),
+                "entries": activity::newest(&read.entries, count),
+                "unreadable": read.unreadable,
+            }))
+        })
+}
+
+fn activity_count(args: &[String]) -> std::result::Result<usize, String> {
+    match args {
+        [] => Ok(ACTIVITY_SHOWN),
+        [count] => count
+            .parse::<usize>()
+            .ok()
+            .filter(|count| *count > 0)
+            .ok_or_else(|| {
+                format!("{PLUGIN_ID}: the count must be a positive number, not {count:?}")
+            }),
+        [_, extra, ..] => Err(format!("{PLUGIN_ID}: unexpected argument {extra:?}")),
+    }
+}
+
+fn read_activity(file: &Locate) -> Result<(PathBuf, activity::Read)> {
+    let path = file().ok_or_else(|| anyhow!("the data folder is not known"))?;
+    let read =
+        activity::read(&path).with_context(|| format!("could not read {}", path.display()))?;
+    Ok((path, read))
 }
 
 fn home_folder(home: fn() -> Option<PathBuf>) -> Result<PathBuf> {
@@ -287,5 +367,162 @@ mod tests {
                 "os: {os:?}"
             );
         }
+    }
+
+    fn activity_app(file: Option<PathBuf>) -> HeadlessApp {
+        HeadlessApp::new(PLUGIN_ID, PLUGIN_ID).command(activity_command(
+            Arc::new(move || file.clone()),
+            Arc::new(|| Some(PathBuf::from("/home/u"))),
+        ))
+    }
+
+    fn saved_activity(lines: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let file = dir.path().join(activity::FILE_NAME);
+        std::fs::write(&file, lines).unwrap();
+        (dir, file)
+    }
+
+    const TWO_ENTRIES: &str = concat!(
+        r#"{"at_ms":1000,"pid":7,"kind":"entered","folder":"/home/u/a","via":"pin"}"#,
+        "\n",
+        r#"{"at_ms":2000,"pid":7,"kind":"acted","act":"trash","outcome":"partial","items":2,"failed":1,"folder":"/home/u/a"}"#,
+        "\n",
+    );
+
+    #[test]
+    fn activity_prints_the_newest_entries_oldest_first() {
+        let (_dir, file) = saved_activity(TWO_ENTRIES);
+        let app = activity_app(Some(file));
+        let cases: [(&[&str], &[&str]); 3] = [
+            (
+                &["activity"],
+                &[
+                    "entered ~/a by pin",
+                    "trash, 2 items in ~/a, partial (1 failed)",
+                ],
+            ),
+            (
+                &["activity", "2"],
+                &["entered ~/a by pin", "trash, 2 items"],
+            ),
+            (
+                &["activity", "1"],
+                &["trash, 2 items in ~/a, partial (1 failed)"],
+            ),
+        ];
+        for (args, expected) in cases {
+            let execution = app.execute(args.iter().map(|arg| (*arg).to_string()));
+            assert_eq!(execution.exit_code, EXIT_SUCCESS, "args: {args:?}");
+            let lines: Vec<&str> = execution.stdout.lines().collect();
+            assert_eq!(lines.len(), expected.len(), "args: {args:?} {lines:?}");
+            for (line, wanted) in lines.iter().zip(expected) {
+                assert!(line.contains("      7  "), "pid column: {line}");
+                assert!(line.contains(wanted), "args: {args:?} line: {line}");
+            }
+            assert!(execution.stderr.is_empty(), "args: {args:?}");
+        }
+    }
+
+    #[test]
+    fn activity_json_holds_the_saved_entries_unchanged() {
+        let (_dir, file) = saved_activity(&format!("garbage\n{TWO_ENTRIES}"));
+        let app = activity_app(Some(file.clone()));
+        for args in [["--json", "activity"], ["activity", "--json"]] {
+            let execution = app.execute(args.iter().map(|arg| (*arg).to_string()));
+            assert_eq!(execution.exit_code, EXIT_SUCCESS, "args: {args:?}");
+            let value: serde_json::Value = serde_json::from_str(&execution.stdout).unwrap();
+            let saved: Vec<serde_json::Value> = TWO_ENTRIES
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(
+                value,
+                serde_json::json!({
+                    "file": file.to_string_lossy(),
+                    "entries": saved,
+                    "unreadable": 1,
+                }),
+                "args: {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn activity_reports_lines_it_skipped_on_stderr() {
+        let (_dir, file) = saved_activity(&format!("garbage\n{TWO_ENTRIES}{{}}\n"));
+        let execution = activity_app(Some(file)).execute(["activity".to_string()]);
+        assert_eq!(execution.exit_code, EXIT_SUCCESS);
+        assert_eq!(execution.stdout.lines().count(), 2);
+        assert!(
+            execution.stderr.contains("skipped 2 lines"),
+            "{}",
+            execution.stderr
+        );
+    }
+
+    #[test]
+    fn activity_without_a_file_says_nothing_is_saved() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let app = activity_app(Some(dir.path().join(activity::FILE_NAME)));
+        let execution = app.execute(["activity".to_string()]);
+        assert_eq!(execution.exit_code, EXIT_SUCCESS);
+        assert_eq!(execution.stdout, activity::NOTHING_YET);
+        let json = app.execute(["--json".to_string(), "activity".to_string()]);
+        let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+        assert_eq!(value["entries"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn activity_rejects_a_bad_count() {
+        let (_dir, file) = saved_activity(TWO_ENTRIES);
+        let app = activity_app(Some(file));
+        let cases: [&[&str]; 5] = [
+            &["activity", "0"],
+            &["activity", "-3"],
+            &["activity", "many"],
+            &["activity", "1.5"],
+            &["activity", "1", "2"],
+        ];
+        for args in cases {
+            let execution = app.execute(args.iter().map(|arg| (*arg).to_string()));
+            assert_eq!(execution.exit_code, EXIT_USAGE, "args: {args:?}");
+            assert!(execution.stdout.is_empty(), "args: {args:?}");
+            let mut json = vec!["--json"];
+            json.extend_from_slice(args);
+            let execution = app.execute(json.iter().map(|arg| (*arg).to_string()));
+            assert_ne!(execution.exit_code, EXIT_SUCCESS, "args: {json:?}");
+            assert!(execution.stdout.is_empty(), "args: {json:?}");
+        }
+    }
+
+    #[test]
+    fn activity_fails_when_it_cannot_read() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let cases = [None, Some(dir.path().to_path_buf())];
+        for file in cases {
+            let execution = activity_app(file.clone()).execute(["activity".to_string()]);
+            assert_ne!(execution.exit_code, EXIT_SUCCESS, "file: {file:?}");
+            assert_ne!(execution.exit_code, EXIT_USAGE, "file: {file:?}");
+            assert!(execution.stdout.is_empty(), "file: {file:?}");
+        }
+    }
+
+    #[test]
+    fn activity_help_names_its_json_output() {
+        let (first, _) = run(&["help", "activity"]);
+        let (final_token, _) = run(&["activity", "help"]);
+        assert_eq!(first.exit_code, EXIT_SUCCESS);
+        assert_eq!(first.stdout, final_token.stdout);
+        assert!(
+            first.stdout.contains("Supports --json."),
+            "{}",
+            first.stdout
+        );
+        assert!(
+            first.stdout.contains(activity::FILE_NAME),
+            "{}",
+            first.stdout
+        );
     }
 }
