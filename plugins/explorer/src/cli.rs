@@ -124,12 +124,13 @@ type Locate = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 fn activity_command(file: Locate, home: Locate) -> Command {
     let json_file = Arc::clone(&file);
     Command::new(ACTIVITY_COMMAND)
-        .about("Print the folders Explorer windows entered and the file actions they took.")
+        .about("Print the folders Explorer windows entered, the file actions they took and how long each window took to open.")
         .usage(format!("{PLUGIN_ID} {ACTIVITY_COMMAND} [count]"))
         .detail(format!(
             "Prints the newest {ACTIVITY_SHOWN} entries, oldest first; a count prints that many instead."
         ))
         .detail("A window adds an entry when it enters a folder, and when a copy, cut, paste, drop, duplicate, trash, delete, rename, new folder, new file, undo or redo ends.")
+        .detail("A window also adds an entry once it is shown, with the ms from Explorer starting to the app being ready, the window being made, the folder being listed, the first draw and the window showing.")
         .detail(format!(
             "Entries are kept in {} in Explorer's data folder, readable by your user only; past {} entries or {} KiB the oldest are dropped.",
             activity::FILE_NAME,

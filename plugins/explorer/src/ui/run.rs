@@ -18,12 +18,12 @@ pub fn open(explicit: Option<PathBuf>) -> anyhow::Result<()> {
     let home = dirs::home_dir()
         .or_else(|| explicit.clone())
         .ok_or_else(|| anyhow!("the home folder is not known"))?;
+    super::startup::begin();
     let config = crate::config::load();
     let title_bar = config.title_bar;
     let resumes = config.resume_last_folder;
     let failure = Rc::new(RefCell::new(None));
     let reported_failure = failure.clone();
-    super::startup::begin();
     let recording = crate::activity::start();
     Application::new().run(move |cx: &mut App| {
         super::startup::app_ready();

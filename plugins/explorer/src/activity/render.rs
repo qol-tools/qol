@@ -80,6 +80,22 @@ fn what(event: &Event, home: Option<&Path>) -> String {
             }
             line
         }
+        Event::Opened(phases) => {
+            let steps = [
+                ("app ready", phases.app_ready_ms),
+                ("window", phases.window_ms),
+                ("listed", phases.listed_ms),
+                ("drawn", phases.drawn_ms),
+            ]
+            .into_iter()
+            .filter_map(|(name, ms)| ms.map(|ms| format!("{name} {ms}")))
+            .collect::<Vec<_>>();
+            let mut line = format!("window shown after {} ms", phases.shown_ms);
+            if !steps.is_empty() {
+                let _ = write!(line, " ({})", steps.join(", "));
+            }
+            line
+        }
     }
 }
 

@@ -50,6 +50,7 @@ A folder it cannot check either way is left alone, and the notification says so.
 Explorer keeps a history of what its windows did, so a problem can be traced back after the window is gone.
 An entry is added when a window enters a folder, saying how (opened, a key, a click, a menu, the path field, a pin, a drive, a crumb, back, forward or up), and when a copy, cut, paste, drop, duplicate, move to the trash, delete, rename, new folder, new file, undo or redo ends, with how it ended (done, partly done, failed, stopped or cancelled) and how many items it covered.
 Each entry also holds the time, the window's process id and the full path of the folder.
+A window also adds an entry once it is shown, with the milliseconds from Explorer starting to the app being ready, the window being made, the folder being listed, the first draw and the window showing, so a slow open can be traced to its step.
 The history is the file `activity.jsonl` in Explorer's data folder (`~/.local/share/qol-tray/qol-explorer/` on Linux), readable by your user only, one JSON object per line.
 It keeps the newest 2000 entries and at most 512 KiB, dropping the oldest first.
 `qol-explorer activity` prints the newest 50 entries, oldest first, and `qol-explorer activity <count>` prints that many; `--json` prints them as saved.

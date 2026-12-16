@@ -1,8 +1,9 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use qol_log::incident::Flow;
+
+use crate::activity::{self, Phases};
 
 const FLOW: &str = "explorer-open";
 const TAG: &str = "EXPLORER_OPEN";
@@ -16,9 +17,35 @@ const REVEAL_BUDGET: Duration = Duration::from_secs(5);
 struct Opening {
     began: Instant,
     flow: Flow,
-    listed: AtomicBool,
-    drawn: AtomicBool,
-    revealed: AtomicBool,
+    app_ready: OnceLock<u64>,
+    window_opened: OnceLock<u64>,
+    listed: OnceLock<u64>,
+    drawn: OnceLock<u64>,
+    revealed: OnceLock<u64>,
+}
+
+impl Opening {
+    fn elapsed_ms(&self) -> u64 {
+        u64::try_from(self.began.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn step(&self, reached: &OnceLock<u64>, name: &'static str, detail: &str) -> Option<u64> {
+        let ms = self.elapsed_ms();
+        reached.set(ms).ok()?;
+        self.flow.reached(name);
+        qol_runtime::probe!(TAG, "phase={name} ms={ms}{detail}");
+        Some(ms)
+    }
+
+    fn phases(&self, shown_ms: u64) -> Phases {
+        Phases {
+            app_ready_ms: self.app_ready.get().copied(),
+            window_ms: self.window_opened.get().copied(),
+            listed_ms: self.listed.get().copied(),
+            drawn_ms: self.drawn.get().copied(),
+            shown_ms,
+        }
+    }
 }
 
 static OPENING: OnceLock<Opening> = OnceLock::new();
@@ -27,20 +54,26 @@ pub(super) fn begin() {
     let opening = OPENING.get_or_init(|| Opening {
         began: Instant::now(),
         flow: qol_log::incident::start(FLOW),
-        listed: AtomicBool::new(false),
-        drawn: AtomicBool::new(false),
-        revealed: AtomicBool::new(false),
+        app_ready: OnceLock::new(),
+        window_opened: OnceLock::new(),
+        listed: OnceLock::new(),
+        drawn: OnceLock::new(),
+        revealed: OnceLock::new(),
     });
     opening.flow.expect(REVEALED, REVEAL_BUDGET);
     qol_runtime::probe!(TAG, "phase=start pid={}", std::process::id());
 }
 
 pub(super) fn app_ready() {
-    step(APP_READY, "");
+    if let Some(opening) = OPENING.get() {
+        opening.step(&opening.app_ready, APP_READY, "");
+    }
 }
 
 pub(super) fn window_opened() {
-    step(WINDOW_OPENED, "");
+    if let Some(opening) = OPENING.get() {
+        opening.step(&opening.window_opened, WINDOW_OPENED, "");
+    }
 }
 
 pub(super) fn window_failed(error: &anyhow::Error) {
@@ -50,7 +83,7 @@ pub(super) fn window_failed(error: &anyhow::Error) {
     opening.flow.cancel();
     log::error!(
         "the Explorer window did not open after {} ms: {error:#}",
-        opening.began.elapsed().as_millis()
+        opening.elapsed_ms()
     );
 }
 
@@ -58,38 +91,30 @@ pub(super) fn listed(entries: usize, failed: bool) {
     let Some(opening) = OPENING.get() else {
         return;
     };
-    if !opening.listed.swap(true, Ordering::Relaxed) {
-        step(LISTED, &format!(" entries={entries} failed={failed}"));
+    if opening.listed.get().is_some() {
+        return;
     }
+    opening.step(
+        &opening.listed,
+        LISTED,
+        &format!(" entries={entries} failed={failed}"),
+    );
 }
 
 pub(super) fn drawn(visible: bool) {
     let Some(opening) = OPENING.get() else {
         return;
     };
-    if opening.revealed.load(Ordering::Relaxed) {
+    if opening.revealed.get().is_some() {
         return;
     }
-    if !opening.drawn.swap(true, Ordering::Relaxed) {
-        step(DRAWN, "");
+    opening.step(&opening.drawn, DRAWN, "");
+    if !visible {
+        return;
     }
-    if visible && !opening.revealed.swap(true, Ordering::Relaxed) {
-        step(REVEALED, "");
-        log::info!(
-            "window shown {} ms after Explorer started",
-            opening.began.elapsed().as_millis()
-        );
-    }
-}
-
-fn step(name: &'static str, detail: &str) {
-    let Some(opening) = OPENING.get() else {
+    let Some(shown_ms) = opening.step(&opening.revealed, REVEALED, "") else {
         return;
     };
-    opening.flow.reached(name);
-    qol_runtime::probe!(
-        TAG,
-        "phase={name} ms={}{detail}",
-        opening.began.elapsed().as_millis()
-    );
+    activity::opened(opening.phases(shown_ms));
+    log::info!("window shown {shown_ms} ms after Explorer started");
 }

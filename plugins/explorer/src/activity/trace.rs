@@ -28,6 +28,9 @@ pub(super) fn probe(event: &Event) {
             outcome.key(),
             place(Path::new(folder))
         ),
+        Event::Opened(phases) => {
+            qol_runtime::probe!("EXPLORER_OPEN", "phase=saved shown_ms={}", phases.shown_ms)
+        }
     }
 }
 

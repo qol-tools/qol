@@ -26,6 +26,14 @@ fn acted(at_ms: u64, act: Act, folder: &str, done: Done) -> Entry {
     }
 }
 
+fn opened(at_ms: u64, phases: Phases) -> Entry {
+    Entry {
+        at_ms,
+        pid: 42,
+        event: Event::Opened(phases),
+    }
+}
+
 fn numbered(count: u64) -> Vec<Entry> {
     (0..count)
         .map(|at| entered(at, &format!("/a/{at}"), Via::Key))
@@ -64,6 +72,29 @@ fn one_entry_is_one_json_line_with_only_the_fields_it_needs() {
                 Done::counted(0, 1).undoing(Some(Act::NewFolder)),
             ),
             r#"{"at_ms":5,"pid":42,"kind":"acted","act":"undo","of":"new_folder","outcome":"failed","items":0,"failed":1,"folder":"/a"}"#,
+        ),
+        (
+            opened(
+                6,
+                Phases {
+                    app_ready_ms: Some(210),
+                    window_ms: Some(380),
+                    listed_ms: None,
+                    drawn_ms: Some(470),
+                    shown_ms: 540,
+                },
+            ),
+            r#"{"at_ms":6,"pid":42,"kind":"opened","app_ready_ms":210,"window_ms":380,"drawn_ms":470,"shown_ms":540}"#,
+        ),
+        (
+            opened(
+                7,
+                Phases {
+                    shown_ms: 9,
+                    ..Phases::default()
+                },
+            ),
+            r#"{"at_ms":7,"pid":42,"kind":"opened","shown_ms":9}"#,
         ),
     ];
     for (entry, line) in cases {
@@ -241,6 +272,23 @@ fn lines_show_local_time_window_and_what_happened() {
             "/home/u/x",
             Done::ended(Outcome::Done, 1).undoing(Some(Act::NewFolder)),
         ),
+        opened(
+            64_000,
+            Phases {
+                app_ready_ms: Some(210),
+                window_ms: Some(380),
+                listed_ms: Some(395),
+                drawn_ms: Some(470),
+                shown_ms: 540,
+            },
+        ),
+        opened(
+            65_000,
+            Phases {
+                shown_ms: 9,
+                ..Phases::default()
+            },
+        ),
     ];
     let expected = [
         "1970-01-01 00:00:00       42  entered ~ by start",
@@ -248,6 +296,8 @@ fn lines_show_local_time_window_and_what_happened() {
         "1970-01-01 00:01:01       42  paste (move), 3 items in /srv/data, done",
         "1970-01-01 00:01:02       42  trash, 1 item in ~/x, partial (1 failed)",
         "1970-01-01 00:01:03       42  undo new folder, 1 item in ~/x, done",
+        "1970-01-01 00:01:04       42  window shown after 540 ms (app ready 210, window 380, listed 395, drawn 470)",
+        "1970-01-01 00:01:05       42  window shown after 9 ms",
     ]
     .map(|line| format!("{line}\n"))
     .concat();
