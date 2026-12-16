@@ -11,6 +11,10 @@ label = "View"
 description = "How Explorer shows a folder when it opens."
 actions = ["open"]
 
+[section.opening]
+label = "Opening"
+description = "How quickly a new Explorer window appears."
+
 [field.view_size]
 type = "select"
 config_key = "view_size"
@@ -79,6 +83,14 @@ config_key = "resume_last_folder"
 label = "Open where it was last closed"
 description = "Explorer opens in the folder it was last closed in, on the same file. When this is off it opens your home folder."
 section = "view"
+default = false
+
+[field.keep_ready]
+type = "boolean"
+config_key = "keep_ready"
+label = "Keep Explorer ready"
+description = "Explorer opens at once because it stays loaded in the background. That holds about 160 MB of memory while no Explorer window is open."
+section = "opening"
 default = false
 
 [field.pins]

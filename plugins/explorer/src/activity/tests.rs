@@ -14,6 +14,7 @@ fn entered(at_ms: u64, folder: &str, via: Via) -> Entry {
     Entry {
         at_ms,
         pid: 42,
+        window: None,
         event: Event::entered(Path::new(folder), via),
     }
 }
@@ -22,6 +23,7 @@ fn acted(at_ms: u64, act: Act, folder: &str, done: Done) -> Entry {
     Entry {
         at_ms,
         pid: 42,
+        window: None,
         event: Event::acted(act, Path::new(folder), done),
     }
 }
@@ -30,7 +32,15 @@ fn opened(at_ms: u64, phases: Phases) -> Entry {
     Entry {
         at_ms,
         pid: 42,
+        window: None,
         event: Event::Opened(phases),
+    }
+}
+
+fn in_window(entry: Entry, window: u32) -> Entry {
+    Entry {
+        window: Some(window),
+        ..entry
     }
 }
 
@@ -82,6 +92,7 @@ fn one_entry_is_one_json_line_with_only_the_fields_it_needs() {
                     listed_ms: None,
                     drawn_ms: Some(470),
                     shown_ms: 540,
+                    kept_ready: false,
                 },
             ),
             r#"{"at_ms":6,"pid":42,"kind":"opened","app_ready_ms":210,"window_ms":380,"drawn_ms":470,"shown_ms":540}"#,
@@ -95,6 +106,27 @@ fn one_entry_is_one_json_line_with_only_the_fields_it_needs() {
                 },
             ),
             r#"{"at_ms":7,"pid":42,"kind":"opened","shown_ms":9}"#,
+        ),
+        (
+            in_window(entered(8, "/a", Via::Key), 3),
+            r#"{"at_ms":8,"pid":42,"window":3,"kind":"entered","folder":"/a","via":"key"}"#,
+        ),
+        (
+            in_window(
+                opened(
+                    9,
+                    Phases {
+                        window_ms: Some(20),
+                        listed_ms: Some(22),
+                        drawn_ms: Some(40),
+                        shown_ms: 62,
+                        kept_ready: true,
+                        ..Phases::default()
+                    },
+                ),
+                2,
+            ),
+            r#"{"at_ms":9,"pid":42,"window":2,"kind":"opened","window_ms":20,"listed_ms":22,"drawn_ms":40,"shown_ms":62,"kept_ready":true}"#,
         ),
     ];
     for (entry, line) in cases {
@@ -280,6 +312,7 @@ fn lines_show_local_time_window_and_what_happened() {
                 listed_ms: Some(395),
                 drawn_ms: Some(470),
                 shown_ms: 540,
+                kept_ready: false,
             },
         ),
         opened(
@@ -288,6 +321,21 @@ fn lines_show_local_time_window_and_what_happened() {
                 shown_ms: 9,
                 ..Phases::default()
             },
+        ),
+        in_window(entered(66_000, "/home/u/Music", Via::Pin), 1),
+        in_window(
+            opened(
+                67_000,
+                Phases {
+                    window_ms: Some(20),
+                    listed_ms: Some(22),
+                    drawn_ms: Some(40),
+                    shown_ms: 62,
+                    kept_ready: true,
+                    ..Phases::default()
+                },
+            ),
+            2,
         ),
     ];
     let expected = [
@@ -298,6 +346,8 @@ fn lines_show_local_time_window_and_what_happened() {
         "1970-01-01 00:01:03       42  undo new folder, 1 item in ~/x, done",
         "1970-01-01 00:01:04       42  window shown after 540 ms (app ready 210, window 380, listed 395, drawn 470)",
         "1970-01-01 00:01:05       42  window shown after 9 ms",
+        "1970-01-01 00:01:06     42:1  entered ~/Music by pin",
+        "1970-01-01 00:01:07     42:2  window shown after 62 ms, kept ready (window 20, listed 22, drawn 40)",
     ]
     .map(|line| format!("{line}\n"))
     .concat();

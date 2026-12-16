@@ -108,6 +108,7 @@ impl Browser {
             count + trashing.failures.len(),
         );
         activity::acted(
+            self.window,
             Act::Trash,
             &folder,
             Done::counted(count, trashing.failures.len()),
@@ -159,6 +160,7 @@ impl Browser {
             return false;
         };
         activity::acted(
+            self.window,
             Act::Delete,
             &parent_of(&paths, self.folder()),
             Done::ended(activity::Outcome::Cancelled, paths.len()),
@@ -196,7 +198,12 @@ impl Browser {
         let count = removed.len();
         let folder = self.folder_of(step);
         log_failures("delete", &failures, count + failures.len());
-        activity::acted(Act::Delete, &folder, Done::counted(count, failures.len()));
+        activity::acted(
+            self.window,
+            Act::Delete,
+            &folder,
+            Done::counted(count, failures.len()),
+        );
         for path in removed {
             self.ops.history.record(step, Change::Erased { path });
         }
@@ -287,6 +294,7 @@ impl Browser {
                 }
                 self.ops.history.close(step);
                 activity::acted(
+                    self.window,
                     Act::Rename,
                     target.parent().unwrap_or(self.folder()),
                     Done::counted(1, 0),
@@ -344,7 +352,7 @@ impl Browser {
                     );
                 }
                 self.ops.history.close(step);
-                activity::acted(act, &folder, Done::counted(1, 0));
+                activity::acted(self.window, act, &folder, Done::counted(1, 0));
                 self.ops.rename_after = Some(made);
                 self.failure = None;
                 self.reload();
@@ -433,6 +441,7 @@ impl Browser {
             .map(|found| (step_act(&found.action), step_folder(&found.action, &here)));
         if let Some((of, folder)) = undone {
             activity::acted(
+                self.window,
                 Act::Undo,
                 &folder,
                 Done::ended(activity::Outcome::Failed, 0).undoing(Some(of)),
@@ -677,6 +686,7 @@ impl Browser {
             );
         }
         activity::acted(
+            self.window,
             direction_act(direction),
             &step_folder(&step.action, self.folder()),
             undo_done(&step.action, outcomes, vanished),
@@ -685,7 +695,7 @@ impl Browser {
 
     fn name_failed(&self, act: Act, what: &str, path: &Path, problem: &ops::NameProblem) {
         let folder = path.parent().unwrap_or(self.folder());
-        activity::acted(act, folder, Done::counted(0, 1));
+        activity::acted(self.window, act, folder, Done::counted(0, 1));
         if let ops::NameProblem::Io(reason) = problem {
             log::error!("could not {what} {}: {reason}", path.display());
         }

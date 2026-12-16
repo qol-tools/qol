@@ -1,9 +1,9 @@
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use qol_log::incident::Flow;
 
-use crate::activity::{self, Phases};
+use super::browse::Listed;
+use crate::activity::{self, Phases, Window};
 
 const FLOW: &str = "explorer-open";
 const TAG: &str = "EXPLORER_OPEN";
@@ -14,107 +14,129 @@ const DRAWN: &str = "drawn";
 const REVEALED: &str = "revealed";
 const REVEAL_BUDGET: Duration = Duration::from_secs(5);
 
-struct Opening {
-    began: Instant,
-    flow: Flow,
-    app_ready: OnceLock<u64>,
-    window_opened: OnceLock<u64>,
-    listed: OnceLock<u64>,
-    drawn: OnceLock<u64>,
-    revealed: OnceLock<u64>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Cold,
+    KeptReady,
 }
 
-impl Opening {
-    fn elapsed_ms(&self) -> u64 {
-        u64::try_from(self.began.elapsed().as_millis()).unwrap_or(u64::MAX)
+pub struct Timing {
+    began: Instant,
+    origin: Origin,
+    flow: Flow,
+    window: Option<Window>,
+    app_ready: Option<u64>,
+    window_opened: Option<u64>,
+    listed: Option<u64>,
+    drawn: Option<u64>,
+    revealed: bool,
+}
+
+impl Timing {
+    pub fn begin(began: Instant, origin: Origin) -> Self {
+        let flow = qol_log::incident::start(FLOW);
+        flow.expect(REVEALED, REVEAL_BUDGET);
+        qol_runtime::probe!(
+            TAG,
+            "phase=start pid={} kept_ready={}",
+            std::process::id(),
+            origin == Origin::KeptReady
+        );
+        Self {
+            began,
+            origin,
+            flow,
+            window: None,
+            app_ready: None,
+            window_opened: None,
+            listed: None,
+            drawn: None,
+            revealed: false,
+        }
     }
 
-    fn step(&self, reached: &OnceLock<u64>, name: &'static str, detail: &str) -> Option<u64> {
-        let ms = self.elapsed_ms();
-        reached.set(ms).ok()?;
-        self.flow.reached(name);
-        qol_runtime::probe!(TAG, "phase={name} ms={ms}{detail}");
-        Some(ms)
+    pub fn elapsed_ms(&self) -> u64 {
+        ms_between(self.began, Instant::now())
     }
 
-    fn phases(&self, shown_ms: u64) -> Phases {
-        Phases {
-            app_ready_ms: self.app_ready.get().copied(),
-            window_ms: self.window_opened.get().copied(),
-            listed_ms: self.listed.get().copied(),
-            drawn_ms: self.drawn.get().copied(),
+    pub(super) fn in_window(&mut self, window: Window) {
+        self.window = Some(window);
+    }
+
+    pub(super) fn app_ready(&mut self) {
+        if self.app_ready.is_none() {
+            self.app_ready = Some(self.step(APP_READY, Instant::now(), ""));
+        }
+    }
+
+    pub(super) fn window_opened(&mut self) {
+        if self.window_opened.is_none() {
+            self.window_opened = Some(self.step(WINDOW_OPENED, Instant::now(), ""));
+        }
+    }
+
+    pub(super) fn listed(&mut self, listed: Listed) {
+        if self.listed.is_some() {
+            return;
+        }
+        let detail = format!(" entries={} failed={}", listed.entries, listed.failed);
+        self.listed = Some(self.step(LISTED, listed.at, &detail));
+    }
+
+    pub(super) fn drawn(&mut self, visible: bool) -> bool {
+        if self.revealed {
+            return true;
+        }
+        if self.drawn.is_none() {
+            self.drawn = Some(self.step(DRAWN, Instant::now(), ""));
+        }
+        if !visible {
+            return false;
+        }
+        let shown_ms = self.step(REVEALED, Instant::now(), "");
+        self.revealed = true;
+        let phases = Phases {
+            app_ready_ms: self.app_ready,
+            window_ms: self.window_opened,
+            listed_ms: self.listed,
+            drawn_ms: self.drawn,
             shown_ms,
+            kept_ready: self.origin == Origin::KeptReady,
+        };
+        if let Some(window) = self.window {
+            activity::opened(window, phases);
+        }
+        log::info!("window shown {shown_ms} ms after {}", self.began_by());
+        true
+    }
+
+    fn began_by(&self) -> &'static str {
+        match self.origin {
+            Origin::Cold => "Explorer started",
+            Origin::KeptReady => "it was asked for, kept ready",
+        }
+    }
+
+    fn step(&self, name: &'static str, at: Instant, detail: &str) -> u64 {
+        let ms = ms_between(self.began, at);
+        self.flow.reached(name);
+        qol_runtime::probe!(
+            TAG,
+            "phase={name} ms={ms} window={}{detail}",
+            self.window.map_or(0, Window::number)
+        );
+        ms
+    }
+}
+
+impl Drop for Timing {
+    fn drop(&mut self) {
+        if !self.revealed {
+            self.flow.cancel();
         }
     }
 }
 
-static OPENING: OnceLock<Opening> = OnceLock::new();
-
-pub(super) fn begin() {
-    let opening = OPENING.get_or_init(|| Opening {
-        began: Instant::now(),
-        flow: qol_log::incident::start(FLOW),
-        app_ready: OnceLock::new(),
-        window_opened: OnceLock::new(),
-        listed: OnceLock::new(),
-        drawn: OnceLock::new(),
-        revealed: OnceLock::new(),
-    });
-    opening.flow.expect(REVEALED, REVEAL_BUDGET);
-    qol_runtime::probe!(TAG, "phase=start pid={}", std::process::id());
-}
-
-pub(super) fn app_ready() {
-    if let Some(opening) = OPENING.get() {
-        opening.step(&opening.app_ready, APP_READY, "");
-    }
-}
-
-pub(super) fn window_opened() {
-    if let Some(opening) = OPENING.get() {
-        opening.step(&opening.window_opened, WINDOW_OPENED, "");
-    }
-}
-
-pub(super) fn window_failed(error: &anyhow::Error) {
-    let Some(opening) = OPENING.get() else {
-        return;
-    };
-    opening.flow.cancel();
-    log::error!(
-        "the Explorer window did not open after {} ms: {error:#}",
-        opening.elapsed_ms()
-    );
-}
-
-pub(super) fn listed(entries: usize, failed: bool) {
-    let Some(opening) = OPENING.get() else {
-        return;
-    };
-    if opening.listed.get().is_some() {
-        return;
-    }
-    opening.step(
-        &opening.listed,
-        LISTED,
-        &format!(" entries={entries} failed={failed}"),
-    );
-}
-
-pub(super) fn drawn(visible: bool) {
-    let Some(opening) = OPENING.get() else {
-        return;
-    };
-    if opening.revealed.get().is_some() {
-        return;
-    }
-    opening.step(&opening.drawn, DRAWN, "");
-    if !visible {
-        return;
-    }
-    let Some(shown_ms) = opening.step(&opening.revealed, REVEALED, "") else {
-        return;
-    };
-    activity::opened(opening.phases(shown_ms));
-    log::info!("window shown {shown_ms} ms after Explorer started");
+fn ms_between(began: Instant, at: Instant) -> u64 {
+    u64::try_from(at.saturating_duration_since(began).as_millis()).unwrap_or(u64::MAX)
 }

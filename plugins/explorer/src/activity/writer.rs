@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use qol_sync::Mutex;
 
-use super::entry::{Entry, Event};
+use super::entry::{Entry, Event, Window};
 use super::store::{self, Bounds, FILE_NAME};
 use super::trace;
 
@@ -15,13 +15,13 @@ const FLUSH_WAIT: Duration = Duration::from_secs(2);
 
 static SINK: Mutex<Option<Sender<Entry>>> = Mutex::new(None);
 
-pub fn record(event: Event) {
-    trace::probe(&event);
+pub fn record(window: Window, event: Event) {
+    trace::probe(window, &event);
     let sink = SINK.lock();
     let Some(sink) = sink.as_ref() else {
         return;
     };
-    if sink.send(Entry::now(event)).is_err() {
+    if sink.send(Entry::now(window, event)).is_err() {
         log::debug!("the activity writer has stopped, so an entry was dropped");
     }
 }

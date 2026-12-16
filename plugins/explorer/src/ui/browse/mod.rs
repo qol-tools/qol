@@ -30,7 +30,7 @@ use qol_watch::WatchError;
 
 use super::keys::Step;
 use super::resume::Resume;
-use crate::activity::{self, Via};
+use crate::activity::{self, Via, Window};
 use crate::listing::{
     self, Entry, EntryKind, Listing, ListingEvent, ListingRead, ListingState, Pass, SortOrder,
 };
@@ -123,6 +123,22 @@ pub struct Browser {
     ops: ops::Ops,
     props: Option<Props>,
     via: Via,
+    window: Window,
+    first_listing: FirstListing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub at: Instant,
+    pub entries: usize,
+    pub failed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FirstListing {
+    Awaited,
+    Ready(Listed),
+    Taken,
 }
 
 impl Browser {
@@ -166,10 +182,24 @@ impl Browser {
             ops: ops::Ops::new(),
             props: None,
             via: Via::Start,
+            window: Window::next(),
+            first_listing: FirstListing::Awaited,
         };
         browser.arrive(Spot::at(start));
         browser.landing = landing;
         browser
+    }
+
+    pub fn window(&self) -> Window {
+        self.window
+    }
+
+    pub fn take_first_listing(&mut self) -> Option<Listed> {
+        let FirstListing::Ready(listed) = self.first_listing else {
+            return None;
+        };
+        self.first_listing = FirstListing::Taken;
+        Some(listed)
     }
 
     pub fn resume(&mut self, at: Resume) {
@@ -876,7 +906,11 @@ impl Browser {
         self.filtered_out = 0;
         self.landing = None;
         self.ops.leave_folder();
-        activity::entered(&spot.folder, mem::replace(&mut self.via, Via::Key));
+        activity::entered(
+            self.window,
+            &spot.folder,
+            mem::replace(&mut self.via, Via::Key),
+        );
         self.arriving = Some(spot);
         self.progressed_at = Instant::now();
     }
@@ -888,7 +922,13 @@ impl Browser {
         let spot = self.arriving.take()?;
         let landing = self.landing.take();
         let failed = matches!(self.listing.state(), ListingState::Failed(_));
-        super::startup::listed(self.listing.entries().len(), failed);
+        if self.first_listing == FirstListing::Awaited {
+            self.first_listing = FirstListing::Ready(Listed {
+                at: Instant::now(),
+                entries: self.listing.entries().len(),
+                failed,
+            });
+        }
         if failed {
             return Some((0.0, 0));
         }

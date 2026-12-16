@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -7,17 +8,35 @@ use serde::{Deserialize, Serialize};
 pub struct Entry {
     pub at_ms: u64,
     pub pid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u32>,
     #[serde(flatten)]
     pub event: Event,
 }
 
 impl Entry {
-    pub fn now(event: Event) -> Self {
+    pub fn now(window: Window, event: Event) -> Self {
         Self {
             at_ms: now_ms(),
             pid: std::process::id(),
+            window: Some(window.number()),
             event,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Window(u32);
+
+static NEXT_WINDOW: AtomicU32 = AtomicU32::new(1);
+
+impl Window {
+    pub fn next() -> Self {
+        Self(NEXT_WINDOW.fetch_add(1, Ordering::Relaxed))
+    }
+
+    pub fn number(self) -> u32 {
+        self.0
     }
 }
 
@@ -54,6 +73,8 @@ pub struct Phases {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawn_ms: Option<u64>,
     pub shown_ms: u64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub kept_ready: bool,
 }
 
 impl Event {
@@ -229,6 +250,10 @@ impl Outcome {
 
 fn is_zero(count: &usize) -> bool {
     *count == 0
+}
+
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 fn now_ms() -> u64 {

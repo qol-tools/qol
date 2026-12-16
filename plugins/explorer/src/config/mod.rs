@@ -47,6 +47,8 @@ pub struct ExplorerConfig {
     pub title_bar: bool,
     #[serde(default)]
     pub resume_last_folder: bool,
+    #[serde(default)]
+    pub keep_ready: bool,
 }
 
 impl Default for ExplorerConfig {
@@ -59,6 +61,7 @@ impl Default for ExplorerConfig {
             pins: default_pins(),
             title_bar: shows_title_bar(),
             resume_last_folder: false,
+            keep_ready: false,
         }
     }
 }

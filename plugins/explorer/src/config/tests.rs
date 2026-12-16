@@ -69,6 +69,21 @@ fn a_stored_sort_loads_and_a_config_without_one_sorts_by_name_ascending() {
 }
 
 #[test]
+fn keep_ready_is_off_until_this_device_turns_it_on() {
+    let cases = [
+        (json!({}), false),
+        (json!({"keep_ready": false}), false),
+        (json!({"keep_ready": true}), true),
+        (json!({"keep_ready": true, "show_hidden": true}), true),
+    ];
+    for (stored, expected) in cases {
+        let config: ExplorerConfig = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(config.keep_ready, expected, "{stored}");
+    }
+    assert!(!ExplorerConfig::default().keep_ready);
+}
+
+#[test]
 fn a_saver_sends_every_key_and_the_last_value_of_each_wins() {
     let written = Arc::new(Mutex::new(Map::new()));
     let sink = written.clone();

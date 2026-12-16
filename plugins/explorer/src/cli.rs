@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout)]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -24,7 +26,17 @@ pub fn exit_code(args: impl IntoIterator<Item = String>) -> ExitCode {
 }
 
 fn app() -> HeadlessApp {
-    app_with(crate::ui::open, dirs::home_dir)
+    app_with(crate::app::open, dirs::home_dir)
+}
+
+pub fn resident() -> ExitCode {
+    match crate::app::serve_resident(|| println!("{}", crate::app::READY)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            log::error!("the kept ready Explorer could not start: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn app_with<Open>(open: Open, home: fn() -> Option<PathBuf>) -> HeadlessApp
@@ -42,6 +54,7 @@ where
                 .detail("A file path opens the file's folder with the file selected.")
                 .detail("A path may start with ~ for the home folder.")
                 .detail("A path that starts with - is read as a flag, so write ./-name for such a folder.")
+                .detail("When the setting \"Keep Explorer ready\" is on, the window opens in the Explorer that qol-tray keeps loaded and this command exits at once; when that Explorer does not answer, or the setting is off, the window opens in this process.")
                 .output("No stdout on success.")
                 .exit_behavior(
                     "Exits 64 on an unknown flag or a second path; non-zero if the window cannot be opened.",
@@ -131,13 +144,14 @@ fn activity_command(file: Locate, home: Locate) -> Command {
         ))
         .detail("A window adds an entry when it enters a folder, and when a copy, cut, paste, drop, duplicate, trash, delete, rename, new folder, new file, undo or redo ends.")
         .detail("A window also adds an entry once it is shown, with the ms from Explorer starting to the app being ready, the window being made, the folder being listed, the first draw and the window showing.")
+        .detail("A window the kept ready Explorer opens counts from the moment it was asked for, has no app ready step, and its entry says kept ready.")
         .detail(format!(
             "Entries are kept in {} in Explorer's data folder, readable by your user only; past {} entries or {} KiB the oldest are dropped.",
             activity::FILE_NAME,
             activity::BOUNDS.entries,
             activity::BOUNDS.bytes / 1024
         ))
-        .output("One line per entry: local time, the window's process id, and what happened. With --json, an object with file, entries (the saved entries, oldest first) and unreadable (lines that could not be read).")
+        .output("One line per entry: local time, the window's process id and window number as pid:window (the process id alone for entries saved without a window number), and what happened. With --json, an object with file, entries (the saved entries, oldest first) and unreadable (lines that could not be read).")
         .exit_behavior(
             "Exits 64 on a count that is not a positive number or a second argument (1 with --json); non-zero if the file cannot be read.",
         )
@@ -208,7 +222,37 @@ fn doctor_checks() -> Vec<DoctorCheck> {
             "Read and validate the Explorer view settings without changing them.",
             || Ok(config_readable_result()),
         ),
+        DoctorCheck::new(
+            "keep_ready",
+            "Check that the Explorer daemon answers when \"Keep Explorer ready\" is on.",
+            || {
+                Ok(keep_ready_result(
+                    crate::config::load().keep_ready,
+                    crate::app::dispatcher_answers,
+                ))
+            },
+        ),
     ]
+}
+
+fn keep_ready_result(keep_ready: bool, answers: impl FnOnce() -> bool) -> DoctorCheckResult {
+    if !keep_ready {
+        return DoctorCheckResult::ok(
+            "keep_ready",
+            "Keep Explorer ready is off, so each window starts its own Explorer process.",
+        );
+    }
+    if answers() {
+        return DoctorCheckResult::ok(
+            "keep_ready",
+            "Keep Explorer ready is on and the Explorer daemon answers, so windows open in the Explorer kept loaded.",
+        );
+    }
+    DoctorCheckResult::warn(
+        "keep_ready",
+        "Keep Explorer ready is on but no Explorer daemon answers, so each window starts its own Explorer process.",
+    )
+    .with_fix("Start qol-tray, which runs the Explorer daemon.")
 }
 
 fn config_readable_result() -> DoctorCheckResult {
@@ -348,7 +392,33 @@ mod tests {
         let report: DoctorReport =
             serde_json::from_str(&before.stdout).expect("doctor output must be valid JSON");
         assert_eq!(report.plugin_id, PLUGIN_ID);
-        assert_eq!(report.checks.len(), 2);
+        assert_eq!(report.checks.len(), 3);
+    }
+
+    #[test]
+    fn keep_ready_asks_the_daemon_only_when_it_is_on() {
+        let cases = [
+            (false, false, DoctorStatus::Ok, false),
+            (false, true, DoctorStatus::Ok, false),
+            (true, true, DoctorStatus::Ok, true),
+            (true, false, DoctorStatus::Warn, true),
+        ];
+        for (keep_ready, answers, status, asked) in cases {
+            let was_asked = std::cell::Cell::new(false);
+            let result = keep_ready_result(keep_ready, || {
+                was_asked.set(true);
+                answers
+            });
+            assert_eq!(
+                result.status, status,
+                "keep_ready={keep_ready} answers={answers}"
+            );
+            assert_eq!(
+                was_asked.get(),
+                asked,
+                "keep_ready={keep_ready} answers={answers}"
+            );
+        }
     }
 
     #[test]

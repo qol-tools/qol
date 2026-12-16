@@ -1,13 +1,14 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
-use super::entry::Event;
+use super::entry::{Event, Window};
 
-pub(super) fn probe(event: &Event) {
+pub(super) fn probe(window: Window, event: &Event) {
     match event {
         Event::Entered { folder, via } => qol_runtime::probe!(
             "EXPLORER_NAV",
-            "via={} {}",
+            "window={} via={} {}",
+            window.number(),
             via.key(),
             place(Path::new(folder))
         ),
@@ -21,7 +22,8 @@ pub(super) fn probe(event: &Event) {
             folder,
         } => qol_runtime::probe!(
             "EXPLORER_ACT",
-            "act={} mode={} of={} outcome={} items={items} failed={failed} {}",
+            "window={} act={} mode={} of={} outcome={} items={items} failed={failed} {}",
+            window.number(),
             act.key(),
             mode.map_or("none", |mode| mode.key()),
             of.map_or("none", |of| of.key()),
@@ -29,7 +31,13 @@ pub(super) fn probe(event: &Event) {
             place(Path::new(folder))
         ),
         Event::Opened(phases) => {
-            qol_runtime::probe!("EXPLORER_OPEN", "phase=saved shown_ms={}", phases.shown_ms)
+            qol_runtime::probe!(
+                "EXPLORER_OPEN",
+                "phase=saved window={} shown_ms={} kept_ready={}",
+                window.number(),
+                phases.shown_ms,
+                phases.kept_ready
+            )
         }
     }
 }

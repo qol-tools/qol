@@ -24,6 +24,18 @@ Pictures and videos show a preview instead of their icon: a frame as wide as the
 
 Explorer remembers the row or icon size, whether hidden entries show and how the folder is sorted, and opens with them next time on every machine your profile syncs to. All of them are also on Explorer's settings page; a change there applies the next time Explorer opens. Drag any edge or corner to resize the window, down to 640 by 400, and it reopens where you left it at the size you left it. If Explorer is open when the tray restarts, it opens again afterwards. A wider window gives the sidebar and the Name column more room, up to a limit, so Kind and Size stay close to the names.
 
+## Keep Explorer ready
+
+The setting "Keep Explorer ready" (off by default, kept per machine) makes new windows open at once.
+qol-tray always runs a small Explorer daemon that takes every request to open a window and holds no window itself.
+With the setting off, the daemon starts a separate Explorer process for each window, as Explorer does on its own.
+With it on, the daemon keeps one Explorer loaded in the background and that Explorer opens every window, which saves the time a new process takes to start its graphics; it holds about 160 MB of memory while no window is open.
+Closing a window never ends that Explorer, and turning the setting off lets it end once its last window is closed, while new windows start their own process meanwhile.
+If the kept loaded Explorer ends unexpectedly, the daemon starts it again; until it is ready, windows open in their own process.
+`qol-explorer open` run from a terminal or by another program asks the daemon first when the setting is on, and opens the window itself when no daemon answers.
+When qol-tray stops, every Explorer window closes with it, kept ready or not.
+`qol-explorer doctor` says whether the daemon answers while the setting is on.
+
 Picks stay picked when you move to another folder, and the note beside the crumbs says how many sit in other folders. Enter opens a file in its default app, or tells you in a notification that no app could open it.
 
 What just happened shows as a qol notification card, or through the system's notifications when Explorer runs without qol: a copy or move that arrived or changed nothing, items moved to the trash or deleted for good, an undo or redo, and every failure. Messages of the same kind update one card, so ten Ctrl+Z presses do not stack ten, and a problem is never pushed off screen by a later success. Explorer shows a failure in its own window, beside the crumbs, only when nothing else could show it. What is still going on stays beside the crumbs: the progress of a running copy or move, the line for a running undo, the count of items and picks, and what you hold for a paste.
@@ -49,8 +61,9 @@ A folder it cannot check either way is left alone, and the notification says so.
 
 Explorer keeps a history of what its windows did, so a problem can be traced back after the window is gone.
 An entry is added when a window enters a folder, saying how (opened, a key, a click, a menu, the path field, a pin, a drive, a crumb, back, forward or up), and when a copy, cut, paste, drop, duplicate, move to the trash, delete, rename, new folder, new file, undo or redo ends, with how it ended (done, partly done, failed, stopped or cancelled) and how many items it covered.
-Each entry also holds the time, the window's process id and the full path of the folder.
+Each entry also holds the time, the window's process id, the window's number within that process and the full path of the folder; `qol-explorer activity` shows the two as `pid:window`, and entries saved before windows were numbered show the process id alone.
 A window also adds an entry once it is shown, with the milliseconds from Explorer starting to the app being ready, the window being made, the folder being listed, the first draw and the window showing, so a slow open can be traced to its step.
+A window that the kept ready Explorer opens counts from the moment it was asked for, has no app ready step, and its entry says kept ready.
 The history is the file `activity.jsonl` in Explorer's data folder (`~/.local/share/qol-tray/qol-explorer/` on Linux), readable by your user only, one JSON object per line.
 It keeps the newest 2000 entries and at most 512 KiB, dropping the oldest first.
 `qol-explorer activity` prints the newest 50 entries, oldest first, and `qol-explorer activity <count>` prints that many; `--json` prints them as saved.

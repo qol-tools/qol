@@ -25,11 +25,18 @@ where
             out,
             "{}  {:>7}  {}",
             time(entry.at_ms, zone),
-            entry.pid,
+            owner(entry),
             what(&entry.event, home)
         );
     }
     out
+}
+
+fn owner(entry: &Entry) -> String {
+    match entry.window {
+        Some(window) => format!("{}:{window}", entry.pid),
+        None => entry.pid.to_string(),
+    }
 }
 
 fn time<Tz>(at_ms: u64, zone: &Tz) -> String
@@ -91,6 +98,9 @@ fn what(event: &Event, home: Option<&Path>) -> String {
             .filter_map(|(name, ms)| ms.map(|ms| format!("{name} {ms}")))
             .collect::<Vec<_>>();
             let mut line = format!("window shown after {} ms", phases.shown_ms);
+            if phases.kept_ready {
+                line.push_str(", kept ready");
+            }
             if !steps.is_empty() {
                 let _ = write!(line, " ({})", steps.join(", "));
             }

@@ -19,6 +19,7 @@ sort_descending = "core"
 resume_last_folder = "core"
 pins = "device"
 title_bar = "os"
+keep_ready = "device"
 
 [runtime]
 command = "qol-explorer"
@@ -34,11 +35,18 @@ picture = "gear"
 args = ["settings"]
 
 [capabilities]
+gpui = true
 doctor = true
 
 [menu]
 label = "Explorer"
 items = []
+
+[daemon]
+enabled = true
+inherit_listener = true
+command = "qol-explorer"
+socket = "/tmp/qol-explorer.sock"
 
 [[shortcuts]]
 id = "open"

@@ -52,6 +52,7 @@ use qol_gpui::Icon;
 use super::browse::{Browser, Held, Opening, PathStep};
 use super::keys::{self, Action, Click, Resize, Step};
 use super::resume::{Start, ViewState};
+use super::startup::Timing;
 use crate::config::{ConfigSaver, ExplorerConfig, Pin, ViewSize};
 use crate::listing::{ListingState, SortBy, SortOrder};
 use crate::ops::Transfer;
@@ -128,6 +129,14 @@ pub struct ExplorerView {
     previews: Previews,
     window: AnyWindowHandle,
     recorded: ViewState,
+    timing: Option<Timing>,
+}
+
+pub type Closed = Box<dyn FnOnce(&mut gpui::App)>;
+
+pub struct Lifecycle {
+    pub timing: Timing,
+    pub closed: Closed,
 }
 
 impl ExplorerView {
@@ -135,17 +144,20 @@ impl ExplorerView {
         start: Start,
         home: PathBuf,
         config: ExplorerConfig,
+        lifecycle: Lifecycle,
         dismisser: SurfaceDismisser,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.on_release(|view, cx| {
+        let Lifecycle { mut timing, closed } = lifecycle;
+        cx.on_release(move |view, cx| {
             view.finish_work();
-            cx.quit();
+            closed(cx);
         })
         .detach();
         let (previews, readies) = Previews::new(cx);
         let mut browser = Browser::new(start.folder, home, config.show_hidden);
+        timing.in_window(browser.window());
         if let Some(resume) = start.resume {
             browser.resume(resume);
         }
@@ -192,6 +204,7 @@ impl ExplorerView {
             previews,
             window: window.window_handle(),
             recorded: ViewState::default(),
+            timing: Some(timing),
         };
         view.listen(window, cx);
         Self::listen_previews(readies, cx);
@@ -807,6 +820,24 @@ impl ExplorerView {
             .detach();
     }
 
+    pub(in crate::ui) fn window_opened(&mut self) {
+        if let Some(timing) = self.timing.as_mut() {
+            timing.window_opened();
+        }
+    }
+
+    fn time_reveal(&mut self) {
+        let Some(timing) = self.timing.as_mut() else {
+            return;
+        };
+        if let Some(listed) = self.browser.take_first_listing() {
+            timing.listed(listed);
+        }
+        if timing.drawn(self.dismisser.is_visible()) {
+            self.timing = None;
+        }
+    }
+
     fn finish_work(&mut self) {
         self.browser.shut_down(STOP_PATIENCE);
         let delivered = self
@@ -1302,7 +1333,7 @@ impl Focusable for ExplorerView {
 
 impl Render for ExplorerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::ui::startup::drawn(self.dismisser.is_visible());
+        self.time_reveal();
         let viewport = window.viewport_size();
         self.frame_height = f32::from(viewport.height) - 2.0 * LINE - BAND;
         let inner_width = f32::from(viewport.width) - 2.0 * LINE;

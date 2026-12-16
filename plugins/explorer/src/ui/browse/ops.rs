@@ -225,6 +225,7 @@ impl Browser {
         }
         self.failure = None;
         activity::acted(
+            self.window,
             held_act(held),
             self.folder(),
             Done::ended(activity::Outcome::Done, paths.len()),
@@ -373,6 +374,7 @@ impl Browser {
         }
         for dropped in self.ops.drop_pending() {
             activity::acted(
+                self.window,
                 dropped,
                 self.folder(),
                 Done::ended(activity::Outcome::Cancelled, 0),
@@ -492,6 +494,7 @@ impl Browser {
         };
         if let Some(asking) = asked {
             activity::acted(
+                self.window,
                 direction_act(asking.direction),
                 &asking.survey.transfer.into,
                 Done::ended(activity::Outcome::Cancelled, asking.indices.len()).undoing(
@@ -636,6 +639,7 @@ impl Browser {
                         log::error!("could not read the files to copy or move: {error}");
                         if let Some(act) = self.ops.acts.remove(&step) {
                             activity::acted(
+                                self.window,
                                 act,
                                 self.folder(),
                                 Done::ended(activity::Outcome::Failed, 0),
@@ -674,13 +678,18 @@ impl Browser {
 
     fn transfer_cancelled(&mut self, step: StepId, into: &Path, items: usize) {
         if let Some(act) = self.ops.acts.remove(&step) {
-            activity::acted(act, into, Done::ended(activity::Outcome::Cancelled, items));
+            activity::acted(
+                self.window,
+                act,
+                into,
+                Done::ended(activity::Outcome::Cancelled, items),
+            );
         }
     }
 
     pub(super) fn transfer_ended(&mut self, step: StepId, into: &Path, done: Done) {
         let act = self.ops.acts.remove(&step).unwrap_or(Act::Paste);
-        activity::acted(act, into, done);
+        activity::acted(self.window, act, into, done);
     }
 
     pub(super) fn dismiss_ops(&mut self) -> bool {
