@@ -1235,6 +1235,88 @@ test('a sent line the engine puts back leaves the box at once, and only that lin
   expect(fills).toEqual([''])
 })
 
+test('a sent line a Claude Code question keeps in the box leaves it once the question closes, and Enter on it meanwhile sends it no second time', async ($, on) => {
+  const sent: unknown[] = []
+  engine(on, sent)
+  const timers: Array<() => void> = []
+  on('clock.after', () => new Promise(resolve => timers.push(() => resolve({ value: undefined }))))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  on('session.messages', () => ({ value: [] }))
+  let box = ''
+  let isAsking = true
+  const fills: string[] = []
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_: unknown, e: { text: string }) => {
+    fills.push(e.text)
+    if (isAsking) return { isFilled: false }
+    box = e.text
+    return { isFilled: true }
+  })
+  const tick = async () => {
+    timers.splice(0).forEach(resolve => resolve())
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await tick()
+  const before = sent.length
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
+  expect(sent.length).toBe(before + 1)
+  box = ' asking-fork teal'
+  await $.prompt.change({ origin: { kind: 'engine' }, text: box, cursor: box.length })
+  expect(fills).toEqual([''])
+  for (let at = 0; at < 3; at += 1) {
+    expect((await typed($, ' asking-fork teal')).drop).toContain('Sent already.')
+    await $.prompt.change({ origin: { kind: 'engine' }, text: box, cursor: box.length })
+    await tick()
+  }
+  expect(sent.length).toBe(before + 1)
+  expect(box).toBe(' asking-fork teal')
+  isAsking = false
+  await tick()
+  expect(box).toBe('')
+  await tick()
+  expect(timers).toEqual([])
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
+  expect(sent.length).toBe(before + 2)
+})
+
+test('a sent line a Claude Code question keeps in the box stays put once the person types over it', async ($, on) => {
+  engine(on)
+  const timers: Array<() => void> = []
+  on('clock.after', () => new Promise(resolve => timers.push(() => resolve({ value: undefined }))))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  on('session.messages', () => ({ value: [] }))
+  let box = ''
+  const fills: string[] = []
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  on('prompt.fill', (_: unknown, e: { text: string }) => {
+    fills.push(e.text)
+    return { isFilled: false }
+  })
+  const tick = async () => {
+    timers.splice(0).forEach(resolve => resolve())
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await tick()
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
+  box = ' asking-fork teal'
+  await $.prompt.change({ origin: { kind: 'engine' }, text: box, cursor: box.length })
+  await tick()
+  const tried = fills.length
+  expect(tried).toBeGreaterThan(1)
+  expect(fills.every(text => text === '')).toBe(true)
+  box = 'something new'
+  await tick()
+  await tick()
+  expect(fills.length).toBe(tried)
+  expect(box).toBe('something new')
+  expect(timers).toEqual([])
+  expect((await typed($, ' asking-fork teal')).drop).toContain('→ asking-fork')
+})
+
 const blocksOrc = {
   name: 'blocks-orc',
   tier: 'append',
