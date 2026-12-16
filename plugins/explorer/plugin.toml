@@ -16,6 +16,7 @@ view_size = "core"
 show_hidden = "core"
 sort_by = "core"
 sort_descending = "core"
+resume_last_folder = "core"
 pins = "device"
 title_bar = "os"
 

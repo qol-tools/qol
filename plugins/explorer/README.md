@@ -12,7 +12,7 @@ Install from the [QoL Tray](../../apps/tray) plugin store.
 
 ## About
 
-`qol-explorer open` opens the window on the home folder, and `qol-explorer open <path>` opens it on that folder. Each window is titled by the folder it shows, as `<folder> - Explorer`.
+`qol-explorer open` opens the window on the home folder, or in the folder it was last closed in, on the same file, when the setting "Open where it was last closed" is on. `qol-explorer open <path>` opens it on that folder whatever the setting says. Each window is titled by the folder it shows, as `<folder> - Explorer`.
 
 The list follows the folder on disk, so files that appear, change or vanish show up while the window is open, and a folder that is renamed or removed, or sits under one that is, says it no longer exists. Folders on proc, sys and the other kernel filesystems send no change events, so they are read again every two seconds. Folder rows count their items, leaving out hidden ones until Ctrl+H shows them, and the counts of the rows around the screen follow changes inside those folders. A link shows the size of what it points to and follows changes to it.
 

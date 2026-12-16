@@ -73,6 +73,14 @@ description = "Reverse the order, so the biggest, newest or last name comes firs
 section = "view"
 default = false
 
+[field.resume_last_folder]
+type = "boolean"
+config_key = "resume_last_folder"
+label = "Open where it was last closed"
+description = "Explorer opens in the folder it was last closed in, on the same file. When this is off it opens your home folder."
+section = "view"
+default = false
+
 [field.pins]
 type = "object_array"
 config_key = "pins"

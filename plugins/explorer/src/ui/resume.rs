@@ -28,6 +28,7 @@ impl ViewState {
     pub fn start(
         self,
         explicit: Option<PathBuf>,
+        resumes: bool,
         home: PathBuf,
         is_folder: impl Fn(&Path) -> bool,
     ) -> Start {
@@ -37,7 +38,7 @@ impl ViewState {
                 resume: None,
             };
         }
-        match self.folder {
+        match self.folder.filter(|_| resumes) {
             Some(folder) if is_folder(&folder) => Start {
                 folder,
                 resume: Some(Resume {
@@ -73,7 +74,7 @@ mod tests {
 
     #[test]
     fn an_explicit_folder_wins_over_the_saved_state() {
-        let start = saved().start(Some(PathBuf::from("/srv")), home(), |_| true);
+        let start = saved().start(Some(PathBuf::from("/srv")), true, home(), |_| true);
         assert_eq!(
             start,
             Start {
@@ -85,7 +86,9 @@ mod tests {
 
     #[test]
     fn no_explicit_folder_resumes_the_saved_one() {
-        let start = saved().start(None, home(), |folder| folder == Path::new("/data/photos"));
+        let start = saved().start(None, true, home(), |folder| {
+            folder == Path::new("/data/photos")
+        });
         assert_eq!(start.folder, PathBuf::from("/data/photos"));
         assert_eq!(
             start.resume,
@@ -99,7 +102,7 @@ mod tests {
 
     #[test]
     fn a_missing_saved_folder_falls_back_to_home() {
-        let start = saved().start(None, home(), |_| false);
+        let start = saved().start(None, true, home(), |_| false);
         assert_eq!(
             start,
             Start {
@@ -110,8 +113,27 @@ mod tests {
     }
 
     #[test]
+    fn the_saved_folder_is_left_alone_when_resuming_is_off() {
+        let start = saved().start(None, false, home(), |_| true);
+        assert_eq!(
+            start,
+            Start {
+                folder: home(),
+                resume: None
+            }
+        );
+    }
+
+    #[test]
+    fn an_explicit_folder_opens_when_resuming_is_off() {
+        let start = saved().start(Some(PathBuf::from("/srv")), false, home(), |_| true);
+        assert_eq!(start.folder, PathBuf::from("/srv"));
+        assert_eq!(start.resume, None);
+    }
+
+    #[test]
     fn nothing_saved_starts_at_home() {
-        let start = ViewState::default().start(None, home(), |_| true);
+        let start = ViewState::default().start(None, true, home(), |_| true);
         assert_eq!(start.folder, home());
         assert_eq!(start.resume, None);
     }

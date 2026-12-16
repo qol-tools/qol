@@ -20,6 +20,7 @@ pub fn open(explicit: Option<PathBuf>) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow!("the home folder is not known"))?;
     let config = crate::config::load();
     let title_bar = config.title_bar;
+    let resumes = config.resume_last_folder;
     let failure = Rc::new(RefCell::new(None));
     let reported_failure = failure.clone();
     Application::new().run(move |cx: &mut App| {
@@ -41,7 +42,7 @@ pub fn open(explicit: Option<PathBuf>) -> anyhow::Result<()> {
         .min_size(size(px(MIN_WIDTH), px(MIN_HEIGHT)))
         .show_focused(&tracker, cx, move |dismisser, window, cx| {
             let saved: ViewState = dismisser.view_state();
-            let start = saved.start(explicit, home.clone(), |folder| folder.is_dir());
+            let start = saved.start(explicit, resumes, home.clone(), |folder| folder.is_dir());
             ExplorerView::new(start, home, config, dismisser, window, cx)
         });
         if let Err(error) = opened {
