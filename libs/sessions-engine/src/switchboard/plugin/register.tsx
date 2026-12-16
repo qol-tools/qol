@@ -118,7 +118,6 @@ const NEEDS_YOU_WORD = 'needs you'
 const TEST_WORD = 'test'
 const TARGET_BAND = '#1a1b20'
 const FORK_GROUND = '#2f323d'
-const PULL_BAND = '#2b2d35'
 const GOAL_BAND = '#46352f'
 const STRAYS_LISTED = 100
 const PULLS_INLINE = 3
@@ -6278,6 +6277,38 @@ export const register: Register = on => {
       )
     }
     const forkRows = [...needs, ...cut, ...working, ...waiting, ...idle]
+    const titledRule = (left: JSX.Children, leftWidth: number, right?: JSX.Children, rightWidth = 0) => (
+      <Text>
+        <Text dimColor>{'─── '}</Text>
+        {left}
+        <Text dimColor>{` ${'─'.repeat(Math.max(1, (e.props.bodyColumns ?? 60) - 5 - leftWidth - (right === undefined ? 0 : rightWidth + 2)))}`}</Text>
+        {right !== undefined && <Text>{' '}{right}{' '}</Text>}
+      </Text>
+    )
+    const dotted = (parts: { text: string; node: JSX.Children }[]) => ({
+      node: (
+        <Text>
+          {parts.map((part, at) => (
+            <Text key={`part-${part.text}`}>
+              {at > 0 && <Text dimColor>{' · '}</Text>}
+              {part.node}
+            </Text>
+          ))}
+        </Text>
+      ),
+      width: parts.map(part => part.text).join(' · ').length,
+    })
+    const ruleLabel = (label: string) => titledRule(<Text dimColor>{label}</Text>, label.length)
+    const percentPart = (word: string, percent: number) => ({
+      text: `${word} ${Math.round(percent)}%`,
+      node: (
+        <Text>
+          <Text dimColor>{`${word} `}</Text>
+          <Text color={usedTone(percent)}>{`${Math.round(percent)}%`}</Text>
+        </Text>
+      ),
+    })
+    const dimPart = (text: string) => ({ text, node: <Text dimColor>{text}</Text> })
     const onRows = new Set([...forkRows, ...closedRows].flatMap(entry => pullsShown(entry).map(pull => pull.pullRequest)))
     const strays = listedPulls.filter((one, at, all) => !onRows.has(one.url) && all.findIndex(other => other.url === one.url) === at).sort(openPullsOrder)
     const failingPulls = strays.filter(one => openPullKind(one.detail) === 'failing')
@@ -6292,39 +6323,27 @@ export const register: Register = on => {
       </Text>
     )
     const pullNameText = (one: StrayPull, width: number) => <Text key="name">{` ${clip(pullName(one.detail.title), width - `#${one.number} `.length - 1)}`}</Text>
-    const pullCount = (
-      <Text key="count">
-        <Text dimColor>{`${strays.length}${isPullsCapped ? '+' : ''} open pull request${strays.length === 1 && !isPullsCapped ? '' : 's'}`}</Text>
-        {(['failing', 'merging', 'draft'] as const).map(kind => {
-          const count = strays.filter(one => openPullKind(one.detail) === kind).length
-          return (
-            count > 0 && (
-              <Text key={`count-${kind}`}>
-                <Text dimColor>{' · '}</Text>
-                <Text {...pullTone(kind)}>{`${count} ${kind}`}</Text>
-              </Text>
-            )
-          )
-        })}
-      </Text>
+    const pullsTally = dotted(
+      (['failing', 'merging', 'draft'] as const).flatMap(kind => {
+        const count = strays.filter(one => openPullKind(one.detail) === kind).length
+        const text = `${count} ${kind}`
+        return count === 0 ? [] : [{ text, node: <Text {...(kind === 'failing' ? { color: 'error' } : { dimColor: true })}>{text}</Text> }]
+      }),
     )
+    const pullsLabel = `open pull requests  ${strays.length}${isPullsCapped ? '+' : ''}`
     const pullsHead = (
       <Box key="pulls-head" flexDirection="row" backgroundColor={FORK_GROUND}>
-        {hasPullsFold && isPullsShown ? (
-          <Button key="open-pulls" plain {...pullsKey} onPress={togglePulls}>
-            {pullsKey.hotkey === undefined ? PULL_LEAD : ''}
-            {pullCount}
-          </Button>
-        ) : (
-          <Text>
-            {PULL_LEAD}
-            {pullCount}
-          </Text>
-        )}
+        {pullsTally.width === 0 ? ruleLabel(pullsLabel) : titledRule(<Text dimColor>{pullsLabel}</Text>, pullsLabel.length, pullsTally.node, pullsTally.width)}
+      </Box>
+    )
+    const sectionGap = (key: string) => (
+      <Box key={key} backgroundColor={FORK_GROUND}>
+        <Text> </Text>
       </Box>
     )
     const sessionWidth = widths.account + widths.pulls - COLUMN_GAP
-    const failingLines = failingPulls.map(one => (
+    const pullWord = (kind: OpenPullKind) => (kind === 'open' ? { dimColor: true } : pullTone(kind))
+    const pullRow = (one: StrayPull) => (
       <Box key={`pull-${one.url}`} flexDirection="row" backgroundColor={FORK_GROUND}>
         <Box width={widths.name} flexShrink={0}>
           <Text>{PULL_LEAD}</Text>
@@ -6335,12 +6354,12 @@ export const register: Register = on => {
           {one.session !== undefined ? <Text dimColor>{clip(one.session, sessionWidth)}</Text> : one.author !== '' && <Text color={FAINT_TEXT}>{clip(one.author, sessionWidth)}</Text>}
         </Box>
         <Box width={widths.state} flexShrink={0}>
-          <Text color="error">failing</Text>
+          <Text {...pullWord(openPullKind(one.detail))}>{openPullKind(one.detail)}</Text>
         </Box>
       </Box>
-    ))
+    )
     const cellsAcross = Math.max(1, Math.floor(((e.props.bodyColumns ?? 60) - PULL_LEAD.length) / PULL_CELL))
-    const restShown = hasPullsFold && !isPullsShown ? [] : restPulls
+    const restShown = hasPullsFold && isPullsShown ? restPulls : []
     const restLines = Array.from({ length: Math.ceil(restShown.length / cellsAcross) }, (_, line) => (
       <Box key={`pulls-${line}`} flexDirection="row" backgroundColor={FORK_GROUND}>
         <Text>{PULL_LEAD}</Text>
@@ -6352,15 +6371,15 @@ export const register: Register = on => {
         ))}
       </Box>
     ))
-    const pullsFold = hasPullsFold && !isPullsShown && (
+    const pullsFold = hasPullsFold && (
       <Box key="pulls-fold" flexDirection="row" backgroundColor={FORK_GROUND}>
         <Button key="open-pulls" plain dimColor {...pullsKey} onPress={togglePulls}>
           {pullsKey.hotkey === undefined ? PULL_LEAD : ''}
-          <Text>{`${restPulls.length} more that are not failing`}</Text>
+          <Text>{isPullsShown ? `hide the ${restPulls.length} that are not failing` : `${restPulls.length} more that are not failing`}</Text>
         </Button>
       </Box>
     )
-    const pullSection = strays.length === 0 ? [] : [pullsHead, ...failingLines, ...restLines, pullsFold]
+    const pullSection = strays.length === 0 ? [] : [sectionGap('pulls-gap'), pullsHead, ...failingPulls.map(pullRow), ...(hasPullsFold ? [] : restPulls.map(pullRow)), pullsFold, ...restLines]
     const modelOf = (key: string, fallback: string | undefined, isFork: boolean) => {
       const was = seen[key]
       const choice = isFork ? choices[key] : undefined
@@ -6371,19 +6390,14 @@ export const register: Register = on => {
       const takesNone = was !== undefined && was.effort === undefined && pickedModel === undefined && pickedEffort === undefined
       return { was, pickedModel, pickedEffort, shownModel, model: pickedModel ?? shownModel, effort: pickedEffort ?? was?.effort, takesNone, isPending: pickedModel !== undefined || pickedEffort !== undefined }
     }
-    const effortOf = (one: ReturnType<typeof modelOf>, color: string | undefined) => {
-      const meter = effortMeter(one.effort)
-      return meter === undefined ? '' : <Text {...(color === undefined ? {} : { color })}>{`${meter} `}</Text>
-    }
     const modelText = (one: ReturnType<typeof modelOf>) => {
       if (one.model === undefined) return undefined
       const color = familyColor(one.model)
       return (
         <Text>
           <Text {...(color === undefined ? {} : { color })}>{modelName(one.model)}</Text>
-          {'  '}
-          {one.takesNone ? <Text dimColor>no effort</Text> : effortOf(one, color)}
-          {!one.takesNone && one.effort !== undefined && <Text dimColor>{one.effort}</Text>}
+          {'   '}
+          {one.takesNone ? <Text dimColor>no effort</Text> : one.effort !== undefined && <Text dimColor>{one.effort}</Text>}
         </Text>
       )
     }
@@ -6402,12 +6416,11 @@ export const register: Register = on => {
           ) : (
             one.model !== undefined && <Text {...(color === undefined ? {} : { color })}>{modelName(one.model)}</Text>
           )}
-          <Text>{'  '}</Text>
+          <Text>{'   '}</Text>
           {one.takesNone ? (
             <Text dimColor>no effort on {modelName(one.was?.model ?? '')}</Text>
           ) : (
             <Box flexDirection="row">
-              {effortOf(one, color)}
               <Select key={`effort-${key}`} options={EFFORTS.map(choice => ({ value: choice }))} {...(one.effort === undefined ? {} : { value: one.effort })} onSelect={value => void pickSetting($, 'effort', key, value)} />
             </Box>
           )}
@@ -6549,7 +6562,7 @@ export const register: Register = on => {
       return (
         <Text>
           <Text {...(name === known.switchboard ? {} : accountTone(name))}>{`${labelOf(name)} ▾`}</Text>
-          <Text dimColor>{accountNote(labelOf(name) === name ? undefined : name, name === known.newForks)}</Text>
+          <Text dimColor>{accountNote(labelOf(name) === name ? undefined : name, false)}</Text>
         </Text>
       )
     }
@@ -6585,55 +6598,87 @@ export const register: Register = on => {
         </Text>
       </Box>
     )
-    const metaTag = (key: string, body: JSX.Children) => (
-      <Box key={key} backgroundColor={PULL_BAND} paddingX={1} marginRight={2}>
-        {body}
+    const tagsLine = (key: string, tags: JSX.Children[], used: { node: JSX.Children; width: number }) => (
+      <Box key={key} flexDirection="row">
+        <Box flexDirection="row" flexWrap="wrap" flexShrink={1} gap={3}>
+          {tags}
+        </Box>
+        <Box flexGrow={1} />
+        {used.width > 0 && used.node}
       </Box>
+    )
+    const folderTag = (folder: { parent: string; last: string }) => (
+      <Text key="tag-folder">
+        <Text dimColor>{folder.parent}</Text>
+        <Text color="cyan">{folder.last}</Text>
+      </Text>
     )
     const statusOf = (entry: Entry) => {
       const { isWriting, shownModel, shownPulls, folder, tokens, window, active, model } = sessionOf(entry)
       const doingNow = entry.isWorking ? nowOf(agent, doing.get(entry.agentId)) : undefined
       const tasks = tasksDone(taskLists.get(entry.agentId))
+      const isFresh = fresh === entry.agentId
+      const lead = `${isWriting ? 'writing to  ' : ''}● ${keyName(entry.name)}${isFresh ? ` ${NEW_REPLY}` : ''}`
+      const ago = `${age(now - active)} ago`
+      const used = dotted([
+        ...(tokens !== undefined && window !== undefined && window > 0 ? [percentPart('ctx', (tokens / window) * 100)] : []),
+        ...(tokens !== undefined && tokens > 0 && (window === undefined || window <= 0) ? [dimPart(`${tokensText(tokens)} tokens`)] : []),
+        ...(limitsOf(accountOf(entry))?.windows ?? []).map(one => percentPart(shortLimitWord(one.kind), one.percentUsed)),
+        ...(shownPulls.length === 0 ? [dimPart(ago)] : []),
+      ])
       return (
         <Box key={`session-${entry.agentId}`} flexDirection="column" backgroundColor={FORK_GROUND} marginTop={1}>
-          <Box key={`title-${entry.agentId}`} flexDirection="row" backgroundColor={TARGET_BAND}>
-            {isWriting && <Text dimColor>{'writing to  '}</Text>}
-            {dot(entry)}
-            <Text> </Text>
-            <Text bold>{keyName(entry.name)}</Text>
-            {fresh === entry.agentId && (
-              <Text bold color="suggestion">
-                {` ${NEW_REPLY}`}
-              </Text>
-            )}
-            {shownPulls.map(pull => {
-              const { word, wordTone, failed, checks, note, watch, number } = pullFacts(entry, pull)
-              const helper = helperOf(entry, pull)
-              const facts = [
-                checks === '' ? undefined : <Text {...(failed > 0 ? { color: 'error' } : { dimColor: true })}>{checks}</Text>,
-                note === '' ? undefined : <Text {...(note === 'review fail' ? { color: 'error' } : { color: 'warning' })}>{note}</Text>,
-                helper,
-                watch === '' ? undefined : <Text {...(watch === 'watched' ? { dimColor: true } : { color: 'warning' })}>{watch}</Text>,
-              ].filter(one => one !== undefined)
-              return (
-                <Text key={`facts-${pull.pullRequest}`}>
-                  {'   '}
-                  <Text color={blue}>
-                    <Link href={pull.pullRequest}>{number}</Link>
+          <Box key={`title-${entry.agentId}`} flexDirection="row">
+            {titledRule(
+              <Text>
+                {isWriting && <Text dimColor>{'writing to  '}</Text>}
+                {dot(entry)}
+                <Text> </Text>
+                <Text bold>{keyName(entry.name)}</Text>
+                {isFresh && (
+                  <Text bold color="suggestion">
+                    {` ${NEW_REPLY}`}
                   </Text>
-                  <Text {...wordTone}>{` ${word}`}</Text>
-                  {facts.map((fact, at) => (
-                    <Text key={`fact-${at}`}>
-                      <Text dimColor>{' · '}</Text>
-                      {fact}
-                    </Text>
-                  ))}
-                </Text>
-              )
-            })}
-            <Box flexGrow={1} />
-            {stateText(entry, shownPulls.length > 0)}
+                )}
+              </Text>,
+              lead.length,
+              stateText(entry, shownPulls.length > 0),
+              wordOfState(entry, shownPulls.length > 0).length,
+            )}
           </Box>
+          {shownPulls.length > 0 && (
+            <Box key={`facts-${entry.agentId}`} flexDirection="row">
+              <Text>
+                {shownPulls.map((pull, at) => {
+                  const { word, wordTone, failed, checks, note, watch, number } = pullFacts(entry, pull)
+                  const helper = helperOf(entry, pull)
+                  const facts = [
+                    checks === '' ? undefined : <Text {...(failed > 0 ? { color: 'error' } : { dimColor: true })}>{checks}</Text>,
+                    note === '' ? undefined : <Text {...(note === 'review fail' ? { color: 'error' } : { color: 'warning' })}>{note}</Text>,
+                    helper,
+                    watch === '' ? undefined : <Text {...(watch === 'watched' ? { dimColor: true } : { color: 'warning' })}>{watch}</Text>,
+                  ].filter(one => one !== undefined)
+                  return (
+                    <Text key={`facts-${pull.pullRequest}`}>
+                      {at > 0 && '   '}
+                      <Text color={blue}>
+                        <Link href={pull.pullRequest}>{number}</Link>
+                      </Text>
+                      <Text {...wordTone}>{` ${word}`}</Text>
+                      {facts.map((fact, index) => (
+                        <Text key={`fact-${index}`}>
+                          <Text dimColor>{' · '}</Text>
+                          {fact}
+                        </Text>
+                      ))}
+                    </Text>
+                  )
+                })}
+              </Text>
+              <Box flexGrow={1} />
+              <Text dimColor>{ago}</Text>
+            </Box>
+          )}
           {doingNow !== undefined && labelled('now', [<Text color="claude" wrap="truncate">{doingNow}</Text>])}
           {tasks !== undefined &&
             labelled('tasks', [
@@ -6645,39 +6690,15 @@ export const register: Register = on => {
             ])}
           {isWriting && shownModel.isPending && labelled('model', [<Text color="suggestion">applies at its next model call</Text>])}
           {subForkLine(entry)}
-          <Box flexDirection="row">
-            <Box flexDirection="row" flexWrap="wrap" flexShrink={1}>
-              {model !== undefined && metaTag('tag-model', model)}
-              {folder !== undefined &&
-                metaTag(
-                  'tag-folder',
-                  <Text>
-                    <Text dimColor>{folder.parent}</Text>
-                    <Text color="cyan">{folder.last}</Text>
-                  </Text>,
-                )}
-              {hasAccounts && accountOf(entry) !== undefined && metaTag('tag-account', accountDetail(entry))}
-            </Box>
-            <Box flexGrow={1} />
-            <Text key="meters">
-              {tokens !== undefined && window !== undefined && window > 0 && (
-                <Text>
-                  <Text dimColor>{'ctx '}</Text>
-                  {meter((tokens / window) * 100, METER_CELLS)}
-                  {'   '}
-                </Text>
-              )}
-              {tokens !== undefined && tokens > 0 && (window === undefined || window <= 0) && <Text dimColor>{`${tokensText(tokens)} tokens   `}</Text>}
-              {(limitsOf(accountOf(entry))?.windows ?? []).map(one => (
-                <Text key={`meter-${one.kind}`}>
-                  <Text dimColor>{`${shortLimitWord(one.kind)} `}</Text>
-                  {meter(one.percentUsed, METER_CELLS)}
-                  {'   '}
-                </Text>
-              ))}
-              <Text dimColor>{`${age(now - active)} ago`}</Text>
-            </Text>
-          </Box>
+          {tagsLine(
+            `tags-${entry.agentId}`,
+            [
+              model !== undefined && <Box key="tag-model">{model}</Box>,
+              hasAccounts && accountOf(entry) !== undefined && <Box key="tag-account">{accountDetail(entry)}</Box>,
+              folder !== undefined && folderTag(folder),
+            ].filter(one => one !== false && one !== undefined),
+            used,
+          )}
         </Box>
       )
     }
@@ -6902,53 +6923,48 @@ export const register: Register = on => {
     const selfContext = usage !== undefined && usage.context.tokens > 0 && usage.context.window > 0 ? (usage.context.tokens / usage.context.window) * 100 : undefined
     const selfTokens = usage !== undefined && usage.context.tokens > 0 && selfContext === undefined ? usage.context.tokens : undefined
     const hasSelfTags = self !== undefined && (self.model !== undefined || self.folder !== undefined || (hasAccounts && known.switchboard !== undefined) || selfContext !== undefined || selfTokens !== undefined || selfWindows.length > 0 || usage?.cost !== undefined)
+    const selfWord = self?.isBusy === true ? WORKING_STATE : IDLE_WORD
+    const selfUsed = dotted([
+      ...(selfContext !== undefined ? [percentPart('ctx', selfContext)] : []),
+      ...(selfTokens !== undefined ? [dimPart(`${tokensText(selfTokens)} tokens`)] : []),
+      ...selfWindows.map(one => percentPart(shortLimitWord(one.kind), one.percentUsed)),
+      ...(usage?.cost !== undefined ? [{ text: `$${usage.cost.usd.toFixed(2)}`, node: <Text color="warning">{`$${usage.cost.usd.toFixed(2)}`}</Text> }] : []),
+    ])
     const selfFoot =
       self === undefined ? undefined : (
         <Box key="session-switchboard" flexDirection="column" backgroundColor={FORK_GROUND}>
-          <Box key="title-switchboard" flexDirection="row" backgroundColor={TARGET_BAND}>
-            <Text dimColor>{'writing to  '}</Text>
-            <Text {...(self.isBusy ? { color: 'claude' } : { dimColor: true })}>●</Text>
-            <Text> </Text>
-            <Text bold>{SWITCHBOARD_NAME}</Text>
-            <Box flexGrow={1} />
-            {self.isBusy ? <Text color={green}>{WORKING_STATE}</Text> : <Text dimColor>{IDLE_WORD}</Text>}
+          <Box key="title-switchboard" flexDirection="row">
+            {titledRule(
+              <Text>
+                <Text dimColor>{'writing to  '}</Text>
+                <Text {...(self.isBusy ? { color: 'claude' } : { dimColor: true })}>●</Text>
+                <Text> </Text>
+                <Text bold>{SWITCHBOARD_NAME}</Text>
+              </Text>,
+              `writing to  ● ${SWITCHBOARD_NAME}`.length,
+              self.isBusy ? <Text color={green}>{WORKING_STATE}</Text> : <Text dimColor>{IDLE_WORD}</Text>,
+              selfWord.length,
+            )}
           </Box>
           {selfLimits}
-          {hasSelfTags && (
-            <Box flexDirection="row">
-              <Box flexDirection="row" flexWrap="wrap" flexShrink={1}>
-                {self.model !== undefined && metaTag('tag-model', <Text {...(familyColor(self.model) === undefined ? {} : { color: familyColor(self.model) as string })}>{modelName(self.model)}</Text>)}
-                {self.folder !== undefined &&
-                  metaTag(
-                    'tag-folder',
-                    <Text>
-                      <Text dimColor>{self.folder.parent}</Text>
-                      <Text color="cyan">{self.folder.last}</Text>
-                    </Text>,
-                  )}
-                {hasAccounts && known.switchboard !== undefined && metaTag('tag-account', <Text dimColor>{labelOf(known.switchboard)}</Text>)}
-              </Box>
-              <Box flexGrow={1} />
-              <Text key="meters">
-                {selfContext !== undefined && (
-                  <Text>
-                    <Text dimColor>{'ctx '}</Text>
-                    {meter(selfContext, METER_CELLS)}
-                    {'   '}
+          {hasSelfTags &&
+            tagsLine(
+              'tags-switchboard',
+              [
+                self.model !== undefined && (
+                  <Text key="tag-model" {...(familyColor(self.model) === undefined ? {} : { color: familyColor(self.model) as string })}>
+                    {modelName(self.model)}
                   </Text>
-                )}
-                {selfTokens !== undefined && <Text dimColor>{`${tokensText(selfTokens)} tokens   `}</Text>}
-                {selfWindows.map(one => (
-                  <Text key={`meter-${one.kind}`}>
-                    <Text dimColor>{`${shortLimitWord(one.kind)} `}</Text>
-                    {meter(one.percentUsed, METER_CELLS)}
-                    {'   '}
+                ),
+                hasAccounts && known.switchboard !== undefined && (
+                  <Text key="tag-account" dimColor>
+                    {labelOf(known.switchboard)}
                   </Text>
-                ))}
-                {usage?.cost !== undefined && <Text color="warning">{`$${usage.cost.usd.toFixed(2)}`}</Text>}
-              </Text>
-            </Box>
-          )}
+                ),
+                self.folder !== undefined && folderTag(self.folder),
+              ].filter(one => one !== false && one !== undefined),
+              selfUsed,
+            )}
         </Box>
       )
     const newForksLine = hasAccounts && (
@@ -6974,15 +6990,18 @@ export const register: Register = on => {
     )
     const rule = (isJoined: boolean) => (
       <Box key="rule" {...(isJoined ? { backgroundColor: FORK_GROUND } : { marginTop: 1 })}>
-        <Text dimColor>{'─'.repeat(Math.max(1, e.props.bodyColumns ?? 1))}</Text>
+        {ruleLabel(`forks  ${forkRows.length + closedRows.length}`)}
       </Box>
     )
+    const listGap = hasAccounts && <Box key="list-gap" height={1} />
     if (list.length === 0 && recent.length === 0)
       return (
         <Box flexDirection="column">
           {selfFoot}
+          {selfFoot !== undefined && sectionGap('forks-gap')}
           {rule(selfFoot !== undefined)}
           <Text dimColor>No forks yet. Each fork's report lands here as one line.</Text>
+          {listGap}
           {newForksLine}
           {help}
         </Box>
@@ -6999,10 +7018,12 @@ export const register: Register = on => {
         </Box>
         {shown !== undefined && statusOf(shown)}
         {selfFoot}
+        {(shown !== undefined || selfFoot !== undefined) && sectionGap('forks-gap')}
         {rule(true)}
         {rows}
         {closedRows.map(entry => forkRow(entry))}
         {pullSection}
+        {listGap}
         {newForksLine}
       </Box>
     )
