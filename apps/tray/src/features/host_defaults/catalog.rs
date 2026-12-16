@@ -37,6 +37,14 @@ impl InstalledPlugin {
             .into_iter()
             .find(|declaration| declaration.role == role)
     }
+
+    pub(super) fn companions_of(&self, role: Role) -> Vec<Declaration> {
+        let mut declarations = self.declarations().into_iter();
+        match declarations.next() {
+            Some(main) if main.role == role => declarations.collect(),
+            Some(_) | None => Vec::new(),
+        }
+    }
 }
 
 pub(super) fn uid_of(plugin_id: &str, manifest: &PluginManifest) -> PluginUid {
@@ -221,6 +229,53 @@ mod tests {
         assert!(declared
             .iter()
             .all(|declaration| declaration.plugin_id == "qol-shot"));
+    }
+
+    fn plugin_declaring(roles: &[&str]) -> InstalledPlugin {
+        let declared: String = roles
+            .iter()
+            .map(|role| format!("\n[[default_for]]\nrole = \"{role}\"\naction = \"go\"\n"))
+            .collect();
+        let text = format!(
+            "[plugin]\nid = \"qol-x\"\nname = \"X\"\ndescription = \"\"\nversion = \"1.0.0\"\n\n[menu]\nlabel = \"X\"\nitems = []\n\n[action.go]\nlabel = \"Go\"\nargs = [\"go\"]\n{declared}"
+        );
+        InstalledPlugin {
+            id: "qol-x".to_string(),
+            root: PathBuf::new(),
+            manifest: toml::from_str(&text).expect("manifest"),
+        }
+    }
+
+    #[test]
+    fn only_the_first_role_has_companions_and_they_are_the_later_roles() {
+        let cases: [(&[&str], Role, &[Role]); 6] = [
+            (
+                &["folder.open", "slot.file_manager"],
+                Role::FolderOpen,
+                &[Role::SlotFileManager],
+            ),
+            (
+                &["folder.open", "slot.file_manager"],
+                Role::SlotFileManager,
+                &[],
+            ),
+            (
+                &["folder.open", "slot.nonsense", "slot.file_manager"],
+                Role::FolderOpen,
+                &[Role::SlotFileManager],
+            ),
+            (&["slot.screenshot"], Role::SlotScreenshot, &[]),
+            (&["slot.screenshot"], Role::FolderOpen, &[]),
+            (&[], Role::FolderOpen, &[]),
+        ];
+        for (declared, role, expected) in cases {
+            let companions: Vec<Role> = plugin_declaring(declared)
+                .companions_of(role)
+                .into_iter()
+                .map(|declaration| declaration.role)
+                .collect();
+            assert_eq!(companions, expected, "{declared:?} {role:?}");
+        }
     }
 
     #[test]

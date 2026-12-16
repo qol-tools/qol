@@ -13,7 +13,15 @@ USAGE:
 
 ROLES:
     folder.open, folder.reveal, slot.launcher, slot.window_switcher,
-    slot.screenshot, slot.clipboard_history, slot.dictation
+    slot.screenshot, slot.clipboard_history, slot.dictation,
+    slot.file_manager
+
+COMPANIONS:
+    A plugin's first [[default_for]] role names its settings row, and every
+    later role it declares is a companion of that first role (Explorer's
+    slot.file_manager, Super+E, follows its folder.open). Turning the row on
+    takes the companions the host allows silently, turning it off gives them
+    back, and each start takes them again while the first role is chosen.
 
 OUTPUT:
     Human text goes to stdout. --json prints one JSON document to stdout and
@@ -53,7 +61,9 @@ for the current lifetime. Slot roles are always a portable session: they bind
 the plugin's action to the role's keys and free the system binding, and the
 system binding comes back when qol stops, or on the next start after a
 crash. Handler roles register qol's opener and follow the host's residency
-(portable session, or resident policy on a resident host).
+(portable session, or resident policy on a resident host). Only the named
+role is claimed: a first role claimed here brings its companions at the next
+start, and the plugin's settings row takes them at once.
 
 JSON: {\"role\", \"plugin\", \"claimed\": true}
 EXIT: 0 claimed, 1 refused or failed, 2 for a malformed command line.";
@@ -66,7 +76,8 @@ binding you changed since is left alone. For a slot role it also turns off,
 on this OS only, the plugin's own enabled bindings on every key the system
 tool answers (Alt+Tab and Alt+Shift+Tab for the window switcher), so qol does
 not free the system key again on the next start. Claiming the role again turns
-the extra keys' bindings back on.
+the extra keys' bindings back on. Releasing a companion lasts until qol stops:
+the next start takes it again while its plugin's first role is chosen.
 
 JSON: {\"role\", \"outcome\": \"restored\" | \"left_user_change\" | \"already_gone\"}
 EXIT: 0, 1 when restoring failed.";
@@ -112,5 +123,12 @@ mod tests {
         }
         assert!(text(Topic::General).contains("OUTPUT"));
         assert!(text(Topic::General).contains("EXIT"));
+    }
+
+    #[test]
+    fn the_general_help_names_every_role() {
+        for role in qol_host_defaults::Role::ALL {
+            assert!(text(Topic::General).contains(role.id()), "{role:?}");
+        }
     }
 }
