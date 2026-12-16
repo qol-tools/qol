@@ -45,7 +45,7 @@ pub struct ExplorerConfig {
     pub pins: Vec<Pin>,
     #[serde(default = "shows_title_bar")]
     pub title_bar: bool,
-    #[serde(default)]
+    #[serde(default = "resumes_last_folder")]
     pub resume_last_folder: bool,
     #[serde(default = "keeps_ready")]
     pub keep_ready: bool,
@@ -60,7 +60,7 @@ impl Default for ExplorerConfig {
             sort_descending: false,
             pins: default_pins(),
             title_bar: shows_title_bar(),
-            resume_last_folder: false,
+            resume_last_folder: resumes_last_folder(),
             keep_ready: keeps_ready(),
         }
     }
@@ -85,6 +85,10 @@ pub fn default_pins() -> Vec<Pin> {
 }
 
 fn shows_title_bar() -> bool {
+    true
+}
+
+fn resumes_last_folder() -> bool {
     true
 }
 

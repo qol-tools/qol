@@ -69,19 +69,23 @@ fn a_stored_sort_loads_and_a_config_without_one_sorts_by_name_ascending() {
 }
 
 #[test]
-fn keep_ready_is_on_until_this_device_turns_it_off() {
-    let cases = [
-        (json!({}), true),
-        (json!({"show_hidden": true}), true),
-        (json!({"keep_ready": true}), true),
-        (json!({"keep_ready": false}), false),
-        (json!({"keep_ready": false, "show_hidden": true}), false),
-    ];
-    for (stored, expected) in cases {
-        let config: ExplorerConfig = serde_json::from_value(stored.clone()).unwrap();
-        assert_eq!(config.keep_ready, expected, "{stored}");
+fn an_opt_out_setting_is_on_until_it_is_turned_off() {
+    for key in ["keep_ready", "resume_last_folder"] {
+        let cases = [
+            (json!({}), true),
+            (json!({"show_hidden": true}), true),
+            (json!({key: true}), true),
+            (json!({key: false}), false),
+            (json!({key: false, "show_hidden": true}), false),
+        ];
+        for (stored, expected) in cases {
+            let config: ExplorerConfig = serde_json::from_value(stored.clone()).unwrap();
+            let loaded = serde_json::to_value(&config).unwrap();
+            assert_eq!(loaded[key], json!(expected), "{key} in {stored}");
+        }
+        let defaults = serde_json::to_value(ExplorerConfig::default()).unwrap();
+        assert_eq!(defaults[key], json!(true), "{key}");
     }
-    assert!(ExplorerConfig::default().keep_ready);
 }
 
 #[test]

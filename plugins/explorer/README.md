@@ -12,7 +12,7 @@ Install from the [QoL Tray](../../apps/tray) plugin store.
 
 ## About
 
-`qol-explorer open` opens the window on the home folder, or in the folder it was last closed in, on the same file, when the setting "Open where it was last closed" is on. `qol-explorer open <path>` opens it on that folder whatever the setting says. Each window is titled by the folder it shows, as `<folder> - Explorer`.
+`qol-explorer open` opens the window in the folder it was last closed in, on the same file. It opens on the home folder when no window was closed before, when that folder is gone, or when the setting "Open where it was last closed", which is on by default, is off. `qol-explorer open <path>` opens it on that folder whatever the setting says. Each window is titled by the folder it shows, as `<folder> - Explorer`.
 
 Explorer's settings row "Use instead of" (the system's file manager) makes Explorer open folders for the whole system and also takes Super+E from the desktop, so Super+E runs `qol-explorer open`. On Cinnamon and GNOME under X11 the desktop gets Super+E back when qol stops; the XF86Explorer key stays with the desktop, which opens the home folder in Explorer while the row is on.
 
