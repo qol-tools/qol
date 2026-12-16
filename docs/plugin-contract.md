@@ -133,7 +133,14 @@ Sections:
   every key the system tool answers (Alt+Tab and Alt+Shift+Tab for the window
   switcher), so the next start does not free the key again; turning it back on
   turns the extra keys' bindings on again. Handler roles
-  follow the host's residency.
+  follow the host's residency. The first entry names the plugin's settings
+  row; every later entry is a companion that follows it: turning the row on
+  also takes each companion the host allows silently, turning it off gives
+  them back, the row lists their keys, and each start takes them again while
+  the first role is chosen. Explorer declares `folder.open` and then
+  `slot.file_manager`, so its row also takes Super+E (Cinnamon's and GNOME's
+  Home folder key); the separate XF86Explorer key stays with the desktop,
+  which opens the home folder through `folder.open`.
 - `[launcher]` (`LauncherSpec`): optional launcher integration. `kind` is `app`
   (the default host behavior is unchanged) or `flow` (the launcher keeps focus
   and runs a runtime query while the user types). `title` is required and names

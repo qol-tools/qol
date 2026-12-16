@@ -14,6 +14,8 @@ Install from the [QoL Tray](../../apps/tray) plugin store.
 
 `qol-explorer open` opens the window on the home folder, or in the folder it was last closed in, on the same file, when the setting "Open where it was last closed" is on. `qol-explorer open <path>` opens it on that folder whatever the setting says. Each window is titled by the folder it shows, as `<folder> - Explorer`.
 
+Explorer's settings row "Use instead of" (the system's file manager) makes Explorer open folders for the whole system and also takes Super+E from the desktop, so Super+E runs `qol-explorer open`. On Cinnamon and GNOME under X11 the desktop gets Super+E back when qol stops; the XF86Explorer key stays with the desktop, which opens the home folder in Explorer while the row is on.
+
 The list follows the folder on disk, so files that appear, change or vanish show up while the window is open, and a folder that is renamed or removed, or sits under one that is, says it no longer exists. Folders on proc, sys and the other kernel filesystems send no change events, so they are read again every two seconds. Folder rows count their items, leaving out hidden ones until Ctrl+H shows them, and the counts of the rows around the screen follow changes inside those folders. A link shows the size of what it points to and follows changes to it.
 
 The Kind column reads Folder, File, Link, Pipe, Socket, Device or Broken link, the last for a link whose target is gone or loops. Pipes, sockets, devices, broken links and files on the kernel filesystems show no size, since the size they report is not their content.
