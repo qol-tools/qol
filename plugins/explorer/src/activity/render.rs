@@ -1,5 +1,5 @@
 use std::fmt::{Display, Write};
-use std::path::Path;
+use std::path::{Path, MAIN_SEPARATOR};
 
 use chrono::TimeZone;
 
@@ -108,8 +108,13 @@ fn shown(folder: &str, home: Option<&Path>) -> String {
     let Some(rest) = home.and_then(|home| path.strip_prefix(home).ok()) else {
         return folder.to_string();
     };
-    if rest.as_os_str().is_empty() {
+    let rest = rest.to_string_lossy();
+    if rest.is_empty() {
         return "~".to_string();
     }
-    Path::new("~").join(rest).to_string_lossy().into_owned()
+    let separator = folder
+        .strip_suffix(rest.as_ref())
+        .and_then(|head| head.chars().next_back())
+        .unwrap_or(MAIN_SEPARATOR);
+    format!("~{separator}{rest}")
 }
