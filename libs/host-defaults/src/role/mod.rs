@@ -7,10 +7,11 @@ pub enum Role {
     SlotScreenshot,
     SlotClipboardHistory,
     SlotDictation,
+    SlotFileManager,
 }
 
 impl Role {
-    pub const ALL: [Role; 7] = [
+    pub const ALL: [Role; 8] = [
         Role::FolderOpen,
         Role::FolderReveal,
         Role::SlotLauncher,
@@ -18,6 +19,7 @@ impl Role {
         Role::SlotScreenshot,
         Role::SlotClipboardHistory,
         Role::SlotDictation,
+        Role::SlotFileManager,
     ];
 
     pub fn id(self) -> &'static str {
@@ -29,6 +31,7 @@ impl Role {
             Role::SlotScreenshot => "slot.screenshot",
             Role::SlotClipboardHistory => "slot.clipboard_history",
             Role::SlotDictation => "slot.dictation",
+            Role::SlotFileManager => "slot.file_manager",
         }
     }
 
@@ -38,7 +41,7 @@ impl Role {
 
     pub fn kind_noun(self) -> &'static str {
         match self {
-            Role::FolderOpen | Role::FolderReveal => "file manager",
+            Role::FolderOpen | Role::FolderReveal | Role::SlotFileManager => "file manager",
             Role::SlotLauncher => "app launcher",
             Role::SlotWindowSwitcher => "window switcher",
             Role::SlotScreenshot => "screenshot tool",
@@ -61,7 +64,8 @@ impl Role {
             | Role::SlotWindowSwitcher
             | Role::SlotScreenshot
             | Role::SlotClipboardHistory
-            | Role::SlotDictation => true,
+            | Role::SlotDictation
+            | Role::SlotFileManager => true,
         }
     }
 }
@@ -95,6 +99,12 @@ mod tests {
                 true,
             ),
             (Role::SlotDictation, "slot.dictation", "dictation", true),
+            (
+                Role::SlotFileManager,
+                "slot.file_manager",
+                "file manager",
+                true,
+            ),
         ];
         assert_eq!(cases.len(), Role::ALL.len());
         for (role, id, noun, slot) in cases {
@@ -137,6 +147,7 @@ mod tests {
             "folder",
             "Folder.Open",
             "slot.window_snap",
+            "slot.file-manager",
             " folder.open",
         ] {
             assert_eq!(Role::parse(id), None, "id: {id:?}");
