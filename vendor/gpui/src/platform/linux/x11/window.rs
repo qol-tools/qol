@@ -78,6 +78,7 @@ x11rb::atom_manager! {
         _NET_WM_SYNC_REQUEST,
         _NET_WM_SYNC_REQUEST_COUNTER,
         _NET_WM_BYPASS_COMPOSITOR,
+        _NET_WM_WINDOW_OPACITY,
         _NET_WM_MOVERESIZE,
         _NET_WM_WINDOW_TYPE,
         _NET_WM_WINDOW_TYPE_NOTIFICATION,
@@ -788,6 +789,18 @@ impl X11WindowState {
                         atoms._NET_WM_ICON,
                         xproto::AtomEnum::CARDINAL,
                         &property_data,
+                    ),
+                )?;
+            }
+            if params.opens_invisible {
+                check_reply(
+                    || "X11 ChangeProperty32 for _NET_WM_WINDOW_OPACITY failed.",
+                    xcb.change_property32(
+                        xproto::PropMode::REPLACE,
+                        x_window,
+                        atoms._NET_WM_WINDOW_OPACITY,
+                        xproto::AtomEnum::CARDINAL,
+                        &[0],
                     ),
                 )?;
             }

@@ -729,6 +729,7 @@ impl Surface {
             kind: self.opened_window_kind(applies_settings_identity),
             focus: self.takes_focus(),
             show: !native_reveal_gate && !passive_reveal_gate,
+            opens_invisible: native_reveal_gate,
             is_movable: true,
             is_resizable: self.resizable(),
             window_min_size: min_size.map(|min_size| native_min_size(min_size, bounds.size)),
