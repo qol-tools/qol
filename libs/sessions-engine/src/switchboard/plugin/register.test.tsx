@@ -4466,7 +4466,8 @@ const OPEN_PULLS = [
   { number: 42, title: 'build(deps): bump serde_json from 1.0.145 to 1.0.147', author: 'app/dependabot' },
 ]
 
-const openPullsBoard = (on: any, page?: { id: string }) => {
+const openPullsBoard = (on: any, page?: { id: string }, listed: typeof OPEN_PULLS = OPEN_PULLS) => {
+  const ghRuns: string[][] = []
   engine(on)
   on('clock.after', () => new Promise(resolve => setTimeout(() => resolve({ value: undefined }), 0)))
   on('session.messages', () => ({ value: [] }))
@@ -4492,10 +4493,11 @@ const openPullsBoard = (on: any, page?: { id: string }) => {
   const ok = (body: unknown) => ({ value: { exitCode: 0, stderr: '', stdout: typeof body === 'string' ? body : JSON.stringify(body) } })
   on('process.run', (_: unknown, e: { argv: string[] }) => {
     if (e.argv[0] === 'gh') {
+      ghRuns.push(e.argv)
       if (e.argv[1] === 'pr' && e.argv[2] === 'view') return ok({ state: 'OPEN', isDraft: false, statusCheckRollup: [] })
       if (e.argv[1] === 'pr' && e.argv[2] === 'list')
         return ok(
-          OPEN_PULLS.map(one => ({
+          listed.map(one => ({
             number: one.number,
             url: `https://github.com/o/r/pull/${one.number}`,
             state: 'OPEN',
@@ -4513,6 +4515,7 @@ const openPullsBoard = (on: any, page?: { id: string }) => {
     if (e.argv[1] === 'fork-watch' && e.argv[2] === '--deliver') return ok({ results: [], pulls: [{ agent_id: 'm1', pull_request: 'https://github.com/o/r/pull/21', number: 21, merge_commit: null, is_watched: true }] })
     return { value: NO_RECORD }
   })
+  return ghRuns
 }
 
 const OPEN_PULLS_WIDE = { ...PANE.props, bodyColumns: 130 }
@@ -4527,9 +4530,9 @@ const openPullsSession = async ($: any) => {
   for (let turn = 0; turn < 5; turn += 1) await settle()
 }
 
-const openPullsLines = async (ui: { drawn: () => Promise<unknown> }): Promise<string[]> => {
+const openPullsLines = async (ui: { drawn: () => Promise<unknown> }, head = OPEN_PULLS_HEAD): Promise<string[]> => {
   const lines = await boardLines(ui)
-  return lines.slice(lines.findIndex(line => line.endsWith(OPEN_PULLS_HEAD)))
+  return lines.slice(lines.findIndex(line => line.endsWith(head)))
 }
 
 const failingPull = (number: number, name: string, session: string) => rowText(`   #${number} ${name}`, session, 'failing', undefined, 130)
@@ -4578,6 +4581,21 @@ test('open pull requests no fork row shows sit under the fork rows: a count, eac
   const unfocused = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...OPEN_PULLS_WIDE, isFocused: false } })
   expect((await openPullsLines(unfocused)).at(-1)).toBe('   4 more that are not failing')
   await unfocused.unmount()
+})
+
+test('the open pull requests come from one list of the newest hundred, whose count reads 100+ when the list is full, and the merge queue lookup sends the owner and name as strings', async ($, on) => {
+  const many = Array.from({ length: 100 }, (_, at) => ({ number: 101 + at, title: `fix(tray): change number ${at}`, author: 'agent', isFailing: at === 99 }))
+  const ghRuns = openPullsBoard(on, undefined, many)
+  await openPullsSession($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: OPEN_PULLS_WIDE })
+  const head = '100+ open pull requests · 1 failing'
+  const lines = await openPullsLines(ui, head)
+  expect(lines.slice(0, 3)).toEqual([`   ${head}`, failingPull(200, 'change number 99', 'agent'), 'p: 99 more that are not failing'])
+  const listing = ghRuns.find(argv => argv[1] === 'pr' && argv[2] === 'list') ?? []
+  expect(listing[listing.indexOf('--limit') + 1]).toBe('100')
+  const queue = ghRuns.find(argv => argv.some(arg => arg.includes('pullRequests.nodes'))) ?? []
+  expect(queue.slice(queue.indexOf('owner=o') - 1, queue.indexOf('name=r') + 1)).toEqual(['-f', 'owner=o', '-f', 'name=r'])
+  await ui.unmount()
 })
 
 test('while a test page owns the keys, the open pull requests offer no p, as the fork rows show no digits', async ($, on) => {

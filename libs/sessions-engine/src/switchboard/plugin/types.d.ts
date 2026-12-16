@@ -111,6 +111,7 @@ declare module 'claude-code' {
       hookSaid: { seq: number; place: string; lines: string[] }
       pullDetails: Record<string, PullDetail>
       strayPulls: Record<string, StrayPull[]>
+      strayCapped: Record<string, boolean>
       modelChoices: Record<string, ModelChoice>
       modelsSeen: Record<string, ModelSeen>
       forkStates: Record<string, RunState>

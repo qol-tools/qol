@@ -120,7 +120,7 @@ const TARGET_BAND = '#1a1b20'
 const FORK_GROUND = '#2f323d'
 const PULL_BAND = '#2b2d35'
 const GOAL_BAND = '#46352f'
-const STRAYS_LISTED = 30
+const STRAYS_LISTED = 100
 const PULLS_INLINE = 3
 const PULL_CELL = 40
 const PULL_LEAD = '   '
@@ -262,6 +262,7 @@ const confirming = atom({ plugin: 'qol-switchboard', key: 'confirming' } as cons
 const pulls = atom({ plugin: 'qol-switchboard', key: 'pulls' } as const, [] as Pull[])
 const pullDetails = atom({ plugin: 'qol-switchboard', key: 'pullDetails' } as const, {} as Record<string, PullDetail>)
 const strayPulls = atom({ plugin: 'qol-switchboard', key: 'strayPulls' } as const, {} as Record<string, StrayPull[]>)
+const strayCapped = atom({ plugin: 'qol-switchboard', key: 'strayCapped' } as const, {} as Record<string, boolean>)
 const modelChoices = atom({ plugin: 'qol-switchboard', key: 'modelChoices' } as const, {} as Record<string, ModelChoice>)
 const modelsSeen = atom({ plugin: 'qol-switchboard', key: 'modelsSeen' } as const, {} as Record<string, ModelSeen>)
 const forkStates = atom({ plugin: 'qol-switchboard', key: 'forkStates' } as const, {} as Record<string, RunState>)
@@ -3415,7 +3416,7 @@ const QUEUED_PULLS_QUERY = 'query($owner:String!,$name:String!){repository(owner
 const queuedPulls = async ($: EngineInterface, repo: string): Promise<number[]> => {
   const [owner = '', name = ''] = repo.split('/')
   const ran = await $.process
-    .run(['gh', 'api', 'graphql', '-f', `query=${QUEUED_PULLS_QUERY}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '--jq', '[.data.repository.pullRequests.nodes[] | select(.isInMergeQueue) | .number]'], { timeoutMs: GH_TIMEOUT_MS })
+    .run(['gh', 'api', 'graphql', '-f', `query=${QUEUED_PULLS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '--jq', '[.data.repository.pullRequests.nodes[] | select(.isInMergeQueue) | .number]'], { timeoutMs: GH_TIMEOUT_MS })
     .catch(() => undefined)
   if (ran?.exitCode !== 0) return []
   try {
@@ -3451,8 +3452,13 @@ const linkedPulls = async ($: EngineInterface): Promise<Record<string, string>> 
 const fetchStrays = async ($: EngineInterface, repo: string): Promise<void> => {
   const listed = await $.process.run(['gh', 'pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(STRAYS_LISTED), '--json', 'number,url,isDraft,state,author,statusCheckRollup,title,body'], { timeoutMs: GH_TIMEOUT_MS })
   if (listed.exitCode !== 0) return
-  const rows = strayPullsOf(JSON.parse(listed.stdout), await $.clock.now(), await queuedPulls($, repo), await linkedPulls($))
-  await writeSoon($, () => update($, strayPulls, all => ({ ...all, [repo]: rows })))
+  const parsed: unknown = JSON.parse(listed.stdout)
+  const rows = strayPullsOf(parsed, await $.clock.now(), await queuedPulls($, repo), await linkedPulls($))
+  const isCapped = Array.isArray(parsed) && parsed.length >= STRAYS_LISTED
+  await writeSoon($, async () => {
+    await update($, strayPulls, all => ({ ...all, [repo]: rows }))
+    await update($, strayCapped, all => ({ ...all, [repo]: isCapped }))
+  })
 }
 
 const refreshStrays = ($: EngineInterface, own: readonly Pull[], now: number): void => {
@@ -6104,6 +6110,7 @@ export const register: Register = on => {
     refreshDetails($, ledger.filter(pull => isOpen(pull) || pull.agentId === shown?.agentId), details, now)
     refreshStrays($, ledger.filter(pull => list.some(entry => entry.agentId === pull.agentId)), now)
     const listedPulls = Object.values(await read($, strayPulls)).flat()
+    const isPullsCapped = Object.values(await read($, strayCapped)).some(Boolean)
     const agents: unknown = shown === undefined ? [] : await $.agent.list().catch(() => [])
     const agent = Array.isArray(agents) ? (agents as AgentInfo[]).find(one => one?.id === shown?.agentId) : undefined
     const agentTokens = agent === undefined ? undefined : await contextShown($, agent).catch(() => undefined)
@@ -6287,7 +6294,7 @@ export const register: Register = on => {
     const pullNameText = (one: StrayPull, width: number) => <Text key="name">{` ${clip(pullName(one.detail.title), width - `#${one.number} `.length - 1)}`}</Text>
     const pullCount = (
       <Text key="count">
-        <Text dimColor>{`${strays.length} open pull request${strays.length === 1 ? '' : 's'}`}</Text>
+        <Text dimColor>{`${strays.length}${isPullsCapped ? '+' : ''} open pull request${strays.length === 1 && !isPullsCapped ? '' : 's'}`}</Text>
         {(['failing', 'merging', 'draft'] as const).map(kind => {
           const count = strays.filter(one => openPullKind(one.detail) === kind).length
           return (
