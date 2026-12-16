@@ -26,10 +26,10 @@ Explorer remembers the row or icon size, whether hidden entries show and how the
 
 ## Keep Explorer ready
 
-The setting "Keep Explorer ready" (off by default, kept per machine) makes new windows open at once.
+The setting "Keep Explorer ready" (on by default, kept per machine) makes new windows open at once.
 qol-tray always runs a small Explorer daemon that takes every request to open a window and holds no window itself.
-With the setting off, the daemon starts a separate Explorer process for each window, as Explorer does on its own.
-With it on, the daemon keeps one Explorer loaded in the background and that Explorer opens every window, which saves the time a new process takes to start its graphics; it holds about 160 MB of memory while no window is open.
+With the setting on, the daemon keeps one Explorer loaded in the background from the moment qol-tray starts, and that Explorer opens every window, which saves the time a new process takes to start its graphics; it holds about 160 MB of memory while no window is open.
+With it off, the daemon starts a separate Explorer process for each window, as Explorer does on its own, which frees that memory and takes about half a second for each window.
 Closing a window never ends that Explorer, and turning the setting off lets it end once its last window is closed, while new windows start their own process meanwhile.
 If the kept loaded Explorer ends unexpectedly, the daemon starts it again; until it is ready, windows open in their own process.
 `qol-explorer open` run from a terminal or by another program asks the daemon first when the setting is on, and opens the window itself when no daemon answers.

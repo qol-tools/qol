@@ -54,7 +54,7 @@ where
                 .detail("A file path opens the file's folder with the file selected.")
                 .detail("A path may start with ~ for the home folder.")
                 .detail("A path that starts with - is read as a flag, so write ./-name for such a folder.")
-                .detail("When the setting \"Keep Explorer ready\" is on, the window opens in the Explorer that qol-tray keeps loaded and this command exits at once; when that Explorer does not answer, or the setting is off, the window opens in this process.")
+                .detail("When the setting \"Keep Explorer ready\" is on, as it is by default, the window opens in the Explorer that qol-tray keeps loaded and this command exits at once; when that Explorer does not answer, or the setting is off, the window opens in this process.")
                 .output("No stdout on success.")
                 .exit_behavior(
                     "Exits 64 on an unknown flag or a second path; non-zero if the window cannot be opened.",

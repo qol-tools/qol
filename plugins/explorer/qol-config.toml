@@ -89,9 +89,9 @@ default = false
 type = "boolean"
 config_key = "keep_ready"
 label = "Keep Explorer ready"
-description = "Explorer opens at once because it stays loaded in the background. That holds about 160 MB of memory while no Explorer window is open."
+description = "Explorer opens at once because it stays loaded in the background. That holds about 160 MB of memory while no Explorer window is open. Turn it off to free that memory; each window then takes about half a second to open."
 section = "opening"
-default = false
+default = true
 
 [field.pins]
 type = "object_array"

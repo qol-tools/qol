@@ -69,18 +69,19 @@ fn a_stored_sort_loads_and_a_config_without_one_sorts_by_name_ascending() {
 }
 
 #[test]
-fn keep_ready_is_off_until_this_device_turns_it_on() {
+fn keep_ready_is_on_until_this_device_turns_it_off() {
     let cases = [
-        (json!({}), false),
-        (json!({"keep_ready": false}), false),
+        (json!({}), true),
+        (json!({"show_hidden": true}), true),
         (json!({"keep_ready": true}), true),
-        (json!({"keep_ready": true, "show_hidden": true}), true),
+        (json!({"keep_ready": false}), false),
+        (json!({"keep_ready": false, "show_hidden": true}), false),
     ];
     for (stored, expected) in cases {
         let config: ExplorerConfig = serde_json::from_value(stored.clone()).unwrap();
         assert_eq!(config.keep_ready, expected, "{stored}");
     }
-    assert!(!ExplorerConfig::default().keep_ready);
+    assert!(ExplorerConfig::default().keep_ready);
 }
 
 #[test]
