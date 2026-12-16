@@ -6936,6 +6936,27 @@ const pagesBoard = (on: any, sent: any[], page: any, isClearRefused = false, ans
   return Object.assign(runs, { refile, opens })
 }
 
+test('a page taller than the pane scrolls in the area above the session in view, and the fork rows stay drawn under it', async ($, on) => {
+  const long = { ...testPage('t1-fork'), blocks: [{ kind: 'checklist', items: Array.from({ length: 80 }, (_, at) => ({ id: `check-${at}`, text: `Check number ${at}` })) }] }
+  pagesBoard(on, [], long)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 't1', 't1-fork: a fork')
+  await spawn($, 't2', 't2-fork: another fork')
+  await settle()
+  await refreshPages($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, scroll: { offset: 0, bodyRows: 30 }, view: { agentId: 't1' } } })
+  const area = (await ui.find({ key: 'page-area' })) as Drawn | undefined
+  expect(area?.props?.overflowY).toBe('scroll')
+  const inArea = linesOf(area as Drawn).map(line => line.trimEnd())
+  expect(inArea.filter(line => line.includes('Check number')).length).toBe(80)
+  const drawn = await boardLines(ui)
+  const ruleAt = drawn.findIndex(line => line.startsWith('─── forks'))
+  expect(inArea.some(line => line.startsWith('─── forks') || line.includes('● t2-fork'))).toBe(false)
+  expect(drawn.slice(ruleAt + 1).filter(line => /● t[12]-fork/.test(line))).toHaveLength(2)
+  expect(drawn.findIndex(line => line.startsWith('─── writing to  ● t1-fork'))).toBeGreaterThan(drawn.findIndex(line => line.includes('Check number 79')))
+  await ui.unmount()
+})
+
 test("the fork in view's page sits over the rule and the fork list, with no tab to switch, and its keys own the digits: p records a pass and moves on, f holds the note for the next message to the fork, and the fork's row carries the page's count", async ($, on) => {
   const sent: any[] = []
   const runs = pagesBoard(on, sent, testPage('t1-fork'))

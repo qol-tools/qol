@@ -7012,7 +7012,7 @@ export const register: Register = on => {
       <Box flexDirection="column" minHeight={Math.max(0, e.props.scroll?.bodyRows ?? 0)}>
         {loading !== '' && <Text color="claude">◐ {loading}</Text>}
         {help}
-        <Box flexDirection="column" flexGrow={1}>
+        <Box key="page-area" flexDirection="column" overflowY="scroll">
           {shown !== undefined && goalBand(shown)}
           {below}
         </Box>
