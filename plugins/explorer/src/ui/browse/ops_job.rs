@@ -3,6 +3,7 @@ use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
 use super::ops::{Held, MoveRecord, MoveState};
+use super::ops_activity::{log_failures, transfer_done};
 use super::ops_text::{self, Outcome};
 use super::Browser;
 use crate::ops::history::StepId;
@@ -180,6 +181,16 @@ impl Browser {
                 .history
                 .step(trip.step)
                 .map_or(0, ops_text::arrived_items);
+            log::error!(
+                "the {} into {} ended without a result after {arrived} items",
+                ops_text::verb_noun(trip.verb),
+                trip.into.display()
+            );
+            self.transfer_ended(
+                trip.step,
+                &trip.into,
+                transfer_done(trip.verb, arrived, 0, true),
+            );
             if let Some(record) = self.ops.record_at(trip.slot) {
                 record.state = MoveState::Failed;
                 record.detail = ops_text::stopped_detail(arrived);
@@ -210,6 +221,21 @@ impl Browser {
             ops_text::done_detail(&outcome)
         };
         let all_failed = done.placed.is_empty() && !done.failures.is_empty();
+        log_failures(
+            ops_text::verb_noun(trip.verb),
+            &done.failures,
+            done.placed.len() + done.failures.len(),
+        );
+        self.transfer_ended(
+            trip.step,
+            &trip.into,
+            transfer_done(
+                trip.verb,
+                done.placed.len(),
+                done.failures.len(),
+                done.stopped,
+            ),
+        );
         if let Some(record) = self.ops.record_at(trip.slot) {
             record.state = if all_failed || done.stopped {
                 MoveState::Failed

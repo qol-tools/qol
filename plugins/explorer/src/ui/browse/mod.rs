@@ -2,6 +2,7 @@ mod counts;
 mod info;
 mod launch;
 mod ops;
+mod ops_activity;
 mod ops_close;
 mod ops_edit;
 mod ops_job;
@@ -28,6 +29,7 @@ use qol_gpui::{PathEdit, PathKey};
 use qol_watch::WatchError;
 
 use super::keys::Step;
+use crate::activity::{self, Via};
 use crate::listing::{
     self, Entry, EntryKind, Listing, ListingEvent, ListingRead, ListingState, Pass, SortOrder,
 };
@@ -117,6 +119,7 @@ pub struct Browser {
     messages: Option<Receiver<Message>>,
     ops: ops::Ops,
     props: Option<Props>,
+    via: Via,
 }
 
 impl Browser {
@@ -158,6 +161,7 @@ impl Browser {
             messages: Some(messages),
             ops: ops::Ops::new(),
             props: None,
+            via: Via::Start,
         };
         browser.arrive(Spot::at(start));
         browser.landing = landing;
@@ -473,6 +477,7 @@ impl Browser {
         let Some(parent) = self.folder().parent().map(Path::to_path_buf) else {
             return false;
         };
+        self.via = Via::Up;
         self.go(parent, scroll)
     }
 
@@ -481,6 +486,7 @@ impl Browser {
         let Some(spot) = self.history.back().cloned() else {
             return false;
         };
+        self.via = Via::Back;
         self.arrive(spot);
         true
     }
@@ -490,8 +496,13 @@ impl Browser {
         let Some(spot) = self.history.forward().cloned() else {
             return false;
         };
+        self.via = Via::Forward;
         self.arrive(spot);
         true
+    }
+
+    pub fn entering(&mut self, via: Via) {
+        self.via = via;
     }
 
     pub fn open(&mut self, scroll: f32) -> Opening {
@@ -799,6 +810,7 @@ impl Browser {
             }
         };
         self.path = None;
+        self.via = Via::PathField;
         if self.go(target, scroll) {
             return PathStep::Arrived;
         }
@@ -845,6 +857,7 @@ impl Browser {
         self.filtered_out = 0;
         self.landing = None;
         self.ops.leave_folder();
+        activity::entered(&spot.folder, mem::replace(&mut self.via, Via::Key));
         self.arriving = Some(spot);
         self.progressed_at = Instant::now();
     }
@@ -855,7 +868,9 @@ impl Browser {
         }
         let spot = self.arriving.take()?;
         let landing = self.landing.take();
-        if matches!(self.listing.state(), ListingState::Failed(_)) {
+        let failed = matches!(self.listing.state(), ListingState::Failed(_));
+        super::startup::listed(self.listing.entries().len(), failed);
+        if failed {
             return Some((0.0, 0));
         }
         self.follow_counts();

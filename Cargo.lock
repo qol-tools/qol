@@ -6803,6 +6803,7 @@ dependencies = [
  "qol-plugin-daemon",
  "qol-plugin-ids",
  "qol-process",
+ "qol-runtime",
  "qol-sync",
  "qol-watch",
  "serde",

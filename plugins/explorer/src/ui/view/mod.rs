@@ -412,7 +412,7 @@ impl ExplorerView {
             }
             Command::Settings => self.open_settings(cx),
             Command::OpenItem => {
-                self.open(cx);
+                self.open(crate::activity::Via::Menu, cx);
             }
             Command::Cut => {
                 self.browser.hold(Held::Cut);
@@ -961,7 +961,7 @@ impl ExplorerView {
             Action::Range(step) => {
                 self.revealed(|browser| browser.extend_range(step, page, columns))
             }
-            Action::Open => self.open(cx),
+            Action::Open => self.open(crate::activity::Via::Key, cx),
             Action::Up => self.arrived(|browser| browser.up(scroll)),
             Action::Back => self.arrived(|browser| browser.back(scroll)),
             Action::Forward => self.arrived(|browser| browser.forward(scroll)),
@@ -1072,8 +1072,9 @@ impl ExplorerView {
         }
     }
 
-    fn open(&mut self, cx: &mut Context<Self>) -> bool {
+    fn open(&mut self, via: crate::activity::Via, cx: &mut Context<Self>) -> bool {
         let scroll = self.scroll_offset();
+        self.browser.entering(via);
         match self.browser.open(scroll) {
             Opening::Nothing => false,
             Opening::Folder => {
@@ -1147,17 +1148,18 @@ impl ExplorerView {
     }
 
     fn could_not_open(&mut self, path: &Path, error: &io::Error) {
-        log::warn!("[{PLUGIN_ID}] could not open {}: {error}", path.display());
+        log::error!("[{PLUGIN_ID}] could not open {}: {error}", path.display());
         let name = path
             .file_name()
             .map_or_else(|| path.display().to_string(), crate::listing::display_name);
         self.browser.fail(format!("Could not open {name}"));
     }
 
-    fn navigate(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+    fn navigate(&mut self, folder: PathBuf, via: crate::activity::Via, cx: &mut Context<Self>) {
         self.waiting.clear();
         self.browser.end_range();
         let scroll = self.scroll_offset();
+        self.browser.entering(via);
         if self.arrived(|browser| browser.go(folder, scroll)) {
             cx.notify();
         }
@@ -1194,7 +1196,7 @@ impl ExplorerView {
                 Click::AddPick => self.browser.add_pick(row),
                 Click::Open => {
                     self.browser.place_cursor(row, scroll);
-                    self.open(cx)
+                    self.open(crate::activity::Via::Click, cx)
                 }
             },
         };
@@ -1259,6 +1261,7 @@ impl Focusable for ExplorerView {
 
 impl Render for ExplorerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::startup::drawn(self.dismisser.is_visible());
         let viewport = window.viewport_size();
         self.frame_height = f32::from(viewport.height) - 2.0 * LINE - BAND;
         let inner_width = f32::from(viewport.width) - 2.0 * LINE;

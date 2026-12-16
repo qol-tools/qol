@@ -64,7 +64,7 @@ impl ExplorerView {
     pub(super) fn open_terminal_here(&mut self) -> bool {
         let folder = self.browser.folder().to_path_buf();
         if let Err(error) = desktop_integration::open_terminal_in(&folder) {
-            log::warn!(
+            log::error!(
                 "[{PLUGIN_ID}] could not open a terminal in {}: {error}",
                 folder.display()
             );
@@ -128,7 +128,7 @@ impl ExplorerView {
     }
 
     fn could_not_choose(&mut self, path: &Path, error: &io::Error) {
-        log::warn!(
+        log::error!(
             "[{PLUGIN_ID}] could not list apps for {}: {error}",
             path.display()
         );
@@ -168,7 +168,7 @@ impl ExplorerView {
     }
 
     fn could_not_open_with(&mut self, paths: &[PathBuf], error: &io::Error) {
-        log::warn!("[{PLUGIN_ID}] could not open with the chosen app: {error}");
+        log::error!("[{PLUGIN_ID}] could not open with the chosen app: {error}");
         let name = paths.first().map(|path| display(path)).unwrap_or_default();
         self.browser.post(Message::error(
             format!("Could not open {name}"),
