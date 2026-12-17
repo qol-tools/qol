@@ -45,6 +45,21 @@ def chain(*states: str) -> list[dict]:
     return entries
 
 
+MACOS_BUILD = "release build (macos-latest)"
+NO_RUNNER = [{"message": "The job was not acquired by Runner of type hosted even after multiple attempts"}]
+
+
+def job(job_id: int, name: str, conclusion: str | None, steps: int = 3, runner_id: int = 7) -> dict:
+    return {
+        "id": job_id,
+        "name": name,
+        "status": "completed",
+        "conclusion": conclusion,
+        "steps": [{}] * steps,
+        "runner_id": runner_id,
+    }
+
+
 class FakeGitHub:
     def __init__(self, entries: list[dict]):
         self.entries = entries
@@ -55,6 +70,7 @@ class FakeGitHub:
         self.pulls: list[dict] = []
         self.runs: dict[str, dict] = {}
         self.jobs: list[dict] = []
+        self.annotations: dict[str, list[dict]] = {}
         self.compare = "diverged"
         self.refused: set[str] = set()
 
@@ -97,7 +113,7 @@ class FakeGitHub:
         if "/actions/runs/" in path and "/jobs" in path:
             return {"jobs": self.jobs}
         if "/annotations" in path:
-            return []
+            return self.annotations.get(path.split("/check-runs/")[1].split("/")[0], [])
         return {}
 
     def queue(self) -> dict:
@@ -119,6 +135,19 @@ class FakeGitHub:
 
 def patched(fake: FakeGitHub):
     return mock.patch.object(qb, "api", fake)
+
+
+def unstarted_run() -> FakeGitHub:
+    fake = FakeGitHub(chain("AWAITING_CHECKS", "AWAITING_CHECKS"))
+    fake.runs[sha(2)] = {"id": 55, "status": "completed", "conclusion": "failure", "run_attempt": 1}
+    fake.jobs = [
+        job(1, "lint + test (ubuntu-24.04)", "success"),
+        job(2, MACOS_BUILD, "cancelled", steps=0, runner_id=0),
+        job(3, qb.GATE_JOB, "failure"),
+        job(5, "Combine the failed batch", "skipped", steps=0, runner_id=0),
+    ]
+    fake.annotations["2"] = NO_RUNNER
+    return fake
 
 
 class RoleTests(unittest.TestCase):
@@ -243,9 +272,9 @@ class TitleTests(unittest.TestCase):
 
 
 class GateTests(unittest.TestCase):
-    def gate(self, fake: FakeGitHub, own: int, own_passed: bool, role: str) -> str:
+    def gate(self, fake: FakeGitHub, own: int, own_passed: bool, role: str, unstarted=lambda: []) -> str:
         with patched(fake):
-            return qb.gate("o/r", sha(own), own_passed, role, RUN_URL)
+            return qb.gate("o/r", sha(own), own_passed, role, RUN_URL, unstarted)
 
     def test_a_stale_or_merged_run_gates_nothing(self):
         for compare, expected in [("diverged", "stale"), ("behind", "merged"), ("identical", "merged")]:
@@ -259,6 +288,18 @@ class GateTests(unittest.TestCase):
         fake = FakeGitHub(chain("AWAITING_CHECKS", "AWAITING_CHECKS"))
         self.gate(fake, 2, False, "tail")
         self.assertEqual(fake.posted, [(sha(2), qb.GATE, "failure")])
+
+    def test_an_entry_whose_failed_jobs_never_started_stays_queued(self):
+        fake = FakeGitHub(chain("AWAITING_CHECKS", "AWAITING_CHECKS"))
+        verdict = self.gate(fake, 2, False, "tail", lambda: [MACOS_BUILD])
+        self.assertEqual(verdict, f"#102 waits for a rerun: GitHub never started {MACOS_BUILD}")
+        self.assertEqual(fake.posted, [])
+
+    def test_passed_jobs_never_ask_whether_a_job_started(self):
+        fake = FakeGitHub(chain("AWAITING_CHECKS"))
+        fake.checks[(sha(1), qb.BUILT)] = "success"
+        self.gate(fake, 1, True, "ahead", lambda: self.fail("asked"))
+        self.assertIn((sha(1), qb.GATE, "success"), fake.posted)
 
     def test_the_tail_marks_its_batch_built_and_gates_each_checked_entry(self):
         fake = FakeGitHub(chain("AWAITING_CHECKS", "AWAITING_CHECKS", "AWAITING_CHECKS"))
@@ -287,6 +328,49 @@ class GateTests(unittest.TestCase):
         fake = FakeGitHub(chain("AWAITING_CHECKS", "AWAITING_CHECKS"))
         self.assertIn("waits", self.gate(fake, 1, True, "ahead"))
         self.assertEqual(fake.posted, [(sha(1), qb.CHECKED, "success")])
+
+
+class NeverStartedTests(unittest.TestCase):
+    def never_started(self, fake: FakeGitHub, attempt: int = 1) -> list[str]:
+        with patched(fake):
+            return qb.never_started("o/r", "55", attempt)
+
+    def test_names_the_jobs_when_no_failed_job_ever_started(self):
+        fake = unstarted_run()
+        self.assertEqual(self.never_started(fake), [MACOS_BUILD])
+        self.assertIn("repos/o/r/actions/runs/55/attempts/1/jobs?per_page=100", fake.calls[0])
+
+    def test_names_nothing_when_the_failure_is_the_entry_s_own(self):
+        cases = [
+            ("a job ran and failed", lambda f: f.jobs.append(job(4, "lint + test (ubuntu-24.04)", "failure"))),
+            ("a job was cancelled mid-run", lambda f: f.jobs.append(job(4, "lint + test (windows-latest)", "cancelled"))),
+            ("a job timed out", lambda f: f.jobs.append(job(4, "registry tool build", "timed_out"))),
+            ("the cancelled job had a runner", lambda f: f.jobs[1].__setitem__("runner_id", 7)),
+            ("the cancelled job ran a step", lambda f: f.jobs[1].__setitem__("steps", [{}])),
+            ("the annotation is missing", lambda f: f.annotations.clear()),
+            ("every job passed", lambda f: f.jobs.pop(1)),
+        ]
+        for name, change in cases:
+            with self.subTest(name=name):
+                fake = unstarted_run()
+                change(fake)
+                self.assertEqual(self.never_started(fake), [])
+
+    def test_a_job_still_running_is_not_judged(self):
+        fake = unstarted_run()
+        fake.jobs.append({**job(4, "Cancel superseded queue runs", None), "status": "in_progress"})
+        self.assertEqual(self.never_started(fake), [MACOS_BUILD])
+
+    def test_a_rerun_attempt_is_never_held_again(self):
+        fake = unstarted_run()
+        self.assertEqual(self.never_started(fake, qb.UNSTARTED_RERUNS + 1), [])
+        self.assertEqual(fake.calls, [])
+
+    def test_an_unreadable_run_fails_the_gate_as_before(self):
+        fake = unstarted_run()
+        fake.refused.add("repos/o/r/actions/runs/55/attempts/1/jobs?per_page=100")
+        with patched(fake), mock.patch("sys.stderr"):
+            self.assertEqual(qb.never_started_or_none("o/r", "55", 1), [])
 
 
 class CombineTests(unittest.TestCase):
@@ -408,6 +492,35 @@ class ReconcileTests(unittest.TestCase):
         fake.checks[(sha(1), qb.BUILT)] = "success"
         self.assertIn("passed the merge gate of #101", self.reconcile(fake))
         self.assertIn((sha(1), qb.GATE, "success"), fake.posted)
+
+
+    def test_reruns_the_failed_jobs_of_an_entry_github_never_started(self):
+        fake = unstarted_run()
+        self.assertIn(f"reran #102: GitHub never started {MACOS_BUILD}", self.reconcile(fake))
+        self.assertEqual([call[2] for call in fake.writes("/rerun")], ["repos/o/r/actions/runs/55/rerun-failed-jobs"])
+
+    def test_leaves_a_failed_entry_that_is_not_waiting_for_a_rerun(self):
+        cases = [
+            ("its gate failed", lambda f: f.checks.__setitem__((sha(2), qb.GATE), "failure")),
+            ("it was rerun already", lambda f: f.runs[sha(2)].__setitem__("run_attempt", qb.UNSTARTED_RERUNS + 1)),
+            ("the rerun is running", lambda f: f.runs[sha(2)].__setitem__("status", "in_progress")),
+            ("the run was cancelled", lambda f: f.runs[sha(2)].__setitem__("conclusion", "cancelled")),
+            ("a job ran and failed", lambda f: f.jobs.append(job(4, "lint + test (ubuntu-24.04)", "failure"))),
+        ]
+        for name, change in cases:
+            with self.subTest(name=name):
+                fake = unstarted_run()
+                change(fake)
+                self.assertNotIn("GitHub never started", self.reconcile(fake))
+                self.assertEqual(fake.writes("/rerun-failed-jobs"), [])
+
+    def test_a_refused_rerun_leaves_the_other_entries_reconciled(self):
+        fake = unstarted_run()
+        fake.checks[(sha(1), qb.CHECKED)] = "success"
+        fake.checks[(sha(1), qb.BUILT)] = "success"
+        fake.refused.add("repos/o/r/actions/runs/55/rerun-failed-jobs")
+        with mock.patch("sys.stderr"):
+            self.assertIn("passed the merge gate of #101", self.reconcile(fake))
 
 
 if __name__ == "__main__":
