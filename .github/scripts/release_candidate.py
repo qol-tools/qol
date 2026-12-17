@@ -35,15 +35,19 @@ CHECK_CI_JOB_PREFIX = "lint + test ("
 REQUIRED_CI_JOBS = {
     PLAN_CI_JOB,
     "lint + test (ubuntu-24.04)",
-    "lint + test (macos-latest)",
+    "lint + test (macos-15-intel)",
     "lint + test (windows-latest)",
 }
 HOST_BUILD_KINDS = ("qol-tray-linux", "qol-tray-macos", "qol-tray-windows")
 QUEUE_BUILD_CI_JOBS = {
     PLAN_CI_JOB,
     "release build (ubuntu-24.04)",
-    "release build (macos-latest)",
+    "release build (macos-15-intel)",
     "release build (windows-latest)",
+}
+JOBS_BEFORE_THE_INTEL_MACOS_RUNNER = {
+    "lint + test (macos-latest)": "lint + test (macos-15-intel)",
+    "release build (macos-latest)": "release build (macos-15-intel)",
 }
 BATCH_CI_JOB = "batch role"
 TRUSTED_PLAN_STEP = "Pull request results cover this entry"
@@ -221,7 +225,10 @@ def require_source_ci(
     required: set[str] = REQUIRED_CI_JOBS,
 ) -> dict:
     run = successful_ci_run(runs, sha)
-    conclusions = {job.get("name"): job.get("conclusion") for job in jobs}
+    conclusions = {
+        JOBS_BEFORE_THE_INTEL_MACOS_RUNNER.get(job.get("name"), job.get("name")): job.get("conclusion")
+        for job in jobs
+    }
     missing = sorted(
         name for name in required if conclusions.get(name) != "success"
     )

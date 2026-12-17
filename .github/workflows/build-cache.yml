@@ -40,7 +40,7 @@ jobs:
         include:
           - os: ubuntu-24.04
             plan: ubuntu
-          - os: macos-latest
+          - os: macos-15-intel
             plan: macos
           - os: windows-latest
             plan: windows

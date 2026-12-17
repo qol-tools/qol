@@ -1119,7 +1119,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         for contract in [
             "          - os: windows-latest\n            plan: windows\n",
             "          - os: ubuntu-24.04\n            plan: ubuntu\n",
-            "          - os: macos-latest\n            plan: macos\n",
+            "          - os: macos-15-intel\n            plan: macos\n",
             "    defaults:\n      run:\n        shell: bash\n",
             "          cargo build --release --locked $BUILD_ARGS\n",
         ]:
@@ -1157,7 +1157,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "          - os: windows-latest\n"
             "            build_args: ${{ needs.batch.outputs.windows_build }}\n"
             "            skip: ${{ needs.batch.outputs.windows_skip }}\n",
-            "timeout-minutes: ${{ matrix.os == 'windows-latest' && 75 || 45 }}",
+            "timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 45 || 75 }}",
             "    defaults:\n      run:\n        shell: bash\n",
         ]:
             with self.subTest(contract=contract):
