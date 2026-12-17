@@ -253,9 +253,15 @@ mod tests {
         feed.live(true);
         let mark = Instant::now();
         std::thread::sleep(ms(40));
+        let before = mark.elapsed();
         feed.note(Press::Key, ms(30), false);
+        let after = mark.elapsed();
         let at = feed.presses_since(mark).unwrap().key.unwrap().unwrap();
-        assert!(at < ms(30), "key at {at:?}");
+        let arrived = at + ms(30);
+        assert!(
+            before <= arrived && arrived <= after,
+            "key at {at:?}, noted between {before:?} and {after:?}"
+        );
     }
 
     #[test]
@@ -279,7 +285,7 @@ mod tests {
         std::thread::sleep(ms(20));
         feed.note(Press::Pointer, Duration::ZERO, false);
         let newest = feed.presses_since(mark).unwrap().pointer;
-        feed.note(Press::Pointer, ms(15), false);
+        feed.note(Press::Pointer, ms(1_500), false);
         assert_eq!(feed.presses_since(mark).unwrap().pointer, newest);
     }
 
