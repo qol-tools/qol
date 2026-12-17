@@ -1,4 +1,3 @@
-use std::ops::Range;
 use std::path::{is_separator, MAIN_SEPARATOR};
 
 use gpui::Keystroke;
@@ -20,7 +19,7 @@ pub struct PathEdit {
     suggestions: Vec<String>,
     selected: Option<usize>,
     picked: bool,
-    wheeled: Option<usize>,
+    generation: usize,
 }
 
 impl PathEdit {
@@ -30,7 +29,7 @@ impl PathEdit {
             suggestions: Vec::new(),
             selected: None,
             picked: false,
-            wheeled: None,
+            generation: 0,
         }
     }
 
@@ -59,6 +58,10 @@ impl PathEdit {
             .filter(|&selected| selected < self.suggestions.len())
     }
 
+    pub fn generation(&self) -> usize {
+        self.generation
+    }
+
     pub fn set_suggestions(&mut self, names: Vec<String>) {
         let kept = self
             .selected()
@@ -66,7 +69,7 @@ impl PathEdit {
             .and_then(|selected| self.suggestions.get(selected))
             .and_then(|selected| names.iter().position(|name| name == selected));
         if names != self.suggestions {
-            self.wheeled = None;
+            self.generation = self.generation.wrapping_add(1);
         }
         self.suggestions = names;
         let segment = self.segment();
@@ -95,7 +98,6 @@ impl PathEdit {
         let next = self.selected().map_or(0, |selected| selected + 1);
         self.selected = Some(next).filter(|&next| next < self.suggestions.len());
         self.picked = true;
-        self.wheeled = None;
         true
     }
 
@@ -108,7 +110,6 @@ impl PathEdit {
             None => Some(self.suggestions.len() - 1),
         };
         self.picked = true;
-        self.wheeled = None;
         true
     }
 
@@ -128,23 +129,6 @@ impl PathEdit {
         }
         self.selected = Some(index);
         self.complete()
-    }
-
-    pub fn shown(&self, rows: usize) -> Range<usize> {
-        let total = self.suggestions.len();
-        let first = self
-            .wheeled
-            .unwrap_or_else(|| (self.selected().unwrap_or(0) + 2).saturating_sub(rows))
-            .min(total.saturating_sub(rows));
-        first..(first + rows).min(total)
-    }
-
-    pub fn wheel(&mut self, rows: isize, shown: usize) -> bool {
-        let first = self.shown(shown).start;
-        let last = self.suggestions.len().saturating_sub(shown);
-        let target = first.saturating_add_signed(rows).min(last);
-        self.wheeled = Some(target);
-        target != first
     }
 
     pub fn key(&mut self, keystroke: &Keystroke, clipboard: &dyn Clipboard) -> PathKey {
@@ -440,70 +424,15 @@ mod tests {
     }
 
     #[test]
-    fn the_shown_rows_keep_the_selection_in_view() {
-        let all = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    fn only_a_different_list_of_suggestions_starts_a_new_generation() {
+        let all = ["a", "b", "c"];
         let mut edit = edit("~/", &all);
-        assert_eq!(edit.shown(4), 0..4);
-        for _ in 0..4 {
-            edit.select_next();
-        }
-        assert_eq!(edit.selected(), Some(3));
-        assert_eq!(edit.shown(4), 1..5);
-        for _ in 0..6 {
-            edit.select_next();
-        }
-        assert_eq!(edit.selected(), Some(9));
-        assert_eq!(edit.shown(4), 6..10);
-        assert_eq!(PathEdit::new("~/").shown(4), 0..0);
-        let mut few = PathEdit::new("~/");
-        few.set_suggestions(names(&["a", "b"]));
-        assert_eq!(few.shown(4), 0..2);
-    }
-
-    #[test]
-    fn the_wheel_moves_the_shown_rows_and_keeps_the_selection() {
-        let all = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
-        let mut edit = edit("~/a", &all);
-        assert_eq!(edit.selected(), Some(0));
-        assert!(edit.wheel(3, 4));
-        assert_eq!(edit.shown(4), 3..7);
-        assert!(edit.wheel(10, 4));
-        assert_eq!(edit.shown(4), 6..10);
-        assert!(!edit.wheel(1, 4));
-        assert!(edit.wheel(-2, 4));
-        assert_eq!(edit.shown(4), 4..8);
-        assert!(edit.wheel(-10, 4));
-        assert_eq!(edit.shown(4), 0..4);
-        assert!(!edit.wheel(-1, 4));
-        assert_eq!(edit.selected(), Some(0));
-    }
-
-    #[test]
-    fn an_arrow_key_after_the_wheel_brings_the_selection_back_into_view() {
-        let all = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
-        let mut edit = edit("~/a", &all);
-        edit.wheel(6, 4);
-        assert_eq!(edit.shown(4), 6..10);
-        edit.select_next();
-        assert_eq!(edit.selected(), Some(1));
-        assert_eq!(edit.shown(4), 0..4);
-    }
-
-    #[test]
-    fn new_suggestions_drop_the_wheel_position_and_the_same_ones_keep_it() {
-        let all = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
-        let mut edit = edit("~/", &all);
-        edit.wheel(5, 4);
+        let first = edit.generation();
         edit.set_suggestions(names(&all));
-        assert_eq!(edit.shown(4), 5..9);
+        assert_eq!(edit.generation(), first, "the same names");
+        edit.select_next();
+        assert_eq!(edit.generation(), first, "an arrow key");
         edit.set_suggestions(names(&all[1..]));
-        assert_eq!(edit.shown(4), 0..4);
-    }
-
-    #[test]
-    fn the_wheel_does_nothing_when_every_suggestion_fits() {
-        let mut edit = edit("~/", &["a", "b"]);
-        assert!(!edit.wheel(3, 4));
-        assert_eq!(edit.shown(4), 0..2);
+        assert_ne!(edit.generation(), first, "a new list");
     }
 }

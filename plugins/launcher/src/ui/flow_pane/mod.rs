@@ -9,7 +9,6 @@ pub use keys::finishes_flow;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use qol_gpui::kit::Chip;
-use qol_gpui::scrollbar::ScrollSource;
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::{
     translucent, Ground, StatusTone, TextStyle, LINE, RADIUS_CARD, SPACE_CELL, SPACE_INSET,
@@ -63,59 +62,43 @@ impl LauncherView {
         };
         let entry = &session.entry;
         let rows = &session.rows;
-        let total = rows.len();
-        let range = self.state.scroll_list.visible_range(total);
         let focused = self.state.list_focused;
         let selected = self.state.scroll_list.selected;
         let shown = rows.get(selected);
         let detail = shown.map_or(Detail::Inline, |row| detail_of(session, row));
-        let cards: Vec<Stateful<Div>> = range
-            .clone()
-            .filter_map(|index| {
-                rows.get(index)
-                    .map(|row| card(row, entry, focused && index == selected, index, cx))
+        let cards: Vec<AnyElement> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                card(row, entry, focused && index == selected, index, cx).into_any_element()
             })
             .collect();
-        let cue = kit.scroll_cue(
-            "launcher-flow-bar",
-            ScrollSource::window(
-                range.start,
-                range.len(),
-                total,
-                cx.listener(|this: &mut Self, at: &f32, _, cx: &mut Context<Self>| {
-                    let count = this.state.flow_result_count();
-                    this.state.scroll_list.seek(*at, count);
-                    cx.notify();
-                }),
-            ),
-            kit.grounds.pane,
-        );
         results
-            .on_scroll_wheel(cx.listener(
-                |this: &mut Self, event: &ScrollWheelEvent, _window, cx: &mut Context<Self>| {
-                    let rows = qol_gpui::scroll_list::wheel_rows(&event.delta, PREVIEW_CARD);
-                    let count = this.state.flow_result_count();
-                    this.state.scroll_list.wheel_by(rows, count);
-                    cx.notify();
-                },
-            ))
             .flex()
             .gap(px(PANEL_GAP))
             .px(px(FILE_INSET))
             .pt(px(LIST_PAD_Y))
             .pb(px(FILE_INSET))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(PREVIEW_HEIGHT))
-                    .relative()
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .gap(px(APP_GAP))
-                    .children(cards)
-                    .child(cue),
+                self.state.flow_scroll.scroller(
+                    "launcher-flow-cards",
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(PREVIEW_HEIGHT))
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col(),
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(APP_GAP)),
+                    cards,
+                    kit.grounds.pane,
+                ),
             )
             .child(side_panel(
                 shown,

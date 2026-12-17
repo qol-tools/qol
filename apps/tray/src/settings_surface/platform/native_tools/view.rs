@@ -9,7 +9,7 @@ use gpui::prelude::*;
 use gpui::*;
 use qol_gpui::deck;
 use qol_gpui::pictures::PictureContext;
-use qol_gpui::scroll_list::{wheel_steps, ListHeight, ScrollList};
+use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::{
     choose_hints, choose_step, settings_busy_message, settings_description, settings_label,
@@ -23,9 +23,9 @@ use qol_gpui::settings_panel::number_slider::{
     compact_track, NumberRelease, NumberSlider, Scrub, SliderField,
 };
 use qol_gpui::settings_panel::{
-    adjacent_visible_row, escape_step, intent, settings_list, wrapping_visible_row, CustomHints,
-    CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
-    EscapeStep, Intent, SettingsDestination, SETTINGS_LIST_GAP,
+    adjacent_visible_row, escape_step, intent, settings_list, settings_rows, wrapping_visible_row,
+    CustomHints, CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier,
+    CustomSettingsBreadcrumbs, EscapeStep, Intent, SettingsDestination,
 };
 use qol_gpui::surface::SurfaceDismisser;
 use qol_gpui::text_edit::{self, TextField};
@@ -41,7 +41,6 @@ use super::model::{
     HOTKEY_FIELDS, OS_ONLY_FIELD,
 };
 
-const MAX_VISIBLE: usize = 9;
 const EDITOR_DEPTH: usize = 1;
 const CHOOSE_DEPTH: usize = EDITOR_DEPTH + 1;
 const QUESTION_DEPTH: usize = EDITOR_DEPTH + 1;
@@ -60,8 +59,6 @@ const SHOW_IN_LAUNCHER: (&str, &str) = (
 const EDITOR_ANIMATION: &str = "native-tools-editor-slide";
 const CHOOSE_ANIMATION: &str = "native-tools-choose-slide";
 const QUESTION_ANIMATION: &str = "native-tools-question-slide";
-
-const ROW_HEIGHT: f32 = qol_gpui::theme::HEIGHT_SETTING_ROW;
 
 #[derive(Clone)]
 enum Mode {
@@ -128,9 +125,10 @@ pub(super) struct NativeToolsView {
     hotkeys: Vec<HotkeyBinding>,
     plugins: Vec<PluginOption>,
     registration_errors: Vec<RegistrationError>,
-    shortcut_list: ScrollList,
-    hotkey_list: ScrollList,
-    list_height: ListHeight,
+    shortcut_selected: usize,
+    hotkey_selected: usize,
+    shortcut_scroll: SelectionScroll,
+    hotkey_scroll: SelectionScroll,
     loading: bool,
     pending: bool,
     sequence: u64,
@@ -176,9 +174,10 @@ impl NativeToolsView {
             hotkeys: Vec::new(),
             plugins: Vec::new(),
             registration_errors: Vec::new(),
-            shortcut_list: ScrollList::new(MAX_VISIBLE),
-            hotkey_list: ScrollList::new(MAX_VISIBLE),
-            list_height: ListHeight::default(),
+            shortcut_selected: 0,
+            hotkey_selected: 0,
+            shortcut_scroll: SelectionScroll::new(),
+            hotkey_scroll: SelectionScroll::new(),
             loading: true,
             pending: false,
             sequence,
@@ -216,8 +215,8 @@ impl NativeToolsView {
     }
 
     fn sync_lists(&mut self) {
-        self.shortcut_list.sync(self.shortcuts.len() + 1);
-        self.hotkey_list.sync(self.hotkeys.len() + 1);
+        self.shortcut_selected = clamp_selection(self.shortcut_selected, self.shortcuts.len() + 1);
+        self.hotkey_selected = clamp_selection(self.hotkey_selected, self.hotkeys.len() + 1);
     }
 
     fn item_count(&self) -> usize {
@@ -231,39 +230,34 @@ impl NativeToolsView {
         self.item_count() + 1
     }
 
-    fn fit_list(&mut self) {
-        let total = self.list_len();
-        let measured = self.list_height.clone();
-        self.list_mut()
-            .fit_to(&measured, total, SETTINGS_LIST_GAP, |index| match index {
-                0 => qol_gpui::theme::HEIGHT_RULE_ROW,
-                _ => ROW_HEIGHT,
-            });
-    }
-
-    fn list(&self) -> &ScrollList {
+    fn selected(&self) -> usize {
         match self.tool {
-            ToolKind::Hotkeys => &self.hotkey_list,
-            ToolKind::Shortcuts => &self.shortcut_list,
+            ToolKind::Hotkeys => self.hotkey_selected,
+            ToolKind::Shortcuts => self.shortcut_selected,
         }
     }
 
-    fn list_mut(&mut self) -> &mut ScrollList {
+    fn selected_mut(&mut self) -> &mut usize {
         match self.tool {
-            ToolKind::Hotkeys => &mut self.hotkey_list,
-            ToolKind::Shortcuts => &mut self.shortcut_list,
+            ToolKind::Hotkeys => &mut self.hotkey_selected,
+            ToolKind::Shortcuts => &mut self.shortcut_selected,
+        }
+    }
+
+    fn scroll(&self) -> &SelectionScroll {
+        match self.tool {
+            ToolKind::Hotkeys => &self.hotkey_scroll,
+            ToolKind::Shortcuts => &self.shortcut_scroll,
         }
     }
 
     fn selected_item(&self) -> Option<usize> {
-        self.list().selected.checked_sub(1)
+        self.selected().checked_sub(1)
     }
 
     fn set_selected_index(&mut self, index: usize) {
         let total = self.list_len();
-        let list = self.list_mut();
-        list.selected = index;
-        list.sync(total);
+        *self.selected_mut() = clamp_selection(index, total);
     }
 
     fn report(&self, message: &str, cx: &mut Context<Self>) {
@@ -362,12 +356,14 @@ impl NativeToolsView {
 
     fn move_list(&mut self, direction: isize) {
         let total = self.list_len();
-        let list = self.list_mut();
+        let selected = self.selected_mut();
         if direction < 0 {
-            list.move_up();
-        } else {
-            list.move_down(total);
+            *selected = selected.saturating_sub(1);
+        } else if total > 0 {
+            *selected = (*selected + 1).min(total - 1);
         }
+        let index = self.selected();
+        self.scroll().reveal(index);
     }
 
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
@@ -404,7 +400,7 @@ impl NativeToolsView {
                     match result {
                         Ok(shortcuts) => {
                             view.shortcuts = shortcuts;
-                            view.shortcut_list.sync(view.shortcuts.len() + 1);
+                            view.sync_lists();
                             view.report("Shortcut deleted", cx);
                         }
                         Err(error) => view.fail(&format!("{error:#}"), cx),
@@ -440,7 +436,7 @@ impl NativeToolsView {
                     match result {
                         Ok(()) => {
                             view.hotkeys = next;
-                            view.hotkey_list.sync(view.hotkeys.len() + 1);
+                            view.sync_lists();
                             view.report("Hotkey deleted", cx);
                         }
                         Err(error) => view.fail(&format!("{error:#}"), cx),
@@ -521,12 +517,13 @@ impl NativeToolsView {
                     match result {
                         Ok(shortcuts) => {
                             view.shortcuts = shortcuts;
-                            view.shortcut_list.selected = view
+                            view.shortcut_selected = view
                                 .shortcuts
                                 .iter()
                                 .position(|shortcut| shortcut.id == selected_id)
                                 .map_or(0, |item| item + 1);
-                            view.shortcut_list.sync(view.shortcuts.len() + 1);
+                            view.sync_lists();
+                            view.shortcut_scroll.reveal(view.shortcut_selected);
                             view.close_editor(cx);
                             view.report(
                                 if editing {
@@ -588,12 +585,13 @@ impl NativeToolsView {
                     match result {
                         Ok(()) => {
                             view.hotkeys = next;
-                            view.hotkey_list.selected = view
+                            view.hotkey_selected = view
                                 .hotkeys
                                 .iter()
                                 .position(|hotkey| hotkey.id == selected_id)
                                 .map_or(0, |item| item + 1);
-                            view.hotkey_list.sync(view.hotkeys.len() + 1);
+                            view.sync_lists();
+                            view.hotkey_scroll.reveal(view.hotkey_selected);
                             view.close_editor(cx);
                             view.report(
                                 if editing {
@@ -1068,11 +1066,7 @@ impl NativeToolsView {
     }
 
     fn list_mark(&self) -> Option<f32> {
-        deck::row_mark(
-            &self.list_bounds,
-            self.list().selected,
-            self.body_bounds.get(),
-        )
+        deck::row_mark(&self.list_bounds, self.selected(), self.body_bounds.get())
     }
 
     fn field_mark(&self, index: usize) -> Option<f32> {
@@ -1121,20 +1115,9 @@ impl NativeToolsView {
     }
 
     fn render_rows(&self, cx: &mut Context<Self>) -> AnyElement {
-        let total = self.list_len();
-        let mut list = settings_list()
-            .id("native-tools-list")
-            .on_scroll_wheel(
-                cx.listener(|this: &mut Self, event: &ScrollWheelEvent, _, cx| {
-                    for step in wheel_steps(&event.delta, ROW_HEIGHT) {
-                        this.move_list(step);
-                    }
-                    cx.notify();
-                }),
-            );
-        let range = self.list().visible_range(total);
-        for index in range.clone() {
-            list = list.child(match index.checked_sub(1) {
+        let mut rows = Vec::with_capacity(self.list_len() + 1);
+        for index in 0..self.list_len() {
+            rows.push(match index.checked_sub(1) {
                 None => self.render_add_row(cx),
                 Some(item) => match self.tool {
                     ToolKind::Shortcuts => self.render_shortcut_row(item, cx),
@@ -1143,23 +1126,17 @@ impl NativeToolsView {
             });
         }
         if self.item_count() == 0 {
-            list = list.child(self.render_message(self.empty_message(), false));
+            rows.push(self.render_message(self.empty_message(), false));
         }
-        list = list.child(self.list_height.recorder(cx.weak_entity()));
-        list = list.child(qol_gpui::kit::kit().scroll_cue(
-            "native-tools-list-bar",
-            qol_gpui::scrollbar::ScrollSource::window(
-                range.start,
-                range.len(),
-                total,
-                cx.listener(move |view: &mut Self, at: &f32, _, cx| {
-                    view.list_mut().seek(*at, total);
-                    cx.notify();
-                }),
-            ),
-            qol_gpui::kit::kit().grounds.pane,
-        ));
-        list.into_any_element()
+        self.scroll()
+            .scroller(
+                "native-tools-list",
+                settings_list(),
+                settings_rows(),
+                rows,
+                qol_gpui::kit::kit().grounds.pane,
+            )
+            .into_any_element()
     }
 
     fn empty_message(&self) -> &'static str {
@@ -1176,7 +1153,7 @@ impl NativeToolsView {
             ToolKind::Hotkeys => "Add hotkey",
         };
         SettingsRow::add("native-tools-add", kit)
-            .selected(self.list().selected == 0, self.body_focused)
+            .selected(self.selected() == 0, self.body_focused)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.set_selected_index(0);
                 this.open_add();
@@ -1192,7 +1169,7 @@ impl NativeToolsView {
         let Some(shortcut) = self.shortcuts.get(item) else {
             return div().into_any_element();
         };
-        let selected = self.list().selected == item + 1;
+        let selected = self.selected() == item + 1;
         let row = RowGround::of(selected, self.body_focused);
         let kind = shortcut_kind_label(shortcut);
         SettingsRow::setting(("native-shortcut-row", item), kit)
@@ -1227,7 +1204,7 @@ impl NativeToolsView {
         let Some(hotkey) = self.hotkeys.get(item) else {
             return div().into_any_element();
         };
-        let selected = self.list().selected == item + 1;
+        let selected = self.selected() == item + 1;
         let row = RowGround::of(selected, self.body_focused);
         let plugin = self.current_plugin(hotkey.plugin_uid.as_str());
         let plugin_name = plugin
@@ -2140,11 +2117,7 @@ impl NativeToolsView {
     }
 
     fn list_hints(&self) -> CustomHints {
-        let enter = if self.list().selected == 0 {
-            "add"
-        } else {
-            "open"
-        };
+        let enter = if self.selected() == 0 { "add" } else { "open" };
         let mut left = vec![
             SettingsHint::new(Key::UP_DOWN, "move"),
             SettingsHint::new(Key::ENTER, enter),
@@ -2466,7 +2439,6 @@ impl Render for NativeToolsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_editor_text();
         self.sync_lists();
-        self.fit_list();
         self.body_focused = self.focus_handle.is_focused(window);
         div()
             .id("qol-native-shortcuts-hotkeys-body")
@@ -2492,6 +2464,10 @@ impl Render for NativeToolsView {
                     .child(self.render_body(cx)),
             )
     }
+}
+
+fn clamp_selection(selected: usize, count: usize) -> usize {
+    selected.min(count.saturating_sub(1))
 }
 
 fn navigate_form(selected: &mut usize, count: usize, event: &KeyDownEvent) -> bool {

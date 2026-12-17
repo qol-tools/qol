@@ -2248,7 +2248,7 @@ fn every_scrolling_list_says_when_there_is_more() {
 }
 
 #[test]
-fn every_settings_page_list_fills_the_page_height() {
+fn every_settings_page_list_scrolls_natively_in_the_page_height() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut problems = Vec::new();
     for (relative, path) in surface_sources(&workspace) {
@@ -2258,17 +2258,17 @@ fn every_settings_page_list_fills_the_page_height() {
         let contents = fs::read_to_string(&path).expect("read gpui source");
         let body = contents.split("#[cfg(test)]").next().unwrap_or_default();
         let windows = body.matches(".visible_range(").count();
-        let fits = body.matches(".fit_to(").count();
-        let recorders = body.matches(".recorder(cx.weak_entity())").count();
-        if windows > 0 && (fits == 0 || recorders < windows) {
+        let lists = body.matches("settings_list()").count();
+        let scrollers = body.matches(".scroller(").count();
+        if windows > 0 || lists > scrollers {
             problems.push(format!(
-                "{relative} windows {windows} lists with {fits} fit_to calls and {recorders} height recorders"
+                "{relative} windows {windows} lists and frames {lists} settings lists with {scrollers} scrollers"
             ));
         }
     }
     assert!(
         problems.is_empty(),
-        "A settings page list shows as many rows as its height holds: fit its ScrollList with fit_to and put a ListHeight recorder in the list.\n{}",
+        "A settings page list fills the page and scrolls with the fingers: hand settings_list() and settings_rows() to SelectionScroll::scroller, never a visible_range window.\n{}",
         problems.join("\n")
     );
 }
