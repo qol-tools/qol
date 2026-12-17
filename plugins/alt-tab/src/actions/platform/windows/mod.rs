@@ -3,8 +3,6 @@ use qol_windowing::WindowId;
 
 pub use qol_windowing::platform::windows::Win32Windows as Platform;
 
-pub fn cancel_pending_activation() {}
-
 pub fn close_window(window_id: u32) -> super::CloseOutcome {
     let closed = Window::from_id(&WindowId::from_u32(window_id)).is_some_and(Window::request_close);
     if !closed {

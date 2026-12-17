@@ -3,7 +3,7 @@ use anyhow::{anyhow, Result};
 use super::super::model::AppRef;
 
 pub(in crate::shortcuts) fn open_url_in_browser(url: &str, browser: &AppRef) -> Result<()> {
-    let mut cmd = std::process::Command::new("open");
+    let mut cmd = std::process::Command::new("/usr/bin/open");
     match browser {
         AppRef::BundleId { id } => {
             cmd.args(["-b", id, url]);
@@ -18,7 +18,7 @@ pub(in crate::shortcuts) fn open_url_in_browser(url: &str, browser: &AppRef) -> 
 }
 
 pub(in crate::shortcuts) fn launch_app(app: &AppRef) -> Result<()> {
-    let mut cmd = std::process::Command::new("open");
+    let mut cmd = std::process::Command::new("/usr/bin/open");
     match app {
         AppRef::BundleId { id } => {
             cmd.args(["-b", id]);

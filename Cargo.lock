@@ -6451,8 +6451,11 @@ dependencies = [
  "qol-platform",
  "qol-plugin-api",
  "qol-process",
+ "qol-runtime",
  "qol-sync",
+ "qol-windowing",
  "serde",
+ "serde_json",
  "shell-words",
  "tempfile",
  "windows-sys 0.59.0",
@@ -7071,12 +7074,10 @@ name = "qol-launcher"
 version = "1.135.1"
 dependencies = [
  "anyhow",
- "block2",
  "dirs 6.0.0",
  "flate2",
  "gpui",
  "imagesize",
- "libc",
  "log",
  "memchr",
  "objc2",
@@ -7111,7 +7112,6 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "windows-sys 0.59.0",
  "workspace-hack",
- "x11rb",
 ]
 
 [[package]]
@@ -7368,10 +7368,12 @@ dependencies = [
  "log",
  "objc2",
  "objc2-app-kit",
+ "qol-sync",
  "serde",
  "serde_json",
  "tempfile",
  "windows-sys 0.59.0",
+ "x11rb",
 ]
 
 [[package]]
@@ -8020,6 +8022,7 @@ version = "1.0.0"
 dependencies = [
  "objc2",
  "objc2-app-kit",
+ "objc2-foundation",
  "qol-image-scale",
  "qol-platform",
  "qol-sync",

@@ -1,6 +1,39 @@
 mod platform;
 
-pub(crate) use platform::{start, Monitor};
+use std::sync::mpsc::Receiver;
+use std::time::Instant;
+
+use qol_platform::{Press, PressEvent, PressSubscription};
+
+pub(crate) struct Monitor {
+    _presses: PressSubscription,
+    since: Instant,
+    hit: platform::HitTest,
+}
+
+impl Monitor {
+    pub(crate) fn dismisses(&self, event: PressEvent) -> bool {
+        counts(event, self.since) && self.hit.pointer_outside()
+    }
+}
+
+pub(crate) fn start(window_title: &str) -> Option<(Monitor, Receiver<PressEvent>)> {
+    let hit = platform::hit_test(window_title)?;
+    let since = Instant::now();
+    let (presses, events) = qol_platform::watch_presses().ok()?;
+    Some((
+        Monitor {
+            _presses: presses,
+            since,
+            hit,
+        },
+        events,
+    ))
+}
+
+fn counts(event: PressEvent, since: Instant) -> bool {
+    event.press == Press::Pointer && event.at >= since
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ArmState {
@@ -34,7 +67,34 @@ impl ArmState {
 
 #[cfg(test)]
 mod tests {
-    use super::ArmState;
+    use super::{counts, ArmState, Press, PressEvent};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn only_a_pointer_press_after_arming_can_dismiss() {
+        let since = Instant::now();
+        let before = since.checked_sub(Duration::from_millis(5)).unwrap_or(since);
+        let after = since + Duration::from_millis(5);
+        let cases = [
+            ("click after arming", Press::Pointer, after, true),
+            ("click at arming", Press::Pointer, since, true),
+            (
+                "click queued before arming",
+                Press::Pointer,
+                before,
+                before == since,
+            ),
+            ("key after arming", Press::Key, after, false),
+        ];
+        for (case, press, at, expected) in cases {
+            let event = PressEvent {
+                press,
+                at,
+                escape: false,
+            };
+            assert_eq!(counts(event, since), expected, "case: {case}");
+        }
+    }
 
     #[test]
     fn arm_starts_only_when_idle_and_showing() {

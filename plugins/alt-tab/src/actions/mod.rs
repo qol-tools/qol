@@ -1,16 +1,14 @@
+mod front;
 mod platform;
-
-#[cfg(test)]
-pub(crate) static ACTIVATOR_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub use platform::CloseWindowResult;
 
-pub fn activate_window(window_id: u32) {
-    platform::activate_window(window_id)
+pub fn activate_window(window_id: u32, title: &str) {
+    front::bring_to_front(window_id, title)
 }
 
 pub fn cancel_pending_activation() {
-    platform::cancel_pending_activation()
+    front::cancel_pending()
 }
 
 pub fn close_window(window_id: u32) -> CloseWindowResult {

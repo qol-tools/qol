@@ -1,5 +1,6 @@
 pub mod display;
 pub mod event_tap_trace;
+mod foreground_probe;
 pub mod hook_liveness;
 pub mod hotkey_relay;
 pub mod keyremap_marker;
@@ -19,6 +20,7 @@ mod types;
 mod watchdog;
 
 pub use display::x11 as xrandr;
+pub use foreground_probe::{foreground_probe, handed_label, rival_label, ForegroundProbe};
 pub use pane_field::PaneField;
 
 pub use client::{Notification, PlatformStateClient, Subscription};

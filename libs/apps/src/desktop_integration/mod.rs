@@ -4,8 +4,12 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
-use platform::RevealPlan;
+use platform::{Launch, RevealPlan};
+use qol_windowing::foreground::{self, AppTarget, Hazard, Lead, Request, Target, Ticket};
+
+const REVEAL_PATIENCE: Duration = Duration::from_secs(2);
 
 /// Opens a path or URL with the operating system's default application without
 /// blocking the caller on the launched application.
@@ -87,9 +91,46 @@ pub fn reveal_in_file_manager(path: &Path) -> io::Result<()> {
         ));
     }
 
-    match platform::reveal_plan(path) {
-        RevealPlan::Open(target) => open_with_default_app(target),
-        RevealPlan::Command(mut command) => {
+    reveal_through(
+        platform::reveal_plan(path),
+        follow_to_front,
+        launch,
+        foreground::cancel,
+    )
+}
+
+fn reveal_through<T>(
+    plan: RevealPlan,
+    follow: impl FnOnce(AppTarget) -> T,
+    launch: impl FnOnce(Launch) -> io::Result<()>,
+    cancel: impl FnOnce(T),
+) -> io::Result<()> {
+    let followed = plan.front.map(follow);
+    let launched = launch(plan.launch);
+    if launched.is_err() {
+        if let Some(ticket) = followed {
+            cancel(ticket);
+        }
+    }
+    launched
+}
+
+fn follow_to_front(app: AppTarget) -> Ticket {
+    foreground::request(
+        Request {
+            target: Target::App(app),
+            lead: Lead::Follow,
+            hazard: Hazard::None,
+            patience: REVEAL_PATIENCE,
+        },
+        qol_runtime::foreground_probe("reveal"),
+    )
+}
+
+fn launch(launch: Launch) -> io::Result<()> {
+    match launch {
+        Launch::Open(target) => open_with_default_app(target),
+        Launch::Command(mut command) => {
             prepare_external_command(&mut command);
             qol_process::spawn_detached(&mut command)
         }
@@ -116,6 +157,59 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let error = reveal_in_file_manager(&temp.path().join("missing")).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    fn revealed(front: Option<AppTarget>, launched: io::Result<()>) -> (Vec<String>, bool) {
+        let steps = std::cell::RefCell::new(Vec::new());
+        let plan = RevealPlan {
+            launch: Launch::Open(PathBuf::from("shots")),
+            front,
+        };
+        let outcome = reveal_through(
+            plan,
+            |app| {
+                steps.borrow_mut().push(format!("follow {app:?}"));
+                7
+            },
+            |_| {
+                steps.borrow_mut().push("launch".to_string());
+                launched
+            },
+            |ticket| steps.borrow_mut().push(format!("cancel {ticket}")),
+        );
+        (steps.into_inner(), outcome.is_ok())
+    }
+
+    #[test]
+    fn reveal_follows_the_file_manager_before_it_launches_and_cancels_after_a_failed_launch() {
+        let finder = || Some(AppTarget::Id("com.apple.finder".to_string()));
+        let failed = || Err(io::Error::other("no opener"));
+        let follow = r#"follow Id("com.apple.finder")"#;
+        let cases = [
+            ("launched", finder(), Ok(()), vec![follow, "launch"], true),
+            (
+                "launch failed",
+                finder(),
+                failed(),
+                vec![follow, "launch", "cancel 7"],
+                false,
+            ),
+            ("nothing to front", None, Ok(()), vec!["launch"], true),
+            (
+                "nothing to front and no launch",
+                None,
+                failed(),
+                vec!["launch"],
+                false,
+            ),
+        ];
+        for (case, front, launched, steps, ok) in cases {
+            assert_eq!(revealed(front, launched), (strings(&steps), ok), "{case}");
+        }
+    }
+
+    fn strings(steps: &[&str]) -> Vec<String> {
+        steps.iter().map(|step| step.to_string()).collect()
     }
 
     #[test]

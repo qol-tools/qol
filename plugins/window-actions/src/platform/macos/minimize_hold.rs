@@ -1,24 +1,13 @@
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use super::objc::CGEventSourceSecondsSinceLastEventType;
+use qol_platform::InputMark;
 
 const HOLD_POLL: Duration = Duration::from_millis(16);
 const LEAVE_POLLS: usize = 6;
 const HOLD_POLLS: usize = 25;
 const HOLD_REAPPLY_LIMIT: u8 = 3;
 const REAPPLY_SETTLE_POLLS: usize = 3;
-const HID_SYSTEM_STATE: i32 = 1;
-const LEFT_MOUSE_DOWN: u32 = 1;
-const RIGHT_MOUSE_DOWN: u32 = 3;
-const KEY_DOWN: u32 = 10;
-const OTHER_MOUSE_DOWN: u32 = 25;
-const PRESS_EVENT_TYPES: [u32; 4] = [
-    LEFT_MOUSE_DOWN,
-    RIGHT_MOUSE_DOWN,
-    KEY_DOWN,
-    OTHER_MOUSE_DOWN,
-];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum HoldOutcome {
@@ -49,12 +38,12 @@ struct Probes<Gone, Reapply, Acted, Pause> {
 }
 
 pub(super) fn hold_gone(gone: impl FnMut() -> bool, reapply: impl FnMut() -> bool) -> HoldOutcome {
-    let started = Instant::now();
+    let started = InputMark::now();
     hold_gone_with(
         Probes {
             gone,
             reapply,
-            user_acted: || user_pressed_since(started),
+            user_acted: || user_pressed_since(&started),
             pause: || sleep(HOLD_POLL),
         },
         LEAVE_POLLS,
@@ -62,12 +51,8 @@ pub(super) fn hold_gone(gone: impl FnMut() -> bool, reapply: impl FnMut() -> boo
     )
 }
 
-fn user_pressed_since(started: Instant) -> bool {
-    let elapsed = started.elapsed().as_secs_f64();
-    PRESS_EVENT_TYPES.iter().any(|&event_type| {
-        let since = unsafe { CGEventSourceSecondsSinceLastEventType(HID_SYSTEM_STATE, event_type) };
-        since < elapsed
-    })
+fn user_pressed_since(started: &InputMark) -> bool {
+    started.presses().is_ok_and(|presses| presses.any())
 }
 
 fn hold_gone_with(

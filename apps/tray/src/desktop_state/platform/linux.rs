@@ -1,5 +1,6 @@
 use crate::desktop_state::{fingerprint_windows, FocusedWindow, Platform};
 use qol_runtime::{display::x11, MonitorBounds};
+use qol_windowing::platform::linux::active_window::ActiveWindow;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
@@ -11,7 +12,7 @@ pub(super) fn create() -> impl Platform {
 struct LinuxQueries {
     conn: Option<RustConnection>,
     root: u32,
-    active_window_atom: u32,
+    active_window: Option<ActiveWindow>,
     client_list_stacking_atom: u32,
     client_list_atom: u32,
     wm_pid_atom: Option<u32>,
@@ -33,7 +34,7 @@ impl LinuxQueries {
         Self {
             conn: None,
             root: 0,
-            active_window_atom: 0,
+            active_window: None,
             client_list_stacking_atom: 0,
             client_list_atom: 0,
             wm_pid_atom: None,
@@ -43,7 +44,7 @@ impl LinuxQueries {
 
     fn from_x11_conn(conn: RustConnection, screen_num: usize) -> Self {
         let root = conn.setup().roots[screen_num].root;
-        let active_window_atom = intern_atom_id(&conn, b"_NET_ACTIVE_WINDOW").unwrap_or(0);
+        let active_window = ActiveWindow::on(&conn);
         let client_list_stacking_atom =
             intern_atom_id(&conn, b"_NET_CLIENT_LIST_STACKING").unwrap_or(0);
         let client_list_atom = intern_atom_id(&conn, b"_NET_CLIENT_LIST").unwrap_or(0);
@@ -51,7 +52,7 @@ impl LinuxQueries {
         Self {
             conn: Some(conn),
             root,
-            active_window_atom,
+            active_window,
             client_list_stacking_atom,
             client_list_atom,
             wm_pid_atom,
@@ -73,7 +74,7 @@ impl Platform for LinuxQueries {
 
     fn focused_window(&self) -> Option<FocusedWindow> {
         let conn = self.conn.as_ref()?;
-        let window_id = get_active_window_id(conn, self.root, self.active_window_atom)?;
+        let window_id = self.active_window?.read(conn, self.root)?;
         let pid = window_pid(conn, window_id, self.wm_pid_atom);
         let ignored = pid.is_some_and(|pid| is_self_or_ignored(pid, self.own_pid));
         let bounds = if ignored {
@@ -134,7 +135,9 @@ impl Platform for LinuxQueries {
         if ids.is_empty() {
             return None;
         }
-        let active_window = get_active_window_id(conn, self.root, self.active_window_atom);
+        let active_window = self
+            .active_window
+            .and_then(|active| active.read(conn, self.root));
         Some(fingerprint_windows(
             ids.into_iter().map(u64::from),
             active_window.map(u64::from),
@@ -147,19 +150,6 @@ fn intern_atom_id(conn: &RustConnection, name: &[u8]) -> Option<u32> {
         .ok()
         .and_then(|c| c.reply().ok())
         .map(|r| r.atom)
-}
-
-fn get_active_window_id(conn: &RustConnection, root: u32, active_window_atom: u32) -> Option<u32> {
-    let prop = conn
-        .get_property(false, root, active_window_atom, AtomEnum::WINDOW, 0, 1)
-        .ok()?
-        .reply()
-        .ok()?;
-    let window_id = prop.value32()?.next()?;
-    if window_id == 0 {
-        return None;
-    }
-    Some(window_id)
 }
 
 fn window_pid(conn: &RustConnection, window_id: u32, wm_pid_atom: Option<u32>) -> Option<u32> {

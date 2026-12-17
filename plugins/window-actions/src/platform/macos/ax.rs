@@ -4,23 +4,24 @@ use std::fmt;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use super::app_front::{activate_app, raise_window, wait_for_app_active};
 use super::minimize_hold::{hold_gone, HoldOutcome};
 use super::objc::{
     ax_attr, ax_attr_result, cf_boolean_false, cf_boolean_true, cfstr, cfstring_to_string,
-    cg_window_layer, cg_window_owner_pid, cls, dict_get_i32, msg_bool, msg_bool_usize, msg_i32,
-    msg_ptr_usize, sel, AXUIElementCreateApplication, AXUIElementCreateSystemWide,
-    AXUIElementGetPid, AXUIElementPerformAction, AXUIElementSetAttributeValue, AXValueCreate,
-    AXValueGetValue, CFArrayGetCount, CFArrayGetValueAtIndex, CGPoint, CGSize,
-    CGWindowListCopyWindowInfo, CfGuard, AX_VALUE_TYPE_CG_POINT, AX_VALUE_TYPE_CG_SIZE,
-    CG_WINDOW_LIST_EXCLUDE_DESKTOP, CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY,
+    cg_window_layer, cg_window_owner_pid, cls, dict_get_i32, msg_bool, msg_i32, msg_ptr_usize, sel,
+    AXUIElementCreateApplication, AXUIElementCreateSystemWide, AXUIElementGetPid,
+    AXUIElementPerformAction, AXUIElementSetAttributeValue, AXValueCreate, AXValueGetValue,
+    CFArrayGetCount, CFArrayGetValueAtIndex, CGPoint, CGSize, CGWindowListCopyWindowInfo, CfGuard,
+    AX_VALUE_TYPE_CG_POINT, AX_VALUE_TYPE_CG_SIZE, CG_WINDOW_LIST_EXCLUDE_DESKTOP,
+    CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY,
 };
 use super::trace::{
     timed_bool, timed_opt, timed_pid, timed_pred, timed_result, trace_animation_pause,
     trace_geometry,
 };
 
-const VERIFY_TIMEOUT: Duration = Duration::from_millis(120);
-const VERIFY_INTERVAL: Duration = Duration::from_millis(8);
+pub(super) const VERIFY_TIMEOUT: Duration = Duration::from_millis(120);
+pub(super) const VERIFY_INTERVAL: Duration = Duration::from_millis(8);
 const RECT_TOLERANCE: f64 = 1.0;
 const ENHANCED_USER_INTERFACE: &str = "AXEnhancedUserInterface";
 
@@ -123,7 +124,7 @@ fn front_target(pid: i32) -> Option<FrontTarget> {
     })
 }
 
-fn ns_running_app(pid: i32) -> Option<*mut c_void> {
+pub(super) fn ns_running_app(pid: i32) -> Option<*mut c_void> {
     let ns_app = unsafe {
         msg_ptr_usize(
             cls("NSRunningApplication"),
@@ -135,40 +136,6 @@ fn ns_running_app(pid: i32) -> Option<*mut c_void> {
         return None;
     }
     Some(ns_app)
-}
-
-fn activate_app(pid: i32, app: *const c_void, options: usize) -> bool {
-    timed_bool("activate_app", pid, || unsafe {
-        let _ = set_ax_bool_attr(app, "AXFrontmost", true);
-        qol_windowing::platform::macos::activation::ax_app_frontmost(pid);
-        if wait_for_app_active(pid, app) {
-            return true;
-        }
-        if let Some(ns_app) = ns_running_app(pid) {
-            msg_bool_usize(ns_app, sel("activateWithOptions:"), options);
-        }
-        wait_for_app_active(pid, app)
-    })
-}
-
-fn wait_for_app_active(pid: i32, app: *const c_void) -> bool {
-    if app_is_active(pid, app) {
-        return true;
-    }
-
-    let deadline = Instant::now() + VERIFY_TIMEOUT;
-    while Instant::now() < deadline {
-        sleep(VERIFY_INTERVAL);
-        if app_is_active(pid, app) {
-            return true;
-        }
-    }
-
-    false
-}
-
-fn app_is_active(pid: i32, app: *const c_void) -> bool {
-    frontmost_pid() == Some(pid) || ax_bool_attr_is(app, "AXFrontmost", true)
 }
 
 fn read_ax_position(win: *const c_void) -> Option<CGPoint> {
@@ -231,7 +198,7 @@ fn press_minimize_button(pid: i32, win: *const c_void) -> bool {
     })
 }
 
-fn set_ax_bool_attr(element: *const c_void, name: &str, value: bool) -> bool {
+pub(super) fn set_ax_bool_attr(element: *const c_void, name: &str, value: bool) -> bool {
     let attr = CfGuard::new(cfstr(name)).unwrap();
     let value = if value {
         cf_boolean_true()
@@ -245,7 +212,7 @@ fn ax_bool_attr(element: *const c_void, name: &str) -> Option<bool> {
     ax_attr(element, name).map(|v| std::ptr::eq(v.as_ptr(), cf_boolean_true() as *mut c_void))
 }
 
-fn ax_bool_attr_is(element: *const c_void, name: &str, expected: bool) -> bool {
+pub(super) fn ax_bool_attr_is(element: *const c_void, name: &str, expected: bool) -> bool {
     ax_bool_attr(element, name).is_some_and(|actual| actual == expected)
 }
 
@@ -755,7 +722,6 @@ pub(super) fn unminimize_and_raise(pid: i32) -> bool {
         // Individual window minimize: only restore one window.
         if let Some(windows) = ax_attr(app.as_ptr(), "AXWindows") {
             let ax_minimized = CfGuard::new(cfstr("AXMinimized")).unwrap();
-            let ax_raise = CfGuard::new(cfstr("AXRaise")).unwrap();
             let count = unsafe { CFArrayGetCount(windows.as_ptr()) };
             for i in 0..count {
                 let win = unsafe { CFArrayGetValueAtIndex(windows.as_ptr(), i) };
@@ -766,9 +732,7 @@ pub(super) fn unminimize_and_raise(pid: i32) -> bool {
                     AXUIElementSetAttributeValue(win, ax_minimized.as_const(), cf_boolean_false());
                 }
                 if !app_was_frontmost {
-                    unsafe {
-                        AXUIElementPerformAction(win, ax_raise.as_const());
-                    }
+                    raise_window(win);
                     if !activate_app(pid, app.as_ptr(), 2) {
                         return false;
                     }

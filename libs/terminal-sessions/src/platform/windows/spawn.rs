@@ -82,7 +82,7 @@ pub(super) fn spawn(request: &SpawnRequest) -> Result<i32, TerminalError> {
         if outcome.is_ok()
             && Window::foreground().and_then(|now| now.id().as_u32()) != previous.id().as_u32()
         {
-            previous.activate();
+            previous.raise_to_foreground();
         }
     }
     outcome
