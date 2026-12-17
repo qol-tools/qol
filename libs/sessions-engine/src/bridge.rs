@@ -1676,7 +1676,7 @@ fn settle_and_deliver_group(
         &session,
         &round.driver,
         round.silent_wake,
-        &mut |duration| std::thread::sleep(duration),
+        &qol_sim::SystemClock,
     )?;
     Ok(())
 }

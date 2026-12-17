@@ -42,6 +42,7 @@ qol-runtime = { path = "libs/runtime" }
 qol-search = { path = "libs/search" }
 qol-secrets = { path = "libs/secrets" }
 qol-sessions-engine = { path = "libs/sessions-engine" }
+qol-sim = { path = "libs/sim" }
 qol-sync = { path = "libs/sync" }
 qol-migrations = { path = "libs/migrations" }
 qol-apps = { path = "libs/apps" }
