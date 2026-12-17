@@ -6,29 +6,27 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     canvas, div, AnyElement, App, AsyncApp, Bounds, Context, Div, FocusHandle, Focusable,
-    KeyDownEvent, Pixels, Render, ScrollWheelEvent, Subscription, WeakEntity, Window,
+    KeyDownEvent, Pixels, Render, Subscription, WeakEntity, Window,
 };
 use qol_gpui::deck;
 use qol_gpui::key::Key;
 use qol_gpui::kit::kit;
-use qol_gpui::scroll_list::{wheel_steps, ListHeight, ScrollList};
-use qol_gpui::scrollbar::ScrollSource;
+use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
     settings_label, settings_label_group, settings_page, settings_value_group, RowGround,
     SettingsHint, SettingsTextField,
 };
 use qol_gpui::settings_panel::{
     adjacent_visible_row, escape_step, intent, settings_action_spinner, settings_action_word,
-    settings_busy_message, settings_list, settings_tag, CustomHints, CustomPanelCallback,
-    CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs, EscapeStep, Intent,
-    SettingsDestination, SettingsGroupHeader, SettingsRow, SETTINGS_LIST_GAP,
+    settings_busy_message, settings_list, settings_rows, settings_tag, CustomHints,
+    CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
+    EscapeStep, Intent, SettingsDestination, SettingsGroupHeader, SettingsRow,
 };
 use qol_gpui::text_edit::{self, TextField};
 
 use super::data;
 use super::model::{self, Enter, Level, NewInstalls, Row, RowAction, RowKind, Snapshot, Visit};
 
-const MAX_VISIBLE: usize = 10;
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const POLL_STALE_AFTER: Duration = Duration::from_secs(5);
 const SOURCES_DEPTH: usize = 1;
@@ -47,8 +45,8 @@ pub(super) struct PluginsView {
     adding: bool,
     field: TextField,
     selected: usize,
-    list: ScrollList,
-    list_height: ListHeight,
+    plugins_scroll: SelectionScroll,
+    sources_scroll: SelectionScroll,
     last_render: Option<Instant>,
     activation: Option<Subscription>,
     body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -78,8 +76,8 @@ impl PluginsView {
             adding: false,
             field: TextField::new(),
             selected: 1,
-            list: ScrollList::new(MAX_VISIBLE),
-            list_height: ListHeight::default(),
+            plugins_scroll: SelectionScroll::new(),
+            sources_scroll: SelectionScroll::new(),
             last_render: None,
             activation: None,
             body_bounds: Rc::new(Cell::new(None)),
@@ -268,7 +266,8 @@ impl PluginsView {
         self.closing = false;
         self.step = self.step.wrapping_add(1);
         self.motion = Some(deck::Motion::Push);
-        self.list.reset();
+        self.sources_scroll.rewind();
+        self.reveal();
     }
 
     fn leave(&mut self, cx: &mut Context<Self>) {
@@ -277,7 +276,7 @@ impl PluginsView {
         self.selected = self.return_to;
         self.step = self.step.wrapping_add(1);
         self.closing = true;
-        self.list.reset();
+        self.reveal();
         deck::after_transition(cx, |view, cx| {
             view.closing = false;
             cx.notify();
@@ -324,8 +323,18 @@ impl PluginsView {
             return;
         }
         self.selected = adjacent_visible_row(&navigable, self.selected, direction);
-        self.list.selected = self.selected;
-        self.list.sync(rows.len());
+        self.reveal();
+    }
+
+    fn scroll(&self, level: Level) -> &SelectionScroll {
+        match level {
+            Level::Plugins => &self.plugins_scroll,
+            Level::Sources => &self.sources_scroll,
+        }
+    }
+
+    fn reveal(&self) {
+        self.scroll(self.level).reveal(self.selected);
     }
 
     fn sync_selection(&mut self, rows: &[Row]) {
@@ -336,8 +345,6 @@ impl PluginsView {
             .find(|index| *index >= self.selected)
             .or_else(|| navigable.last().copied())
             .unwrap_or(0);
-        self.list.selected = self.selected;
-        self.list.sync(rows.len());
     }
 
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -444,57 +451,40 @@ impl PluginsView {
             .into_any_element()
     }
 
-    fn render_list(&self, rows: &[Row], focused: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_list(
+        &self,
+        level: Level,
+        rows: &[Row],
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let total = rows.len();
         let cursor_group = rows
             .get(..=self.selected.min(total.saturating_sub(1)))
             .and_then(|seen| seen.iter().rposition(|row| row.kind == RowKind::Header));
-        let range = self.list.visible_range(total);
-        let mut list = settings_list()
-            .id("plugins-list")
-            .on_scroll_wheel(
-                cx.listener(|view: &mut Self, event: &ScrollWheelEvent, _, cx| {
-                    for step in wheel_steps(&event.delta, qol_theme::HEIGHT_SETTING_ROW) {
-                        view.move_selection(step);
-                    }
-                    cx.notify();
-                }),
-            );
-        for index in range.clone() {
-            list = list.child(self.render_row(
-                index,
-                &rows[index],
-                cursor_group == Some(index),
-                focused,
-                cx,
-            ));
-        }
-        list.child(self.list_height.recorder(cx.weak_entity()))
-            .child(kit().scroll_cue(
-                "plugins-list-bar",
-                ScrollSource::window(
-                    range.start,
-                    range.len(),
-                    total,
-                    cx.listener(move |view: &mut Self, at: &f32, _, cx| {
-                        view.list.seek(*at, total);
-                        view.selected = view.list.selected;
-                        let rows = view.rows();
-                        view.sync_selection(&rows);
-                        cx.notify();
-                    }),
-                ),
+        let children: Vec<AnyElement> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                self.render_row(index, row, cursor_group == Some(index), focused, cx)
+            })
+            .collect();
+        self.scroll(level)
+            .scroller(
+                list_id(level),
+                settings_list(),
+                settings_rows(),
+                children,
                 kit().grounds.pane,
-            ))
+            )
             .into_any_element()
     }
 }
 
-fn row_height(row: &Row) -> f32 {
-    match row.kind {
-        RowKind::Header => SettingsGroupHeader::height_with_detail(),
-        RowKind::Add => qol_theme::HEIGHT_RULE_ROW,
-        _ => qol_theme::HEIGHT_SETTING_ROW,
+fn list_id(level: Level) -> &'static str {
+    match level {
+        Level::Plugins => "plugins-list",
+        Level::Sources => "plugins-sources-list",
     }
 }
 
@@ -549,10 +539,6 @@ impl Render for PluginsView {
         let focused = self.focus.is_focused(window);
         let rows = self.rows();
         self.sync_selection(&rows);
-        self.list
-            .fit_to(&self.list_height, rows.len(), SETTINGS_LIST_GAP, |index| {
-                row_height(&rows[index])
-            });
         let body = if self.snapshot.is_none() {
             settings_page()
                 .child(settings_busy_message(
@@ -589,7 +575,7 @@ impl PluginsView {
     fn render_body(&self, rows: &[Row], focused: bool, cx: &mut Context<Self>) -> AnyElement {
         let kit = kit();
         let width = self.body_width();
-        let list = settings_page().child(self.render_list(rows, focused, cx));
+        let list = settings_page().child(self.render_list(self.level, rows, focused, cx));
         if self.level == Level::Sources {
             return deck_shell(deck::render(
                 kit,
@@ -605,7 +591,12 @@ impl PluginsView {
             ));
         }
         if self.closing {
-            let leaving = settings_page().child(self.render_list(&self.leaving_rows(), false, cx));
+            let leaving = settings_page().child(self.render_list(
+                Level::Sources,
+                &self.leaving_rows(),
+                false,
+                cx,
+            ));
             return deck_shell(deck::reveal(
                 kit,
                 list,

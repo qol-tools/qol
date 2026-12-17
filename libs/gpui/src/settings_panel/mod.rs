@@ -16,7 +16,8 @@ pub mod components;
 pub use components::{
     settings_action_spinner, settings_action_word, settings_busy_message,
     settings_connection_spinner, settings_description, settings_list, settings_query_spinner,
-    settings_tag, SettingsGroupHeader, SettingsRow, SettingsValueTone, SETTINGS_LIST_GAP,
+    settings_rows, settings_tag, SettingsGroupHeader, SettingsRow, SettingsValueTone,
+    SETTINGS_LIST_GAP,
 };
 pub use form_nav::{
     adjacent_visible_row, escape_step, intent, wrapping_visible_row, EscapeStep, Intent,

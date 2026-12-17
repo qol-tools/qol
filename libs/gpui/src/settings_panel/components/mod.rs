@@ -401,6 +401,15 @@ pub fn settings_list() -> gpui::Div {
         .pr(px(qol_theme::SPACE_PAD))
 }
 
+pub fn settings_rows() -> gpui::Div {
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .gap(px(SETTINGS_LIST_GAP))
+}
+
 pub fn settings_label_group(
     label: impl Into<SharedString>,
     description: Option<SharedString>,

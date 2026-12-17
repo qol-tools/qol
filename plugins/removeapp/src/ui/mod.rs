@@ -3,7 +3,7 @@ pub mod run;
 use gpui::prelude::*;
 use gpui::{
     div, font, px, rgb, rgba, AnyElement, App, AsyncApp, Context, ElementId, FocusHandle,
-    Focusable, KeyDownEvent, ScrollWheelEvent, WeakEntity, Window,
+    Focusable, KeyDownEvent, WeakEntity, Window,
 };
 use qol_gpui::kit::{Chip, NoticeTone};
 use qol_gpui::text::{cased, TextStyled};
@@ -14,7 +14,7 @@ use crate::core::{
     self, Disposal, Guards, InstalledApp, ManagedPackage, PackageIndex, PackageStatus,
     RemovalOutcome, RemovalPlan,
 };
-use qol_gpui::scroll_list::{wheel_rows, ScrollList};
+use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::scrollbar::ScrollSource;
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text_edit::{self, CaretStyle, TextField, TextFieldElement};
@@ -104,7 +104,8 @@ pub struct RemoveAppView {
     apps: Vec<InstalledApp>,
     query: TextField,
     matches: Vec<InstalledApp>,
-    list: ScrollList,
+    selected: usize,
+    list_scroll: SelectionScroll,
     mode: Mode,
     disposal: Disposal,
     plan: Option<RemovalPlan>,
@@ -128,7 +129,8 @@ impl RemoveAppView {
             apps,
             query: TextField::new(),
             matches,
-            list: ScrollList::new(rows_that_fit(WINDOW_HEIGHT)),
+            selected: 0,
+            list_scroll: SelectionScroll::new(),
             mode: Mode::Picking,
             disposal: Disposal::Trash,
             plan: None,
@@ -172,7 +174,7 @@ impl RemoveAppView {
                     .await;
                 this.update(&mut async_cx, |view, cx| {
                     view.sizes = sizes;
-                    let untouched = view.query.is_empty() && view.list.selected == 0;
+                    let untouched = view.query.is_empty() && view.selected == 0;
                     if view.mode == Mode::Picking && untouched {
                         view.refilter();
                     }
@@ -198,11 +200,12 @@ impl RemoveAppView {
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         self.matches = matches;
-        self.list.reset();
+        self.selected = 0;
+        self.list_scroll.rewind();
     }
 
     fn enter_confirm(&mut self) {
-        let Some(app) = self.matches.get(self.list.selected).cloned() else {
+        let Some(app) = self.matches.get(self.selected).cloned() else {
             return;
         };
         if core::is_protected(&app) {
@@ -365,11 +368,13 @@ impl RemoveAppView {
             Mode::Picking => match key {
                 "escape" => self.run(Command::Quit, cx),
                 "down" => {
-                    self.list.move_down(self.matches.len());
+                    self.selected = (self.selected + 1).min(self.matches.len().saturating_sub(1));
+                    self.list_scroll.reveal(self.selected);
                     cx.notify();
                 }
                 "up" => {
-                    self.list.move_up();
+                    self.selected = self.selected.saturating_sub(1);
+                    self.list_scroll.reveal(self.selected);
                     cx.notify();
                 }
                 "enter" => self.run(Command::Select, cx),
@@ -475,18 +480,18 @@ impl RemoveAppView {
 
     fn render_picking(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let kit = qol_gpui::kit::kit();
-        let range = self.list.visible_range(self.matches.len());
-        let selected = self.list.selected;
-        let rows: Vec<_> = self.matches[range.clone()]
+        let selected = self.selected;
+        let mut rows: Vec<AnyElement> = self
+            .matches
             .iter()
             .enumerate()
-            .map(|(offset, app)| {
-                let index = range.start + offset;
+            .map(|(index, app)| {
                 div()
                     .id(("qol-removeapp-row", index))
+                    .flex_none()
                     .cursor(gpui::CursorStyle::PointingHand)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.list.selected = index;
+                        this.selected = index;
                         this.run(Command::Select, cx);
                     }))
                     .child(app_row(
@@ -495,17 +500,18 @@ impl RemoveAppView {
                         index == selected,
                         core::is_protected(app),
                     ))
+                    .into_any_element()
             })
             .collect();
         let counter = format!("{} / {}", self.matches.len(), self.apps.len());
-        let empty = self.matches.is_empty().then(|| {
+        if self.matches.is_empty() {
             let title = if self.query.is_empty() {
                 "No installed apps found".to_string()
             } else {
                 format!("No apps match \"{}\"", self.query.text())
             };
-            kit.empty(title, None)
-        });
+            rows.push(kit.empty(title, None).into_any_element());
+        }
         div()
             .flex()
             .flex_col()
@@ -516,37 +522,19 @@ impl RemoveAppView {
                     .flex_col()
                     .child(self.search_box(window))
                     .child(
-                        div()
-                            .id("qol-removeapp-list")
-                            .on_scroll_wheel(cx.listener(
-                                |this, event: &ScrollWheelEvent, _, cx| {
-                                    let rows = wheel_rows(&event.delta, ROW_H);
-                                    this.list.wheel_by(rows, this.matches.len());
-                                    cx.notify();
-                                },
-                            ))
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .pt(px(SEARCH_PAD))
-                            .children(rows)
-                            .children(empty)
-                            .child(clear_of_resize_edge(kit.scroll_cue(
-                                "qol-removeapp-list-bar",
-                                ScrollSource::window(
-                                    range.start,
-                                    range.len(),
-                                    self.matches.len(),
-                                    cx.listener(|this, at: &f32, _, cx| {
-                                        this.list.seek(*at, this.matches.len());
-                                        cx.notify();
-                                    }),
-                                ),
-                                kit.grounds.pane,
-                            ))),
+                        self.list_scroll.scroller(
+                            "qol-removeapp-list",
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .pt(px(SEARCH_PAD))
+                                .mr(px(qol_gpui::resize_frame::EDGE_BAND)),
+                            div().flex_1().min_h_0().w_full().flex().flex_col(),
+                            rows,
+                            kit.grounds.pane,
+                        ),
                     )
                     .children(self.remove_bar(cx)),
             ))
@@ -563,7 +551,7 @@ impl RemoveAppView {
 
     fn remove_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let kit = qol_gpui::kit::kit();
-        let app = self.matches.get(self.list.selected)?;
+        let app = self.matches.get(self.selected)?;
         if core::is_protected(app) {
             return None;
         }
@@ -948,8 +936,6 @@ impl Focusable for RemoveAppView {
 impl Render for RemoveAppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kit = qol_gpui::kit::kit();
-        self.list.max_visible = rows_that_fit(f32::from(window.viewport_size().height));
-        self.list.sync(self.matches.len());
         qol_gpui::kit::kit()
             .window()
             .id("qol-removeapp")
@@ -973,10 +959,6 @@ fn uninstall_then_remove(
         &PackageStatus::Managed(package),
         true,
     )
-}
-
-fn rows_that_fit(window_height: f32) -> usize {
-    (((window_height - PICKING_CHROME) / ROW_H).floor().max(0.0) as usize).max(1)
 }
 
 fn content_width(window_width: f32) -> f32 {
@@ -1168,36 +1150,17 @@ fn banner_busy(color: u32) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::{
-        confirm_command, content_width, done_action, primary_action, rows_that_fit,
-        working_command, Command, PrimaryAction, CONTENT_MAX_W, FAILBAR_H, MIN_WINDOW_HEIGHT,
-        ROW_H, SEARCH_H, SEARCH_PAD, WINDOW_HEIGHT, WINDOW_WIDTH,
+        confirm_command, content_width, done_action, primary_action, working_command, Command,
+        PrimaryAction, CONTENT_MAX_W, MIN_WINDOW_HEIGHT, PICKING_CHROME, ROW_H, WINDOW_HEIGHT,
+        WINDOW_WIDTH,
     };
     use crate::core::{Guards, ManagedPackage, PackageManager, PackageScope, PackageStatus};
 
     #[test]
-    fn rows_fill_every_height_and_are_maximal() {
-        let chrome = 2.0 * qol_gpui::theme::LINE
-            + SEARCH_PAD
-            + SEARCH_H
-            + SEARCH_PAD
-            + FAILBAR_H
-            + qol_gpui::theme::HEIGHT_HINT_BAR;
-        let mut height = MIN_WINDOW_HEIGHT;
-        while height <= 2160.0 {
-            let rows = rows_that_fit(height);
-            let fits = chrome + rows as f32 * ROW_H;
-            let one_more = chrome + (rows + 1) as f32 * ROW_H;
-            assert!(fits <= height, "{rows} rows fit {height}: {fits}");
-            assert!(one_more > height, "{rows} is the most that fit {height}");
-            height += 1.0;
-        }
-    }
-
-    #[test]
     fn opening_size_keeps_nine_rows_and_minimum_keeps_three() {
-        assert_eq!(rows_that_fit(WINDOW_HEIGHT), 9);
-        assert_eq!(rows_that_fit(MIN_WINDOW_HEIGHT), 3);
-        assert_eq!(rows_that_fit(100.0), 1);
+        let whole_rows = |height: f32| ((height - PICKING_CHROME) / ROW_H).floor() as usize;
+        assert_eq!(whole_rows(WINDOW_HEIGHT), 9);
+        assert_eq!(whole_rows(MIN_WINDOW_HEIGHT), 3);
     }
 
     #[test]

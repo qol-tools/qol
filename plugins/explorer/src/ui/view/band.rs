@@ -65,7 +65,6 @@ pub(super) fn render(
     let on_crumb = cx.entity().downgrade();
     let on_edit = on_crumb.clone();
     let on_suggestion = on_crumb.clone();
-    let on_wheel = on_crumb.clone();
     let on_caret = on_crumb.clone();
     let on_folds = on_crumb.clone();
     let crumb_gesture = view.drag_gesture.clone();
@@ -105,9 +104,6 @@ pub(super) fn render(
     })
     .on_suggestion(move |index, _window, cx| {
         let _ = on_suggestion.update(cx, |view, cx| view.pick_suggestion(index, cx));
-    })
-    .on_suggestion_wheel(move |rows, _window, cx| {
-        let _ = on_wheel.update(cx, |view, cx| view.wheel_suggestions(rows, cx));
     })
     .on_caret(move |index, _window, cx| {
         let _ = on_caret.update(cx, |view, cx| view.place_caret(index, cx));

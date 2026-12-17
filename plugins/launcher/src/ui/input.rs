@@ -283,6 +283,7 @@ impl LauncherState {
             self.previous_selected = None;
             self.register_nav(NavDirection::Up);
             self.edge_hit = Some(EdgeHit::Top);
+            self.reveal_flow_selection();
             return;
         }
 
@@ -290,6 +291,7 @@ impl LauncherState {
         self.scroll_list.move_up();
         self.register_nav(NavDirection::Up);
         self.edge_hit = None;
+        self.reveal_flow_selection();
     }
 
     pub(in crate::ui) fn move_down(&mut self, result_count: usize) {
@@ -302,6 +304,7 @@ impl LauncherState {
             self.previous_selected = None;
             self.register_nav(NavDirection::Down);
             self.edge_hit = Some(EdgeHit::Bottom);
+            self.reveal_flow_selection();
             return;
         }
 
@@ -309,6 +312,13 @@ impl LauncherState {
         self.scroll_list.move_down(result_count);
         self.register_nav(NavDirection::Down);
         self.edge_hit = None;
+        self.reveal_flow_selection();
+    }
+
+    pub(in crate::ui) fn reveal_flow_selection(&self) {
+        if self.flow_preview() {
+            self.flow_scroll.reveal(self.scroll_list.selected);
+        }
     }
 }
 
