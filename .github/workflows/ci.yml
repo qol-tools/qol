@@ -231,7 +231,7 @@ jobs:
     # most of the test compile linking 161 test binaries. Release builds in
     # plugin-version.yml keep link.exe, so they are the first link.exe link.
     env:
-      RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && '-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && '-C linker=rust-lld -C target-feature=+crt-static' || '' }}
+      RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && '-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && '-C linker=rust-lld -C target-feature=+crt-static' || matrix.os == 'macos-26-intel' && '-C link-arg=-Wl,-adhoc_codesign' || '' }}
     timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 45 || 75 }}
     defaults:
       run:
@@ -252,7 +252,7 @@ jobs:
             doctest: ${{ needs.plan.outputs.ubuntu_doctest }}
             skip: ${{ needs.plan.outputs.ubuntu_skip }}
             lint_skip: ${{ needs.plan.outputs.lint_skip }}
-          - os: macos-15-intel
+          - os: macos-26-intel
             clippy_args: ${{ needs.plan.outputs.macos_clippy }}
             build_args: ${{ needs.plan.outputs.macos_build }}
             test_args: ${{ needs.plan.outputs.macos_test }}
@@ -337,7 +337,7 @@ jobs:
         if: matrix.skip != 'true' && github.event_name == 'pull_request'
         env:
           BUILD_ARGS: ${{ matrix.build_args }}
-          RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && '-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && '-C linker=rust-lld -C target-feature=+crt-static' || '' }}
+          RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && '-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && '-C linker=rust-lld -C target-feature=+crt-static' || matrix.os == 'macos-26-intel' && '-C link-arg=-Wl,-adhoc_codesign' || '' }}
         run: cargo check --release --locked $BUILD_ARGS
 
       - name: Test
@@ -479,7 +479,7 @@ jobs:
       !(needs.plan.outputs.trusted == 'true' && needs.batch.outputs.ubuntu_skip == 'true' &&
       needs.batch.outputs.macos_skip == 'true' && needs.batch.outputs.windows_skip == 'true') }}
     env:
-      RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && '-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && '-C linker=rust-lld -C target-feature=+crt-static' || '' }}
+      RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && '-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && '-C linker=rust-lld -C target-feature=+crt-static' || matrix.os == 'macos-26-intel' && '-C link-arg=-Wl,-adhoc_codesign' || '' }}
     timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 45 || 75 }}
     defaults:
       run:
@@ -491,7 +491,7 @@ jobs:
           - os: ubuntu-24.04
             build_args: ${{ needs.batch.outputs.ubuntu_build }}
             skip: ${{ needs.batch.outputs.ubuntu_skip }}
-          - os: macos-15-intel
+          - os: macos-26-intel
             build_args: ${{ needs.batch.outputs.macos_build }}
             skip: ${{ needs.batch.outputs.macos_skip }}
           - os: windows-latest

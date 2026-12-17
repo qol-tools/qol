@@ -302,7 +302,7 @@ class SourceCiTests(unittest.TestCase):
         jobs = [
             {"name": "Plan affected crates", "conclusion": "success"},
             {"name": "lint + test (ubuntu-24.04)", "conclusion": "success"},
-            {"name": "lint + test (macos-15-intel)", "conclusion": "success"},
+            {"name": "lint + test (macos-26-intel)", "conclusion": "success"},
             {"name": "lint + test (windows-latest)", "conclusion": "success"},
             {"name": "sandbox lifecycle (windows)", "conclusion": "skipped"},
         ]
@@ -328,9 +328,9 @@ class SourceCiTests(unittest.TestCase):
                 ]
                 arm = {"name": f"{job} (macos-latest)", "conclusion": "success"}
                 self.assertEqual(rc.require_source_ci(sha, runs, [plan, *others, arm], required)["id"], 13)
-                with self.assertRaisesRegex(RuntimeError, re.escape(f"{job} (macos-15-intel)")):
+                with self.assertRaisesRegex(RuntimeError, re.escape(f"{job} (macos-26-intel)")):
                     rc.require_source_ci(sha, runs, [plan, *others, {**arm, "conclusion": "failure"}], required)
-                with self.assertRaisesRegex(RuntimeError, re.escape(f"{job} (macos-15-intel)")):
+                with self.assertRaisesRegex(RuntimeError, re.escape(f"{job} (macos-26-intel)")):
                     rc.require_source_ci(sha, runs, [plan, *others], required)
 
     def test_rejects_missing_or_incomplete_ci(self):
@@ -449,15 +449,15 @@ class SourceCiTests(unittest.TestCase):
         plan = {"name": "Plan affected crates", "conclusion": "success"}
         skipped = {"name": "lint + test (${{ matrix.os }})", "conclusion": "skipped"}
         ubuntu = {"name": "release build (ubuntu-24.04)", "conclusion": "success"}
-        macos = {"name": "release build (macos-15-intel)", "conclusion": "success"}
+        macos = {"name": "release build (macos-26-intel)", "conclusion": "success"}
         windows = {"name": "release build (windows-latest)", "conclusion": "success"}
         cases = [
             ([plan, skipped, ubuntu, macos, windows], None),
-            ([plan, skipped, ubuntu, windows], "release build \\(macos-15-intel\\)"),
+            ([plan, skipped, ubuntu, windows], "release build \\(macos-26-intel\\)"),
             ([plan, skipped, ubuntu, macos], "release build \\(windows-latest\\)"),
             (
                 [plan, skipped, ubuntu, {**macos, "conclusion": "failure"}, windows],
-                "release build \\(macos-15-intel\\)",
+                "release build \\(macos-26-intel\\)",
             ),
             ([plan, skipped], "lacks successful jobs"),
         ]
@@ -541,7 +541,7 @@ class SourceCiTests(unittest.TestCase):
         queue_jobs = [
             {"name": "Plan affected crates", "conclusion": "success"},
             {"name": "lint + test (ubuntu-24.04)", "conclusion": "success"},
-            {"name": "lint + test (macos-15-intel)", "conclusion": "success"},
+            {"name": "lint + test (macos-26-intel)", "conclusion": "success"},
             {"name": "lint + test (windows-latest)", "conclusion": "success"},
             {"name": "batch role", "conclusion": "success"},
             {"name": "release build (${{ matrix.os }})", "conclusion": "skipped"},
@@ -614,7 +614,7 @@ class SourceCiTests(unittest.TestCase):
                 [
                     plan,
                     skipped,
-                    {"name": "lint + test (macos-15-intel)", "conclusion": "failure"},
+                    {"name": "lint + test (macos-26-intel)", "conclusion": "failure"},
                 ],
                 False,
             ),

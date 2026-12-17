@@ -112,7 +112,8 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         rustflags = (
             "RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && "
             "'-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && "
-            "'-C linker=rust-lld -C target-feature=+crt-static' || '' }}"
+            "'-C linker=rust-lld -C target-feature=+crt-static' || "
+            "matrix.os == 'macos-26-intel' && '-C link-arg=-Wl,-adhoc_codesign' || '' }}"
         )
         # The check job, its release check step and the release build share
         # the cache key the warm job saves, so each restates its RUSTFLAGS.
@@ -1119,7 +1120,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         for contract in [
             "          - os: windows-latest\n            plan: windows\n",
             "          - os: ubuntu-24.04\n            plan: ubuntu\n",
-            "          - os: macos-15-intel\n            plan: macos\n",
+            "          - os: macos-26-intel\n            plan: macos\n",
             "    defaults:\n      run:\n        shell: bash\n",
             "          cargo build --release --locked $BUILD_ARGS\n",
         ]:

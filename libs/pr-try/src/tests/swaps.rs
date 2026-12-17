@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::platform::build_for_this_os;
 use std::fs;
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -34,7 +35,7 @@ impl Source for Fake {
     }
 
     fn download(&self, _run: &Run, _artifact: &str, dir: &Path) -> Result<()> {
-        let build = host_build()?;
+        let build = build_for_this_os();
         let tag = format!("{PLUGIN}-v1.1.0");
         let file = format!("{PLUGIN}-build");
         let manifest = serde_json::json!({
@@ -174,7 +175,7 @@ fn a_plugin_build_is_swapped_in_and_off_puts_the_installed_one_back() {
         &fake,
         &mut host,
         tried(412, true),
-        host_build().unwrap(),
+        build_for_this_os(),
         &at.places,
     )
     .unwrap();
@@ -216,7 +217,7 @@ fn a_tray_build_is_recorded_before_the_tray_hands_over_and_cleared_before_it_com
         &fake,
         &mut host,
         tried(412, true),
-        host_build().unwrap(),
+        build_for_this_os(),
         &at.places,
     )
     .unwrap_err();
@@ -228,7 +229,7 @@ fn a_tray_build_is_recorded_before_the_tray_hands_over_and_cleared_before_it_com
         &fake,
         &mut host,
         tried(412, false),
-        host_build().unwrap(),
+        build_for_this_os(),
         &at.places,
     )
     .unwrap();
@@ -259,7 +260,7 @@ fn a_tray_build_is_recorded_before_the_tray_hands_over_and_cleared_before_it_com
 fn a_plugin_only_build_after_a_tray_build_brings_the_installed_tray_back_and_keeps_its_plugins() {
     let at = machine();
     let mut host = Recorder::default();
-    let build = host_build().unwrap();
+    let build = build_for_this_os();
     let with_tray = Fake {
         number: 412,
         tray: true,
@@ -314,7 +315,7 @@ fn plugins_are_restarted_when_putting_the_tray_back_started_none() {
         tray_already_runs: true,
         ..Recorder::default()
     };
-    let build = host_build().unwrap();
+    let build = build_for_this_os();
     let with_tray = Fake {
         number: 412,
         tray: true,
@@ -351,7 +352,7 @@ fn plugins_are_restarted_when_putting_the_tray_back_started_none() {
 fn a_switch_from_a_plugin_only_build_restarts_what_it_put_back_before_a_tray_build() {
     let at = machine();
     let mut host = Recorder::default();
-    let build = host_build().unwrap();
+    let build = build_for_this_os();
     let plugins_only = Fake {
         number: 412,
         tray: false,
@@ -383,7 +384,7 @@ fn a_switch_from_a_plugin_only_build_restarts_what_it_put_back_before_a_tray_bui
 fn a_failed_hand_over_keeps_the_record_so_off_can_run_again() {
     let at = machine();
     let mut host = Recorder::default();
-    let build = host_build().unwrap();
+    let build = build_for_this_os();
     let with_tray = Fake {
         number: 412,
         tray: true,
@@ -407,7 +408,7 @@ fn a_failed_hand_over_keeps_the_record_so_off_can_run_again() {
 fn a_failed_hand_over_after_a_plugin_only_build_keeps_the_tray_build_recorded() {
     let at = machine();
     let mut host = Recorder::default();
-    let build = host_build().unwrap();
+    let build = build_for_this_os();
     let with_tray = Fake {
         number: 412,
         tray: true,
@@ -444,7 +445,7 @@ fn a_failed_hand_over_after_a_plugin_only_build_keeps_the_tray_build_recorded() 
 fn a_new_build_of_the_tried_pull_request_puts_back_the_plugins_it_no_longer_changes() {
     let at = machine();
     let mut host = Recorder::default();
-    let build = host_build().unwrap();
+    let build = build_for_this_os();
     let fake = Fake {
         number: 412,
         tray: false,
@@ -524,7 +525,7 @@ impl Source for Building {
 
 #[test]
 fn a_newer_build_is_a_moved_head_whose_live_test_built_this_machine() {
-    let build = host_build().unwrap();
+    let build = build_for_this_os();
     let built = Fake {
         number: 412,
         tray: false,
@@ -646,7 +647,7 @@ fn try_adding(at: &Machine, host: &mut Recorder, plugin_toml: bool) -> Tried {
         },
         host,
         tried(412, true),
-        host_build().unwrap(),
+        build_for_this_os(),
         &at.places,
     )
     .unwrap()
@@ -677,7 +678,7 @@ fn an_added_plugin_and_tray_are_restored_together_and_legacy_off_cannot_consume_
         &source,
         &mut host,
         tried(412, false),
-        host_build().unwrap(),
+        build_for_this_os(),
         &at.places,
     )
     .unwrap();
@@ -766,7 +767,7 @@ fn a_reload_failure_is_reported_and_off_can_still_clean_up() {
         &source,
         &mut host,
         tried(412, true),
-        host_build().unwrap(),
+        build_for_this_os(),
         &at.places,
     )
     .unwrap_err();
@@ -898,7 +899,7 @@ fn a_new_build_reinstalls_an_added_plugin_and_one_that_drops_it_removes_it() {
         &without,
         &mut host,
         tried(412, true),
-        host_build().unwrap(),
+        build_for_this_os(),
         &at.places,
     )
     .unwrap();
