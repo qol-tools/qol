@@ -12,7 +12,9 @@ qol-conventions.workspace = true
 qol-platform.workspace = true
 qol-plugin-api.workspace = true
 qol-process.workspace = true
+qol-runtime.workspace = true
 qol-sync.workspace = true
+qol-windowing.workspace = true
 serde.workspace = true
 shell-words = "1.1"
 workspace-hack.workspace = true
@@ -38,6 +40,7 @@ windows-sys = { version = "0.59", features = [
 ] }
 
 [dev-dependencies]
+serde_json.workspace = true
 tempfile = "3.8"
 
 [lints]

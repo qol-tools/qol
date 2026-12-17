@@ -19,7 +19,7 @@ pub const EXPORTED: &[ExportedCommand] = &[
         id: "shortcuts-add",
         label: "Add Shortcut",
         core_action: "shortcuts-add",
-        mark: Mark::Shortcuts,
+        mark: Mark::AddShortcut,
     },
     ExportedCommand {
         id: "shortcuts-open",
@@ -31,7 +31,7 @@ pub const EXPORTED: &[ExportedCommand] = &[
         id: "hotkeys-add",
         label: "Add Hotkey",
         core_action: "hotkeys-add",
-        mark: Mark::Hotkeys,
+        mark: Mark::AddHotkey,
     },
     ExportedCommand {
         id: "hotkeys-open",

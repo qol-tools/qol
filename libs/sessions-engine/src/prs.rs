@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
@@ -66,6 +66,10 @@ impl PrStore {
             .context("sessions data directory is unavailable")?
             .join("prs");
         Ok(Self { dir })
+    }
+
+    pub(super) fn dir(&self) -> &Path {
+        &self.dir
     }
 
     fn path(&self, key: &str) -> Result<PathBuf> {

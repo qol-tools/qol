@@ -113,6 +113,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && "
             "'-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && "
             "'-C linker=rust-lld -C target-feature=+crt-static' || '' }}"
+            "${{ matrix.os == 'macos-26-intel' && '-C link-arg=-Wl,-adhoc_codesign' || '' }}"
         )
         # The check job, its release check step and the release build share
         # the cache key the warm job saves, so each restates its RUSTFLAGS.
@@ -607,6 +608,16 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         review = named_step(workflow, "Review", "      ")
         self.assertIn('--conversation "$OUT/conversation.md"', review)
         self.assertNotIn("github.event.pull_request.body", workflow)
+
+    def test_only_a_failed_review_whose_stream_ended_on_a_usage_error_is_quota(self):
+        workflow = (ROOT / ".github/workflows/claude-review.yml").read_text()
+        review = named_step(workflow, "Review", "      ")
+        self.assertIn(
+            'if [ "$status" -ne 0 ] && [ ! -f "$OUT/review/report.json" ] &&\n'
+            '             python3 -P .github/scripts/review_gate.py usage "$OUT/stream.jsonl"; then\n'
+            '            echo "quota=true" >> "$GITHUB_OUTPUT"',
+            review,
+        )
 
     def test_a_follow_up_review_stands_only_on_a_review_of_the_same_base(self):
         workflow = (ROOT / ".github/workflows/claude-review.yml").read_text()
@@ -1109,12 +1120,22 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         for contract in [
             "          - os: windows-latest\n            plan: windows\n",
             "          - os: ubuntu-24.04\n            plan: ubuntu\n",
-            "          - os: macos-latest\n            plan: macos\n",
+            "          - os: macos-26-intel\n            plan: macos\n",
+            "    timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 180 || 90 }}\n",
             "    defaults:\n      run:\n        shell: bash\n",
             "          cargo build --release --locked $BUILD_ARGS\n",
         ]:
             with self.subTest(contract=contract):
                 self.assertIn(contract, warm)
+
+    def test_the_intel_macos_test_job_has_time_to_compile_without_a_build_cache(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        check = workflow.split("  check:\n", 1)[1].split("  batch:\n", 1)[0]
+        self.assertIn(
+            "timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 45 || "
+            "matrix.os == 'macos-26-intel' && 150 || 75 }}",
+            check,
+        )
 
     def test_tray_release_ships_the_windows_executable_and_installer_bundle(self):
         versioning = (ROOT / ".github/workflows/plugin-version.yml").read_text()
@@ -1147,7 +1168,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "          - os: windows-latest\n"
             "            build_args: ${{ needs.batch.outputs.windows_build }}\n"
             "            skip: ${{ needs.batch.outputs.windows_skip }}\n",
-            "timeout-minutes: ${{ matrix.os == 'windows-latest' && 75 || 45 }}",
+            "timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 45 || 75 }}",
             "    defaults:\n      run:\n        shell: bash\n",
         ]:
             with self.subTest(contract=contract):

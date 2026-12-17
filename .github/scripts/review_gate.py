@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
@@ -21,6 +22,7 @@ OVERRIDE_WORKFLOW_PATH = ".github/workflows/review-override.yml"
 OVERRIDE_EVENT = "issue_comment"
 OWNER = "KMRH47"
 RECORD = re.compile(r"<!-- qol-review-override ([0-9a-f]{40}) (\S+) (\d+) -->")
+USAGE_ERRORS = frozenset({"rate_limit", "billing_error"})
 TRIGGER = re.compile(r"review override for comment (\d+)")
 EDITS_QUERY = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on IssueComment { id lastEditedAt editor { login } includesCreatedEdit } } }"
 EDITS_BATCH = 100
@@ -131,11 +133,15 @@ def verdict(env: dict, summary: str | None) -> int:
         return 1
     if review == "pass":
         return 0
-    if review == "quota" and env.get("REVIEW_RESULT") == "success":
-        return 0
     override = override_for(comments(env["GITHUB_REPOSITORY"], env["PR_NUMBER"]), env["HEAD_SHA"], env["GITHUB_REPOSITORY"])
     if not override:
-        print(f"::error::the review verdict is {review or 'missing'}; only a pass verdict or an owner override may queue")
+        if review == "quota":
+            print(
+                "::error::the review did not run because review usage ran out. "
+                "Rerun the whole claude review run once usage resets; only a pass verdict or an owner override may queue"
+            )
+        else:
+            print(f"::error::the review verdict is {review or 'missing'}; only a pass verdict or an owner override may queue")
         return 1
     note = f"@{override['actor']} overrode the {review or 'missing'} review verdict of {env['HEAD_SHA'][:7]}: {override['url']}"
     print(f"::notice title=Review override::{note}")
@@ -143,6 +149,18 @@ def verdict(env: dict, summary: str | None) -> int:
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(f"### Review override\n\n{note}\n")
     return 0
+
+
+def usage_exhausted(stream: str) -> bool:
+    errors = []
+    for line in stream.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "assistant" and not event.get("parent_tool_use_id"):
+            errors.append(event.get("error"))
+    return bool(errors) and errors[-1] in USAGE_ERRORS
 
 
 def end_if_superseded(repo: str, head_sha: str, run_id: str, sleep: Callable[[float], None] = time.sleep) -> int:
@@ -204,12 +222,18 @@ def main(argv: list[str]) -> int:
             return verdict(env, env.get("GITHUB_STEP_SUMMARY"))
         if command == "superseded":
             return end_if_superseded(env["GITHUB_REPOSITORY"], env["HEAD_SHA"], env["GITHUB_RUN_ID"])
+        if command == "usage":
+            path = argv[2] if len(argv) > 2 else ""
+            if not path:
+                print("usage: review_gate.py usage <stream.jsonl>", file=sys.stderr)
+                return 2
+            return 0 if usage_exhausted(Path(path).read_text(encoding="utf-8", errors="replace")) else 1
         if command == "override":
             return apply_override(env["GITHUB_REPOSITORY"], env["PR_NUMBER"], env["COMMENT"], env["ACTOR"], env["GITHUB_RUN_ID"])
-    except (RuntimeError, KeyError, json.JSONDecodeError) as error:
+    except (RuntimeError, KeyError, OSError, json.JSONDecodeError) as error:
         print(f"::error::{error}")
         return 1
-    print("usage: review_gate.py verdict|superseded|override", file=sys.stderr)
+    print("usage: review_gate.py verdict|superseded|override|usage", file=sys.stderr)
     return 2
 
 

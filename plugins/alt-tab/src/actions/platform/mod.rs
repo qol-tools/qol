@@ -30,12 +30,6 @@ pub(crate) enum CloseOutcome {
     Unsupported,
 }
 
-pub fn activate_window(window_id: u32) {
-    let _ = imp::Platform.focus_window(&WindowId::from_u32(window_id));
-}
-pub fn cancel_pending_activation() {
-    imp::cancel_pending_activation()
-}
 pub fn close_window(window_id: u32) -> CloseWindowResult {
     match imp::close_window(window_id) {
         CloseOutcome::Closed { quit_app: true, .. } => CloseWindowResult::QuitApp,

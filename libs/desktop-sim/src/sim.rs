@@ -1,9 +1,9 @@
 use std::collections::VecDeque;
 use std::marker::PhantomData;
 
+use qol_sim::Explorable;
 use qol_windowing::focus::{Activation, FocusCall, FocusMachine, FocusReply, HandBack, Step};
 
-use crate::explore::Explorable;
 use crate::platform::DesktopRules;
 use crate::world::World;
 

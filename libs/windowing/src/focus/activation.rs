@@ -1,22 +1,24 @@
 use std::time::Duration;
 
-use super::{FocusCall, FocusMachine, FocusReply, Step, Wait};
+use super::{
+    millis, Cadence, End, FocusCall, FocusMachine, FocusReply, Front, Lead, Pursuit, Rival, Seen,
+    Step, Wait,
+};
 
 pub const REASSERT_STEPS_MS: [u64; 5] = [16, 24, 40, 60, 100];
+
+const REASSERT_STEPS: [Duration; 5] = millis(REASSERT_STEPS_MS);
+
+pub const X11_CADENCE: Cadence = Cadence {
+    looks: &REASSERT_STEPS,
+    undo_window: Duration::ZERO,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Activation {
     target: u32,
-    state: State,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum State {
-    Start,
-    Requested { next_step: usize },
-    Waiting { step: usize },
-    Checking { step: usize },
-    Ended,
+    pursuit: Pursuit,
+    waited: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,52 +32,56 @@ impl Activation {
     pub fn new(target: u32) -> Self {
         Self {
             target,
-            state: State::Start,
+            pursuit: Pursuit::new(Lead::Assert, X11_CADENCE, Duration::MAX),
+            waited: Duration::ZERO,
         }
     }
 
-    fn request(&self, next_step: usize) -> (State, Step<ActivationEnd>) {
-        (
-            State::Requested { next_step },
-            Step::Call(FocusCall::RequestActivation(self.target)),
-        )
+    fn seen(&self, active: Option<u32>) -> Seen {
+        Seen {
+            at: self.waited,
+            front: if active == Some(self.target) {
+                Front::Target
+            } else {
+                Front::Other(Rival::Unknown)
+            },
+            presses: None,
+            pointer_on_target: false,
+        }
     }
-}
-
-fn end(outcome: ActivationEnd) -> (State, Step<ActivationEnd>) {
-    (State::Ended, Step::End(outcome))
 }
 
 impl FocusMachine for Activation {
     type End = ActivationEnd;
 
     fn resume(&mut self, reply: FocusReply) -> Step<ActivationEnd> {
-        let (state, step) = match (self.state, reply) {
-            (State::Start, _) => self.request(0),
-            (State::Requested { next_step }, FocusReply::Sent) => {
-                match REASSERT_STEPS_MS.get(next_step) {
-                    Some(&ms) => (
-                        State::Waiting { step: next_step },
-                        Step::Call(FocusCall::Wait(Duration::from_millis(ms))),
-                    ),
-                    None => end(ActivationEnd::Parked),
-                }
+        let reply = match reply {
+            FocusReply::Waited(Wait::Newer(window)) => {
+                return Step::End(ActivationEnd::Newer(window))
             }
-            (State::Waiting { step }, FocusReply::Waited(Wait::Elapsed)) => (
-                State::Checking { step },
-                Step::Call(FocusCall::ActiveWindow),
-            ),
-            (State::Waiting { .. }, FocusReply::Waited(Wait::Newer(window))) => {
-                end(ActivationEnd::Newer(window))
-            }
-            (State::Checking { .. }, FocusReply::Window(Some(active))) if active == self.target => {
-                end(ActivationEnd::Parked)
-            }
-            (State::Checking { step }, FocusReply::Window(_)) => self.request(step + 1),
-            (State::Ended, _) => end(ActivationEnd::Parked),
-            _ => end(ActivationEnd::Dead),
+            FocusReply::Waited(Wait::Closed) => return Step::End(ActivationEnd::Dead),
+            FocusReply::Window(active) => FocusReply::Seen(self.seen(active)),
+            other => other,
         };
-        self.state = state;
-        step
+        match self.pursuit.resume(reply) {
+            Step::Call(FocusCall::Assert(_)) => {
+                Step::Call(FocusCall::RequestActivation(self.target))
+            }
+            Step::Call(FocusCall::Look) => Step::Call(FocusCall::ActiveWindow),
+            Step::Call(FocusCall::Wait(step)) => {
+                self.waited = self.waited.saturating_add(step);
+                Step::Call(FocusCall::Wait(step))
+            }
+            Step::Call(other) => Step::Call(other),
+            Step::End(End::Settled | End::Unwatched) => Step::End(ActivationEnd::Parked),
+            Step::End(
+                End::Yielded(_)
+                | End::Superseded
+                | End::TargetGone
+                | End::NeverAppeared
+                | End::Lost(_)
+                | End::Refused(_),
+            ) => Step::End(ActivationEnd::Dead),
+        }
     }
 }

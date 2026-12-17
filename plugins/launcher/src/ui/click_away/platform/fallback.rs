@@ -1,7 +1,11 @@
-use std::sync::mpsc;
+pub(crate) enum HitTest {}
 
-pub(crate) enum Monitor {}
+impl HitTest {
+    pub(crate) fn pointer_outside(&self) -> bool {
+        match *self {}
+    }
+}
 
-pub(crate) fn start(_window_title: String, _tx: mpsc::Sender<()>) -> Option<Monitor> {
+pub(crate) fn hit_test(_window_title: &str) -> Option<HitTest> {
     None
 }

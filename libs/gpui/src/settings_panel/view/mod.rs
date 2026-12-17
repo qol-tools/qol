@@ -31,7 +31,7 @@ use super::components::{
     settings_finder_empty, settings_page, settings_query_spinner, settings_selected_text,
     settings_swatch, settings_tag, settings_tagged_label_group, settings_value_text, ChoiceArt,
     RowGround, SettingsFeedback, SettingsGroupHeader, SettingsHint, SettingsHintBar,
-    SettingsQuestion, SettingsRow, SettingsToggle, SettingsValueTone, SettingsWell, SliderStyle,
+    SettingsQuestion, SettingsRow, SettingsToggle, SettingsValueTone, SettingsWell, SliderFlavor,
 };
 use super::components::{
     settings_device_kind, settings_device_list, DeviceLight, SettingsDeviceEntry,
@@ -44,8 +44,8 @@ use super::number_slider::numbers::{
     format_number, parsed_number, pending_edit_on_scrub, slider_fraction, PendingEdit,
 };
 use super::number_slider::{
-    compact_track, number_key, slider_track, FieldLook, NumberEdit, NumberKey, NumberRelease,
-    NumberSlider, NumberSpec, Scrub, SliderField,
+    compact_track, number_key, FieldLook, NumberEdit, NumberKey, NumberRelease, NumberSlider,
+    NumberSpec, Scrub, SliderField,
 };
 use super::object_array_row::ObjectArrayState;
 use super::persistence::{panel_base, save_values};
@@ -293,6 +293,7 @@ pub(super) struct SettingsPanelView {
     deck_motion: Option<DeckMotion>,
     closing: bool,
     back_target: Option<usize>,
+    pending_toggle: Option<subpages::PendingToggle>,
     drag_gesture: Rc<RefCell<DragGestureState>>,
     card_marks: Vec<Option<f32>>,
     render_level: std::cell::Cell<usize>,
@@ -536,6 +537,7 @@ impl SettingsPanelView {
             deck_transition: TransitionTracker::default(),
             closing: false,
             back_target: None,
+            pending_toggle: None,
             drag_gesture: Rc::new(RefCell::new(DragGestureState::new(4.0))),
             card_marks: Vec::new(),
             render_level: std::cell::Cell::new(usize::MAX),
@@ -1174,6 +1176,7 @@ impl SettingsPanelView {
     }
 
     fn forget_last_visit(&mut self, cx: &mut Context<Self>) {
+        self.pending_toggle = None;
         self.drop_slider_press();
         self.close_display_layout(cx);
         self.stack.truncate(1);
@@ -1934,6 +1937,7 @@ impl SettingsPanelView {
     }
 
     pub(super) fn window_left(&mut self, cx: &mut Context<Self>) {
+        self.pending_toggle = None;
         self.leave_display_layout(cx);
         self.drop_monitor_frame();
         cx.notify();
@@ -2023,15 +2027,28 @@ impl SettingsPanelView {
         }
     }
 
-    fn on_capture_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if !closes_window(&event.keystroke) {
-            return;
+    fn on_capture_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if closes_window(&event.keystroke) {
+            cx.stop_propagation();
+            self.pending_toggle = None;
+            self.drop_edit();
+            self.drop_slider_press();
+            self.pause_runtime_poll();
+            self.dismisser.dismiss(cx);
+        } else if let Some(pending) = &mut self.pending_toggle {
+            cx.stop_propagation();
+            window.prevent_default();
+            if let Some(answer) = pending.prompt.on_key(&event.keystroke.key, event.is_held) {
+                self.answer_pending_toggle(answer, cx);
+            } else {
+                cx.notify();
+            }
         }
-        cx.stop_propagation();
-        self.drop_edit();
-        self.drop_slider_press();
-        self.pause_runtime_poll();
-        self.dismisser.dismiss(cx);
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -2476,7 +2493,7 @@ impl SettingsPanelView {
             RowControl::Action { .. } => self.dispatch_action(cx),
             RowControl::Status { .. } => {}
             RowControl::List { actions, .. } if actions.inline => {
-                self.open_inline_item(selected, cx);
+                self.activate_inline_item(selected, cx);
                 cx.notify();
             }
             RowControl::List { items, finder, .. } if !items.is_empty() || finder.is_some() => {
@@ -3832,61 +3849,36 @@ impl SettingsPanelView {
         number: NumberSpec,
         cx: &mut Context<Self>,
     ) -> Div {
-        let style = SliderStyle::from_variant(self.level_rows()[index].variant.as_deref());
         let edit = match &self.level().active_control {
             Some(ActiveControl::Edit(edit)) if index == self.level().selected => Some(edit),
             _ => None,
         };
-        let id = self.level_rows()[index].id.clone();
-        let key = (index, id.clone());
-        let dragging = self.slider_drag.as_ref() == Some(&key);
-        let level = match &self.level_rows()[index].control {
+        let row_spec = &self.level_rows()[index];
+        let level = match &row_spec.control {
             RowControl::Number {
                 level: Some(level), ..
-            } => level.value,
-            _ => 0.0,
+            } => Some(level.value),
+            _ => None,
         };
-        let reach = style.map_or(0.0, SliderStyle::thumb_reach);
+        let flavor = SliderFlavor::from_variant(row_spec.variant.as_deref(), level);
+        let id = row_spec.id.clone();
+        let key = (index, id.clone());
+        let dragging = self.slider_drag.as_ref() == Some(&key);
         let interact = move |element: Div| {
-            if style == Some(SliderStyle::Compact) {
-                return element.child(compact_track(
-                    cx,
-                    (index, id),
-                    ("settings-number-hover", index),
-                    panel_slider_drag,
-                    panel_number_slider,
-                    move |panel: &mut SettingsPanelView,
-                          fraction: f32,
-                          coarse: bool,
-                          cx: &mut Context<SettingsPanelView>| {
-                        panel.scrub_number_field(index, fraction, coarse, cx);
-                    },
-                    move |panel: &mut SettingsPanelView, cx: &mut Context<SettingsPanelView>| {
-                        panel.release_number_field(index, cx);
-                    },
-                ));
-            }
-            element.child(slider_drag_track(
+            element.child(compact_track(
                 cx,
-                index,
-                id,
-                reach,
-                |panel: &mut SettingsPanelView,
-                 row: usize,
-                 fraction: f32,
-                 cx: &mut Context<SettingsPanelView>| {
-                    panel.begin_number_slider_drag(row, cx);
-                    panel.set_number_slider(row, fraction, false, cx);
+                (index, id),
+                ("settings-number-hover", index),
+                panel_slider_drag,
+                panel_number_slider,
+                move |panel: &mut SettingsPanelView,
+                      fraction: f32,
+                      coarse: bool,
+                      cx: &mut Context<SettingsPanelView>| {
+                    panel.scrub_number_field(index, fraction, coarse, cx);
                 },
-                |panel: &mut SettingsPanelView,
-                 row: usize,
-                 fraction: f32,
-                 coarse: bool,
-                 cx: &mut Context<SettingsPanelView>| {
-                    panel.set_number_slider(row, fraction, coarse, cx);
-                },
-                |panel: &mut SettingsPanelView, row: usize, cx: &mut Context<SettingsPanelView>| {
-                    panel.finish_number_slider(row, cx);
+                move |panel: &mut SettingsPanelView, cx: &mut Context<SettingsPanelView>| {
+                    panel.release_number_field(index, cx);
                 },
             ))
         };
@@ -3901,8 +3893,7 @@ impl SettingsPanelView {
                 stops: None,
             },
             FieldLook {
-                style,
-                level,
+                flavor,
                 display: self.display_value(index),
             },
             interact,
@@ -4501,6 +4492,15 @@ impl Render for SettingsPanelView {
             })
             .child(self.render_hint_bar(cx))
             .child(self.resize_canvas())
+            .when_some(self.pending_toggle.as_ref(), |root, pending| {
+                root.child(pending.prompt.render(self.kit, |answer| {
+                    cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if event.standard_click() {
+                            this.answer_pending_toggle(answer, cx);
+                        }
+                    })
+                }))
+            })
     }
 }
 
@@ -5155,6 +5155,9 @@ impl SettingsPanelView {
         if let Some(state) = self.level().display_layout.as_ref() {
             return display_layout_card::enter_hint(self.level().selected, state);
         }
+        if let Some(hint) = self.card_toggle_hint() {
+            return Some(hint);
+        }
         if let Some(hint) = card_enter_hint(self.level()) {
             return Some(hint);
         }
@@ -5169,6 +5172,9 @@ impl SettingsPanelView {
             RowControl::Action { .. } => Some(RUN_VERB),
             RowControl::Select { .. } | RowControl::MultiSelect { .. } => Some("choose"),
             RowControl::Color(_) => Some("pick"),
+            RowControl::List { actions, .. } if actions.inline => {
+                self.inline_enter_hint(self.level().selected)
+            }
             RowControl::List { items, finder, .. } if !items.is_empty() || finder.is_some() => {
                 Some("open")
             }
@@ -5187,6 +5193,9 @@ impl SettingsPanelView {
 
     fn render_hint_bar(&self, cx: &App) -> impl IntoElement {
         let bar = SettingsHintBar::new(self.kit);
+        if self.pending_toggle.is_some() {
+            return bar;
+        }
         if self.custom_page_shown() && self.body_has_focus() {
             if let Some(hints) = self.custom_view().and_then(|custom| custom.hints(cx)) {
                 let mut right = hints.right;
@@ -5503,31 +5512,6 @@ fn panel_slider_drag(panel: &mut SettingsPanelView) -> &mut Option<(usize, Strin
 
 fn panel_number_slider(panel: &mut SettingsPanelView) -> &mut NumberSlider<(usize, String)> {
     &mut panel.number_slider
-}
-
-fn slider_drag_track<O, M, R>(
-    cx: &mut Context<SettingsPanelView>,
-    row: usize,
-    id: String,
-    reach: f32,
-    on_down: O,
-    move_to: M,
-    release: R,
-) -> Div
-where
-    O: Fn(&mut SettingsPanelView, usize, f32, &mut Context<SettingsPanelView>) + 'static,
-    M: Fn(&mut SettingsPanelView, usize, f32, bool, &mut Context<SettingsPanelView>) + 'static,
-    R: Fn(&mut SettingsPanelView, usize, &mut Context<SettingsPanelView>) + 'static,
-{
-    slider_track(
-        cx,
-        (row, id),
-        reach,
-        panel_slider_drag,
-        move |panel, fraction, cx| on_down(panel, row, fraction, cx),
-        move |panel, fraction, coarse, cx| move_to(panel, row, fraction, coarse, cx),
-        move |panel, cx| release(panel, row, cx),
-    )
 }
 
 fn number_input(value: f64) -> serde_json::Value {
@@ -6348,12 +6332,12 @@ mod tests {
         transition_policy, AppliedQueryPayloads, EscapeStep, HeightCache, Intent, Level,
         LevelHeader, LiveNumberDispatch, NumberDragEffect, NumberFinishPlan, NumberRelease,
         NumberSpec, ObjectArrayState, PendingEdit, Row, RowControl, RowSection,
-        SettingsDestination, SliderStyle, TransitionAction, TransitionTracker,
+        SettingsDestination, TransitionAction, TransitionTracker,
     };
     use crate::gamepad::GamepadMonitor;
     use crate::phantom_nav::{NavAxis, PhantomNavGuard};
     use crate::scroll_list::ScrollList;
-    use crate::settings_panel::components::NumberCue;
+    use crate::settings_panel::components::{NumberCue, SLIDER_WIDTH};
     use crate::settings_panel::number_slider::edit::{edit_display, erase_typed, type_number};
     use crate::settings_panel::number_slider::numbers::{
         coarse_drag, next_settle, number_cue, number_limit, number_preview, number_release,
@@ -7656,7 +7640,7 @@ active_value_from = "active"
 
     #[test]
     fn a_press_scrubs_only_once_it_moves_past_the_slop() {
-        let width = SliderStyle::Compact.track_width();
+        let width = SLIDER_WIDTH;
         let press = SliderPress::Held(0.5);
         assert_eq!(pressed_slider(press, 0.5, width), press);
         assert_eq!(
@@ -7779,10 +7763,7 @@ active_value_from = "active"
     fn the_number_cue_follows_the_edit_the_cap_and_the_drag() {
         let held = Some(SliderPress::Held(0.5));
         let scrub = Some(SliderPress::Scrubbing);
-        let compact = Some(SliderStyle::Compact);
-        let wide = Some(SliderStyle::Wide);
         let cue = |editing, dragging, limit: Option<&str>| NumberCue {
-            level: 0.0,
             editing,
             dragging,
             limit: limit.map(str::to_string),
@@ -7793,56 +7774,45 @@ active_value_from = "active"
         };
         let cases = [
             (
-                compact,
+                true,
                 Some(("90", true)),
                 false,
                 None,
                 cue(true, false, Some("max 90")),
             ),
             (
-                compact,
+                true,
                 Some(("90", false)),
                 false,
                 None,
                 cue(true, false, None),
             ),
             (
-                compact,
+                true,
                 Some(("5", false)),
                 false,
                 None,
                 cue(true, false, Some("min 10")),
             ),
             (
-                wide,
-                Some(("90", true)),
                 false,
-                None,
-                cue(true, false, None),
-            ),
-            (
-                None,
                 Some(("90", true)),
                 false,
                 None,
                 cue(false, false, None),
             ),
-            (compact, None, true, held, cue(false, false, None)),
-            (compact, None, true, scrub, cue(false, true, None)),
-            (wide, None, true, None, cue(false, true, None)),
-            (wide, None, false, None, cue(false, false, None)),
+            (true, None, true, held, cue(false, false, None)),
+            (true, None, true, scrub, cue(false, true, None)),
+            (true, None, true, None, cue(false, true, None)),
+            (true, None, false, None, cue(false, false, None)),
         ];
-        for (style, edit, on_drag, press, expected) in cases {
+        for (slider, edit, on_drag, press, expected) in cases {
             assert_eq!(
-                number_cue(style, edit, on_drag, press, 0.0, Some(10.0), Some(90.0)),
+                number_cue(slider, edit, on_drag, press, Some(10.0), Some(90.0)),
                 expected,
-                "{style:?} {edit:?} on_drag={on_drag} {press:?}"
+                "slider={slider} {edit:?} on_drag={on_drag} {press:?}"
             );
         }
-        assert_eq!(
-            number_cue(Some(SliderStyle::Level), None, false, None, 0.4, None, None).level,
-            0.4
-        );
     }
 
     #[test]
@@ -8382,8 +8352,8 @@ active_value_from = "active"
     }
 
     #[test]
-    fn other_number_variants_keep_their_drag_behavior() {
-        for variant in [None, Some("wide_slider"), Some("level_slider")] {
+    fn a_number_without_the_slider_keeps_its_drag_behavior() {
+        for variant in [None, Some("toggle")] {
             let mut row = number_row(Some("set_brightness"), true);
             row.variant = variant.map(str::to_string);
             let rows = [row];

@@ -1,6 +1,6 @@
 <div align="center">
 
-# QoL Memory
+# Memory
 
 Long-context memory: recall settled facts from your agent session history for [QoL Tray](../../apps/tray).
 

@@ -50,7 +50,7 @@ impl PlatformOps for Platform {
     }
 
     fn open_text_file(&self, path: &Path) -> bool {
-        Command::new("open")
+        Command::new("/usr/bin/open")
             .arg("-t")
             .arg(path)
             .stdin(Stdio::null())

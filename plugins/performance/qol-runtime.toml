@@ -1,0 +1,16 @@
+schema_version = 1
+
+[query.apps]
+description = "The apps that can run faster, with whether each one is turned on"
+poll_interval_ms = 2000
+
+[action.turn_on]
+description = "Turn on the faster path for an app, asking for the password once"
+input = { app = "string" }
+
+[action.turn_off]
+description = "Turn off the faster path for an app and give back its usual start"
+input = { app = "string" }
+
+[action.open_settings]
+description = "Open the Performance settings"

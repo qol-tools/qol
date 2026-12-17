@@ -458,3 +458,87 @@ fn every_apply_step_exception_still_names_its_text_and_says_why() {
         format!("\"{}\"", item["text"].as_str().unwrap())
     });
 }
+
+#[test]
+fn the_popup_focus_retry_is_owned_by_the_gpui_popup_sources() {
+    let retry = entry("popup focus retry");
+    let owners = strings(&retry["owner"]);
+    assert_eq!(
+        owners,
+        ["libs/gpui/src/platform/", "libs/gpui/src/popup_window/"]
+    );
+    for owner in &owners {
+        assert!(workspace().join(owner).join("mod.rs").is_file(), "{owner}");
+    }
+    let sources: Vec<String> = owners
+        .iter()
+        .flat_map(|owner| folder_sources(owner))
+        .collect();
+    for path in strings(&retry["paths"]) {
+        assert!(
+            sources
+                .iter()
+                .any(|source| source.contains(&format!("pub fn {path}<"))),
+            "no popup focus retry owner defines {path}"
+        );
+    }
+}
+
+#[test]
+fn the_popup_focus_retry_advice_names_the_popup_entry_point_that_exists() {
+    let retry = entry("popup focus retry");
+    let advice = retry["use"].as_str().unwrap();
+    assert!(
+        advice.starts_with("qol_gpui::popup_window::reassert_focus_until_held"),
+        "{advice}"
+    );
+    assert!(read("libs/gpui/src/popup_window/mod.rs").contains("pub fn reassert_focus_until_held("));
+    assert!(
+        names(advice, "qol_windowing::foreground::request"),
+        "{advice}"
+    );
+}
+
+#[test]
+fn every_popup_focus_retry_exception_still_names_the_driver_and_says_why() {
+    every_exception_is_kept_honest(&entry("popup focus retry"), |item| {
+        item["text"].as_str().unwrap().to_string()
+    });
+}
+
+#[test]
+fn focus_requests_are_owned_by_the_popup_platform_alone() {
+    let focus = entry("focus requests");
+    assert_eq!(
+        focus["owner"].as_str(),
+        Some("libs/gpui/src/popup_window/platform/")
+    );
+    assert!(focus["use"]
+        .as_str()
+        .unwrap()
+        .starts_with("qol_windowing::foreground::request"));
+}
+
+#[test]
+fn the_popup_reaches_the_foreground_owner_only_through_its_listed_exceptions() {
+    let foreground = entry("window foreground");
+    let popup = "libs/gpui/src/popup_window/platform/";
+    let excepted: BTreeSet<String> = foreground["allow"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["path"].as_str().unwrap().starts_with(popup))
+        .map(|item| item["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        excepted,
+        BTreeSet::from(
+            [
+                "hand_front_back",
+                "post_activation_request",
+                "raise_to_foreground"
+            ]
+            .map(str::to_string)
+        )
+    );
+}

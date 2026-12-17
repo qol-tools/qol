@@ -2824,6 +2824,11 @@ mod tests {
         assert_eq!(rows[0]["display_name"], "agent");
     }
 
+    fn closed_a_minute_ago() -> u64 {
+        static SECONDS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        *SECONDS.get_or_init(|| super::super::mailbox::now_ms() / 1_000 - 60)
+    }
+
     fn closed_record(
         external_id: &str,
         cwd: &str,
@@ -2840,7 +2845,7 @@ mod tests {
             effort: None,
             claude_config_dir: None,
             lane: false,
-            closed_at: super::super::mailbox::now_ms() / 1_000 - 60,
+            closed_at: closed_a_minute_ago(),
         }
     }
 

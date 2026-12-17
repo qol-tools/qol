@@ -9,6 +9,7 @@ use crate::kit::{Chip, Kit};
 use crate::theme::Ground;
 
 mod choice_value;
+mod confirmation;
 mod device_entry;
 mod display_layout_tile;
 mod feature;
@@ -30,6 +31,7 @@ mod toggle;
 
 use choice_value::SettingsChevron;
 pub use choice_value::{ChoiceArt, SettingsChoiceArt, SettingsWell};
+pub use confirmation::{ConfirmationAnswer, SettingsConfirmation};
 pub use device_entry::{
     settings_device_kind, settings_device_list, DeviceLight, SettingsDeviceEntry,
     DEVICE_KIND_HEIGHT, DEVICE_LIST_WIDTH,
@@ -49,7 +51,7 @@ pub use hint_bar::{hint_tone_color, HintTone, SettingsHint, SettingsHintBar};
 pub use key_combination::SettingsKeyCombination;
 pub use launch::{settings_launch_description, Launch};
 pub use modifier_chip::SettingsModifierChip;
-pub(super) use number_field::{number_field, NumberCue, NumberText, SliderStyle};
+pub(super) use number_field::{number_field, NumberCue, NumberText, SliderFlavor, SLIDER_WIDTH};
 pub use placement_preview::{
     placement_caption, placement_hold_progress, placement_toast, PlacementHold,
 };

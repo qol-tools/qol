@@ -114,13 +114,18 @@ impl Kit {
     pub fn focus_ring(&self, ground: Ground, radius: f32, border: f32) -> [Div; 2] {
         focus_ring_bands(ground).map(|band| {
             let reach = band.reach + border;
+            let corner = if radius > 0.0 {
+                radius - border + reach
+            } else {
+                0.0
+            };
             div()
                 .absolute()
                 .top(px(-reach))
                 .bottom(px(-reach))
                 .left(px(-reach))
                 .right(px(-reach))
-                .rounded(px(radius - border + reach))
+                .rounded(px(corner))
                 .border(px(band.width))
                 .border_color(band.color)
         })
@@ -774,6 +779,14 @@ impl Kit {
     pub fn button_ghost(&self, text: impl Into<SharedString>) -> Div {
         self.lifted_well(self.button_base(text))
             .text_color(rgb(self.palette.text_primary))
+    }
+
+    pub fn button_solid(&self, text: impl Into<SharedString>) -> Div {
+        let cast = self.washes.cast.rgb;
+        self.button_base(text)
+            .bg(rgb(self.palette.solid_fill))
+            .text_color(rgb(self.palette.solid_ink))
+            .hover(move |style| style.shadow(raised_shadow(cast)))
     }
 
     pub fn button_inked(&self, ground: Ground) -> Div {

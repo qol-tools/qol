@@ -1596,7 +1596,7 @@ impl<V: Render + Focusable + 'static> OpenedSurface<V> {
             .is_ok()
     }
 
-    pub(crate) fn resize(&mut self, size: Size<Pixels>, cx: &mut App) -> anyhow::Result<()> {
+    pub fn resize(&mut self, size: Size<Pixels>, cx: &mut App) -> anyhow::Result<()> {
         let state = &self.dismisser.state;
         self.handle.update(cx, |_, window, _| {
             state.hint_programmatic_size(size, window);

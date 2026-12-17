@@ -42,6 +42,7 @@ qol-runtime = { path = "libs/runtime" }
 qol-search = { path = "libs/search" }
 qol-secrets = { path = "libs/secrets" }
 qol-sessions-engine = { path = "libs/sessions-engine" }
+qol-sim = { path = "libs/sim" }
 qol-sync = { path = "libs/sync" }
 qol-migrations = { path = "libs/migrations" }
 qol-apps = { path = "libs/apps" }
@@ -50,6 +51,7 @@ qol-image-scale = { path = "libs/image-scale" }
 qol-gpui = { path = "libs/gpui" }
 qol-theme = { path = "libs/theme" }
 qol-headless = { path = "libs/headless" }
+qol-host-defaults = { path = "libs/host-defaults" }
 qol-host-fixes = { path = "libs/host-fixes" }
 qol-host-session = { path = "libs/host-session" }
 qol-hotkeys = { path = "libs/hotkeys" }

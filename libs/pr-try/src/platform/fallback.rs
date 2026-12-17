@@ -12,3 +12,7 @@ pub(crate) fn prepare_tray(_binary: &Path) -> Result<()> {
 pub(crate) fn prepare_plugin(_binary: &Path, _bin_name: &str) -> Result<()> {
     Ok(())
 }
+
+pub(crate) fn make_runnable(_binary: &Path) -> Result<()> {
+    Ok(())
+}

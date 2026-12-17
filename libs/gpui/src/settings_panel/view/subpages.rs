@@ -2,18 +2,18 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::*;
-use qol_config::contract::{interpolate_row_template, resolve_row_toggle};
+use qol_config::contract::{interpolate_row_template, resolve_row_toggle, ResolvedRowToggle};
 
 use super::super::components::{
     settings_action_spinner, settings_description, settings_query_spinner, settings_swatch_tile,
-    settings_tag, settings_tagged_label_group, ChoiceArt, RowGround, SettingsFeature, SettingsRow,
-    SettingsValueTone, SettingsWell,
+    settings_tag, settings_tagged_label_group, ChoiceArt, ConfirmationAnswer, RowGround,
+    SettingsConfirmation, SettingsFeature, SettingsRow, SettingsValueTone, SettingsWell,
 };
 use super::super::rows::{
     begin_list_item_action, inline_empty_text, inline_item_indices, inline_line_count,
-    inline_slot_item, is_inline_list, item_control_index, list_item_actions, member_on, page_chain,
-    page_sections_for, page_switch_plan, set_member, ListItem, Row, RowControl, RowQueryState,
-    RowSection, ITEM_ROW_MEMBER,
+    inline_slot_index, inline_slot_item, is_inline_list, item_control_index, list_item_actions,
+    member_on, page_chain, page_sections_for, page_switch_plan, selected_list_item, set_member,
+    ListItem, Row, RowControl, RowQueryState, RowSection, ITEM_ROW_MEMBER,
 };
 use super::super::SettingsDestination;
 use super::list_card::{item_card_rows, item_card_sync, value_tone};
@@ -24,6 +24,102 @@ use super::{
 use crate::phantom_nav::NavAxis;
 
 const INLINE_ID_STRIDE: usize = 1000;
+
+pub(super) struct PendingToggle {
+    pub(super) prompt: SettingsConfirmation,
+    row_index: usize,
+    item_id: String,
+    turn_on: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InlineBehavior {
+    Open,
+    Feature(bool),
+    Toggle(bool),
+    ReadOnly,
+}
+
+impl InlineBehavior {
+    pub(super) fn hint(self) -> Option<&'static str> {
+        match self {
+            Self::Open | Self::Feature(_) => Some("open"),
+            Self::Toggle(_) => Some("flip"),
+            Self::ReadOnly => None,
+        }
+    }
+}
+
+fn toggle_question(
+    root_rows: &[Row],
+    row_index: usize,
+    item_id: &str,
+    turn_on: bool,
+) -> Option<SettingsConfirmation> {
+    let RowControl::List { actions, items, .. } = &root_rows.get(row_index)?.control else {
+        return None;
+    };
+    let spec = actions.row_toggle.as_ref()?;
+    let item = items.iter().find(|item| item.id == item_id)?;
+    if item.pending {
+        return None;
+    }
+    let toggle = resolve_row_toggle(spec, &item.data);
+    if toggle.on == turn_on {
+        return None;
+    }
+    confirm_question(&toggle, turn_on)
+}
+
+fn card_toggle_item(
+    root_rows: &[Row],
+    origin_row: usize,
+    slot: usize,
+) -> Option<(&ListItem, InlineBehavior)> {
+    let RowControl::List {
+        actions,
+        items,
+        filter,
+        ..
+    } = &root_rows.get(origin_row)?.control
+    else {
+        return None;
+    };
+    actions.row_toggle.as_ref()?;
+    let item = selected_list_item(actions, items, filter, slot)?;
+    Some((item, inline_behavior(root_rows, origin_row, item)))
+}
+
+pub(super) fn inline_behavior(
+    root_rows: &[Row],
+    row_index: usize,
+    item: &ListItem,
+) -> InlineBehavior {
+    let Some(RowControl::List { actions, .. }) = root_rows.get(row_index).map(|row| &row.control)
+    else {
+        return InlineBehavior::ReadOnly;
+    };
+    let on = actions
+        .row_toggle
+        .as_ref()
+        .map(|spec| resolve_row_toggle(spec, &item.data).on);
+    let opens = !item_card_rows(root_rows, row_index, item).is_empty();
+    match (opens, on) {
+        (true, Some(on)) => InlineBehavior::Feature(on),
+        (true, None) => InlineBehavior::Open,
+        (false, Some(on)) => InlineBehavior::Toggle(on),
+        (false, None) => InlineBehavior::ReadOnly,
+    }
+}
+
+fn confirm_question(toggle: &ResolvedRowToggle, turn_on: bool) -> Option<SettingsConfirmation> {
+    let confirm = toggle.confirm_for(turn_on)?;
+    Some(SettingsConfirmation::new(
+        confirm.title.clone(),
+        confirm.detail.clone(),
+        confirm.yes.clone(),
+    ))
+}
 
 pub(super) enum SwitchTarget {
     Page(usize),
@@ -130,11 +226,24 @@ impl SettingsPanelView {
         if chain.is_empty() {
             return false;
         }
+        let control = &self.root().rows[row].control;
+        let item_index = if is_inline_list(control) {
+            inline_slot_index(
+                control,
+                self.filter_needle().as_deref(),
+                self.inline_slot(row),
+            )
+        } else {
+            None
+        };
         self.land_on_search_hit(row, cx);
         for link in chain {
             self.open_page(link, cx);
         }
         self.level_mut().selected = row;
+        if let Some(index) = item_index {
+            self.set_inline_slot(row, index);
+        }
         self.sync_scroll();
         true
     }
@@ -363,42 +472,113 @@ impl SettingsPanelView {
         self.set_inline_slot(selected, slot);
     }
 
-    pub(super) fn open_inline_item(&mut self, row_index: usize, cx: &mut Context<Self>) {
+    fn selected_inline_item(&self, row_index: usize) -> Option<(&ListItem, InlineBehavior)> {
         let needle = self.filter_needle();
         let slot = self.inline_slot(row_index);
-        let Some(row) = self.root().rows.get(row_index) else {
-            return;
-        };
-        let Some(item) = inline_slot_item(&row.control, needle.as_deref(), slot) else {
-            return;
-        };
-        if item.pending || item_card_rows(&self.root().rows, row_index, item).is_empty() {
-            return;
-        }
-        let item_id = item.id.clone();
-        self.open_item_card(row_index, &item_id, cx);
-    }
-
-    fn inline_toggle_on(&self, row_index: usize, item_id: &str) -> Option<bool> {
-        let RowControl::List { actions, items, .. } = &self.root().rows.get(row_index)?.control
-        else {
+        let row = self.root().rows.get(row_index)?;
+        let item = inline_slot_item(&row.control, needle.as_deref(), slot)?;
+        if item.pending {
             return None;
-        };
-        let spec = actions.row_toggle.as_ref()?;
-        let item = items.iter().find(|item| item.id == item_id)?;
-        Some(resolve_row_toggle(spec, &item.data).on)
+        }
+        Some((item, inline_behavior(&self.root().rows, row_index, item)))
     }
 
-    fn click_inline_item(&mut self, row_index: usize, slot: usize, cx: &mut Context<Self>) {
-        if row_index != self.level().selected {
-            self.commit_edit(cx);
+    pub(super) fn inline_enter_hint(&self, row_index: usize) -> Option<&'static str> {
+        let (_, behavior) = self.selected_inline_item(row_index)?;
+        behavior.hint()
+    }
+
+    pub(super) fn activate_inline_item(&mut self, row_index: usize, cx: &mut Context<Self>) {
+        let Some((item, behavior)) = self.selected_inline_item(row_index) else {
+            return;
+        };
+        let item_id = item.id.clone();
+        match behavior {
+            InlineBehavior::Open | InlineBehavior::Feature(_) => {
+                self.open_item_card(row_index, &item_id, cx)
+            }
+            InlineBehavior::Toggle(on) => self.dispatch_inline_toggle(row_index, &item_id, !on, cx),
+            InlineBehavior::ReadOnly => {}
         }
-        self.level_mut().selected = row_index;
-        self.set_inline_slot(row_index, slot);
-        self.open_inline_item(row_index, cx);
-        self.sync_scroll();
-        self.take_pointer_keys();
-        cx.notify();
+    }
+
+    pub(super) fn flip_inline_item(
+        &mut self,
+        row_index: usize,
+        item_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(RowControl::List { actions, items, .. }) =
+            self.root().rows.get(row_index).map(|row| &row.control)
+        else {
+            return;
+        };
+        let Some(spec) = actions.row_toggle.as_ref() else {
+            return;
+        };
+        let Some(item) = items.iter().find(|item| item.id == item_id) else {
+            return;
+        };
+        let on = resolve_row_toggle(spec, &item.data).on;
+        self.dispatch_inline_toggle(row_index, item_id, !on, cx);
+    }
+
+    fn selected_card_toggle(&self) -> Option<(usize, &ListItem, InlineBehavior)> {
+        let level = self.level();
+        if !level.list_card {
+            return None;
+        }
+        let origin_row = level.origin_row?;
+        let slot = level.selected.checked_sub(self.list_card_offset())?;
+        let (item, behavior) = card_toggle_item(&self.root().rows, origin_row, slot)?;
+        Some((origin_row, item, behavior))
+    }
+
+    pub(super) fn card_toggle_hint(&self) -> Option<&'static str> {
+        let (_, item, behavior) = self.selected_card_toggle()?;
+        if item.pending {
+            return None;
+        }
+        behavior.hint()
+    }
+
+    pub(super) fn toggle_card_item(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((origin_row, item, behavior)) = self.selected_card_toggle() else {
+            return false;
+        };
+        if item.pending {
+            return true;
+        }
+        let InlineBehavior::Toggle(on) = behavior else {
+            return false;
+        };
+        let item_id = item.id.clone();
+        self.dispatch_inline_toggle(origin_row, &item_id, !on, cx);
+        true
+    }
+
+    pub(super) fn inline_behavior_end(
+        &self,
+        line: SettingsRow,
+        behavior: InlineBehavior,
+        art: Option<ChoiceArt>,
+        ground: RowGround,
+        switch_id: impl Into<ElementId>,
+        on_switch: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> SettingsRow {
+        match behavior {
+            InlineBehavior::Feature(on) => line.child(
+                SettingsFeature::new(on, art, ground, self.kit).on_toggle(switch_id, on_switch),
+            ),
+            InlineBehavior::Toggle(on) => line
+                .children(
+                    art.map(|art| SettingsWell::new(art, ground, self.kit).into_any_element()),
+                )
+                .child(self.render_toggle_value(on, ground)),
+            InlineBehavior::Open | InlineBehavior::ReadOnly => line.children(
+                art.map(|art| SettingsWell::new(art, ground, self.kit).into_any_element()),
+            ),
+        }
     }
 
     pub(super) fn render_inline_lines(
@@ -437,10 +617,7 @@ impl SettingsPanelView {
                 let item = &items[*item_index];
                 let selected = index == self.level().selected && slot == current;
                 let ground = RowGround::of(selected, focused);
-                let toggle = actions
-                    .row_toggle
-                    .as_ref()
-                    .map(|spec| resolve_row_toggle(spec, &item.data));
+                let behavior = inline_behavior(&self.root().rows, index, item);
                 let value = item
                     .error
                     .clone()
@@ -464,15 +641,20 @@ impl SettingsPanelView {
                     self.kit,
                 );
                 let art = inline_item_art(item);
-                let lit = toggle.as_ref().is_none_or(|toggle| toggle.on);
+                let lit = !matches!(
+                    behavior,
+                    InlineBehavior::Toggle(false) | InlineBehavior::Feature(false)
+                );
                 let mut line = SettingsRow::setting(("settings-inline-item", key), self.kit)
                     .selected(selected, focused)
-                    .opens(toggle.is_none())
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    .opens(behavior == InlineBehavior::Open)
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         if !event.standard_click() {
                             return;
                         }
-                        this.click_inline_item(index, slot, cx);
+                        this.set_inline_slot(index, slot);
+                        this.click_row(index, window, cx);
+                        this.sync_scroll();
                     }));
                 if let Some(color) = swatch {
                     line = line.child(settings_swatch_tile(color, lit, self.kit));
@@ -484,34 +666,61 @@ impl SettingsPanelView {
                         self.kit,
                     ));
                 }
-                line = match toggle {
-                    Some(toggle) => {
-                        let item_id = item.id.clone();
-                        line.child(
-                            SettingsFeature::new(toggle.on, art, ground, self.kit).on_toggle(
-                                ("settings-inline-switch", key),
-                                cx.listener(move |this, _, _, cx| {
-                                    this.level_mut().selected = index;
-                                    this.set_inline_slot(index, slot);
-                                    this.take_pointer_keys();
-                                    if let Some(on) = this.inline_toggle_on(index, &item_id) {
-                                        this.dispatch_inline_toggle(index, &item_id, !on, cx);
-                                    }
-                                    cx.notify();
-                                }),
-                            ),
-                        )
-                    }
-                    None => line.children(
-                        art.map(|art| SettingsWell::new(art, ground, self.kit).into_any_element()),
-                    ),
-                };
+                let item_id = item.id.clone();
+                line = self.inline_behavior_end(
+                    line,
+                    behavior,
+                    art,
+                    ground,
+                    ("settings-inline-switch", key),
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.level_mut().selected = index;
+                        this.set_inline_slot(index, slot);
+                        this.take_pointer_keys();
+                        this.flip_inline_item(index, &item_id, cx);
+                        cx.notify();
+                    }),
+                );
                 line.into_any_element()
             })
             .collect()
     }
 
     fn dispatch_inline_toggle(
+        &mut self,
+        row_index: usize,
+        item_id: &str,
+        turn_on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(prompt) = toggle_question(&self.root().rows, row_index, item_id, turn_on) {
+            self.pending_toggle = Some(PendingToggle {
+                prompt,
+                row_index,
+                item_id: item_id.to_string(),
+                turn_on,
+            });
+            cx.notify();
+            return;
+        }
+        self.run_inline_toggle(row_index, item_id, turn_on, cx);
+    }
+
+    pub(super) fn answer_pending_toggle(
+        &mut self,
+        answer: ConfirmationAnswer,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pending) = self.pending_toggle.take() else {
+            return;
+        };
+        if answer == ConfirmationAnswer::Confirm {
+            self.run_inline_toggle(pending.row_index, &pending.item_id, pending.turn_on, cx);
+        }
+        cx.notify();
+    }
+
+    fn run_inline_toggle(
         &mut self,
         row_index: usize,
         item_id: &str,
@@ -581,8 +790,14 @@ impl SettingsPanelView {
                 && matches!(row.control, RowControl::Toggle(_)))
             .then_some(SwitchTarget::Control);
         }
-        if level.list_card
-            || level.live_card
+        if level.list_card {
+            let (row, item, _) = self.selected_card_toggle()?;
+            return (!item.pending).then(|| SwitchTarget::Inline {
+                row,
+                item_id: item.id.clone(),
+            });
+        }
+        if level.live_card
             || level.choose.is_some()
             || level.entries.is_some()
             || level.form.is_some()
@@ -757,11 +972,37 @@ fn inline_item_art(item: &ListItem) -> Option<ChoiceArt> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::rows::{ListItem, PageSwitch};
+    use super::super::super::components::ConfirmationAnswer;
+    use super::super::super::rows::{
+        apply_runtime_query, page_chain, rows_from_resolved, sections_from_resolved, ListItem,
+        PageSwitch,
+    };
     use super::super::super::SettingsDestination;
     use super::super::tests::{level, list_row};
-    use super::{complete_page_switch, page_level, row_is_selectable};
-    use super::{RowControl, RowSection};
+    use super::{
+        card_toggle_item, complete_page_switch, confirm_question, inline_behavior, page_level,
+        row_is_selectable, toggle_question, InlineBehavior,
+    };
+    use super::{Row, RowControl, RowSection};
+    use qol_config::contract::{
+        resolve_row_toggle, RowControlKind, RowControlSpec, RowToggleConfirmSpec, RowToggleSpec,
+    };
+
+    fn confirming_toggle(on: bool, off: bool) -> RowToggleSpec {
+        let confirm = |title: &str| RowToggleConfirmSpec {
+            title: title.into(),
+            detail: "Detail for {name}.".into(),
+            yes: "Do it".into(),
+        };
+        RowToggleSpec {
+            action: "enable".into(),
+            active_action: "disable".into(),
+            active_when: "enabled".into(),
+            input: None,
+            confirm_on: on.then(|| confirm("Turn on {name}?")),
+            confirm_off: off.then(|| confirm("Turn off {name}?")),
+        }
+    }
 
     fn section(rows: Vec<usize>) -> RowSection {
         RowSection {
@@ -823,6 +1064,184 @@ mod tests {
     }
 
     #[test]
+    fn an_inline_item_opens_only_when_it_has_something_to_show() {
+        let mut row = list_row();
+        let RowControl::List { actions, .. } = &mut row.control else {
+            unreachable!();
+        };
+        actions.inline = true;
+        let behavior = inline_behavior(std::slice::from_ref(&row), 0, &item("a"));
+        assert_eq!(behavior, InlineBehavior::ReadOnly);
+        assert_eq!(behavior.hint(), None);
+        let RowControl::List { actions, .. } = &mut row.control else {
+            unreachable!();
+        };
+        actions.row_toggle = Some(confirming_toggle(false, false));
+        actions.controls.push(RowControlSpec {
+            control: RowControlKind::Switch,
+            label: "Light".into(),
+            description: None,
+            value_from: "on".into(),
+            action: "toggle".into(),
+            active_action: None,
+            input: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            variant: None,
+        });
+        let behavior = inline_behavior(&[row], 0, &item("a"));
+        assert_eq!(behavior, InlineBehavior::Feature(false));
+        assert_eq!(behavior.hint(), Some("open"));
+    }
+
+    fn apps_rows() -> Vec<Row> {
+        let contract = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins/performance/qol-config.toml");
+        let spec = qol_config::contract::parse_spec(&contract).expect("performance contract");
+        let resolved = qol_config::normalized::resolve_config(&spec, &serde_json::json!({}))
+            .expect("performance config");
+        let mut rows = rows_from_resolved(&resolved, 0);
+        let payload = serde_json::json!({"items": [
+            {"id": "a", "name": "First", "on": false},
+            {"id": "b", "name": "Second", "on": true}
+        ]});
+        apply_runtime_query(&mut rows, 0, "apps", Ok(payload), &|_, _| false);
+        rows
+    }
+
+    fn apps_index(rows: &[Row]) -> usize {
+        rows.iter().position(|row| row.id == "apps").expect("apps")
+    }
+
+    #[test]
+    fn screen_sharing_lists_its_apps_on_a_card_that_reaches_the_page() {
+        let contract = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins/performance/qol-config.toml");
+        let spec = qol_config::contract::parse_spec(&contract).expect("performance contract");
+        let resolved = qol_config::normalized::resolve_config(&spec, &serde_json::json!({}))
+            .expect("performance config");
+        let rows = rows_from_resolved(&resolved, 0);
+        let sections = sections_from_resolved(&resolved, &rows, 0);
+        let index = |id: &str| rows.iter().position(|row| row.id == id).expect(id);
+        let page = index("screen_sharing");
+        assert!(page_chain(&rows, &sections, page).is_empty());
+        for field in [index("apps"), index("offer_faster_paths")] {
+            assert_eq!(page_chain(&rows, &sections, field), [page]);
+        }
+        let RowControl::List { actions, .. } = &rows[index("apps")].control else {
+            panic!("expected apps list");
+        };
+        assert!(!actions.inline);
+        assert!(actions.row_toggle.is_some());
+    }
+
+    #[test]
+    fn a_list_card_row_shows_its_switch_state_and_says_flip() {
+        let rows = apps_rows();
+        let apps = apps_index(&rows);
+        for (slot, id, on) in [(0, "a", false), (1, "b", true)] {
+            let (item, behavior) = card_toggle_item(&rows, apps, slot).expect("app row");
+            assert_eq!(item.id, id);
+            assert_eq!(behavior, InlineBehavior::Toggle(on));
+            assert_eq!(behavior.hint(), Some("flip"));
+        }
+        assert!(card_toggle_item(&rows, apps, 2).is_none());
+        assert!(card_toggle_item(&rows, apps + 100, 0).is_none());
+    }
+
+    #[test]
+    fn a_list_card_without_a_row_toggle_has_no_switch() {
+        let mut row = list_row();
+        let RowControl::List { items, .. } = &mut row.control else {
+            unreachable!();
+        };
+        items.push(item("a"));
+        assert!(card_toggle_item(&[row], 0, 0).is_none());
+    }
+
+    #[test]
+    fn enter_on_an_off_app_asks_and_confirming_runs_the_turn_on_action() {
+        let rows = apps_rows();
+        let apps = apps_index(&rows);
+        let mut question = toggle_question(&rows, apps, "a", true).expect("asks first");
+        assert!(question.title.contains("First"));
+        assert_eq!(question.action, "Turn on");
+        assert_eq!(
+            question.on_key("return", false),
+            Some(ConfirmationAnswer::Confirm)
+        );
+        let RowControl::List { actions, items, .. } = &rows[apps].control else {
+            panic!("expected apps list");
+        };
+        let spec = actions.row_toggle.as_ref().expect("app switch");
+        let first = items.iter().find(|item| item.id == "a").expect("a");
+        let toggle = resolve_row_toggle(spec, &first.data);
+        assert!(!toggle.on);
+        assert_eq!(toggle.turn_on.action, "turn_on");
+        assert_eq!(toggle.turn_on.input, serde_json::json!({"app": "a"}));
+    }
+
+    #[test]
+    fn enter_on_an_on_app_asks_to_turn_it_off() {
+        let rows = apps_rows();
+        let apps = apps_index(&rows);
+        let question = toggle_question(&rows, apps, "b", false).expect("asks first");
+        assert!(question.title.contains("Second"));
+        assert_eq!(question.action, "Turn off");
+    }
+
+    #[test]
+    fn right_on_an_off_app_asks_to_turn_on_and_left_does_nothing() {
+        let rows = apps_rows();
+        let apps = apps_index(&rows);
+        assert!(toggle_question(&rows, apps, "a", true).is_some());
+        assert!(toggle_question(&rows, apps, "a", false).is_none());
+        assert!(toggle_question(&rows, apps, "b", true).is_none());
+        assert!(toggle_question(&rows, apps, "b", false).is_some());
+    }
+
+    #[test]
+    fn a_pending_app_asks_nothing() {
+        let mut rows = apps_rows();
+        let apps = apps_index(&rows);
+        let RowControl::List { items, .. } = &mut rows[apps].control else {
+            panic!("expected apps list");
+        };
+        items[0].pending = true;
+        assert!(toggle_question(&rows, apps, "a", true).is_none());
+    }
+
+    #[test]
+    fn a_list_card_item_with_an_item_card_opens_it_instead_of_flipping() {
+        let mut row = list_row();
+        let RowControl::List { actions, items, .. } = &mut row.control else {
+            unreachable!();
+        };
+        actions.row_toggle = Some(confirming_toggle(false, false));
+        actions.controls.push(RowControlSpec {
+            control: RowControlKind::Switch,
+            label: "Light".into(),
+            description: None,
+            value_from: "on".into(),
+            action: "toggle".into(),
+            active_action: None,
+            input: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            variant: None,
+        });
+        items.push(item("a"));
+        let (_, behavior) = card_toggle_item(&[row], 0, 0).expect("row");
+        assert_eq!(behavior, InlineBehavior::Feature(false));
+        assert_eq!(behavior.hint(), Some("open"));
+        assert_ne!(behavior, InlineBehavior::Toggle(false));
+    }
+
+    #[test]
     fn weighted_offsets_count_every_line_of_an_inline_list() {
         let sections = vec![vec![0, 1, 2]];
         let weight = |index: usize| if index == 1 { 3 } else { 1 };
@@ -862,5 +1281,28 @@ mod tests {
         };
         assert!(!switch.pending);
         assert_eq!(switch.error.as_deref(), Some("no adapter"));
+    }
+
+    #[test]
+    fn a_confirming_toggle_asks_the_question_of_the_direction_it_flips() {
+        let row = serde_json::json!({ "name": "Zed", "enabled": false });
+        let toggle = resolve_row_toggle(&confirming_toggle(true, true), &row);
+        let on = confirm_question(&toggle, true).expect("question when turning on");
+        assert_eq!(on.title, "Turn on Zed?");
+        assert_eq!(on.detail, "Detail for Zed.");
+        assert_eq!(on.action, "Do it");
+        let off = confirm_question(&toggle, false).expect("question when turning off");
+        assert_eq!(off.title, "Turn off Zed?");
+    }
+
+    #[test]
+    fn a_toggle_without_a_confirm_for_the_direction_asks_nothing() {
+        let row = serde_json::json!({ "name": "Zed", "enabled": false });
+        let only_on = resolve_row_toggle(&confirming_toggle(true, false), &row);
+        assert!(confirm_question(&only_on, true).is_some());
+        assert!(confirm_question(&only_on, false).is_none());
+        let plain = resolve_row_toggle(&confirming_toggle(false, false), &row);
+        assert!(confirm_question(&plain, true).is_none());
+        assert!(confirm_question(&plain, false).is_none());
     }
 }

@@ -11,6 +11,11 @@ among them. Release tags carry the
 versions in the tree, so release_candidate.py builds them exactly as a release
 would. A vendored crate the root manifest patches in belongs to no workspace
 crate, so its change counts for every crate that depends on it by name.
+
+Each plugin's settings files and its plugin.toml travel beside its binary.
+The manifest marks plugin.toml in the optional `plugin_toml` field and keeps
+schema 1, so a `qol pr try` that predates the field reads the manifest as
+before, and only a newer one installs a plugin the pull request adds.
 """
 import argparse
 import json
@@ -34,6 +39,7 @@ PLATFORMS = {
 }
 DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 CONTRACT_FILES = ("qol-config.toml", "qol-runtime.toml")
+PLUGIN_TOML = "plugin.toml"
 
 
 def patched_paths(root: Path) -> dict[str, str]:
@@ -153,10 +159,14 @@ def contract_files(root: Path, unit: dict) -> list[str]:
     return [name for name in CONTRACT_FILES if (root / unit["dir"] / name).is_file()]
 
 
-def stage_contract_files(root: Path, unit: dict, entry: dict, build_dir: Path) -> None:
+def staged_files(entry: dict) -> list[str]:
+    return [*entry["contract_files"], *([PLUGIN_TOML] if entry.get("plugin_toml") else [])]
+
+
+def stage_plugin_files(root: Path, unit: dict, entry: dict, build_dir: Path) -> None:
     staged = build_dir / "plugins" / entry["tag"]
     staged.mkdir(parents=True, exist_ok=True)
-    for name in entry["contract_files"]:
+    for name in staged_files(entry):
         shutil.copy(root / unit["dir"] / name, staged / name)
 
 
@@ -171,6 +181,7 @@ def installed_files(root: Path, unit: dict, platform: str = LINUX) -> dict:
         "file": f"{entry['artifact_name']}{entry['ext']}",
         "bin_name": outputs["bin_name"],
         "contract_files": contract_files(root, unit),
+        "plugin_toml": (root / unit["dir"] / PLUGIN_TOML).is_file(),
     }
 
 
@@ -213,7 +224,7 @@ def plan_command(args: argparse.Namespace) -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         entries = [installed_files(ROOT, unit, args.platform) for unit in result["units"]]
         for unit, entry in zip(result["units"], entries):
-            stage_contract_files(ROOT, unit, entry, out.parent)
+            stage_plugin_files(ROOT, unit, entry, out.parent)
         body = manifest(
             result, os.environ["PR_NUMBER"], os.environ["HEAD_SHA"], os.environ["GITHUB_RUN_ID"], entries, args.platform
         )

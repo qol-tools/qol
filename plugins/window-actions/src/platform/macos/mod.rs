@@ -1,3 +1,4 @@
+mod app_front;
 mod ax;
 mod doctor;
 mod geometry;

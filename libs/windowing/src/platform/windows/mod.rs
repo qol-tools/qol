@@ -249,7 +249,7 @@ impl Window {
         self.is_minimized()
     }
 
-    pub fn activate(self) -> bool {
+    pub fn raise_to_foreground(self) -> bool {
         let foreign = self.is_foreign();
         if self.is_minimized() {
             self.show(SW_RESTORE, foreign);
@@ -380,7 +380,7 @@ impl WindowOps for Win32Windows {
     }
 
     fn focus_window(&self, window_id: &WindowId) -> Result<bool, String> {
-        Ok(Window::try_from_id(window_id)?.activate())
+        Ok(Window::try_from_id(window_id)?.raise_to_foreground())
     }
 
     fn minimize_window(&self, window_id: &WindowId) -> Result<bool, String> {

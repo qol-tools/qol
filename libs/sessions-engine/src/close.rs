@@ -754,7 +754,7 @@ mod tests {
             &lane.token(),
             &driver.token(),
             false,
-            &mut |_| {},
+            &qol_sim::SimClock::new(std::time::Duration::from_secs(60)),
         )
         .unwrap();
         assert!(delivered.is_none());

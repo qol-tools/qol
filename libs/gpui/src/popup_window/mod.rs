@@ -1,5 +1,12 @@
 mod platform;
 
+pub(crate) use platform::prepare_monitor_outline;
+
+pub(crate) trait NativeOutline {
+    fn show(&mut self, bounds: crate::MonitorBounds) -> anyhow::Result<()>;
+    fn hide(&mut self) -> anyhow::Result<()>;
+}
+
 pub use platform::show_normal_window_by_title;
 
 use std::cell::RefCell;

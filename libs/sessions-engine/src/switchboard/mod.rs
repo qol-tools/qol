@@ -139,6 +139,7 @@ pub(super) struct LaunchPlan {
     pub(super) watches: Option<PathBuf>,
     pub(super) knocks: Option<PathBuf>,
     pub(super) pages: Option<PathBuf>,
+    pub(super) prs: Option<PathBuf>,
     chords: chords::Bound,
 }
 
@@ -162,6 +163,7 @@ impl LaunchPlan {
             watches: None,
             knocks: None,
             pages: None,
+            prs: None,
             chords: chords::Bound::default(),
         }
     }
@@ -185,6 +187,9 @@ impl LaunchPlan {
             watches: watches.map(|store| store.dir().to_path_buf()),
             knocks: crate::knocks::dir(),
             pages: Some(crate::page::PageStore::system().dir().to_path_buf()),
+            prs: crate::prs::PrStore::system()
+                .ok()
+                .map(|store| store.dir().to_path_buf()),
             model: profile.model.clone(),
             effort: profile.effort.clone(),
             mcp_program: mcp_program(
@@ -323,6 +328,7 @@ fn login_shell_path() -> Option<String> {
 const MARKS_DIR: &str = "marks";
 pub(super) const MARKS_ENV: &str = "QOL_SWITCHBOARD_MARKS";
 pub(super) const PAGES_ENV: &str = "QOL_SWITCHBOARD_PAGES";
+pub(super) const PRS_ENV: &str = "QOL_SWITCHBOARD_PRS";
 
 fn marks_dir(cwd: &Path) -> PathBuf {
     cwd.join(MARKS_DIR)
@@ -1290,7 +1296,7 @@ mod tests {
             "A sub-fork comes back with the fork that started it when it, or a sub-fork under it, still asks that fork something or was mid-turn",
             "not when the only thing it was told is that closing the switchboard stopped its background commands",
             "A sub-fork that was mid-turn and could not be told sits under its parent's line, whose details say how many of its sub-forks stopped",
-            "Above a thin rule over that list the board details one fork: the fork you write to, or with none picked the fork that needs you",
+            "Above a rule over that list, titled `─── forks  N` with N the forks listed, the board details one fork: the fork you write to, or with none picked the fork that needs you",
             "The model, effort, folder and tokens show only there, never on the fork lines.",
             "such as /model haiku max, or /effort and a level",
             "or a full model id that sessions.toml admits, such as /model claude-opus-5-5",

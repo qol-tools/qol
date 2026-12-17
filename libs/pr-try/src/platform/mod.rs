@@ -6,11 +6,11 @@ mod linux;
 mod macos;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) use fallback::{prepare_plugin, prepare_tray, tray_binary};
+pub(crate) use fallback::{make_runnable, prepare_plugin, prepare_tray, tray_binary};
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{prepare_plugin, prepare_tray, tray_binary};
+pub(crate) use linux::{make_runnable, prepare_plugin, prepare_tray, tray_binary};
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{prepare_plugin, prepare_tray, tray_binary};
+pub(crate) use macos::{make_runnable, prepare_plugin, prepare_tray, tray_binary};
 
 use anyhow::{bail, Result};
 use qol_platform::Os;
@@ -65,6 +65,14 @@ fn build_for(os: Option<Os>, arch: &str) -> Result<&'static Build> {
         .join(" and ");
     let here = os.map_or("this OS", Os::label);
     bail!("pull request builds are made for {made} only, not {here} {arch}")
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn build_for_this_os() -> &'static Build {
+    BUILDS
+        .iter()
+        .find(|build| Some(build.os) == Os::current())
+        .expect("a pull request build is made for this OS")
 }
 
 #[cfg(test)]

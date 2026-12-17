@@ -196,7 +196,7 @@ pub(super) struct LiveQuery {
     pub(super) value_from: Option<String>,
 }
 
-/// The live level a `level_slider` lights under its thumb, 0.0 to 1.0.
+/// The live level a `slider` lights inside its range fill, 0.0 to 1.0.
 #[derive(Debug)]
 pub(super) struct NumberLevel {
     pub(super) source: LiveQuery,
@@ -1804,6 +1804,14 @@ pub(super) fn inline_empty_text(control: &RowControl) -> String {
     }
 }
 
+pub(super) fn inline_slot_index(
+    control: &RowControl,
+    needle: Option<&str>,
+    slot: usize,
+) -> Option<usize> {
+    inline_item_indices(control, needle).get(slot).copied()
+}
+
 pub(super) fn inline_slot_item<'a>(
     control: &'a RowControl,
     needle: Option<&str>,
@@ -1812,7 +1820,7 @@ pub(super) fn inline_slot_item<'a>(
     let RowControl::List { items, .. } = control else {
         return None;
     };
-    let index = *inline_item_indices(control, needle).get(slot)?;
+    let index = inline_slot_index(control, needle, slot)?;
     items.get(index)
 }
 
@@ -3492,7 +3500,7 @@ default = 0
 min = 0
 max = 100
 step = 5
-variant = "level_slider"
+variant = "slider"
 action = "set_volume"
 active_query = "volume"
 active_value_from = "volume"
@@ -4182,7 +4190,7 @@ default = true
                 .unwrap_or_else(|error| panic!("{plugin}: {error:?}"));
             contracts.push((plugin, spec));
         }
-        assert_eq!(contracts.len(), 22, "expected 22 plugin contracts");
+        assert_eq!(contracts.len(), 23, "expected 23 plugin contracts");
         let mut unsupported = Vec::new();
         for (plugin, spec) in &contracts {
             let resolved = qol_config::normalized::resolve_config(spec, &serde_json::json!({}))

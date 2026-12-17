@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AsyncApp, Context, Div, SharedString, WeakEntity};
 
-use super::components::{number_field, NumberText, RowGround, SliderStyle};
+use super::components::{number_field, NumberText, RowGround, SliderFlavor, SLIDER_WIDTH};
 use crate::kit::Kit;
 use numbers::{
     coarse_drag, format_number, next_settle, number_cue, number_preview, number_release,
@@ -21,7 +21,7 @@ use numbers::{
 
 pub use edit::{number_key, NumberEdit, NumberKey};
 pub use numbers::{NumberRelease, NumberSpec};
-pub use track::{compact_track, slider_track};
+pub use track::compact_track;
 
 pub const KEY_GLOW: Duration = Duration::from_millis(260);
 
@@ -67,8 +67,7 @@ pub struct SliderField<'a, K> {
 }
 
 pub(in crate::settings_panel) struct FieldLook {
-    pub(in crate::settings_panel) style: Option<SliderStyle>,
-    pub(in crate::settings_panel) level: f32,
+    pub(in crate::settings_panel) flavor: Option<SliderFlavor>,
     pub(in crate::settings_panel) display: String,
 }
 
@@ -89,7 +88,7 @@ impl<K: Clone + Eq + Hash + 'static> NumberSlider<K> {
         let Some(press) = self.press else {
             return Scrub::Still;
         };
-        let next = pressed_slider(press, fraction, SliderStyle::Compact.track_width());
+        let next = pressed_slider(press, fraction, SLIDER_WIDTH);
         self.press = Some(next);
         match (press, next) {
             (_, SliderPress::Held(_)) => Scrub::Still,
@@ -226,8 +225,7 @@ impl<K: Clone + Eq + Hash + 'static> NumberSlider<K> {
         self.draw(
             field,
             FieldLook {
-                style: Some(SliderStyle::Compact),
-                level: 0.0,
+                flavor: Some(SliderFlavor::Plain),
                 display,
             },
             interact,
@@ -253,35 +251,30 @@ impl<K: Clone + Eq + Hash + 'static> NumberSlider<K> {
             zero,
             stops: _,
         } = field;
-        let FieldLook {
-            style,
-            level,
-            display,
-        } = look;
+        let FieldLook { flavor, display } = look;
         let text = edit.map(NumberEdit::text);
         let pointer = self.scrub.filter(|_| dragging);
         let preview = number_preview(text, number.value, number.min, number.max, number.step);
-        let track = style.map(|style| {
+        let track = flavor.map(|flavor| {
             let fraction =
                 pointer.unwrap_or_else(|| slider_fraction(preview, number.min, number.max));
-            (fraction, style)
+            (fraction, flavor)
         });
         let mut cue = number_cue(
-            style,
+            flavor.is_some(),
             edit.map(|edit| (edit.text(), edit.capped())),
             dragging,
             self.press,
-            level,
             number.min,
             number.max,
         );
-        if let Some((fraction, SliderStyle::Compact)) = track {
+        if let Some((fraction, _)) = track {
             cue.marked = self.hover.as_ref() == Some(&key) || cue.dragging || cue.editing;
             cue.glowing = cue.dragging || (cue.editing && self.glowing(&key));
             cue.bloom = self.bloom(key.clone(), cue.glowing);
             cue.settle = self.settle(key, fraction, pointer.is_some());
         }
-        let (shown, unit) = shown_value(style, text, display, zero, number.value, unit);
+        let (shown, unit) = shown_value(flavor.is_some(), text, display, zero, number.value, unit);
         number_field(
             NumberText {
                 widest: widest_number(&number, &shown),
@@ -334,7 +327,7 @@ impl<K: Clone + Eq + Hash + 'static> NumberSlider<K> {
 }
 
 pub fn compact_width() -> f32 {
-    SliderStyle::Compact.track_width()
+    SLIDER_WIDTH
 }
 
 pub fn stop_number(stop: usize, count: usize) -> NumberSpec {
@@ -359,14 +352,14 @@ pub(in crate::settings_panel) fn stop_reading(
 }
 
 pub(in crate::settings_panel) fn shown_value(
-    style: Option<SliderStyle>,
+    slider: bool,
     text: Option<&str>,
     display: String,
     zero: Option<SharedString>,
     value: f64,
     unit: Option<SharedString>,
 ) -> (String, Option<SharedString>) {
-    if let (Some(_), Some(text)) = (style, text) {
+    if let (true, Some(text)) = (slider, text) {
         return (text.to_string(), unit);
     }
     match zero.filter(|_| text.is_none() && value == 0.0) {

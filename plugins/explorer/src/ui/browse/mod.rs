@@ -70,6 +70,15 @@ pub struct Drained {
     pub wake_in: Option<Duration>,
 }
 
+#[cfg(test)]
+impl Drained {
+    fn nap(&self) -> Duration {
+        const SHORTEST: Duration = Duration::from_millis(2);
+        const LONGEST: Duration = Duration::from_millis(20);
+        self.wake_in.map_or(SHORTEST, |wake| wake.min(LONGEST))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     pub count: String,

@@ -6381,7 +6381,7 @@ dependencies = [
 
 [[package]]
 name = "qol-alt-tab"
-version = "0.143.0"
+version = "0.144.2"
 dependencies = [
  "block2",
  "core-foundation 0.10.0",
@@ -6451,8 +6451,11 @@ dependencies = [
  "qol-platform",
  "qol-plugin-api",
  "qol-process",
+ "qol-runtime",
  "qol-sync",
+ "qol-windowing",
  "serde",
+ "serde_json",
  "shell-words",
  "tempfile",
  "windows-sys 0.59.0",
@@ -6487,7 +6490,7 @@ dependencies = [
 
 [[package]]
 name = "qol-bluetooth"
-version = "0.95.0"
+version = "0.95.2"
 dependencies = [
  "anyhow",
  "bluer",
@@ -6560,7 +6563,7 @@ dependencies = [
 
 [[package]]
 name = "qol-cli-sessions"
-version = "0.197.3"
+version = "0.199.4"
 dependencies = [
  "anyhow",
  "gpui",
@@ -6592,7 +6595,7 @@ dependencies = [
 
 [[package]]
 name = "qol-clipboard"
-version = "0.30.0"
+version = "0.30.2"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -6658,7 +6661,7 @@ dependencies = [
 
 [[package]]
 name = "qol-controllers"
-version = "0.84.0"
+version = "0.84.2"
 dependencies = [
  "anyhow",
  "evdev",
@@ -6702,6 +6705,7 @@ dependencies = [
 name = "qol-desktop-sim"
 version = "1.0.0"
 dependencies = [
+ "qol-sim",
  "qol-windowing",
  "workspace-hack",
 ]
@@ -6780,7 +6784,7 @@ dependencies = [
 
 [[package]]
 name = "qol-explorer"
-version = "0.47.0"
+version = "0.48.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6985,7 +6989,7 @@ dependencies = [
 
 [[package]]
 name = "qol-image-viewer"
-version = "0.1.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "futures",
@@ -7009,7 +7013,7 @@ dependencies = [
 
 [[package]]
 name = "qol-input"
-version = "0.33.0"
+version = "0.33.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -7036,7 +7040,7 @@ dependencies = [
 
 [[package]]
 name = "qol-keyremap"
-version = "1.96.0"
+version = "1.96.2"
 dependencies = [
  "anyhow",
  "core-foundation 0.10.0",
@@ -7067,15 +7071,13 @@ dependencies = [
 
 [[package]]
 name = "qol-launcher"
-version = "1.134.0"
+version = "1.135.2"
 dependencies = [
  "anyhow",
- "block2",
  "dirs 6.0.0",
  "flate2",
  "gpui",
  "imagesize",
- "libc",
  "log",
  "memchr",
  "objc2",
@@ -7110,12 +7112,11 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "windows-sys 0.59.0",
  "workspace-hack",
- "x11rb",
 ]
 
 [[package]]
 name = "qol-lights"
-version = "1.93.0"
+version = "1.93.2"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -7169,7 +7170,7 @@ dependencies = [
 
 [[package]]
 name = "qol-memory"
-version = "0.59.0"
+version = "0.59.2"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -7223,7 +7224,7 @@ dependencies = [
 
 [[package]]
 name = "qol-monitor"
-version = "0.67.0"
+version = "0.67.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7259,7 +7260,7 @@ dependencies = [
 
 [[package]]
 name = "qol-os-themes"
-version = "0.97.0"
+version = "0.97.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -7322,6 +7323,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "qol-performance"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "libc",
+ "log",
+ "qol-app-icon",
+ "qol-apps",
+ "qol-config",
+ "qol-conventions",
+ "qol-fs",
+ "qol-gpui",
+ "qol-headless",
+ "qol-host-defaults",
+ "qol-host-fixes",
+ "qol-host-session",
+ "qol-log",
+ "qol-platform",
+ "qol-plugin-api",
+ "qol-plugin-daemon",
+ "qol-process",
+ "qol-runtime",
+ "qol-sync",
+ "qol-windowing",
+ "serde",
+ "serde_json",
+ "sha2",
+ "signal-hook",
+ "tempfile",
+ "workspace-hack",
+ "zbus",
+ "zvariant",
+]
+
+[[package]]
 name = "qol-platform"
 version = "0.2.0"
 dependencies = [
@@ -7331,10 +7368,12 @@ dependencies = [
  "log",
  "objc2",
  "objc2-app-kit",
+ "qol-sync",
  "serde",
  "serde_json",
  "tempfile",
  "windows-sys 0.59.0",
+ "x11rb",
 ]
 
 [[package]]
@@ -7427,7 +7466,7 @@ dependencies = [
 
 [[package]]
 name = "qol-pointz"
-version = "1.91.0"
+version = "1.91.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7466,6 +7505,7 @@ dependencies = [
  "qol-artifact",
  "qol-config",
  "qol-conventions",
+ "qol-dev-build",
  "qol-fs",
  "qol-platform",
  "qol-process",
@@ -7510,7 +7550,7 @@ dependencies = [
 
 [[package]]
 name = "qol-removeapp"
-version = "0.118.0"
+version = "0.119.1"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -7589,7 +7629,7 @@ dependencies = [
 
 [[package]]
 name = "qol-session"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "qol-conventions",
@@ -7623,6 +7663,7 @@ dependencies = [
  "qol-plugin-ids",
  "qol-process",
  "qol-runtime",
+ "qol-sim",
  "qol-sync",
  "qol-terminal-sessions",
  "serde",
@@ -7635,7 +7676,7 @@ dependencies = [
 
 [[package]]
 name = "qol-shot"
-version = "1.135.0"
+version = "1.136.2"
 dependencies = [
  "anyhow",
  "block2",
@@ -7674,8 +7715,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "qol-sim"
+version = "1.0.0"
+dependencies = [
+ "workspace-hack",
+]
+
+[[package]]
 name = "qol-sound"
-version = "0.51.0"
+version = "0.51.2"
 dependencies = [
  "anyhow",
  "log",
@@ -7763,7 +7811,7 @@ dependencies = [
 
 [[package]]
 name = "qol-tray"
-version = "3.166.0"
+version = "3.167.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -7859,7 +7907,7 @@ dependencies = [
 
 [[package]]
 name = "qol-update-manager"
-version = "0.41.0"
+version = "0.41.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7885,7 +7933,7 @@ dependencies = [
 
 [[package]]
 name = "qol-voice"
-version = "0.93.0"
+version = "0.93.3"
 dependencies = [
  "anyhow",
  "candle-core",
@@ -7927,7 +7975,7 @@ dependencies = [
 
 [[package]]
 name = "qol-window-actions"
-version = "2.88.2"
+version = "2.88.5"
 dependencies = [
  "log",
  "proptest",
@@ -7974,8 +8022,10 @@ version = "1.0.0"
 dependencies = [
  "objc2",
  "objc2-app-kit",
+ "objc2-foundation",
  "qol-image-scale",
  "qol-platform",
+ "qol-sync",
  "serde",
  "serde_json",
  "sha2",
@@ -12629,6 +12679,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "url",
+ "uuid",
  "winnow 1.0.3",
  "zvariant_derive",
  "zvariant_utils",

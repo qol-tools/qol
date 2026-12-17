@@ -17,6 +17,7 @@ struct Shown {
     pose: pile::Pose,
     index: usize,
     leaving: bool,
+    full_text: Option<f32>,
 }
 
 struct Glide {
@@ -237,10 +238,6 @@ impl Render for SlabToastView {
         let (snapshot, expanded) = self.host.slab_snapshot();
         let rows: Vec<&SlabSnapshotRow> = snapshot.iter().rev().collect();
         let count = rows.len();
-        let heights: Vec<f32> = rows
-            .iter()
-            .map(|row| card::measured_height(&row.toast, window))
-            .collect();
         let open = expanded && count >= 2;
 
         self.grow.toward(if self.inside { 1.0 } else { 0.0 }, now);
@@ -254,6 +251,30 @@ impl Render for SlabToastView {
             .iter()
             .map(|row| self.focus_of(row.id).map_or(0.0, pile::Tween::target))
             .collect();
+        let reveal_now = pile::reveals(
+            count,
+            self.grow.value(now),
+            self.open.value(now),
+            &focus_now,
+        );
+        let reveal_end = pile::reveals(count, self.grow.target(), self.open.target(), &focus_end);
+        let revealed = |index: usize| reveal_now[index] > 0.0 || reveal_end[index] > 0.0;
+        let measures: Vec<card::Measure> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| card::measure(&row.toast, window, revealed(index)))
+            .collect();
+        let rest: Vec<f32> = measures.iter().map(|measure| measure.height).collect();
+        let extras: Vec<f32> = measures.iter().map(|measure| measure.extra).collect();
+        let full_text: Vec<Option<f32>> = measures
+            .iter()
+            .enumerate()
+            .map(|(index, measure)| {
+                (measure.extra > 0.0 && revealed(index)).then_some(measure.slack)
+            })
+            .collect();
+        let heights = pile::grown_heights(&rest, &extras, &reveal_now);
+        let settled_heights = pile::grown_heights(&rest, &extras, &reveal_end);
         let shown = window.bounds().size;
         let width = f32::from(shown.width);
         let height = f32::from(shown.height);
@@ -261,7 +282,7 @@ impl Render for SlabToastView {
         let hangs = gravity.hangs();
         let room = gravity.room(height);
         self.scroll_max = if open {
-            pile::overflow(&heights, room)
+            pile::overflow(&settled_heights, room)
         } else {
             0.0
         };
@@ -290,7 +311,7 @@ impl Render for SlabToastView {
             scroll,
         );
         let settled = pile::layout(
-            &heights,
+            &settled_heights,
             self.grow.target(),
             self.open.target(),
             &focus_end,
@@ -336,6 +357,7 @@ impl Render for SlabToastView {
                     pose: seen.pose.leaving(glide_t),
                     index: seen.index,
                     leaving: true,
+                    full_text: seen.full_text,
                 })
                 .collect()
         });
@@ -459,6 +481,7 @@ impl Render for SlabToastView {
                                 content: frame.content,
                                 interactive: false,
                                 age: card::age_label(now.saturating_duration_since(row.created)),
+                                full_text: ghost.full_text,
                             },
                             kit,
                             None,
@@ -510,6 +533,7 @@ impl Render for SlabToastView {
                             content: frame.content,
                             interactive,
                             age: card::age_label(now.saturating_duration_since(row.created)),
+                            full_text: full_text[index],
                         },
                         kit,
                         Some(view.card.clone()),
@@ -722,6 +746,7 @@ impl Render for SlabToastView {
                 pose,
                 index,
                 leaving: false,
+                full_text: full_text[index],
             })
             .chain(ghosts.into_iter().filter(|_| gliding))
             .collect();

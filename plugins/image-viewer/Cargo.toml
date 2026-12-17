@@ -1,6 +1,6 @@
 [package]
 name = "qol-image-viewer"
-version = "0.1.0"
+version = "0.2.1"
 edition = "2021"
 description = "Resident picture viewer for QoL Tray"
 license = "PolyForm-Noncommercial-1.0.0"
