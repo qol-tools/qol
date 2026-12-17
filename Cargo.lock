@@ -6560,7 +6560,7 @@ dependencies = [
 
 [[package]]
 name = "qol-cli-sessions"
-version = "0.199.1"
+version = "0.199.2"
 dependencies = [
  "anyhow",
  "gpui",
@@ -6702,6 +6702,7 @@ dependencies = [
 name = "qol-desktop-sim"
 version = "1.0.0"
 dependencies = [
+ "qol-sim",
  "qol-windowing",
  "workspace-hack",
 ]
@@ -7660,6 +7661,7 @@ dependencies = [
  "qol-plugin-ids",
  "qol-process",
  "qol-runtime",
+ "qol-sim",
  "qol-sync",
  "qol-terminal-sessions",
  "serde",
@@ -7708,6 +7710,13 @@ dependencies = [
  "windows-sys 0.59.0",
  "workspace-hack",
  "x11rb",
+]
+
+[[package]]
+name = "qol-sim"
+version = "1.0.0"
+dependencies = [
+ "workspace-hack",
 ]
 
 [[package]]
