@@ -112,8 +112,8 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         rustflags = (
             "RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && "
             "'-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && "
-            "'-C linker=rust-lld -C target-feature=+crt-static' || "
-            "matrix.os == 'macos-26-intel' && '-C link-arg=-Wl,-adhoc_codesign' || '' }}"
+            "'-C linker=rust-lld -C target-feature=+crt-static' || '' }}"
+            "${{ matrix.os == 'macos-26-intel' && '-C link-arg=-Wl,-adhoc_codesign' || '' }}"
         )
         # The check job, its release check step and the release build share
         # the cache key the warm job saves, so each restates its RUSTFLAGS.
@@ -1121,11 +1121,21 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "          - os: windows-latest\n            plan: windows\n",
             "          - os: ubuntu-24.04\n            plan: ubuntu\n",
             "          - os: macos-26-intel\n            plan: macos\n",
+            "    timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 180 || 90 }}\n",
             "    defaults:\n      run:\n        shell: bash\n",
             "          cargo build --release --locked $BUILD_ARGS\n",
         ]:
             with self.subTest(contract=contract):
                 self.assertIn(contract, warm)
+
+    def test_the_intel_macos_test_job_has_time_to_compile_without_a_build_cache(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        check = workflow.split("  check:\n", 1)[1].split("  batch:\n", 1)[0]
+        self.assertIn(
+            "timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 45 || "
+            "matrix.os == 'macos-26-intel' && 150 || 75 }}",
+            check,
+        )
 
     def test_tray_release_ships_the_windows_executable_and_installer_bundle(self):
         versioning = (ROOT / ".github/workflows/plugin-version.yml").read_text()
