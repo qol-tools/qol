@@ -777,7 +777,7 @@ type = "number"
 default = 0
 min = 0
 max = 100
-variant = "level_slider"
+variant = "slider"
 action = "set_volume"
 active_query = "volume"
 active_value_from = "volume"
@@ -788,7 +788,7 @@ level_value_from = "output"
         .unwrap();
         let resolved = resolve_config(&spec, &serde_json::json!({})).unwrap();
         let field = &resolved.fields[0];
-        assert_eq!(field.variant.as_deref(), Some("level_slider"));
+        assert_eq!(field.variant.as_deref(), Some("slider"));
         assert_eq!(field.level_query.as_deref(), Some("levels"));
         assert_eq!(field.level_value_from.as_deref(), Some("output"));
     }

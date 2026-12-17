@@ -164,7 +164,7 @@ fn validate_fields(spec: &ConfigSpec, errors: &mut Vec<ValidationError>) {
         validate_entry_fields(id, field, errors);
         validate_number_constraints(id, field, errors);
         validate_row_slider(id, field, errors);
-        validate_level_slider(id, field, errors);
+        validate_slider_level(id, field, errors);
         validate_show_when(id, field, spec, errors);
         validate_page_field(id, field, errors);
         validate_inline_list(id, field, errors);
@@ -907,41 +907,45 @@ fn validate_row_slider(id: &str, field: &FieldSpec, errors: &mut Vec<ValidationE
     }
 }
 
-const LEVEL_SLIDER: &str = "level_slider";
+const SLIDER: &str = "slider";
+const RETIRED_SLIDERS: [&str; 2] = ["wide_slider", "level_slider"];
 
-fn validate_level_slider(id: &str, field: &FieldSpec, errors: &mut Vec<ValidationError>) {
-    if field.variant.as_deref() != Some(LEVEL_SLIDER) {
-        for (key, value) in [
-            ("level_query", &field.level_query),
-            ("level_value_from", &field.level_value_from),
-        ] {
+fn validate_slider_level(id: &str, field: &FieldSpec, errors: &mut Vec<ValidationError>) {
+    let variant = field.variant.as_deref();
+    if let Some(retired) = variant.filter(|variant| RETIRED_SLIDERS.contains(variant)) {
+        errors.push(ValidationError::new(
+            format!("field.{id}.variant"),
+            format!(
+                "{retired} is retired; use variant = \"slider\", with level_query and level_value_from for a live level"
+            ),
+        ));
+        return;
+    }
+    let keys = [
+        ("level_query", &field.level_query),
+        ("level_value_from", &field.level_value_from),
+    ];
+    if keys.iter().all(|(_, value)| value.is_none()) {
+        return;
+    }
+    if variant != Some(SLIDER) || field.kind != FieldKind::Number {
+        for (key, value) in keys {
             if value.is_some() {
                 errors.push(ValidationError::new(
                     format!("field.{id}.{key}"),
-                    format!("{key} is only valid for the level_slider variant"),
+                    format!("{key} is only valid on a number field with the slider variant"),
                 ));
             }
         }
         return;
     }
-    if field.kind != FieldKind::Number {
-        errors.push(ValidationError::new(
-            format!("field.{id}.variant"),
-            "level_slider is only supported for number fields",
-        ));
-        return;
-    }
-    if field.level_query.as_deref().is_none_or(str::is_empty) {
-        errors.push(ValidationError::new(
-            format!("field.{id}.level_query"),
-            "is required for the level_slider variant",
-        ));
-    }
-    if field.level_value_from.as_deref().is_none_or(str::is_empty) {
-        errors.push(ValidationError::new(
-            format!("field.{id}.level_value_from"),
-            "is required for the level_slider variant",
-        ));
+    for (key, value) in keys {
+        if value.as_deref().is_none_or(str::is_empty) {
+            errors.push(ValidationError::new(
+                format!("field.{id}.{key}"),
+                "is required when the slider shows a live level",
+            ));
+        }
     }
 }
 
@@ -1604,7 +1608,7 @@ default = 0
 min = 0
 max = 100
 step = 5
-variant = "wide_slider"
+variant = "slider"
 action = "set_volume"
 active_query = "volume"
 active_value_from = "volume"
@@ -1614,7 +1618,7 @@ active_value_from = "volume"
     }
 
     #[test]
-    fn level_slider_requires_both_level_keys_on_a_number() {
+    fn a_live_level_flavors_the_slider_and_needs_both_keys() {
         let valid = validate_contract(
             r#"
 schema_version = 1
@@ -1624,7 +1628,7 @@ type = "number"
 default = 0
 min = 0
 max = 100
-variant = "level_slider"
+variant = "slider"
 action = "set_volume"
 active_query = "volume"
 active_value_from = "volume"
@@ -1634,19 +1638,6 @@ level_value_from = "output"
         );
         assert!(valid.is_empty(), "{valid:?}");
 
-        let missing = validate_contract(
-            r#"
-schema_version = 1
-
-[field.volume]
-type = "number"
-default = 0
-variant = "level_slider"
-"#,
-        );
-        assert_has_error(&missing, "field.volume.level_query", "is required");
-        assert_has_error(&missing, "field.volume.level_value_from", "is required");
-
         let no_key = validate_contract(
             r#"
 schema_version = 1
@@ -1654,11 +1645,24 @@ schema_version = 1
 [field.volume]
 type = "number"
 default = 0
-variant = "level_slider"
+variant = "slider"
 level_query = "levels"
 "#,
         );
         assert_has_error(&no_key, "field.volume.level_value_from", "is required");
+
+        let no_query = validate_contract(
+            r#"
+schema_version = 1
+
+[field.volume]
+type = "number"
+default = 0
+variant = "slider"
+level_value_from = "output"
+"#,
+        );
+        assert_has_error(&no_query, "field.volume.level_query", "is required");
 
         let not_a_number = validate_contract(
             r#"
@@ -1667,21 +1671,21 @@ schema_version = 1
 [field.volume]
 type = "string"
 default = ""
-variant = "level_slider"
+variant = "slider"
 level_query = "levels"
 level_value_from = "output"
 "#,
         );
         assert_has_error(
             &not_a_number,
-            "field.volume.variant",
-            "only supported for number fields",
+            "field.volume.level_query",
+            "only valid on a number field with the slider variant",
         );
     }
 
     #[test]
-    fn level_keys_are_refused_on_every_other_variant() {
-        for variant in ["", "variant = \"wide_slider\"", "variant = \"slider\""] {
+    fn level_keys_are_refused_without_the_slider() {
+        for variant in ["", "variant = \"toggle\""] {
             let errors = validate_contract(&format!(
                 r#"
 schema_version = 1
@@ -1694,12 +1698,32 @@ level_query = "levels"
 level_value_from = "output"
 "#
             ));
-            assert_has_error(&errors, "field.volume.level_query", "level_slider variant");
-            assert_has_error(
-                &errors,
-                "field.volume.level_value_from",
-                "level_slider variant",
-            );
+            for key in ["level_query", "level_value_from"] {
+                assert_has_error(
+                    &errors,
+                    &format!("field.volume.{key}"),
+                    "only valid on a number field with the slider variant",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_wide_and_level_sliders_are_retired_for_the_one_slider() {
+        for retired in ["wide_slider", "level_slider"] {
+            let errors = validate_contract(&format!(
+                r#"
+schema_version = 1
+
+[field.volume]
+type = "number"
+default = 0
+variant = "{retired}"
+level_query = "levels"
+level_value_from = "output"
+"#
+            ));
+            assert_has_error(&errors, "field.volume.variant", "is retired");
         }
     }
 

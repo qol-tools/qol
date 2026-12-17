@@ -8,51 +8,31 @@ use crate::deck::with_alpha;
 use crate::kit::Kit;
 use crate::theme::Ground;
 
-use super::{ground_bg, ground_text, settings_selected_text, RowGround, SETTINGS_ROW_GROUP};
+use super::{ground_bg, ground_text, settings_selected_text, RowGround};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(in crate::settings_panel) enum SliderStyle {
-    Compact,
-    Wide,
-    Level,
+pub(in crate::settings_panel) enum SliderFlavor {
+    Plain,
+    Level(f32),
 }
 
-impl SliderStyle {
-    pub(in crate::settings_panel) fn from_variant(variant: Option<&str>) -> Option<Self> {
+impl SliderFlavor {
+    pub(in crate::settings_panel) fn from_variant(
+        variant: Option<&str>,
+        level: Option<f32>,
+    ) -> Option<Self> {
         match variant {
-            Some("slider") => Some(Self::Compact),
-            Some("wide_slider") => Some(Self::Wide),
-            Some("level_slider") => Some(Self::Level),
+            Some("slider") => Some(level.map_or(Self::Plain, Self::Level)),
             _ => None,
         }
     }
-
-    pub(in crate::settings_panel) fn track_width(self) -> f32 {
-        match self {
-            Self::Compact => 128.0,
-            Self::Wide | Self::Level => 240.0,
-        }
-    }
-
-    pub(in crate::settings_panel) fn thumb_reach(self) -> f32 {
-        match self {
-            Self::Compact => 0.0,
-            Self::Wide | Self::Level => WIDE_THUMB / 2.0,
-        }
-    }
-
-    fn track_height(self) -> f32 {
-        match self {
-            Self::Compact => qol_theme::HEIGHT_INLINE,
-            Self::Wide => 6.0,
-            Self::Level => LEVEL_SEGMENT_HEIGHT,
-        }
-    }
 }
+
+pub(in crate::settings_panel) const SLIDER_WIDTH: f32 = 128.0;
+const SLIDER_HEIGHT: f32 = qol_theme::HEIGHT_INLINE;
 
 #[derive(Debug, PartialEq)]
 pub(in crate::settings_panel) struct NumberCue {
-    pub(in crate::settings_panel) level: f32,
     pub(in crate::settings_panel) editing: bool,
     pub(in crate::settings_panel) dragging: bool,
     pub(in crate::settings_panel) limit: Option<String>,
@@ -69,15 +49,8 @@ impl NumberCue {
     };
 }
 
-const WIDE_THUMB: f32 = 16.0;
-const THUMB_RING: f32 = 3.0;
-const THUMB_HALO: f32 = 6.0;
 const CARET_WIDTH: f32 = 2.0;
 const CARET_HEIGHT: f32 = 18.0;
-const TICK_HEIGHT: f32 = 4.0;
-const TICKS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
-const LEVEL_SEGMENTS: usize = 16;
-const LEVEL_SEGMENT_HEIGHT: f32 = 10.0;
 const LEVEL_LOUD_FROM: f32 = 0.7;
 const LEVEL_PEAK_FROM: f32 = 0.9;
 const BOLT: f32 = 18.0;
@@ -85,16 +58,12 @@ const HEX: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="
 const BLOOM: f32 = 34.0;
 const BLOOM_MARKUP: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 34 34"><defs><radialGradient id="b" cx="50%" cy="50%" r="50%"><stop offset="34%" stop-color="currentColor" stop-opacity="0.3"/><stop offset="68%" stop-color="currentColor" stop-opacity="0.1"/><stop offset="100%" stop-color="currentColor" stop-opacity="0"/></radialGradient></defs><circle cx="17" cy="17" r="17" fill="url(#b)"/></svg>"#;
 
-fn thumb_left(centre: f32) -> f32 {
-    centre - WIDE_THUMB / 2.0
-}
-
 fn marker_centre(fraction: f32) -> f32 {
-    fraction.clamp(0.0, 1.0) * SliderStyle::Compact.track_width()
+    fraction.clamp(0.0, 1.0) * SLIDER_WIDTH
 }
 
 fn marker_inset(left: f32) -> f32 {
-    let width = SliderStyle::Compact.track_width();
+    let width = SLIDER_WIDTH;
     let radius = qol_theme::RADIUS_CONTROL;
     let centre = left + qol_theme::LINE / 2.0;
     let edge = centre.min(width - centre);
@@ -105,197 +74,77 @@ fn marker_inset(left: f32) -> f32 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LevelSegment {
+enum LevelTone {
     Quiet,
     Loud,
     Peak,
-    Unlit,
 }
 
-fn segments_reached(fraction: f32) -> usize {
-    ((fraction.clamp(0.0, 1.0) * LEVEL_SEGMENTS as f32).round() as usize).min(LEVEL_SEGMENTS)
-}
+const LEVEL_BANDS: [(LevelTone, f32, f32); 3] = [
+    (LevelTone::Quiet, 0.0, LEVEL_LOUD_FROM),
+    (LevelTone::Loud, LEVEL_LOUD_FROM, LEVEL_PEAK_FROM),
+    (LevelTone::Peak, LEVEL_PEAK_FROM, 1.0),
+];
 
-fn segments_lit(level: f32, fraction: f32) -> usize {
-    let lit = (level.clamp(0.0, 1.0) * fraction.clamp(0.0, 1.0) * LEVEL_SEGMENTS as f32).round();
-    (lit as usize).min(segments_reached(fraction))
-}
-
-fn level_segment(index: usize, level: f32, fraction: f32) -> LevelSegment {
-    if index >= segments_lit(level, fraction) {
-        return LevelSegment::Unlit;
-    }
-    let reach = (index + 1) as f32 / LEVEL_SEGMENTS as f32;
-    if reach > LEVEL_PEAK_FROM {
-        LevelSegment::Peak
-    } else if reach > LEVEL_LOUD_FROM {
-        LevelSegment::Loud
-    } else {
-        LevelSegment::Quiet
-    }
-}
-
-fn segment_fill(segment: LevelSegment, ground: Ground) -> gpui::Rgba {
-    match segment {
-        LevelSegment::Quiet => rgb(ground.level.quiet),
-        LevelSegment::Loud => rgb(ground.level.loud),
-        LevelSegment::Peak => rgb(ground.level.peak),
-        LevelSegment::Unlit => rgba(ground.well.packed()),
-    }
-}
-
-fn tick_left(at: f32, width: f32) -> f32 {
-    at * (width - qol_theme::LINE)
-}
-
-fn level_segment_width(track: f32) -> f32 {
-    let gaps = (LEVEL_SEGMENTS - 1) as f32 * qol_theme::SPACE_TIGHT;
-    (track - gaps) / LEVEL_SEGMENTS as f32
-}
-
-fn bolt_mark(ink: u32) -> gpui::AnyElement {
-    crate::icon::svg("settings-number-bolt", HEX, BOLT, ink).into_any_element()
-}
-
-fn bolt_thumb(ground: Ground, hover: Option<Ground>) -> gpui::Div {
-    let overhang = (BOLT - WIDE_THUMB) / 2.0;
-    div()
-        .absolute()
-        .top(px(-overhang))
-        .left(px(-overhang))
-        .size(px(BOLT))
-        .child(bolt_mark(hover.unwrap_or(ground).ink))
-}
-
-fn slider_thumb(
-    fill: f32,
-    dragging: bool,
-    bolted: bool,
-    ground: Ground,
-    hover: Option<Ground>,
-) -> gpui::Div {
-    let halo = div()
-        .absolute()
-        .top(px(-THUMB_HALO))
-        .left(px(-THUMB_HALO))
-        .size(px(WIDE_THUMB + 2.0 * THUMB_HALO))
-        .rounded_full();
-    let resting_halo = rgba(ground.halo.packed());
-    let halo = if dragging {
-        ground_bg(
-            halo,
-            resting_halo,
-            hover.map(|hover| rgba(hover.halo.packed())),
-        )
-    } else {
-        let lifted_halo = rgba(hover.unwrap_or(ground).halo.packed());
-        halo.bg(resting_halo)
-            .opacity(0.0)
-            .group_hover(SETTINGS_ROW_GROUP, move |style| {
-                style.bg(lifted_halo).opacity(1.0)
-            })
+fn level_reach(level: f32, fraction: f32) -> f32 {
+    let unit = |value: f32| {
+        if value.is_nan() {
+            0.0
+        } else {
+            value.clamp(0.0, 1.0)
+        }
     };
-    let thumb = div()
-        .absolute()
-        .top_0()
-        .left(px(thumb_left(fill)))
-        .size(px(WIDE_THUMB))
-        .child(halo);
-    if bolted {
-        return thumb.child(bolt_thumb(ground, hover));
-    }
-    let face = ground_bg(
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full(),
-        rgb(ground.mark),
-        hover.map(|hover| rgb(hover.mark)),
-    );
-    let face = if dragging {
-        face
-    } else {
-        face.child(ground_bg(
-            div().size(px(WIDE_THUMB - 2.0 * THUMB_RING)).rounded_full(),
-            rgb(ground.bg),
-            hover.map(|hover| rgb(hover.bg)),
-        ))
+    unit(level) * unit(fraction)
+}
+
+fn tone_fill(tone: LevelTone, ground: Ground) -> gpui::Rgba {
+    let tone = match tone {
+        LevelTone::Quiet => ground.level.quiet,
+        LevelTone::Loud => ground.level.loud,
+        LevelTone::Peak => ground.level.peak,
     };
-    thumb.child(face)
+    with_alpha(tone, qol_theme::OPACITY_FILL_HELD)
 }
 
-fn quarter_ticks(
-    width: f32,
-    ground: Ground,
-    hover: Option<Ground>,
-) -> impl Iterator<Item = gpui::Div> {
-    TICKS.into_iter().map(move |at| {
-        ground_bg(
-            div()
-                .absolute()
-                .top(px(WIDE_THUMB))
-                .left(px(tick_left(at, width)))
-                .w(px(qol_theme::LINE))
-                .h(px(TICK_HEIGHT)),
-            rgb(ground.faint),
-            hover.map(|hover| rgb(hover.faint)),
-        )
-    })
-}
-
-fn level_segments(
-    fraction: f32,
+fn level_meter(
     level: f32,
-    width: f32,
+    fraction: f32,
+    cue: &NumberCue,
     ground: Ground,
     hover: Option<Ground>,
-) -> gpui::Div {
-    let segment_width = level_segment_width(width);
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(qol_theme::SPACE_TIGHT))
-        .w(px(width))
-        .children((0..LEVEL_SEGMENTS).map(|index| {
-            let segment = level_segment(index, level, fraction);
+) -> gpui::AnyElement {
+    let radius = qol_theme::RADIUS_CONTROL;
+    let bands = div()
+        .absolute()
+        .left_0()
+        .top_0()
+        .h_full()
+        .overflow_hidden()
+        .children(LEVEL_BANDS.map(|(tone, from, to)| {
+            let band = div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .left(px(from * SLIDER_WIDTH))
+                .w(px((to - from) * SLIDER_WIDTH));
+            let band = match tone {
+                LevelTone::Quiet => band.rounded_l(px(radius)),
+                LevelTone::Loud => band,
+                LevelTone::Peak => band.rounded_r(px(radius)),
+            };
             ground_bg(
-                div()
-                    .flex_none()
-                    .w(px(segment_width))
-                    .h(px(LEVEL_SEGMENT_HEIGHT))
-                    .rounded(px(qol_theme::RADIUS_THUMB)),
-                segment_fill(segment, ground),
-                hover.map(|hover| segment_fill(segment, hover)),
+                band,
+                tone_fill(tone, ground),
+                hover.map(|hover| tone_fill(tone, hover)),
             )
-        }))
-}
-
-fn slider_bar(style: SliderStyle, fill: f32, ground: Ground, hover: Option<Ground>) -> gpui::Div {
-    ground_bg(
-        div()
-            .relative()
-            .w(px(style.track_width()))
-            .h(px(style.track_height()))
-            .rounded_full()
-            .overflow_hidden(),
-        rgba(ground.well.packed()),
-        hover.map(|hover| rgba(hover.well.packed())),
+        }));
+    settling(
+        bands,
+        "settings-number-level",
+        fraction,
+        cue.settle,
+        move |bands, at| bands.w(px(level_reach(level, at) * SLIDER_WIDTH)),
     )
-    .child(ground_bg(
-        div()
-            .absolute()
-            .left_0()
-            .top_0()
-            .h_full()
-            .w(px(fill))
-            .rounded_full(),
-        rgb(ground.mark),
-        hover.map(|hover| rgb(hover.mark)),
-    ))
 }
 
 pub(in crate::settings_panel) struct NumberText {
@@ -389,7 +238,7 @@ fn marker_mark(
 ) -> gpui::AnyElement {
     let ink = hover.unwrap_or(ground).ink;
     let strength = if cue.glowing { 1.0 } else { 0.0 };
-    let seat = SliderStyle::Compact.track_height() - BOLT / 2.0;
+    let seat = SLIDER_HEIGHT - BOLT / 2.0;
     let halo = settling(
         div()
             .absolute()
@@ -431,12 +280,13 @@ fn marker_mark(
 fn scrub_field(
     value: gpui::Div,
     fraction: f32,
+    flavor: SliderFlavor,
     cue: &NumberCue,
     ground: Ground,
     hover: Option<Ground>,
     kit: Kit,
 ) -> gpui::Div {
-    let width = SliderStyle::Compact.track_width();
+    let width = SLIDER_WIDTH;
     let strength = if cue.dragging {
         qol_theme::OPACITY_FILL_HELD
     } else {
@@ -467,6 +317,10 @@ fn scrub_field(
             }
         },
     );
+    let meter = match flavor {
+        SliderFlavor::Plain => None,
+        SliderFlavor::Level(level) => Some(level_meter(level, fraction, cue, ground, hover)),
+    };
     let field = ground_bg(
         div()
             .absolute()
@@ -477,6 +331,7 @@ fn scrub_field(
         hover.map(|hover| rgba(hover.well.packed())),
     )
     .child(fill)
+    .children(meter)
     .children(cue.marked.then(|| {
         settling(
             ground_bg(
@@ -488,9 +343,8 @@ fn scrub_field(
             fraction,
             cue.settle,
             |pin, at| {
-                let width = SliderStyle::Compact.track_width();
-                let left =
-                    (marker_centre(at) - qol_theme::LINE / 2.0).clamp(0.0, width - qol_theme::LINE);
+                let left = (marker_centre(at) - qol_theme::LINE / 2.0)
+                    .clamp(0.0, SLIDER_WIDTH - qol_theme::LINE);
                 pin.left(px(left))
                     .top(px(marker_inset(left)))
                     .bottom(px(BOLT / 2.0))
@@ -501,7 +355,7 @@ fn scrub_field(
         .relative()
         .flex_none()
         .w(px(width))
-        .h(px(SliderStyle::Compact.track_height()))
+        .h(px(SLIDER_HEIGHT))
         .child(field)
         .when(cue.editing, |track| {
             kit.ringed(track, ground, qol_theme::RADIUS_CONTROL)
@@ -524,7 +378,7 @@ fn scrub_field(
 pub(in crate::settings_panel) fn number_field(
     mut text: NumberText,
     unit: Option<SharedString>,
-    track: Option<(f32, SliderStyle)>,
+    track: Option<(f32, SliderFlavor)>,
     cue: NumberCue,
     interact: impl FnOnce(gpui::Div) -> gpui::Div,
     row: RowGround,
@@ -532,40 +386,15 @@ pub(in crate::settings_panel) fn number_field(
 ) -> gpui::Div {
     let ground = row.rest(kit);
     let hover = row.hover(kit);
-    let compact = matches!(track, Some((_, SliderStyle::Compact)));
-    if compact {
+    if let Some((fraction, flavor)) = track {
         text.widest = text.shown.clone();
+        let value =
+            number_value(text, unit, &cue, ground, hover, kit).gap(px(qol_theme::SPACE_TIGHT));
+        return interact(scrub_field(
+            value, fraction, flavor, &cue, ground, hover, kit,
+        ));
     }
-    let value = number_value(text, unit, &cue, ground, hover, kit)
-        .when(compact, |value| value.gap(px(qol_theme::SPACE_TIGHT)));
-    let gap = track.map_or(qol_theme::SPACE_INSET, |_| qol_theme::SPACE_CELL);
-    let mut cell = div().flex().flex_row().items_center().gap(px(gap));
-    if let Some((fraction, style)) = track {
-        let width = style.track_width();
-        let fill = fraction * width;
-        let bolted = style == SliderStyle::Level;
-        let with_thumb = |track: gpui::Div| {
-            div()
-                .relative()
-                .flex()
-                .items_center()
-                .w(px(width))
-                .h(px(WIDE_THUMB))
-                .child(track)
-                .child(slider_thumb(fill, cue.dragging, bolted, ground, hover))
-        };
-        let bar = match style {
-            SliderStyle::Compact => {
-                return interact(scrub_field(value, fraction, &cue, ground, hover, kit));
-            }
-            SliderStyle::Wide => with_thumb(slider_bar(style, fill, ground, hover))
-                .children(quarter_ticks(width, ground, hover)),
-            SliderStyle::Level => {
-                with_thumb(level_segments(fraction, cue.level, width, ground, hover))
-            }
-        };
-        cell = cell.child(div().px(px(style.thumb_reach())).child(interact(bar)));
-    }
+    let value = number_value(text, unit, &cue, ground, hover, kit);
     let chip = div()
         .flex()
         .flex_row()
@@ -577,7 +406,7 @@ pub(in crate::settings_panel) fn number_field(
         .when(cue.editing, |chip| {
             kit.ringed(chip, ground, qol_theme::RADIUS_CONTROL)
         });
-    cell.child(ground_bg(
+    div().flex().flex_row().items_center().child(ground_bg(
         chip,
         rgba(ground.well.packed()),
         hover.map(|hover| rgba(hover.well.packed())),
@@ -588,133 +417,63 @@ pub(in crate::settings_panel) fn number_field(
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_fill_edge_meets_the_thumb_centre_at_every_fraction() {
-        for width in [
-            SliderStyle::Compact.track_width(),
-            SliderStyle::Wide.track_width(),
-            SliderStyle::Level.track_width(),
-        ] {
-            for fraction in [0.0, 0.1, 0.5, 0.9, 1.0] {
-                let fill_edge = fraction * width;
-                let thumb_centre = thumb_left(fill_edge) + WIDE_THUMB / 2.0;
-                assert!(
-                    (fill_edge - thumb_centre).abs() < f32::EPSILON,
-                    "width {width} fraction {fraction}: fill {fill_edge} thumb {thumb_centre}"
-                );
-            }
-        }
-    }
+    const STEPS: [f32; 11] = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
 
     #[test]
-    fn a_thumbed_slider_reserves_room_for_the_thumb_past_both_track_ends() {
-        assert_eq!(SliderStyle::Compact.thumb_reach(), 0.0);
-        for style in [SliderStyle::Wide, SliderStyle::Level] {
-            let reach = style.thumb_reach();
-            assert_eq!(thumb_left(0.0), -reach);
-            assert_eq!(
-                thumb_left(style.track_width()) + WIDE_THUMB,
-                style.track_width() + reach
-            );
-        }
-    }
-
-    #[test]
-    fn the_compact_marker_rides_the_boundary_inside_the_field() {
-        let width = SliderStyle::Compact.track_width();
-        assert_eq!(marker_centre(0.5), width / 2.0);
+    fn the_marker_rides_the_boundary_inside_the_field() {
+        assert_eq!(marker_centre(0.5), SLIDER_WIDTH / 2.0);
         assert_eq!(marker_centre(0.0), 0.0);
-        assert_eq!(marker_centre(1.0), width);
+        assert_eq!(marker_centre(1.0), SLIDER_WIDTH);
         for fraction in [0.0, 0.02, 0.25, 0.5, 0.75, 0.98, 1.0] {
             let centre = marker_centre(fraction);
             assert!(
-                (0.0..=width).contains(&centre),
+                (0.0..=SLIDER_WIDTH).contains(&centre),
                 "fraction {fraction}: centre {centre}"
             );
         }
     }
 
     #[test]
-    fn every_quarter_tick_sits_inside_the_track() {
-        let width = SliderStyle::Wide.track_width();
-        for at in TICKS {
-            let left = tick_left(at, width);
-            assert!(
-                left >= 0.0 && left + qol_theme::LINE <= width,
-                "tick {at}: left {left} in a {width} track"
-            );
+    fn the_one_slider_is_the_slider_variant_and_a_level_only_flavors_it() {
+        assert_eq!(
+            SliderFlavor::from_variant(Some("slider"), None),
+            Some(SliderFlavor::Plain)
+        );
+        assert_eq!(
+            SliderFlavor::from_variant(Some("slider"), Some(0.4)),
+            Some(SliderFlavor::Level(0.4))
+        );
+        for retired in ["wide_slider", "level_slider", "danger"] {
+            assert_eq!(SliderFlavor::from_variant(Some(retired), Some(0.4)), None);
         }
-        assert_eq!(tick_left(0.0, width), 0.0);
-        assert_eq!(tick_left(1.0, width) + qol_theme::LINE, width);
+        assert_eq!(SliderFlavor::from_variant(None, None), None);
     }
 
     #[test]
-    fn the_wide_slider_is_opt_in_by_variant() {
-        assert_eq!(
-            SliderStyle::from_variant(Some("slider")),
-            Some(SliderStyle::Compact)
-        );
-        assert_eq!(
-            SliderStyle::from_variant(Some("wide_slider")),
-            Some(SliderStyle::Wide)
-        );
-        assert_eq!(
-            SliderStyle::from_variant(Some("level_slider")),
-            Some(SliderStyle::Level)
-        );
-        assert_eq!(SliderStyle::from_variant(None), None);
-        assert_eq!(SliderStyle::from_variant(Some("danger")), None);
-        assert!(SliderStyle::Wide.track_width() > SliderStyle::Compact.track_width());
-    }
-
-    const STEPS: [f32; 11] = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
-
-    #[test]
-    fn the_lit_segments_never_pass_the_thumb() {
+    fn the_live_level_never_passes_the_knob() {
         for fraction in STEPS {
             for level in STEPS.into_iter().chain([1.5, -0.5, f32::NAN]) {
-                let lit = segments_lit(level, fraction);
+                let reach = level_reach(level, fraction);
                 assert!(
-                    lit <= segments_reached(fraction),
-                    "fraction {fraction} level {level}: {lit} lit"
+                    (0.0..=fraction).contains(&reach),
+                    "fraction {fraction} level {level}: reach {reach}"
                 );
-                for index in 0..LEVEL_SEGMENTS {
-                    let lit_here = level_segment(index, level, fraction) != LevelSegment::Unlit;
-                    assert_eq!(lit_here, index < lit, "fraction {fraction} level {level}");
-                }
             }
+            assert_eq!(level_reach(0.0, fraction), 0.0);
         }
-        assert_eq!(segments_lit(1.0, 1.0), LEVEL_SEGMENTS);
-        assert_eq!(segments_lit(0.42, 0.7), 5);
-        assert_eq!(segments_lit(0.0, 1.0), 0);
+        assert_eq!(level_reach(1.0, 1.0), 1.0);
     }
 
     #[test]
-    fn the_lit_part_turns_loud_past_seventy_and_peaks_past_ninety_percent() {
-        let tones: Vec<LevelSegment> = (0..LEVEL_SEGMENTS)
-            .map(|index| level_segment(index, 1.0, 1.0))
-            .collect();
-        assert!(tones[..11].iter().all(|tone| *tone == LevelSegment::Quiet));
-        assert!(tones[11..14].iter().all(|tone| *tone == LevelSegment::Loud));
-        assert!(tones[14..].iter().all(|tone| *tone == LevelSegment::Peak));
-    }
-
-    #[test]
-    fn silence_leaves_every_segment_unlit_wherever_the_thumb_sits() {
-        for fraction in STEPS {
-            for index in 0..LEVEL_SEGMENTS {
-                assert_eq!(level_segment(index, 0.0, fraction), LevelSegment::Unlit);
-            }
+    fn the_level_turns_loud_past_seventy_and_peaks_past_ninety_percent_of_the_field() {
+        assert_eq!(LEVEL_BANDS[0].1, 0.0);
+        assert_eq!(LEVEL_BANDS[LEVEL_BANDS.len() - 1].2, 1.0);
+        for pair in LEVEL_BANDS.windows(2) {
+            assert_eq!(pair[0].2, pair[1].1);
         }
-    }
-
-    #[test]
-    fn the_segments_and_their_gaps_fill_the_wide_track() {
-        let width = SliderStyle::Level.track_width();
-        let segment = level_segment_width(width);
-        let total =
-            segment * LEVEL_SEGMENTS as f32 + qol_theme::SPACE_TIGHT * (LEVEL_SEGMENTS - 1) as f32;
-        assert!((total - width).abs() < 0.001, "{total}");
-        assert_eq!(width, SliderStyle::Wide.track_width());
+        let tones: Vec<LevelTone> = LEVEL_BANDS.iter().map(|band| band.0).collect();
+        assert_eq!(tones, [LevelTone::Quiet, LevelTone::Loud, LevelTone::Peak]);
+        assert_eq!(LEVEL_BANDS[1].1, 0.7);
+        assert_eq!(LEVEL_BANDS[2].1, 0.9);
     }
 }

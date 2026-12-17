@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use qol_config::contract::NumberConstraints;
 
-use super::super::components::{NumberCue, SliderStyle};
+use super::super::components::NumberCue;
 
 pub(in crate::settings_panel) const SCRUB_SLOP: f32 = 3.0;
 const COARSE_DRAG: f64 = 4.0;
@@ -108,22 +108,18 @@ pub(in crate::settings_panel) fn number_limit(
 }
 
 pub(in crate::settings_panel) fn number_cue(
-    style: Option<SliderStyle>,
+    slider: bool,
     edit: Option<(&str, bool)>,
     on_drag: bool,
     press: Option<SliderPress>,
-    level: f32,
     min: Option<f64>,
     max: Option<f64>,
 ) -> NumberCue {
     NumberCue {
-        level,
-        editing: style.is_some() && edit.is_some(),
+        editing: slider && edit.is_some(),
         dragging: on_drag && !matches!(press, Some(SliderPress::Held(_))),
-        limit: match (style, edit) {
-            (Some(SliderStyle::Compact), Some((edit, capped))) => {
-                number_limit(edit, capped, min, max)
-            }
+        limit: match (slider, edit) {
+            (true, Some((edit, capped))) => number_limit(edit, capped, min, max),
             _ => None,
         },
         marked: false,
