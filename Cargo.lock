@@ -6563,7 +6563,7 @@ dependencies = [
 
 [[package]]
 name = "qol-cli-sessions"
-version = "0.199.3"
+version = "0.199.4"
 dependencies = [
  "anyhow",
  "gpui",
@@ -6784,7 +6784,7 @@ dependencies = [
 
 [[package]]
 name = "qol-explorer"
-version = "0.48.1"
+version = "0.48.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7811,7 +7811,7 @@ dependencies = [
 
 [[package]]
 name = "qol-tray"
-version = "3.167.2"
+version = "3.167.3"
 dependencies = [
  "anyhow",
  "axum",
