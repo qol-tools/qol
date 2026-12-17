@@ -209,16 +209,15 @@ fn the_presses_advice_names_the_api_the_crate_exports() {
 fn every_presses_exception_still_holds() {
     let entry = presses_entry();
     let texts = strings(&entry["texts"]);
+    let paths = strings(&entry["paths"]);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for item in entry["allow"].as_array().unwrap() {
         let path = item["path"].as_str().unwrap();
         let text = item["text"].as_str().unwrap();
         let source = std::fs::read_to_string(root.join(path)).unwrap();
-        let held = if texts.contains(&text) {
-            source.contains(&format!("\"{text}\""))
-        } else {
-            names(&source, text)
-        };
+        let quoted = texts.contains(&text) && source.contains(&format!("\"{text}\""));
+        let named = paths.contains(&text) && names(&source, text);
+        let held = quoted || named;
         assert!(held, "{path} no longer has {text}, so drop its exception");
         assert!(
             item["why"].as_str().is_some_and(|why| !why.is_empty()),
