@@ -1,17 +1,17 @@
-use std::time::Duration;
-
-use super::{Press, PressClockUnreadable};
-
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+mod fallback;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(target_os = "macos"))]
-mod unsupported;
+#[cfg(target_os = "windows")]
+mod windows;
 
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+pub(super) use fallback::start;
+#[cfg(target_os = "linux")]
+pub(super) use linux::start;
 #[cfg(target_os = "macos")]
-pub(super) use macos::PressClock;
-#[cfg(not(target_os = "macos"))]
-pub(super) use unsupported::PressClock;
-
-pub(super) trait PressClockApi {
-    fn since_last(&self, press: Press) -> Result<Duration, PressClockUnreadable>;
-}
+pub(super) use macos::start;
+#[cfg(target_os = "windows")]
+pub(super) use windows::start;

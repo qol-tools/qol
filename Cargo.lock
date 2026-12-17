@@ -7073,12 +7073,10 @@ name = "qol-launcher"
 version = "1.135.1"
 dependencies = [
  "anyhow",
- "block2",
  "dirs 6.0.0",
  "flate2",
  "gpui",
  "imagesize",
- "libc",
  "log",
  "memchr",
  "objc2",
@@ -7113,7 +7111,6 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "windows-sys 0.59.0",
  "workspace-hack",
- "x11rb",
 ]
 
 [[package]]
@@ -7370,10 +7367,12 @@ dependencies = [
  "log",
  "objc2",
  "objc2-app-kit",
+ "qol-sync",
  "serde",
  "serde_json",
  "tempfile",
  "windows-sys 0.59.0",
+ "x11rb",
 ]
 
 [[package]]

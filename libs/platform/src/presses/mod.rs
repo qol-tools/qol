@@ -1,8 +1,9 @@
+mod feed;
 mod platform;
 
 use std::time::{Duration, Instant};
 
-use platform::{PressClock, PressClockApi};
+pub use feed::{watch_presses, PressEvent, PressSubscription, Unobservable};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Press {
@@ -32,6 +33,7 @@ pub struct InputMark {
 
 impl InputMark {
     pub fn now() -> Self {
+        feed::started();
         Self { at: Instant::now() }
     }
 
@@ -40,16 +42,8 @@ impl InputMark {
     }
 
     pub fn presses(&self) -> Result<Presses, PressClockUnreadable> {
-        let elapsed = self.elapsed();
-        Ok(Presses {
-            pointer: pressed_at(elapsed, PressClock.since_last(Press::Pointer)?),
-            key: pressed_at(elapsed, PressClock.since_last(Press::Key)?),
-        })
+        feed::started().presses_since(self.at)
     }
-}
-
-fn pressed_at(marked_for: Duration, since_last_press: Duration) -> Option<Duration> {
-    (since_last_press < marked_for).then(|| marked_for - since_last_press)
 }
 
 #[cfg(test)]
@@ -58,24 +52,6 @@ mod tests {
 
     fn ms(value: u64) -> Duration {
         Duration::from_millis(value)
-    }
-
-    #[test]
-    fn a_press_counts_only_when_it_came_after_the_mark() {
-        let cases = [
-            ("pressed 40 ms after the mark", 100, 60, Some(40)),
-            ("pressed right at the mark", 100, 100, None),
-            ("pressed before the mark", 100, 250, None),
-            ("pressed just now", 100, 0, Some(100)),
-            ("no time since the mark", 0, 0, None),
-        ];
-        for (case, marked_for, since_last_press, expected) in cases {
-            assert_eq!(
-                pressed_at(ms(marked_for), ms(since_last_press)),
-                expected.map(ms),
-                "case: {case}"
-            );
-        }
     }
 
     #[test]
@@ -92,7 +68,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mark_reads_the_clock_or_says_it_cannot() {
+    fn a_mark_reads_the_observer_or_says_it_cannot() {
         let mark = InputMark::now();
         match mark.presses() {
             Ok(presses) => {

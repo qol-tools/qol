@@ -285,10 +285,68 @@
       { "path": "tools/cli/src/platform/macos.rs", "text": "/usr/bin/open", "why": "opens a file in the default text editor from the developer CLI, a flag the owner does not pass" }
     ]
   },
-  "press clock": {
-    "owner": "libs/platform/src/presses/",
-    "use": "qol_platform::InputMark: InputMark::now() before the work, then presses() for when the user last pressed a pointer button or a key since the mark",
-    "paths": ["CGEventSourceSecondsSinceLastEventType"],
-    "allow": []
+  "input presses": {
+    "owner": ["libs/platform/src/presses/", "libs/platform/src/native/platform/windows/hooks.rs"],
+    "use": "qol_platform::watch_presses() for each pointer or key press as it happens, with its event time (drop the PressSubscription to stop), or InputMark::now() before the work, then presses() for when the user last pressed since the mark; one listen-only observer per process reads them from the live event stream",
+    "texts": [
+      "CGEventTapCreate",
+      "CGEventTapCreateForPid",
+      "CGEventTapCreateForPSN",
+      "CGEventSourceSecondsSinceLastEventType",
+      "CGEventSourceCounterForEventType",
+      "HIDIdleTime",
+      "addGlobalMonitorForEventsMatchingMask:handler:",
+      "addLocalMonitorForEventsMatchingMask:handler:",
+      "SetWindowsHookExW",
+      "SetWindowsHookExA",
+      "XRecordCreateContext",
+      "XRecordEnableContext"
+    ],
+    "paths": [
+      "CGEventTapCreate",
+      "CGEventTapCreateForPid",
+      "CGEventTapCreateForPSN",
+      "CGEventTap",
+      "CGEventSourceSecondsSinceLastEventType",
+      "CGEventSourceCounterForEventType",
+      "IOHIDManagerRegisterInputValueCallback",
+      "IOHIDDeviceRegisterInputValueCallback",
+      "addGlobalMonitorForEventsMatchingMask",
+      "addGlobalMonitorForEventsMatchingMask_handler",
+      "addLocalMonitorForEventsMatchingMask",
+      "addLocalMonitorForEventsMatchingMask_handler",
+      "SetWindowsHookEx",
+      "SetWindowsHookExW",
+      "SetWindowsHookExA",
+      "WH_MOUSE_LL",
+      "WH_KEYBOARD_LL",
+      "LowLevelHooks",
+      "GetLastInputInfo",
+      "RegisterRawInputDevices",
+      "RAW_BUTTON_PRESS",
+      "RAW_KEY_PRESS",
+      "RAW_BUTTON_PRESS_EVENT",
+      "RAW_KEY_PRESS_EVENT",
+      "XinputRawButtonPress",
+      "XinputRawKeyPress",
+      "XI_RawButtonPress",
+      "XI_RawKeyPress",
+      "record_create_context",
+      "record_enable_context",
+      "XRecordCreateContext",
+      "XRecordEnableContext",
+      "XRecordEnableContextAsync"
+    ],
+    "calls": ["CGEventSourceSecondsSinceLastEventType", "CGEventSourceCounterForEventType"],
+    "entry_points": [],
+    "allow": [
+      { "path": "apps/tray/src/hotkeys/capture/platform/macos/mod.rs", "text": "CGEventTap", "why": "the hotkey capture tap is an active filter, not a listener: it swallows the keys of a hotkey qol owns, which a listen-only observer cannot do" },
+      { "path": "plugins/keyremap/src/platform/macos/tap.rs", "text": "CGEventTapCreate", "why": "keyremap's tap rewrites and drops key events before apps see them, which a listen-only observer cannot do" },
+      { "path": "plugins/keyremap/src/platform/macos/hid_helper/devices.rs", "text": "IOHIDDeviceRegisterInputValueCallback", "why": "the virtual HID helper seizes each keyboard and forwards its remapped keys, which a listen-only observer cannot do" },
+      { "path": "apps/tray/src/hotkeys/capture/platform/windows/mod.rs", "text": "LowLevelHooks", "why": "the hotkey capture hooks swallow the keys of a hotkey qol owns, which a listen-only observer cannot do" },
+      { "path": "plugins/keyremap/src/platform/windows/hook.rs", "text": "LowLevelHooks", "why": "keyremap's hooks rewrite and drop key events before apps see them, which a listen-only observer cannot do" },
+      { "path": "libs/gpui/src/popup_window/platform/macos.rs", "text": "addGlobalMonitorForEventsMatchingMask_handler", "why": "watches pointer moves only, for input regions and toast hover; moves are not presses, and the toast reads its presses from watch_presses" },
+      { "path": "libs/gpui/src/popup_window/platform/macos.rs", "text": "addLocalMonitorForEventsMatchingMask_handler", "why": "watches pointer moves over qol's own windows for input regions; moves are not presses" }
+    ]
   }
 }

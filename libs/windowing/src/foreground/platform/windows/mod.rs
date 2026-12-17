@@ -66,7 +66,7 @@ impl Strategy for Platform {
             seen: Seen {
                 at: mark.elapsed(),
                 front,
-                presses: None,
+                presses: mark.presses().ok(),
                 pointer_on_target: false,
             },
             facts: Vec::new(),

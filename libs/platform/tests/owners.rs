@@ -106,54 +106,123 @@ fn every_display_exception_names_a_file_that_exists() {
     assert_exceptions_hold(&display_entry());
 }
 
-fn press_clock_entry() -> Value {
-    entry("press clock")
+const PRESSES_OWNER: &str = "libs/platform/src/presses/";
+const HOOKS_PRIMITIVE: &str = "libs/platform/src/native/platform/windows/hooks.rs";
+
+fn presses_entry() -> Value {
+    entry("input presses")
 }
 
-#[test]
-fn the_press_clock_is_owned_by_the_presses_module() {
-    let owner = press_clock_entry()["owner"].as_str().unwrap().to_string();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    assert_eq!(owner, "libs/platform/src/presses/");
-    assert!(root.join(&owner).join("mod.rs").is_file());
+fn names(source: &str, word: &str) -> bool {
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    source.match_indices(word).any(|(at, _)| {
+        let before = source[..at].chars().next_back();
+        let after = source[at + word.len()..].chars().next();
+        !part(before) && !part(after)
+    })
 }
 
-#[test]
-fn every_press_clock_path_is_read_by_the_owner() {
-    let clock = press_clock_entry();
+fn presses_owner_sources() -> Vec<String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut sources = Vec::new();
-    rust_sources(&root.join(clock["owner"].as_str().unwrap()), &mut sources);
-    for path in strings(&clock["paths"]) {
+    rust_sources(&root.join(PRESSES_OWNER), &mut sources);
+    sources
+}
+
+#[test]
+fn the_presses_are_owned_by_the_presses_module_and_the_hook_primitive() {
+    let entry = presses_entry();
+    let owners = strings(&entry["owner"]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    assert_eq!(owners, [PRESSES_OWNER, HOOKS_PRIMITIVE]);
+    assert!(root.join(PRESSES_OWNER).join("mod.rs").is_file());
+    assert!(root.join(HOOKS_PRIMITIVE).is_file());
+}
+
+#[test]
+fn every_way_a_press_strategy_observes_is_guarded() {
+    let entry = presses_entry();
+    let guarded = strings(&entry["paths"]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let strategies = root.join(PRESSES_OWNER).join("platform");
+    for file in ["macos.rs", "linux.rs", "windows.rs"] {
+        let source = std::fs::read_to_string(strategies.join(file)).unwrap();
         assert!(
-            sources.iter().any(|source| source.contains(path)),
-            "the press clock owner no longer reads {path}"
+            guarded.iter().any(|path| names(&source, path)),
+            "the entry guards nothing {file} observes presses with"
+        );
+    }
+    let hooks = std::fs::read_to_string(root.join(HOOKS_PRIMITIVE)).unwrap();
+    assert!(guarded.iter().any(|path| names(&hooks, path)));
+}
+
+#[test]
+fn the_polled_press_clocks_are_retired_everywhere_the_owner_included() {
+    let entry = presses_entry();
+    let guarded = strings(&entry["paths"]);
+    let retired = strings(&entry["calls"]);
+    assert!(!retired.is_empty());
+    assert!(strings(&entry["entry_points"]).is_empty());
+    let sources = presses_owner_sources();
+    for clock in retired {
+        assert!(guarded.contains(&clock), "the entry must refuse {clock}");
+        assert!(
+            sources.iter().all(|source| !names(source, clock)),
+            "the press owner reads {clock}, which updates on a slow tick and misses a fresh press"
         );
     }
 }
 
 #[test]
-fn the_press_clock_advice_names_the_mark_the_crate_exports() {
-    let clock = press_clock_entry();
-    let advice = clock["use"].as_str().unwrap();
+fn the_presses_advice_names_the_api_the_crate_exports() {
+    let entry = presses_entry();
+    let advice = entry["use"].as_str().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let lib = std::fs::read_to_string(root.join("libs/platform/src/lib.rs")).unwrap();
-    let presses = std::fs::read_to_string(root.join("libs/platform/src/presses/mod.rs")).unwrap();
-    assert!(advice.starts_with("qol_platform::InputMark"), "{advice}");
-    assert!(lib.contains("pub use presses::{InputMark,"));
-    for method in ["now", "presses"] {
+    let sources = presses_owner_sources();
+    assert!(
+        advice.starts_with("qol_platform::watch_presses()"),
+        "{advice}"
+    );
+    for exported in ["watch_presses", "InputMark", "PressSubscription"] {
         assert!(
-            advice.contains(&format!("{method}()")),
-            "the advice never names {method}"
+            advice.contains(exported),
+            "the advice never names {exported}"
+        );
+        assert!(names(&lib, exported), "lib.rs does not export {exported}");
+    }
+    for function in ["watch_presses", "now", "presses"] {
+        assert!(
+            advice.contains(&format!("{function}()")),
+            "the advice never names {function}()"
         );
         assert!(
-            presses.contains(&format!("pub fn {method}(")),
-            "InputMark has no pub fn {method}"
+            sources
+                .iter()
+                .any(|source| source.contains(&format!("pub fn {function}("))),
+            "the press owner has no pub fn {function}"
         );
     }
 }
 
 #[test]
-fn every_press_clock_exception_names_a_file_that_exists() {
-    assert_exceptions_hold(&press_clock_entry());
+fn every_presses_exception_still_holds() {
+    let entry = presses_entry();
+    let texts = strings(&entry["texts"]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for item in entry["allow"].as_array().unwrap() {
+        let path = item["path"].as_str().unwrap();
+        let text = item["text"].as_str().unwrap();
+        let source = std::fs::read_to_string(root.join(path)).unwrap();
+        let held = if texts.contains(&text) {
+            source.contains(&format!("\"{text}\""))
+        } else {
+            names(&source, text)
+        };
+        assert!(held, "{path} no longer has {text}, so drop its exception");
+        assert!(
+            item["why"].as_str().is_some_and(|why| !why.is_empty()),
+            "{path} needs a why"
+        );
+    }
 }

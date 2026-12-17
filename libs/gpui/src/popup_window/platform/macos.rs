@@ -3,23 +3,25 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Once, OnceLock};
 
 use block2::{DynBlock, RcBlock};
-use futures::channel::mpsc::{unbounded, UnboundedReceiver};
+use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use futures::StreamExt as _;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::AnyThread;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDidResignActiveNotification,
-    NSColor, NSEvent, NSEventMask, NSEventType, NSFloatingWindowLevel, NSNormalWindowLevel,
+    NSColor, NSEvent, NSEventMask, NSFloatingWindowLevel, NSNormalWindowLevel,
     NSPopUpMenuWindowLevel, NSScreen, NSView, NSWindow, NSWindowAnimationBehavior,
     NSWindowCollectionBehavior, NSWindowDidResignKeyNotification, NSWindowStyleMask,
 };
 use objc2_foundation::{
     MainThreadMarker, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize,
 };
+use qol_platform::{Press, PressEvent, PressSubscription};
 use qol_sync::Mutex;
 use qol_windowing::foreground;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -34,7 +36,6 @@ type CFIndex = isize;
 
 const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1 << 0;
 const K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 16;
-const K_VK_ESCAPE: u16 = 53;
 const K_CF_NUMBER_INT_TYPE: u64 = 3;
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -525,15 +526,30 @@ pub fn grab_escape() -> Option<EscapeGrab> {
     None
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sensed {
+    Moved,
+    Pressed(Press),
+    Escape,
+}
+
 pub struct InputWatch {
     token: Retained<AnyObject>,
     _handler: RcBlock<dyn Fn(NonNull<NSEvent>)>,
-    events: UnboundedReceiver<crate::popup_window::InputEvent>,
+    _presses: PressSubscription,
+    title: String,
+    events: UnboundedReceiver<Sensed>,
 }
 
 impl InputWatch {
     pub async fn next(&mut self) -> Option<crate::popup_window::InputEvent> {
-        self.events.next().await
+        loop {
+            let sensed = self.events.next().await?;
+            let inside = || pointer_over_window_by_title(&self.title);
+            if let Some(event) = input_event_for(sensed, inside) {
+                return Some(event);
+            }
+        }
     }
 }
 
@@ -543,38 +559,63 @@ impl Drop for InputWatch {
     }
 }
 
-fn input_event_for(title: &str, event: &NSEvent) -> Option<crate::popup_window::InputEvent> {
-    use crate::popup_window::{InputEvent, PointerOnWindow};
-    let kind = event.r#type();
-    if kind == NSEventType::KeyDown {
-        return (event.keyCode() == K_VK_ESCAPE).then_some(InputEvent::Escape);
+fn sensed_press(press: PressEvent) -> Sensed {
+    if press.escape {
+        Sensed::Escape
+    } else {
+        Sensed::Pressed(press.press)
     }
+}
+
+fn input_event_for(
+    sensed: Sensed,
+    inside: impl FnOnce() -> bool,
+) -> Option<crate::popup_window::InputEvent> {
+    use crate::popup_window::{InputEvent, PointerOnWindow};
+    let pressed = match sensed {
+        Sensed::Escape => return Some(InputEvent::Escape),
+        Sensed::Pressed(Press::Key) => return None,
+        Sensed::Pressed(Press::Pointer) => true,
+        Sensed::Moved => false,
+    };
     Some(InputEvent::Pointer(PointerOnWindow {
-        inside: pointer_over_window_by_title(title),
-        pressed: kind != NSEventType::MouseMoved,
+        inside: inside(),
+        pressed,
     }))
 }
 
+fn forward_presses(presses: Receiver<PressEvent>, sender: UnboundedSender<Sensed>) -> bool {
+    std::thread::Builder::new()
+        .name("qol-toast-presses".into())
+        .spawn(move || {
+            while let Ok(press) = presses.recv() {
+                if sender.unbounded_send(sensed_press(press)).is_err() {
+                    return;
+                }
+            }
+        })
+        .is_ok()
+}
+
 pub fn watch_input(title: &str) -> Option<InputWatch> {
+    let (subscription, presses) = qol_platform::watch_presses().ok()?;
     let (sender, events) = unbounded();
-    let title = title.to_owned();
-    let handler = RcBlock::new(move |event: NonNull<NSEvent>| {
-        if let Some(input) = input_event_for(&title, unsafe { event.as_ref() }) {
-            let _ = sender.unbounded_send(input);
-        }
+    if !forward_presses(presses, sender.clone()) {
+        return None;
+    }
+    let handler = RcBlock::new(move |_event: NonNull<NSEvent>| {
+        let _ = sender.unbounded_send(Sensed::Moved);
     });
     let handler_ref: &DynBlock<dyn Fn(NonNull<NSEvent>)> = &handler;
     let token = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
-        NSEventMask::MouseMoved
-            | NSEventMask::LeftMouseDown
-            | NSEventMask::RightMouseDown
-            | NSEventMask::OtherMouseDown
-            | NSEventMask::KeyDown,
+        NSEventMask::MouseMoved,
         handler_ref,
     )?;
     Some(InputWatch {
         token,
         _handler: handler,
+        _presses: subscription,
+        title: title.to_owned(),
         events,
     })
 }
@@ -1779,6 +1820,42 @@ mod tests {
         NSWindowStyleMask(NSWindowStyleMask::Titled.0 | NSWindowStyleMask::FullSizeContentView.0);
     const FRAMED_WINDOW: NSWindowStyleMask =
         NSWindowStyleMask(NSWindowStyleMask::Titled.0 | NSWindowStyleMask::Closable.0);
+
+    #[test]
+    fn a_sensed_input_becomes_the_toast_event_it_means() {
+        use super::{input_event_for, sensed_press, Press, PressEvent, Sensed};
+        use crate::popup_window::{InputEvent, PointerOnWindow};
+        let at = std::time::Instant::now();
+        let press = |press, escape| sensed_press(PressEvent { press, at, escape });
+        let pointer =
+            |inside, pressed| Some(InputEvent::Pointer(PointerOnWindow { inside, pressed }));
+        let cases = [
+            ("move outside", Sensed::Moved, false, pointer(false, false)),
+            ("move inside", Sensed::Moved, true, pointer(true, false)),
+            (
+                "click outside",
+                press(Press::Pointer, false),
+                false,
+                pointer(false, true),
+            ),
+            (
+                "click inside",
+                press(Press::Pointer, false),
+                true,
+                pointer(true, true),
+            ),
+            (
+                "escape",
+                press(Press::Key, true),
+                false,
+                Some(InputEvent::Escape),
+            ),
+            ("another key", press(Press::Key, false), false, None),
+        ];
+        for (case, sensed, inside, expected) in cases {
+            assert_eq!(input_event_for(sensed, || inside), expected, "case: {case}");
+        }
+    }
 
     #[test]
     fn only_an_opted_in_framed_key_panel_joins_the_dock() {
