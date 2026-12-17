@@ -1,0 +1,16 @@
+[package]
+name = "qol-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Simulation test primitives: a clock that is a counter and every order of steps"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+workspace-hack.workspace = true
+
+[lints]
+workspace = true

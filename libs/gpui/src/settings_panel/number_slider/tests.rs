@@ -1,4 +1,4 @@
-use super::super::components::SliderStyle;
+use super::super::components::SLIDER_WIDTH;
 use super::numbers::SCRUB_SLOP;
 use super::{
     number_key, shown_value, stop_number, stop_reading, NumberEdit, NumberKey, NumberRelease,
@@ -200,7 +200,7 @@ fn keys_map_to_number_keys() {
 
 #[test]
 fn a_press_becomes_a_scrub_only_past_the_slop() {
-    let width = SliderStyle::Compact.track_width();
+    let width = SLIDER_WIDTH;
     let near = 0.5 + (SCRUB_SLOP - 1.0) / width;
     let far = 0.5 + (SCRUB_SLOP + 1.0) / width;
     let mut slider = NumberSlider::<usize>::default();
@@ -217,7 +217,7 @@ fn a_press_becomes_a_scrub_only_past_the_slop() {
 #[test]
 fn a_release_finishes_a_scrub_and_edits_after_a_press() {
     let edit = |commit, begin| NumberRelease::Edit { commit, begin };
-    let far = 0.5 + (SCRUB_SLOP + 1.0) / SliderStyle::Compact.track_width();
+    let far = 0.5 + (SCRUB_SLOP + 1.0) / SLIDER_WIDTH;
     let cases = [
         (true, 2, 2, false, NumberRelease::Finish),
         (true, 2, 1, true, NumberRelease::Finish),
@@ -300,7 +300,7 @@ fn only_the_newest_key_glow_ends_it() {
 
 #[test]
 fn a_host_drag_scrubs_from_the_pressed_value_and_follows_it() {
-    let near = 0.5 + (SCRUB_SLOP - 1.0) / SliderStyle::Compact.track_width();
+    let near = 0.5 + (SCRUB_SLOP - 1.0) / SLIDER_WIDTH;
     let mut slider = NumberSlider::<usize>::default();
     assert_eq!(slider.drag(4, 0.75, false, &HOLD), None, "no press");
     slider.press(0.5);
@@ -334,19 +334,18 @@ fn a_host_drag_scrubs_from_the_pressed_value_and_follows_it() {
 
 #[test]
 fn a_zero_word_replaces_zero_and_its_unit_until_typing() {
-    let compact = Some(SliderStyle::Compact);
     let cases = [
-        (compact, None, 0.0, Some("Off"), ("Off", None)),
-        (compact, Some("0"), 0.0, Some("Off"), ("0", Some("ms"))),
-        (compact, None, 50.0, Some("Off"), ("50", Some("ms"))),
-        (compact, None, 0.0, None, ("0", Some("ms"))),
-        (None, None, 0.0, Some("Off"), ("Off", None)),
+        (true, None, 0.0, Some("Off"), ("Off", None)),
+        (true, Some("0"), 0.0, Some("Off"), ("0", Some("ms"))),
+        (true, None, 50.0, Some("Off"), ("50", Some("ms"))),
+        (true, None, 0.0, None, ("0", Some("ms"))),
+        (false, None, 0.0, Some("Off"), ("Off", None)),
     ];
-    for (style, text, value, zero, (shown, unit)) in cases {
+    for (slider, text, value, zero, (shown, unit)) in cases {
         let display = if value == 0.0 { "0" } else { "50" };
         assert_eq!(
             shown_value(
-                style,
+                slider,
                 text,
                 display.to_string(),
                 zero.map(Into::into),

@@ -116,6 +116,7 @@ fn windows_directory() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Launch;
     use super::*;
 
     #[test]
@@ -136,9 +137,9 @@ mod tests {
             ),
         ];
         for (path, expected) in cases {
-            let RevealPlan::Command(command) =
-                reveal_with(Some(PathBuf::from(r"C:\Windows")), Path::new(path))
-            else {
+            let plan = reveal_with(Some(PathBuf::from(r"C:\Windows")), Path::new(path));
+            assert_eq!(plan.front, None);
+            let Launch::Command(command) = plan.launch else {
                 panic!("Windows reveal must use Explorer");
             };
             assert_eq!(
@@ -157,7 +158,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("capture.png");
         std::fs::write(&file, []).unwrap();
-        let RevealPlan::Open(folder) = reveal_with(None, &file) else {
+        let Launch::Open(folder) = reveal_with(None, &file).launch else {
             panic!("an unknown Windows directory must not run a bare Explorer");
         };
         assert_eq!(folder, temp.path());

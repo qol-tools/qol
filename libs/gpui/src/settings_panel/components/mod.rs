@@ -51,7 +51,7 @@ pub use hint_bar::{hint_tone_color, HintTone, SettingsHint, SettingsHintBar};
 pub use key_combination::SettingsKeyCombination;
 pub use launch::{settings_launch_description, Launch};
 pub use modifier_chip::SettingsModifierChip;
-pub(super) use number_field::{number_field, NumberCue, NumberText, SliderStyle};
+pub(super) use number_field::{number_field, NumberCue, NumberText, SliderFlavor, SLIDER_WIDTH};
 pub use placement_preview::{
     placement_caption, placement_hold_progress, placement_toast, PlacementHold,
 };

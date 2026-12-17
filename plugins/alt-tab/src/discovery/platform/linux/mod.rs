@@ -2,6 +2,7 @@ use super::super::{DiscoveryError, WindowDiscovery, WindowInfo, APP_ICON_SOURCE_
 use crate::config::SwitchablePanelOverride;
 use qol_image_scale::BgraImage;
 use qol_sync::Mutex;
+use qol_windowing::platform::linux::active_window::ActiveWindow;
 use qol_windowing::WindowRect;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -32,6 +33,7 @@ struct DiscoverySession {
     conn: RustConnection,
     root: u32,
     atoms: AtomMap,
+    active_window: Option<ActiveWindow>,
 }
 
 #[derive(Default)]
@@ -71,7 +73,13 @@ fn connect_session() -> Option<DiscoverySession> {
     let (conn, screen_num) = x11rb::connect(None).ok()?;
     let root = conn.setup().roots[screen_num].root;
     let atoms = intern_atoms(&conn);
-    Some(DiscoverySession { conn, root, atoms })
+    let active_window = ActiveWindow::on(&conn);
+    Some(DiscoverySession {
+        conn,
+        root,
+        atoms,
+        active_window,
+    })
 }
 
 fn focused_window_id(ids: &[u32], focused: &[bool], active: Option<u32>) -> Option<u32> {
@@ -142,23 +150,6 @@ fn order_picker(
     *windows = order.into_iter().filter_map(|i| slots[i].take()).collect();
 }
 
-fn read_active_window(conn: &impl Connection, root: u32, atoms: &AtomMap) -> Option<u32> {
-    let atom = atoms.get("_NET_ACTIVE_WINDOW").copied()?;
-    let reply = conn
-        .get_property(false, root, atom, AtomEnum::WINDOW, 0, 1)
-        .ok()?
-        .reply()
-        .ok()?;
-    reply.value32().and_then(|mut iter| {
-        let id = iter.next()?;
-        if id == 0 {
-            None
-        } else {
-            Some(id)
-        }
-    })
-}
-
 type AtomMap = std::collections::HashMap<&'static str, u32>;
 
 const ATOM_NAMES: &[&str] = &[
@@ -175,7 +166,6 @@ const ATOM_NAMES: &[&str] = &[
     "_NET_WM_STATE_FOCUSED",
     "WM_CLASS",
     "_NET_WM_ICON",
-    "_NET_ACTIVE_WINDOW",
 ];
 
 pub fn get_open_windows() -> Vec<WindowInfo> {
@@ -205,7 +195,9 @@ fn get_open_windows_with(session: &DiscoverySession) -> Vec<WindowInfo> {
     let filtered = filter_normal_windows(&session.conn, &ids, &session.atoms);
     let (mut windows, above, focused) =
         collect_window_info(&session.conn, &filtered, &session.atoms);
-    let active = read_active_window(&session.conn, session.root, &session.atoms);
+    let active = session
+        .active_window
+        .and_then(|active| active.read(&session.conn, session.root));
     order_picker(&mut windows, &above, &focused, active);
 
     #[cfg(debug_assertions)]

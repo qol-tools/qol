@@ -95,6 +95,7 @@ impl DesktopRules for LinuxX11 {
                 world.now = world.now.saturating_add(millis(wait));
                 FocusReply::Waited(Wait::Elapsed)
             }
+            FocusCall::Assert(_) | FocusCall::Look => FocusReply::Unsupported,
         }
     }
 

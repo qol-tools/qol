@@ -196,7 +196,7 @@ pub(super) struct LiveQuery {
     pub(super) value_from: Option<String>,
 }
 
-/// The live level a `level_slider` lights under its thumb, 0.0 to 1.0.
+/// The live level a `slider` lights inside its range fill, 0.0 to 1.0.
 #[derive(Debug)]
 pub(super) struct NumberLevel {
     pub(super) source: LiveQuery,
@@ -3500,7 +3500,7 @@ default = 0
 min = 0
 max = 100
 step = 5
-variant = "level_slider"
+variant = "slider"
 action = "set_volume"
 active_query = "volume"
 active_value_from = "volume"

@@ -39,10 +39,10 @@ The rules below encode that, and the scenario asserts both halves: shared millis
 | `libs/desktop-sim/src/world.rs` | Windows and their focus model, focus owner, last focus change, active window, focus return, window manager inbox, app inboxes, the clock |
 | `libs/desktop-sim/src/platform/linux/` | `LinuxX11`, the X11 and window manager rules |
 | `libs/desktop-sim/src/sim.rs` | `Sim`, which runs our machines and the desktop's actors one step at a time |
-| `libs/desktop-sim/src/explore.rs` | `explore`, every order of steps, with the order that led to each end |
+| `libs/sim/src/explore.rs` | `explore`, every order of steps, with the order that led to each end; `qol-desktop-sim` re-exports it |
 | `plugins/alt-tab/src/picker/view/focus_sim.rs` | The Alt-Tab pick scenario |
 
-`qol-desktop-sim` depends only on `qol-windowing` and is a dev-dependency of the plugins that use it.
+`qol-desktop-sim` depends only on `qol-windowing` and `qol-sim` and is a dev-dependency of the plugins that use it.
 
 ## Focus machines
 

@@ -3,21 +3,19 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    canvas, div, px, Bounds, Context, CursorStyle, DispatchPhase, Div, ElementId, MouseButton,
+    canvas, div, Bounds, Context, CursorStyle, DispatchPhase, Div, ElementId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Stateful, WeakEntity, Window,
 };
 
-use super::super::components::SliderStyle;
 use super::NumberSlider;
 
 fn track_fraction(x: Pixels, area: Bounds<Pixels>) -> f32 {
     (((x - area.left()).to_f64() / area.size.width.to_f64()).clamp(0.0, 1.0)) as f32
 }
 
-pub fn slider_track<V, K, O, M, R>(
+fn slider_track<V, K, O, M, R>(
     cx: &mut Context<V>,
     key: K,
-    reach: f32,
     slot: fn(&mut V) -> &mut Option<K>,
     on_down: O,
     move_to: M,
@@ -38,8 +36,8 @@ where
         .absolute()
         .top_0()
         .bottom_0()
-        .left(px(-reach))
-        .right(px(-reach))
+        .left_0()
+        .right_0()
         .cursor(CursorStyle::PointingHand)
         .child(
             canvas(
@@ -51,8 +49,8 @@ where
             .absolute()
             .top_0()
             .bottom_0()
-            .left(px(reach))
-            .right(px(reach)),
+            .left_0()
+            .right_0(),
         )
         .on_mouse_down(
             MouseButton::Left,
@@ -142,7 +140,6 @@ where
     let track = slider_track(
         cx,
         key,
-        SliderStyle::Compact.thumb_reach(),
         slot,
         move |view: &mut V, fraction: f32, _cx: &mut Context<V>| slider(view).press(fraction),
         scrub,

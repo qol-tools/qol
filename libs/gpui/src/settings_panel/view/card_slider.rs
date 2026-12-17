@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{Context, Div, ParentElement, SharedString};
 
-use super::super::components::{RowGround, SliderStyle};
+use super::super::components::{RowGround, SliderFlavor};
 use super::super::number_slider::{
     compact_track, FieldLook, NumberSlider, NumberSpec, Scrub, SliderField,
 };
@@ -105,8 +105,7 @@ impl SettingsPanelView {
                 stops: None,
             },
             FieldLook {
-                style: Some(SliderStyle::Compact),
-                level: 0.0,
+                flavor: Some(SliderFlavor::Plain),
                 display: range_percent(min, max, value),
             },
             interact,

@@ -50,6 +50,7 @@ pub(super) fn reveal_plan(path: &Path) -> RevealPlan {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Launch;
     use super::*;
 
     #[test]
@@ -58,7 +59,9 @@ mod tests {
         let file = temp.path().join("capture.png");
         std::fs::write(&file, []).unwrap();
 
-        let RevealPlan::Open(target) = reveal_plan(&file) else {
+        let plan = reveal_plan(&file);
+        assert_eq!(plan.front, None);
+        let Launch::Open(target) = plan.launch else {
             panic!("Linux reveal must open a directory");
         };
         assert_eq!(target, temp.path());
@@ -67,7 +70,7 @@ mod tests {
     #[test]
     fn reveal_opens_a_directory_itself() {
         let temp = tempfile::tempdir().unwrap();
-        let RevealPlan::Open(target) = reveal_plan(temp.path()) else {
+        let Launch::Open(target) = reveal_plan(temp.path()).launch else {
             panic!("Linux reveal must open a directory");
         };
         assert_eq!(target, temp.path());

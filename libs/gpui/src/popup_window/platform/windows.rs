@@ -80,7 +80,7 @@ fn show_window(title: &str, topmost: bool, focus: bool) -> bool {
     let placed = place(hwnd, after, SWP_SHOWWINDOW | SWP_NOACTIVATE);
     cloak(hwnd, false);
     if focus {
-        window.activate();
+        window.raise_to_foreground();
     }
     placed
 }
@@ -363,7 +363,7 @@ pub fn focus_window_by_title(title: &str) -> bool {
     let Some(window) = find_window(title) else {
         return false;
     };
-    window.activate();
+    window.raise_to_foreground();
     true
 }
 

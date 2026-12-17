@@ -15,6 +15,7 @@ use qol_sync::Mutex;
 use qol_windowing::focus::{
     self, FocusCall, FocusOps, FocusReply, FocusTarget, HandBack, HandBackEnd,
 };
+use qol_windowing::platform::linux::active_window::ActiveWindow;
 
 use super::{NativeOutline, PopupPresentation};
 
@@ -1165,18 +1166,12 @@ fn clear_panel_window_state(conn: &impl Connection, root: u32, wid: u32) -> bool
 }
 
 fn activate_window(conn: &impl Connection, root: u32, wid: u32) -> (bool, u32) {
-    let Some(active_atom) = intern(conn, b"_NET_ACTIVE_WINDOW") else {
+    let Some(active) = ActiveWindow::on(conn) else {
         return (false, 0);
     };
-    const SOURCE_PAGER: u32 = 2;
     let timestamp = server_activation_time(conn, root);
-    let event = ClientMessageEvent::new(32, wid, active_atom, [SOURCE_PAGER, timestamp, 0, 0, 0]);
-    let mask = EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT;
     (
-        conn.send_event(false, root, mask, event)
-            .ok()
-            .and_then(|cookie| cookie.check().ok())
-            .is_some(),
+        active.post_activation_request(conn, root, wid, timestamp),
         timestamp,
     )
 }
@@ -1689,7 +1684,10 @@ impl<C: Connection> FocusOps for PopupFocus<'_, C> {
                     .and_then(|cookie| cookie.check().ok())
                     .is_some(),
             ),
-            FocusCall::ActiveWindow | FocusCall::Wait(_) => FocusReply::Unsupported,
+            FocusCall::ActiveWindow
+            | FocusCall::Wait(_)
+            | FocusCall::Assert(_)
+            | FocusCall::Look => FocusReply::Unsupported,
         }
     }
 }
@@ -1803,14 +1801,7 @@ pub fn restore_composite(owner: &str) {
 }
 
 fn active_window(conn: &impl Connection, root: u32) -> Option<u32> {
-    let atom = intern(conn, b"_NET_ACTIVE_WINDOW")?;
-    let reply = conn
-        .get_property(false, root, atom, AtomEnum::WINDOW, 0, 1)
-        .ok()?
-        .reply()
-        .ok()?;
-    let wid = reply.value32()?.next()?;
-    (wid != 0).then_some(wid)
+    ActiveWindow::on(conn)?.read(conn, root)
 }
 
 fn window_is_fullscreen(conn: &impl Connection, wid: u32) -> bool {
