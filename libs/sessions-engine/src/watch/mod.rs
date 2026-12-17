@@ -5,6 +5,7 @@ use std::io::Write;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{anyhow, Context, Result};
+use qol_sim::{Clock, SystemClock};
 use qol_terminal_sessions::{
     ScreenReader, SessionBinding, SessionFacts, SessionInventory, TerminalError,
     TerminalSessionService, TextInput,
@@ -92,7 +93,7 @@ struct WatchedRound {
 }
 
 impl WatchedRound {
-    fn new(round: PendingRound) -> Result<Self> {
+    fn new(round: PendingRound, now: Instant) -> Result<Self> {
         let binding = round
             .session
             .parse()
@@ -105,7 +106,7 @@ impl WatchedRound {
             reads: 0,
             last_screen: None,
             last_signature: None,
-            last_change: Instant::now(),
+            last_change: now,
             marker_seen: false,
             runtime_working_seen: false,
             transcript_ready_seen: false,
@@ -132,13 +133,13 @@ impl WatchedRound {
         }
     }
 
-    fn observe_screen(&mut self, screen: &str) -> bool {
+    fn observe_screen(&mut self, screen: &str, now: Instant) -> bool {
         let signature = qol_terminal_sessions::cli::activity_signature(screen);
         let moved = self.last_signature.as_deref() != Some(signature.as_str());
         self.last_screen = Some(screen.to_owned());
         if moved {
             self.last_signature = Some(signature);
-            self.last_change = Instant::now();
+            self.last_change = now;
         }
         moved
     }
@@ -205,7 +206,7 @@ pub(super) fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -
         err,
         &trace_dir,
         WatchConfig::default(),
-        &mut |duration| std::thread::sleep(duration),
+        &SystemClock,
     )
 }
 
@@ -234,7 +235,7 @@ pub(super) fn watch(
         &mut std::io::sink(),
         trace_dir,
         config,
-        &mut |duration| std::thread::sleep(duration),
+        &SystemClock,
     )
 }
 
@@ -251,7 +252,7 @@ pub(super) fn watch_scoped(
     err: &mut dyn Write,
     trace_dir: &std::path::Path,
     config: WatchConfig,
-    sleep: &mut dyn FnMut(Duration),
+    clock: &dyn Clock,
 ) -> Result<()> {
     let watch_lock = if tokens.is_empty() && owner.is_none() {
         let key = qol_terminal_sessions::SpawnKey::new(WATCH_ALL_KEY)
@@ -286,7 +287,7 @@ pub(super) fn watch_scoped(
         err,
         trace_dir,
         config,
-        sleep,
+        clock,
     );
     if let Some((key, guard)) = owner_lock {
         drop(guard);
@@ -363,7 +364,7 @@ fn complete_seen_round(
     out: &mut dyn Write,
     err: &mut dyn Write,
     trace_dir: &std::path::Path,
-    sleep: &mut dyn FnMut(Duration),
+    clock: &dyn Clock,
     screen: &str,
     wake_msg: &str,
     outcome: GroupOutcome,
@@ -399,7 +400,7 @@ fn complete_seen_round(
             &round.session,
             &round.driver,
             round.silent_wake,
-            sleep,
+            clock,
         )? {
             finish_lane(
                 terminals,
@@ -480,7 +481,7 @@ fn complete_seen_round(
             &round.driver,
             "completed",
             wake_msg,
-            sleep,
+            clock,
         )?
     };
     finish_lane(
@@ -583,7 +584,7 @@ fn poll_round(
     err: &mut dyn Write,
     trace_dir: &std::path::Path,
     config: WatchConfig,
-    sleep: &mut dyn FnMut(Duration),
+    clock: &dyn Clock,
 ) -> Result<RoundPoll> {
     round.reads += 1;
     let screen = if round.reads.is_multiple_of(10) {
@@ -648,7 +649,7 @@ fn poll_round(
                             &round.session,
                             &round.driver,
                             round.silent_wake,
-                            sleep,
+                            clock,
                         )? {
                             qol_runtime::probe!(
                                 "CLI_SESSION_WATCH",
@@ -724,7 +725,7 @@ fn poll_round(
                                 markerless,
                                 round.agent_assignment.as_ref(),
                             ),
-                            sleep,
+                            clock,
                         )?
                     };
                     pending.observe(&round.binding, &round.marker, true)?;
@@ -780,7 +781,7 @@ fn poll_round(
                         &round.session,
                         &round.driver,
                         round.silent_wake,
-                        sleep,
+                        clock,
                     )?;
                     pending.discard(&round.binding)?;
                     match combined {
@@ -841,7 +842,7 @@ fn poll_round(
                     &round.driver,
                     "gone",
                     &gone_message,
-                    sleep,
+                    clock,
                 )?;
                 emit_gone(out, &round.session, &delivery)?;
                 pending.discard(&round.binding)?;
@@ -947,7 +948,7 @@ fn poll_round(
                     out,
                     err,
                     trace_dir,
-                    sleep,
+                    clock,
                     &report,
                     &wake_msg,
                     GroupOutcome::Completed,
@@ -1022,14 +1023,14 @@ fn poll_round(
                         out,
                         err,
                         trace_dir,
-                        sleep,
+                        clock,
                         &report,
                         &wake_msg,
                         GroupOutcome::Completed,
                     );
                 }
                 round.marker_seen = true;
-                round.observe_screen(&screen);
+                round.observe_screen(&screen, clock.now());
                 return Ok(RoundPoll::of(true, true));
             }
         }
@@ -1063,10 +1064,10 @@ fn poll_round(
         }
         _ => {}
     }
-    let changed = round.observe_screen(&screen);
+    let changed = round.observe_screen(&screen, clock.now());
     let turn_end_seen = round.runtime_working_seen || round.transcript_ready_seen;
     let finished_turn = turn_end_seen && round.ready_polls >= 3;
-    let quiet_for = round.last_change.elapsed();
+    let quiet_for = clock.now().saturating_duration_since(round.last_change);
     let screen_quiet = quiet_for >= config.stall_after;
     let fault = round_fault(interpreter, round).or_else(|| {
         (quiet_for >= config.fault_after)
@@ -1089,7 +1090,7 @@ fn poll_round(
         {
             round.nudged_report = Some(report);
             round.ready_polls = 0;
-            round.last_change = Instant::now();
+            round.last_change = clock.now();
             return Ok(RoundPoll {
                 keep: true,
                 changed: true,
@@ -1125,7 +1126,7 @@ fn poll_round(
             out,
             err,
             trace_dir,
-            sleep,
+            clock,
             &report,
             &idle_msg,
             outcome,
@@ -1170,7 +1171,11 @@ fn nudge_missing_marker(
     sent
 }
 
-fn reconcile(pending: &PendingBridgeStore, watched: &mut Vec<WatchedRound>) -> Result<()> {
+fn reconcile(
+    pending: &PendingBridgeStore,
+    watched: &mut Vec<WatchedRound>,
+    now: Instant,
+) -> Result<()> {
     let mut remaining = Vec::with_capacity(watched.len());
     for mut round in std::mem::take(watched) {
         match pending.pending_round(&round.binding)? {
@@ -1193,7 +1198,7 @@ fn reconcile(pending: &PendingBridgeStore, watched: &mut Vec<WatchedRound>) -> R
                         round.marker = current.completion_marker;
                         round.reads = 0;
                         round.last_screen = None;
-                        round.last_change = Instant::now();
+                        round.last_change = now;
                         round.marker_seen = false;
                         round.runtime_working_seen = false;
                         round.transcript_ready_seen = false;
@@ -1239,6 +1244,7 @@ fn readmit(
     tokens: &[String],
     watched: Vec<WatchedRound>,
     released: &std::collections::HashSet<String>,
+    now: Instant,
 ) -> Result<Vec<WatchedRound>> {
     let mut watched = watched;
     for round in load_rounds(pending, tokens)? {
@@ -1259,7 +1265,7 @@ fn readmit(
             "event=readmitted session={}",
             round.session
         );
-        watched.push(WatchedRound::new(round)?);
+        watched.push(WatchedRound::new(round, now)?);
     }
     Ok(watched)
 }
@@ -1593,7 +1599,7 @@ pub(super) fn settle_orphaned_group_round(
         &round.session,
         &round.driver,
         round.silent_wake,
-        &mut |duration| std::thread::sleep(duration),
+        &SystemClock,
     )?;
     Ok(())
 }
@@ -1654,7 +1660,7 @@ pub(super) fn maybe_deliver_group_combined(
     session: &str,
     driver: &str,
     silent_wake: bool,
-    sleep: &mut dyn FnMut(Duration),
+    clock: &dyn Clock,
 ) -> Result<Option<(String, WakeDelivery)>> {
     let dir = settling_round_dir(trace_dir, group);
     let members = group_roster(pending, &dir, group)?;
@@ -1707,7 +1713,7 @@ pub(super) fn maybe_deliver_group_combined(
             driver,
             "completed",
             &message,
-            sleep,
+            clock,
         )?
     };
     Ok(Some((combined, delivery)))
@@ -1787,7 +1793,7 @@ fn watch_loop(
     err: &mut dyn Write,
     trace_dir: &std::path::Path,
     config: WatchConfig,
-    sleep: &mut dyn FnMut(Duration),
+    clock: &dyn Clock,
 ) -> Result<()> {
     let explicit = !tokens.is_empty() || owner.is_some();
     let mut tokens = prune_stale_tokens(terminals, pending, tokens)?;
@@ -1799,7 +1805,7 @@ fn watch_loop(
     }
     let mut watched = load_rounds(pending, &tokens)?
         .into_iter()
-        .map(WatchedRound::new)
+        .map(|round| WatchedRound::new(round, clock.now()))
         .collect::<Result<Vec<_>>>()?;
     let mut poll_interval = config.poll_base;
     let mut released = std::collections::HashSet::new();
@@ -1820,7 +1826,7 @@ fn watch_loop(
         if watched.is_empty() {
             return Ok(());
         }
-        reconcile(pending, &mut watched)?;
+        reconcile(pending, &mut watched, clock.now())?;
         if watched.is_empty() {
             return Ok(());
         }
@@ -1838,7 +1844,7 @@ fn watch_loop(
                 err,
                 trace_dir,
                 config,
-                sleep,
+                clock,
             )?;
             changed |= outcome.changed;
             if outcome.released {
@@ -1848,7 +1854,7 @@ fn watch_loop(
                 remaining.push(round);
             }
         }
-        watched = readmit(pending, &tokens, remaining, &released)?;
+        watched = readmit(pending, &tokens, remaining, &released, clock.now())?;
         let sleep_for = if changed {
             config.poll_base
         } else {
@@ -1859,7 +1865,7 @@ fn watch_loop(
         } else {
             next_poll_interval(poll_interval, config.poll_cap)
         };
-        sleep(sleep_for);
+        clock.sleep(sleep_for);
     }
 }
 
@@ -2278,7 +2284,7 @@ fn type_when_empty(
     terminals: &TerminalSessionService,
     binding: &SessionBinding,
     message: &str,
-    sleep: &mut dyn FnMut(Duration),
+    clock: &dyn Clock,
     hold: &mut DraftHold,
 ) -> ComposerWait {
     let interpreter = CliSessionInterpreter::system();
@@ -2310,7 +2316,7 @@ fn type_when_empty(
             Err(_) if unread + 1 >= WAKE_UNREADABLE_POLLS => return ComposerWait::Unreadable,
             Err(_) => unread += 1,
         }
-        sleep(WAKE_COMPOSER_POLL_INTERVAL);
+        clock.sleep(WAKE_COMPOSER_POLL_INTERVAL);
         hold.deferrals += 1;
     }
 }
@@ -2358,7 +2364,7 @@ fn deliver_wake(
     driver: &str,
     event: &str,
     message: &str,
-    sleep: &mut dyn FnMut(Duration),
+    clock: &dyn Clock,
 ) -> Result<WakeDelivery> {
     let outcome = if driver.is_empty() {
         WakeDelivery {
@@ -2374,7 +2380,7 @@ fn deliver_wake(
                     mail_closed_initiator(trace_dir, session, message)
                 } else {
                     let mut hold = DraftHold::default();
-                    let wait = type_when_empty(terminals, &binding, message, sleep, &mut hold);
+                    let wait = type_when_empty(terminals, &binding, message, clock, &mut hold);
                     let deferrals = hold.deferrals;
                     if deferrals > 0 {
                         qol_runtime::probe!(
@@ -2752,6 +2758,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
+    use qol_sim::SimClock;
     use qol_terminal_sessions::cli::{CliTool, CliToolId};
     use qol_terminal_sessions::{
         BackendId, DeliveryMode, SessionCapabilities, SessionFacts, SessionFocus, SessionId,
@@ -3013,6 +3020,38 @@ mod tests {
         }
     }
 
+    const SIM_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
+
+    fn sim_clock() -> SimClock {
+        SimClock::new(SIM_LIMIT)
+    }
+
+    struct ActingClock<Act: FnMut(usize)> {
+        clock: SimClock,
+        act: std::cell::RefCell<Act>,
+    }
+
+    impl<Act: FnMut(usize)> ActingClock<Act> {
+        fn new(act: Act) -> Self {
+            Self {
+                clock: sim_clock(),
+                act: std::cell::RefCell::new(act),
+            }
+        }
+    }
+
+    impl<Act: FnMut(usize)> Clock for ActingClock<Act> {
+        fn now(&self) -> Instant {
+            self.clock.now()
+        }
+
+        fn sleep(&self, duration: Duration) {
+            self.clock.sleep(duration);
+            let mut act = self.act.borrow_mut();
+            (*act)(self.clock.sleeps().len());
+        }
+    }
+
     fn lines(out: &[u8]) -> Vec<serde_json::Value> {
         String::from_utf8_lossy(out)
             .lines()
@@ -3088,6 +3127,7 @@ mod tests {
 
     #[test]
     fn grouped_lanes_emit_no_wake_until_all_members_complete_then_one_combined_wake() {
+        let clock = sim_clock();
         let root = tempfile::TempDir::new().unwrap();
         let pending = store(&root);
         let group = "research";
@@ -3119,8 +3159,11 @@ mod tests {
             ],
         );
         let (terminals_a, backend_a) = harness(backend_a);
-        let mut round_a =
-            WatchedRound::new(pending.pending_round(&lane_a).unwrap().unwrap()).unwrap();
+        let mut round_a = WatchedRound::new(
+            pending.pending_round(&lane_a).unwrap().unwrap(),
+            clock.now(),
+        )
+        .unwrap();
         let mut out_a = Vec::new();
         drive_to_completion(
             &terminals_a,
@@ -3130,6 +3173,7 @@ mod tests {
             &mut round_a,
             &mut out_a,
             root.path(),
+            &clock,
         );
         assert!(
             backend_a.sent.lock().unwrap().is_empty(),
@@ -3154,8 +3198,11 @@ mod tests {
             ],
         );
         let (terminals_b, backend_b) = harness(backend_b);
-        let mut round_b =
-            WatchedRound::new(pending.pending_round(&lane_b).unwrap().unwrap()).unwrap();
+        let mut round_b = WatchedRound::new(
+            pending.pending_round(&lane_b).unwrap().unwrap(),
+            clock.now(),
+        )
+        .unwrap();
         let mut out_b = Vec::new();
         drive_to_completion(
             &terminals_b,
@@ -3165,6 +3212,7 @@ mod tests {
             &mut round_b,
             &mut out_b,
             root.path(),
+            &clock,
         );
         let events = lines(&out_b);
         assert_eq!(events.len(), 1, "one combined wake expected: {events:?}");
@@ -3288,6 +3336,7 @@ mod tests {
 
     #[test]
     fn groupless_lane_still_wakes_individually() {
+        let clock = sim_clock();
         let root = tempfile::TempDir::new().unwrap();
         let pending = store(&root);
         let lone: SessionBinding = "v1:fake:9:300".parse().unwrap();
@@ -3302,7 +3351,8 @@ mod tests {
             ],
         );
         let (terminals, backend_lone) = harness(backend_lone);
-        let mut round = WatchedRound::new(pending.pending_round(&lone).unwrap().unwrap()).unwrap();
+        let mut round =
+            WatchedRound::new(pending.pending_round(&lone).unwrap().unwrap(), clock.now()).unwrap();
         let mut out = Vec::new();
         drive_to_completion(
             &terminals,
@@ -3312,6 +3362,7 @@ mod tests {
             &mut round,
             &mut out,
             root.path(),
+            &clock,
         );
 
         let events = lines(&out);
@@ -3333,6 +3384,7 @@ mod tests {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn drive_to_completion(
         terminals: &TerminalSessionService,
         pending: &PendingBridgeStore,
@@ -3341,6 +3393,7 @@ mod tests {
         round: &mut WatchedRound,
         out: &mut Vec<u8>,
         trace_dir: &std::path::Path,
+        clock: &SimClock,
     ) {
         let interpreter = CliSessionInterpreter::system();
         let mut attempts = 0;
@@ -3356,7 +3409,7 @@ mod tests {
                 &mut std::io::sink(),
                 trace_dir,
                 fast_config(Duration::from_secs(3600)),
-                &mut |_| {},
+                clock,
             )
             .unwrap();
             attempts += 1;
@@ -3501,6 +3554,7 @@ mod tests {
 
     #[test]
     fn lane_gone_on_the_first_poll_completes_from_the_checkpointed_transcript_path() {
+        let clock = sim_clock();
         let root = tempfile::TempDir::new().unwrap();
         let pending = store(&root);
         let ledger = ledger(&root);
@@ -3532,8 +3586,11 @@ mod tests {
             Arc::clone(&tool) as Arc<dyn qol_terminal_sessions::cli::CliSessionStrategy>
         ])
         .unwrap();
-        let mut round =
-            WatchedRound::new(pending.pending_round(&binding).unwrap().unwrap()).unwrap();
+        let mut round = WatchedRound::new(
+            pending.pending_round(&binding).unwrap().unwrap(),
+            clock.now(),
+        )
+        .unwrap();
         let mut out = Vec::new();
         let mut attempts = 0;
         loop {
@@ -3548,7 +3605,7 @@ mod tests {
                 &mut std::io::sink(),
                 root.path(),
                 fast_config(Duration::from_secs(3600)),
-                &mut |_| {},
+                &clock,
             )
             .unwrap();
             attempts += 1;
@@ -4533,16 +4590,20 @@ mod tests {
         );
         let (terminals, _) = harness(backend);
         let mut out = Vec::new();
-        watch(
+        let clock = SimClock::new(Duration::from_secs(60));
+        watch_loop(
             &terminals,
             &CliSessionInterpreter::system(),
             &pending,
             &ledger(&root),
             &locks(&root),
             &["v1:fake:7:100".to_owned(), "v1:fake:8:200".to_owned()],
+            None,
             &mut out,
+            &mut std::io::sink(),
             root.path(),
-            fast_config(Duration::from_secs(3600)),
+            WatchConfig::default(),
+            &clock,
         )
         .unwrap();
 
@@ -4554,6 +4615,23 @@ mod tests {
         );
         assert_eq!(events[0]["event"], "completed");
         assert_eq!(events[0]["session"], "v1:fake:8:200");
+        assert_eq!(
+            events[0]["delivered"], false,
+            "the screen of the driver is never readable, so the wake is not typed: {events:?}"
+        );
+        let unreadable_polls = WAKE_UNREADABLE_POLLS - 1;
+        let timeline = [
+            vec![POLL_BASE; 2],
+            vec![WAKE_COMPOSER_POLL_INTERVAL; unreadable_polls],
+            vec![POLL_BASE],
+        ]
+        .concat();
+        assert_eq!(
+            clock.sleeps(),
+            timeline,
+            "two polls reach the marker, the wake waits on the unreadable screen, one poll ends the watch"
+        );
+        assert_eq!(clock.elapsed(), Duration::from_secs(38));
     }
 
     #[test]
@@ -4699,7 +4777,7 @@ mod tests {
         let (terminals, _backend) = harness(backend);
         let mut out = Vec::new();
 
-        let mut requested = Vec::new();
+        let clock = sim_clock();
         watch_loop(
             &terminals,
             &CliSessionInterpreter::system(),
@@ -4717,9 +4795,10 @@ mod tests {
                 stall_after: Duration::from_secs(3600),
                 fault_after: Duration::from_secs(3600),
             },
-            &mut |duration| requested.push(duration),
+            &clock,
         )
         .unwrap();
+        let requested = clock.sleeps();
 
         assert_eq!(
             requested,
@@ -4766,17 +4845,15 @@ mod tests {
         .with_driver(facts("8", 200));
         let (terminals, backend) = harness(backend);
         let mut out = Vec::new();
-        let mut calls = 0usize;
-        let mut sleep = |_duration: Duration| {
-            calls += 1;
-            if calls == 1 {
+        let clock = ActingClock::new(|sleeps: usize| {
+            if sleeps == 1 {
                 std::fs::write(
                     super::super::watch_owner::owner_state_file(root.path(), owner),
                     serde_json::to_string(&vec![lane_a.token(), lane_b.token()]).unwrap(),
                 )
                 .unwrap();
             }
-            if calls == 2 {
+            if sleeps == 2 {
                 pending.observe(&lane_a, "QOL_BRIDGE_DONE_a", true).unwrap();
                 std::fs::write(
                     super::super::watch_owner::owner_state_file(root.path(), owner),
@@ -4784,7 +4861,7 @@ mod tests {
                 )
                 .unwrap();
             }
-        };
+        });
 
         watch_scoped(
             &terminals,
@@ -4798,7 +4875,7 @@ mod tests {
             &mut std::io::sink(),
             root.path(),
             WatchConfig::fast_for_tests(),
-            &mut sleep,
+            &clock,
         )
         .unwrap();
 
@@ -4847,7 +4924,7 @@ mod tests {
         let (terminals, _backend) = harness(backend);
         let mut out = Vec::new();
 
-        let mut requested = Vec::new();
+        let clock = sim_clock();
         watch_loop(
             &terminals,
             &CliSessionInterpreter::system(),
@@ -4860,9 +4937,10 @@ mod tests {
             &mut std::io::sink(),
             root.path(),
             WatchConfig::default(),
-            &mut |duration| requested.push(duration),
+            &clock,
         )
         .unwrap();
+        let requested = clock.sleeps();
 
         assert_eq!(requested[0], POLL_BASE);
         assert!(
@@ -5063,7 +5141,7 @@ mod tests {
         );
         let (terminals, backend) = harness(backend);
         let mut out = Vec::new();
-        let mut sleeps = Vec::new();
+        let clock = sim_clock();
         watch_loop(
             &terminals,
             &CliSessionInterpreter::system(),
@@ -5076,9 +5154,10 @@ mod tests {
             &mut std::io::sink(),
             root.path(),
             fast_config(Duration::from_secs(3600)),
-            &mut |duration| sleeps.push(duration),
+            &clock,
         )
         .unwrap();
+        let sleeps = clock.sleeps();
 
         let events = lines(&out);
         assert_eq!(events.len(), 1, "events: {events:?}");
@@ -5123,14 +5202,28 @@ mod tests {
             .unwrap();
         let tokens = vec![binding.token().to_owned()];
 
-        let readmitted = readmit(&pending, &tokens, Vec::new(), &Default::default()).unwrap();
+        let readmitted = readmit(
+            &pending,
+            &tokens,
+            Vec::new(),
+            &Default::default(),
+            Instant::now(),
+        )
+        .unwrap();
         assert_eq!(
             readmitted.len(),
             1,
             "an open uncompleted round must come back into the watch set"
         );
 
-        let kept = readmit(&pending, &tokens, readmitted, &Default::default()).unwrap();
+        let kept = readmit(
+            &pending,
+            &tokens,
+            readmitted,
+            &Default::default(),
+            Instant::now(),
+        )
+        .unwrap();
         assert_eq!(kept.len(), 1, "a watched round is never duplicated");
 
         pending
@@ -5138,14 +5231,20 @@ mod tests {
             .unwrap();
         pending.claim_wake(&binding, "completed").unwrap();
         assert!(
-            readmit(&pending, &tokens, Vec::new(), &Default::default())
-                .unwrap()
-                .is_empty(),
+            readmit(
+                &pending,
+                &tokens,
+                Vec::new(),
+                &Default::default(),
+                Instant::now()
+            )
+            .unwrap()
+            .is_empty(),
             "a completed and woken round is not watched again"
         );
     }
 
-    const WAKE_TEST_SLEEP_LIMIT: usize = 5_000;
+    const WAKE_TEST_LIMIT: Duration = Duration::from_secs(5_000);
 
     fn run_wake(backend: Arc<FakeBackend>) -> (Vec<serde_json::Value>, Arc<FakeBackend>, usize) {
         run_wake_to(backend, "v1:fake:7:100")
@@ -5163,7 +5262,7 @@ mod tests {
             .unwrap();
         let (terminals, backend) = harness(backend);
         let mut out = Vec::new();
-        let mut sleeps = Vec::new();
+        let clock = SimClock::new(WAKE_TEST_LIMIT);
         watch_loop(
             &terminals,
             &CliSessionInterpreter::system(),
@@ -5176,16 +5275,11 @@ mod tests {
             &mut std::io::sink(),
             root.path(),
             fast_config(Duration::from_secs(3600)),
-            &mut |duration| {
-                sleeps.push(duration);
-                assert!(
-                    sleeps.len() <= WAKE_TEST_SLEEP_LIMIT,
-                    "the wake loop never ended after {WAKE_TEST_SLEEP_LIMIT} sleeps"
-                );
-            },
+            &clock,
         )
         .unwrap();
-        let deferrals = sleeps
+        let deferrals = clock
+            .sleeps()
             .iter()
             .filter(|duration| **duration == WAKE_COMPOSER_POLL_INTERVAL)
             .count();
@@ -6034,6 +6128,7 @@ mod tests {
         pending: PendingBridgeStore,
         ledger: SpawnLedger,
         locks: SpawnLocks,
+        clock: SimClock,
     }
 
     impl SessionSim {
@@ -6047,6 +6142,7 @@ mod tests {
                 pending,
                 ledger,
                 locks,
+                clock: sim_clock(),
             }
         }
 
@@ -6129,8 +6225,11 @@ mod tests {
                 Arc::clone(&tool) as Arc<dyn qol_terminal_sessions::cli::CliSessionStrategy>
             ])
             .unwrap();
-            let round =
-                WatchedRound::new(self.pending.pending_round(&binding).unwrap().unwrap()).unwrap();
+            let round = WatchedRound::new(
+                self.pending.pending_round(&binding).unwrap().unwrap(),
+                self.clock.now(),
+            )
+            .unwrap();
             LaneSim {
                 binding,
                 terminals,
@@ -6217,7 +6316,7 @@ mod tests {
                 &mut std::io::sink(),
                 sim.trace_dir(),
                 fault_config(self.stall_after, self.fault_after),
-                &mut |_| {},
+                &sim.clock,
             )
             .unwrap()
         }
@@ -6464,6 +6563,35 @@ mod tests {
             .stall_after(Duration::from_millis(0));
 
         lane.run(&sim);
+
+        let events = lane.events();
+        assert_eq!(events.len(), 1, "events: {events:?}");
+        assert_eq!(events[0]["event"], "completed_markerless");
+        assert!(lane.settled(&sim));
+    }
+
+    #[test]
+    fn sim_an_idle_lane_is_watched_until_the_production_stall_window_has_passed() {
+        let sim = SessionSim::new();
+        let mut lane = sim
+            .simple_lane("7", 100, vec!["idle".to_owned(); 4])
+            .stall_after(STALL_AFTER);
+
+        assert!(
+            lane.poll(&sim).keep,
+            "a lane that just went quiet is still watched"
+        );
+        sim.clock.advance(STALL_AFTER - Duration::from_millis(1));
+        assert!(
+            lane.poll(&sim).keep,
+            "one millisecond before the window ends the lane is still watched"
+        );
+        assert!(lane.events().is_empty(), "events: {:?}", lane.events());
+        sim.clock.advance(Duration::from_millis(1));
+        assert!(
+            !lane.poll(&sim).keep,
+            "a lane quiet for the whole window completes"
+        );
 
         let events = lane.events();
         assert_eq!(events.len(), 1, "events: {events:?}");
@@ -7685,6 +7813,7 @@ mod tests {
                 .pending_round(&lane.binding)
                 .unwrap()
                 .expect("the round stays open without autoclose"),
+            sim.clock.now(),
         )
         .unwrap();
         again.marker_seen = true;
@@ -7700,7 +7829,7 @@ mod tests {
             &mut std::io::sink(),
             sim.trace_dir(),
             fast_config(Duration::from_secs(3600)),
-            &mut |_| {},
+            &sim.clock,
         )
         .unwrap();
 
@@ -7786,7 +7915,7 @@ mod tests {
             &lane_b.binding.token(),
             &round.driver,
             false,
-            &mut |_| {},
+            &sim.clock,
         )
         .unwrap();
         assert!(
@@ -8002,6 +8131,7 @@ mod tests {
 
     #[test]
     fn external_id_capture_attempts_are_bounded_per_round() {
+        let clock = sim_clock();
         let root = tempfile::TempDir::new().unwrap();
         let pending = store(&root);
         let ledger = ledger(&root);
@@ -8018,8 +8148,11 @@ mod tests {
         let backend = FakeBackend::new(facts("7", 100), vec!["idle".to_owned(); 40]);
         let (terminals, _) = harness(backend);
         let interpreter = CliSessionInterpreter::system();
-        let mut round =
-            WatchedRound::new(pending.pending_round(&binding).unwrap().unwrap()).unwrap();
+        let mut round = WatchedRound::new(
+            pending.pending_round(&binding).unwrap().unwrap(),
+            clock.now(),
+        )
+        .unwrap();
         let mut out = Vec::new();
         for poll in 0..10 {
             let result = poll_round(
@@ -8033,7 +8166,7 @@ mod tests {
                 &mut std::io::sink(),
                 root.path(),
                 fast_config(Duration::from_secs(3600)),
-                &mut |_| {},
+                &clock,
             )
             .unwrap();
             assert!(
@@ -8053,6 +8186,7 @@ mod tests {
 
     #[test]
     fn an_empty_heuristic_transcript_list_completes_from_the_marker_pinned_transcript() {
+        let clock = sim_clock();
         let root = tempfile::TempDir::new().unwrap();
         let pending = store(&root);
         let binding: SessionBinding = "v1:fake:7:100".parse().unwrap();
@@ -8084,8 +8218,11 @@ mod tests {
         .unwrap();
         let backend = FakeBackend::new(facts("7", 100), vec!["idle".to_owned()]);
         let (terminals, _) = harness(backend);
-        let mut round =
-            WatchedRound::new(pending.pending_round(&binding).unwrap().unwrap()).unwrap();
+        let mut round = WatchedRound::new(
+            pending.pending_round(&binding).unwrap().unwrap(),
+            clock.now(),
+        )
+        .unwrap();
         let mut out = Vec::new();
         let ledger = ledger(&root);
         let locks = locks(&root);
@@ -8103,7 +8240,7 @@ mod tests {
                     &mut std::io::sink(),
                     root.path(),
                     fast_config(Duration::from_secs(3600)),
-                    &mut |_| {},
+                    &clock,
                 )
                 .unwrap();
                 attempts += 1;
@@ -8128,6 +8265,7 @@ mod tests {
 
     #[test]
     fn a_checkpointed_transcript_pin_survives_a_watcher_restart_without_rederiving() {
+        let clock = sim_clock();
         let root = tempfile::TempDir::new().unwrap();
         let pending = store(&root);
         let binding: SessionBinding = "v1:fake:7:100".parse().unwrap();
@@ -8152,8 +8290,11 @@ mod tests {
         .unwrap();
         let backend = FakeBackend::new(facts("7", 100), vec!["idle".to_owned()]);
         let (terminals, _) = harness(backend);
-        let mut round =
-            WatchedRound::new(pending.pending_round(&binding).unwrap().unwrap()).unwrap();
+        let mut round = WatchedRound::new(
+            pending.pending_round(&binding).unwrap().unwrap(),
+            clock.now(),
+        )
+        .unwrap();
         assert!(
             !round.transcript_pinned,
             "recorded paths are a hint list, never a pin"
@@ -8175,7 +8316,7 @@ mod tests {
                 &mut std::io::sink(),
                 root.path(),
                 fast_config(Duration::from_secs(3600)),
-                &mut |_| {},
+                &clock,
             )
             .unwrap();
             attempts += 1;
@@ -8203,6 +8344,7 @@ mod tests {
 
     #[test]
     fn a_resumed_lane_transcript_outside_the_start_window_still_completes() {
+        let clock = sim_clock();
         let root = tempfile::TempDir::new().unwrap();
         let pending = store(&root);
         let binding: SessionBinding = "v1:fake:7:100".parse().unwrap();
@@ -8234,8 +8376,11 @@ mod tests {
         .unwrap();
         let backend = FakeBackend::new(facts("7", 100), vec!["working".to_owned(); 3]);
         let (terminals, _) = harness(backend);
-        let mut round =
-            WatchedRound::new(pending.pending_round(&binding).unwrap().unwrap()).unwrap();
+        let mut round = WatchedRound::new(
+            pending.pending_round(&binding).unwrap().unwrap(),
+            clock.now(),
+        )
+        .unwrap();
         let mut out = Vec::new();
         let ledger = ledger(&root);
         let locks = locks(&root);
@@ -8253,7 +8398,7 @@ mod tests {
                     &mut std::io::sink(),
                     root.path(),
                     fast_config(Duration::from_secs(3600)),
-                    &mut |_| {},
+                    &clock,
                 )
                 .unwrap();
                 attempts += 1;
@@ -8277,6 +8422,7 @@ mod tests {
 
     #[test]
     fn a_screen_marker_does_not_complete_until_the_transcript_carries_it() {
+        let clock = sim_clock();
         let root = tempfile::TempDir::new().unwrap();
         let pending = store(&root);
         let binding: SessionBinding = "v1:fake:7:100".parse().unwrap();
@@ -8310,8 +8456,11 @@ mod tests {
             vec!["done\nQOL_BRIDGE_DONE_pin_d".to_owned(); 3],
         );
         let (terminals, _) = harness(backend);
-        let mut round =
-            WatchedRound::new(pending.pending_round(&binding).unwrap().unwrap()).unwrap();
+        let mut round = WatchedRound::new(
+            pending.pending_round(&binding).unwrap().unwrap(),
+            clock.now(),
+        )
+        .unwrap();
         let mut out = Vec::new();
         let ledger = ledger(&root);
         let locks = locks(&root);
@@ -8327,7 +8476,7 @@ mod tests {
                 &mut std::io::sink(),
                 root.path(),
                 fast_config(Duration::from_secs(3600)),
-                &mut |_| {},
+                &clock,
             )
             .unwrap();
             assert!(first.keep);
@@ -8353,7 +8502,7 @@ mod tests {
                 &mut std::io::sink(),
                 root.path(),
                 fast_config(Duration::from_secs(3600)),
-                &mut |_| {},
+                &clock,
             )
             .unwrap();
             assert!(second.keep);
@@ -8372,7 +8521,7 @@ mod tests {
                 &mut std::io::sink(),
                 root.path(),
                 fast_config(Duration::from_secs(3600)),
-                &mut |_| {},
+                &clock,
             )
             .unwrap();
             assert!(!third.keep);
@@ -8388,6 +8537,7 @@ mod tests {
 
     #[test]
     fn a_lane_that_exits_after_its_marker_is_rescued_from_the_pinned_transcript() {
+        let clock = sim_clock();
         let root = tempfile::TempDir::new().unwrap();
         let pending = store(&root);
         let binding: SessionBinding = "v1:fake:7:100".parse().unwrap();
@@ -8418,8 +8568,11 @@ mod tests {
         .unwrap();
         let backend = FakeBackend::new(facts("7", 100), vec!["working".to_owned(); 4]);
         let (terminals, backend) = harness(backend);
-        let mut round =
-            WatchedRound::new(pending.pending_round(&binding).unwrap().unwrap()).unwrap();
+        let mut round = WatchedRound::new(
+            pending.pending_round(&binding).unwrap().unwrap(),
+            clock.now(),
+        )
+        .unwrap();
         let mut out = Vec::new();
         let ledger = ledger(&root);
         let locks = locks(&root);
@@ -8435,7 +8588,7 @@ mod tests {
                 &mut std::io::sink(),
                 root.path(),
                 fast_config(Duration::from_secs(3600)),
-                &mut |_| {},
+                &clock,
             )
             .unwrap();
             assert!(first.keep);
@@ -8452,7 +8605,7 @@ mod tests {
                 &mut std::io::sink(),
                 root.path(),
                 fast_config(Duration::from_secs(3600)),
-                &mut |_| {},
+                &clock,
             )
             .unwrap();
             assert!(!second.keep);
@@ -8475,6 +8628,7 @@ mod tests {
 
     #[test]
     fn a_pin_whose_ownership_was_proven_and_then_lost_unpins_and_re_resolves() {
+        let clock = sim_clock();
         let root = tempfile::TempDir::new().unwrap();
         let pending = store(&root);
         let binding: SessionBinding = "v1:fake:7:100".parse().unwrap();
@@ -8506,8 +8660,11 @@ mod tests {
         .unwrap();
         let backend = FakeBackend::new(facts("7", 100), vec!["working".to_owned(); 4]);
         let (terminals, _) = harness(backend);
-        let mut round =
-            WatchedRound::new(pending.pending_round(&binding).unwrap().unwrap()).unwrap();
+        let mut round = WatchedRound::new(
+            pending.pending_round(&binding).unwrap().unwrap(),
+            clock.now(),
+        )
+        .unwrap();
         let mut out = Vec::new();
         let ledger = ledger(&root);
         let locks = locks(&root);
@@ -8523,7 +8680,7 @@ mod tests {
                 &mut std::io::sink(),
                 root.path(),
                 fast_config(Duration::from_secs(3600)),
-                &mut |_| {},
+                &clock,
             )
             .unwrap();
             assert!(first.keep);
@@ -8543,7 +8700,7 @@ mod tests {
                 &mut std::io::sink(),
                 root.path(),
                 fast_config(Duration::from_secs(3600)),
-                &mut |_| {},
+                &clock,
             )
             .unwrap();
             assert!(second.keep);
