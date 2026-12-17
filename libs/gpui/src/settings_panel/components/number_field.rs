@@ -73,6 +73,10 @@ fn marker_inset(left: f32) -> f32 {
     radius - (radius * radius - (radius - edge) * (radius - edge)).sqrt()
 }
 
+fn bolt_mark(ink: u32) -> gpui::AnyElement {
+    crate::icon::svg("settings-number-bolt", HEX, BOLT, ink).into_any_element()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LevelTone {
     Quiet,
