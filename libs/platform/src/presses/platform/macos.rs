@@ -93,8 +93,8 @@ fn listen(feed: &'static Feed) {
 }
 
 fn keys_permitted() -> bool {
-    unsafe { CGPreflightListenEventAccess() }
-    || permission_status(Permission::InputCapture).is_allowed()
+    let listen = unsafe { CGPreflightListenEventAccess() };
+    listen || permission_status(Permission::InputCapture).is_allowed()
 }
 
 fn interest(keys: bool) -> u64 {

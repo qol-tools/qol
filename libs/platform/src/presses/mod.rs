@@ -85,7 +85,7 @@ mod tests {
             Ok(presses) => {
                 let bound = mark.elapsed();
                 assert!(presses.pointer.is_none_or(|at| at <= bound));
-                assert!(presses.key.is_none_or(|at| at <= bound));
+                assert!(!matches!(presses.key, Ok(Some(at)) if at > bound));
             }
             Err(unreadable) => assert_eq!(unreadable, PressClockUnreadable),
         }
