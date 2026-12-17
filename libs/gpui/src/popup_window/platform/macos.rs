@@ -21,6 +21,7 @@ use objc2_foundation::{
     MainThreadMarker, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize,
 };
 use qol_sync::Mutex;
+use qol_windowing::foreground;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::PopupPresentation;
@@ -35,7 +36,6 @@ const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1 << 0;
 const K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 16;
 const K_VK_ESCAPE: u16 = 53;
 const K_CF_NUMBER_INT_TYPE: u64 = 3;
-const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
@@ -47,27 +47,11 @@ extern "C" {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
-    static kCFBooleanTrue: *const c_void;
     fn CFArrayGetCount(array: CFArrayRef) -> CFIndex;
     fn CFArrayGetValueAtIndex(array: CFArrayRef, index: CFIndex) -> *const c_void;
     fn CFDictionaryGetValue(dict: CFDictionaryRef, key: *const c_void) -> *const c_void;
     fn CFNumberGetValue(number: CFNumberRef, the_type: u64, value_ptr: *mut c_void) -> u8;
-    fn CFStringCreateWithCString(
-        alloc: *const c_void,
-        c_str: *const c_char,
-        encoding: u32,
-    ) -> CFStringRef;
     fn CFRelease(value: *const c_void);
-}
-
-#[link(name = "ApplicationServices", kind = "framework")]
-extern "C" {
-    fn AXUIElementCreateApplication(pid: i32) -> *const c_void;
-    fn AXUIElementSetAttributeValue(
-        element: *const c_void,
-        attribute: CFStringRef,
-        value: *const c_void,
-    ) -> i32;
 }
 
 static NATIVE_WINDOW_NUMBERS: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
@@ -314,30 +298,23 @@ fn cf_int_value(dict: CFDictionaryRef, key: &CFStringRef) -> Option<i32> {
 
 fn force_app_frontmost() {
     cancel_focus_return();
-    set_app_frontmost(std::process::id() as i32);
+    let result = match foreground::front_self() {
+        Ok(()) => "ok",
+        Err(_) => "refused",
+    };
+    qol_runtime::probe!("AX_FRONT", "pid={} result={result}", std::process::id());
 }
 
-fn set_app_frontmost(pid: i32) {
-    unsafe {
-        let app = AXUIElementCreateApplication(pid);
-        if app.is_null() {
-            return;
+fn hand_front_back_to(pid: u32) {
+    foreground::hand_front_back(pid, |event: &foreground::Event| {
+        if let foreground::Event::Handed { pid, outcome } = event {
+            qol_runtime::probe!(
+                "FOCUS_RETURN",
+                "phase=handed target={pid} outcome={}",
+                qol_runtime::handed_label(*outcome)
+            );
         }
-        let attr = CFStringCreateWithCString(
-            std::ptr::null(),
-            c"AXFrontmost".as_ptr(),
-            K_CF_STRING_ENCODING_UTF8,
-        );
-        let result = if attr.is_null() {
-            -1
-        } else {
-            let outcome = AXUIElementSetAttributeValue(app, attr, kCFBooleanTrue);
-            CFRelease(attr);
-            outcome
-        };
-        CFRelease(app);
-        qol_runtime::probe!("AX_FRONT", "pid={pid} result={result}");
-    }
+    });
 }
 
 const FOCUS_RETURN_SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
@@ -377,8 +354,8 @@ fn return_focus_if_unheld() {
     }
     let target = frontmost_foreign_pid();
     qol_runtime::probe!("FOCUS_RETURN", "phase=returned target={target:?}");
-    if let Some(pid) = target {
-        set_app_frontmost(pid);
+    if let Some(pid) = target.and_then(|pid| u32::try_from(pid).ok()) {
+        hand_front_back_to(pid);
     }
 }
 

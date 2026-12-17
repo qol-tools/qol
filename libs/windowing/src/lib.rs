@@ -6,6 +6,7 @@
 
 pub mod clients;
 pub mod focus;
+pub mod foreground;
 mod geometry;
 mod ops;
 pub mod platform;

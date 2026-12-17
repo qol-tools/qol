@@ -105,3 +105,55 @@ fn every_display_text_is_read_by_the_owner() {
 fn every_display_exception_names_a_file_that_exists() {
     assert_exceptions_hold(&display_entry());
 }
+
+fn press_clock_entry() -> Value {
+    entry("press clock")
+}
+
+#[test]
+fn the_press_clock_is_owned_by_the_presses_module() {
+    let owner = press_clock_entry()["owner"].as_str().unwrap().to_string();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    assert_eq!(owner, "libs/platform/src/presses/");
+    assert!(root.join(&owner).join("mod.rs").is_file());
+}
+
+#[test]
+fn every_press_clock_path_is_read_by_the_owner() {
+    let clock = press_clock_entry();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut sources = Vec::new();
+    rust_sources(&root.join(clock["owner"].as_str().unwrap()), &mut sources);
+    for path in strings(&clock["paths"]) {
+        assert!(
+            sources.iter().any(|source| source.contains(path)),
+            "the press clock owner no longer reads {path}"
+        );
+    }
+}
+
+#[test]
+fn the_press_clock_advice_names_the_mark_the_crate_exports() {
+    let clock = press_clock_entry();
+    let advice = clock["use"].as_str().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lib = std::fs::read_to_string(root.join("libs/platform/src/lib.rs")).unwrap();
+    let presses = std::fs::read_to_string(root.join("libs/platform/src/presses/mod.rs")).unwrap();
+    assert!(advice.starts_with("qol_platform::InputMark"), "{advice}");
+    assert!(lib.contains("pub use presses::{InputMark,"));
+    for method in ["now", "presses"] {
+        assert!(
+            advice.contains(&format!("{method}()")),
+            "the advice never names {method}"
+        );
+        assert!(
+            presses.contains(&format!("pub fn {method}(")),
+            "InputMark has no pub fn {method}"
+        );
+    }
+}
+
+#[test]
+fn every_press_clock_exception_names_a_file_that_exists() {
+    assert_exceptions_hold(&press_clock_entry());
+}

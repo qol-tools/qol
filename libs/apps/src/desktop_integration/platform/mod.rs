@@ -3,20 +3,33 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub(super) enum RevealPlan {
+use qol_windowing::foreground::AppTarget;
+
+pub(super) enum Launch {
     Open(PathBuf),
     Command(Command),
 }
 
+pub(super) struct RevealPlan {
+    pub(super) launch: Launch,
+    pub(super) front: Option<AppTarget>,
+}
+
 impl From<PathBuf> for RevealPlan {
     fn from(path: PathBuf) -> Self {
-        Self::Open(path)
+        Self {
+            launch: Launch::Open(path),
+            front: None,
+        }
     }
 }
 
 impl From<Command> for RevealPlan {
     fn from(command: Command) -> Self {
-        Self::Command(command)
+        Self {
+            launch: Launch::Command(command),
+            front: None,
+        }
     }
 }
 
