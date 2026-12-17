@@ -4,7 +4,7 @@ uid = "80f36718-0744-402b-b96d-23a853564a3b"
 name = "Performance"
 icon = "performance"
 description = "Run apps on the faster paths this computer offers, once you turn them on"
-version = "0.1.0"
+version = "0.1.1"
 author = "KMRH47"
 platforms = ["linux"]
 
