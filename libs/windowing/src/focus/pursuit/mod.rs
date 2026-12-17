@@ -233,7 +233,8 @@ impl Pursuit {
                     return end(End::Yielded(press));
                 }
                 self.losses = self.losses.saturating_add(u8::from(was_front));
-                if self.losses > 1 && !self.undoing(rival, seen.at) {
+                let lost_twice = self.losses > 1 && !self.undoing(rival, seen.at);
+                if lost_twice || self.lost_unheard(&seen, rival) {
                     return end(End::Lost(rival));
                 }
                 self.assert_and_keep_watching()
@@ -258,7 +259,13 @@ impl Pursuit {
             return Some(Press::Pointer);
         }
         let key_missed_target = third || (self.lead == Lead::Follow && self.front_at.is_none());
-        (later(presses.key) && key_missed_target).then_some(Press::Key)
+        let key = presses.key.ok().flatten();
+        (later(key) && key_missed_target).then_some(Press::Key)
+    }
+
+    fn lost_unheard(&self, seen: &Seen, rival: Rival) -> bool {
+        let keys_unheard = seen.presses.is_some_and(|presses| presses.key.is_err());
+        keys_unheard && rival == Rival::Third && self.front_at.is_some()
     }
 }
 

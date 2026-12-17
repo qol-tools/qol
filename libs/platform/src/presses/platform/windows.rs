@@ -111,6 +111,7 @@ fn rearm_if_lost(armed: LowLevelHooks, own: Option<bool>, feed: &Feed) -> LowLev
     match LowLevelHooks::arm(keyboard_hook, mouse_hook, MouseHook::Required) {
         Ok(fresh) => {
             armed.unhook();
+            HELD.with_borrow_mut(|held| *held = Held::default());
             SEEN.store(input, Ordering::Relaxed);
             feed.live(true);
             fresh

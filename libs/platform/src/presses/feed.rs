@@ -140,7 +140,11 @@ impl Feed {
         let after = |seen: Option<Instant>| seen.filter(|at| *at > mark).map(|at| at - mark);
         Ok(Presses {
             pointer: after(state.last.pointer),
-            key: after(state.last.key.filter(|_| keys)),
+            key: if keys {
+                Ok(after(state.last.key))
+            } else {
+                Err(PressClockUnreadable)
+            },
         })
     }
 
@@ -238,7 +242,7 @@ mod tests {
         feed.note(Press::Pointer, Duration::ZERO, false);
         let presses = feed.presses_since(mark).unwrap();
         assert!(presses.pointer.is_some_and(|at| at >= ms(3)));
-        assert_eq!(presses.key, None);
+        assert_eq!(presses.key, Ok(None));
         let later = Instant::now();
         assert_eq!(feed.presses_since(later), Ok(Presses::default()));
     }
@@ -250,8 +254,21 @@ mod tests {
         let mark = Instant::now();
         std::thread::sleep(ms(40));
         feed.note(Press::Key, ms(30), false);
-        let at = feed.presses_since(mark).unwrap().key.unwrap();
+        let at = feed.presses_since(mark).unwrap().key.unwrap().unwrap();
         assert!(at < ms(30), "key at {at:?}");
+    }
+
+    #[test]
+    fn a_feed_that_cannot_hear_keys_says_so_and_still_reads_pointer_presses() {
+        let feed = feed();
+        feed.live(false);
+        let mark = Instant::now();
+        std::thread::sleep(ms(3));
+        feed.note(Press::Pointer, Duration::ZERO, false);
+        feed.note(Press::Key, Duration::ZERO, false);
+        let presses = feed.presses_since(mark).unwrap();
+        assert!(presses.pointer.is_some());
+        assert_eq!(presses.key, Err(PressClockUnreadable));
     }
 
     #[test]

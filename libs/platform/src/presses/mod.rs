@@ -14,15 +14,24 @@ pub enum Press {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PressClockUnreadable;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Presses {
     pub pointer: Option<Duration>,
-    pub key: Option<Duration>,
+    pub key: Result<Option<Duration>, PressClockUnreadable>,
+}
+
+impl Default for Presses {
+    fn default() -> Self {
+        Self {
+            pointer: None,
+            key: Ok(None),
+        }
+    }
 }
 
 impl Presses {
     pub fn any(&self) -> bool {
-        self.pointer.is_some() || self.key.is_some()
+        self.pointer.is_some() || matches!(self.key, Ok(Some(_)))
     }
 }
 
@@ -57,10 +66,12 @@ mod tests {
     #[test]
     fn presses_report_any_press_of_either_kind() {
         let cases = [
-            (None, None, false),
-            (Some(ms(3)), None, true),
-            (None, Some(ms(3)), true),
-            (Some(ms(3)), Some(ms(9)), true),
+            (None, Ok(None), false),
+            (Some(ms(3)), Ok(None), true),
+            (None, Ok(Some(ms(3))), true),
+            (Some(ms(3)), Ok(Some(ms(9))), true),
+            (None, Err(PressClockUnreadable), false),
+            (Some(ms(3)), Err(PressClockUnreadable), true),
         ];
         for (pointer, key, expected) in cases {
             assert_eq!(Presses { pointer, key }.any(), expected);

@@ -1,4 +1,5 @@
 use super::*;
+use qol_platform::PressClockUnreadable;
 
 const TEARDOWN_LOOKS: [Duration; 18] = millis([
     60, 40, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 100, 150, 150, 450, 500,
@@ -20,6 +21,7 @@ struct World {
     keys: Vec<u64>,
     pointer_over_target: Vec<(u64, bool)>,
     clock_readable: bool,
+    keys_heard: bool,
     asserts_work: bool,
     cut_at: Option<u64>,
     assert_reply: FocusReply,
@@ -33,6 +35,7 @@ fn switching() -> World {
         keys: Vec::new(),
         pointer_over_target: Vec::new(),
         clock_readable: true,
+        keys_heard: true,
         asserts_work: true,
         cut_at: None,
         assert_reply: FocusReply::Sent,
@@ -84,6 +87,11 @@ impl World {
         self
     }
 
+    fn keys_unheard(mut self) -> Self {
+        self.keys_heard = false;
+        self
+    }
+
     fn stubborn(mut self) -> Self {
         self.asserts_work = false;
         self
@@ -127,7 +135,11 @@ impl World {
             front: self.front,
             presses: self.clock_readable.then(|| Presses {
                 pointer: last(&self.pointer),
-                key: last(&self.keys),
+                key: if self.keys_heard {
+                    Ok(last(&self.keys))
+                } else {
+                    Err(PressClockUnreadable)
+                },
             }),
             pointer_on_target: self
                 .pointer_over_target
@@ -176,7 +188,8 @@ fn pursue(lead: Lead, patience: Duration, mut world: World) -> (End, Vec<u64>) {
 fn a_committed_switch_holds_the_front_through_the_teardown_and_yields_to_the_user() {
     use Front::{Gone, Other};
     use Rival::{Displaced, Third};
-    let cases: Vec<(&str, World, End, Vec<u64>)> = vec![
+    let cases: Vec<(&str, World, End, Vec<u64>)> =
+        vec![
         ("clean switch", switching(), End::Settled, vec![0]),
         (
             "the teardown restores the old app at 90",
@@ -297,6 +310,38 @@ fn a_committed_switch_holds_the_front_through_the_teardown_and_yields_to_the_use
                 .then(580, Other(Displaced)),
             End::Lost(Displaced),
             vec![0, 100],
+        ),
+        (
+            "a keyboard switch to a third app at 300 that the feed cannot hear",
+            switching().keys_unheard().keys(&[290]).then(300, Other(Third)),
+            End::Lost(Third),
+            vec![0],
+        ),
+        (
+            "keys unheard, a third app in front before the target ever was is asserted over",
+            World {
+                front: Gone,
+                ..switching()
+            }
+            .keys_unheard()
+            .then(60, Other(Third)),
+            End::Settled,
+            vec![0, 60],
+        ),
+        (
+            "keys unheard, the teardown restores the old app at 480",
+            switching().keys_unheard().then(480, Other(Displaced)),
+            End::Settled,
+            vec![0, 500],
+        ),
+        (
+            "keys unheard, a click on the old window at 300",
+            switching()
+                .keys_unheard()
+                .click(300)
+                .then(300, Other(Displaced)),
+            End::Yielded(Press::Pointer),
+            vec![0],
         ),
         (
             "a press clock that cannot be read settles at the first look in front",
@@ -537,7 +582,7 @@ fn a_press_is_judged_by_where_the_pointer_was_when_a_look_first_saw_it() {
         front: Front::Target,
         presses: Some(Presses {
             pointer: Some(Duration::from_millis(pressed_at)),
-            key: None,
+            key: Ok(None),
         }),
         pointer_on_target,
     };
