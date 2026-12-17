@@ -6381,7 +6381,7 @@ dependencies = [
 
 [[package]]
 name = "qol-alt-tab"
-version = "0.144.1"
+version = "0.144.2"
 dependencies = [
  "block2",
  "core-foundation 0.10.0",
@@ -6563,7 +6563,7 @@ dependencies = [
 
 [[package]]
 name = "qol-cli-sessions"
-version = "0.199.2"
+version = "0.199.3"
 dependencies = [
  "anyhow",
  "gpui",
@@ -7071,7 +7071,7 @@ dependencies = [
 
 [[package]]
 name = "qol-launcher"
-version = "1.135.1"
+version = "1.135.2"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -7676,7 +7676,7 @@ dependencies = [
 
 [[package]]
 name = "qol-shot"
-version = "1.136.1"
+version = "1.136.2"
 dependencies = [
  "anyhow",
  "block2",
@@ -7811,7 +7811,7 @@ dependencies = [
 
 [[package]]
 name = "qol-tray"
-version = "3.167.1"
+version = "3.167.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -7933,7 +7933,7 @@ dependencies = [
 
 [[package]]
 name = "qol-voice"
-version = "0.93.2"
+version = "0.93.3"
 dependencies = [
  "anyhow",
  "candle-core",
@@ -7975,7 +7975,7 @@ dependencies = [
 
 [[package]]
 name = "qol-window-actions"
-version = "2.88.4"
+version = "2.88.5"
 dependencies = [
  "log",
  "proptest",
