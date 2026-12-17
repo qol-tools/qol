@@ -675,20 +675,20 @@ active_label = "Stop search"
     }
 
     #[test]
-    fn parses_level_slider_number_field() {
+    fn parses_a_slider_with_a_live_level() {
         let spec_str = r#"
 schema_version = 1
 
 [field.volume]
 type = "number"
 default = 0
-variant = "level_slider"
+variant = "slider"
 level_query = "levels"
 level_value_from = "output"
 "#;
         let spec = parse_spec_str(spec_str).expect("parse");
         let field = spec.fields.get("volume").expect("field present");
-        assert_eq!(field.variant.as_deref(), Some("level_slider"));
+        assert_eq!(field.variant.as_deref(), Some("slider"));
         assert_eq!(field.level_query.as_deref(), Some("levels"));
         assert_eq!(field.level_value_from.as_deref(), Some("output"));
     }
