@@ -78,6 +78,15 @@ test("board helpers validate keys, project lines, model lines, launcher lines, a
 		assert.equal(meta.model, "gemini-4-neon-high");
 		assert.equal(meta.inputTokens, 1200);
 		assert.equal(meta.lastAssistantText, "All checks pass.");
+
+		const switchboardMeta = parseTranscriptMeta(
+			[
+				JSON.stringify({ type: "USER_INPUT", content: "start a fork" }),
+				JSON.stringify({ type: "SYSTEM_MESSAGE", content: "sender=11111111-1111-1111-1111-111111111111 reply from fork" }),
+			].join("\n"),
+		);
+		assert.equal(switchboardMeta.hasUserInput, true);
+		assert.equal(switchboardMeta.senderId, undefined);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}

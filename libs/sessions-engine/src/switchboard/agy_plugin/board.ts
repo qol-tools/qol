@@ -19,6 +19,8 @@ const MAX_OPEN_RECORDS = 12;
 const KEY_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 const LINKED_KEY_PATTERN = /^([A-Za-z0-9_.-]{1,64})\.json$/;
 const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.[\]-]*$/;
+const CONVENTIONAL_LEAD_PATTERN = /^[A-Za-z]+(?:\([^)]*\))?!?:\s+/;
+const SESSION_LINE_PATTERN = /^Session:\s*(\S+)$/i;
 const PR_URL_PATTERN = /https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/g;
 const PROJECT_LINE_PATTERN = /^\s*Project:\s*(.+?)\s*$/;
 const LAUNCHER_LINE_PATTERN = /^Launcher:\s*(.+?)\s*$/;
@@ -255,13 +257,21 @@ export interface BoardItem {
 	isFork: boolean;
 }
 
+export type OpenPullKind = "failing" | "open" | "merging" | "draft";
+
 export interface OpenPullRow {
 	url: string;
 	number: number;
 	repo: string;
-	sessionKey: string;
+	title: string;
+	author: string;
+	sessionKey?: string;
+	kind: OpenPullKind;
+	checksPassed: number;
+	checksTotal: number;
+	checksFailed: number;
 	watched: boolean;
-	state: "open" | "merged" | "closed";
+	state: "open" | "merged" | "closed" | "draft";
 	mergeCommit?: string;
 }
 
@@ -776,8 +786,181 @@ export function parseStateLooks(raw: string | undefined): Map<string, StateLook>
 	return looks;
 }
 
+export function stripConventionalLead(title: string | undefined): string {
+	return (title ?? "").trim().replace(CONVENTIONAL_LEAD_PATTERN, "");
+}
+
+export function sessionLineOfBody(body: unknown): string | undefined {
+	if (typeof body !== "string") {
+		return undefined;
+	}
+	const lastLine = body.trim().split(/\r?\n/).pop()?.trim() ?? "";
+	return SESSION_LINE_PATTERN.exec(lastLine)?.[1];
+}
+
+function checkRollupResult(row: Record<string, unknown>): "pass" | "fail" | "running" | "skipped" {
+	const state = typeof row.state === "string" ? row.state.toUpperCase() : "";
+	const status = typeof row.status === "string" ? row.status.toUpperCase() : "";
+	const conclusion = typeof row.conclusion === "string" ? row.conclusion.toUpperCase() : "";
+	const outcome = conclusion || state;
+	if (outcome === "SKIPPED" || outcome === "NEUTRAL") {
+		return "skipped";
+	}
+	if (
+		outcome === "FAILURE" ||
+		outcome === "ERROR" ||
+		outcome === "TIMED_OUT" ||
+		outcome === "CANCELLED" ||
+		outcome === "ACTION_REQUIRED" ||
+		outcome === "STARTUP_FAILURE"
+	) {
+		return "fail";
+	}
+	if (outcome === "SUCCESS") {
+		return "pass";
+	}
+	if (
+		status === "IN_PROGRESS" ||
+		status === "QUEUED" ||
+		status === "PENDING" ||
+		status === "WAITING" ||
+		state === "PENDING" ||
+		state === "EXPECTED"
+	) {
+		return "running";
+	}
+	return "pass";
+}
+
+export function openPullKindOf(checksFailed: number, isQueued: boolean, isDraft: boolean): OpenPullKind {
+	if (checksFailed > 0) {
+		return "failing";
+	}
+	if (isQueued) {
+		return "merging";
+	}
+	if (isDraft) {
+		return "draft";
+	}
+	return "open";
+}
+
+const OPEN_PULL_RANK: Record<OpenPullKind, number> = {
+	failing: 0,
+	open: 1,
+	merging: 2,
+	draft: 3,
+};
+
+export function parseGhOpenPulls(
+	repo: string,
+	rawJson: string,
+	queuedNumbers: readonly number[] = [],
+	linkedByUrl: Record<string, string> = {},
+	watchedUrls: ReadonlySet<string> = new Set(),
+): OpenPullRow[] {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(rawJson);
+	} catch {
+		return [];
+	}
+	if (!Array.isArray(parsed)) {
+		return [];
+	}
+	const queued = new Set(queuedNumbers);
+	const rows: OpenPullRow[] = [];
+	for (const entry of parsed) {
+		if (typeof entry !== "object" || entry === null) {
+			continue;
+		}
+		const one = entry as Record<string, unknown>;
+		if (typeof one.url !== "string" || typeof one.number !== "number") {
+			continue;
+		}
+		const isDraft = one.isDraft === true;
+		const isQueued = queued.has(one.number);
+		const rollup = Array.isArray(one.statusCheckRollup)
+			? one.statusCheckRollup.filter(
+					(item): item is Record<string, unknown> => typeof item === "object" && item !== null,
+				)
+			: [];
+		let checksPassed = 0;
+		let checksFailed = 0;
+		let checksTotal = 0;
+		for (const check of rollup) {
+			const name =
+				typeof check.name === "string"
+					? check.name
+					: typeof check.context === "string"
+						? check.context
+						: "";
+			const rawResult = checkRollupResult(check);
+			const result = isQueued && name === "merge queue" && rawResult === "fail" ? "running" : rawResult;
+			if (result === "skipped") {
+				continue;
+			}
+			checksTotal += 1;
+			if (result === "pass") {
+				checksPassed += 1;
+			} else if (result === "fail") {
+				checksFailed += 1;
+			}
+		}
+		const login =
+			typeof one.author === "object" && one.author !== null
+				? (one.author as Record<string, unknown>).login
+				: undefined;
+		const author = typeof login === "string" ? login.replace(/^app\//, "") : "";
+		const sessionKey = sessionLineOfBody(one.body) ?? linkedByUrl[one.url];
+		const kind = openPullKindOf(checksFailed, isQueued, isDraft);
+		rows.push({
+			url: one.url,
+			number: one.number,
+			repo,
+			title: stripConventionalLead(typeof one.title === "string" ? one.title : ""),
+			author,
+			sessionKey,
+			kind,
+			checksPassed,
+			checksTotal,
+			checksFailed,
+			watched: watchedUrls.has(one.url),
+			state: isDraft ? "draft" : "open",
+		});
+	}
+	rows.sort((a, b) => OPEN_PULL_RANK[a.kind] - OPEN_PULL_RANK[b.kind] || a.number - b.number);
+	return rows;
+}
+
+export function reposFromPulls(
+	items: readonly BoardItem[],
+	linkedPrs: Record<string, string[]>,
+): string[] {
+	const repos = new Set<string>();
+	for (const item of items) {
+		for (const pr of item.prs) {
+			if (pr.repo) {
+				repos.add(pr.repo);
+			}
+		}
+	}
+	if (repos.size === 0) {
+		for (const urls of Object.values(linkedPrs)) {
+			for (const url of urls) {
+				const parsed = parsePrUrl(url);
+				if (parsed) {
+					repos.add(parsed.repo);
+				}
+			}
+		}
+	}
+	return [...repos];
+}
+
 export function parseTranscriptMeta(jsonlText: string): TranscriptMeta {
 	const meta: TranscriptMeta = { hasUserInput: false };
+	let sawUserBeforeSender = false;
 	const lines = jsonlText.split("\n");
 	for (const line of lines) {
 		const trimmed = line.trim();
@@ -794,8 +977,11 @@ export function parseTranscriptMeta(jsonlText: string): TranscriptMeta {
 		const content = typeof entry.content === "string" ? entry.content : "";
 		if (type === "USER_INPUT") {
 			meta.hasUserInput = true;
+			if (!meta.senderId) {
+				sawUserBeforeSender = true;
+			}
 		}
-		if (type === "SYSTEM_MESSAGE" && !meta.senderId) {
+		if (type === "SYSTEM_MESSAGE" && !meta.senderId && !sawUserBeforeSender) {
 			const senderMatch = SENDER_PATTERN.exec(content);
 			if (senderMatch) {
 				meta.senderId = senderMatch[1];
@@ -1045,6 +1231,7 @@ export function buildBoardItems(
 	pages: StoredPage[],
 	linkedPrs: Record<string, string[]> = {},
 	watches: RawWatch[] = [],
+	ghOpenPulls: OpenPullRow[] = [],
 ): { items: BoardItem[]; openPulls: OpenPullRow[] } {
 	const pageByOwner = new Map<string, StoredPage>();
 	for (const stored of pages) {
@@ -1172,12 +1359,15 @@ export function buildBoardItems(
 		if (!key || key === "switchboard" || record.done || seenKeys.has(key)) {
 			continue;
 		}
+		const page = pageByOwner.get(key);
+		if (!page) {
+			continue;
+		}
 		if (openRecordCount >= MAX_OPEN_RECORDS) {
 			break;
 		}
 		openRecordCount += 1;
 		seenKeys.add(key);
-		const page = pageByOwner.get(key);
 		const checklistLeft = computeChecklistProgress(page);
 		const prs = buildPrRows(linkedPrs[key] ?? [], key, watches);
 		for (const pr of prs) {
@@ -1216,28 +1406,14 @@ export function buildBoardItems(
 
 	const openPulls: OpenPullRow[] = [];
 	const seenOpenPulls = new Set<string>();
-	for (const [key, urls] of Object.entries(linkedPrs)) {
-		for (const url of urls) {
-			const parsed = parsePrUrl(url);
-			if (!parsed || drawnPrUrls.has(parsed.url) || seenOpenPulls.has(parsed.url)) {
-				continue;
-			}
-			const watch = watches.find((one) => one.pull_request === parsed.url);
-			if (watch?.merge_commit) {
-				continue;
-			}
-			seenOpenPulls.add(parsed.url);
-			openPulls.push({
-				url: parsed.url,
-				number: parsed.number,
-				repo: parsed.repo,
-				sessionKey: key,
-				watched: watch?.state === "watching",
-				state: "open",
-			});
+	for (const pull of ghOpenPulls) {
+		if (drawnPrUrls.has(pull.url) || seenOpenPulls.has(pull.url)) {
+			continue;
 		}
+		seenOpenPulls.add(pull.url);
+		openPulls.push(pull);
 	}
-	openPulls.sort((a, b) => Number(a.watched) - Number(b.watched) || b.number - a.number);
+	openPulls.sort((a, b) => OPEN_PULL_RANK[a.kind] - OPEN_PULL_RANK[b.kind] || a.number - b.number);
 
 	return { items, openPulls };
 }

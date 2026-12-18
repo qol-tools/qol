@@ -167,6 +167,11 @@ function ensureSwitchboardClaimed(state: BoardState, conversationId: string, env
 		state.launchId = env.launchId;
 		return true;
 	}
+	if (meta.hasUserInput && state.switchboardConversationId !== conversationId) {
+		state.switchboardConversationId = conversationId;
+		state.launchId = env.launchId ?? state.launchId;
+		return true;
+	}
 	return state.switchboardConversationId === conversationId;
 }
 
@@ -460,16 +465,25 @@ function handlePreInvocation(payload: HookPayload, env: HookEnv): HookOutput {
 			return {};
 		}
 
-		if (invocationNum === 0 && state.unannouncedReports.length > 0) {
-			const drained = state.unannouncedReports.splice(0);
-			const summary = drained
-				.map((item) => `[fork board] ${item.keyName}: ${item.headline}`)
-				.join("\n");
+		if (invocationNum === 0 && (state.unannouncedReports.length > 0 || state.pendingAnswers.length > 0)) {
+			const messages: string[] = [];
+			if (state.unannouncedReports.length > 0) {
+				const drained = state.unannouncedReports.splice(0);
+				for (const item of drained) {
+					messages.push(`[fork board] ${item.keyName}: ${item.headline}`);
+				}
+			}
+			if (state.pendingAnswers.length > 0) {
+				const answers = state.pendingAnswers.splice(0);
+				for (const item of answers) {
+					messages.push(`[fork board answer] Send to ${item.keyName}: ${item.text}`);
+				}
+			}
 			return {
 				injectSteps: [
 					{
 						systemMessage: {
-							systemMessage: summary,
+							systemMessage: messages.join("\n"),
 						},
 					},
 				],

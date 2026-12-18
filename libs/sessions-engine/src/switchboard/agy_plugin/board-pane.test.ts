@@ -8,6 +8,7 @@ import {
 	computeChecklistProgress,
 	emptyBoard,
 	normalizePrTag,
+	parseGhOpenPulls,
 	parseRecordsJson,
 	parseSessionsJson,
 	parseStateLooks,
@@ -16,6 +17,7 @@ import {
 	readWatchesDir,
 	type StoredPage,
 	stripAnsi,
+	stripConventionalLead,
 } from "./board.ts";
 import { handleKey, type PaneState, renderBoard } from "./board-pane.ts";
 
@@ -56,6 +58,56 @@ test("parseSessionsJson and parseRecordsJson handle valid and invalid input", ()
 	);
 	assert.equal(records.length, 2);
 	assert.equal(records[1].done?.reason, "Merged.");
+});
+
+test("parseGhOpenPulls classifies failing, merging, draft, and open PRs and strips commit prefix", () => {
+	assert.equal(stripConventionalLead("feat(sessions-engine): add board"), "add board");
+	const pulls = parseGhOpenPulls(
+		"qol-tools/qol",
+		JSON.stringify([
+			{
+				number: 725,
+				url: "https://github.com/qol-tools/qol/pull/725",
+				title: "feat(gpui): reopen panels",
+				isDraft: false,
+				state: "OPEN",
+				author: { login: "kmrh47" },
+				body: "Body\nSession: window-state",
+				statusCheckRollup: [{ name: "tests", conclusion: "SUCCESS" }],
+			},
+			{
+				number: 720,
+				url: "https://github.com/qol-tools/qol/pull/720",
+				title: "feat(sessions-engine): add agy",
+				isDraft: true,
+				state: "OPEN",
+				author: { login: "kmrh47" },
+				body: "",
+				statusCheckRollup: [{ name: "claude review", conclusion: "FAILURE" }],
+			},
+			{
+				number: 730,
+				url: "https://github.com/qol-tools/qol/pull/730",
+				title: "chore(ci): tidy queue",
+				isDraft: false,
+				state: "OPEN",
+				author: { login: "app/dependabot" },
+				body: "",
+				statusCheckRollup: [{ name: "merge queue", conclusion: "FAILURE" }],
+			},
+		]),
+		[730],
+		{ "https://github.com/qol-tools/qol/pull/720": "pr-wrapup" },
+		new Set(["https://github.com/qol-tools/qol/pull/725"]),
+	);
+	assert.deepEqual(
+		pulls.map((p) => [p.number, p.kind, p.title, p.sessionKey ?? p.author]),
+		[
+			[720, "failing", "add agy", "pr-wrapup"],
+			[725, "open", "reopen panels", "window-state"],
+			[730, "merging", "tidy queue", "dependabot"],
+		],
+	);
 });
 
 test("readPagesDir, readPrsDir, readWatchesDir and computeChecklistProgress use real schemas", () => {
@@ -125,7 +177,7 @@ test("readPagesDir, readPrsDir, readWatchesDir and computeChecklistProgress use 
 	}
 });
 
-test("buildBoardItems merges forks, sub-forks, sessions, open pulls, and drops closed forks", () => {
+test("buildBoardItems drops orphan records without pages and historical PRs", () => {
 	const board = emptyBoard(1_000);
 	board.forks.push(
 		{
@@ -166,88 +218,76 @@ test("buildBoardItems merges forks, sub-forks, sessions, open pulls, and drops c
 			startedAtMs: 600,
 			updatedAtMs: 950,
 		},
-		{
-			conversationId: "44444444-4444-4444-4444-444444444444",
-			keyName: "closed-fork",
-			friendly: "Already done",
-			project: "/work/qol-monorepo",
-			closed: true,
-			isWorking: false,
-			prs: [],
-			actionCounts: {},
-			startedAtMs: 100,
-			updatedAtMs: 200,
-		},
 	);
 
 	const { items, openPulls } = buildBoardItems(
 		board,
-		[
-			{ session: "v1:kitty:k1.0:1", tool: "agy", title: "switchboard", cwd: "/sb", key: "switchboard" },
-			{ session: "v1:kitty:k1.1:2", tool: "generic", title: "board", cwd: "/sb" },
-			{ session: "v1:kitty:k1.2:3", tool: "codex", title: "Radio", cwd: "/work/qol", key: "radio", activity: false },
-		],
-		[
-			{ key: "done-record", friendly: "finished", cwd: "/work/old", created_ms: 100, done: { at_ms: 150, reason: "done" } },
-			{ key: "idle-record", friendly: "parked", cwd: "/work/other", created_ms: 200 },
-		],
+		[{ session: "v1:kitty:k1.0:1", tool: "agy", title: "switchboard", cwd: "/sb", key: "switchboard" }],
+		[{ key: "stale-orphan", friendly: "old", cwd: "/work/old", created_ms: 200 }],
 		[],
-		{ "closed-fork": ["https://github.com/qol-tools/qol/pull/799"] },
+		{ "closed-fork": ["https://github.com/qol-tools/qol/pull/100"] },
 		[{ id: "watch-1-2", agent_id: "auth-fix", pull_request: "https://github.com/qol-tools/qol/pull/720", state: "watching" }],
+		[
+			{
+				url: "https://github.com/qol-tools/qol/pull/725",
+				number: 725,
+				repo: "qol-tools/qol",
+				title: "reopen panels",
+				author: "kmrh47",
+				sessionKey: "window-state",
+				kind: "open",
+				checksPassed: 3,
+				checksTotal: 3,
+				checksFailed: 0,
+				watched: false,
+				state: "open",
+			},
+		],
 	);
 
-	assert.equal(items.some((item) => item.name === "closed-fork"), false);
-	assert.equal(items.some((item) => item.name === "done-record"), false);
+	assert.equal(items.some((item) => item.name === "stale-orphan"), false);
 	assert.equal(items[0].name, "auth-fix");
 	assert.equal(items[0].stateLabel, "needs you (test)");
-	assert.equal(items[0].needsUser, true);
 	assert.equal(items[1].name, "parent-task");
 	assert.equal(items[1].stateLabel, "waits on 1");
-	assert.equal(items[1].subforks.length, 1);
-	assert.equal(items[1].prs[0].number, 733);
 	assert.equal(openPulls.length, 1);
-	assert.equal(openPulls[0].number, 799);
-	assert.equal(openPulls[0].sessionKey, "closed-fork");
+	assert.equal(openPulls[0].number, 725);
 });
 
-test("handleKey navigates, toggles idle and pulls, and triggers focus/close/quit", () => {
+test("handleKey handles checklist verdicts, fail note input, y recommend, idle and PR folds", () => {
 	const state: PaneState = {
 		selected: 0,
+		checkCursor: 0,
+		noteDraft: "",
 		showIdle: false,
 		showAllPulls: false,
 		snapshot: {
 			items: [
 				{
-					id: "s1",
+					id: "f1",
 					name: "alpha",
 					friendly: "Alpha work",
 					headline: "Alpha work",
 					cwd: "/work/a",
-					status: "working",
-					stateLabel: "working",
-					needsUser: false,
-					actionCounts: {},
-					prs: [],
-					sessionToken: "v1:kitty:k1.1:10",
-					updatedAtMs: 1000,
-					activeSubforks: 0,
-					subforks: [],
-					isFork: false,
-				},
-				{
-					id: "r2",
-					name: "beta",
-					friendly: "Beta idle",
-					headline: "Beta idle",
-					cwd: "/work/b",
-					status: "idle",
-					stateLabel: "idle",
-					needsUser: false,
+					status: "needs you",
+					stateLabel: "needs you",
+					needsUser: true,
+					ask: "Ship it?",
+					recommend: "Yes, ship it.",
 					actionCounts: {},
 					prs: [],
 					updatedAtMs: 1000,
 					activeSubforks: 0,
 					subforks: [],
+					page: {
+						page: {
+							id: "p1",
+							owner: "alpha",
+							title: "Live test",
+							blocks: [{ kind: "checklist", items: [{ id: "c1", text: "Check one" }] }],
+						},
+						answers: [],
+					},
 					isFork: true,
 				},
 			],
@@ -261,20 +301,23 @@ test("handleKey navigates, toggles idle and pulls, and triggers focus/close/quit
 		},
 	};
 
-	assert.equal(handleKey(state, "\r").type, "focus");
-	assert.equal(handleKey(state, "c").type, "close");
+	assert.deepEqual(handleKey(state, "p"), { type: "judge", pageId: "p1", itemId: "c1", verdict: "pass" });
+	assert.deepEqual(handleKey(state, "f"), { type: "none" });
+	handleKey(state, "b");
+	handleKey(state, "a");
+	handleKey(state, "d");
+	assert.deepEqual(handleKey(state, "\r"), { type: "judge", pageId: "p1", itemId: "c1", verdict: "fail", note: "bad" });
+	assert.equal(handleKey(state, "y").type, "approveAsk");
 	handleKey(state, "i");
 	assert.equal(state.showIdle, true);
-	handleKey(state, "2");
-	assert.equal(state.selected, 1);
-	handleKey(state, "p");
-	assert.equal(state.showAllPulls, true);
 	assert.equal(handleKey(state, "q").type, "quit");
 });
 
-test("renderBoard draws Claude-style rules, asks, sub-forks, pages, open pulls, and idle fold", () => {
+test("renderBoard paints Claude RGB bands, aligned columns, Goal band, live PRs, and idle fold", () => {
 	const state: PaneState = {
 		selected: 0,
+		checkCursor: 0,
+		noteDraft: "",
 		showIdle: false,
 		showAllPulls: false,
 		snapshot: {
@@ -324,15 +367,7 @@ test("renderBoard draws Claude-style rules, asks, sub-forks, pages, open pulls, 
 							id: "p1",
 							owner: "board-parity",
 							title: "Live test board",
-							blocks: [
-								{
-									kind: "checklist",
-									items: [
-										{ id: "c1", text: "Open split" },
-										{ id: "c2", text: "Toggle idle" },
-									],
-								},
-							],
+							blocks: [{ kind: "checklist", items: [{ id: "c1", text: "Open split" }, { id: "c2", text: "Toggle idle" }] }],
 						},
 						answers: [{ item: "c1", verdict: "pass" }],
 					},
@@ -361,7 +396,13 @@ test("renderBoard draws Claude-style rules, asks, sub-forks, pages, open pulls, 
 					url: "https://github.com/qol-tools/qol/pull/799",
 					number: 799,
 					repo: "qol-tools/qol",
-					sessionKey: "closed-fork",
+					title: "reopen every panel",
+					author: "kmrh47",
+					sessionKey: "window-state",
+					kind: "failing",
+					checksPassed: 2,
+					checksTotal: 3,
+					checksFailed: 1,
 					watched: false,
 					state: "open",
 				},
@@ -375,23 +416,28 @@ test("renderBoard draws Claude-style rules, asks, sub-forks, pages, open pulls, 
 		},
 	};
 
-	const frame = renderBoard(state, 80, 28);
-	const plainLines = frame.split("\n").map(stripAnsi);
-	assert.equal(plainLines.length, 28);
+	const rawFrame = renderBoard(state, 96, 30);
+	assert.match(rawFrame, /\x1b\[48;2;47;50;61m/);
+	assert.match(rawFrame, /\x1b\[48;2;26;27;32m/);
+	assert.match(rawFrame, /\x1b\[48;2;70;53;47m/);
+	const plainLines = rawFrame.split("\n").map(stripAnsi);
+	assert.equal(plainLines.length, 30);
 	const plain = plainLines.join("\n");
 
-	assert.match(plain, /BOARD-PARITY ASKS YOU/);
-	assert.match(plain, /Approve the layout\?/);
-	assert.match(plain, /recommend: Yes, ship it\./);
-	assert.match(plain, /YOUR TEST Check board pane/);
+	assert.match(plain, /Goal/);
+	assert.match(plain, /Match Claude switchboard/);
+	assert.match(plain, /Done when/);
+	assert.match(plain, /LIVE TEST BOARD/);
 	assert.match(plain, /─── writing to  ● board-parity/);
-	assert.match(plain, /now editing board\.ts/);
-	assert.match(plain, /42k/);
+	assert.match(plain, /editing board\.ts/);
+	assert.match(plain, /42k tokens/);
 	assert.match(plain, /─── forks  2/);
 	assert.match(plain, /└ ● tests/);
 	assert.match(plain, /1 idle \(i shows\)/);
 	assert.match(plain, /─── open pull requests  1/);
-	assert.match(plain, /#799 qol-tools\/qol/);
+	assert.match(plain, /1 failing/);
+	assert.match(plain, /#799 reopen every panel/);
+	assert.match(plain, /window-state/);
 	assert.match(plain, /new forks on default/);
 	assert.equal(normalizePrTag("https://github.com/org/repo/pull/88"), "#88");
 });
