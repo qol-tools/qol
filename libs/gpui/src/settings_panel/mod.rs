@@ -8,6 +8,7 @@ pub mod number_slider;
 mod object_array_row;
 mod pages;
 mod persistence;
+mod query_events;
 mod rows;
 mod stream;
 mod view;
@@ -277,6 +278,8 @@ pub struct SettingsRuntime {
     poll_interval: Duration,
     query_intervals: std::collections::HashMap<String, Duration>,
     stream_intervals: std::collections::HashMap<String, Duration>,
+    pushed_queries: std::collections::HashSet<String>,
+    event_plugin: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -655,6 +658,8 @@ impl SettingsRuntime {
             poll_interval: Duration::from_secs(2),
             query_intervals: std::collections::HashMap::new(),
             stream_intervals: std::collections::HashMap::new(),
+            pushed_queries: std::collections::HashSet::new(),
+            event_plugin: None,
         }
     }
 
@@ -664,7 +669,9 @@ impl SettingsRuntime {
 
     pub fn tray(plugin_id: impl Into<String>) -> Self {
         let plugin_id = plugin_id.into();
-        Self::tray_base(persistence::panel_base(&plugin_id))
+        let mut runtime = Self::tray_base(persistence::panel_base(&plugin_id));
+        runtime.event_plugin = Some(plugin_id);
+        runtime
     }
 
     pub fn tray_core() -> Self {
@@ -723,6 +730,11 @@ impl SettingsRuntime {
         self
     }
 
+    pub fn pushed_query(mut self, name: impl Into<String>) -> Self {
+        self.pushed_queries.insert(name.into());
+        self
+    }
+
     pub fn throttle_stream(mut self, name: impl Into<String>, interval: Duration) -> Self {
         self.stream_intervals.insert(name.into(), interval);
         self
@@ -733,6 +745,17 @@ impl SettingsRuntime {
             .get(name)
             .copied()
             .unwrap_or(self.poll_interval)
+    }
+
+    fn pushed_feed(&self, queries: &[String]) -> Option<query_events::PushedFeed> {
+        let plugin_id = self.event_plugin.as_deref()?;
+        let pushed = queries
+            .iter()
+            .map(|query| self.pushed_queries.contains(query))
+            .collect::<Vec<_>>();
+        pushed
+            .contains(&true)
+            .then(|| query_events::PushedFeed::subscribe(plugin_id, pushed))
     }
 
     fn stream_interval(&self, name: &str) -> Duration {

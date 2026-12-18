@@ -120,6 +120,10 @@ pub enum RuntimeRequest {
         plugin_id: String,
         status: serde_json::Value,
     },
+    PushQueriesChanged {
+        plugin_id: String,
+        queries: Vec<String>,
+    },
 }
 
 /// Severity of a plugin-pushed notification, mapped by the host to its own
@@ -683,6 +687,24 @@ mod tests {
             status,
             serde_json::json!({ "state": "recording", "elapsed_s": 12 })
         );
+    }
+
+    #[test]
+    fn push_queries_changed_round_trips() {
+        let request = RuntimeRequest::PushQueriesChanged {
+            plugin_id: "plugin-sound".to_string(),
+            queries: vec!["volume".to_string(), "mute_status".to_string()],
+        };
+        let wire = serde_json::to_string(&request).expect("serialize");
+        assert!(wire.contains("\"cmd\":\"push_queries_changed\""));
+
+        let RuntimeRequest::PushQueriesChanged { plugin_id, queries } =
+            serde_json::from_str(&wire).expect("deserialize")
+        else {
+            panic!("variant mismatch");
+        };
+        assert_eq!(plugin_id, "plugin-sound");
+        assert_eq!(queries, ["volume", "mute_status"]);
     }
 
     #[test]

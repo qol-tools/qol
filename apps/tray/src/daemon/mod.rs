@@ -51,6 +51,10 @@ pub enum DaemonEvent {
         plugin_id: String,
         status: serde_json::Value,
     },
+    QueriesChanged {
+        plugin_id: String,
+        queries: Vec<String>,
+    },
     ReadinessChanged {
         plugin_id: String,
         runtime_status: Option<crate::plugins::daemon_health::PluginRuntimeStatus>,
@@ -131,6 +135,18 @@ pub enum DaemonEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queries_changed_serializes_plugin_id_and_queries() {
+        let event = DaemonEvent::QueriesChanged {
+            plugin_id: "plugin-sound".to_string(),
+            queries: vec!["volume".to_string()],
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["type"], "queries_changed");
+        assert_eq!(json["plugin_id"], "plugin-sound");
+        assert_eq!(json["queries"], serde_json::json!(["volume"]));
+    }
 
     #[test]
     fn plugins_changed_serializes_with_revision() {

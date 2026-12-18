@@ -124,6 +124,7 @@ pub mod api_routes {
     pub const BUILD_INFO: &str = "/api/build-info";
     pub const AUTH_HEALTH: &str = "/api/auth/health";
     pub const CONFIG: &str = "/api/config";
+    pub const EVENTS: &str = "/api/events";
 
     pub fn shortcut(id: &str) -> String {
         format!("{SHORTCUTS}/{id}")

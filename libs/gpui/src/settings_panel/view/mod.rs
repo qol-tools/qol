@@ -78,6 +78,8 @@ type SampledQueryResults = std::sync::Arc<qol_sync::Mutex<Vec<(String, QueryResu
 const FAST_QUERY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const HIDDEN_RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const LEVEL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const PUSHED_QUERY_IDLE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+const STOP_RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const FILTER_OVERLAY_HEIGHT: f32 = super::PANEL_FILTER_HEIGHT + qol_theme::SPACE_GUTTER;
 const LIST_FIT_MIN_VISIBLE: usize = 3;
 const RAIL_CARD_OVERLAP: f32 = 98.0;
@@ -1990,12 +1992,26 @@ impl SettingsPanelView {
         executor: BackgroundExecutor,
         wake: futures::channel::mpsc::UnboundedSender<()>,
     ) {
+        let mut pushed = runtime.pushed_feed(&queries);
         let intervals = queries
             .iter()
-            .map(|query| runtime.query_interval(query))
+            .enumerate()
+            .map(|(index, query)| {
+                if pushed
+                    .as_ref()
+                    .is_some_and(|pushed| pushed.is_pushed(index))
+                {
+                    PUSHED_QUERY_IDLE
+                } else {
+                    runtime.query_interval(query)
+                }
+            })
             .collect::<Vec<_>>();
         let mut due = vec![std::time::Instant::now(); queries.len()];
         while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Some(pushed) = pushed.as_mut() {
+                pushed.drain(&queries, &mut due);
+            }
             if !visible.load(std::sync::atomic::Ordering::Relaxed) {
                 executor.timer(HIDDEN_RECHECK_INTERVAL).await;
                 continue;
@@ -2021,8 +2037,15 @@ impl SettingsPanelView {
             }
             let next_due = due.iter().min().copied().unwrap_or(started);
             let wait = next_due.saturating_duration_since(std::time::Instant::now());
-            if !wait.is_zero() {
-                executor.timer(wait).await;
+            if wait.is_zero() {
+                continue;
+            }
+            match pushed.as_mut() {
+                Some(pushed) => {
+                    let timer = executor.timer(wait.min(STOP_RECHECK_INTERVAL));
+                    pushed.wait(timer, &queries, &mut due).await;
+                }
+                None => executor.timer(wait).await,
             }
         }
     }
