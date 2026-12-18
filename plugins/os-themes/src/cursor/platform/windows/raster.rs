@@ -168,7 +168,7 @@ struct ScreenDc(HDC);
 impl ScreenDc {
     fn open() -> Option<Self> {
         let dc = unsafe { GetDC(null_mut()) };
-        (!dc.is_null()).then_some(Self(dc))
+        (!dc.is_null()).then(|| Self(dc))
     }
 }
 
