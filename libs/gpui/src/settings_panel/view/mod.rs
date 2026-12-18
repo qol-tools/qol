@@ -76,7 +76,6 @@ type QueryResult = Result<serde_json::Value, String>;
 type SampledQueryResults = std::sync::Arc<qol_sync::Mutex<Vec<(String, QueryResult)>>>;
 
 const FAST_QUERY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
-const HIDDEN_RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const LEVEL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 struct SamplerControl {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -333,7 +332,7 @@ pub(super) struct SettingsPanelView {
     motion_tick: Option<std::time::Instant>,
     sample_signal: Option<std::sync::Arc<SampleSignal>>,
     sampler_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    sampler_nudge: Option<futures::channel::mpsc::UnboundedSender<()>>,
+    sampler_nudges: Vec<futures::channel::mpsc::UnboundedSender<()>>,
     poll_visible: std::sync::Arc<std::sync::atomic::AtomicBool>,
     dismisser: SurfaceDismisser,
     kit: Kit,
@@ -580,7 +579,7 @@ impl SettingsPanelView {
             motion_tick: None,
             sample_signal: None,
             sampler_stop: None,
-            sampler_nudge: None,
+            sampler_nudges: Vec::new(),
             poll_visible: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             dismisser: dismisser.clone(),
             kit: crate::kit::kit(),
@@ -1473,10 +1472,19 @@ impl SettingsPanelView {
         self.sampler_stop = Some(stop.clone());
         let visible = self.poll_visible.clone();
         if let Some(feed) = attention {
-            self.start_attention_poll(feed, generation, stop.clone(), visible.clone(), cx);
+            let nudges = self.visibility_nudges();
+            self.start_attention_poll(feed, generation, stop.clone(), visible.clone(), nudges, cx);
         }
         if !levels.is_empty() {
-            self.start_level_poll(levels, generation, stop.clone(), visible.clone(), cx);
+            let nudges = self.visibility_nudges();
+            self.start_level_poll(
+                levels,
+                generation,
+                stop.clone(),
+                visible.clone(),
+                nudges,
+                cx,
+            );
         }
         if self.runtime_queries.is_empty() {
             return;
@@ -1502,8 +1510,7 @@ impl SettingsPanelView {
             });
         }
         let (wake_tx, mut wake_rx) = futures::channel::mpsc::unbounded::<()>();
-        let (nudge_tx, nudges) = futures::channel::mpsc::unbounded::<()>();
-        self.sampler_nudge = Some(nudge_tx);
+        let nudges = self.visibility_nudges();
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut async_cx = cx.clone();
             async move {
@@ -1553,12 +1560,19 @@ impl SettingsPanelView {
         .detach();
     }
 
+    fn visibility_nudges(&mut self) -> futures::channel::mpsc::UnboundedReceiver<()> {
+        let (nudge, nudges) = futures::channel::mpsc::unbounded::<()>();
+        self.sampler_nudges.push(nudge);
+        nudges
+    }
+
     fn start_attention_poll(
         &mut self,
         feed: AttentionFeed,
         generation: u64,
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
         visible: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        mut nudges: futures::channel::mpsc::UnboundedReceiver<()>,
         cx: &mut Context<Self>,
     ) {
         let interval = feed.runtime.poll_interval;
@@ -1570,10 +1584,9 @@ impl SettingsPanelView {
                         break;
                     }
                     if !visible.load(std::sync::atomic::Ordering::Relaxed) {
-                        async_cx
-                            .background_executor()
-                            .timer(HIDDEN_RECHECK_INTERVAL)
-                            .await;
+                        if nudges.next().await.is_none() {
+                            break;
+                        }
                         continue;
                     }
                     let runtime = feed.runtime.clone();
@@ -1602,15 +1615,13 @@ impl SettingsPanelView {
         .detach();
     }
 
-    /// Polls the page's level queries every `LEVEL_POLL_INTERVAL`, apart from
-    /// the contract-cadence poller. It shares that poller's generation and stop
-    /// flag, so hiding the page, switching source or closing the panel ends it.
     fn start_level_poll(
         &mut self,
         queries: Vec<String>,
         generation: u64,
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
         visible: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        mut nudges: futures::channel::mpsc::UnboundedReceiver<()>,
         cx: &mut Context<Self>,
     ) {
         let source = self.materialized_source;
@@ -1622,28 +1633,32 @@ impl SettingsPanelView {
                     if stop.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }
-                    if visible.load(std::sync::atomic::Ordering::Relaxed) {
-                        for query in &queries {
-                            let runtime = runtime.clone();
-                            let name = query.clone();
-                            let result = async_cx
-                                .background_spawn(async move { runtime.query(&name) })
-                                .await;
-                            let applied = this
-                                .update(&mut async_cx, |this, cx| {
-                                    if this.runtime_poll_generation != generation {
-                                        return false;
-                                    }
-                                    let rows = &mut this.root_mut().rows;
-                                    if apply_level_query(rows, source, query, &result) {
-                                        cx.notify();
-                                    }
-                                    true
-                                })
-                                .unwrap_or(false);
-                            if !applied {
-                                return;
-                            }
+                    if !visible.load(std::sync::atomic::Ordering::Relaxed) {
+                        if nudges.next().await.is_none() {
+                            return;
+                        }
+                        continue;
+                    }
+                    for query in &queries {
+                        let runtime = runtime.clone();
+                        let name = query.clone();
+                        let result = async_cx
+                            .background_spawn(async move { runtime.query(&name) })
+                            .await;
+                        let applied = this
+                            .update(&mut async_cx, |this, cx| {
+                                if this.runtime_poll_generation != generation {
+                                    return false;
+                                }
+                                let rows = &mut this.root_mut().rows;
+                                if apply_level_query(rows, source, query, &result) {
+                                    cx.notify();
+                                }
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !applied {
+                            return;
                         }
                     }
                     async_cx
@@ -1962,7 +1977,7 @@ impl SettingsPanelView {
         if let Some(stop) = self.sampler_stop.take() {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        self.sampler_nudge = None;
+        self.sampler_nudges.clear();
         if let Some(signal) = self.sample_signal.take() {
             signal.stop();
         }
@@ -4421,7 +4436,7 @@ impl Render for SettingsPanelView {
             .poll_visible
             .swap(active, std::sync::atomic::Ordering::Relaxed);
         if was_active != active {
-            if let Some(nudge) = self.sampler_nudge.as_ref() {
+            for nudge in &self.sampler_nudges {
                 let _ = nudge.unbounded_send(());
             }
         }
