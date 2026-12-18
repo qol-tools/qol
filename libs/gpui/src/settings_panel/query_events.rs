@@ -8,11 +8,9 @@ use qol_sync::Mutex;
 
 const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 const STREAM_IDLE_LIMIT: Duration = Duration::from_secs(45);
-const QUERIES_CHANGED: &str = "queries_changed";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum QueryEvent {
-    Opened,
+    Resync,
     Changed(Vec<String>),
 }
 
@@ -53,14 +51,18 @@ fn listen() {
             qol_conventions::api_routes::EVENTS,
             || {
                 warned = false;
-                broadcast(|_| Some(QueryEvent::Opened));
+                broadcast(|_| Some(QueryEvent::Resync));
             },
             |data| {
-                if let Some((plugin_id, queries)) = queries_changed(data) {
-                    broadcast(|subscriber| {
-                        (subscriber.plugin_id == plugin_id)
-                            .then(|| QueryEvent::Changed(queries.clone()))
-                    });
+                match tray_event(data) {
+                    Some(TrayEvent::QueriesChanged { plugin_id, queries }) => {
+                        broadcast(|subscriber| {
+                            (subscriber.plugin_id == plugin_id)
+                                .then(|| QueryEvent::Changed(queries.clone()))
+                        });
+                    }
+                    Some(TrayEvent::Lagged) => broadcast(|_| Some(QueryEvent::Resync)),
+                    None => {}
                 }
                 true
             },
@@ -84,7 +86,16 @@ fn broadcast(event_for: impl Fn(&Subscriber) -> Option<QueryEvent>) {
         });
 }
 
-fn queries_changed(data: &str) -> Option<(String, Vec<String>)> {
+#[derive(Debug, PartialEq, Eq)]
+enum TrayEvent {
+    QueriesChanged {
+        plugin_id: String,
+        queries: Vec<String>,
+    },
+    Lagged,
+}
+
+fn tray_event(data: &str) -> Option<TrayEvent> {
     #[derive(serde::Deserialize)]
     struct Event {
         #[serde(rename = "type")]
@@ -95,7 +106,14 @@ fn queries_changed(data: &str) -> Option<(String, Vec<String>)> {
         queries: Vec<String>,
     }
     let event: Event = serde_json::from_str(data).ok()?;
-    (event.kind == QUERIES_CHANGED).then_some((event.plugin_id, event.queries))
+    match event.kind.as_str() {
+        qol_conventions::tray_events::QUERIES_CHANGED => Some(TrayEvent::QueriesChanged {
+            plugin_id: event.plugin_id,
+            queries: event.queries,
+        }),
+        qol_conventions::tray_events::EVENTS_LAGGED => Some(TrayEvent::Lagged),
+        _ => None,
+    }
 }
 
 pub(super) struct PushedFeed {
@@ -162,11 +180,11 @@ impl PushedQueries {
 
     fn mark_due(&self, event: &QueryEvent, queries: &[String], due: &mut [Instant], now: Instant) {
         for (index, (query, slot)) in queries.iter().zip(due.iter_mut()).enumerate() {
-            let named = match event {
-                QueryEvent::Opened => true,
+            let due_now = match event {
+                QueryEvent::Resync => self.is_pushed(index),
                 QueryEvent::Changed(names) => names.iter().any(|name| name == query),
             };
-            if named && self.is_pushed(index) {
+            if due_now {
                 *slot = now;
             }
         }
@@ -178,11 +196,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_queries_changed_event_is_read_as_one() {
+    fn tray_events_read_as_changed_queries_or_a_lag() {
         let cases = [
             (
                 r#"{"type":"queries_changed","plugin_id":"plugin-sound","queries":["volume"]}"#,
-                Some(("plugin-sound".to_string(), vec!["volume".to_string()])),
+                Some(TrayEvent::QueriesChanged {
+                    plugin_id: "plugin-sound".to_string(),
+                    queries: vec!["volume".to_string()],
+                }),
+            ),
+            (
+                r#"{"type":"events_lagged","skipped":3}"#,
+                Some(TrayEvent::Lagged),
             ),
             (
                 r#"{"type":"status_changed","plugin_id":"plugin-sound","status":{}}"#,
@@ -191,12 +216,12 @@ mod tests {
             ("not json", None),
         ];
         for (data, expected) in cases {
-            assert_eq!(queries_changed(data), expected, "{data}");
+            assert_eq!(tray_event(data), expected, "{data}");
         }
     }
 
     #[test]
-    fn a_push_makes_only_the_named_pushed_queries_due() {
+    fn a_push_makes_its_named_queries_due_and_a_resync_every_pushed_one() {
         let queries = ["volume", "outputs", "mute_status"].map(String::from);
         let pushed = PushedQueries::new(vec![true, false, true]);
         let now = Instant::now();
@@ -209,10 +234,10 @@ mod tests {
             &mut due,
             now,
         );
-        assert_eq!(due, [now, later, later]);
+        assert_eq!(due, [now, now, later]);
 
         let mut due = [later; 3];
-        pushed.mark_due(&QueryEvent::Opened, &queries, &mut due, now);
+        pushed.mark_due(&QueryEvent::Resync, &queries, &mut due, now);
         assert_eq!(due, [now, later, now]);
     }
 }

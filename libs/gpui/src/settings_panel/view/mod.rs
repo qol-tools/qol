@@ -1995,17 +1995,7 @@ impl SettingsPanelView {
         let mut pushed = runtime.pushed_feed(&queries);
         let intervals = queries
             .iter()
-            .enumerate()
-            .map(|(index, query)| {
-                if pushed
-                    .as_ref()
-                    .is_some_and(|pushed| pushed.is_pushed(index))
-                {
-                    PUSHED_QUERY_IDLE
-                } else {
-                    runtime.query_interval(query)
-                }
-            })
+            .map(|query| runtime.query_interval(query))
             .collect::<Vec<_>>();
         let mut due = vec![std::time::Instant::now(); queries.len()];
         while !stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -2020,8 +2010,18 @@ impl SettingsPanelView {
             let mut fresh = Vec::new();
             for (index, query) in queries.iter().enumerate() {
                 if due[index] <= started {
-                    fresh.push((query.clone(), runtime.query(query)));
-                    due[index] = started + intervals[index];
+                    let result = runtime.query(query);
+                    let waits_for_push = result.is_ok()
+                        && pushed
+                            .as_ref()
+                            .is_some_and(|pushed| pushed.is_pushed(index));
+                    due[index] = started
+                        + if waits_for_push {
+                            PUSHED_QUERY_IDLE
+                        } else {
+                            intervals[index]
+                        };
+                    fresh.push((query.clone(), result));
                 }
             }
             let sampled = !fresh.is_empty();

@@ -117,6 +117,11 @@ pub mod core_queries {
     pub const PLUGINS: &str = "plugins";
 }
 
+pub mod tray_events {
+    pub const QUERIES_CHANGED: &str = "queries_changed";
+    pub const EVENTS_LAGGED: &str = "events_lagged";
+}
+
 pub mod api_routes {
     pub const HOTKEYS: &str = "/api/hotkeys";
     pub const HOTKEY_ERRORS: &str = "/api/hotkeys/errors";
