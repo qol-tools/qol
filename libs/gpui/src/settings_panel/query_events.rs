@@ -147,24 +147,13 @@ impl PushedFeed {
         }
     }
 
-    pub(super) async fn wait(
-        &mut self,
-        timer: impl std::future::Future<Output = ()>,
-        queries: &[String],
-        due: &mut [Instant],
-    ) {
+    pub(super) async fn next(&mut self, queries: &[String], due: &mut [Instant]) {
         let Some(events) = self.events.as_mut() else {
-            timer.await;
-            return;
+            return futures::future::pending().await;
         };
-        let timer = futures::FutureExt::fuse(timer);
-        futures::pin_mut!(timer);
-        futures::select_biased! {
-            event = events.next() => match event {
-                Some(event) => self.pushed.mark_due(&event, queries, due, Instant::now()),
-                None => self.events = None,
-            },
-            () = timer => {}
+        match events.next().await {
+            Some(event) => self.pushed.mark_due(&event, queries, due, Instant::now()),
+            None => self.events = None,
         }
     }
 }
