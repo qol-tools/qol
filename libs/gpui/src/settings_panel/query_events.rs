@@ -133,6 +133,10 @@ impl PushedFeed {
         self.events.is_some() && self.pushed.is_pushed(index)
     }
 
+    pub(super) fn take_woken(&mut self, index: usize) -> bool {
+        self.pushed.woken.get_mut(index).is_some_and(std::mem::take)
+    }
+
     pub(super) fn drain(&mut self, queries: &[String], due: &mut [Instant]) {
         while let Some(events) = self.events.as_mut() {
             match events.try_recv() {
@@ -167,18 +171,26 @@ impl PushedFeed {
 
 struct PushedQueries {
     pushed: Vec<bool>,
+    woken: Vec<bool>,
 }
 
 impl PushedQueries {
     fn new(pushed: Vec<bool>) -> Self {
-        Self { pushed }
+        let woken = vec![false; pushed.len()];
+        Self { pushed, woken }
     }
 
     fn is_pushed(&self, index: usize) -> bool {
         self.pushed.get(index).copied().unwrap_or(false)
     }
 
-    fn mark_due(&self, event: &QueryEvent, queries: &[String], due: &mut [Instant], now: Instant) {
+    fn mark_due(
+        &mut self,
+        event: &QueryEvent,
+        queries: &[String],
+        due: &mut [Instant],
+        now: Instant,
+    ) {
         for (index, (query, slot)) in queries.iter().zip(due.iter_mut()).enumerate() {
             let due_now = match event {
                 QueryEvent::Resync => self.is_pushed(index),
@@ -186,6 +198,9 @@ impl PushedQueries {
             };
             if due_now {
                 *slot = now;
+                if let Some(woken) = self.woken.get_mut(index) {
+                    *woken = true;
+                }
             }
         }
     }
@@ -223,7 +238,7 @@ mod tests {
     #[test]
     fn a_push_makes_its_named_queries_due_and_a_resync_every_pushed_one() {
         let queries = ["volume", "outputs", "mute_status"].map(String::from);
-        let pushed = PushedQueries::new(vec![true, false, true]);
+        let mut pushed = PushedQueries::new(vec![true, false, true]);
         let now = Instant::now();
         let later = now + Duration::from_secs(60);
 
@@ -235,9 +250,12 @@ mod tests {
             now,
         );
         assert_eq!(due, [now, now, later]);
+        assert_eq!(pushed.woken, [true, true, false]);
+        pushed.woken = vec![false; 3];
 
         let mut due = [later; 3];
         pushed.mark_due(&QueryEvent::Resync, &queries, &mut due, now);
         assert_eq!(due, [now, later, now]);
+        assert_eq!(pushed.woken, [true, false, true]);
     }
 }

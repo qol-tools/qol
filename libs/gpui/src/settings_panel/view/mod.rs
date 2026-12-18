@@ -2002,14 +2002,18 @@ impl SettingsPanelView {
             if let Some(pushed) = pushed.as_mut() {
                 pushed.drain(&queries, &mut due);
             }
-            if !visible.load(std::sync::atomic::Ordering::Relaxed) {
+            let shown = visible.load(std::sync::atomic::Ordering::Relaxed);
+            if !shown && pushed.is_none() {
                 executor.timer(HIDDEN_RECHECK_INTERVAL).await;
                 continue;
             }
             let started = std::time::Instant::now();
             let mut fresh = Vec::new();
             for (index, query) in queries.iter().enumerate() {
-                if due[index] <= started {
+                let woken = pushed
+                    .as_mut()
+                    .is_some_and(|pushed| pushed.take_woken(index));
+                if due[index] <= started && (shown || woken) {
                     let result = runtime.query(query);
                     let waits_for_push = result.is_ok()
                         && pushed
@@ -2036,7 +2040,11 @@ impl SettingsPanelView {
                 let _ = wake.unbounded_send(());
             }
             let next_due = due.iter().min().copied().unwrap_or(started);
-            let wait = next_due.saturating_duration_since(std::time::Instant::now());
+            let wait = if shown {
+                next_due.saturating_duration_since(std::time::Instant::now())
+            } else {
+                STOP_RECHECK_INTERVAL
+            };
             if wait.is_zero() {
                 continue;
             }
