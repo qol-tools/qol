@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { afterSpace, backAtRestart, closeQuestion, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
+import { afterSpace, asTyped, backAtRestart, closeQuestion, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -4097,6 +4097,42 @@ test('a bare fork key makes that fork current and lets esc on an empty prompt le
   expect((await typed($, 'hello')).drop).toContain('→ asking-fork')
 })
 
+test('asTyped gives a prompt the engine trimmed the leading spaces of the draft Enter took, and leaves every other prompt as sent', () => {
+  expect(asTyped('asking-fork', ' asking-fork')).toBe(' asking-fork')
+  expect(asTyped('asking-fork hi', '  asking-fork hi  ')).toBe('  asking-fork hi')
+  expect(asTyped('asking-fork', 'asking-fork')).toBe('asking-fork')
+  expect(asTyped(' asking-fork', ' asking-fork')).toBe(' asking-fork')
+  expect(asTyped('asking-fork', ' other-fork')).toBe('asking-fork')
+  expect(asTyped('asking-fork', '')).toBe('asking-fork')
+})
+
+test('a fork name typed after a space over a running turn, which the engine hands over trimmed, still switches to that fork or sends to it', async ($, on) => {
+  const sent: any[] = []
+  engine(on, sent)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await typed($, 'qols board')
+  const overTurn = async (box: string) => {
+    await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: box })
+    await $.prompt.change({ origin: { kind: 'clear' }, text: '', cursor: 0 })
+    const result = await $.prompt.submit({ text: box.trim(), wait: false, origin: { kind: 'composer' }, turnId: 'turn-1' })
+    if (typeof result?.drop === 'string' && result.drop.startsWith('→ ')) await delivered()
+    return result
+  }
+  expect((await overTurn('asking-fork')).text).toBe('asking-fork')
+  expect((await overTurn(' asking-fork')).drop).toContain('Writing to asking-fork')
+  sent.length = 0
+  expect((await overTurn(' asking-fork how is it going')).drop).toBe('→ asking-fork')
+  expect(sent.map(one => typedByUser(one.text))).toEqual(['how is it going'])
+})
+
 test('enter on the start of a fork key, as when it overtakes the tab that would complete it, goes to that fork and sends nothing', async ($, on) => {
   const sent: any[] = []
   engine(on, sent)
@@ -6192,6 +6228,7 @@ const closeBoard = (on: any, replies: unknown[]) => {
     const [question] = e.questions ?? []
     asked.push(`${question?.header}: ${question?.question} [${question?.options.map(option => option.label).join(' | ')}]`)
     const reply = await replies.shift()
+    if (reply instanceof Error) throw reply
     return typeof reply === 'string' ? { result: { answers: { [question?.question ?? '']: reply } } } : { result: 'dismissed' }
   })
   const closed = () => ((store.get('board:switchboard-session') as { agentId: string; isClosed?: boolean }[] | undefined) ?? []).filter(row => row.isClosed === true).map(row => row.agentId).sort()
@@ -6212,16 +6249,18 @@ const closeForks = async ($: any) => {
   await settle()
 }
 
-test('fork_close asks the user who wants which fork closed, with its sub-forks and what is still busy, and closes it only on Close it', async ($, on) => {
-  const replies: unknown[] = ['Keep it open', 'wait for the merge', undefined, 'Close it']
+test('fork_close asks the user who wants which fork closed, with its sub-forks and what is still busy, closes it only on Close it, and says why when the dialog cannot be shown', async ($, on) => {
+  const replies: unknown[] = ['Keep it open', 'wait for the merge', undefined, new Error('$.tool.call: no tool named "AskUserQuestion" in this session'), 'Close it']
   const { stops, asked, calls, closed } = closeBoard(on, replies)
   await closeForks($)
   const ask = async (agentId?: string) => String((await $.tool.call({ tool: CLOSE_TOOL, fork: 'parent-fork', ...(agentId === undefined ? {} : { agentId }) } as any)).result)
   expect(await ask('o1')).toBe('The user keeps parent-fork open. Call fork_close for it again only when they tell you to close it.')
   expect(await ask('o1')).toBe('The user did not approve, so parent-fork stays open. They answered: wait for the merge')
   expect(await ask('o1')).toBe('The user gave no answer, so parent-fork stays open. Call fork_close for it again only when they tell you to close it.')
+  const unasked = await ask('o1')
+  expect(unasked).toMatch(/^The dialog could not be shown, so the user was not asked and parent-fork stays open: \S.*\. Tell the user that, and that ctrl\+x ctrl\+x closes the fork in view\.$/)
   const fromFork = 'Close fork: other-fork asks to close parent-fork and its 3 sub-forks. parent-fork-helper-fork is still working. Close them? [Keep it open | Close it]'
-  expect(asked).toEqual([fromFork, fromFork, fromFork])
+  expect(asked).toEqual([fromFork, fromFork, fromFork, fromFork])
   expect(stops).toEqual([])
   expect(closed()).toEqual([])
   expect(await ask()).toBe('The user approved it. Closed parent-fork and its 3 sub-forks. Their rows in the agent list turn red until Claude Code drops them, within half a minute.')
@@ -7161,7 +7200,8 @@ const pagesBoard = (on: any, sent: any[], page: any, isClearRefused = false, ans
   const opens: { id: string; focus?: true }[] = []
   const live = { page, set_ms: 1, updated_ms: 1, answers: [] as any[] }
   let listing = [{ name: `${page.id}.json`, kind: 'file', size: 1, mtimeMs: 1, isLink: false }]
-  engine(on, sent, [], [], new Map(), answer, undefined, undefined, undefined, opens)
+  const store = new Map<string, unknown>()
+  engine(on, sent, [], [], store, answer, undefined, undefined, undefined, opens)
   on('env.get', (_: unknown, e: { name: string }) => ({
     value: e.name === 'QOL_CLI_SESSIONS' ? '/bin/qol-cli-sessions' : e.name === 'QOL_SWITCHBOARD_PAGES' ? '/data/pages' : undefined,
   }))
@@ -7187,7 +7227,7 @@ const pagesBoard = (on: any, sent: any[], page: any, isClearRefused = false, ans
     live.answers = []
     listing = [{ ...listing[0]!, size: listing[0]!.size + 1 }]
   }
-  return Object.assign(runs, { refile, opens })
+  return Object.assign(runs, { refile, opens, store })
 }
 
 test('a page taller than the pane scrolls in the area above the session in view, and the fork rows stay drawn under it', async ($, on) => {
@@ -7352,6 +7392,33 @@ test('a held fail note goes with the next message typed to its fork, stays held 
   sent.length = 0
   await typed($, ' t6-fork last one')
   expect(sent.some(one => String(one.text).includes('the grip floats'))).toBe(false)
+})
+
+test('a message sent with a held fail note is logged as sent with that note, so the conversation shows it once and not again without the note', async ($, on) => {
+  const sent: any[] = []
+  const { store } = pagesBoard(on, sent, testPage('t8-fork'))
+  on('clock.after', () => ({ value: undefined }))
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: 'On it.' }] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 't8', 't8-fork: a fork')
+  await settle()
+  await refreshPages($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, view: { agentId: 't8' } } })
+  await ui.press({ key: 'verdict-fail' })
+  await ui.input({ key: 'note', text: 'the light is off', kind: 'submit' })
+  await settle()
+  await ui.unmount()
+  await (await $.ui.mount({ ...PANE, surface: 'terminal' })).unmount()
+  await typed($, ' t8-fork how is it going')
+  await settle()
+  const said = 'how is it going\n\nRetail test: check hip failed (Hip light): the light is off'
+  expect(typedByUser(sent.at(-1).text)).toBe(said)
+  const logged = store.get('sent:t8-fork') as { text: string; anchor: string }[]
+  expect(logged).toEqual([{ text: said, anchor: 'On it.' }])
+  const rows = recentWords([{ role: 'assistant', text: 'On it.' }, { role: 'user', text: sent.at(-1).text }], Infinity)
+  expect(rows).toEqual([{ isUser: false, text: 'On it.' }, { isUser: true, text: said }])
+  expect(withSent(rows, logged)).toEqual(rows)
+  expect(withSent(rows, [{ text: 'how is it going', anchor: 'On it.' }])).toHaveLength(3)
 })
 
 test('a held fail note goes with a prompt typed in its fork\'s own view, and only once', async ($, on) => {

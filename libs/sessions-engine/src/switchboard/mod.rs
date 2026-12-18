@@ -1093,6 +1093,36 @@ fn resolve_program_in_env(program: &str, env: &[(String, String)]) -> PathBuf {
     candidate.to_path_buf()
 }
 
+fn here_result(ran: Option<u8>) -> Result<Vec<String>> {
+    match ran {
+        None => bail!("a switchboard is already live, so this window started nothing"),
+        Some(0) => Ok(Vec::new()),
+        Some(code) => bail!("the switchboard exited {code}"),
+    }
+}
+
+fn choose_here(
+    default_harness: &'static dyn SwitchboardHarness,
+    parsed: &SwitchboardArgs,
+    warn: &mut dyn FnMut(String),
+) -> Result<Vec<String>> {
+    let mut offered = default_harness;
+    let mut notice: Option<String> = None;
+    loop {
+        let Some(chosen) = chooser::choose_harness(offered, notice.as_deref())? else {
+            return Ok(Vec::new());
+        };
+        let profile = resolve_profile_for_launch(chosen, &parsed.profile(), parsed.model.is_some());
+        match here_with(chosen, &profile, warn) {
+            Ok(ran) => return here_result(ran),
+            Err(error) => {
+                notice = Some(chooser::launch_failure(chosen.id(), &error));
+                offered = chosen;
+            }
+        }
+    }
+}
+
 pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec<String>> {
     if let Some((hook, rest)) = args.split_first() {
         if hook == HOOK {
@@ -1121,20 +1151,12 @@ pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec
         return Ok(vec![help_with(default_harness)]);
     }
     if parsed.here {
-        let chosen = if parsed.choose {
-            match chooser::choose_harness(default_harness)? {
-                Some(harness) => harness,
-                None => return Ok(Vec::new()),
-            }
-        } else {
-            default_harness
-        };
-        let profile = resolve_profile_for_launch(chosen, &parsed.profile(), parsed.model.is_some());
-        return match here_with(chosen, &profile, warn)? {
-            None => bail!("a switchboard is already live, so this window started nothing"),
-            Some(0) => Ok(Vec::new()),
-            Some(code) => bail!("the switchboard exited {code}"),
-        };
+        if parsed.choose {
+            return choose_here(default_harness, &parsed, warn);
+        }
+        let profile =
+            resolve_profile_for_launch(default_harness, &parsed.profile(), parsed.model.is_some());
+        return here_result(here_with(default_harness, &profile, warn)?);
     }
     let outcome = open_resolved(
         &parsed.profile(),

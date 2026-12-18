@@ -65,6 +65,7 @@ const CLOSE_YES = 'Close it'
 const CLOSE_NO = 'Keep it open'
 const CLOSE_HEADER = 'Close fork'
 const CLOSE_ANSWER_TEXT = 300
+const CLOSE_UNANSWERED = /\$\.ui\.ask: no answer/
 const RESUME_TIMEOUT_MS = 60_000
 const RECORD_TIMEOUT_MS = 20_000
 const BACKFILL_MAX = 25
@@ -462,6 +463,24 @@ const clearSent = ($: EngineInterface, dropped: string): void => {
 
 const isHeldSend = (text: string): boolean => heldBox !== undefined && sends.has(heldBox) && heldBox(text) === ''
 
+let boxDraft = ''
+let takenDraft = ''
+
+const boxNow = (text: string, isTaken = false): void => {
+  if (isTaken) takenDraft = boxDraft
+  boxDraft = text
+}
+
+export const asTyped = (sent: string, taken: string): string => {
+  const lead = LEADING_SPACES.exec(taken)?.[0]
+  return lead === undefined || LEADING_SPACES.test(sent) || typedSince(sent)(taken) !== '' ? sent : `${lead}${sent}`
+}
+
+const typedText = (e: { text: string; origin: { kind: string } }): string => {
+  const taken = takenDraft
+  takenDraft = ''
+  return e.origin.kind === 'composer' ? asTyped(e.text, taken) : e.text
+}
 
 const clearTypedToggle = ($: EngineInterface): void => clearBox($, text => (TYPED_TOGGLE.test(text) ? '' : undefined))
 
@@ -3708,9 +3727,12 @@ const askToClose = async ($: EngineInterface, callerId: string | undefined, want
   closeAsks.add(agentId)
   const answer = await $.ui
     .ask(closeQuestion(caller === undefined ? undefined : keyName(caller.name), name, subs.length, busy), { options: [CLOSE_NO, CLOSE_YES], header: CLOSE_HEADER })
-    .catch(() => undefined)
+    .catch((error: unknown) => ({ unasked: error instanceof Error ? error.message : String(error) }))
     .finally(() => closeAsks.delete(agentId))
-  if (answer === undefined) return { result: `The user gave no answer, so ${name} stays open. Call fork_close for it again only when they tell you to close it.` }
+  if (typeof answer !== 'string') {
+    if (CLOSE_UNANSWERED.test(answer.unasked)) return { result: `The user gave no answer, so ${name} stays open. Call fork_close for it again only when they tell you to close it.` }
+    return { result: `The dialog could not be shown, so the user was not asked and ${name} stays open: ${clip(oneLine(answer.unasked), CLOSE_ANSWER_TEXT)}. Tell the user that, and that ctrl+x ctrl+x closes the fork in view.` }
+  }
   if (answer === CLOSE_NO) return { result: `The user keeps ${name} open. Call fork_close for it again only when they tell you to close it.` }
   if (answer !== CLOSE_YES) return { result: `The user did not approve, so ${name} stays open. They answered: ${clip(oneLine(answer), CLOSE_ANSWER_TEXT)}` }
   const later = await boardNow($)
@@ -4572,10 +4594,11 @@ const sendTyped = async ($: EngineInterface, at: Typed, isMain: boolean): Promis
     if ((await read($, freshReply)) === at.entry.agentId) await update($, freshReply, () => '')
     const fetched = await messagesOf($, at.entry.agentId)
     const before = recentWords(fetched ?? [], Infinity)
-    const noted = noteSent(at.entry.agentId, clipSaid(plainText(at.message)), before, await $.clock.now())
-    const note = { text: noted.text, anchor: [...before].reverse().find(row => !row.isUser)?.text ?? '' }
     const key = keyOf(at.entry)
     const taken = await takeHeld($, key)
+    forget = () => void holdAgain($, taken).catch(() => {})
+    const noted = noteSent(at.entry.agentId, clipSaid(plainText(withHeld(at.message, taken))), before, await $.clock.now())
+    const note = { text: noted.text, anchor: [...before].reverse().find(row => !row.isUser)?.text ?? '' }
     forget = () => {
       forgetSent(at.entry.agentId, noted)
       void forgetSentLog($, key, note).catch(() => {})
@@ -5300,7 +5323,7 @@ export const register: Register = on => {
         $.tool.register({
         name: CLOSE_TOOL,
         description:
-          "Asks the user to close one open fork and closes it only when they approve. A dialog in the switchboard window names who asks, the fork, how many sub-forks it started and which of them still work or watch a pull request, with the choices Keep it open, which comes first, and Close it. Close it closes the fork with the sub-forks it started, also while they work: each leaves the fork board and, within half a minute, the agent list, and its session record is marked done. Any other answer, a dismissed dialog and a run with nobody to ask leave it open, and the reply says which and carries words the user typed instead of a choice. The call waits for the answer. The switchboard and every fork may call it, a fork also for itself, but only after the user said to close that fork: never on your own judgment, such as after a merge, and never again for a fork the user kept open until they say so. It closes no terminal session (the switchboard closes those with session_close). Refused when no open fork has that key-name, while the user is already being asked about that fork, and for a caller that is neither the switchboard nor a fork on the board.",
+          "Asks the user to close one open fork and closes it only when they approve. A dialog in the switchboard window names who asks, the fork, how many sub-forks it started and which of them still work or watch a pull request, with the choices Keep it open, which comes first, and Close it. Close it closes the fork with the sub-forks it started, also while they work: each leaves the fork board and, within half a minute, the agent list, and its session record is marked done. Any other answer, a dismissed dialog, a dialog that cannot be shown and a run with nobody to ask leave it open, and the reply says which, with the reason or the words the user typed instead of a choice. The call waits for the answer. The switchboard and every fork may call it, a fork also for itself, but only after the user said to close that fork: never on your own judgment, such as after a merge, and never again for a fork the user kept open until they say so. It closes no terminal session (the switchboard closes those with session_close). Refused when no open fork has that key-name, while the user is already being asked about that fork, and for a caller that is neither the switchboard nor a fork on the board.",
         inputSchema: {
           type: 'object',
           properties: { fork: { type: 'string', description: "The key-name of the open fork to close, as fork_board lists it, or its agent id; your own key-name closes you." } },
@@ -5631,7 +5654,7 @@ export const register: Register = on => {
     if (isHeldSend(e.text)) return dropAs(HELD_SENT)
     await clearHookSaid($).catch(() => undefined)
     const viewing = viewedFork
-    const command = afterSpace(e.text)
+    const command = afterSpace(typedText(e))
     if (command !== undefined && TYPED_SB.test(command)) {
       if (tree.commands.length === 0) await loadTree($)
       const at = sbAt(tree.commands, `${command.trim()} `)
@@ -5738,6 +5761,7 @@ export const register: Register = on => {
         const sb = sbTab(one.commands, e.text, e.key?.shift === true ? -1 : 1, one.lead)
         if (sb === undefined) continue
         const hint = sbHint(one.commands, sb, sb.length, one.lead)
+        boxNow(sb)
         return { text: sb, cursor: sb.length, decorations: hint === undefined ? [] : [hint] }
       }
       const list = await boardNow($)
@@ -5750,10 +5774,12 @@ export const register: Register = on => {
         const coming = nextKey(list, key, e.key?.shift === true ? -1 : 1)
         const upcoming = reachable(list).find(entry => keyOf(entry) === coming)
         if (upcoming !== undefined) warmSaid($, upcoming.agentId)
+        boxNow(` ${key} `)
         return { text: ` ${key} `, cursor: key.length + 2, decorations: [{ start: 1, end: key.length + 1, bold: true }] }
       }
     }
     const after = await next(e)
+    boxNow(after.text)
     try {
       for (const one of await treesAt($, after.text)) {
         const hint = sbHint(one.commands, after.text, after.cursor, one.lead)
@@ -5781,6 +5807,7 @@ export const register: Register = on => {
 
   on('prompt.change', async ($, e, next) => {
     const after = await next(e)
+    boxNow(e.text, e.origin.kind === 'clear')
     try {
       if (e.origin.kind === 'engine') await clearPutBack($, e.text)
       if (viewedFork === undefined) await writeToTyped($, typedTarget(await boardNow($), e.text))

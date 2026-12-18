@@ -15,6 +15,7 @@ pub(super) const AGENT: &str = "switchboard";
 const CLAUDE: &str = "claude";
 pub(super) const CLAUDE_FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
 const SESSIONS_TOOLS: &str = "mcp__sessions__*";
+const ASK_TOOL: &str = "AskUserQuestion";
 pub(super) const REVIEW_LANES: [&str; 14] = [
     "qol-code-review:correctness-reviewer",
     "qol-code-review:security-reviewer",
@@ -184,6 +185,7 @@ fn definitions(fork: &ForkAgent) -> Map<String, Value> {
             "SendMessage",
             "TaskStop",
             "ToolSearch",
+            ASK_TOOL,
             SESSIONS_TOOLS,
             BOARD_TOOL,
             RESUME_TOOL,
@@ -510,6 +512,7 @@ mod tests {
                 "SendMessage",
                 "TaskStop",
                 "ToolSearch",
+                "AskUserQuestion",
                 "mcp__sessions__*",
                 "mcp__qol-switchboard__fork_board",
                 "mcp__qol-switchboard__resume_session",
@@ -549,7 +552,7 @@ mod tests {
             "{lead}"
         );
         assert!(
-            lead.contains(&format!("\ntools: [\"{}\",\"SendMessage\",\"TaskStop\",\"ToolSearch\",\"mcp__sessions__*\",\"mcp__qol-switchboard__fork_board\",\"mcp__qol-switchboard__resume_session\",\"mcp__qol-switchboard__fork_accounts\",\"mcp__qol-switchboard__fork_close\"]\n", agent_tool_for_forks())),
+            lead.contains(&format!("\ntools: [\"{}\",\"SendMessage\",\"TaskStop\",\"ToolSearch\",\"AskUserQuestion\",\"mcp__sessions__*\",\"mcp__qol-switchboard__fork_board\",\"mcp__qol-switchboard__resume_session\",\"mcp__qol-switchboard__fork_accounts\",\"mcp__qol-switchboard__fork_close\"]\n", agent_tool_for_forks())),
             "{lead}"
         );
         assert!(!lead.contains("prompt:"), "{lead}");
