@@ -30,6 +30,8 @@ fn state(key: &str, open: bool) -> WindowState {
         default_placement: MonitorPlacement::center().memory_label(),
         reopen: None,
         user_sized: false,
+        mode: WindowMode::Windowed,
+        view: None,
     }
 }
 
@@ -72,12 +74,15 @@ fn a_restore_lands_on_the_active_monitor_at_the_saved_offset(cx: &mut gpui::Test
     let saved = state("memory-test-active-key", true);
     let remembered = Remembered {
         store: WindowStateStore::new(dir.path()),
+        screen: ScreenStrategy::Summoned,
         key: saved.key.clone(),
         reopen: RefCell::new(None),
         default_placement: saved.default_placement.clone(),
         last: RefCell::new(Some(saved)),
         save_generation: Cell::new(0),
         user_sized: Cell::new(false),
+        view: RefCell::new(None),
+        mode_requested_at: Cell::new(None),
         burst_monitors: RefCell::new(None),
         held: Cell::new(false),
     };
@@ -87,6 +92,7 @@ fn a_restore_lands_on_the_active_monitor_at_the_saved_offset(cx: &mut gpui::Test
             remembered.restore(
                 RestoreSize::AtLeast(size(px(300.0), px(200.0))),
                 Some(&active),
+                false,
                 cx,
             )
         })
@@ -288,12 +294,15 @@ fn held_bounds_are_saved_at_once_and_survive_later_records(cx: &mut gpui::TestAp
     let saved = state("memory-test-held-key", true);
     let remembered = Rc::new(Remembered {
         store: store.clone(),
+        screen: ScreenStrategy::Summoned,
         key: saved.key.clone(),
         reopen: RefCell::new(None),
         default_placement: saved.default_placement.clone(),
         last: RefCell::new(Some(saved.clone())),
         save_generation: Cell::new(0),
         user_sized: Cell::new(false),
+        view: RefCell::new(None),
+        mode_requested_at: Cell::new(None),
         burst_monitors: RefCell::new(None),
         held: Cell::new(false),
     });
@@ -322,11 +331,226 @@ fn held_bounds_are_saved_at_once_and_survive_later_records(cx: &mut gpui::TestAp
         width: 640.0,
         height: 40.0,
     });
-    cx.update(|cx| remembered.record_bounds(strip, 1.0, cx));
+    cx.update(|cx| remembered.record_bounds(strip, WindowMode::Windowed, 1.0, cx));
     assert_eq!(remembered.last.borrow().clone(), Some(held.clone()));
 
     remembered.record_closed();
     let closed = store.load(&saved.key).unwrap();
     assert_eq!(closed.bounds_on_monitor, held.bounds_on_monitor);
     assert!(!closed.open);
+}
+
+fn remembered_with(saved: WindowState, dir: &std::path::Path) -> Remembered {
+    Remembered {
+        store: WindowStateStore::new(dir),
+        screen: ScreenStrategy::Summoned,
+        key: saved.key.clone(),
+        reopen: RefCell::new(None),
+        default_placement: saved.default_placement.clone(),
+        view: RefCell::new(saved.view.clone()),
+        mode_requested_at: Cell::new(None),
+        last: RefCell::new(Some(saved)),
+        save_generation: Cell::new(0),
+        user_sized: Cell::new(false),
+        burst_monitors: RefCell::new(None),
+        held: Cell::new(false),
+    }
+}
+
+fn known_monitor(id: &str, area: MonitorBounds, primary: bool) -> (Monitor, ActiveMonitor) {
+    let native = ActiveMonitor::from_bounds(area);
+    let monitor = Monitor {
+        id: id.into(),
+        connector: id.into(),
+        work_area: area,
+        bounds: area,
+        scale: 1.0,
+        primary,
+    };
+    (monitor, native)
+}
+
+#[test]
+fn maximizing_records_the_mode_and_keeps_the_normal_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = "memory-test-maximize";
+    let remembered = remembered_with(state(key, true), dir.path());
+    let normal = remembered.last.borrow().clone().unwrap().bounds_on_monitor;
+    let monitors = [known_monitor("id", bounds(0.0, 0.0, 1920.0, 1080.0), true).0];
+    let screen = to_bounds(WindowRect {
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+    });
+
+    assert!(remembered.capture_on(screen, WindowMode::Maximized, 1.0, true, &monitors));
+    let maximized = remembered.last.borrow().clone().unwrap();
+    assert_eq!(maximized.mode, WindowMode::Maximized);
+    assert_eq!(maximized.bounds_on_monitor, normal);
+
+    assert!(remembered.capture_on(screen, WindowMode::Fullscreen, 1.0, true, &monitors));
+    let fullscreen = remembered.last.borrow().clone().unwrap();
+    assert_eq!(fullscreen.mode, WindowMode::Fullscreen);
+    assert_eq!(fullscreen.bounds_on_monitor, normal);
+
+    let live = to_bounds(WindowRect {
+        x: 50.0,
+        y: 60.0,
+        width: 640.0,
+        height: 480.0,
+    });
+    assert!(remembered.capture_on(live, WindowMode::Windowed, 1.0, true, &monitors));
+    let restored = remembered.last.borrow().clone().unwrap();
+    assert_eq!(restored.mode, WindowMode::Windowed);
+    assert_eq!(
+        restored.bounds_on_monitor,
+        WindowRect {
+            x: 50.0,
+            y: 60.0,
+            width: 640.0,
+            height: 480.0,
+        }
+    );
+    flush_key(key);
+}
+
+#[test]
+fn a_maximized_window_follows_the_monitor_it_was_maximized_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = "memory-test-maximize-moved";
+    let remembered = remembered_with(state(key, true), dir.path());
+    let monitors = [
+        known_monitor("id", bounds(0.0, 0.0, 1920.0, 1080.0), true).0,
+        known_monitor("right", bounds(1920.0, 0.0, 2560.0, 1440.0), false).0,
+    ];
+    let screen = to_bounds(WindowRect {
+        x: 1920.0,
+        y: 0.0,
+        width: 2560.0,
+        height: 1440.0,
+    });
+    assert!(remembered.capture_on(screen, WindowMode::Maximized, 1.0, true, &monitors));
+    let saved = remembered.last.borrow().clone().unwrap();
+    assert_eq!(saved.monitor.id, "right");
+    assert_eq!(saved.mode, WindowMode::Maximized);
+    flush_key(key);
+}
+
+#[test]
+fn a_view_and_a_mode_travel_with_every_recorded_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = "memory-test-view-carry";
+    let mut saved = state(key, true);
+    saved.mode = WindowMode::Maximized;
+    saved.view = Some(serde_json::json!({"tab": 2}));
+    let remembered = remembered_with(saved, dir.path());
+    let monitors = [known_monitor("id", bounds(0.0, 0.0, 1920.0, 1080.0), true).0];
+    let live = to_bounds(WindowRect {
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+    });
+    assert!(remembered.capture_on(live, remembered.mode(), 1.0, true, &monitors));
+    let queued = remembered.last.borrow().clone().unwrap();
+    assert_eq!(queued.mode, WindowMode::Maximized);
+    assert_eq!(queued.view, Some(serde_json::json!({"tab": 2})));
+    remembered.record_closed();
+    let closed = WindowStateStore::new(dir.path()).load(key).unwrap();
+    assert_eq!(closed.mode, WindowMode::Maximized);
+    assert_eq!(closed.view, Some(serde_json::json!({"tab": 2})));
+}
+
+#[test]
+fn a_workspace_window_reopens_on_its_saved_monitor_and_a_summoned_one_comes_to_the_active() {
+    let saved = state("memory-test-pick", true);
+    let left = known_monitor("id", bounds(0.0, 0.0, 1920.0, 1080.0), true);
+    let right = known_monitor("right", bounds(1920.0, 0.0, 2560.0, 1440.0), false);
+    let cursor = right.1.clone();
+    let known = || vec![left.clone(), right.clone()];
+
+    let (workspace, window) = pick_monitor(&saved, Some(&cursor), true, known()).unwrap();
+    assert_eq!(workspace.bounds(), left.1.bounds());
+    assert_eq!(window.x, 10.0);
+
+    let (summoned, window) = pick_monitor(&saved, Some(&cursor), false, known()).unwrap();
+    assert_eq!(summoned.bounds(), cursor.bounds());
+    assert_eq!(window.x, 1930.0);
+}
+
+#[test]
+fn a_workspace_window_whose_monitor_is_gone_takes_the_cursor_monitor_at_the_same_spot() {
+    let saved = state("memory-test-pick-gone", true);
+    let right = known_monitor("right", bounds(1920.0, 0.0, 2560.0, 1440.0), true);
+    let cursor = right.1.clone();
+    let (monitor, window) = pick_monitor(&saved, Some(&cursor), true, vec![right]).unwrap();
+    assert_eq!(monitor.bounds(), cursor.bounds());
+    assert_eq!(window.x, 1930.0);
+}
+
+#[test]
+fn a_rect_on_no_monitor_falls_back_to_default_placement() {
+    let mut saved = state("memory-test-pick-off-screen", true);
+    saved.monitor.id = "gone".into();
+    saved.monitor.connector = "DP-9".into();
+    saved.monitor.bounds = bounds(9000.0, 0.0, 1920.0, 1080.0);
+    let only = known_monitor("id-2", bounds(0.0, 0.0, 1920.0, 1080.0), true);
+    assert!(pick_monitor(&saved, None, true, vec![only]).is_none());
+}
+
+#[test]
+fn a_zero_or_too_small_saved_size_grows_to_the_minimum() {
+    let screen = bounds(0.0, 0.0, 1920.0, 1040.0);
+    let min = size(px(400.0), px(250.0));
+    let zero = WindowRect {
+        x: 10.0,
+        y: 20.0,
+        width: 0.0,
+        height: 0.0,
+    };
+    let grown = at_least(zero, min, screen);
+    assert_eq!((grown.width, grown.height), (400.0, 250.0));
+}
+
+#[test]
+fn wayland_keeps_the_size_and_drops_the_position() {
+    let window = WindowRect {
+        x: 700.0,
+        y: 500.0,
+        width: 640.0,
+        height: 480.0,
+    };
+    let placed = without_position(window, bounds(0.0, 0.0, 1920.0, 1080.0));
+    assert_eq!((placed.x, placed.y), (0.0, 0.0));
+    assert_eq!((placed.width, placed.height), (640.0, 480.0));
+}
+
+#[test]
+fn a_saved_view_decodes_or_falls_back_to_the_default() {
+    #[derive(Debug, Default, PartialEq, serde::Deserialize)]
+    struct Tabs {
+        tab: u32,
+    }
+    assert_eq!(
+        decode_view::<Tabs>(Some(serde_json::json!({"tab": 4}))),
+        Tabs { tab: 4 }
+    );
+    assert_eq!(
+        decode_view::<Tabs>(Some(serde_json::json!("not a table"))),
+        Tabs::default()
+    );
+    assert_eq!(decode_view::<Tabs>(None), Tabs::default());
+}
+
+#[test]
+fn a_bounds_report_during_a_requested_maximize_does_not_overwrite_the_normal_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut saved = state("memory-test-settle", true);
+    saved.mode = WindowMode::Maximized;
+    let remembered = remembered_with(saved, dir.path());
+    assert!(!remembered.mode_is_settling(WindowMode::Windowed));
+    remembered.note_mode_request();
+    assert!(remembered.mode_is_settling(WindowMode::Windowed));
+    assert!(!remembered.mode_is_settling(WindowMode::Maximized));
 }

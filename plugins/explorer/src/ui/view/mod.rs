@@ -51,6 +51,8 @@ use qol_gpui::Icon;
 
 use super::browse::{Browser, Held, Opening, PathStep};
 use super::keys::{self, Action, Click, Resize, Step};
+use super::resume::{Start, ViewState};
+use super::startup::Timing;
 use crate::config::{ConfigSaver, ExplorerConfig, Pin, ViewSize};
 use crate::listing::{ListingState, SortBy, SortOrder};
 use crate::ops::Transfer;
@@ -126,24 +128,39 @@ pub struct ExplorerView {
     saver: ConfigSaver,
     previews: Previews,
     window: AnyWindowHandle,
+    recorded: ViewState,
+    timing: Option<Timing>,
+}
+
+pub type Closed = Box<dyn FnOnce(&mut gpui::App)>;
+
+pub struct Lifecycle {
+    pub timing: Timing,
+    pub closed: Closed,
 }
 
 impl ExplorerView {
     pub fn new(
-        start: PathBuf,
+        start: Start,
         home: PathBuf,
         config: ExplorerConfig,
+        lifecycle: Lifecycle,
         dismisser: SurfaceDismisser,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.on_release(|view, cx| {
+        let Lifecycle { mut timing, closed } = lifecycle;
+        cx.on_release(move |view, cx| {
             view.finish_work();
-            cx.quit();
+            closed(cx);
         })
         .detach();
         let (previews, readies) = Previews::new(cx);
-        let mut browser = Browser::new(start, home, config.show_hidden);
+        let mut browser = Browser::new(start.folder, home, config.show_hidden);
+        timing.in_window(browser.window());
+        if let Some(resume) = start.resume {
+            browser.resume(resume);
+        }
         browser.resort(SortOrder::new(config.sort_by, config.sort_descending));
         let delivery = start_relay(&mut browser);
         let mut view = Self {
@@ -186,6 +203,8 @@ impl ExplorerView {
             saver: ConfigSaver::start(save_settings_keys),
             previews,
             window: window.window_handle(),
+            recorded: ViewState::default(),
+            timing: Some(timing),
         };
         view.listen(window, cx);
         Self::listen_previews(readies, cx);
@@ -412,7 +431,7 @@ impl ExplorerView {
             }
             Command::Settings => self.open_settings(cx),
             Command::OpenItem => {
-                self.open(cx);
+                self.open(crate::activity::Via::Menu, cx);
             }
             Command::Cut => {
                 self.browser.hold(Held::Cut);
@@ -682,6 +701,38 @@ impl ExplorerView {
         cx.notify();
     }
 
+    fn anchor_scroll(&self, row: usize, offset: f32) -> f32 {
+        let at = self.layout().anchored(row, offset).max(0.0);
+        if self.list_height() > 0.0 {
+            at.min(self.max_scroll())
+        } else {
+            at
+        }
+    }
+
+    fn current_view_state(&self) -> Option<ViewState> {
+        if self.browser.arriving() || self.list_height() <= 0.0 {
+            return None;
+        }
+        let (row, offset) = self.layout().anchor(self.scroll_offset());
+        Some(ViewState {
+            folder: Some(self.browser.folder().to_path_buf()),
+            selected: self.browser.cursor_entry().map(|entry| entry.path.clone()),
+            anchor: self.browser.entry(row).map(|entry| entry.path.clone()),
+            anchor_offset: offset,
+        })
+    }
+
+    fn record_view_state(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.current_view_state() else {
+            return;
+        };
+        if state != self.recorded {
+            self.dismisser.record_view_state(&state, cx);
+            self.recorded = state;
+        }
+    }
+
     fn max_scroll(&self) -> f32 {
         self.layout()
             .max_scroll(self.browser.row_count(), self.list_height())
@@ -769,6 +820,24 @@ impl ExplorerView {
             .detach();
     }
 
+    pub(in crate::ui) fn window_opened(&mut self) {
+        if let Some(timing) = self.timing.as_mut() {
+            timing.window_opened();
+        }
+    }
+
+    fn time_reveal(&mut self) {
+        let Some(timing) = self.timing.as_mut() else {
+            return;
+        };
+        if let Some(listed) = self.browser.take_first_listing() {
+            timing.listed(listed);
+        }
+        if timing.drawn(self.dismisser.is_visible()) {
+            self.timing = None;
+        }
+    }
+
     fn finish_work(&mut self) {
         self.browser.shut_down(STOP_PATIENCE);
         let delivered = self
@@ -816,7 +885,10 @@ impl ExplorerView {
                 .layout()
                 .shift(self.browser.cursor(), drained.cursor_shift);
             self.set_scroll((scroll + shift).max(0.0));
-            self.reveal_cursor();
+            match drained.anchor {
+                Some((row, offset)) => self.set_scroll(self.anchor_scroll(row, offset)),
+                None => self.reveal_cursor(),
+            }
             self.replay(cx);
         } else if drained.changed {
             self.follow_rows(drained.cursor_shift);
@@ -961,7 +1033,7 @@ impl ExplorerView {
             Action::Range(step) => {
                 self.revealed(|browser| browser.extend_range(step, page, columns))
             }
-            Action::Open => self.open(cx),
+            Action::Open => self.open(crate::activity::Via::Key, cx),
             Action::Up => self.arrived(|browser| browser.up(scroll)),
             Action::Back => self.arrived(|browser| browser.back(scroll)),
             Action::Forward => self.arrived(|browser| browser.forward(scroll)),
@@ -1066,8 +1138,9 @@ impl ExplorerView {
         }
     }
 
-    fn open(&mut self, cx: &mut Context<Self>) -> bool {
+    fn open(&mut self, via: crate::activity::Via, cx: &mut Context<Self>) -> bool {
         let scroll = self.scroll_offset();
+        self.browser.entering(via);
         match self.browser.open(scroll) {
             Opening::Nothing => false,
             Opening::Folder => {
@@ -1141,17 +1214,18 @@ impl ExplorerView {
     }
 
     fn could_not_open(&mut self, path: &Path, error: &io::Error) {
-        log::warn!("[{PLUGIN_ID}] could not open {}: {error}", path.display());
+        log::error!("[{PLUGIN_ID}] could not open {}: {error}", path.display());
         let name = path
             .file_name()
             .map_or_else(|| path.display().to_string(), crate::listing::display_name);
         self.browser.fail(format!("Could not open {name}"));
     }
 
-    fn navigate(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+    fn navigate(&mut self, folder: PathBuf, via: crate::activity::Via, cx: &mut Context<Self>) {
         self.waiting.clear();
         self.browser.end_range();
         let scroll = self.scroll_offset();
+        self.browser.entering(via);
         if self.arrived(|browser| browser.go(folder, scroll)) {
             cx.notify();
         }
@@ -1188,7 +1262,7 @@ impl ExplorerView {
                 Click::AddPick => self.browser.add_pick(row),
                 Click::Open => {
                     self.browser.place_cursor(row, scroll);
-                    self.open(cx)
+                    self.open(crate::activity::Via::Click, cx)
                 }
             },
         };
@@ -1253,12 +1327,14 @@ impl Focusable for ExplorerView {
 
 impl Render for ExplorerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.time_reveal();
         let viewport = window.viewport_size();
         self.frame_height = f32::from(viewport.height) - 2.0 * LINE - BAND;
         let inner_width = f32::from(viewport.width) - 2.0 * LINE;
         self.rail_width = rail_width(f32::from(viewport.width));
         self.list_width = inner_width - self.rail_width;
         self.follow_title(window);
+        self.record_view_state(cx);
         self.animate_press(window, cx);
         if self.hover.is_some() && !cx.has_active_drag() {
             self.hover = None;

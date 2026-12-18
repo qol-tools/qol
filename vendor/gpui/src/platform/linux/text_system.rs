@@ -17,9 +17,30 @@ use pathfinder_geometry::{
     vector::{Vector2F, Vector2I},
 };
 use smallvec::SmallVec;
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, ops::Range, sync::Arc};
+use unicode_segmentation::UnicodeSegmentation;
 
 pub(crate) struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
+
+fn clusters_without_glyph(
+    text: &str,
+    run: Range<usize>,
+    font: &CosmicTextFont,
+) -> Vec<Range<usize>> {
+    let Some(run_text) = text
+        .get(run.clone())
+        .filter(|run_text| !run_text.is_ascii())
+    else {
+        return Vec::new();
+    };
+    let face = font.as_swash();
+    let charmap = face.charmap();
+    run_text
+        .grapheme_indices(true)
+        .filter(|(_, cluster)| cluster.chars().any(|ch| charmap.map(ch) == 0))
+        .map(|(start, cluster)| (run.start + start)..(run.start + start + cluster.len()))
+        .collect()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct FontKey {
@@ -378,17 +399,23 @@ impl CosmicTextSystemState {
         for run in font_runs {
             let loaded_font = self.loaded_font(run.font_id);
             let font = self.font_system.db().face(loaded_font.font.id()).unwrap();
+            let regular = Attrs::new()
+                .metadata(run.font_id.0)
+                .family(Family::Name(&font.families.first().unwrap().0))
+                .font_features(loaded_font.features.clone());
+            let styled = regular
+                .clone()
+                .stretch(font.stretch)
+                .style(font.style)
+                .weight(font.weight);
 
-            attrs_list.add_span(
-                offs..(offs + run.len),
-                &Attrs::new()
-                    .metadata(run.font_id.0)
-                    .family(Family::Name(&font.families.first().unwrap().0))
-                    .stretch(font.stretch)
-                    .style(font.style)
-                    .weight(font.weight)
-                    .font_features(loaded_font.features.clone()),
-            );
+            attrs_list.add_span(offs..(offs + run.len), &styled);
+            if !styled.compatible(&regular) {
+                let run_range = offs..(offs + run.len);
+                for cluster in clusters_without_glyph(text, run_range, &loaded_font.font) {
+                    attrs_list.add_span(cluster, &regular);
+                }
+            }
             offs += run.len;
         }
 

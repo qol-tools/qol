@@ -111,6 +111,7 @@ pub mod image_viewer;
 pub mod operations;
 pub mod plugin_id;
 pub mod pr_try;
+pub mod window_keys;
 
 pub mod core_queries {
     pub const UPDATES: &str = "updates";

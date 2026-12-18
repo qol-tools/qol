@@ -26,6 +26,8 @@ use self::memory::{Remembered, RestoreSize};
 use self::platform::{Platform, SurfacePlatform};
 
 pub use self::memory::WindowMemory;
+pub use qol_conventions::window_keys::{self, WindowKey};
+use qol_window_state::WindowMode;
 
 pub use self::reveal::{
     await_reveal_readiness, schedule_fresh_frame, schedule_fresh_frame_in, FreshFrame,
@@ -365,6 +367,23 @@ impl SurfaceDismisser {
         *self.state.on_dismiss.borrow_mut() = Some(Rc::new(hook));
     }
 
+    pub fn view_state<T: serde::de::DeserializeOwned + Default>(&self) -> T {
+        match &self.state.remembered {
+            Some(remembered) => memory::decode_view(remembered.view()),
+            None => T::default(),
+        }
+    }
+
+    pub fn record_view_state<T: serde::Serialize>(&self, state: &T, cx: &mut App) {
+        let Some(remembered) = &self.state.remembered else {
+            return;
+        };
+        match serde_json::to_value(state) {
+            Ok(view) => remembered.record_view(view, cx),
+            Err(error) => log::warn!("[window-state] cannot encode view state: {error}"),
+        }
+    }
+
     pub fn remember_reopen_page(&self, page: String) {
         if let Some(remembered) = &self.state.remembered {
             remembered.record_page(page);
@@ -418,9 +437,8 @@ impl SurfaceDismisser {
             return;
         };
         remembered.release_bounds();
-        if !window.is_maximized() && !window.is_fullscreen() {
-            remembered.record_bounds(window.bounds(), window.scale_factor(), cx);
-        }
+        let mode = window_mode(window.is_fullscreen(), window.is_maximized());
+        remembered.record_bounds(window.bounds(), mode, window.scale_factor(), cx);
     }
 
     pub fn resize_window(&self, size: Size<Pixels>, window: &mut Window) -> bool {
@@ -483,7 +501,23 @@ impl SurfaceDismisser {
 }
 
 impl Surface {
-    pub fn new(kind: SurfaceKind) -> Self {
+    pub fn panel(memory: WindowMemory) -> Self {
+        Self::with_kind(SurfaceKind::Panel, Some(memory))
+    }
+
+    pub fn overlay_panel(memory: WindowMemory) -> Self {
+        Self::with_kind(SurfaceKind::OverlayPanel, Some(memory))
+    }
+
+    pub fn toast() -> Self {
+        Self::with_kind(SurfaceKind::Toast, None)
+    }
+
+    pub fn monitor_frame() -> Self {
+        Self::with_kind(SurfaceKind::MonitorFrame, None)
+    }
+
+    fn with_kind(kind: SurfaceKind, memory: Option<WindowMemory>) -> Self {
         let placement = match kind {
             SurfaceKind::Toast => MonitorPlacement::corner(Corner::BottomRight, CORNER_MARGIN),
             SurfaceKind::Panel | SurfaceKind::OverlayPanel | SurfaceKind::MonitorFrame => {
@@ -500,16 +534,11 @@ impl Surface {
             size: size(px(320.0), px(72.0)),
             min_size: None,
             retain_on_dismiss: false,
-            memory: None,
+            memory,
             live_while: None,
             os_frame,
             icon: None,
         }
-    }
-
-    pub fn remember(mut self, memory: WindowMemory) -> Self {
-        self.memory = Some(memory);
-        self
     }
 
     pub fn title(mut self, title: impl Into<String>) -> Self {
@@ -627,12 +656,22 @@ impl Surface {
                 return Err(anyhow!("a monitor frame opens on the display it names"));
             }
         };
-        self.open_on(monitor.as_ref(), cx, build)
+        self.open_placed(monitor.as_ref(), false, cx, build)
     }
 
     pub(crate) fn open_on<V: Render + 'static>(
         self,
         monitor: Option<&ActiveMonitor>,
+        cx: &mut App,
+        build: impl FnOnce(SurfaceDismisser, &mut Window, &mut Context<V>) -> V + 'static,
+    ) -> Result<OpenedSurface<V>> {
+        self.open_placed(monitor, true, cx, build)
+    }
+
+    fn open_placed<V: Render + 'static>(
+        self,
+        monitor: Option<&ActiveMonitor>,
+        explicit_monitor: bool,
         cx: &mut App,
         build: impl FnOnce(SurfaceDismisser, &mut Window, &mut Context<V>) -> V + 'static,
     ) -> Result<OpenedSurface<V>> {
@@ -650,7 +689,15 @@ impl Surface {
         );
         let restored = remembered
             .as_ref()
-            .and_then(|remembered| remembered.restore(restore_size, monitor, cx));
+            .and_then(|remembered| remembered.restore(restore_size, monitor, explicit_monitor, cx));
+        let mode = restored
+            .as_ref()
+            .map_or(WindowMode::Windowed, |restored| restored.mode);
+        let mode = if self.resizable() {
+            mode
+        } else {
+            WindowMode::Windowed
+        };
         let restored_monitor = restored.as_ref().map(|restored| restored.monitor.clone());
         let monitor = restored_monitor.as_ref().or(monitor);
         let bounds = restored
@@ -660,13 +707,15 @@ impl Surface {
         let title = reserve_surface_title(&self.title);
         let reveal_after_move = matches!(self.kind, SurfaceKind::Panel | SurfaceKind::OverlayPanel);
         let reveal_gate = supports_native_reveal_gate();
-        let native_reveal_gate = reveal_after_move && reveal_gate;
+        let native_reveal_gate =
+            reveal_after_move && reveal_gate && Platform::reveal_gate_covers(mode);
         let passive_reveal_gate = self.kind.opens_passively(reveal_gate);
-        let retain_on_dismiss = self.retain_on_dismiss && native_reveal_gate;
+        let retain_on_dismiss =
+            self.retain_on_dismiss && native_reveal_gate && mode == WindowMode::Windowed;
         let resolved_app_id = resolved_app_id(&self.app_id, &title);
         let applies_settings_identity = resolved_app_id == qol_conventions::SETTINGS_SURFACE_APP_ID;
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(opening_bounds(mode, bounds)),
             display_id: crate::window::display_id_for_monitor(monitor, cx),
             titlebar: self.os_frame.then(|| TitlebarOptions {
                 title: Some(title.clone().into()),
@@ -680,6 +729,7 @@ impl Surface {
             kind: self.opened_window_kind(applies_settings_identity),
             focus: self.takes_focus(),
             show: !native_reveal_gate && !passive_reveal_gate,
+            opens_invisible: native_reveal_gate,
             is_movable: true,
             is_resizable: self.resizable(),
             window_min_size: min_size.map(|min_size| native_min_size(min_size, bounds.size)),
@@ -734,7 +784,8 @@ impl Surface {
             cx.new(|cx| {
                 let bounds_subscription = cx.observe_window_bounds(window, move |_, window, cx| {
                     let visible = bounds_visible.get();
-                    let maximized = window.is_maximized() || window.is_fullscreen();
+                    let mode = window_mode(window.is_fullscreen(), window.is_maximized());
+                    let maximized = mode != WindowMode::Windowed;
                     bounds_state.observe_bounds(
                         window.viewport_size(),
                         visible,
@@ -742,12 +793,8 @@ impl Surface {
                         window.is_live_resizing(),
                         Instant::now(),
                     );
-                    if let Some(remembered) = bounds_state
-                        .remembered
-                        .as_ref()
-                        .filter(|_| visible && !maximized)
-                    {
-                        remembered.record_bounds(window.bounds(), window.scale_factor(), cx);
+                    if let Some(remembered) = bounds_state.remembered.as_ref().filter(|_| visible) {
+                        remembered.record_bounds(window.bounds(), mode, window.scale_factor(), cx);
                     }
                     cx.notify();
                 });
@@ -783,6 +830,9 @@ impl Surface {
                 .update(cx, |_, window, _| window.scale_factor())
                 .unwrap_or(1.0);
             remembered.record_open(bounds, scale, cx);
+        }
+        if let Some(remembered) = remembered.as_ref().filter(|_| mode != WindowMode::Windowed) {
+            remembered.note_mode_request();
         }
         let dismiss_state = dismisser.state.clone();
         let dismiss_visible = visible.clone();
@@ -863,6 +913,7 @@ impl Surface {
                     handle,
                     title: title.clone(),
                     kind: self.kind,
+                    mode,
                     anchor: RevealAnchor {
                         placement: self.placement,
                         bounds,
@@ -940,6 +991,59 @@ impl Drop for TitleRelease {
     fn drop(&mut self) {
         release_surface_title(&read_title(&self.0));
     }
+}
+
+fn window_mode(fullscreen: bool, maximized: bool) -> WindowMode {
+    if fullscreen {
+        WindowMode::Fullscreen
+    } else if maximized {
+        WindowMode::Maximized
+    } else {
+        WindowMode::Windowed
+    }
+}
+
+fn opening_bounds(mode: WindowMode, bounds: Bounds<Pixels>) -> WindowBounds {
+    match mode {
+        WindowMode::Windowed => WindowBounds::Windowed(bounds),
+        WindowMode::Maximized => WindowBounds::Maximized(bounds),
+        WindowMode::Fullscreen => WindowBounds::Fullscreen(bounds),
+    }
+}
+
+fn apply_window_mode(window: &mut Window, mode: WindowMode, remembered: Option<&Remembered>) {
+    let needed = match mode {
+        WindowMode::Windowed => false,
+        WindowMode::Maximized => !window.is_maximized(),
+        WindowMode::Fullscreen => !window.is_fullscreen(),
+    };
+    if !needed {
+        return;
+    }
+    if let Some(remembered) = remembered {
+        remembered.note_mode_request();
+    }
+    match mode {
+        WindowMode::Windowed => {}
+        WindowMode::Maximized => window.zoom_window(),
+        WindowMode::Fullscreen => window.toggle_fullscreen(),
+    }
+}
+
+fn apply_mode_after_reveal<V: Render + 'static>(
+    handle: WindowHandle<SurfaceRoot<V>>,
+    mode: WindowMode,
+    state: &DismissState,
+    cx: &mut AsyncApp,
+) {
+    if mode == WindowMode::Windowed {
+        return;
+    }
+    let _ = cx.update(|cx| {
+        handle.update(cx, |_, window, _| {
+            apply_window_mode(window, mode, state.remembered.as_deref());
+        })
+    });
 }
 
 fn surface_look(follows_focus: bool, visible: bool, active: bool) -> WindowLook {
@@ -1109,10 +1213,19 @@ impl RevealAnchor {
     }
 }
 
+fn reveal_origin(
+    mode: WindowMode,
+    anchor: RevealAnchor,
+    content: Size<Pixels>,
+) -> Option<Point<Pixels>> {
+    (mode == WindowMode::Windowed).then(|| anchor.origin_for(content))
+}
+
 struct PendingReveal<V: Render + 'static> {
     handle: WindowHandle<SurfaceRoot<V>>,
     title: String,
     kind: SurfaceKind,
+    mode: WindowMode,
     anchor: RevealAnchor,
     visible: Rc<Cell<bool>>,
     reveal_pending: Rc<Cell<bool>>,
@@ -1229,6 +1342,7 @@ fn settle_then_reveal<V: Render + 'static>(pending: PendingReveal<V>, cx: &mut A
         handle,
         title,
         kind,
+        mode,
         anchor,
         visible,
         reveal_pending,
@@ -1242,7 +1356,7 @@ fn settle_then_reveal<V: Render + 'static>(pending: PendingReveal<V>, cx: &mut A
             &title,
             &fresh_frame,
             |_| reveal_cancelled(&dismiss_state, dismiss_generation),
-            || Some(anchor.origin_for(dismiss_state.size.get())),
+            || reveal_origin(mode, anchor, dismiss_state.size.get()),
         )
         .await;
         let readiness = RevealReadiness {
@@ -1346,6 +1460,9 @@ fn settle_then_reveal<V: Render + 'static>(pending: PendingReveal<V>, cx: &mut A
         let _ = &repaint_requested;
         visible.set(shown);
         reveal_pending.set(false);
+        if shown {
+            apply_mode_after_reveal(handle, mode, &dismiss_state, cx);
+        }
         #[cfg(debug_assertions)]
         {
             if shown && repaint_requested {
@@ -1379,7 +1496,9 @@ fn settle_then_reveal<V: Render + 'static>(pending: PendingReveal<V>, cx: &mut A
         let focus_commit = PANEL_FOCUS_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         reassert_revealed_focus(dismiss_state.title.clone(), focus_commit, kind);
         for _ in 0..3 {
-            if reveal_cancelled(&dismiss_state, dismiss_generation) {
+            if mode != WindowMode::Windowed
+                || reveal_cancelled(&dismiss_state, dismiss_generation)
+            {
                 break;
             }
             cx.background_executor()
@@ -1487,10 +1606,19 @@ impl<V: Render + Focusable + 'static> OpenedSurface<V> {
     }
 
     pub fn present(&mut self, tracker: &MonitorTracker, cx: &mut App) -> bool {
-        self.present_on(tracker.snapshot_monitor().as_ref(), cx)
+        self.present_placed(tracker.snapshot_monitor().as_ref(), false, cx)
     }
 
     pub fn present_on(&mut self, monitor: Option<&ActiveMonitor>, cx: &mut App) -> bool {
+        self.present_placed(monitor, true, cx)
+    }
+
+    fn present_placed(
+        &mut self,
+        monitor: Option<&ActiveMonitor>,
+        explicit_monitor: bool,
+        cx: &mut App,
+    ) -> bool {
         if self.handle.update(cx, |_, _, _| ()).is_err() {
             return false;
         }
@@ -1509,8 +1637,16 @@ impl<V: Render + Focusable + 'static> OpenedSurface<V> {
                 .remembered
                 .as_ref()
                 .and_then(|remembered| {
-                    remembered.restore(self.dismisser.state.restore_size(), active.as_ref(), cx)
+                    remembered.restore(
+                        self.dismisser.state.restore_size(),
+                        active.as_ref(),
+                        explicit_monitor,
+                        cx,
+                    )
                 });
+            let mode = restored
+                .as_ref()
+                .map_or(WindowMode::Windowed, |restored| restored.mode);
             let bounds = match (restored, self.kind, active) {
                 (Some(restored), _, _) => restored.bounds,
                 (None, _, Some(monitor)) => {
@@ -1569,6 +1705,7 @@ impl<V: Render + Focusable + 'static> OpenedSurface<V> {
                     handle: self.handle,
                     title,
                     kind: self.kind,
+                    mode,
                     anchor: RevealAnchor {
                         placement: self.placement,
                         bounds,
@@ -1616,6 +1753,7 @@ fn settle_then_reveal_reused<V: Render + Focusable + 'static>(
         handle,
         title,
         kind,
+        mode,
         anchor,
         visible,
         reveal_pending,
@@ -1729,6 +1867,7 @@ fn settle_then_reveal_reused<V: Render + Focusable + 'static>(
         if !shown {
             return;
         }
+        apply_mode_after_reveal(handle, mode, &dismiss_state, cx);
         let repaint_requested = cx
             .update(|cx| {
                 handle
@@ -1818,18 +1957,91 @@ fn dismiss_on_close_request(window: &Window, dismisser: SurfaceDismisser, cx: &A
 mod tests {
     use super::platform::SurfacePlatform;
     use super::{
-        cancel_focus_reassert, held_look, native_min_size, panel_bounds, resized_outside,
-        resolved_app_id, restore_size, reveal_cancelled, state_restore_needs_retry, surface_look,
-        takes_user_size, DragGestureState, RestoreSize, RetainedHide, RevealReadiness, Surface,
-        SurfaceDismisser, SurfaceKind, WindowChrome, PANEL_FOCUS_GENERATION,
+        cancel_focus_reassert, held_look, native_min_size, opening_bounds, panel_bounds,
+        resized_outside, resolved_app_id, restore_size, reveal_cancelled, reveal_origin,
+        state_restore_needs_retry, surface_look, takes_user_size, window_mode, DragGestureState,
+        RestoreSize, RetainedHide, RevealAnchor, RevealReadiness, Surface, SurfaceDismisser,
+        SurfaceKind, WindowChrome, WindowMemory, WindowMode, PANEL_FOCUS_GENERATION,
     };
     use crate::kit::WindowLook;
     use crate::placement::MonitorPlacement;
-    use gpui::{point, px, size, Bounds, Pixels, WindowKind};
+    use gpui::{point, px, size, Bounds, Pixels, WindowBounds, WindowKind};
+    use qol_conventions::window_keys;
     use std::cell::Cell;
     use std::rc::Rc;
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
+
+    fn surface_of(kind: SurfaceKind) -> Surface {
+        let memory = WindowMemory::size_and_place(window_keys::SETTINGS);
+        match kind {
+            SurfaceKind::Panel => Surface::panel(memory),
+            SurfaceKind::OverlayPanel => Surface::overlay_panel(memory),
+            SurfaceKind::Toast => Surface::toast(),
+            SurfaceKind::MonitorFrame => Surface::monitor_frame(),
+        }
+    }
+
+    #[test]
+    fn a_window_that_is_fullscreen_or_maximized_reports_that_mode() {
+        for (fullscreen, maximized, expected) in [
+            (false, false, WindowMode::Windowed),
+            (false, true, WindowMode::Maximized),
+            (true, false, WindowMode::Fullscreen),
+            (true, true, WindowMode::Fullscreen),
+        ] {
+            assert_eq!(window_mode(fullscreen, maximized), expected);
+        }
+    }
+
+    #[test]
+    fn a_window_opens_straight_into_its_saved_mode_around_its_normal_bounds() {
+        let normal = Bounds::new(point(px(40.0), px(30.0)), size(px(900.0), px(600.0)));
+        assert_eq!(
+            opening_bounds(WindowMode::Windowed, normal),
+            WindowBounds::Windowed(normal)
+        );
+        assert_eq!(
+            opening_bounds(WindowMode::Maximized, normal),
+            WindowBounds::Maximized(normal)
+        );
+        assert_eq!(
+            opening_bounds(WindowMode::Fullscreen, normal),
+            WindowBounds::Fullscreen(normal)
+        );
+    }
+
+    #[test]
+    fn only_a_windowed_reveal_moves_the_window_to_its_place() {
+        let normal = Bounds::new(point(px(40.0), px(30.0)), size(px(900.0), px(600.0)));
+        let anchor = RevealAnchor {
+            placement: MonitorPlacement::center(),
+            bounds: normal,
+        };
+        for (mode, expected) in [
+            (WindowMode::Windowed, Some(normal.origin)),
+            (WindowMode::Maximized, None),
+            (WindowMode::Fullscreen, None),
+        ] {
+            assert_eq!(
+                reveal_origin(mode, anchor, normal.size),
+                expected,
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_panels_carry_a_window_memory() {
+        for (kind, remembers) in [
+            (SurfaceKind::Panel, true),
+            (SurfaceKind::OverlayPanel, true),
+            (SurfaceKind::Toast, false),
+            (SurfaceKind::MonitorFrame, false),
+        ] {
+            assert_eq!(surface_of(kind).memory.is_some(), remembers, "{kind:?}");
+        }
+    }
 
     fn at(x: f32, y: f32) -> gpui::Point<Pixels> {
         point(px(x), px(y))
@@ -1997,7 +2209,7 @@ mod tests {
 
     #[test]
     fn panel_surfaces_are_normal_focusable_windows() {
-        let surface = Surface::new(SurfaceKind::Panel);
+        let surface = surface_of(SurfaceKind::Panel);
 
         assert_eq!(surface.window_kind(), WindowKind::Normal);
         assert_eq!(surface.placement, MonitorPlacement::center());
@@ -2007,7 +2219,7 @@ mod tests {
 
     #[test]
     fn monitor_frames_are_fixed_unfocused_popups_without_an_os_frame() {
-        let surface = Surface::new(SurfaceKind::MonitorFrame);
+        let surface = surface_of(SurfaceKind::MonitorFrame);
 
         assert_eq!(surface.window_kind(), WindowKind::PopUp);
         assert!(!surface.takes_focus());
@@ -2047,7 +2259,7 @@ mod tests {
         ];
         for (kind, settings_identity, expected) in cases {
             assert_eq!(
-                Surface::new(kind).opened_window_kind(settings_identity),
+                surface_of(kind).opened_window_kind(settings_identity),
                 expected,
                 "{kind:?} settings_identity={settings_identity}"
             );
@@ -2057,23 +2269,23 @@ mod tests {
     #[test]
     fn panels_wear_the_os_frame_by_default_and_any_surface_can_switch_it() {
         let cases = [
-            (Surface::new(SurfaceKind::Panel), true, "a panel"),
+            (surface_of(SurfaceKind::Panel), true, "a panel"),
             (
-                Surface::new(SurfaceKind::Panel).title_bar(false),
+                surface_of(SurfaceKind::Panel).title_bar(false),
                 false,
                 "a panel without the title bar",
             ),
             (
-                Surface::new(SurfaceKind::OverlayPanel),
+                surface_of(SurfaceKind::OverlayPanel),
                 false,
                 "an overlay panel",
             ),
             (
-                Surface::new(SurfaceKind::OverlayPanel).title_bar(true),
+                surface_of(SurfaceKind::OverlayPanel).title_bar(true),
                 true,
                 "an overlay panel with the title bar",
             ),
-            (Surface::new(SurfaceKind::Toast), false, "a toast"),
+            (surface_of(SurfaceKind::Toast), false, "a toast"),
         ];
         for (surface, framed, case) in cases {
             assert_eq!(surface.os_frame, framed, "{case}");
@@ -2097,7 +2309,7 @@ mod tests {
 
     #[test]
     fn overlay_panels_are_normal_focusable_windows_centered_on_the_active_monitor() {
-        let surface = Surface::new(SurfaceKind::OverlayPanel);
+        let surface = surface_of(SurfaceKind::OverlayPanel);
 
         assert_eq!(surface.window_kind(), WindowKind::Normal);
         assert_eq!(surface.placement, MonitorPlacement::center());
@@ -2108,15 +2320,15 @@ mod tests {
     #[test]
     fn toasts_stay_fixed_and_resizable_surfaces_default_their_minimum_to_the_opening_size() {
         let opening = size(px(640.0), px(480.0));
-        let toast = Surface::new(SurfaceKind::Toast).size(opening);
+        let toast = surface_of(SurfaceKind::Toast).size(opening);
         assert!(!toast.resizable());
         assert_eq!(toast.resize_min_size(), None);
 
-        let panel = Surface::new(SurfaceKind::Panel).size(opening);
+        let panel = surface_of(SurfaceKind::Panel).size(opening);
         assert_eq!(panel.resize_min_size(), Some(opening));
 
         let floor = size(px(420.0), px(300.0));
-        let chosen = Surface::new(SurfaceKind::OverlayPanel)
+        let chosen = surface_of(SurfaceKind::OverlayPanel)
             .size(opening)
             .min_size(floor);
         assert_eq!(chosen.resize_min_size(), Some(floor));

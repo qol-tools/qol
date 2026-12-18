@@ -1,13 +1,15 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Instant;
 
+use super::ops_activity::{direction_act, held_act, step_act};
 use super::ops_job::{Running, Trip};
 use super::ops_text;
 use super::Browser;
+use crate::activity::{self, Act, Done};
 use crate::listing::Entry;
 use crate::ops::history::{Action, Direction, History, Outcome, StepId, Undoing};
 use crate::ops::{self, Failure, Resolve, Room, Survey, Tools, Transfer, Trashing, Verb};
@@ -134,6 +136,7 @@ pub(super) struct Ops {
     pub deleting: usize,
     pub undo: Option<UndoRun>,
     pub asking: Option<UndoAsk>,
+    pub acts: HashMap<StepId, Act>,
 }
 
 impl Ops {
@@ -159,6 +162,7 @@ impl Ops {
             deleting: 0,
             undo: None,
             asking: None,
+            acts: HashMap::new(),
         }
     }
 
@@ -173,13 +177,15 @@ impl Ops {
             .or_else(|| self.queued.front().map(|(_, trip)| trip.verb))
     }
 
-    fn drop_pending(&mut self) {
-        if let Some((_, step)) = self.awaiting.take() {
+    fn drop_pending(&mut self) -> Vec<Act> {
+        let awaited = self.awaiting.take().map(|(_, step)| step);
+        let shown = self.sheet.take().map(|waiting| waiting.step);
+        let mut dropped = Vec::new();
+        for step in awaited.into_iter().chain(shown) {
             self.history.drop_step(step);
+            dropped.extend(self.acts.remove(&step));
         }
-        if let Some(waiting) = self.sheet.take() {
-            self.history.drop_step(waiting.step);
-        }
+        dropped
     }
 
     pub(super) fn sender(&self) -> Sender<Work> {
@@ -218,6 +224,12 @@ impl Browser {
             return false;
         }
         self.failure = None;
+        activity::acted(
+            self.window,
+            held_act(held),
+            self.folder(),
+            Done::ended(activity::Outcome::Done, paths.len()),
+        );
         self.ops.holding = Some(Holding {
             held,
             paths,
@@ -333,11 +345,14 @@ impl Browser {
         if sources.is_empty() {
             return false;
         }
-        self.begin(Transfer {
-            verb: Verb::Duplicate,
-            sources,
-            into,
-        });
+        self.begin_as(
+            Transfer {
+                verb: Verb::Duplicate,
+                sources,
+                into,
+            },
+            Act::Duplicate,
+        );
         true
     }
 
@@ -346,16 +361,32 @@ impl Browser {
     }
 
     pub fn begin(&mut self, transfer: Transfer) {
+        self.begin_as(transfer, Act::Paste);
+    }
+
+    pub fn begin_drop(&mut self, transfer: Transfer) {
+        self.begin_as(transfer, Act::Drop);
+    }
+
+    fn begin_as(&mut self, transfer: Transfer, act: Act) {
         if transfer.sources.is_empty() {
             return;
         }
-        self.ops.drop_pending();
+        for dropped in self.ops.drop_pending() {
+            activity::acted(
+                self.window,
+                dropped,
+                self.folder(),
+                Done::ended(activity::Outcome::Cancelled, 0),
+            );
+        }
         self.ops.asking = None;
         let step = self.ops.history.open(Action::Transfer {
             verb: transfer.verb,
             sources: transfer.sources.clone(),
             into: transfer.into.clone(),
         });
+        self.ops.acts.insert(step, act);
         self.ops.serial += 1;
         let serial = self.ops.serial;
         self.ops.awaiting = Some((serial, step));
@@ -462,6 +493,17 @@ impl Browser {
             None
         };
         if let Some(asking) = asked {
+            activity::acted(
+                self.window,
+                direction_act(asking.direction),
+                &asking.survey.transfer.into,
+                Done::ended(activity::Outcome::Cancelled, asking.indices.len()).undoing(
+                    self.ops
+                        .history
+                        .step(asking.step)
+                        .map(|step| step_act(&step.action)),
+                ),
+            );
             self.post(ops_text::asked_off(asking.direction));
             return true;
         }
@@ -469,11 +511,18 @@ impl Browser {
         let awaited = self.ops.awaiting.take();
         if let Some((_, step)) = awaited {
             self.ops.history.close(step);
+            let here = self.folder().to_path_buf();
+            self.transfer_cancelled(step, &here, 0);
         }
         let Some(waiting) = waiting else {
             return awaited.is_some();
         };
         self.ops.history.close(waiting.step);
+        self.transfer_cancelled(
+            waiting.step,
+            &waiting.survey.transfer.into,
+            waiting.survey.transfer.sources.len(),
+        );
         if matches!(waiting.survey.room, Room::Short { .. }) {
             let label = ops_text::label_of(&waiting.survey.transfer.sources);
             self.ops.open_record(MoveRecord {
@@ -587,6 +636,15 @@ impl Browser {
                     Ok(survey) => self.surveyed_in(survey, step),
                     Err(error) => {
                         self.ops.history.close(step);
+                        log::error!("could not read the files to copy or move: {error}");
+                        if let Some(act) = self.ops.acts.remove(&step) {
+                            activity::acted(
+                                self.window,
+                                act,
+                                self.folder(),
+                                Done::ended(activity::Outcome::Failed, 0),
+                            );
+                        }
                         self.post(Message::error(
                             "Could not read the files",
                             error.to_string(),
@@ -616,6 +674,22 @@ impl Browser {
             return;
         }
         self.enqueue(survey, step);
+    }
+
+    fn transfer_cancelled(&mut self, step: StepId, into: &Path, items: usize) {
+        if let Some(act) = self.ops.acts.remove(&step) {
+            activity::acted(
+                self.window,
+                act,
+                into,
+                Done::ended(activity::Outcome::Cancelled, items),
+            );
+        }
+    }
+
+    pub(super) fn transfer_ended(&mut self, step: StepId, into: &Path, done: Done) {
+        let act = self.ops.acts.remove(&step).unwrap_or(Act::Paste);
+        activity::acted(self.window, act, into, done);
     }
 
     pub(super) fn dismiss_ops(&mut self) -> bool {

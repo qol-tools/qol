@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use gpui::{px, size, App, Application};
 use qol_gpui::command_loop::LoopFlow;
 use qol_gpui::monitor::MonitorTracker;
-use qol_gpui::surface::{OpenedSurface, Surface, SurfaceKind, WindowMemory};
+use qol_gpui::surface::{window_keys, OpenedSurface, Surface, WindowMemory};
 
 use crate::daemon::actions::{self, Command};
 use crate::ui::{RemoveAppView, MIN_WINDOW_HEIGHT, WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH};
@@ -45,18 +45,19 @@ fn open_window(
     tracker: &MonitorTracker,
     cx: &mut App,
 ) -> anyhow::Result<OpenedSurface<RemoveAppView>> {
-    Surface::new(SurfaceKind::Panel)
-        .title(WINDOW_TITLE)
-        .app_id(PLUGIN_ID)
-        .title_bar(crate::config::load().title_bar)
-        .size(size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)))
-        .min_size(size(px(WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT)))
-        .remember(WindowMemory::reopened_by_action(
-            PLUGIN_ID, PLUGIN_ID, "open",
-        ))
-        .show_focused(tracker, cx, move |_dismisser, _window, cx| {
-            RemoveAppView::new(cx)
-        })
+    Surface::panel(WindowMemory::reopened_by_action(
+        window_keys::REMOVEAPP,
+        PLUGIN_ID,
+        "open",
+    ))
+    .title(WINDOW_TITLE)
+    .app_id(PLUGIN_ID)
+    .title_bar(crate::config::load().title_bar)
+    .size(size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)))
+    .min_size(size(px(WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT)))
+    .show_focused(tracker, cx, move |_dismisser, _window, cx| {
+        RemoveAppView::new(cx)
+    })
 }
 
 fn spawn_command_poll(

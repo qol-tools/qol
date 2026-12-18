@@ -216,13 +216,20 @@ mod tests {
 
     #[test]
     fn filter_shadowed_removes_only_conflicting_entry() {
-        let entries: Vec<String> = ["<Super>space", "XF86Keyboard"]
-            .into_iter()
-            .map(String::from)
-            .collect();
-        let filtered = filter_shadowed(&entries, &["Super+Space".into()], MatchPolicy::Exact)
-            .expect("normalized");
-        assert_eq!(filtered, vec!["XF86Keyboard".to_string()]);
+        let cases = [
+            (
+                ["<Super>space", "XF86Keyboard"],
+                "Super+Space",
+                "XF86Keyboard",
+            ),
+            (["<Super>e", "XF86Explorer"], "Super+E", "XF86Explorer"),
+        ];
+        for (entries, qol, kept) in cases {
+            let entries: Vec<String> = entries.into_iter().map(String::from).collect();
+            let filtered =
+                filter_shadowed(&entries, &[qol.into()], MatchPolicy::Exact).expect("normalized");
+            assert_eq!(filtered, vec![kept.to_string()], "{qol}");
+        }
     }
 
     #[test]

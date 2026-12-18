@@ -292,6 +292,8 @@ mod tests {
     #[test]
     fn unknown_roles_list_the_valid_ones() {
         let message = refused(&["probe", "slot.window_snap"]);
-        assert!(message.contains("folder.open") && message.contains("slot.dictation"));
+        for role in Role::ALL {
+            assert!(message.contains(role.id()), "{role:?}: {message}");
+        }
     }
 }

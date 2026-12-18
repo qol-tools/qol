@@ -14,7 +14,7 @@ use super::shape::InputShape;
 use super::{Activation, RowId, SlabSnapshotRow, Toast, ToastLayout};
 use crate::monitor::MonitorTracker;
 use crate::popup_window::InputEvent;
-use crate::surface::{OpenedSurface, Surface, SurfaceDismisser, SurfaceKind};
+use crate::surface::{OpenedSurface, Surface, SurfaceDismisser};
 
 const MOST: usize = MAX_EDGES + 1;
 const ARRIVE: Motion = Motion::QUICK;
@@ -116,7 +116,7 @@ impl BannerPresenter {
         let monitor = self.state.borrow_mut().follow.land(&self.tracker);
         let host = self.clone();
         let card = layout.size();
-        let surface = Surface::new(SurfaceKind::Toast)
+        let surface = Surface::toast()
             .title(&*self.title)
             .placement(layout.placement().raised(MESSAGE_RISE))
             .size(size(card.width, px(window_height(f32::from(card.height)))))

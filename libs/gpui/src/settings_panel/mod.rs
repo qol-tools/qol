@@ -9,6 +9,7 @@ mod object_array_row;
 mod pages;
 mod persistence;
 mod rows;
+mod scroll_memory;
 mod stream;
 mod view;
 
@@ -33,9 +34,8 @@ use std::time::Duration;
 use gpui::*;
 
 use crate::monitor::{ActiveMonitor, MonitorTracker};
-use crate::surface::{OpenedSurface, Surface, SurfaceDismisser, SurfaceKind, WindowMemory};
+use crate::surface::{window_keys, OpenedSurface, Surface, SurfaceDismisser, WindowMemory};
 
-const SETTINGS_WINDOW_KEY: &str = "settings";
 pub use rows::LEAD_SECTION_ID;
 use rows::{
     apply_runtime_query, rows_from_resolved, runtime_query_names, sections_from_resolved, Row,
@@ -1049,10 +1049,9 @@ fn bare_source(
 }
 
 fn settings_surface() -> Surface {
-    Surface::new(SurfaceKind::Panel)
+    Surface::panel(WindowMemory::reopened_by_settings(window_keys::SETTINGS))
         .app_id(qol_conventions::SETTINGS_SURFACE_APP_ID)
         .retain_on_dismiss()
-        .remember(WindowMemory::reopened_by_settings(SETTINGS_WINDOW_KEY))
 }
 
 fn panel_monitor(

@@ -8,8 +8,12 @@ use qol_gpui::text_edit::{Clipboard, MemoryClipboard};
 use qol_gpui::{PathEdit, PathKey};
 
 use super::ops::{hand_over, MoveRecord, MoveState, Stepping, UndoAsk, UndoRun, Work};
+use super::ops_activity::{
+    direction_act, log_failures, parent_of, step_act, step_folder, undo_done, undo_errors,
+};
 use super::ops_text;
 use super::Browser;
+use crate::activity::{self, Act, Done};
 use crate::listing::Entry;
 use crate::ops::gate::Taken;
 use crate::ops::history::{
@@ -97,6 +101,18 @@ impl Browser {
         self.ops.trashing = self.ops.trashing.saturating_sub(1);
         let undoable = trashing.trashed.iter().any(|(_, held)| held.is_some());
         let count = trashing.trashed.len();
+        let folder = self.folder_of(step);
+        log_failures(
+            "move to the trash",
+            &trashing.failures,
+            count + trashing.failures.len(),
+        );
+        activity::acted(
+            self.window,
+            Act::Trash,
+            &folder,
+            Done::counted(count, trashing.failures.len()),
+        );
         for (from, held) in trashing.trashed {
             self.ops
                 .history
@@ -143,6 +159,12 @@ impl Browser {
         let Some(paths) = self.ops.erasing.take() else {
             return false;
         };
+        activity::acted(
+            self.window,
+            Act::Delete,
+            &parent_of(&paths, self.folder()),
+            Done::ended(activity::Outcome::Cancelled, paths.len()),
+        );
         let step = self.ops.history.open(Action::Erase(paths));
         self.ops.history.close(step);
         true
@@ -174,6 +196,14 @@ impl Browser {
     pub(super) fn erased(&mut self, step: StepId, removed: Vec<PathBuf>, failures: Vec<Failure>) {
         self.ops.deleting = self.ops.deleting.saturating_sub(1);
         let count = removed.len();
+        let folder = self.folder_of(step);
+        log_failures("delete", &failures, count + failures.len());
+        activity::acted(
+            self.window,
+            Act::Delete,
+            &folder,
+            Done::counted(count, failures.len()),
+        );
         for path in removed {
             self.ops.history.record(step, Change::Erased { path });
         }
@@ -263,6 +293,12 @@ impl Browser {
                     );
                 }
                 self.ops.history.close(step);
+                activity::acted(
+                    self.window,
+                    Act::Rename,
+                    target.parent().unwrap_or(self.folder()),
+                    Done::counted(1, 0),
+                );
                 self.picks.rename(&target, renamed);
                 self.ops.rename = None;
                 self.failure = None;
@@ -270,23 +306,30 @@ impl Browser {
                 self.post(Message::info(format!("Renamed to {name}"), body));
                 self.reload();
             }
-            Err(problem) => self.post(ops_text::name_problem(&problem, &name, "rename to")),
+            Err(problem) => {
+                self.name_failed(Act::Rename, "rename", &target, &problem);
+                self.post(ops_text::name_problem(&problem, &name, "rename to"));
+            }
         }
     }
 
     pub fn new_folder(&mut self) -> bool {
-        self.make_new("New folder", ops::new_folder, Action::NewFolder)
+        self.make_new(
+            "New folder",
+            ops::new_folder,
+            (Action::NewFolder, Act::NewFolder),
+        )
     }
 
     pub fn new_file(&mut self) -> bool {
-        self.make_new("New file", ops::new_file, Action::NewFile)
+        self.make_new("New file", ops::new_file, (Action::NewFile, Act::NewFile))
     }
 
     fn make_new(
         &mut self,
         base: &str,
         make: fn(&Path, &str) -> Result<PathBuf, ops::NameProblem>,
-        action: fn(PathBuf) -> Action,
+        (action, act): (fn(PathBuf) -> Action, Act),
     ) -> bool {
         if self.loading() || self.path.is_some() {
             return false;
@@ -309,11 +352,15 @@ impl Browser {
                     );
                 }
                 self.ops.history.close(step);
+                activity::acted(self.window, act, &folder, Done::counted(1, 0));
                 self.ops.rename_after = Some(made);
                 self.failure = None;
                 self.reload();
             }
-            Err(problem) => self.post(ops_text::name_problem(&problem, &name, "create")),
+            Err(problem) => {
+                self.name_failed(act, "create", &folder.join(&name), &problem);
+                self.post(ops_text::name_problem(&problem, &name, "create"));
+            }
         }
         true
     }
@@ -387,6 +434,19 @@ impl Browser {
         let Some(spent) = spent else {
             return self.start_step(id, Direction::Undo, None);
         };
+        let undone = self
+            .ops
+            .history
+            .step(id)
+            .map(|found| (step_act(&found.action), step_folder(&found.action, &here)));
+        if let Some((of, folder)) = undone {
+            activity::acted(
+                self.window,
+                Act::Undo,
+                &folder,
+                Done::ended(activity::Outcome::Failed, 0).undoing(Some(of)),
+            );
+        }
         self.ops.history.drop_step(id);
         let next = ops_text::next_text(self.ops.history.top(), &here);
         let text = format!("{} {next}", spent.text);
@@ -569,6 +629,9 @@ impl Browser {
             outcomes: outcomes.clone(),
         });
         let here = self.folder().to_path_buf();
+        if let Some(step) = step.as_ref() {
+            self.undo_ended(direction, step, &outcomes, vanished);
+        }
         if let Some(step) = step {
             let (next, reversible) = self.follow_up(id, direction, &here);
             let text = ops_text::report_note(
@@ -596,6 +659,46 @@ impl Browser {
             self.rename_picks(&step, &outcomes);
         }
         self.reload();
+    }
+
+    fn undo_ended(
+        &self,
+        direction: Direction,
+        step: &history::Step,
+        outcomes: &[(usize, Outcome)],
+        vanished: bool,
+    ) {
+        let what = ops_text::word(direction);
+        if vanished {
+            log::error!(
+                "the {what} of a {} ended without a result after {} items",
+                step_act(&step.action).key(),
+                outcomes.len()
+            );
+        }
+        let errors = undo_errors(outcomes);
+        if let Some((path, reason)) = errors.first() {
+            log::error!(
+                "could not {what} {} of {} items; the first was {}: {reason}",
+                errors.len(),
+                outcomes.len(),
+                path.display()
+            );
+        }
+        activity::acted(
+            self.window,
+            direction_act(direction),
+            &step_folder(&step.action, self.folder()),
+            undo_done(&step.action, outcomes, vanished),
+        );
+    }
+
+    fn name_failed(&self, act: Act, what: &str, path: &Path, problem: &ops::NameProblem) {
+        let folder = path.parent().unwrap_or(self.folder());
+        activity::acted(self.window, act, folder, Done::counted(0, 1));
+        if let ops::NameProblem::Io(reason) = problem {
+            log::error!("could not {what} {}: {reason}", path.display());
+        }
     }
 
     fn follow_up(&self, id: StepId, direction: Direction, here: &Path) -> (String, bool) {

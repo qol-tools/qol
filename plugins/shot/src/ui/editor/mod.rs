@@ -13,7 +13,7 @@ use qol_gpui::image::decode::{decode_file, DecodedImage};
 use qol_gpui::kit::next_selectable;
 use qol_gpui::monitor::{ActiveMonitor, MonitorTracker};
 use qol_gpui::picture::fit::fit_within;
-use qol_gpui::surface::{Surface, SurfaceDismisser, SurfaceKind, WindowMemory};
+use qol_gpui::surface::{window_keys, Surface, SurfaceDismisser, WindowMemory};
 use qol_plugin_daemon::notification::send_notification;
 
 use crate::capture::actions::ShotAction;
@@ -30,7 +30,6 @@ mod render;
 const MAX_IMAGE_WIDTH: f32 = 1000.0;
 const MAX_IMAGE_HEIGHT: f32 = 680.0;
 const MIN_IMAGE_HEIGHT: f32 = 160.0;
-const WINDOW_MEMORY_KEY: &str = "qol-shot-editor";
 const CONTROL_COUNT: usize = 7;
 const PRIMARY_CONTROL: usize = 3;
 
@@ -442,12 +441,11 @@ pub(crate) fn open(
         .ok_or_else(|| anyhow::anyhow!("no monitor state available for screenshot editor"))?;
     let layout = render::editor_layout(document.width, document.height, monitor.size());
     let min_size = render::editor_min_size(layout);
-    Surface::new(SurfaceKind::Panel)
+    Surface::panel(WindowMemory::size_and_place(window_keys::SHOT_EDITOR))
         .title("QoL Shot Editor")
         .title_bar(crate::config::load().title_bar)
         .size(size(px(layout.window.0), px(layout.window.1)))
         .min_size(size(px(min_size.0), px(min_size.1)))
-        .remember(WindowMemory::size_and_place(WINDOW_MEMORY_KEY))
         .show_focused_on(&monitor, cx, move |dismisser, _window, cx| {
             EditorView::new(document, dismisser, cx)
         })?;

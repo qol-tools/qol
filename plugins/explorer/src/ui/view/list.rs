@@ -447,14 +447,24 @@ fn render_cell(
         .when(shown.washed, |element| element.child(cursor_wash(ground)))
         .children(tag)
         .child(
-            view.previews
-                .of(entry, room.0.max(room.1) * window.scale_factor())
-                .map(|(shot, video)| view.previews.framed(shot, video, room))
-                .unwrap_or_else(|| entry_pictogram(entry, stop.pictogram(), shown.lit)),
+            div()
+                .flex_none()
+                .w(px(room.0))
+                .h(px(room.1))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    view.previews
+                        .of(entry, room.0.max(room.1) * window.scale_factor())
+                        .map(|(shot, video)| view.previews.framed(shot, video, room))
+                        .unwrap_or_else(|| entry_pictogram(entry, stop.pictogram(), shown.lit)),
+                ),
         )
         .child(
             div()
                 .w_full()
+                .flex_none()
                 .flex()
                 .flex_col()
                 .items_center()
