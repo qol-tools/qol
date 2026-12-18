@@ -264,7 +264,7 @@ pub(super) fn write_agent_files(dir: &Path, fork: &ForkAgent) -> anyhow::Result<
     Ok(())
 }
 
-fn shell_quote(path: &Path) -> String {
+pub(super) fn shell_quote(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
 }
 

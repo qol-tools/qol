@@ -4,18 +4,20 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import {
-	type BoardState,
 	buildBoardItems,
 	computeChecklistProgress,
-	handleKey,
+	emptyBoard,
 	normalizePrTag,
 	parseRecordsJson,
 	parseSessionsJson,
+	parseStateLooks,
 	readPagesDir,
-	renderBoard,
-	stripAnsi,
+	readPrsDir,
+	readWatchesDir,
 	type StoredPage,
-} from "./board-pane.ts";
+	stripAnsi,
+} from "./board.ts";
+import { handleKey, type PaneState, renderBoard } from "./board-pane.ts";
 
 test("parseSessionsJson and parseRecordsJson handle valid and invalid input", () => {
 	assert.deepEqual(parseSessionsJson("not json"), []);
@@ -41,12 +43,7 @@ test("parseSessionsJson and parseRecordsJson handle valid and invalid input", ()
 	const records = parseRecordsJson(
 		JSON.stringify({
 			records: [
-				{
-					key: "kcd2-modding",
-					friendly: "FOV aim check",
-					cwd: "/work/kcd2",
-					created_ms: 200,
-				},
+				{ key: "kcd2-modding", friendly: "FOV aim check", cwd: "/work/kcd2", created_ms: 200 },
 				{
 					key: "old-task",
 					friendly: "finished",
@@ -61,8 +58,14 @@ test("parseSessionsJson and parseRecordsJson handle valid and invalid input", ()
 	assert.equal(records[1].done?.reason, "Merged.");
 });
 
-test("readPagesDir and computeChecklistProgress load pages and count remaining checks", () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-board-pages-"));
+test("readPagesDir, readPrsDir, readWatchesDir and computeChecklistProgress use real schemas", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "agy-board-io-"));
+	const pagesDir = path.join(root, "pages");
+	const prsDir = path.join(root, "prs");
+	const watchesDir = path.join(root, "watches");
+	fs.mkdirSync(pagesDir);
+	fs.mkdirSync(prsDir);
+	fs.mkdirSync(watchesDir);
 	try {
 		const stored: StoredPage = {
 			page: {
@@ -70,10 +73,7 @@ test("readPagesDir and computeChecklistProgress load pages and count remaining c
 				owner: "screen-share-poc",
 				title: "Screen share live test",
 				blocks: [
-					{
-						kind: "kv",
-						rows: [{ label: "Build", value: "PR #716" }],
-					},
+					{ kind: "kv", rows: [{ label: "Build", value: "PR #716" }] },
 					{
 						kind: "checklist",
 						items: [
@@ -82,269 +82,316 @@ test("readPagesDir and computeChecklistProgress load pages and count remaining c
 							{ id: "c3", text: "Stop stream" },
 						],
 					},
+					{
+						kind: "steps",
+						items: [
+							{ text: "Install build", state: "done" },
+							{ text: "Verify output", state: "now" },
+						],
+					},
 				],
 			},
 			updated_ms: 500,
-			answers: [{ id: "c1", verdict: "pass" }],
+			answers: [
+				{ item: "c1", verdict: "pass" },
+				{ item: "c2", verdict: "fail", note: "blank frame" },
+			],
 		};
-		fs.writeFileSync(path.join(dir, "screen-share-test.json"), JSON.stringify(stored));
-		fs.writeFileSync(path.join(dir, "broken.json"), "{bad");
+		fs.writeFileSync(path.join(pagesDir, "screen-share-test.json"), JSON.stringify(stored));
+		fs.writeFileSync(path.join(pagesDir, "broken.json"), "{bad");
+		fs.writeFileSync(
+			path.join(prsDir, "screen-share-poc.json"),
+			JSON.stringify(["https://github.com/qol-tools/qol/pull/716"]),
+		);
+		fs.writeFileSync(
+			path.join(watchesDir, "watch-1-1.json"),
+			JSON.stringify({
+				id: "watch-1-1",
+				agent_id: "screen-share-poc",
+				pull_request: "https://github.com/qol-tools/qol/pull/716",
+				state: "watching",
+			}),
+		);
 
-		const loaded = readPagesDir(dir);
+		const loaded = readPagesDir(pagesDir);
 		assert.equal(loaded.length, 1);
-		assert.equal(loaded[0].page.owner, "screen-share-poc");
-		assert.deepEqual(computeChecklistProgress(loaded[0]), { left: 2, total: 3 });
+		assert.deepEqual(computeChecklistProgress(loaded[0]), { left: 1, failed: 1, total: 3 });
+		assert.deepEqual(readPrsDir(prsDir), {
+			"screen-share-poc": ["https://github.com/qol-tools/qol/pull/716"],
+		});
+		assert.equal(readWatchesDir(watchesDir).length, 1);
 	} finally {
-		fs.rmSync(dir, { recursive: true, force: true });
+		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
 
-test("buildBoardItems filters switchboard, merges records, attaches pages, and sorts by priority", () => {
-	const page: StoredPage = {
-		page: {
-			id: "screen-share",
-			owner: "screen-share-poc",
-			title: "Verify portal stream",
-			blocks: [
-				{
-					kind: "checklist",
-					items: [
-						{ id: "a", text: "Check one" },
-						{ id: "b", text: "Check two" },
-					],
-				},
-			],
+test("buildBoardItems merges forks, sub-forks, sessions, open pulls, and drops closed forks", () => {
+	const board = emptyBoard(1_000);
+	board.forks.push(
+		{
+			conversationId: "11111111-1111-1111-1111-111111111111",
+			keyName: "auth-fix",
+			friendly: "Fix token refresh",
+			project: "/work/qol-monorepo",
+			isWorking: false,
+			stated: { needs: "answer", ask: "Rotate keys?", recommend: "Yes, rotate now.", test: "Check login", atMs: 900 },
+			testNote: "Check login",
+			task: { workingOn: "Fix refresh race in PR #720", doneWhen: "CI green", atMs: 800 },
+			prs: ["https://github.com/qol-tools/qol/pull/720"],
+			actionCounts: { read: 2, edit: 1 },
+			startedAtMs: 500,
+			updatedAtMs: 900,
 		},
-		answers: [],
-	};
-	const { open, closed } = buildBoardItems(
-		[
-			{
-				session: "v1:kitty:k1.0:1",
-				tool: "agy",
-				title: "switchboard",
-				cwd: "/sb",
-				key: "switchboard",
-			},
-			{
-				session: "v1:kitty:k1.1:2",
-				tool: "generic",
-				title: "board",
-				cwd: "/sb",
-			},
-			{
-				session: "v1:kitty:k1.2:3",
-				tool: "codex",
-				title: "Working on radio controls",
-				cwd: "/work/qol-monorepo",
-				key: "radio-controls",
-				activity: true,
-				prs: ["https://github.com/qol-tools/qol/pull/720"],
-			},
-			{
-				session: "v1:kitty:k1.3:4",
-				tool: "claude",
-				title: "Screen share",
-				cwd: "/work/qol-monorepo",
-				key: "screen-share-poc",
-				activity: false,
-				prs: ["716"],
-			},
-		],
-		[
-			{
-				key: "screen-share-poc",
-				friendly: "duplicate open record",
-				cwd: "/work/qol-monorepo",
-				created_ms: 300,
-			},
-			{
-				key: "idle-record",
-				friendly: "waiting for follow-up",
-				cwd: "/work/other",
-				created_ms: 200,
-			},
-			{
-				key: "done-record",
-				friendly: "all done",
-				cwd: "/work/done",
-				created_ms: 100,
-				done: { at_ms: 150, reason: "Closed by the user." },
-			},
-		],
-		[page],
+		{
+			conversationId: "22222222-2222-2222-2222-222222222222",
+			keyName: "parent-task",
+			friendly: "Umbrella task",
+			project: "/work/qol-monorepo",
+			isWorking: false,
+			prs: [],
+			actionCounts: {},
+			startedAtMs: 500,
+			updatedAtMs: 900,
+		},
+		{
+			conversationId: "33333333-3333-3333-3333-333333333333",
+			keyName: "parent-task-docs",
+			friendly: "Update docs",
+			project: "/work/qol-monorepo",
+			parentConversationId: "22222222-2222-2222-2222-222222222222",
+			parentKey: "parent-task",
+			isWorking: true,
+			prs: ["https://github.com/qol-tools/qol/pull/733"],
+			actionCounts: {},
+			startedAtMs: 600,
+			updatedAtMs: 950,
+		},
+		{
+			conversationId: "44444444-4444-4444-4444-444444444444",
+			keyName: "closed-fork",
+			friendly: "Already done",
+			project: "/work/qol-monorepo",
+			closed: true,
+			isWorking: false,
+			prs: [],
+			actionCounts: {},
+			startedAtMs: 100,
+			updatedAtMs: 200,
+		},
 	);
 
-	assert.equal(open.length, 3);
-	assert.equal(open[0].name, "screen-share-poc");
-	assert.equal(open[0].status, "needs you");
-	assert.deepEqual(open[0].prs, ["#716"]);
-	assert.deepEqual(open[0].checklistLeft, { left: 2, total: 2 });
+	const { items, openPulls } = buildBoardItems(
+		board,
+		[
+			{ session: "v1:kitty:k1.0:1", tool: "agy", title: "switchboard", cwd: "/sb", key: "switchboard" },
+			{ session: "v1:kitty:k1.1:2", tool: "generic", title: "board", cwd: "/sb" },
+			{ session: "v1:kitty:k1.2:3", tool: "codex", title: "Radio", cwd: "/work/qol", key: "radio", activity: false },
+		],
+		[
+			{ key: "done-record", friendly: "finished", cwd: "/work/old", created_ms: 100, done: { at_ms: 150, reason: "done" } },
+			{ key: "idle-record", friendly: "parked", cwd: "/work/other", created_ms: 200 },
+		],
+		[],
+		{ "closed-fork": ["https://github.com/qol-tools/qol/pull/799"] },
+		[{ id: "watch-1-2", agent_id: "auth-fix", pull_request: "https://github.com/qol-tools/qol/pull/720", state: "watching" }],
+	);
 
-	assert.equal(open[1].name, "radio-controls");
-	assert.equal(open[1].status, "working");
-	assert.deepEqual(open[1].prs, ["#720"]);
-
-	assert.equal(open[2].name, "idle-record");
-	assert.equal(open[2].status, "idle");
-
-	assert.equal(closed.length, 1);
-	assert.equal(closed[0].name, "done-record");
-	assert.equal(closed[0].closed, true);
+	assert.equal(items.some((item) => item.name === "closed-fork"), false);
+	assert.equal(items.some((item) => item.name === "done-record"), false);
+	assert.equal(items[0].name, "auth-fix");
+	assert.equal(items[0].stateLabel, "needs you (test)");
+	assert.equal(items[0].needsUser, true);
+	assert.equal(items[1].name, "parent-task");
+	assert.equal(items[1].stateLabel, "waits on 1");
+	assert.equal(items[1].subforks.length, 1);
+	assert.equal(items[1].prs[0].number, 733);
+	assert.equal(openPulls.length, 1);
+	assert.equal(openPulls[0].number, 799);
+	assert.equal(openPulls[0].sessionKey, "closed-fork");
 });
 
-test("handleKey navigates, jumps, toggles closed, and triggers focus/close/quit", () => {
-	const state: BoardState = {
+test("handleKey navigates, toggles idle and pulls, and triggers focus/close/quit", () => {
+	const state: PaneState = {
 		selected: 0,
-		showClosed: false,
+		showIdle: false,
+		showAllPulls: false,
 		snapshot: {
-			open: [
+			items: [
 				{
 					id: "s1",
 					name: "alpha",
+					friendly: "Alpha work",
 					headline: "Alpha work",
 					cwd: "/work/a",
 					status: "working",
-					prs: ["#720"],
+					stateLabel: "working",
+					needsUser: false,
+					actionCounts: {},
+					prs: [],
 					sessionToken: "v1:kitty:k1.1:10",
-					closed: false,
+					updatedAtMs: 1000,
+					activeSubforks: 0,
+					subforks: [],
+					isFork: false,
 				},
 				{
 					id: "r2",
 					name: "beta",
-					headline: "Beta record",
+					friendly: "Beta idle",
+					headline: "Beta idle",
 					cwd: "/work/b",
 					status: "idle",
+					stateLabel: "idle",
+					needsUser: false,
+					actionCounts: {},
 					prs: [],
-					closed: false,
+					updatedAtMs: 1000,
+					activeSubforks: 0,
+					subforks: [],
+					isFork: true,
 				},
 			],
-			closed: [
-				{
-					id: "r3",
-					name: "gamma",
-					headline: "Gamma done",
-					cwd: "/work/c",
-					status: "closed",
-					prs: [],
-					closed: true,
-				},
-			],
-			model: "claude-sonnet-5-5-medium",
-			effort: "medium",
+			openPulls: [],
+			model: "gemini-4-neon-medium",
+			effort: "high",
+			account: "default",
 			switchboardStatus: "working",
+			stateLooks: parseStateLooks('[{"state":"working","color":"green","bold":false}]'),
+			nowMs: 5000,
 		},
 	};
 
-	assert.deepEqual(handleKey(state, "j"), { type: "none" });
+	assert.equal(handleKey(state, "\r").type, "focus");
+	assert.equal(handleKey(state, "c").type, "close");
+	handleKey(state, "i");
+	assert.equal(state.showIdle, true);
+	handleKey(state, "2");
 	assert.equal(state.selected, 1);
-
-	assert.deepEqual(handleKey(state, "\r"), { type: "none" });
-
-	assert.deepEqual(handleKey(state, "1"), { type: "none" });
-	assert.equal(state.selected, 0);
-
-	const focusAction = handleKey(state, "\r");
-	assert.equal(focusAction.type, "focus");
-	if (focusAction.type === "focus") {
-		assert.equal(focusAction.item.name, "alpha");
-	}
-
-	const closeAction = handleKey(state, "c");
-	assert.equal(closeAction.type, "close");
-
-	assert.deepEqual(handleKey(state, "r"), { type: "none" });
-	assert.equal(state.showClosed, true);
-	assert.deepEqual(handleKey(state, "3"), { type: "none" });
-	assert.equal(state.selected, 2);
-
-	assert.deepEqual(handleKey(state, "r"), { type: "none" });
-	assert.equal(state.showClosed, false);
-	assert.equal(state.selected, 1);
-
-	assert.deepEqual(handleKey(state, "q"), { type: "quit" });
+	handleKey(state, "p");
+	assert.equal(state.showAllPulls, true);
+	assert.equal(handleKey(state, "q").type, "quit");
 });
 
-test("renderBoard draws top detail, middle status strip, and bottom numbered list", () => {
-	const state: BoardState = {
+test("renderBoard draws Claude-style rules, asks, sub-forks, pages, open pulls, and idle fold", () => {
+	const state: PaneState = {
 		selected: 0,
-		showClosed: false,
+		showIdle: false,
+		showAllPulls: false,
 		snapshot: {
-			open: [
+			items: [
 				{
-					id: "s1",
-					name: "screen-share-poc",
-					headline: "portal backend and picker",
+					id: "f1",
+					name: "board-parity",
+					friendly: "Parity work",
+					headline: "Parity wired",
 					cwd: "/work/qol-monorepo",
 					status: "needs you",
-					prs: ["#716"],
-					sessionToken: "v1:kitty:k1.1:10",
-					tool: "claude",
-					closed: false,
-					checklistLeft: { left: 2, total: 3 },
+					stateLabel: "needs you (test)",
+					needsUser: true,
+					ask: "Approve the layout?",
+					recommend: "Yes, ship it.",
+					testNote: "Check board pane",
+					workingOn: "Match Claude switchboard",
+					doneWhen: "CI green",
+					currentAction: "editing board.ts",
+					actionCounts: { read: 2, edit: 1 },
+					prs: [{ url: "https://github.com/qol-tools/qol/pull/720", number: 720, repo: "qol-tools/qol", state: "open", watched: true }],
+					model: "gemini-4-neon-high",
+					tokens: 42_000,
+					hasNewReply: true,
+					updatedAtMs: 1_000,
+					activeSubforks: 1,
+					subforks: [
+						{
+							id: "f2",
+							name: "board-parity-tests",
+							friendly: "Add tests",
+							headline: "Writing tests",
+							cwd: "/work/qol-monorepo",
+							status: "working",
+							stateLabel: "working",
+							needsUser: false,
+							actionCounts: {},
+							prs: [],
+							updatedAtMs: 2_000,
+							activeSubforks: 0,
+							subforks: [],
+							isFork: true,
+						},
+					],
 					page: {
 						page: {
 							id: "p1",
-							owner: "screen-share-poc",
-							title: "Live test screen share",
+							owner: "board-parity",
+							title: "Live test board",
 							blocks: [
 								{
 									kind: "checklist",
 									items: [
-										{ id: "c1", text: "Open picker" },
-										{ id: "c2", text: "Share window" },
+										{ id: "c1", text: "Open split" },
+										{ id: "c2", text: "Toggle idle" },
 									],
 								},
 							],
 						},
-						answers: [{ id: "c1", verdict: "pass" }],
+						answers: [{ item: "c1", verdict: "pass" }],
 					},
+					checklistLeft: { left: 1, failed: 0, total: 2 },
+					isFork: true,
 				},
 				{
-					id: "s2",
-					name: "switchboard-layout",
-					headline: "split pane layout",
+					id: "f3",
+					name: "quiet-fork",
+					friendly: "Quiet",
+					headline: "Done",
 					cwd: "/work/qol-monorepo",
-					status: "working",
-					prs: ["#714"],
-					sessionToken: "v1:kitty:k1.2:20",
-					closed: false,
-				},
-			],
-			closed: [
-				{
-					id: "r3",
-					name: "done-item",
-					headline: "finished",
-					cwd: "/work/qol-monorepo",
-					status: "closed",
+					status: "idle",
+					stateLabel: "idle",
+					needsUser: false,
+					actionCounts: {},
 					prs: [],
-					closed: true,
+					updatedAtMs: 1_000,
+					activeSubforks: 0,
+					subforks: [],
+					isFork: true,
 				},
 			],
-			model: "claude-sonnet-5-5-medium",
+			openPulls: [
+				{
+					url: "https://github.com/qol-tools/qol/pull/799",
+					number: 799,
+					repo: "qol-tools/qol",
+					sessionKey: "closed-fork",
+					watched: false,
+					state: "open",
+				},
+			],
+			model: "gemini-4-neon-medium",
 			effort: "high",
+			account: "default",
 			switchboardStatus: "working",
+			stateLooks: parseStateLooks('[{"state":"your turn","color":"yellow","bold":true}]'),
+			nowMs: 61_000,
 		},
 	};
 
-	const frame = renderBoard(state, 72, 24);
+	const frame = renderBoard(state, 80, 28);
 	const plainLines = frame.split("\n").map(stripAnsi);
-	assert.equal(plainLines.length, 24);
+	assert.equal(plainLines.length, 28);
 	const plain = plainLines.join("\n");
 
-	assert.match(plain, /SCREEN-SHARE-POC/);
-	assert.match(plain, /Live test screen share/);
-	assert.match(plain, /\[x\] Open picker/);
-	assert.match(plain, /\[ \] Share window/);
-	assert.match(plain, /writing to ● switchboard/);
-	assert.match(plain, /agy working/);
-	assert.match(plain, /claude-sonnet-5-5-medium \(high\)\s+sessions\/switchboard/);
-	assert.match(plain, /1: ● screen-share-poc 2 of 3 left/);
-	assert.match(plain, /#716/);
-	assert.match(plain, /2: ● switchboard-layout/);
-	assert.match(plain, /#714/);
-	assert.match(plain, /1 closed/);
-	assert.match(plain, /switchboard ─/);
+	assert.match(plain, /BOARD-PARITY ASKS YOU/);
+	assert.match(plain, /Approve the layout\?/);
+	assert.match(plain, /recommend: Yes, ship it\./);
+	assert.match(plain, /YOUR TEST Check board pane/);
+	assert.match(plain, /─── writing to  ● board-parity/);
+	assert.match(plain, /now editing board\.ts/);
+	assert.match(plain, /42k/);
+	assert.match(plain, /─── forks  2/);
+	assert.match(plain, /└ ● tests/);
+	assert.match(plain, /1 idle \(i shows\)/);
+	assert.match(plain, /─── open pull requests  1/);
+	assert.match(plain, /#799 qol-tools\/qol/);
+	assert.match(plain, /new forks on default/);
 	assert.equal(normalizePrTag("https://github.com/org/repo/pull/88"), "#88");
 });

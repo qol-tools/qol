@@ -21,6 +21,10 @@ pub(super) struct Bound {
 }
 
 impl Bound {
+    pub(super) fn launch_id(&self) -> &str {
+        &self.launch
+    }
+
     pub(super) fn handoff(&self) -> String {
         let chords = self
             .chords

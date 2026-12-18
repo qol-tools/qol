@@ -1067,7 +1067,7 @@ impl Drop for BoardPaneGuard {
     }
 }
 
-fn resolve_program_in_env(program: &str, env: &[(String, String)]) -> PathBuf {
+pub(super) fn resolve_program_in_env(program: &str, env: &[(String, String)]) -> PathBuf {
     let candidate = Path::new(program);
     if candidate.components().count() > 1 {
         return candidate.to_path_buf();
