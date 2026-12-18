@@ -6141,13 +6141,12 @@ export const register: Register = on => {
     const idle = top.filter(entry => !needs.includes(entry) && !cut.includes(entry) && !working.includes(entry) && !waiting.includes(entry) && !isEnded(entry)).sort((a, b) => a.at - b.at)
     const hasOpenPull = (entry: Entry) => [entry, ...familyIn(entry)].some(one => pullsOf(ledger, one.agentId).some(pull => isOpen(pull) && details[pull.pullRequest]?.merge !== 'queued'))
     const isAtRest = (entry: Entry) => ![entry, ...familyIn(entry)].some(one => isLive(list, one, states) || isCut(one)) && !hasOpenPull(entry)
-    const closedRows = recent.filter(hasOpenPull)
     const firstAsk = needs.find(entry => entry.recommend !== undefined)
     const shown = target
     const waitingOn = target === undefined ? waitingFork(list, needs, states) : undefined
     detailFork = shown?.agentId
     refreshDetails($, ledger.filter(pull => isOpen(pull) || pull.agentId === shown?.agentId), details, now)
-    refreshStrays($, ledger.filter(pull => list.some(entry => entry.agentId === pull.agentId)), now)
+    refreshStrays($, ledger.filter(pull => [...list, ...recent].some(entry => entry.agentId === pull.agentId)), now)
     const listedPulls = Object.values(await read($, strayPulls)).flat()
     const isPullsCapped = Object.values(await read($, strayCapped)).some(Boolean)
     const agents: unknown = shown === undefined ? [] : await $.agent.list().catch(() => [])
@@ -6349,7 +6348,7 @@ export const register: Register = on => {
       ),
     })
     const dimPart = (text: string) => ({ text, node: <Text dimColor>{text}</Text> })
-    const onRows = new Set([...forkRows, ...closedRows].flatMap(entry => pullsShown(entry).map(pull => pull.pullRequest)))
+    const onRows = new Set(forkRows.flatMap(entry => pullsShown(entry).map(pull => pull.pullRequest)))
     const strays = listedPulls.filter((one, at, all) => !onRows.has(one.url) && all.findIndex(other => other.url === one.url) === at).sort(openPullsOrder)
     const failingPulls = strays.filter(one => openPullKind(one.detail) === 'failing')
     const restPulls = strays.filter(one => openPullKind(one.detail) !== 'failing')
@@ -7030,11 +7029,11 @@ export const register: Register = on => {
     )
     const rule = (isJoined: boolean) => (
       <Box key="rule" {...(isJoined ? { backgroundColor: FORK_GROUND } : { marginTop: 1 })}>
-        {ruleLabel(`forks  ${forkRows.length + closedRows.length}`)}
+        {ruleLabel(`forks  ${forkRows.length}`)}
       </Box>
     )
     const listGap = hasAccounts && <Box key="list-gap" height={1} />
-    if (list.length === 0 && recent.length === 0)
+    if (list.length === 0 && strays.length === 0)
       return (
         <Box flexDirection="column">
           {selfFoot}
@@ -7061,7 +7060,6 @@ export const register: Register = on => {
         {(shown !== undefined || selfFoot !== undefined) && sectionGap('forks-gap')}
         {rule(true)}
         {rows}
-        {closedRows.map(entry => forkRow(entry))}
         {pullSection}
         {listGap}
         {newForksLine}

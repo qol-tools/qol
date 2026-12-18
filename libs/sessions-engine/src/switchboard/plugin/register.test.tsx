@@ -4670,6 +4670,29 @@ test('open pull requests no fork row shows sit under the fork rows: a count, eac
   await unfocused.unmount()
 })
 
+test('a closed fork leaves the fork rows while its pull request is still open, and that pull request moves to the open pull requests', async ($, on) => {
+  openPullsBoard(on)
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
+  await openPullsSession($)
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' m1-fork hi' })
+  const close = async () => String((await $.command.run({ command: 'close-fork', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })).text)
+  expect(await close()).toContain('m1-fork is still working')
+  expect(await close()).toContain('Closed m1-fork.')
+  for (let turn = 0; turn < 5; turn += 1) await settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal', props: OPEN_PULLS_WIDE })
+  const lines = await boardLines(ui)
+  expect(lines.filter(line => line.includes('m1-fork'))).toEqual([])
+  expect(lines).toContain(titled('forks  0', undefined, 130))
+  const head = titled('open pull requests  8', '3 failing · 2 merging · 1 draft', 130)
+  expect((await openPullsLines(ui, head)).slice(0, 5)).toEqual([head, ...FAILING_PULLS, 'p: 5 more that are not failing'])
+  await ui.press({ key: 'open-pulls' })
+  expect((await openPullsLines(ui, head)).some(line => line.includes('#21 the fork on the board owns'))).toBe(true)
+  await ui.unmount()
+})
+
 test('the open pull requests come from one list of the newest hundred, whose count reads 100+ when the list is full, and the merge queue lookup sends the owner and name as strings', async ($, on) => {
   const many = Array.from({ length: 100 }, (_, at) => ({ number: 101 + at, title: `fix(tray): change number ${at}`, author: 'agent', isFailing: at === 99 }))
   const ghRuns = openPullsBoard(on, undefined, many)
