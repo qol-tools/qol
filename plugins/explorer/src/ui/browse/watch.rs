@@ -43,11 +43,15 @@ impl FolderWatch {
         failed: bool,
         wake: impl Fn() + Send + Clone + 'static,
     ) -> Result<(), WatchError> {
-        let elsewhere = !self.watches(folder);
-        if failed || elsewhere || self.gone.swap(false, Ordering::Relaxed) {
-            return self.watch_nearest(folder, wake);
+        let renewed = !self.watches(folder) || self.gone.swap(false, Ordering::Relaxed);
+        if !(failed || renewed) {
+            return Ok(());
         }
-        Ok(())
+        let watched = self.watch_nearest(folder, wake);
+        if renewed && self.watches(folder) {
+            self.changed.store(true, Ordering::Relaxed);
+        }
+        watched
     }
 
     pub(super) fn watches(&self, folder: &Path) -> bool {
