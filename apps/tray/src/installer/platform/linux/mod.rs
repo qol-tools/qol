@@ -206,18 +206,12 @@ impl Heal for IconHeal {
 }
 
 fn install_desktop_entry(binary_path: &Path) -> Result<()> {
-    let apps_dir = desktop_apps_dir()?;
-    std::fs::create_dir_all(&apps_dir)?;
-    write_desktop_entries(&apps_dir, binary_path, true)?;
+    write_desktop_entries(&xdg_data_home()?, binary_path, true)?;
     Ok(())
 }
 
 fn same_install(a: &Path, b: &Path) -> bool {
     crate::installer::boot_environment::paths_equal_canonicalized(a, b)
-}
-
-fn desktop_apps_dir() -> Result<PathBuf> {
-    Ok(xdg_data_home()?.join("applications"))
 }
 
 fn ensure_linux_desktop_entries(
@@ -226,9 +220,7 @@ fn ensure_linux_desktop_entries(
     include_app_entry: bool,
 ) -> Result<()> {
     let icons_changed = installed && heal_icons();
-    let apps_dir = desktop_apps_dir()?;
-    std::fs::create_dir_all(&apps_dir)?;
-    if write_desktop_entries(&apps_dir, binary_path, include_app_entry)? || icons_changed {
+    if write_desktop_entries(&xdg_data_home()?, binary_path, include_app_entry)? || icons_changed {
         refresh_caches();
     }
     Ok(())
@@ -249,10 +241,19 @@ fn heal_icons() -> bool {
 }
 
 fn write_desktop_entries(
-    apps_dir: &Path,
+    data_dir: &Path,
     binary_path: &Path,
     include_app_entry: bool,
 ) -> Result<bool> {
+    let apps_dir = data_dir.join("applications");
+    let icon_dir = data_dir.join("icons/hicolor/scalable/apps");
+    std::fs::create_dir_all(&apps_dir)?;
+    std::fs::create_dir_all(&icon_dir)?;
+    let icon = qol_theme::Mark::Settings
+        .app_svg()
+        .context("missing Settings icon")?;
+    let icon_name = format!("{}.svg", qol_conventions::SETTINGS_SURFACE_APP_ID);
+    let icon_changed = write_if_changed(&icon_dir.join(icon_name), icon.as_bytes())?;
     let app_changed = if include_app_entry {
         write_if_changed(
             &apps_dir.join(APP_DESKTOP_ENTRY),
@@ -265,7 +266,7 @@ fn write_desktop_entries(
         &apps_dir.join(SETTINGS_SURFACE_DESKTOP_ENTRY),
         render_settings_surface_desktop_entry(binary_path).as_bytes(),
     )?;
-    Ok(app_changed || settings_changed)
+    Ok(app_changed || settings_changed || icon_changed)
 }
 
 fn write_if_changed(path: &Path, content: &[u8]) -> Result<bool> {
@@ -308,7 +309,7 @@ fn render_settings_surface_desktop_entry(binary_path: &Path) -> String {
          StartupWMClass={}\n",
         qol_conventions::SETTINGS_SURFACE_DISPLAY_NAME,
         exec,
-        qol_conventions::TRAY_ICON_NAME,
+        qol_conventions::SETTINGS_SURFACE_APP_ID,
         qol_conventions::SETTINGS_SURFACE_APP_ID
     )
 }
@@ -392,7 +393,7 @@ mod tests {
                  StartupNotify=false\n\
                  StartupWMClass={}\n",
                 qol_conventions::SETTINGS_SURFACE_DISPLAY_NAME,
-                qol_conventions::TRAY_ICON_NAME,
+                qol_conventions::SETTINGS_SURFACE_APP_ID,
                 qol_conventions::SETTINGS_SURFACE_APP_ID
             )
         );
@@ -407,7 +408,7 @@ mod tests {
         std::fs::create_dir_all(&apps_dir).expect("apps dir");
         let binary = Path::new("/home/u/.local/bin/qol-tray");
 
-        assert!(write_desktop_entries(&apps_dir, binary, true).expect("first heal write"));
+        assert!(write_desktop_entries(temp.path(), binary, true).expect("first heal write"));
 
         let app_entry = std::fs::read_to_string(apps_dir.join("qol-tray.desktop")).unwrap();
         let settings_entry =
@@ -418,7 +419,7 @@ mod tests {
             render_settings_surface_desktop_entry(binary)
         );
 
-        assert!(!write_desktop_entries(&apps_dir, binary, true).expect("idempotent heal write"));
+        assert!(!write_desktop_entries(temp.path(), binary, true).expect("idempotent heal write"));
     }
 
     #[test]
@@ -428,9 +429,19 @@ mod tests {
         std::fs::create_dir_all(&apps_dir).expect("apps dir");
         let binary = Path::new("/home/u/target/qol-dev/runtime/abc/qol-tray");
 
-        assert!(write_desktop_entries(&apps_dir, binary, false).expect("dev heal write"));
+        assert!(write_desktop_entries(temp.path(), binary, false).expect("dev heal write"));
 
         assert!(!apps_dir.join("qol-tray.desktop").exists());
+        let icon = temp
+            .path()
+            .join("icons/hicolor/scalable/apps/qol-settings-surface.svg");
+        assert_eq!(
+            std::fs::read_to_string(&icon).unwrap(),
+            qol_theme::Mark::Settings.app_svg().unwrap()
+        );
+        std::fs::remove_file(&icon).unwrap();
+        assert!(write_desktop_entries(temp.path(), binary, false).unwrap());
+        assert!(icon.is_file());
         let settings_entry =
             std::fs::read_to_string(apps_dir.join("qol-settings-surface.desktop")).unwrap();
         assert!(settings_entry
@@ -438,7 +449,7 @@ mod tests {
             .any(|line| line == "StartupWMClass=qol-settings-surface"));
         assert!(settings_entry
             .lines()
-            .any(|line| line == format!("Icon={}", qol_conventions::TRAY_ICON_NAME)));
+            .any(|line| line == format!("Icon={}", qol_conventions::SETTINGS_SURFACE_APP_ID)));
     }
 
     #[test]

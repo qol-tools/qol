@@ -100,7 +100,6 @@ extern "C" {
     pub(super) fn CGMainDisplayID() -> u32;
     pub(super) fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
     pub(super) fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut c_void;
-    pub(super) fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
     #[link_name = "kCGWindowLayer"]
     static CG_WINDOW_LAYER: *const c_void;
     #[link_name = "kCGWindowOwnerPID"]

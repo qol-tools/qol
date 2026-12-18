@@ -82,7 +82,7 @@ Schema structs in `libs/plugin-api/src/manifest/schema.rs`
 Sections:
 
 - `[plugin]` (`PluginInfo`): `name`, `description`, `version` (free string, not
-  semver-checked), optional `id`, `author`, `platforms`, `uid`. `id` charset is
+  semver-checked), optional `id`, `author`, `platforms`, `uid`, `icon`. `id` charset is
   `[A-Za-z0-9_-]`, max 64, no leading `-`. `id` is parse-optional but **required
   at the install boundary** (`require_declared_id`), so a manifest can validate yet
   fail on install. `uid` is an opaque frozen identity (authored once, never changed)
@@ -90,6 +90,14 @@ Sections:
   and when absent the host warns and uses a transitional uid equal to `id`. `platforms`
   matching is **exact string** against `std::env::consts::OS` ("linux"/"macos"/"windows");
   `"LINUX"`, `" linux"`, `"linux "` silently match nothing, and `[]` means supported nowhere.
+  Each first-party plugin names a unique `qol_theme::Mark` in `icon`. Replace
+  the template mark when creating a plugin. The tray uses the icon from
+  its build for first-party plugins whose installed manifest omits the icon
+  or still names the shared mark `qol` or `updates`. This also covers
+  `qol pr try`, which keeps existing plugin manifests. The launcher looks for a
+  `<mark>-settings` variant for settings and a `<mark>-<shortcut id>`
+  variant for each declared shortcut. The plugin mark is the default when
+  no variant exists. Keep each exported launcher entry visually distinct.
 - `[runtime]` (`RuntimeConfig`): `command` (binary basename, same charset as id -
   **no paths, no `.sh`**) and legacy optional
   `actions: { <action-id> = [argv...] }`. The host also exposes runtime queries
@@ -115,7 +123,7 @@ Sections:
   `app_window` (default false) marks the one shortcut that opens the plugin's own
   app window. On Linux its launcher entry gets `StartupWMClass=<plugin id>`, so the
   Cinnamon panel links the window to it and offers "Pin to panel". When the plugin's
-  mark has app art (`qol_theme::Mark::app_svg`, today only `explorer`), that entry's
+  mark has app art (`qol_theme::Mark::app_svg`), that entry's
   `Icon=` is the art file `<mark>.app.svg` beside the line marks, so the panel shows
   the same full-colour icon as the window. The launcher still draws the line mark. The window must
   set `.app_id(PLUGIN_ID)` with `PLUGIN_ID = env!("QOL_PLUGIN_ID")`; the

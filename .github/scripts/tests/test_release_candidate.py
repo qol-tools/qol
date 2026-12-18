@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -301,7 +302,7 @@ class SourceCiTests(unittest.TestCase):
         jobs = [
             {"name": "Plan affected crates", "conclusion": "success"},
             {"name": "lint + test (ubuntu-24.04)", "conclusion": "success"},
-            {"name": "lint + test (macos-latest)", "conclusion": "success"},
+            {"name": "lint + test (macos-26-intel)", "conclusion": "success"},
             {"name": "lint + test (windows-latest)", "conclusion": "success"},
             {"name": "sandbox lifecycle (windows)", "conclusion": "skipped"},
         ]
@@ -310,6 +311,27 @@ class SourceCiTests(unittest.TestCase):
 
         self.assertEqual(evidence["id"], 13)
         self.assertEqual(evidence["html_url"], "https://example.invalid/13")
+
+    def test_a_run_from_before_the_macos_jobs_moved_to_intel_still_counts(self):
+        sha = "a" * 40
+        runs = [{"id": 13, "head_sha": sha, "conclusion": "success"}]
+        plan = {"name": "Plan affected crates", "conclusion": "success"}
+        cases = [
+            ("lint + test", rc.REQUIRED_CI_JOBS),
+            ("release build", rc.QUEUE_BUILD_CI_JOBS),
+        ]
+        for job, required in cases:
+            with self.subTest(job=job):
+                others = [
+                    {"name": f"{job} ({runner})", "conclusion": "success"}
+                    for runner in ["ubuntu-24.04", "windows-latest"]
+                ]
+                arm = {"name": f"{job} (macos-latest)", "conclusion": "success"}
+                self.assertEqual(rc.require_source_ci(sha, runs, [plan, *others, arm], required)["id"], 13)
+                with self.assertRaisesRegex(RuntimeError, re.escape(f"{job} (macos-26-intel)")):
+                    rc.require_source_ci(sha, runs, [plan, *others, {**arm, "conclusion": "failure"}], required)
+                with self.assertRaisesRegex(RuntimeError, re.escape(f"{job} (macos-26-intel)")):
+                    rc.require_source_ci(sha, runs, [plan, *others], required)
 
     def test_rejects_missing_or_incomplete_ci(self):
         sha = "a" * 40
@@ -427,15 +449,15 @@ class SourceCiTests(unittest.TestCase):
         plan = {"name": "Plan affected crates", "conclusion": "success"}
         skipped = {"name": "lint + test (${{ matrix.os }})", "conclusion": "skipped"}
         ubuntu = {"name": "release build (ubuntu-24.04)", "conclusion": "success"}
-        macos = {"name": "release build (macos-latest)", "conclusion": "success"}
+        macos = {"name": "release build (macos-26-intel)", "conclusion": "success"}
         windows = {"name": "release build (windows-latest)", "conclusion": "success"}
         cases = [
             ([plan, skipped, ubuntu, macos, windows], None),
-            ([plan, skipped, ubuntu, windows], "release build \\(macos-latest\\)"),
+            ([plan, skipped, ubuntu, windows], "release build \\(macos-26-intel\\)"),
             ([plan, skipped, ubuntu, macos], "release build \\(windows-latest\\)"),
             (
                 [plan, skipped, ubuntu, {**macos, "conclusion": "failure"}, windows],
-                "release build \\(macos-latest\\)",
+                "release build \\(macos-26-intel\\)",
             ),
             ([plan, skipped], "lacks successful jobs"),
         ]
@@ -519,7 +541,7 @@ class SourceCiTests(unittest.TestCase):
         queue_jobs = [
             {"name": "Plan affected crates", "conclusion": "success"},
             {"name": "lint + test (ubuntu-24.04)", "conclusion": "success"},
-            {"name": "lint + test (macos-latest)", "conclusion": "success"},
+            {"name": "lint + test (macos-26-intel)", "conclusion": "success"},
             {"name": "lint + test (windows-latest)", "conclusion": "success"},
             {"name": "batch role", "conclusion": "success"},
             {"name": "release build (${{ matrix.os }})", "conclusion": "skipped"},
@@ -592,7 +614,7 @@ class SourceCiTests(unittest.TestCase):
                 [
                     plan,
                     skipped,
-                    {"name": "lint + test (macos-latest)", "conclusion": "failure"},
+                    {"name": "lint + test (macos-26-intel)", "conclusion": "failure"},
                 ],
                 False,
             ),

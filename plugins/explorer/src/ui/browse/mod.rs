@@ -74,6 +74,15 @@ pub struct Drained {
     pub wake_in: Option<Duration>,
 }
 
+#[cfg(test)]
+impl Drained {
+    fn nap(&self) -> Duration {
+        const SHORTEST: Duration = Duration::from_millis(2);
+        const LONGEST: Duration = Duration::from_millis(20);
+        self.wake_in.map_or(SHORTEST, |wake| wake.min(LONGEST))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     pub count: String,
@@ -822,10 +831,6 @@ impl Browser {
             }
             PathKey::Submit => self.submit_path(scroll),
         }
-    }
-
-    pub fn wheel_suggestions(&mut self, rows: isize) -> bool {
-        self.path.as_mut().is_some_and(|field| field.wheel(rows))
     }
 
     pub fn pick_suggestion(&mut self, index: usize, scroll: f32) -> PathStep {

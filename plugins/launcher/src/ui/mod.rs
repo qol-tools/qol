@@ -234,21 +234,27 @@ impl LauncherView {
             return;
         }
 
-        let (tx, rx) = mpsc::channel();
-        let monitor = click_away::start(self.window_title.clone(), tx);
-        let started = monitor.is_some();
-        self.click_away_arm = self.click_away_arm.started(started);
-        self.click_away_monitor = monitor;
+        let started = click_away::start(&self.window_title);
+        self.click_away_arm = self.click_away_arm.started(started.is_some());
         trace::click_away(
             &self.window_title,
-            if started { "armed" } else { "unsupported" },
+            if started.is_some() {
+                "armed"
+            } else {
+                "unsupported"
+            },
         );
-        if started {
-            self.spawn_click_away_task(rx, cx);
+        if let Some((monitor, events)) = started {
+            self.click_away_monitor = Some(monitor);
+            self.spawn_click_away_task(events, cx);
         }
     }
 
-    fn spawn_click_away_task(&mut self, rx: mpsc::Receiver<()>, cx: &mut Context<Self>) {
+    fn spawn_click_away_task(
+        &mut self,
+        rx: mpsc::Receiver<qol_platform::PressEvent>,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(move |this: WeakEntity<LauncherView>, cx: &mut AsyncApp| {
             let mut async_cx = cx.clone();
             async move {
@@ -256,16 +262,20 @@ impl LauncherView {
                 loop {
                     let (returned, received) = async_cx
                         .background_spawn(async move {
-                            let received = rx.recv().is_ok();
+                            let received = rx.recv().ok();
                             (rx, received)
                         })
                         .await;
                     rx = returned;
-                    if !received {
+                    let Some(press) = received else {
                         break;
-                    }
+                    };
                     let keep = this.update(&mut async_cx, |view, cx| {
-                        if view.is_showing {
+                        let dismisses = view
+                            .click_away_monitor
+                            .as_ref()
+                            .is_some_and(|monitor| monitor.dismisses(press));
+                        if view.is_showing && dismisses {
                             view.request_dismiss("click-away");
                             trace::click_away(&view.window_title, "fired");
                             cx.notify();

@@ -65,7 +65,7 @@ fn wait_until(browser: &mut Browser, what: &str, done: impl Fn(&Browser) -> bool
             return;
         }
         assert!(Instant::now() < deadline, "{what} never happened");
-        thread::sleep(drained.wake_in.unwrap_or(Duration::from_millis(2)));
+        thread::sleep(drained.nap());
     }
 }
 
@@ -108,7 +108,7 @@ fn wait_notice(browser: &mut Browser, what: &str, wanted: &str) {
             return;
         }
         assert!(Instant::now() < deadline, "{what} never happened");
-        thread::sleep(drained.wake_in.unwrap_or(Duration::from_millis(2)));
+        thread::sleep(drained.nap());
     }
 }
 

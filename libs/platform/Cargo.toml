@@ -7,13 +7,17 @@ license = "PolyForm-Noncommercial-1.0.0"
 
 [dependencies]
 dirs = "6.0"
+log.workspace = true
+qol-sync.workspace = true
 serde.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { workspace = true, features = ["xinput"] }
+
 [target.'cfg(windows)'.dependencies]
-log.workspace = true
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Globalization",
@@ -24,6 +28,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",

@@ -273,19 +273,29 @@ mod tests {
     }
 
     #[test]
-    fn every_mark_draws_ink_at_16_px() {
-        for mark in Mark::ALL {
-            let source = mark.markup().replace("currentColor", "#9a9aa1");
-            let tree = resvg::usvg::Tree::from_str(&source, &Default::default())
-                .unwrap_or_else(|error| panic!("{}: {error}", mark.name()));
-            let mut pixmap = resvg::tiny_skia::Pixmap::new(16, 16).unwrap();
-            resvg::render(&tree, Default::default(), &mut pixmap.as_mut());
-            let inked = pixmap
-                .pixels()
-                .iter()
-                .filter(|pixel| pixel.alpha() > 0)
-                .count();
-            assert!(inked > 16, "{} drew {inked} pixels", mark.name());
+    fn icons_and_marks_have_distinct_silhouettes_at_16_px() {
+        let icons = Icon::ALL
+            .into_iter()
+            .map(|icon| (icon.name().to_owned(), icon.markup()));
+        let marks = Mark::ALL
+            .into_iter()
+            .map(|mark| (format!("mark-{}", mark.name()), mark.markup().to_owned()));
+        let desktop = Mark::ALL.into_iter().filter_map(|mark| {
+            mark.app_svg()
+                .map(|svg| (format!("desktop-{}", mark.name()), svg))
+        });
+        let mut drawings = std::collections::HashMap::new();
+        for (name, source) in icons.chain(marks).chain(desktop) {
+            let image = crate::pictures::icon(&name, &source, 0x9a9aa1, 16)
+                .unwrap_or_else(|| panic!("{name} did not render"));
+            let pixels = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+            let inked = pixels.iter().filter(|pixel| pixel[3] > 0).count();
+            assert!(inked > 16, "{name} drew {inked} pixels");
+            let silhouette: Vec<_> = pixels.iter().map(|p| p[3] >= 128).collect();
+            assert!(silhouette.iter().any(|&ink| ink), "{name} is blank");
+            if let Some(previous) = drawings.insert(silhouette, name.clone()) {
+                panic!("{previous} and {name} have the same silhouette");
+            }
         }
     }
 }

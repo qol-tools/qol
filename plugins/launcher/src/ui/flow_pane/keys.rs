@@ -116,6 +116,7 @@ impl LauncherState {
             "down" if !secondary => {
                 if !self.list_focused {
                     self.list_focused = result_count > 0;
+                    self.reveal_flow_selection();
                     return InputEffect::Navigate;
                 }
                 self.move_down(result_count);

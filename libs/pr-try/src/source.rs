@@ -236,7 +236,7 @@ mod tests {
     #[test]
     fn only_a_missing_artifact_is_explained_as_never_uploaded() {
         let root = tempfile::tempdir().unwrap();
-        let build = crate::platform::host_build().unwrap();
+        let build = crate::platform::build_for_this_os();
         let failed = |source: &Downloads| {
             format!(
                 "{:#}",

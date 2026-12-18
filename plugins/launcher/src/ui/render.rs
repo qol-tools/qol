@@ -423,17 +423,7 @@ impl Render for LauncherView {
                                               event: &ScrollWheelEvent,
                                               _window,
                                               cx: &mut Context<Self>| {
-                                            for step in qol_gpui::scroll_list::wheel_steps(
-                                                &event.delta,
-                                                qol_gpui::trail::motion::ROW_H,
-                                            ) {
-                                                if step > 0 {
-                                                    this.state.scroll_list.move_down(result_count);
-                                                } else {
-                                                    this.state.scroll_list.move_up();
-                                                }
-                                            }
-                                            cx.notify();
+                                            this.step_trail(event, result_count, cx);
                                         },
                                     ))
                                     .child(view::trail_body(
@@ -552,6 +542,24 @@ struct Look<'a> {
 }
 
 impl LauncherView {
+    fn step_trail(
+        &mut self,
+        event: &ScrollWheelEvent,
+        result_count: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let step = qol_gpui::scroll_list::accumulate_steps(
+            &mut self.state.trail_wheel,
+            qol_gpui::scroll_list::wheel_travel(&event.delta, qol_gpui::trail::motion::ROW_H),
+        );
+        if step > 0 {
+            self.state.scroll_list.move_down(result_count);
+        } else if step < 0 {
+            self.state.scroll_list.move_up();
+        }
+        cx.notify();
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn results_view(
         &self,

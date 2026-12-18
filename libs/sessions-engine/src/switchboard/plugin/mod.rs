@@ -394,4 +394,10 @@ mod tests {
             MODULE_TESTS.contains("the fork in view's page sits over the rule and the fork list")
         );
     }
+
+    #[test]
+    fn the_module_names_open_pull_requests_by_the_sessions_cli_sessions_links_them_to() {
+        assert!(MODULE.contains(&format!("$.env.get('{}')", super::super::PRS_ENV)));
+        assert!(STATE_TYPES.contains("session?: string"));
+    }
 }

@@ -15,6 +15,7 @@ from pathlib import Path
 
 import plugin_matrix
 import plugin_version
+from unstarted_jobs import failed_and_ran
 
 TAG_RE = re.compile(
     r"^(?P<unit>[a-z0-9][a-z0-9-]*)-v"
@@ -35,23 +36,25 @@ CHECK_CI_JOB_PREFIX = "lint + test ("
 REQUIRED_CI_JOBS = {
     PLAN_CI_JOB,
     "lint + test (ubuntu-24.04)",
-    "lint + test (macos-latest)",
+    "lint + test (macos-26-intel)",
     "lint + test (windows-latest)",
 }
 HOST_BUILD_KINDS = ("qol-tray-linux", "qol-tray-macos", "qol-tray-windows")
 QUEUE_BUILD_CI_JOBS = {
     PLAN_CI_JOB,
     "release build (ubuntu-24.04)",
-    "release build (macos-latest)",
+    "release build (macos-26-intel)",
     "release build (windows-latest)",
+}
+JOBS_BEFORE_THE_INTEL_MACOS_RUNNER = {
+    "lint + test (macos-latest)": "lint + test (macos-26-intel)",
+    "release build (macos-latest)": "release build (macos-26-intel)",
 }
 BATCH_CI_JOB = "batch role"
 TRUSTED_PLAN_STEP = "Pull request results cover this entry"
 BATCH_BUILD_CHECK = "batch release build"
 TAG_JOB = "Attest, tag, and dispatch"
-NO_RUNNER_MESSAGE = "was not acquired by Runner"
 MAX_RERUNS = 2
-PASSED_JOB_CONCLUSIONS = {"success", "skipped", "neutral"}
 GPUI_FONT_LICENSE = "libs/gpui/assets/fonts/OFL.txt"
 UPLOAD_SLOTS = 32
 
@@ -221,7 +224,10 @@ def require_source_ci(
     required: set[str] = REQUIRED_CI_JOBS,
 ) -> dict:
     run = successful_ci_run(runs, sha)
-    conclusions = {job.get("name"): job.get("conclusion") for job in jobs}
+    conclusions = {
+        JOBS_BEFORE_THE_INTEL_MACOS_RUNNER.get(job.get("name"), job.get("name")): job.get("conclusion")
+        for job in jobs
+    }
     missing = sorted(
         name for name in required if conclusions.get(name) != "success"
     )
@@ -679,15 +685,6 @@ def main_holds_only_version_bumps_after(repo: str, sha: str) -> bool:
     )
 
 
-def unstarted_by_github(job: dict, annotations_of) -> bool:
-    return (
-        job.get("conclusion") == "cancelled"
-        and not job.get("steps")
-        and not job.get("runner_id")
-        and any(NO_RUNNER_MESSAGE in str(note.get("message", "")) for note in annotations_of(job))
-    )
-
-
 def unstarted_rerun_plan(
     run: dict, attempt: int, jobs: list[dict], annotations_of, main_unmoved
 ) -> tuple[list[str], str]:
@@ -697,10 +694,10 @@ def unstarted_rerun_plan(
         return [], f"attempt {attempt} is not the run's latest, {run.get('run_attempt')}"
     if attempt > MAX_RERUNS:
         return [], f"the run was rerun {attempt - 1} times already"
-    failed = [job for job in jobs if job.get("conclusion") not in PASSED_JOB_CONCLUSIONS]
+    failed, ran_jobs = failed_and_ran(jobs, annotations_of)
     if not failed:
         return [], "no job failed"
-    ran = [job["name"] for job in failed if not unstarted_by_github(job, annotations_of)]
+    ran = [job["name"] for job in ran_jobs]
     if ran:
         return [], f"{', '.join(ran)} ran and failed, which a rerun does not fix"
     tagged = any(job.get("name") == TAG_JOB and job.get("conclusion") == "success" for job in jobs)

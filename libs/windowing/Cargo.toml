@@ -7,6 +7,7 @@ description = "Shared window identity, geometry, and window operation contract f
 
 [dependencies]
 qol-image-scale.workspace = true
+qol-platform.workspace = true
 qol-sync.workspace = true
 serde.workspace = true
 sha2.workspace = true
@@ -20,10 +21,11 @@ zbus = { version = "5.16.0", features = ["blocking-api"] }
 objc2.workspace = true
 objc2-app-kit = { version = "0.3", features = [
   "NSRunningApplication",
+  "libc",
 ] }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSString"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-qol-platform.workspace = true
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",

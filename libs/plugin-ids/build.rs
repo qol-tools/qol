@@ -10,12 +10,14 @@ fn main() {
         "cargo:rerun-if-changed={}",
         root.join("Cargo.lock").display()
     );
+    let mut icons = String::new();
     let modules: String = plugin_folders(&root.join("plugins"))
         .iter()
-        .map(|folder| plugin_module(folder))
+        .map(|folder| plugin_module(folder, &mut icons))
         .collect();
     let generated = PathBuf::from(build_env("OUT_DIR")).join("plugins.rs");
-    fs::write(&generated, modules)
+    let source = format!("{modules}\nconst ICONS: &[(&str, &str)] = &[\n{icons}];\n");
+    fs::write(&generated, source)
         .unwrap_or_else(|error| panic!("cannot write {}: {error}", generated.display()));
 }
 
@@ -38,7 +40,7 @@ fn plugin_folders(plugins: &Path) -> Vec<PathBuf> {
     folders
 }
 
-fn plugin_module(folder: &Path) -> String {
+fn plugin_module(folder: &Path, icons: &mut String) -> String {
     let manifest = folder.join("plugin.toml");
     println!("cargo:rerun-if-changed={}", manifest.display());
     let contents = fs::read_to_string(&manifest)
@@ -51,6 +53,9 @@ fn plugin_module(folder: &Path) -> String {
     let id = text(plugin, "id")
         .unwrap_or_else(|| panic!("no `id` under the [plugin] table in {}", manifest.display()));
     let mut constants = vec![text_constant("ID", id)];
+    if let Some(icon) = text(plugin, "icon") {
+        icons.push_str(&format!("    ({}::ID, {icon:?}),\n", module_name(folder)));
+    }
     if let Some(uid) = text(plugin, "uid") {
         constants.push(text_constant("UID", uid));
     }

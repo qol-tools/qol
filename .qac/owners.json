@@ -216,14 +216,137 @@
     ]
   },
   "focus requests": {
-    "owner": ["libs/gpui/src/popup_window/platform/", "plugins/alt-tab/src/actions/platform/"],
-    "use": "a focus machine in qol_windowing::focus (HandBack, Activation, or a new one) run through a FocusOps backend whose perform makes the X11 call, so qol-desktop-sim can run the same decisions under every order of events",
+    "owner": "libs/gpui/src/popup_window/platform/",
+    "use": "qol_windowing::foreground::request to bring another app's window to the front; for a popup's own focus, a focus machine in qol_windowing::focus (HandBack, Pursuit, or a new one) run through a FocusOps backend whose perform makes the X11 call, so qol-desktop-sim can run the same decisions under every order of events",
     "scope": "production",
     "calls": ["set_input_focus"],
     "entry_points": ["perform"],
     "allow": [
       { "path": "libs/gpui/src/popup_window/platform/linux.rs", "text": "take_input_focus", "why": "the popup takes focus as it shows; this grab moves into a focus machine with the show path" },
       { "path": "libs/gpui/src/popup_window/platform/linux.rs", "text": "input_hold_loop", "why": "the popup takes focus back while input is held; this loop moves into a focus machine with the show path" }
+    ]
+  },
+  "window foreground": {
+    "owner": [
+      "libs/windowing/src/foreground/",
+      "libs/windowing/src/platform/windows/",
+      "libs/windowing/src/platform/linux/active_window.rs"
+    ],
+    "use": "qol_windowing::foreground: request(Request { target, lead, hazard, patience }, observer) brings another app's window or app to the front, watches it and stops when the user chooses elsewhere; cancel and cancel_pending end a watch, wait holds an exiting caller until its request ends, front_self fronts the calling process, and qol_runtime::foreground_probe(who) is the observer that records it; on Linux, qol_windowing::platform::linux::active_window::ActiveWindow reads which window is active",
+    "texts": ["AXFrontmost", "AXRaise", "_SLPSSetFrontProcessWithOptions", "SLPSPostEventRecordTo", "_NET_ACTIVE_WINDOW"],
+    "paths": [
+      "SetForegroundWindow", "BringWindowToTop", "AttachThreadInput", "GetProcessForPID", "activateWithOptions",
+      "raise_to_foreground", "post_activation_request", "hand_front_back"
+    ],
+    "allow": [
+      { "path": "libs/gpui/src/popup_window/platform/macos.rs", "text": "hand_front_back", "why": "a popup that closes without a pick hands the front back to the app it took it from; the owner drops the hand-back when a request outranks it, when it is stale or after a pointer press" },
+      { "path": "libs/gpui/src/popup_window/platform/linux.rs", "text": "post_activation_request", "why": "a popup activates its own window as it shows, stamped by its own server-time clock; a popup's own focus stays in gpui" },
+      { "path": "libs/gpui/src/popup_window/platform/windows.rs", "text": "raise_to_foreground", "why": "a popup raises its own window as it shows; a popup's own focus stays in gpui" },
+      { "path": "libs/terminal-sessions/src/platform/windows/mod.rs", "text": "raise_to_foreground", "why": "focuses the terminal window of a session the user picked; it moves to foreground::request once a Windows guest has shown the owner's worker thread can raise a window" },
+      { "path": "libs/terminal-sessions/src/platform/windows/spawn.rs", "text": "raise_to_foreground", "why": "gives the front back to the window that had it before a terminal was spawned in the background; it moves to foreground::request with the line above" },
+      { "path": "plugins/window-actions/src/platform/macos/app_front.rs", "text": "AXFrontmost", "why": "restore and focus-under-cursor front an app and wait until it is active before they move its window; this file holds nothing else and moves to foreground::request once the owner can report that the app is active" },
+      { "path": "plugins/window-actions/src/platform/macos/app_front.rs", "text": "AXRaise", "why": "raises the window a restore just brought back, in the same file and with the same move ahead of it" },
+      { "path": "plugins/os-themes/src/cursor/platform/linux/game_focus.rs", "text": "_NET_ACTIVE_WINDOW", "why": "reads which window is active through Xlib to detect a fullscreen game; it holds no x11rb connection for the owner's reader and sends nothing" }
+    ]
+  },
+  "foreground by other means": {
+    "owner": "tools/cli/src/commands/emu/",
+    "use": "qol_windowing::foreground::request, the one way qol brings a window or app to the front; these are the spellings of the other ways (xdotool and wmctrl verbs, AppKit selectors and Win32 calls the owner never makes), and only the emu workflows type them, to drive a guest desktop from outside",
+    "texts": [
+      "windowactivate", "windowfocus", "windowraise", "-ia",
+      "activateWithOptions:", "activateIgnoringOtherApps:", "activateFromApplication:options:"
+    ],
+    "paths": [
+      "SwitchToThisWindow", "SetActiveWindow", "activateIgnoringOtherApps",
+      "activateFromApplication", "activateFromApplication_options", "kAXFrontmostAttribute", "kAXRaiseAction"
+    ],
+    "allow": [
+      { "path": "libs/gpui/src/popup_window/platform/macos.rs", "text": "activateIgnoringOtherApps", "why": "a popup activates its own app as it shows and while it holds focus; a popup's own focus stays in gpui" },
+      { "path": "plugins/window-actions/src/platform/macos/app_front.rs", "text": "activateWithOptions:", "why": "the fallback of the app activation that file still holds, with the same move to foreground::request ahead of it" },
+      { "path": "plugins/window-actions/src/platform/linux/system.rs", "text": "-ia", "why": "activates a window a restore just brought back through wmctrl and polls until it is active; it moves to foreground::request with the restore ladders" }
+    ]
+  },
+  "popup focus retry": {
+    "owner": ["libs/gpui/src/platform/", "libs/gpui/src/popup_window/"],
+    "use": "qol_gpui::popup_window::reassert_focus_until_held for a popup's own focus, or qol_windowing::foreground::request to bring another app's window to the front; the retry driver keeps polling after its target is in front, which is right for a popup that must hold focus and wrong for a foreign window the user may leave",
+    "paths": ["spawn_reassert_driver"],
+    "allow": [
+      { "path": "plugins/launcher/src/ui/platform/linux.rs", "text": "spawn_reassert_driver", "why": "retries the launcher's own input hold until it is held; the ladder moves into gpui with the launcher panel" }
+    ]
+  },
+  "desktop opener": {
+    "owner": "libs/apps/src/desktop_integration/",
+    "use": "qol_apps::desktop_integration: open_with_default_app, open_with_handler, open_terminal_in and reveal_in_file_manager, which launch without blocking, scrub the child's environment and follow the file manager to the front",
+    "texts": ["/usr/bin/open"],
+    "prefixes": ["/select,"],
+    "allow": [
+      { "path": "apps/tray/src/features/notifications/mirror/platform/macos/retained.rs", "text": "/usr/bin/open", "why": "activates the app a mirrored notification came from and waits for the opener's exit status, which the owner's detached launch does not report" },
+      { "path": "apps/tray/src/shortcuts/platform/macos.rs", "text": "/usr/bin/open", "why": "launches an app, or a URL in a chosen browser, by bundle id, path or name; the owner opens with the default app only, and this moves there when it can name an app" },
+      { "path": "tools/cli/src/platform/macos.rs", "text": "/usr/bin/open", "why": "opens a file in the default text editor from the developer CLI, a flag the owner does not pass" }
+    ]
+  },
+  "input presses": {
+    "owner": ["libs/platform/src/presses/", "libs/platform/src/native/platform/windows/hooks.rs"],
+    "use": "qol_platform::watch_presses() for each pointer or key press as it happens, with its event time (drop the PressSubscription to stop), or InputMark::now() before the work, then presses() for when the user last pressed since the mark; one listen-only observer per process reads them from the live event stream",
+    "texts": [
+      "CGEventTapCreate",
+      "CGEventTapCreateForPid",
+      "CGEventTapCreateForPSN",
+      "CGEventSourceSecondsSinceLastEventType",
+      "CGEventSourceCounterForEventType",
+      "HIDIdleTime",
+      "addGlobalMonitorForEventsMatchingMask:handler:",
+      "addLocalMonitorForEventsMatchingMask:handler:",
+      "SetWindowsHookExW",
+      "SetWindowsHookExA",
+      "XRecordCreateContext",
+      "XRecordEnableContext"
+    ],
+    "paths": [
+      "CGEventTapCreate",
+      "CGEventTapCreateForPid",
+      "CGEventTapCreateForPSN",
+      "CGEventTap",
+      "CGEventSourceSecondsSinceLastEventType",
+      "CGEventSourceCounterForEventType",
+      "IOHIDManagerRegisterInputValueCallback",
+      "IOHIDDeviceRegisterInputValueCallback",
+      "addGlobalMonitorForEventsMatchingMask",
+      "addGlobalMonitorForEventsMatchingMask_handler",
+      "addLocalMonitorForEventsMatchingMask",
+      "addLocalMonitorForEventsMatchingMask_handler",
+      "SetWindowsHookEx",
+      "SetWindowsHookExW",
+      "SetWindowsHookExA",
+      "WH_MOUSE_LL",
+      "WH_KEYBOARD_LL",
+      "LowLevelHooks",
+      "GetLastInputInfo",
+      "RegisterRawInputDevices",
+      "RAW_BUTTON_PRESS",
+      "RAW_KEY_PRESS",
+      "RAW_BUTTON_PRESS_EVENT",
+      "RAW_KEY_PRESS_EVENT",
+      "XinputRawButtonPress",
+      "XinputRawKeyPress",
+      "XI_RawButtonPress",
+      "XI_RawKeyPress",
+      "record_create_context",
+      "record_enable_context",
+      "XRecordCreateContext",
+      "XRecordEnableContext",
+      "XRecordEnableContextAsync"
+    ],
+    "calls": ["CGEventSourceSecondsSinceLastEventType", "CGEventSourceCounterForEventType"],
+    "entry_points": [],
+    "allow": [
+      { "path": "apps/tray/src/hotkeys/capture/platform/macos/mod.rs", "text": "CGEventTap", "why": "the hotkey capture tap is an active filter, not a listener: it swallows the keys of a hotkey qol owns, which a listen-only observer cannot do" },
+      { "path": "plugins/keyremap/src/platform/macos/tap.rs", "text": "CGEventTapCreate", "why": "keyremap's tap rewrites and drops key events before apps see them, which a listen-only observer cannot do" },
+      { "path": "plugins/keyremap/src/platform/macos/hid_helper/devices.rs", "text": "IOHIDDeviceRegisterInputValueCallback", "why": "the virtual HID helper seizes each keyboard and forwards its remapped keys, which a listen-only observer cannot do" },
+      { "path": "apps/tray/src/hotkeys/capture/platform/windows/mod.rs", "text": "LowLevelHooks", "why": "the hotkey capture hooks swallow the keys of a hotkey qol owns, which a listen-only observer cannot do" },
+      { "path": "plugins/keyremap/src/platform/windows/hook.rs", "text": "LowLevelHooks", "why": "keyremap's hooks rewrite and drop key events before apps see them, which a listen-only observer cannot do" },
+      { "path": "libs/gpui/src/popup_window/platform/macos.rs", "text": "addGlobalMonitorForEventsMatchingMask_handler", "why": "watches pointer moves only, for input regions and toast hover; moves are not presses, and the toast reads its presses from watch_presses" },
+      { "path": "libs/gpui/src/popup_window/platform/macos.rs", "text": "addLocalMonitorForEventsMatchingMask_handler", "why": "watches pointer moves over qol's own windows for input regions; moves are not presses" }
     ]
   }
 }

@@ -937,6 +937,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_arch = "x86_64",
+        ignore = "the icon service of GitHub's macOS 26 Intel runner never answers"
+    )]
     fn a_resolved_icon_is_recorded_with_its_source_bundle() {
         let tmp = tempfile::TempDir::new().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap();

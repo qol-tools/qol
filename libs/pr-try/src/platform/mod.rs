@@ -67,6 +67,14 @@ fn build_for(os: Option<Os>, arch: &str) -> Result<&'static Build> {
     bail!("pull request builds are made for {made} only, not {here} {arch}")
 }
 
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn build_for_this_os() -> &'static Build {
+    BUILDS
+        .iter()
+        .find(|build| Some(build.os) == Os::current())
+        .expect("a pull request build is made for this OS")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

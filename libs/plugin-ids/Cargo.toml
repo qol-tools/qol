@@ -3,7 +3,7 @@ name = "qol-plugin-ids"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Every plugin's id, uid, daemon socket name and port, generated from its plugin.toml"
+description = "Every plugin's id, uid, icon, daemon socket name and port, generated from its plugin.toml"
 
 [package.metadata.qol]
 build-inputs = ["../../plugins/*/plugin.toml"]

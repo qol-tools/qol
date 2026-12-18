@@ -14,19 +14,29 @@ batch, and the originals close. When the tail leaves without a build, the
 reconciler, which runs after every queue run, reruns the new tail's batch role
 so it builds. Each action first checks that its commit is still a live queue
 entry, so a run GitHub rebuilt acts on nothing.
+
+A job GitHub never started, cancelled with no steps, no runner and the "was not
+acquired by Runner" annotation, says nothing about the change. When those are
+the only failed jobs of an entry's first attempt, the gate posts no verdict, so
+the entry stays queued, and the reconciler reruns the run's failed jobs once.
+A second attempt fails the gate as any other failure does.
 """
 
 import json
 import os
 import re
 import sys
+from functools import partial
 import time
 
 from queue_report import comment, errors, failed_jobs
 from queue_verdict import gh_json
+from unstarted_jobs import failed_and_ran
 
 BATCH_JOB = "batch role"
+GATE_JOB = "queue gate"
 RELEASE_JOB_PREFIX = "release build ("
+UNSTARTED_RERUNS = 1
 GATE = "merge gate"
 CHECKED = "queue entry checks"
 BUILT = "batch release build"
@@ -219,7 +229,24 @@ def decide(repo: str, sha: str, sleep=time.sleep) -> str:
     raise AssertionError("unreachable")
 
 
-def gate(repo: str, sha: str, own_passed: bool, own_role: str, run_url: str) -> str:
+def never_started(repo: str, run_id: str, attempt: int) -> list[str]:
+    if attempt > UNSTARTED_RERUNS:
+        return []
+    jobs = api([f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"])["jobs"]
+    judged = [job for job in jobs if job.get("status") == "completed" and job["name"] != GATE_JOB]
+    failed, ran = failed_and_ran(judged, lambda job: api([f"repos/{repo}/check-runs/{job['id']}/annotations"]))
+    return [] if ran else [job["name"] for job in failed]
+
+
+def never_started_or_none(repo: str, run_id: str, attempt: int) -> list[str]:
+    try:
+        return never_started(repo, run_id, attempt)
+    except (RuntimeError, KeyError, json.JSONDecodeError) as error:
+        print(f"::warning::could not tell whether GitHub started every job: {error}", file=sys.stderr)
+        return []
+
+
+def gate(repo: str, sha: str, own_passed: bool, own_role: str, run_url: str, unstarted=lambda: []) -> str:
     entries = live_entries(repo)
     own = own_entry(entries, sha)
     if own is None:
@@ -227,6 +254,9 @@ def gate(repo: str, sha: str, own_passed: bool, own_role: str, run_url: str) -> 
             return "merged: nothing left to gate"
         return "stale: GitHub rebuilt or removed this entry, so this run gates nothing"
     if not own_passed:
+        names = unstarted()
+        if names:
+            return f"#{own['number']} waits for a rerun: GitHub never started {', '.join(names)}"
         post_check(repo, sha, GATE, "failure", "A job of this queue entry failed.", run_url)
         return f"failed the merge gate of #{own['number']}"
     post_check(repo, sha, CHECKED, "success", "Every job of this queue entry passed.", run_url)
@@ -333,17 +363,43 @@ def queue_run(repo: str, sha: str) -> dict | None:
 def reconcile(repo: str, run_url: str) -> str:
     building = [entry for entry in live_entries(repo) if entry["state"] in BUILDING and entry["oid"]]
     notes = []
+    rerunning = set()
     for entry in building:
         oid = entry["oid"]
         if passed(repo, oid, BUILT) and passed(repo, oid, CHECKED) and not passed(repo, oid, GATE):
             post_check(repo, oid, GATE, "success", "A batch release build behind this entry covered it.", run_url)
             notes.append(f"passed the merge gate of #{entry['number']}")
+        names = rerun_unstarted_or_none(repo, entry)
+        if names:
+            rerunning.add(oid)
+            notes.append(f"reran #{entry['number']}: GitHub never started {', '.join(names)}")
     tails = [entry for entry in building if latest_check(repo, entry["oid"], GATE) != "failure"]
     if not tails:
         return "; ".join(notes + ["no entry is building"])
     tail = tails[-1]
-    notes.append(f"#{tail['number']} {retail(repo, tail)}")
+    if tail["oid"] not in rerunning:
+        notes.append(f"#{tail['number']} {retail(repo, tail)}")
     return "; ".join(notes)
+
+
+def rerun_unstarted_or_none(repo: str, entry: dict) -> list[str]:
+    try:
+        return rerun_unstarted(repo, entry)
+    except (RuntimeError, KeyError, json.JSONDecodeError) as error:
+        print(f"::warning::could not rerun #{entry['number']}: {error}", file=sys.stderr)
+        return []
+
+
+def rerun_unstarted(repo: str, entry: dict) -> list[str]:
+    if latest_check(repo, entry["oid"], GATE) is not None:
+        return []
+    run = queue_run(repo, entry["oid"])
+    if run is None or run.get("status") != "completed" or run.get("conclusion") != "failure":
+        return []
+    names = never_started(repo, str(run["id"]), run.get("run_attempt", 1))
+    if names:
+        api(["--method", "POST", f"repos/{repo}/actions/runs/{run['id']}/rerun-failed-jobs"])
+    return names
 
 
 def retail(repo: str, tail: dict) -> str:
@@ -381,7 +437,10 @@ def main() -> int:
         if command == "role":
             decided = decide(repo, sha)
         elif command == "gate":
-            print(gate(repo, sha, os.environ["VERDICT"] == "success", os.environ.get("ROLE", ""), run_url))
+            attempt = int(os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
+            own_passed = os.environ["VERDICT"] == "success"
+            unstarted = partial(never_started_or_none, repo, run_id, attempt)
+            print(gate(repo, sha, own_passed, os.environ.get("ROLE", ""), run_url, unstarted))
             return 0
         elif command == "combine":
             number = combine(repo, sha, run_id, run_url)

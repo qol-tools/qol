@@ -64,7 +64,7 @@ export type Account = { name: string; label: string; limits?: AccountLimits }
 
 export type Accounts = { switchboard: string | undefined; newForks: string; accounts: Account[] }
 
-export type StrayPull = { url: string; number: number; author: string; detail: PullDetail }
+export type StrayPull = { url: string; number: number; author: string; session?: string; detail: PullDetail }
 
 export type ModelChoice = { model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; at: number }
 
@@ -111,12 +111,13 @@ declare module 'claude-code' {
       hookSaid: { seq: number; place: string; lines: string[] }
       pullDetails: Record<string, PullDetail>
       strayPulls: Record<string, StrayPull[]>
+      strayCapped: Record<string, boolean>
       modelChoices: Record<string, ModelChoice>
       modelsSeen: Record<string, ModelSeen>
       forkStates: Record<string, RunState>
       accounts: Accounts
       idleShown: boolean
-      closedShown: boolean
+      openPullsShown: boolean
       focusDoing: Doing
       litRows: Lit
       freshReply: string

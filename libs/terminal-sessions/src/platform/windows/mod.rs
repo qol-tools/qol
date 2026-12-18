@@ -297,7 +297,7 @@ impl SessionFocus for ConsoleBackend {
             if !owns_window(&report) {
                 select_tab(window, &report);
             }
-            window.activate()
+            window.raise_to_foreground()
         });
         if focused {
             return Ok(());

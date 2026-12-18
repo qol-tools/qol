@@ -1,5 +1,5 @@
 use super::ffi;
-use super::ffi::{CFArrayGetCount, CFArrayGetValueAtIndex, CFArrayRef, CFRelease, CFRetain};
+use super::ffi::{CFArrayGetCount, CFArrayGetValueAtIndex, CFArrayRef, CFRelease};
 use super::CgWindow;
 use qol_sync::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -19,13 +19,7 @@ extern "C" {
         val: *mut *const c_void,
     ) -> i32;
     fn AXUIElementSetMessagingTimeout(el: *const c_void, timeout: f32) -> i32;
-    fn _AXUIElementCreateWithRemoteToken(token: *const c_void) -> *const c_void;
     fn _AXUIElementGetWindow(el: *const c_void, window_id: *mut u32) -> i32;
-}
-
-#[link(name = "CoreFoundation", kind = "framework")]
-extern "C" {
-    fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *const c_void;
 }
 
 pub(crate) fn init_messaging_timeout() {
@@ -97,16 +91,6 @@ unsafe fn ax_check_subrole(win: *const c_void, attr: *const c_void) -> bool {
     qol_windowing::platform::macos::ax::is_normal_window_subrole(subrole.as_deref())
 }
 
-unsafe fn ax_has_window_subrole(win: *const c_void, attr: *const c_void) -> bool {
-    let val = ax_copy_attr(win, attr);
-    if val.is_null() {
-        return true;
-    }
-    let subrole = ffi::cfstring_to_string(val);
-    CFRelease(val);
-    qol_windowing::platform::macos::ax::is_normal_window_subrole(subrole.as_deref())
-}
-
 unsafe fn ax_read_window_id(win: *const c_void, attr: *const c_void) -> Option<u32> {
     let mut id = 0;
     if _AXUIElementGetWindow(win, &mut id) == 0 && id > 0 {
@@ -118,27 +102,6 @@ unsafe fn ax_read_window_id(win: *const c_void, attr: *const c_void) -> Option<u
     }
     let id = ffi::cfnumber_to_u32(val);
     CFRelease(val);
-    id
-}
-
-#[cfg(debug_assertions)]
-pub(crate) unsafe fn ax_focused_window_id(pid: i32) -> Option<u32> {
-    let app = AXUIElementCreateApplication(pid);
-    if app.is_null() {
-        return None;
-    }
-    cap_messaging_timeout(app);
-    let focused_attr = ffi::cfstr(b"AXFocusedWindow");
-    let win = ax_copy_attr(app, focused_attr);
-    CFRelease(focused_attr);
-    CFRelease(app);
-    if win.is_null() {
-        return None;
-    }
-    let id_attr = ffi::cfstr(b"_AXWindowID");
-    let id = ax_read_window_id(win, id_attr);
-    CFRelease(id_attr);
-    CFRelease(win);
     id
 }
 
@@ -453,190 +416,6 @@ fn should_keep(win: &CgWindow, dedup: &PidDedup, emitted: usize) -> bool {
         return false;
     }
     true
-}
-
-pub(crate) unsafe fn ax_find_window(
-    pid: i32,
-    cg_window_id: u32,
-    title_hint: &str,
-) -> *const c_void {
-    let wins_val = ax_open_window_list(pid);
-    if wins_val.is_null() {
-        return std::ptr::null();
-    }
-
-    let id_attr = ffi::cfstr(b"_AXWindowID");
-    let title_attr = ffi::cfstr(b"AXTitle");
-    let count = CFArrayGetCount(wins_val as CFArrayRef);
-    #[cfg(debug_assertions)]
-    log::debug!(
-        "pid={} count={} cg_id={} title_hint={:?}",
-        pid,
-        count,
-        cg_window_id,
-        title_hint
-    );
-
-    let result = scan_for_match(
-        wins_val,
-        count,
-        cg_window_id,
-        title_hint,
-        id_attr,
-        title_attr,
-    );
-
-    CFRelease(id_attr);
-    CFRelease(title_attr);
-    CFRelease(wins_val);
-    result
-}
-
-pub(crate) unsafe fn ax_find_window_on_any_space(
-    pid: i32,
-    cg_window_id: u32,
-    title_hint: &str,
-) -> *const c_void {
-    let win = ax_find_window(pid, cg_window_id, title_hint);
-    if !win.is_null() {
-        return win;
-    }
-    ax_find_window_brute_force(pid, cg_window_id)
-}
-
-pub(crate) unsafe fn ax_find_window_brute_force(pid: i32, cg_window_id: u32) -> *const c_void {
-    let started = Instant::now();
-    let deadline = started + Duration::from_millis(100);
-    let id_attr = ffi::cfstr(b"_AXWindowID");
-    let subrole_attr = ffi::cfstr(b"AXSubrole");
-    let mut result = std::ptr::null();
-    #[cfg(debug_assertions)]
-    let mut scanned = 0;
-    #[cfg(debug_assertions)]
-    let mut readable = 0;
-    #[cfg(debug_assertions)]
-    let mut windowish = 0;
-    for element_id in 0..1000i64 {
-        if Instant::now() >= deadline {
-            break;
-        }
-        #[cfg(debug_assertions)]
-        {
-            scanned += 1;
-        }
-        let el = ax_element_from_remote_token(pid, element_id);
-        if el.is_null() {
-            continue;
-        }
-        let id = ax_read_window_id(el, id_attr);
-        #[cfg(debug_assertions)]
-        {
-            if id.is_some() {
-                readable += 1;
-            }
-        }
-        if id == Some(cg_window_id) {
-            if !ax_has_window_subrole(el, subrole_attr) {
-                CFRelease(el);
-                continue;
-            }
-            #[cfg(debug_assertions)]
-            {
-                windowish += 1;
-            }
-            result = el;
-            break;
-        }
-        CFRelease(el);
-    }
-    CFRelease(id_attr);
-    CFRelease(subrole_attr);
-    #[cfg(debug_assertions)]
-    qol_runtime::probe!(
-        "ACTIVATE_BRUTE_SCAN",
-        "wid={cg_window_id} scanned={scanned} readable={readable} windowish={windowish} elapsed_ms={} hit={}",
-        started.elapsed().as_millis(),
-        !result.is_null()
-    );
-    result
-}
-
-unsafe fn ax_element_from_remote_token(pid: i32, element_id: i64) -> *const c_void {
-    let mut token = [0u8; 20];
-    token[0..4].copy_from_slice(&pid.to_le_bytes());
-    token[8..12].copy_from_slice(&0x636f636f_i32.to_le_bytes());
-    token[12..20].copy_from_slice(&element_id.to_le_bytes());
-    let data = CFDataCreate(std::ptr::null(), token.as_ptr(), token.len() as isize);
-    if data.is_null() {
-        return std::ptr::null();
-    }
-    let el = _AXUIElementCreateWithRemoteToken(data);
-    CFRelease(data);
-    el
-}
-
-unsafe fn scan_for_match(
-    wins_val: *const c_void,
-    count: isize,
-    cg_window_id: u32,
-    title_hint: &str,
-    id_attr: *const c_void,
-    title_attr: *const c_void,
-) -> *const c_void {
-    let mut id_match: *const c_void = std::ptr::null();
-    let mut title_match: *const c_void = std::ptr::null();
-    let mut first_win: *const c_void = std::ptr::null();
-
-    for i in 0..count {
-        let win = CFArrayGetValueAtIndex(wins_val as CFArrayRef, i);
-        if win.is_null() {
-            continue;
-        }
-        if first_win.is_null() {
-            first_win = CFRetain(win);
-        }
-        if id_match.is_null() && ax_read_window_id(win, id_attr) == Some(cg_window_id) {
-            id_match = CFRetain(win);
-        }
-        if title_match.is_null()
-            && !title_hint.is_empty()
-            && ax_read_title(win, title_attr) == title_hint
-        {
-            title_match = CFRetain(win);
-        }
-    }
-
-    pick_best_match(id_match, title_match, first_win, count)
-}
-
-unsafe fn pick_best_match(
-    id_match: *const c_void,
-    title_match: *const c_void,
-    first_win: *const c_void,
-    count: isize,
-) -> *const c_void {
-    if !id_match.is_null() {
-        if !title_match.is_null() {
-            CFRelease(title_match);
-        }
-        if !first_win.is_null() {
-            CFRelease(first_win);
-        }
-        return id_match;
-    }
-    if !title_match.is_null() {
-        if !first_win.is_null() {
-            CFRelease(first_win);
-        }
-        return title_match;
-    }
-    if count == 1 && !first_win.is_null() {
-        return first_win;
-    }
-    if !first_win.is_null() {
-        CFRelease(first_win);
-    }
-    std::ptr::null()
 }
 
 #[cfg(test)]

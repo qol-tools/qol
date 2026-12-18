@@ -63,7 +63,7 @@ fn wait_within(
             return;
         }
         assert!(Instant::now() < deadline, "{what} never happened");
-        thread::sleep(drained.wake_in.unwrap_or(Duration::from_millis(2)));
+        thread::sleep(drained.nap());
     }
 }
 
@@ -1072,7 +1072,7 @@ fn a_refresh_reports_how_far_the_cursor_row_moved() {
         let drained = browser.drain(Instant::now());
         shift += drained.cursor_shift;
         assert!(Instant::now() < deadline, "the folders never showed");
-        thread::sleep(drained.wake_in.unwrap_or(Duration::from_millis(2)));
+        thread::sleep(drained.nap());
     }
     assert_eq!(names(&browser)[browser.cursor()], "d.txt");
     assert_eq!(shift, 2);
