@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { afterSpace, backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
+import { afterSpace, backAtRestart, closeQuestion, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -6166,6 +6166,155 @@ test('closing a fork closes the sub-forks it started before it, and a busy sub-f
   await write('second-fork')
   expect(await close()).toContain('second-fork is still working, so it stays open. /close-fork again closes it anyway, with its 1 sub-fork.')
   expect(closed()).toEqual(['g1', 'k1', 'k2', 'p1'])
+})
+
+const CLOSE_TOOL = 'mcp__qol-switchboard__fork_close'
+
+const closeBoard = (on: any, replies: unknown[]) => {
+  const store = new Map<string, unknown>()
+  const stops: string[] = []
+  const asked: string[] = []
+  const calls: string[][] = []
+  engine(on, [], [], [], store)
+  recordEngine(on, calls)
+  on('clock.after', () => new Promise(() => {}))
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
+  on('session.messages', () => ({ value: [] }))
+  on('agent.list', () => ({ value: ['p1', 'k1', 'k2', 'g1', 'o1'].map(id => ({ id, status: 'running' })) }))
+  on('tool.call', async (_: unknown, e: { tool: string; task_id?: string; questions?: { question: string; header: string; options: { label: string }[] }[] }) => {
+    if (e.tool !== 'AskUserQuestion') {
+      stops.push(`${e.tool} ${e.task_id ?? ''}`)
+      return { result: { message: 'stopped' } }
+    }
+    const [question] = e.questions ?? []
+    asked.push(`${question?.header}: ${question?.question} [${question?.options.map(option => option.label).join(' | ')}]`)
+    const reply = await replies.shift()
+    return typeof reply === 'string' ? { result: { answers: { [question?.question ?? '']: reply } } } : { result: 'dismissed' }
+  })
+  const closed = () => ((store.get('board:switchboard-session') as { agentId: string; isClosed?: boolean }[] | undefined) ?? []).filter(row => row.isClosed === true).map(row => row.agentId).sort()
+  return { stops, asked, calls, closed }
+}
+
+const closeForks = async ($: any) => {
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'p1', 'parent-fork: parent')
+  await spawn($, 'k1', 'child-fork: child', 'p1')
+  await spawn($, 'k2', 'helper-fork: helper', 'p1')
+  await spawn($, 'g1', 'grand-fork: grand', 'k1')
+  await spawn($, 'o1', 'other-fork: other')
+  await deliver($, notification('p1', 'parent-fork: parent', 'Split the work in two.'))
+  await deliver($, notification('k1', 'child-fork: child', 'Half of it is in.'))
+  await deliver($, notification('g1', 'grand-fork: grand', 'Looked it up.'))
+  await deliver($, notification('o1', 'other-fork: other', 'The build is green.'))
+  await settle()
+}
+
+test('fork_close asks the user who wants which fork closed, with its sub-forks and what is still busy, and closes it only on Close it', async ($, on) => {
+  const replies: unknown[] = ['Keep it open', 'wait for the merge', undefined, 'Close it']
+  const { stops, asked, calls, closed } = closeBoard(on, replies)
+  await closeForks($)
+  const ask = async (agentId?: string) => String((await $.tool.call({ tool: CLOSE_TOOL, fork: 'parent-fork', ...(agentId === undefined ? {} : { agentId }) } as any)).result)
+  expect(await ask('o1')).toBe('The user keeps parent-fork open. Call fork_close for it again only when they tell you to close it.')
+  expect(await ask('o1')).toBe('The user did not approve, so parent-fork stays open. They answered: wait for the merge')
+  expect(await ask('o1')).toBe('The user gave no answer, so parent-fork stays open. Call fork_close for it again only when they tell you to close it.')
+  const fromFork = 'Close fork: other-fork asks to close parent-fork and its 3 sub-forks. parent-fork-helper-fork is still working. Close them? [Keep it open | Close it]'
+  expect(asked).toEqual([fromFork, fromFork, fromFork])
+  expect(stops).toEqual([])
+  expect(closed()).toEqual([])
+  expect(await ask()).toBe('The user approved it. Closed parent-fork and its 3 sub-forks. Their rows in the agent list turn red until Claude Code drops them, within half a minute.')
+  expect(asked.at(-1)).toBe('Close fork: The switchboard asks to close parent-fork and its 3 sub-forks. parent-fork-helper-fork is still working. Close them? [Keep it open | Close it]')
+  expect([...stops].sort()).toEqual(['TaskStop g1', 'TaskStop k1', 'TaskStop k2', 'TaskStop p1'])
+  expect(stops.at(-1)).toBe('TaskStop p1')
+  expect(closed()).toEqual(['g1', 'k1', 'k2', 'p1'])
+  expect(verbs(calls, 'done').map(call => call[2]).sort()).toEqual(['parent-fork', 'parent-fork-child-fork', 'parent-fork-child-fork-grand-fork', 'parent-fork-helper-fork'])
+  const board = String((await $.tool.call({ tool: BOARD_TOOL })).result)
+  expect(board).toContain('agent id o1')
+  for (const gone of ['p1', 'k1', 'k2', 'g1']) expect(board).not.toContain(`agent id ${gone}`)
+  expect(replies).toEqual([])
+})
+
+test('fork_close is refused without a fork, for a fork that is not open, for a caller with no row and while the user is asked about that fork, and a fork may ask to close itself', async ($, on) => {
+  let answer = (_: string): void => {}
+  const waiting = new Promise<string>(resolve => {
+    answer = resolve
+  })
+  const replies: unknown[] = [waiting, 'Close it', 'Close it']
+  const { stops, asked, closed } = closeBoard(on, replies)
+  await closeForks($)
+  const call = (input: Record<string, unknown>) => $.tool.call({ tool: CLOSE_TOOL, ...input } as any)
+  expect(String((await call({ agentId: 'o1' })).deny)).toBe('fork_close takes fork: the key-name of the open fork the user told you to close, as fork_board lists it.')
+  expect(String((await call({ agentId: 'o1', fork: '  ' })).deny)).toContain('fork_close takes fork')
+  expect(String((await call({ agentId: 'o1', fork: 'nope-fork' })).deny)).toBe('No open fork is named nope-fork: fork_board lists the open forks by key-name.')
+  expect(String((await call({ agentId: 'stray', fork: 'parent-fork' })).deny)).toContain('the fork board has no row for you')
+  expect(asked).toEqual([])
+  const first = call({ agentId: 'o1', fork: 'parent-fork-child-fork' })
+  for (let turn = 0; turn < 5; turn += 1) await settle()
+  expect(asked).toEqual(['Close fork: other-fork asks to close parent-fork-child-fork and its 1 sub-fork. Close them? [Keep it open | Close it]'])
+  expect(String((await call({ fork: 'k1' })).deny)).toBe('The user is already being asked whether to close parent-fork-child-fork: wait for their answer there.')
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' parent-fork-child-fork hi' })
+  expect(String((await $.command.run({ command: 'close-fork', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })).text)).toContain('Closed parent-fork-child-fork and its 1 sub-fork.')
+  answer('Close it')
+  expect(String((await first).result)).toBe('parent-fork-child-fork was closed while the user was asked.')
+  expect(closed()).toEqual(['g1', 'k1'])
+  expect(String((await call({ agentId: 'o1', fork: 'parent-fork-child-fork' })).deny)).toContain('No open fork is named parent-fork-child-fork')
+  expect(String((await call({ agentId: 'k2', fork: 'parent-fork-helper-fork' })).result)).toBe('The user approved it. parent-fork-helper-fork is being closed now, and that ends your turn.')
+  expect(asked.at(-1)).toBe('Close fork: parent-fork-helper-fork asks to close itself. Close it? [Keep it open | Close it]')
+  for (let turn = 0; turn < 5; turn += 1) await settle()
+  expect(stops.at(-1)).toBe('TaskStop k2')
+  expect(closed()).toEqual(['g1', 'k1', 'k2'])
+  expect(String((await call({ agentId: 'o1', fork: 'p1' })).result)).toContain('The user approved it. Closed parent-fork.')
+  expect(asked.at(-1)).toBe('Close fork: other-fork asks to close parent-fork. Close it? [Keep it open | Close it]')
+  expect(closed()).toEqual(['g1', 'k1', 'k2', 'p1'])
+  expect(replies).toEqual([])
+})
+
+test('what happens while the user is asked survives the close: a report filed meanwhile stays, a fork closed meanwhile stays closed, and the prompt stops writing to the fork it turned to', async ($, on) => {
+  let answer = (_: string): void => {}
+  const waiting = new Promise<string>(resolve => {
+    answer = resolve
+  })
+  const { closed } = closeBoard(on, [waiting])
+  await closeForks($)
+  const asking = $.tool.call({ tool: CLOSE_TOOL, agentId: 'p1', fork: 'parent-fork-helper-fork' } as any)
+  for (let turn = 0; turn < 5; turn += 1) await settle()
+  await deliver($, notification('o1', 'other-fork: other', 'The second build is green too.'))
+  await settle()
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' parent-fork-child-fork hi' })
+  expect(String((await $.command.run({ command: 'close-fork', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })).text)).toContain('Closed parent-fork-child-fork and its 1 sub-fork.')
+  const close = async () => String((await $.command.run({ command: 'close-fork', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })).text)
+  expect(await close()).toBe('No fork to close: write to one or open its conversation first.')
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' parent-fork-helper-fork hi' })
+  answer('Close it')
+  expect(String((await asking).result)).toContain('The user approved it. Closed parent-fork-helper-fork.')
+  for (let turn = 0; turn < 5; turn += 1) await settle()
+  expect(await close()).toBe('No fork to close: write to one or open its conversation first.')
+  expect(closed()).toEqual(['g1', 'k1', 'k2'])
+  const board = String((await $.tool.call({ tool: BOARD_TOOL })).result)
+  expect(board).toContain('The second build is green too.')
+  expect(board).toContain('agent id p1')
+  for (const gone of ['k1', 'k2', 'g1']) expect(board).not.toContain(`agent id ${gone}`)
+})
+
+test('a sub-fork that asks to close the fork it runs under is told the close ends its turn, and the close runs without waiting for its own stop', async ($, on) => {
+  const { stops, asked, closed } = closeBoard(on, ['Close it'])
+  await closeForks($)
+  expect(String((await $.tool.call({ tool: CLOSE_TOOL, agentId: 'g1', fork: 'parent-fork' } as any)).result)).toBe('The user approved it. parent-fork is being closed now with its 3 sub-forks, and that ends your turn.')
+  expect(asked).toEqual(['Close fork: parent-fork-child-fork-grand-fork asks to close parent-fork and its 3 sub-forks. parent-fork-helper-fork is still working. Close them? [Keep it open | Close it]'])
+  for (let turn = 0; turn < 10; turn += 1) await settle()
+  expect([...stops].sort()).toEqual(['TaskStop g1', 'TaskStop k1', 'TaskStop k2', 'TaskStop p1'])
+  expect(closed()).toEqual(['g1', 'k1', 'k2', 'p1'])
+})
+
+test('the close question names the switchboard when no fork asks, counts the sub-forks and names the first busy fork with how many more are busy', () => {
+  expect(closeQuestion(undefined, 'fix-fork', 0, [])).toBe('The switchboard asks to close fix-fork. Close it?')
+  expect(closeQuestion('fix-fork', 'fix-fork', 2, [])).toBe('fix-fork asks to close itself and its 2 sub-forks. Close them?')
+  expect(closeQuestion('lead-fork', 'fix-fork', 0, ['fix-fork still watches #12'])).toBe('lead-fork asks to close fix-fork. fix-fork still watches #12. Close it?')
+  expect(closeQuestion('lead-fork', 'fix-fork', 3, ['fix-fork is still working', 'fix-fork-docs still watches #12'])).toBe('lead-fork asks to close fix-fork and its 3 sub-forks. fix-fork is still working, and 1 more is busy. Close them?')
+  expect(closeQuestion('lead-fork', 'fix-fork', 3, ['fix-fork is still working', 'a', 'b'])).toBe('lead-fork asks to close fix-fork and its 3 sub-forks. fix-fork is still working, and 2 more are busy. Close them?')
+  expect(closeQuestion('lead\u001b[31m-fork', 'fix\n-fork', 0, [])).toBe('lead-fork asks to close fix -fork. Close it?')
 })
 
 test('the chords the launcher bound read as one key spelling per command, and anything else as none', () => {

@@ -57,6 +57,14 @@ const HANDOFF_NO_ROW = 'The fork board has no row for this fork yet, so nothing 
 const HANDOFF_NEEDS = 'fork_handoff needs problem, and then either to, the key-name of the open fork whose topic the problem falls under, or key_name, friendly and project for a new fork.'
 const HANDOFF_KEY = `key_name is the new fork's key-name: lowercase letters, digits and dashes, at most ${HANDOFF_KEY_MAX} characters, the area first and then the umbrella topic.`
 const HANDOFF_FRIENDLY = 'friendly is three to six plain words on one line, with no colon.'
+const CLOSE_TOOL = 'fork_close'
+const CLOSE_TOOL_NAME = 'mcp__qol-switchboard__fork_close'
+const CLOSE_TOOL_NEEDS = 'fork_close takes fork: the key-name of the open fork the user told you to close, as fork_board lists it.'
+const CLOSE_TOOL_NO_ROW = 'Only the switchboard and its forks ask to close a fork, and the fork board has no row for you: tell the user to close it with ctrl+x ctrl+x.'
+const CLOSE_YES = 'Close it'
+const CLOSE_NO = 'Keep it open'
+const CLOSE_HEADER = 'Close fork'
+const CLOSE_ANSWER_TEXT = 300
 const RESUME_TIMEOUT_MS = 60_000
 const RECORD_TIMEOUT_MS = 20_000
 const BACKFILL_MAX = 25
@@ -189,7 +197,7 @@ const REOPEN_DELAY_MS = 300
 const HOLD = { command: 'sleep infinity', description: 'Hold this fork in the agent list', run_in_background: true }
 const REOPENED = 'Opened from the fork board.'
 const RESUMED = 'Carry on your work from where you stopped. This answers no question you asked and approves nothing you were waiting on the user for: if you were waiting on the user, keep waiting.'
-const FORK_RESUME = 'Only the switchboard resumes, continues, opens or closes another fork or session. Tell the user in one line which fork or session it is for and that they can select it in the agent list.'
+const FORK_RESUME = 'Only the switchboard resumes, continues, opens or closes another fork or session. Tell the user in one line which fork or session it is for and that they can select it in the agent list. A fork the user told you to close is closed with fork_close, which asks them first.'
 const FORKS_ONLY = 'The switchboard starts only project-forks. A code review runs inside a fork: start a project-fork for it, and that fork starts the review lanes.'
 const FRESH_LANES_ONLY = 'A fork never continues a review lane: start a fresh one with the same prompt.'
 const CROSS_SESSION = /__session_(reopen|fork|spawn|submit|bridge|close|remote_control|loop_close)$/
@@ -3623,10 +3631,7 @@ export const closeFork = async ($: EngineInterface): Promise<string> => {
   const now = await $.clock.now()
   const subs = forksUnder(list, entry)
   const watching = await read($, pulls)
-  const busyOf = (one: Entry): string | undefined => {
-    const watched = pullsOf(watching, one.agentId).find(pull => pull.mergeCommit === undefined && pull.isWatched)
-    return one.isWorking ? 'is still working' : watched !== undefined ? `still watches #${watched.number ?? '?'}` : undefined
-  }
+  const busyOf = (one: Entry): string | undefined => busyText(watching, one)
   const busy = busyOf(entry)
   const busySubs = subs.filter(sub => busyOf(sub) !== undefined)
   const isForced = closeArmed.agentId === agentId && now - closeArmed.at < CLOSE_AGAIN_MS
@@ -3641,6 +3646,17 @@ export const closeFork = async ($: EngineInterface): Promise<string> => {
     return `${name}'s sub-fork ${atWork}${others}, so ${name} stays open. ${again} again closes it anyway${withSubs}.`
   }
   closeArmed = { agentId: '', at: 0 }
+  return closeNow($, entry, subs)
+}
+
+const busyText = (watching: readonly Pull[], one: Entry): string | undefined => {
+  const watched = pullsOf(watching, one.agentId).find(pull => pull.mergeCommit === undefined && pull.isWatched)
+  return one.isWorking ? 'is still working' : watched !== undefined ? `still watches #${watched.number ?? '?'}` : undefined
+}
+
+const closeNow = async ($: EngineInterface, entry: Entry, subs: Entry[]): Promise<string> => {
+  const { agentId } = entry
+  const name = keyName(entry.name)
   for (const one of [...subs].reverse().concat(entry)) {
     const failed = await endFork($, one)
     if (failed !== undefined) return failed
@@ -3656,6 +3672,54 @@ export const closeFork = async ($: EngineInterface): Promise<string> => {
   const subCount = subs.length + offBoard
   if (subCount === 0) return `Closed ${name}. Its row in the agent list turns red until Claude Code drops it, within half a minute.`
   return `Closed ${name} and its ${subForksText(subCount)}. Their rows in the agent list turn red until Claude Code drops them, within half a minute.`
+}
+
+const closeAsks = new Set<string>()
+
+export const closeQuestion = (asker: string | undefined, name: string, subs: number, busy: readonly string[]): string => {
+  const who = asker ?? 'The switchboard'
+  const what = asker === name ? 'itself' : name
+  const withSubs = subs === 0 ? '' : ` and its ${subForksText(subs)}`
+  const [first] = busy
+  const others = busy.length < 2 ? '' : `, and ${busy.length - 1} more ${busy.length === 2 ? 'is' : 'are'} busy`
+  const state = first === undefined ? '' : ` ${first}${others}.`
+  return oneLine(`${who} asks to close ${what}${withSubs}.${state} Close ${subs === 0 ? 'it' : 'them'}?`)
+}
+
+const openFork = (list: Entry[], wanted: string): Entry | undefined =>
+  [...list].reverse().find(one => !one.isDismissed && one.successor === undefined && (one.agentId === wanted || keyOf(one) === wanted || keyName(one.name) === wanted))
+
+const askToClose = async ($: EngineInterface, callerId: string | undefined, wanted: string): Promise<{ result: string } | { deny: string }> => {
+  await ensureLoaded($)
+  const list = await read($, board)
+  const caller = callerId === undefined ? undefined : list.find(one => one.agentId === callerId)
+  if (callerId !== undefined && caller === undefined) return { deny: CLOSE_TOOL_NO_ROW }
+  const entry = openFork(list, wanted)
+  if (entry === undefined) return { deny: `No open fork is named ${printable(wanted)}: fork_board lists the open forks by key-name.` }
+  const { agentId } = entry
+  const name = keyName(entry.name)
+  if (closeAsks.has(agentId)) return { deny: `The user is already being asked whether to close ${name}: wait for their answer there.` }
+  const subs = forksUnder(list, entry)
+  const watching = await read($, pulls)
+  const busy = [entry, ...subs].filter(one => one.agentId !== callerId).flatMap(one => {
+    const state = busyText(watching, one)
+    return state === undefined ? [] : [`${keyName(one.name)} ${state}`]
+  })
+  closeAsks.add(agentId)
+  const answer = await $.ui
+    .ask(closeQuestion(caller === undefined ? undefined : keyName(caller.name), name, subs.length, busy), { options: [CLOSE_NO, CLOSE_YES], header: CLOSE_HEADER })
+    .catch(() => undefined)
+    .finally(() => closeAsks.delete(agentId))
+  if (answer === undefined) return { result: `The user gave no answer, so ${name} stays open. Call fork_close for it again only when they tell you to close it.` }
+  if (answer === CLOSE_NO) return { result: `The user keeps ${name} open. Call fork_close for it again only when they tell you to close it.` }
+  if (answer !== CLOSE_YES) return { result: `The user did not approve, so ${name} stays open. They answered: ${clip(oneLine(answer), CLOSE_ANSWER_TEXT)}` }
+  const later = await boardNow($)
+  const still = later.find(one => one.agentId === agentId && !one.isDismissed)
+  if (still === undefined) return { result: `${name} was closed while the user was asked.` }
+  const under = forksUnder(later, still)
+  if (![still, ...under].some(one => one.agentId === callerId)) return { result: `The user approved it. ${await closeNow($, still, under)}` }
+  void closeNow($, still, under).catch(() => undefined)
+  return { result: `The user approved it. ${name} is being closed now${under.length === 0 ? '' : ` with its ${subForksText(under.length)}`}, and that ends your turn.` }
 }
 
 const dropTypedKey = async ($: EngineInterface, key: string): Promise<void> => {
@@ -5234,6 +5298,17 @@ export const register: Register = on => {
         isDeferred: false,
       }),
         $.tool.register({
+        name: CLOSE_TOOL,
+        description:
+          "Asks the user to close one open fork and closes it only when they approve. A dialog in the switchboard window names who asks, the fork, how many sub-forks it started and which of them still work or watch a pull request, with the choices Keep it open, which comes first, and Close it. Close it closes the fork with the sub-forks it started, also while they work: each leaves the fork board and, within half a minute, the agent list, and its session record is marked done. Any other answer, a dismissed dialog and a run with nobody to ask leave it open, and the reply says which and carries words the user typed instead of a choice. The call waits for the answer. The switchboard and every fork may call it, a fork also for itself, but only after the user said to close that fork: never on your own judgment, such as after a merge, and never again for a fork the user kept open until they say so. It closes no terminal session (the switchboard closes those with session_close). Refused when no open fork has that key-name, while the user is already being asked about that fork, and for a caller that is neither the switchboard nor a fork on the board.",
+        inputSchema: {
+          type: 'object',
+          properties: { fork: { type: 'string', description: "The key-name of the open fork to close, as fork_board lists it, or its agent id; your own key-name closes you." } },
+          required: ['fork'],
+        },
+        isDeferred: false,
+      }),
+        $.tool.register({
         name: RESUME,
         description:
           "Brings a terminal session back as a fork of the switchboard whose view shows that session's own conversation since its last compaction, so it continues with its history. It works on a closed session and on one still open in a terminal, whose tab keeps running on its own. Pass the transcript, cwd and title from its sessions_closed row, or from its sessions_list row when it is open, and a `<key-name>: <friendly description>` description. Pass message only when the user gave words meant for that session beyond asking to bring it back: the fork acts on them. With no message the fork does no work: it starts its hold, replies only Ready and waits for the user in its view. A session this switchboard already brought back goes to that same fork instead of a new one: it gets the message, and with no message nothing is sent. Fails when the transcript holds no answered prompt or is not a Claude Code conversation. To bring back a fork, pass fork: alone when the user only asks to open, show or bring it back, so it comes back to the agent list and no turn of its own runs; with continue true when the user asks to resume or continue it, so it carries on its work.",
@@ -5856,6 +5931,11 @@ export const register: Register = on => {
     const renamed = named === key ? '' : ` The key-name ${key} was used by an earlier fork, so this one is ${named}.`
     return { result: `The switchboard starts ${named} as a fork of its own for the problem as soon as a turn ends, yours at the latest.${renamed} Tell the user in one line that ${named} has it, and do no work on it yourself.` }
   }).catch(() => ({ deny: 'The problem could not be handed over.' }))
+
+  on('tool.call', { tool: CLOSE_TOOL_NAME }, async ($, e) => {
+    const wanted = textField((e as unknown as Record<string, unknown>).fork)?.trim()
+    return wanted === undefined ? { deny: CLOSE_TOOL_NEEDS } : askToClose($, e.agentId, wanted)
+  }).catch(() => ({ deny: 'The fork could not be closed: tell the user to close it with ctrl+x ctrl+x.' }))
 
   on('tool.call', { tool: SEND }, async ($, e, next) => {
     if (isForgedUser(e.message)) return { deny: NOT_THE_USER }
