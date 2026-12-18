@@ -1,0 +1,9 @@
+{
+  "allow": [
+    {
+      "path": "libs/gpui/src/settings_panel/query_events.rs",
+      "text": "std::thread::sleep(RECONNECT_DELAY)",
+      "why": "Retry backoff: the tray's event stream is gone while the tray restarts, and nothing announces its return, so the listener reconnects once a second until it answers."
+    }
+  ]
+}

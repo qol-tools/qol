@@ -439,19 +439,28 @@ pub(super) async fn request_permission_handler(
 
 pub(super) async fn sse_handler(State(state): State<AppState>) -> impl IntoResponse {
     use axum::response::sse::{Event, KeepAlive, Sse};
+    use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
     use tokio_stream::wrappers::BroadcastStream;
     use tokio_stream::StreamExt;
 
     let rx = state.daemon.events.subscribe();
     let stream = BroadcastStream::new(rx).filter_map(|result| {
-        result.ok().and_then(|event| {
-            serde_json::to_string(&event)
-                .ok()
-                .map(|json| Ok::<_, std::convert::Infallible>(Event::default().data(json)))
-        })
+        let json = match result {
+            Ok(event) => serde_json::to_string(&event).ok(),
+            Err(BroadcastStreamRecvError::Lagged(skipped)) => Some(lagged_event(skipped)),
+        };
+        json.map(|json| Ok::<_, std::convert::Infallible>(Event::default().data(json)))
     });
 
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+fn lagged_event(skipped: u64) -> String {
+    serde_json::json!({
+        "type": qol_conventions::tray_events::EVENTS_LAGGED,
+        "skipped": skipped,
+    })
+    .to_string()
 }
 
 fn invalid_plugin_id_action_result() -> (StatusCode, Json<ExecuteActionResult>) {

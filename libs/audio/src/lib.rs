@@ -8,5 +8,6 @@ pub mod meter;
 pub mod mute;
 mod platform;
 pub mod volume;
+pub mod watch;
 
 pub use error::AudioError;

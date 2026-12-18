@@ -370,7 +370,13 @@ that `qol-config.toml` fields (and section `actions`) bind to. Schema in
 - `[action.<name>]`: `description`, optional `confirm`, optional `input` map,
   optional `agent_tool` (bool), optional `tool_description`.
 - `[query.<name>]`: `description`, `poll_interval_ms`, optional `agent_tool`
-  (bool), optional `tool_description`, optional `input` map.
+  (bool), optional `tool_description`, optional `input` map, optional
+  `pushed_on` (list of `linux`, `macos`, `windows`). On an OS that `pushed_on`
+  names, the settings panel does not poll the query. It asks once when the page
+  opens, again whenever the plugin's daemon pushes the query's name with
+  `PlatformStateClient::send_queries_changed`, and again after the tray's
+  `/api/events` stream reconnects. On every other OS it polls every
+  `poll_interval_ms`.
 - `[stream.<name>]`: `description`, `throttle_ms` (clamped 16..=1000), optional
   `initial_query`. While a control streams, the settings panel sends at most one
   frame per `throttle_ms` on that stream; a frame inside the window is held, a

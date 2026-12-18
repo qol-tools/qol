@@ -80,6 +80,7 @@ pub fn run() -> ExitCode {
         log::error!("failed to start the daemon listener");
         return ExitCode::FAILURE;
     }
+    let _watch = crate::watch::start();
     while let Ok(command) = rx.recv() {
         match command {
             Command::Reload => apply_saved_choice(),

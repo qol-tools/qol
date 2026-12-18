@@ -78,6 +78,13 @@ type SampledQueryResults = std::sync::Arc<qol_sync::Mutex<Vec<(String, QueryResu
 const FAST_QUERY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const HIDDEN_RECHECK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const LEVEL_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+struct SamplerControl {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    visible: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    nudges: futures::channel::mpsc::UnboundedReceiver<()>,
+}
+
+const PUSHED_QUERY_IDLE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 const FILTER_OVERLAY_HEIGHT: f32 = super::PANEL_FILTER_HEIGHT + qol_theme::SPACE_GUTTER;
 const LIST_FIT_MIN_VISIBLE: usize = 3;
 const RAIL_CARD_OVERLAP: f32 = 98.0;
@@ -326,6 +333,7 @@ pub(super) struct SettingsPanelView {
     motion_tick: Option<std::time::Instant>,
     sample_signal: Option<std::sync::Arc<SampleSignal>>,
     sampler_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    sampler_nudge: Option<futures::channel::mpsc::UnboundedSender<()>>,
     poll_visible: std::sync::Arc<std::sync::atomic::AtomicBool>,
     dismisser: SurfaceDismisser,
     kit: Kit,
@@ -572,6 +580,7 @@ impl SettingsPanelView {
             motion_tick: None,
             sample_signal: None,
             sampler_stop: None,
+            sampler_nudge: None,
             poll_visible: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             dismisser: dismisser.clone(),
             kit: crate::kit::kit(),
@@ -1493,6 +1502,8 @@ impl SettingsPanelView {
             });
         }
         let (wake_tx, mut wake_rx) = futures::channel::mpsc::unbounded::<()>();
+        let (nudge_tx, nudges) = futures::channel::mpsc::unbounded::<()>();
+        self.sampler_nudge = Some(nudge_tx);
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut async_cx = cx.clone();
             async move {
@@ -1506,8 +1517,11 @@ impl SettingsPanelView {
                     .background_spawn(Self::sample_queries_at_contract_cadence(
                         runtime,
                         queries,
-                        stop.clone(),
-                        visible,
+                        SamplerControl {
+                            stop: stop.clone(),
+                            visible,
+                            nudges,
+                        },
                         samples.clone(),
                         async_cx.background_executor().clone(),
                         wake_tx,
@@ -1948,6 +1962,7 @@ impl SettingsPanelView {
         if let Some(stop) = self.sampler_stop.take() {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        self.sampler_nudge = None;
         if let Some(signal) = self.sample_signal.take() {
             signal.stop();
         }
@@ -1984,28 +1999,41 @@ impl SettingsPanelView {
     async fn sample_queries_at_contract_cadence(
         runtime: SettingsRuntime,
         queries: Vec<String>,
-        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        visible: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        mut control: SamplerControl,
         latest: SampledQueryResults,
         executor: BackgroundExecutor,
         wake: futures::channel::mpsc::UnboundedSender<()>,
     ) {
+        let mut pushed = runtime.pushed_feed(&queries);
         let intervals = queries
             .iter()
             .map(|query| runtime.query_interval(query))
             .collect::<Vec<_>>();
         let mut due = vec![std::time::Instant::now(); queries.len()];
-        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-            if !visible.load(std::sync::atomic::Ordering::Relaxed) {
-                executor.timer(HIDDEN_RECHECK_INTERVAL).await;
-                continue;
+        while !control.stop.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Some(pushed) = pushed.as_mut() {
+                pushed.drain(&queries, &mut due);
             }
+            let shown = control.visible.load(std::sync::atomic::Ordering::Relaxed);
             let started = std::time::Instant::now();
             let mut fresh = Vec::new();
             for (index, query) in queries.iter().enumerate() {
-                if due[index] <= started {
-                    fresh.push((query.clone(), runtime.query(query)));
-                    due[index] = started + intervals[index];
+                let woken = pushed
+                    .as_mut()
+                    .is_some_and(|pushed| pushed.take_woken(index));
+                if due[index] <= started && (shown || woken) {
+                    let result = runtime.query(query);
+                    let waits_for_push = result.is_ok()
+                        && pushed
+                            .as_ref()
+                            .is_some_and(|pushed| pushed.is_pushed(index));
+                    due[index] = started
+                        + if waits_for_push {
+                            PUSHED_QUERY_IDLE
+                        } else {
+                            intervals[index]
+                        };
+                    fresh.push((query.clone(), result));
                 }
             }
             let sampled = !fresh.is_empty();
@@ -2021,8 +2049,31 @@ impl SettingsPanelView {
             }
             let next_due = due.iter().min().copied().unwrap_or(started);
             let wait = next_due.saturating_duration_since(std::time::Instant::now());
-            if !wait.is_zero() {
-                executor.timer(wait).await;
+            if shown && wait.is_zero() {
+                continue;
+            }
+            let deadline = async {
+                if shown {
+                    executor.timer(wait).await;
+                } else {
+                    futures::future::pending::<()>().await;
+                }
+            };
+            let pushed_event = async {
+                match pushed.as_mut() {
+                    Some(pushed) => pushed.next(&queries, &mut due).await,
+                    None => futures::future::pending::<()>().await,
+                }
+            };
+            let deadline = futures::FutureExt::fuse(deadline);
+            let pushed_event = futures::FutureExt::fuse(pushed_event);
+            futures::pin_mut!(deadline, pushed_event);
+            futures::select_biased! {
+                nudge = control.nudges.next() => if nudge.is_none() {
+                    return;
+                },
+                () = pushed_event => {}
+                () = deadline => {}
             }
         }
     }
@@ -4365,10 +4416,15 @@ impl Render for SettingsPanelView {
         #[cfg(debug_assertions)]
         let build_started = std::time::Instant::now();
         self.kit = crate::kit::kit();
-        self.poll_visible.store(
-            window.is_window_active(),
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        let active = window.is_window_active();
+        let was_active = self
+            .poll_visible
+            .swap(active, std::sync::atomic::Ordering::Relaxed);
+        if was_active != active {
+            if let Some(nudge) = self.sampler_nudge.as_ref() {
+                let _ = nudge.unbounded_send(());
+            }
+        }
         if self.subscriptions.is_empty() {
             self.subscriptions
                 .push(cx.observe_window_activation(window, |view, window, cx| {

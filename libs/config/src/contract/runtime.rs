@@ -51,6 +51,8 @@ impl ActionSpec {
 pub struct QuerySpec {
     pub description: String,
     pub poll_interval_ms: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pushed_on: Vec<qol_platform::Os>,
     #[serde(default)]
     pub agent_tool: bool,
     #[serde(default)]
@@ -62,6 +64,10 @@ pub struct QuerySpec {
 }
 
 impl QuerySpec {
+    pub fn is_pushed_here(&self) -> bool {
+        qol_platform::Os::includes_current(Some(&self.pushed_on))
+    }
+
     pub fn tool_description(&self) -> &str {
         match self.tool_description.as_deref() {
             Some(text) if !text.trim().is_empty() => text,
@@ -256,6 +262,39 @@ poll_interval_ms = 1000
             .get("list_devices")
             .expect("list_devices present");
         assert_eq!(list.poll_interval_ms, 2000);
+    }
+
+    #[test]
+    fn pushed_on_accepts_only_known_operating_systems() {
+        for (pushed_on, accepted) in [
+            ("[]", true),
+            ("[\"macos\"]", true),
+            ("[\"linux\", \"windows\"]", true),
+            ("[\"darwin\"]", false),
+        ] {
+            let source = format!(
+                "schema_version = 1\n[query.volume]\ndescription = \"Volume\"\npoll_interval_ms = 2000\npushed_on = {pushed_on}\n"
+            );
+            assert_eq!(
+                parse_runtime_spec_str(&source).is_ok(),
+                accepted,
+                "{pushed_on}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_query_is_pushed_here_only_when_this_os_is_named() {
+        let spec = parse_runtime_spec_str(
+            "schema_version = 1\n[query.volume]\ndescription = \"Volume\"\npoll_interval_ms = 2000\npushed_on = [\"macos\"]\n[query.levels]\ndescription = \"Levels\"\npoll_interval_ms = 100\n",
+        )
+        .expect("parse");
+        assert_eq!(spec.queries["volume"].pushed_on, [qol_platform::Os::Macos]);
+        assert_eq!(
+            spec.queries["volume"].is_pushed_here(),
+            qol_platform::Os::Macos.is_current()
+        );
+        assert!(!spec.queries["levels"].is_pushed_here());
     }
 
     #[test]

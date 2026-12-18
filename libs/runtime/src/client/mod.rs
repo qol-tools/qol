@@ -188,6 +188,14 @@ impl PlatformStateClient {
         matches!(self.request_json(&request), Some(PushAck::Handled))
     }
 
+    pub fn send_queries_changed(&self, queries: &[String]) -> bool {
+        let request = RuntimeRequest::PushQueriesChanged {
+            plugin_id: self.plugin_id_from_env(),
+            queries: queries.to_vec(),
+        };
+        matches!(self.request_json(&request), Some(PushAck::Handled))
+    }
+
     fn plugin_id_from_env(&self) -> String {
         std::env::var(ENV_PLUGIN_ID).unwrap_or_default()
     }
