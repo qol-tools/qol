@@ -6,13 +6,12 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     div, px, AnyElement, App, AsyncApp, ClipboardItem, Context, Div, FocusHandle, Focusable,
-    KeyDownEvent, PathPromptOptions, Render, ScrollWheelEvent, WeakEntity, Window,
+    KeyDownEvent, PathPromptOptions, Render, WeakEntity, Window,
 };
 use qol_gpui::deck;
 use qol_gpui::key::Key;
 use qol_gpui::kit::{kit, Kit};
-use qol_gpui::scroll_list::{wheel_steps, ListHeight, ScrollList};
-use qol_gpui::scrollbar::ScrollSource;
+use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
     settings_label, settings_launch_description, settings_page, settings_tag,
     settings_tagged_label_group, settings_value_group, ChoiceArt, Launch, RowGround, SettingsHint,
@@ -20,16 +19,15 @@ use qol_gpui::settings_panel::components::{
 };
 use qol_gpui::settings_panel::{
     adjacent_visible_row, escape_step, intent, settings_action_spinner, settings_action_word,
-    settings_busy_message, settings_description, settings_list, CustomHints, CustomPanelCallback,
-    CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs, EscapeStep, Intent,
-    SettingsDestination, SettingsGroupHeader, SettingsRow, SETTINGS_LIST_GAP,
+    settings_busy_message, settings_description, settings_list, settings_rows, CustomHints,
+    CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
+    EscapeStep, Intent, SettingsDestination, SettingsGroupHeader, SettingsRow,
 };
 use qol_gpui::text_edit::{self, TextField};
 
 use super::data::{self, Backup, GitHubConnect, Review, Side, Snapshot};
 use super::model::{self, Action, Dot, Level, Page, Row, Value};
 
-const MAX_VISIBLE: usize = 10;
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_NAME_BYTES: usize = 64;
 const CARD_DEPTH: usize = 1;
@@ -57,8 +55,8 @@ pub(super) struct ProfilesView {
     naming: bool,
     field: TextField,
     selected: usize,
-    list: ScrollList,
-    list_height: ListHeight,
+    main_scroll: SelectionScroll,
+    card_scroll: SelectionScroll,
     polling: bool,
     poller: bool,
 }
@@ -91,8 +89,8 @@ impl ProfilesView {
             naming: false,
             field: TextField::new(),
             selected: 1,
-            list: ScrollList::new(MAX_VISIBLE),
-            list_height: ListHeight::default(),
+            main_scroll: SelectionScroll::new(),
+            card_scroll: SelectionScroll::new(),
             polling: false,
             poller: false,
         }
@@ -219,7 +217,8 @@ impl ProfilesView {
         self.closing = None;
         self.level = level;
         self.selected = selected;
-        self.list.reset();
+        self.card_scroll.rewind();
+        self.reveal();
         self.step = self.step.wrapping_add(1);
         self.motion = Some(deck::Motion::Push);
     }
@@ -233,7 +232,7 @@ impl ProfilesView {
         self.naming = false;
         self.field.clear();
         self.selected = self.return_to;
-        self.list.reset();
+        self.reveal();
         self.step = self.step.wrapping_add(1);
         self.motion = None;
         deck::after_transition(cx, |view, cx| {
@@ -276,6 +275,7 @@ impl ProfilesView {
                         view.note = Some(format!("Switched from {was} just now"));
                         view.leave(cx);
                         view.selected = 1;
+                        view.reveal();
                     },
                     cx,
                 );
@@ -423,6 +423,7 @@ impl ProfilesView {
                         .position(|profile| profile.name == created)
                 }) {
                     view.selected = index + 1;
+                    view.reveal();
                 }
                 view.tell(
                     CustomPanelNoticeTone::Success,
@@ -513,8 +514,18 @@ impl ProfilesView {
             return;
         }
         self.selected = adjacent_visible_row(&navigable, self.selected, direction);
-        self.list.selected = self.selected;
-        self.list.sync(rows.len());
+        self.reveal();
+    }
+
+    fn scroll(&self, level: Level) -> &SelectionScroll {
+        match level {
+            Level::Main => &self.main_scroll,
+            Level::Profiles | Level::Backups | Level::Review => &self.card_scroll,
+        }
+    }
+
+    fn reveal(&self) {
+        self.scroll(self.level).reveal(self.selected);
     }
 
     fn sync_selection(&mut self, rows: &[Row]) {
@@ -525,8 +536,6 @@ impl ProfilesView {
             .find(|index| *index >= self.selected)
             .or_else(|| navigable.last().copied())
             .unwrap_or(0);
-        self.list.selected = self.selected;
-        self.list.sync(rows.len());
     }
 
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -755,44 +764,21 @@ impl ProfilesView {
         let cursor_group = rows
             .get(..=self.selected.min(total.saturating_sub(1)))
             .and_then(|seen| seen.iter().rposition(|row| row.header));
-        let range = self.list.visible_range(total);
-        let mut list = settings_list()
-            .id(list_id(level))
-            .on_scroll_wheel(
-                cx.listener(|view: &mut Self, event: &ScrollWheelEvent, _, cx| {
-                    for step in wheel_steps(&event.delta, qol_theme::HEIGHT_SETTING_ROW) {
-                        view.move_selection(step);
-                    }
-                    cx.notify();
-                }),
-            );
-        for index in range.clone() {
-            list = list.child(self.render_row(
-                level,
-                index,
-                &rows[index],
-                cursor_group == Some(index),
-                focused,
-                cx,
-            ));
-        }
-        list.child(self.list_height.recorder(cx.weak_entity()))
-            .child(kit().scroll_cue(
-                ("profiles-list-bar", level as usize),
-                ScrollSource::window(
-                    range.start,
-                    range.len(),
-                    total,
-                    cx.listener(move |view: &mut Self, at: &f32, _, cx| {
-                        view.list.seek(*at, total);
-                        view.selected = view.list.selected;
-                        let rows = view.rows();
-                        view.sync_selection(&rows);
-                        cx.notify();
-                    }),
-                ),
+        let children: Vec<AnyElement> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                self.render_row(level, index, row, cursor_group == Some(index), focused, cx)
+            })
+            .collect();
+        self.scroll(level)
+            .scroller(
+                list_id(level),
+                settings_list(),
+                settings_rows(),
+                children,
                 kit().grounds.pane,
-            ))
+            )
             .into_any_element()
     }
 
@@ -878,10 +864,6 @@ impl Render for ProfilesView {
         let focused = self.focus.is_focused(window);
         let rows = self.rows();
         self.sync_selection(&rows);
-        self.list
-            .fit_to(&self.list_height, rows.len(), SETTINGS_LIST_GAP, |index| {
-                row_height(&rows[index])
-            });
         let body = if self.snapshot.is_none() {
             settings_page()
                 .child(settings_busy_message(
@@ -932,13 +914,6 @@ fn row_id(level: Level) -> &'static str {
         Level::Profiles => "profiles-card-row",
         Level::Backups => "backups-card-row",
         Level::Review => "review-card-row",
-    }
-}
-
-fn row_height(row: &Row) -> f32 {
-    match row.header {
-        true => SettingsGroupHeader::height_with_detail(),
-        false => qol_theme::HEIGHT_SETTING_ROW,
     }
 }
 

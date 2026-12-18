@@ -5,13 +5,12 @@ use crate::features::linked_devices::settings::{self, CatalogOperation, Failure,
 use gpui::prelude::*;
 use gpui::{
     div, AnyElement, App, AsyncApp, ClipboardItem, Context, Div, FocusHandle, Focusable,
-    KeyDownEvent, Render, ScrollWheelEvent, WeakEntity, Window,
+    KeyDownEvent, Render, WeakEntity, Window,
 };
 use qol_gpui::deck;
 use qol_gpui::key::Key;
 use qol_gpui::kit::kit;
-use qol_gpui::scroll_list::{wheel_steps, ListHeight, ScrollList};
-use qol_gpui::scrollbar::ScrollSource;
+use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::{
     settings_label_group, settings_page, settings_value_group, RowGround, SettingsFeedback,
@@ -19,9 +18,9 @@ use qol_gpui::settings_panel::components::{
 };
 use qol_gpui::settings_panel::{
     adjacent_visible_row, escape_step, intent, settings_action_spinner, settings_action_word,
-    settings_busy_message, settings_list, settings_tag, CustomHints, CustomPanelCallback,
-    CustomSettingsBreadcrumbs, EscapeStep, Intent, SettingsDestination, SettingsGroupHeader,
-    SettingsRow, SettingsValueTone, SETTINGS_LIST_GAP,
+    settings_busy_message, settings_list, settings_rows, settings_tag, CustomHints,
+    CustomPanelCallback, CustomSettingsBreadcrumbs, EscapeStep, Intent, SettingsDestination,
+    SettingsGroupHeader, SettingsRow, SettingsValueTone,
 };
 use qol_gpui::surface::SurfaceDismisser;
 use qol_gpui::text_edit::{self, TextField};
@@ -34,7 +33,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-const MAX_VISIBLE: usize = 9;
 const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
 const CARD_DEPTH: usize = 1;
 const CARD_ANIMATION: &str = "linked-devices-card-slide";
@@ -77,8 +75,8 @@ pub(super) struct LinkedDevicesView {
     polling: bool,
     poller: bool,
     selected: usize,
-    list: ScrollList,
-    list_height: ListHeight,
+    page_scroll: SelectionScroll,
+    card_scroll: SelectionScroll,
     sequence: u64,
     notice: Option<(String, bool)>,
     editing: Editing,
@@ -114,8 +112,8 @@ impl LinkedDevicesView {
             polling: false,
             poller: false,
             selected: 1,
-            list: ScrollList::new(MAX_VISIBLE),
-            list_height: ListHeight::default(),
+            page_scroll: SelectionScroll::new(),
+            card_scroll: SelectionScroll::new(),
             sequence: 0,
             notice: None,
             editing: Editing::None,
@@ -306,7 +304,7 @@ impl LinkedDevicesView {
         self.closing = None;
         self.open = Some((peer_id, self.selected));
         self.selected = 0;
-        self.list.reset();
+        self.card_scroll.rewind();
         self.step = self.step.wrapping_add(1);
         self.motion = Some(deck::Motion::Push);
     }
@@ -314,7 +312,7 @@ impl LinkedDevicesView {
     fn close_card(&mut self) {
         if let Some((_, selected)) = self.open.take() {
             self.selected = selected;
-            self.list.selected = selected;
+            self.page_scroll.reveal(selected);
         }
     }
 
@@ -504,8 +502,15 @@ impl LinkedDevicesView {
             return;
         }
         self.selected = adjacent_visible_row(&navigable, self.selected, direction);
-        self.list.selected = self.selected;
-        self.list.sync(rows.len());
+        self.scroll(self.open.is_some()).reveal(self.selected);
+    }
+
+    fn scroll(&self, card: bool) -> &SelectionScroll {
+        if card {
+            &self.card_scroll
+        } else {
+            &self.page_scroll
+        }
     }
 
     fn sync_selection(&mut self, rows: &[Row]) {
@@ -516,8 +521,6 @@ impl LinkedDevicesView {
             .find(|index| *index >= self.selected)
             .or_else(|| navigable.last().copied())
             .unwrap_or(0);
-        self.list.selected = self.selected;
-        self.list.sync(rows.len());
     }
 
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -669,44 +672,25 @@ impl LinkedDevicesView {
         let cursor_group = rows
             .get(..=self.selected.min(total.saturating_sub(1)))
             .and_then(|seen| seen.iter().rposition(|row| row.header));
-        let range = self.list.visible_range(total);
-        let mut list = settings_list()
-            .id(ids(card)[0])
-            .on_scroll_wheel(
-                cx.listener(|view: &mut Self, event: &ScrollWheelEvent, _, cx| {
-                    for step in wheel_steps(&event.delta, qol_theme::HEIGHT_SETTING_ROW) {
-                        view.move_selection(step);
-                    }
-                    cx.notify();
-                }),
-            );
-        for index in range.clone() {
-            list = list.child(self.render_row(
+        let mut children = Vec::with_capacity(total);
+        for (index, row) in rows.iter().enumerate() {
+            children.push(self.render_row(
                 card,
                 index,
-                &rows[index],
+                row,
                 cursor_group == Some(index),
                 focused,
                 cx,
             ));
         }
-        list.child(self.list_height.recorder(cx.weak_entity()))
-            .child(kit().scroll_cue(
-                ("linked-devices-list-bar", usize::from(card)),
-                ScrollSource::window(
-                    range.start,
-                    range.len(),
-                    total,
-                    cx.listener(move |view: &mut Self, at: &f32, _, cx| {
-                        view.list.seek(*at, total);
-                        view.selected = view.list.selected;
-                        let rows = view.rows();
-                        view.sync_selection(&rows);
-                        cx.notify();
-                    }),
-                ),
+        self.scroll(card)
+            .scroller(
+                ids(card)[0],
+                settings_list(),
+                settings_rows(),
+                children,
                 kit().grounds.pane,
-            ))
+            )
             .into_any_element()
     }
 
@@ -815,10 +799,6 @@ impl Render for LinkedDevicesView {
         }
         let rows = self.rows();
         self.sync_selection(&rows);
-        self.list
-            .fit_to(&self.list_height, rows.len(), SETTINGS_LIST_GAP, |index| {
-                row_height(&rows[index])
-            });
         let loading = self.snapshot.is_none() && (self.pending || self.polling);
         let body = if loading {
             let mut page = settings_page();
@@ -882,11 +862,4 @@ fn load(request: Option<Request>) -> tokio::sync::oneshot::Receiver<Loaded> {
         let _ = sender.send((response, snapshot, catalog.ok()));
     });
     receiver
-}
-
-fn row_height(row: &Row) -> f32 {
-    match row.header {
-        true => SettingsGroupHeader::height_with_detail(),
-        false => qol_theme::HEIGHT_SETTING_ROW,
-    }
 }

@@ -10,7 +10,7 @@ use qol_connection_health::Level;
 use qol_gpui::deck;
 use qol_gpui::kit::kit;
 use qol_gpui::kit::Kit;
-use qol_gpui::scroll_list::{wheel_steps, ListHeight, ScrollList};
+use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
     settings_action_spinner, settings_label, settings_label_group, settings_page,
     settings_value_group, QuestionKey, RowGround, SettingsFeedback, SettingsHint, SettingsQuestion,
@@ -18,10 +18,10 @@ use qol_gpui::settings_panel::components::{
 };
 use qol_gpui::settings_panel::{
     adjacent_visible_row, escape_step, intent, settings_action_word, settings_busy_message,
-    settings_connection_spinner, settings_description, settings_list, settings_tag, CustomHints,
-    CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
-    EscapeStep, Intent, SettingsDestination, SettingsGroupHeader, SettingsRow, SettingsValueTone,
-    SETTINGS_LIST_GAP,
+    settings_connection_spinner, settings_description, settings_list, settings_rows, settings_tag,
+    CustomHints, CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier,
+    CustomSettingsBreadcrumbs, EscapeStep, Intent, SettingsDestination, SettingsGroupHeader,
+    SettingsRow, SettingsValueTone,
 };
 use qol_gpui::surface::SurfaceDismisser;
 
@@ -33,7 +33,6 @@ use super::model::{
 use super::pull_request_build::{self, BuildRow, CardRow, Job, TrayAnswer};
 
 const PLUGINS_TITLE: &str = "Installed plugins";
-const MAX_VISIBLE: usize = 10;
 const CARD_DEPTH: usize = 1;
 const CARD_ANIMATION: &str = "updates-card-slide";
 const QUESTION_DEPTH: usize = CARD_DEPTH + 1;
@@ -96,8 +95,7 @@ enum CardKind {
 struct Card {
     kind: CardKind,
     selected: usize,
-    list: ScrollList,
-    list_height: ListHeight,
+    scroll: SelectionScroll,
 }
 
 impl Card {
@@ -105,8 +103,7 @@ impl Card {
         Self {
             kind,
             selected: 0,
-            list: ScrollList::new(MAX_VISIBLE),
-            list_height: ListHeight::default(),
+            scroll: SelectionScroll::new(),
         }
     }
 
@@ -244,8 +241,7 @@ pub(super) struct UpdatesView {
     dismisser: SurfaceDismisser,
     on_back: Option<CustomPanelCallback>,
     notify: CustomPanelNotifier,
-    list: ScrollList,
-    list_height: ListHeight,
+    scroll: SelectionScroll,
     selection: Selection,
     selected: usize,
     snapshot: Option<UpdatesSnapshot>,
@@ -278,8 +274,7 @@ impl UpdatesView {
             dismisser,
             on_back,
             notify,
-            list: ScrollList::new(MAX_VISIBLE),
-            list_height: ListHeight::default(),
+            scroll: SelectionScroll::new(),
             selection: Selection::None,
             selected: 0,
             snapshot: None,
@@ -522,8 +517,7 @@ impl UpdatesView {
         {
             if let Some(card) = self.card.as_mut() {
                 card.selected = index;
-                card.list.selected = index;
-                card.list.sync(rows.len());
+                card.scroll.reveal(index);
             }
         }
     }
@@ -628,8 +622,7 @@ impl UpdatesView {
                     card.selected = asked
                         .or_else(|| rows.iter().position(|row| row.running))
                         .unwrap_or(0);
-                    card.list.selected = card.selected;
-                    card.list.sync(rows.len());
+                    card.scroll.reveal(card.selected);
                     view.card = Some(card);
                     cx.notify();
                 });
@@ -686,8 +679,7 @@ impl UpdatesView {
         };
         let indices = (0..total).collect::<Vec<_>>();
         card.selected = adjacent_visible_row(&indices, card.selected, direction);
-        card.list.selected = card.selected;
-        card.list.sync(total);
+        card.scroll.reveal(card.selected);
     }
 
     fn choose(&mut self, cx: &mut Context<Self>) {
@@ -738,15 +730,13 @@ impl UpdatesView {
         if navigable.is_empty() {
             self.selection = Selection::None;
             self.selected = 0;
-            self.list.selected = 0;
-            self.list.sync(rows.len());
             return;
         }
         let position = navigable
             .iter()
             .position(|(_, selection)| *selection == self.selection)
             .unwrap_or_else(|| nearest_navigable(&navigable, self.selected));
-        self.select_position(&navigable, position, rows.len());
+        self.select_position(&navigable, position);
     }
 
     fn move_selection(&mut self, direction: isize) {
@@ -761,14 +751,13 @@ impl UpdatesView {
             .collect::<Vec<_>>();
         let next = adjacent_visible_row(&indices, self.selected, direction);
         let position = indices.iter().position(|index| *index == next).unwrap_or(0);
-        self.select_position(&navigable, position, rows.len());
+        self.select_position(&navigable, position);
+        self.scroll.reveal(self.selected);
     }
 
-    fn select_position(&mut self, navigable: &[(usize, Selection)], position: usize, rows: usize) {
+    fn select_position(&mut self, navigable: &[(usize, Selection)], position: usize) {
         self.selected = navigable[position].0;
         self.selection = navigable[position].1.clone();
-        self.list.selected = self.selected;
-        self.list.sync(rows);
     }
 
     fn select_row(&mut self, index: usize, selection: Selection, cx: &mut Context<Self>) {
@@ -1033,51 +1022,32 @@ impl UpdatesView {
         };
         let focused = live && self.body_focused;
         let total = rows.len() + plugins.len();
-        let range = card.list.visible_range(total);
-        let mut list = settings_list()
-            .id(("updates-card-list", usize::from(live)))
-            .on_scroll_wheel(
-                cx.listener(|this: &mut Self, event: &ScrollWheelEvent, _, cx| {
-                    for step in wheel_steps(&event.delta, qol_theme::HEIGHT_SETTING_ROW) {
-                        this.move_card(step);
-                    }
-                    cx.notify();
-                }),
-            );
         let getting = card.trying().map(RowAction::TryPullRequest);
-        for index in range.clone() {
-            let selected = live && card.selected == index;
-            if let Some(plugin) = plugins.get(index) {
-                list = list.child(self.render_plugin_row(index, plugin, selected, focused, cx));
-                continue;
-            }
-            let spins = live && getting.is_some() && rows[index].action == getting;
-            list = list.child(self.render_card_row(
-                index,
-                &rows[index],
-                selected,
-                focused,
-                card.trying().filter(|_| spins),
-                cx,
-            ));
-        }
-        list.child(card.list_height.recorder(cx.weak_entity()))
-            .child(kit().scroll_cue(
-                ("updates-card-list-bar", usize::from(live)),
-                qol_gpui::scrollbar::ScrollSource::window(
-                    range.start,
-                    range.len(),
-                    total,
-                    cx.listener(move |view: &mut Self, at: &f32, _, cx| {
-                        if let Some(card) = view.card.as_mut() {
-                            card.list.seek(*at, total);
-                            card.selected = card.list.selected;
-                        }
-                        cx.notify();
-                    }),
-                ),
+        let children = (0..total)
+            .map(|index| {
+                let selected = live && card.selected == index;
+                if let Some(plugin) = plugins.get(index) {
+                    return self.render_plugin_row(index, plugin, selected, focused, cx);
+                }
+                let spins = live && getting.is_some() && rows[index].action == getting;
+                self.render_card_row(
+                    index,
+                    &rows[index],
+                    selected,
+                    focused,
+                    card.trying().filter(|_| spins),
+                    cx,
+                )
+            })
+            .collect();
+        card.scroll
+            .scroller(
+                ("updates-card-list", usize::from(live)),
+                settings_list(),
+                settings_rows(),
+                children,
                 kit().grounds.pane,
-            ))
+            )
             .into_any_element()
     }
 
@@ -1154,7 +1124,6 @@ impl UpdatesView {
                 }
                 if let Some(card) = this.card.as_mut() {
                     card.selected = index;
-                    card.list.selected = index;
                 }
                 this.choose_plugin(cx);
                 cx.notify();
@@ -1246,17 +1215,6 @@ impl UpdatesView {
     }
 
     fn render_list(&self, rows: &[PageRow], cx: &mut Context<Self>) -> AnyElement {
-        let total = rows.len();
-        let mut list = settings_list()
-            .id("updates-list")
-            .on_scroll_wheel(
-                cx.listener(|this: &mut Self, event: &ScrollWheelEvent, _, cx| {
-                    for step in wheel_steps(&event.delta, qol_theme::HEIGHT_SETTING_ROW) {
-                        this.move_selection(step);
-                    }
-                    cx.notify();
-                }),
-            );
         let cursor_group = self
             .selected
             .checked_add(1)
@@ -1265,32 +1223,23 @@ impl UpdatesView {
                 seen.iter()
                     .rposition(|row| matches!(row, PageRow::Header { .. }))
             });
-        let range = self.list.visible_range(total);
-        for index in range.clone() {
-            let current = self.body_focused && cursor_group == Some(index);
-            list = list.child(self.render_row(index, &rows[index], current, cx));
-        }
-        list = list.child(self.list_height.recorder(cx.weak_entity()));
-        list = list.child(kit().scroll_cue(
-            "updates-list-bar",
-            qol_gpui::scrollbar::ScrollSource::window(
-                range.start,
-                range.len(),
-                total,
-                cx.listener(move |view: &mut Self, at: &f32, _, cx| {
-                    view.list.seek(*at, total);
-                    let rows = view.page_rows();
-                    let navigable = navigable(&rows);
-                    if !navigable.is_empty() {
-                        let position = nearest_navigable(&navigable, view.list.selected);
-                        view.select_position(&navigable, position, rows.len());
-                    }
-                    cx.notify();
-                }),
-            ),
-            kit().grounds.pane,
-        ));
-        list.into_any_element()
+        let children = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let current = self.body_focused && cursor_group == Some(index);
+                self.render_row(index, row, current, cx)
+            })
+            .collect();
+        self.scroll
+            .scroller(
+                "updates-list",
+                settings_list(),
+                settings_rows(),
+                children,
+                kit().grounds.pane,
+            )
+            .into_any_element()
     }
 
     fn render_row(
@@ -1537,21 +1486,12 @@ impl Render for UpdatesView {
         self.last_render = Some(Instant::now());
         let rows = self.page_rows();
         self.sync_selection(&rows);
-        self.list
-            .fit_to(&self.list_height, rows.len(), SETTINGS_LIST_GAP, |index| {
-                row_height(&rows[index])
-            });
         if let Some(card) = &self.card {
             let total = self.card_len(card);
             if let Some(card) = self.card.as_mut() {
                 if matches!(card.kind, CardKind::Plugins) {
                     card.selected = card.selected.min(total.saturating_sub(1));
-                    card.list.selected = card.selected;
                 }
-                card.list
-                    .fit_to(&card.list_height, total, SETTINGS_LIST_GAP, |_| {
-                        qol_theme::HEIGHT_SETTING_ROW
-                    });
             }
         }
         div()
@@ -1578,17 +1518,6 @@ impl Render for UpdatesView {
                     .flex_col()
                     .child(self.render_body(&rows, cx)),
             )
-    }
-}
-
-fn row_height(row: &PageRow) -> f32 {
-    match row {
-        PageRow::Header { .. } => SettingsGroupHeader::height_with_detail(),
-        PageRow::Summary(_)
-        | PageRow::Check(_)
-        | PageRow::Host(_)
-        | PageRow::Plugins(_)
-        | PageRow::PullRequestBuild(_) => qol_theme::HEIGHT_SETTING_ROW,
     }
 }
 

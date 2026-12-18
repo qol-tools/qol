@@ -96,6 +96,8 @@ pub struct LauncherState {
     pub fuzziness: Fuzziness,
     pub query: TextField,
     pub scroll_list: qol_gpui::scroll_list::ScrollList,
+    pub flow_scroll: qol_gpui::scroll_list::SelectionScroll,
+    pub trail_wheel: f32,
     pub previous_selected: Option<usize>,
     pub edge_hit: Option<EdgeHit>,
     pub nav_direction: Option<NavDirection>,
@@ -124,6 +126,8 @@ impl LauncherState {
             fuzziness: Fuzziness::Balanced,
             query: TextField::new(),
             scroll_list: qol_gpui::scroll_list::ScrollList::new(visible_rows(SearchMode::Apps)),
+            flow_scroll: qol_gpui::scroll_list::SelectionScroll::new(),
+            trail_wheel: 0.0,
             previous_selected: None,
             edge_hit: None,
             nav_direction: None,
@@ -166,6 +170,7 @@ impl LauncherState {
         if preview {
             self.scroll_list.max_visible = PREVIEW_ROWS;
         }
+        self.trail_wheel = 0.0;
         self.query.clear();
         self.clear_launch_error();
         self.reset_results_position();
@@ -339,6 +344,7 @@ impl LauncherState {
             );
         }
         self.scroll_list.reset();
+        self.flow_scroll.rewind();
         self.list_focused = false;
         self.previous_selected = None;
         self.edge_hit = None;

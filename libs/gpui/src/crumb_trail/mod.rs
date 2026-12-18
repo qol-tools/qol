@@ -5,13 +5,13 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     anchored, canvas, deferred, div, font, px, relative, rgb, rgba, AnyElement, App, Bounds, Div,
-    ElementId, Entity, Font, MouseButton, Pixels, Rgba, SharedString, Window,
+    ElementId, Font, MouseButton, Pixels, Rgba, SharedString, Window,
 };
 use qol_theme::{translucent, Alpha, TextStyle};
 
 use crate::kit::Kit;
-use crate::scroll_list::wheel_rows;
-use crate::scrollbar::{window_first, ScrollSource};
+use crate::scroll_list::SelectionScroll;
+use crate::scrollbar::OVERFLOW_FADE_HEIGHT;
 use crate::text::{laid_out_width, shaped_width, TextStyled};
 use crate::text_edit::{visible_char_count, CaretStyle, TextFieldElement};
 
@@ -25,11 +25,17 @@ const CARET_WIDTH: f32 = 2.0;
 
 pub type CrumbClick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub type EditRequest = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type SuggestionWheel = Rc<dyn Fn(isize, &mut Window, &mut App)>;
 pub type FoldToggle = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 const FOLD_MENU_WIDTH: f32 =
     CRUMB_MAX_WIDTH + 2.0 * (qol_theme::SPACE_INSET + qol_theme::SPACE_TIGHT);
+const MENU_HEIGHT: f32 = SUGGESTION_ROWS as f32 * qol_theme::HEIGHT_INLINE;
+
+#[derive(Default)]
+struct SuggestionScroll {
+    scroll: SelectionScroll,
+    generation: Cell<Option<usize>>,
+}
 
 struct Editing {
     edit: PathEdit,
@@ -45,7 +51,6 @@ pub struct CrumbTrail {
     on_crumb: Option<CrumbClick>,
     on_edit: Option<EditRequest>,
     on_suggestion: Option<CrumbClick>,
-    on_suggestion_wheel: Option<SuggestionWheel>,
     on_caret: Option<CrumbClick>,
     folds: Option<Folds>,
     kit: Kit,
@@ -70,7 +75,6 @@ impl CrumbTrail {
             on_crumb: None,
             on_edit: None,
             on_suggestion: None,
-            on_suggestion_wheel: None,
             on_caret: None,
             folds: None,
             kit,
@@ -92,14 +96,6 @@ impl CrumbTrail {
         on_suggestion: impl Fn(usize, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_suggestion = Some(Rc::new(on_suggestion));
-        self
-    }
-
-    pub fn on_suggestion_wheel(
-        mut self,
-        on_wheel: impl Fn(isize, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_suggestion_wheel = Some(Rc::new(on_wheel));
         self
     }
 
@@ -144,22 +140,22 @@ impl RenderOnce for CrumbTrail {
             on_crumb,
             on_edit,
             on_suggestion,
-            on_suggestion_wheel,
             on_caret,
             folds,
             kit,
         } = self;
         match editing {
             Some(Editing { edit, width }) => path_field(
+                &id,
                 &edit,
                 width,
                 Handlers {
                     on_suggestion,
-                    on_wheel: on_suggestion_wheel,
                     on_caret,
                 },
                 kit,
                 window,
+                cx,
             ),
             None => {
                 let folded = fit.map_or(0..0, |width| folded_run(&crumbs, width, window));
@@ -295,21 +291,28 @@ fn fold_mark(
         }
         return mark.into_any_element();
     }
-    let first = window.use_keyed_state(
+    let scroll = window.use_keyed_state(
         ElementId::NamedChild(Box::new(id.clone()), "folds".into()),
         cx,
-        |_, _| 0usize,
+        |_, _| SelectionScroll::new(),
     );
     let mark_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
     let measured = mark_bounds.clone();
     let toggle = on_toggle.clone();
-    let reset = first.clone();
+    let reset = scroll.clone();
     let menu = open.then(|| {
         let pick: CrumbClick = Rc::new(move |index, window, cx| {
             on_toggle(false, window, cx);
             on_crumb(index, window, cx);
         });
-        fold_menu(hidden, first, mark_bounds, toggle.clone(), pick, kit, cx)
+        fold_menu(
+            hidden,
+            scroll.read(cx),
+            mark_bounds,
+            toggle.clone(),
+            pick,
+            kit,
+        )
     });
     mark.id("folds")
         .cursor_pointer()
@@ -324,7 +327,7 @@ fn fold_mark(
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             if !open {
-                reset.update(cx, |first, _| *first = 0);
+                reset.read(cx).rewind();
             }
             toggle(!open, window, cx);
         })
@@ -343,19 +346,14 @@ fn fold_mark(
 
 fn fold_menu(
     hidden: Vec<(usize, SharedString)>,
-    first: Entity<usize>,
+    scroll: &SelectionScroll,
     mark_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     on_toggle: FoldToggle,
     pick: CrumbClick,
     kit: Kit,
-    cx: &mut App,
 ) -> Div {
-    let total = hidden.len();
-    let top = (*first.read(cx)).min(total.saturating_sub(SUGGESTION_ROWS));
     let rows: Vec<AnyElement> = hidden
         .iter()
-        .skip(top)
-        .take(SUGGESTION_ROWS)
         .map(|(index, label)| {
             menu_row(
                 ("fold", *index).into(),
@@ -367,36 +365,14 @@ fn fold_menu(
             )
         })
         .collect();
-    let shown = rows.len();
-    let sought = first.clone();
-    kit.menu(FOLD_MENU_WIDTH)
-        .children(rows)
-        .child(kit.scroll_cue(
-            "crumb-fold-bar",
-            ScrollSource::window(top, shown, total, move |at, _, cx| {
-                let moved = window_first(*at, shown, total);
-                sought.update(cx, |first, cx| {
-                    if *first != moved {
-                        *first = moved;
-                        cx.notify();
-                    }
-                });
-            }),
+    scroll
+        .scroller(
+            "crumb-folds",
+            kit.menu(FOLD_MENU_WIDTH),
+            menu_list(),
+            rows,
             kit.grounds.menu,
-        ))
-        .on_scroll_wheel(move |event, _, cx| {
-            cx.stop_propagation();
-            let rows = wheel_rows(&event.delta, qol_theme::HEIGHT_INLINE);
-            let moved = top
-                .saturating_add_signed(rows)
-                .min(total.saturating_sub(SUGGESTION_ROWS));
-            if moved != top {
-                first.update(cx, |first, cx| {
-                    *first = moved;
-                    cx.notify();
-                });
-            }
-        })
+        )
         .on_mouse_down_out(move |event, window, cx| {
             if mark_bounds
                 .get()
@@ -419,19 +395,29 @@ fn clickable_crumb(crumb: Div, index: usize, on_crumb: CrumbClick) -> AnyElement
         .into_any_element()
 }
 
+fn menu_list() -> Div {
+    div().max_h(px(MENU_HEIGHT)).flex().flex_col()
+}
+
 struct Handlers {
     on_suggestion: Option<CrumbClick>,
-    on_wheel: Option<SuggestionWheel>,
     on_caret: Option<CrumbClick>,
 }
 
 fn path_field(
+    id: &ElementId,
     edit: &PathEdit,
     width: f32,
     handlers: Handlers,
     kit: Kit,
     window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
+    let scroll = window.use_keyed_state(
+        ElementId::NamedChild(Box::new(id.clone()), "suggestions".into()),
+        cx,
+        |_, _| SuggestionScroll::default(),
+    );
     let pane = kit.grounds.pane;
     let size = TextStyle::Code.spec().size;
     let mono = font(qol_theme::font_mono());
@@ -497,7 +483,7 @@ fn path_field(
         .w(px(width))
         .child(field)
         .when_some(
-            suggestion_menu(edit, width, handlers.on_suggestion, handlers.on_wheel, kit),
+            suggestion_menu(edit, width, handlers.on_suggestion, scroll.read(cx), kit),
             |slot, menu| {
                 slot.child(
                     div()
@@ -532,21 +518,25 @@ fn suggestion_menu(
     edit: &PathEdit,
     width: f32,
     on_suggestion: Option<CrumbClick>,
-    on_wheel: Option<SuggestionWheel>,
+    scroll: &SuggestionScroll,
     kit: Kit,
 ) -> Option<Div> {
     if edit.suggestions().is_empty() {
         return None;
     }
+    let generation = Some(edit.generation());
+    if scroll.generation.replace(generation) != generation {
+        scroll.scroll.rewind();
+    }
     let selected = edit.selected();
-    let shown = edit.shown(SUGGESTION_ROWS);
-    let first = shown.start;
-    let count = shown.len();
-    let rows = edit.suggestions()[shown]
+    scroll
+        .scroll
+        .follow(selected, None, px(OVERFLOW_FADE_HEIGHT));
+    let rows = edit
+        .suggestions()
         .iter()
         .enumerate()
-        .map(|(offset, name)| {
-            let index = first + offset;
+        .map(|(index, name)| {
             menu_row(
                 ("suggestion", index).into(),
                 name,
@@ -555,35 +545,15 @@ fn suggestion_menu(
                 on_suggestion.clone(),
                 kit,
             )
-        });
-    let total = edit.suggestions().len();
-    let seek_wheel = on_wheel.clone();
-    let landed = Rc::new(Cell::new(first));
-    Some(
-        kit.menu(width)
-            .children(rows)
-            .child(kit.scroll_cue(
-                "crumb-suggestion-bar",
-                ScrollSource::window(first, count, total, move |at, window, cx| {
-                    let target = window_first(*at, count, total);
-                    let rows = target as isize - landed.get() as isize;
-                    if let Some(on_wheel) = seek_wheel.as_ref().filter(|_| rows != 0) {
-                        landed.set(target);
-                        on_wheel(rows, window, cx);
-                    }
-                }),
-                kit.grounds.menu,
-            ))
-            .when_some(on_wheel, |menu, on_wheel| {
-                menu.on_scroll_wheel(move |event, window, cx| {
-                    cx.stop_propagation();
-                    let rows = wheel_rows(&event.delta, qol_theme::HEIGHT_INLINE);
-                    if rows != 0 {
-                        on_wheel(rows, window, cx);
-                    }
-                })
-            }),
-    )
+        })
+        .collect();
+    Some(scroll.scroll.scroller(
+        "crumb-suggestions",
+        kit.menu(width),
+        menu_list(),
+        rows,
+        kit.grounds.menu,
+    ))
 }
 
 fn menu_row(
