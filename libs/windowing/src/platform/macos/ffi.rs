@@ -63,7 +63,7 @@ pub(crate) struct Cf(CfRef);
 
 impl Cf {
     pub(crate) fn owning(created: CfRef) -> Option<Self> {
-        (!created.is_null()).then_some(Self(created))
+        (!created.is_null()).then(|| Self(created))
     }
 
     pub(crate) fn retaining(borrowed: CfRef) -> Option<Self> {
@@ -168,4 +168,22 @@ pub(crate) unsafe fn number_u32(number: CfRef) -> Option<u32> {
         &mut value as *mut i64 as *mut c_void,
     )
     .then_some(value as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_null_reference_is_never_owned_or_released() {
+        assert!(Cf::owning(std::ptr::null()).is_none());
+        assert!(Cf::retaining(std::ptr::null()).is_none());
+    }
+
+    #[test]
+    fn an_absent_attribute_reads_as_none() {
+        let app = super::super::ax::AxElement::app(std::process::id() as i32);
+        assert!(app.is_some());
+        assert_eq!(super::super::ax::focused_window_id(-1), None);
+    }
 }
