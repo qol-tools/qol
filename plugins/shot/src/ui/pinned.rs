@@ -468,6 +468,12 @@ struct ScrollResize {
     commit_at: Instant,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct ResizeSettle {
+    image: PinRect,
+    canvas: (f32, f32),
+}
+
 pub struct PinnedView {
     path: PathBuf,
     image: Option<Arc<RenderImage>>,
@@ -481,6 +487,7 @@ pub struct PinnedView {
     resize_drag: Option<ResizeDrag>,
     scroll_resize: Option<ScrollResize>,
     scroll_remainder: f32,
+    resize_settle: Option<ResizeSettle>,
     resize_loop_armed: bool,
     resize_loop_epoch: u64,
     started_at: Instant,
@@ -518,6 +525,7 @@ impl PinnedView {
             resize_drag: None,
             scroll_resize: None,
             scroll_remainder: 0.0,
+            resize_settle: None,
             resize_loop_armed: false,
             resize_loop_epoch: 0,
             started_at: content.started_at,
@@ -763,6 +771,7 @@ impl PinnedView {
             start.x + local.x.to_f64() as f32,
             start.y + local.y.to_f64() as f32,
         );
+        self.resize_settle = None;
         self.resize_drag = Some(ResizeDrag {
             edge,
             start,
@@ -880,8 +889,26 @@ impl PinnedView {
     }
 
     fn canvas_drag_rects(&self) -> Option<(PinRect, PinRect)> {
-        let drag = self.resize_drag.as_ref()?;
-        drag.canvas.map(|canvas| (canvas, drag.bounds))
+        match self.resize_drag.as_ref() {
+            Some(drag) => drag.canvas.map(|canvas| (canvas, drag.bounds)),
+            None => self
+                .resize_settle
+                .map(|settle| (settle.image, settle.image)),
+        }
+    }
+
+    fn finish_resize_settle(&mut self, window: &Window) {
+        let Some(settle) = self.resize_settle else {
+            return;
+        };
+        let viewport = window.viewport_size();
+        let shown = (
+            viewport.width.to_f64() as f32,
+            viewport.height.to_f64() as f32,
+        );
+        if resize_settled(settle, shown) {
+            self.resize_settle = None;
+        }
     }
 
     fn end_resize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -909,7 +936,7 @@ impl PinnedView {
                 })
                 .unwrap_or(drag.bounds)
         };
-        if drag.canvas.is_none() {
+        let Some(canvas) = drag.canvas else {
             if last != drag.bounds {
                 drag.session.apply(last.x, last.y, last.w, last.h);
             }
@@ -921,7 +948,11 @@ impl PinnedView {
                 last != drag.bounds,
             );
             return;
-        }
+        };
+        self.resize_settle = Some(ResizeSettle {
+            image: last,
+            canvas: (canvas.w, canvas.h),
+        });
         window.resize(size(px(last.w), px(last.h)));
         drag.session.move_to(last.x, last.y);
         qol_runtime::probe!(
@@ -965,6 +996,7 @@ impl PinnedView {
         self.path.clear();
         self.resize_drag = None;
         self.scroll_resize = None;
+        self.resize_settle = None;
         self.resize_loop_armed = false;
         self.resize_loop_epoch = self.resize_loop_epoch.wrapping_add(1);
         let origin = point(px(-100.0), px(-100.0));
@@ -1166,6 +1198,7 @@ impl PinnedView {
         let canvas = drag_canvas(start, (false, false));
         session.anchor(false, false);
         session.apply(canvas.x, canvas.y, canvas.w, canvas.h);
+        self.resize_settle = None;
         self.resize_drag = Some(ResizeDrag {
             edge: None,
             start,
@@ -1305,6 +1338,7 @@ impl Render for PinnedView {
             );
         }
         let kit = qol_gpui::kit::kit();
+        self.finish_resize_settle(window);
         if let Some((canvas, image)) = self.canvas_drag_rects() {
             let mut picture_frame = div()
                 .absolute()
@@ -1439,6 +1473,11 @@ fn drag_canvas(image: PinRect, anchors: (bool, bool)) -> PinRect {
         image.y
     };
     PinRect { x, y, w, h }
+}
+
+fn resize_settled(settle: ResizeSettle, shown: (f32, f32)) -> bool {
+    let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() <= 1.0 && (a.1 - b.1).abs() <= 1.0;
+    near(shown, (settle.image.w, settle.image.h)) || !near(shown, settle.canvas)
 }
 
 fn canvas_contains(canvas: PinRect, image: PinRect) -> bool {
@@ -1586,9 +1625,47 @@ fn clamp_scale_factor(factor: f32, width: f32, height: f32) -> f32 {
 mod tests {
     use super::{
         action_row_fits, clamp_scale_factor, controls_visible, drag_bounds, hover_after_event,
-        pin_display_size, pin_min_size, resize_rect, PinRect, MIN_DIM,
+        pin_display_size, pin_min_size, resize_rect, resize_settled, PinRect, ResizeSettle,
+        MIN_DIM,
     };
     use gpui::{px, size, ResizeEdge};
+
+    #[test]
+    fn a_pin_keeps_its_committed_size_until_the_window_leaves_the_canvas_size() {
+        let settle = ResizeSettle {
+            image: PinRect {
+                x: 920.0,
+                y: 320.0,
+                w: 343.0,
+                h: 240.0,
+            },
+            canvas: (1029.0, 720.0),
+        };
+        let cases = [
+            ((1029.0, 720.0), false),
+            ((1028.6, 720.4), false),
+            ((343.0, 240.0), true),
+            ((343.4, 239.6), true),
+            ((400.0, 280.0), true),
+        ];
+        for (shown, settled) in cases {
+            assert_eq!(resize_settled(settle, shown), settled, "{shown:?}");
+        }
+    }
+
+    #[test]
+    fn a_resize_that_ends_at_the_canvas_size_settles_at_once() {
+        let settle = ResizeSettle {
+            image: PinRect {
+                x: 0.0,
+                y: 0.0,
+                w: 600.0,
+                h: 400.0,
+            },
+            canvas: (600.0, 400.0),
+        };
+        assert!(resize_settled(settle, (600.0, 400.0)));
+    }
 
     #[test]
     fn pin_min_size_never_exceeds_the_opening_size() {
