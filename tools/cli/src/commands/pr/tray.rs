@@ -93,6 +93,12 @@ fn main_trays() -> Result<Vec<u32>> {
         .collect())
 }
 
+pub(super) fn runs_build(try_binary: &Path) -> Result<bool> {
+    Ok(main_trays()?
+        .into_iter()
+        .any(|pid| qol_pr_try::runs_binary(pid, try_binary)))
+}
+
 pub(super) fn running_install(downloads: &Path) -> Result<Option<PathBuf>> {
     let running = main_trays()?
         .into_iter()

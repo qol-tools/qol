@@ -3,29 +3,181 @@ use std::fs;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod swaps;
+mod tray_sim;
 
-#[test]
-fn keep_tray_refuses_while_a_tray_build_runs_whichever_pull_request_it_came_from() {
-    let running = State {
+fn with_tray() -> State {
+    State {
         pull_request: Some(412),
         tray: Some("/t/qol-tray".into()),
         ..State::default()
-    };
-    let plugins_only = State {
+    }
+}
+
+fn plugins_only() -> State {
+    State {
         pull_request: Some(412),
         ..State::default()
-    };
+    }
+}
+
+fn keeping(number: u64) -> Try {
+    Try {
+        number,
+        keep_tray: true,
+    }
+}
+
+fn restarting(number: u64) -> Try {
+    Try {
+        number,
+        keep_tray: false,
+    }
+}
+
+#[test]
+fn keep_tray_is_refused_before_the_download_only_while_the_tried_tray_build_runs() {
     let refused = |tried| {
         Some(RestartsTray::Running {
             tried,
             running: 412,
         })
     };
-    assert_eq!(running_tray_refusal(413, true, &running), refused(413));
-    assert_eq!(running_tray_refusal(412, true, &running), refused(412));
-    assert_eq!(running_tray_refusal(413, false, &running), None);
-    assert_eq!(running_tray_refusal(413, true, &plugins_only), None);
-    assert_eq!(running_tray_refusal(413, true, &State::default()), None);
+    let cases = [
+        (
+            "another pull request",
+            keeping(413),
+            with_tray(),
+            true,
+            refused(413),
+        ),
+        (
+            "the tried pull request",
+            keeping(412),
+            with_tray(),
+            true,
+            refused(412),
+        ),
+        (
+            "the installed tray runs after a reboot",
+            keeping(412),
+            with_tray(),
+            false,
+            None,
+        ),
+        (
+            "the try may restart the tray",
+            restarting(413),
+            with_tray(),
+            true,
+            None,
+        ),
+        (
+            "no tray build is tried",
+            keeping(413),
+            plugins_only(),
+            true,
+            None,
+        ),
+        (
+            "nothing is tried",
+            keeping(413),
+            State::default(),
+            true,
+            None,
+        ),
+    ];
+    for (name, request, state, build_runs, expected) in cases {
+        assert_eq!(
+            tray_step::refusal(request, &state, build_runs),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_try_starts_its_tray_build_or_brings_the_installed_tray_back() {
+    let cases = [
+        (
+            "a kept tray and a first build that carries one",
+            keeping(412),
+            true,
+            plugins_only(),
+            Err(RestartsTray::Carries(412)),
+        ),
+        (
+            "a kept tray and a newer build that carries one",
+            keeping(412),
+            true,
+            with_tray(),
+            Err(RestartsTray::Carries(412)),
+        ),
+        (
+            "a first build that carries the tray",
+            restarting(412),
+            true,
+            plugins_only(),
+            Ok(TrayStep::Starts),
+        ),
+        (
+            "a newer build that carries the tray",
+            restarting(412),
+            true,
+            with_tray(),
+            Ok(TrayStep::Starts),
+        ),
+        (
+            "a plugins-only build after a tray build",
+            restarting(413),
+            false,
+            with_tray(),
+            Ok(TrayStep::ComesBack),
+        ),
+        (
+            "a kept tray and a plugins-only build after a tray build that no longer runs",
+            keeping(413),
+            false,
+            with_tray(),
+            Ok(TrayStep::ComesBack),
+        ),
+        (
+            "a kept tray and a plugins-only build",
+            keeping(413),
+            false,
+            plugins_only(),
+            Ok(TrayStep::Stays),
+        ),
+        (
+            "a plugins-only build",
+            restarting(413),
+            false,
+            State::default(),
+            Ok(TrayStep::Stays),
+        ),
+    ];
+    for (name, request, carries_tray, state, expected) in cases {
+        assert_eq!(
+            tray_step::step(request, carries_tray, &state),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn updating_a_try_keeps_the_tray_unless_the_tried_build_replaced_it() {
+    let cases = [
+        ("nothing is tried", State::default(), None),
+        ("a plugins-only try", plugins_only(), Some(keeping(412))),
+        (
+            "a try with a tray build",
+            with_tray(),
+            Some(restarting(412)),
+        ),
+    ];
+    for (name, state, expected) in cases {
+        assert_eq!(update_try(&state), expected, "{name}");
+    }
 }
 
 #[test]

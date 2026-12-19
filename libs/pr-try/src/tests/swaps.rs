@@ -124,6 +124,10 @@ impl Host for Recorder {
         Ok(Some(PathBuf::from("/installed/qol-tray")))
     }
 
+    fn tray_build_runs(&self, _try_binary: &Path) -> Result<bool> {
+        Ok(!self.tray_already_runs)
+    }
+
     fn catch_up(&mut self, put_back: &[String]) {
         self.caught_up.push(put_back.to_vec());
     }
@@ -349,6 +353,47 @@ fn plugins_are_restarted_when_putting_the_tray_back_started_none() {
     try_build(&with_tray, &mut host, tried(412, false), build, &at.places).unwrap();
     host.lines.clear();
     turn_off(&mut host, &at.places).unwrap();
+    assert!(host.lines.contains(&restarted), "{:?}", host.lines);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_kept_tray_after_a_reboot_is_refused_only_by_a_build_that_carries_one() {
+    let at = machine();
+    let mut host = Recorder::default();
+    let build = build_for_this_os();
+    let with_tray = Fake {
+        number: 412,
+        tray: true,
+    };
+    try_build(&with_tray, &mut host, tried(412, false), build, &at.places).unwrap();
+    host.tray_already_runs = true;
+    let refused =
+        try_build(&with_tray, &mut host, tried(412, true), build, &at.places).unwrap_err();
+    assert_eq!(
+        refused.downcast_ref::<RestartsTray>(),
+        Some(&RestartsTray::Carries(412))
+    );
+    let plugins_only = Fake {
+        number: 413,
+        tray: false,
+    };
+    try_build(
+        &plugins_only,
+        &mut host,
+        tried(413, true),
+        build,
+        &at.places,
+    )
+    .unwrap();
+    let record = State::load(&at.places.state).unwrap();
+    assert_eq!(record.pull_request, Some(413));
+    assert_eq!(record.tray, None);
+    assert_eq!(record.installed_tray, None);
+    assert_eq!(record.plugins.len(), 1);
+    assert_eq!(host.events.len(), 2, "{:?}", host.events);
+    assert!(host.events[1].starts_with("put back /installed/qol-tray"));
+    let restarted = format!("  {PLUGIN}: installed; no daemon was running");
     assert!(host.lines.contains(&restarted), "{:?}", host.lines);
 }
 

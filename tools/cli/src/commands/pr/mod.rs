@@ -117,6 +117,10 @@ impl Host for Console {
         tray::running_install(downloads)
     }
 
+    fn tray_build_runs(&self, try_binary: &Path) -> Result<bool> {
+        tray::runs_build(try_binary)
+    }
+
     fn catch_up(&mut self, put_back: &[String]) {
         updates::catch_up(put_back);
     }

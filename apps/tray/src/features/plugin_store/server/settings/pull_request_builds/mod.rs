@@ -350,7 +350,7 @@ impl Host for TrayHost {
         settle: &mut dyn FnMut() -> Result<()>,
     ) -> Result<TrayBack> {
         settle()?;
-        if !qol_pr_try::runs_binary(std::process::id(), try_binary) {
+        if !self.tray_build_runs(try_binary)? {
             return Ok(TrayBack {
                 said: "the installed tray already runs".to_string(),
                 started: false,
@@ -362,6 +362,10 @@ impl Host for TrayHost {
     fn running_install(&self, downloads: &Path) -> Result<Option<PathBuf>> {
         let current = qol_conventions::artifact::normalized_executable(std::env::current_exe()?);
         Ok(installed_unless_tried(current, downloads))
+    }
+
+    fn tray_build_runs(&self, try_binary: &Path) -> Result<bool> {
+        Ok(qol_pr_try::runs_binary(std::process::id(), try_binary))
     }
 
     fn reload_plugin(&mut self, id: &str) -> Result<bool> {
