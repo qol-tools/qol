@@ -41,6 +41,7 @@ impl Key {
     pub const TYPE: Self = Self::press(Press::Type);
     pub const DRAG: Self = Self::press(Press::Drag);
     pub const CTRL: Self = Self::press(Press::Held).ctrl();
+    pub const SHIFT: Self = Self::press(Press::Held).shift();
     pub const WHEEL: Self = Self::press(Press::Wheel);
 
     const fn press(press: Press) -> Self {
@@ -278,6 +279,7 @@ mod tests {
             ]
         );
         assert_eq!(Key::CTRL.caps(), [Cap::Text("ctrl".into())]);
+        assert_eq!(Key::SHIFT.caps(), [Cap::Text("shift".into())]);
     }
 
     fn stroke(key: &str, modifiers: Modifiers) -> Keystroke {
@@ -434,7 +436,14 @@ mod tests {
 
     #[test]
     fn a_composite_key_matches_no_keystroke() {
-        for key in [Key::TYPE, Key::DRAG, Key::CTRL, Key::UP_DOWN, Key::WHEEL] {
+        for key in [
+            Key::TYPE,
+            Key::DRAG,
+            Key::CTRL,
+            Key::SHIFT,
+            Key::UP_DOWN,
+            Key::WHEEL,
+        ] {
             assert!(
                 !key.matches(&stroke("up", Modifiers::default())),
                 "key: {key:?}"
@@ -465,6 +474,7 @@ mod tests {
             Key::TYPE,
             Key::DRAG,
             Key::CTRL,
+            Key::SHIFT,
             Key::UP_DOWN,
             Key::ARROWS,
             Key::WHEEL,
@@ -514,7 +524,7 @@ mod tests {
 
     #[test]
     fn a_plain_key_has_no_per_arrow_keystrokes() {
-        for key in [Key::ENTER, Key::TYPE, Key::DRAG, Key::CTRL] {
+        for key in [Key::ENTER, Key::TYPE, Key::DRAG, Key::CTRL, Key::SHIFT] {
             assert!(key.cap_keystrokes().is_empty(), "key: {key:?}");
         }
     }
