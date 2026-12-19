@@ -4133,6 +4133,44 @@ test('a fork name typed after a space over a running turn, which the engine hand
   expect(sent.map(one => typedByUser(one.text))).toEqual(['how is it going'])
 })
 
+test('a fork name typed over a running turn still switches when Enter is handed over before the engine has answered the last keys and the clear', async ($, on) => {
+  const sent: any[] = []
+  engine(on, sent)
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  const unanswered: Array<() => void> = []
+  let isHeld = false
+  const answer = <T,>(value: T): T | Promise<T> => (isHeld ? new Promise<T>(resolve => unanswered.push(() => resolve(value))) : value)
+  on('prompt.change', (_: unknown, e: { text: string }) => answer({ text: e.text }))
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) =>
+    answer({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }),
+  )
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await typed($, 'qols board')
+  const overTurn = async (before: string, lastKeys: string, isCleared = true) => {
+    isHeld = true
+    const pending = [$.prompt.edit({ origin: { kind: 'composer' }, text: before, cursor: before.length, start: before.length, end: before.length, inputText: lastKeys })]
+    if (isCleared) pending.push($.prompt.change({ origin: { kind: 'clear' }, text: '', cursor: 0 }))
+    const result = await $.prompt.submit({ text: `${before}${lastKeys}`.trim(), wait: false, origin: { kind: 'composer' }, turnId: 'turn-1' })
+    isHeld = false
+    for (const release of unanswered.splice(0)) release()
+    await Promise.all(pending)
+    if (!isCleared) await $.prompt.change({ origin: { kind: 'clear' }, text: '', cursor: 0 })
+    if (typeof result?.drop === 'string' && result.drop.startsWith('→ ')) await delivered()
+    return result
+  }
+  expect((await overTurn('', 'asking-fork')).text).toBe('asking-fork')
+  expect((await overTurn('', ' asking-fork')).drop).toContain('Writing to asking-fork')
+  expect((await overTurn(' asking-for', 'k')).drop).toContain('Writing to asking-fork')
+  sent.length = 0
+  expect((await overTurn(' asking-fork how is it goin', 'g')).drop).toBe('→ asking-fork')
+  expect(sent.map(one => typedByUser(one.text))).toEqual(['how is it going'])
+  sent.length = 0
+  expect((await overTurn(' asking-fork and no', 'w', false)).drop).toBe('→ asking-fork')
+  expect(sent.map(one => typedByUser(one.text))).toEqual(['and now'])
+})
+
 test('enter on the start of a fork key, as when it overtakes the tab that would complete it, goes to that fork and sends nothing', async ($, on) => {
   const sent: any[] = []
   engine(on, sent)

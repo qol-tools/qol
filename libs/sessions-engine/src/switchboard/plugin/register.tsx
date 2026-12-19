@@ -465,10 +465,13 @@ const isHeldSend = (text: string): boolean => heldBox !== undefined && sends.has
 
 let boxDraft = ''
 let takenDraft = ''
+let boxSeq = 0
 
-const boxNow = (text: string, isTaken = false): void => {
+const boxNow = (text: string, isTaken = false): number => {
   if (isTaken) takenDraft = boxDraft
   boxDraft = text
+  boxSeq += 1
+  return boxSeq
 }
 
 export const asTyped = (sent: string, taken: string): string => {
@@ -477,9 +480,9 @@ export const asTyped = (sent: string, taken: string): string => {
 }
 
 const typedText = (e: { text: string; origin: { kind: string } }): string => {
-  const taken = takenDraft
+  const drafts = [takenDraft, boxDraft]
   takenDraft = ''
-  return e.origin.kind === 'composer' ? asTyped(e.text, taken) : e.text
+  return e.origin.kind === 'composer' ? drafts.reduce(asTyped, e.text) : e.text
 }
 
 const clearTypedToggle = ($: EngineInterface): void => clearBox($, text => (TYPED_TOGGLE.test(text) ? '' : undefined))
@@ -5778,8 +5781,9 @@ export const register: Register = on => {
         return { text: ` ${key} `, cursor: key.length + 2, decorations: [{ start: 1, end: key.length + 1, bold: true }] }
       }
     }
+    const splicedAt = boxNow(`${e.text.slice(0, e.start)}${e.inputText}${e.text.slice(e.end)}`)
     const after = await next(e)
-    boxNow(after.text)
+    if (boxSeq === splicedAt) boxNow(after.text)
     try {
       for (const one of await treesAt($, after.text)) {
         const hint = sbHint(one.commands, after.text, after.cursor, one.lead)
@@ -5806,8 +5810,8 @@ export const register: Register = on => {
   }).catch(($, e, next) => (next.called ? { text: e.text, cursor: e.cursor } : next(e)))
 
   on('prompt.change', async ($, e, next) => {
-    const after = await next(e)
     boxNow(e.text, e.origin.kind === 'clear')
+    const after = await next(e)
     try {
       if (e.origin.kind === 'engine') await clearPutBack($, e.text)
       if (viewedFork === undefined) await writeToTyped($, typedTarget(await boardNow($), e.text))
