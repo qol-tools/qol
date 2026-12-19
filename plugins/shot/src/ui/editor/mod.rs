@@ -552,6 +552,7 @@ pub(crate) fn open(
                 OPEN_EDITOR.with(|slot| *slot.borrow_mut() = Some(opened));
                 return Ok(());
             }
+            OPEN_EDITOR.with(|slot| *slot.borrow_mut() = Some(opened));
             return Err(anyhow::anyhow!(
                 "existing screenshot editor could not be presented"
             ));
