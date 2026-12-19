@@ -52,9 +52,6 @@ pub struct TextFieldElement<'a> {
     placeholder: Option<(SharedString, Hsla)>,
 }
 
-/// The part of a field a [`TextFieldElement`] draws: where it starts in the
-/// field and the text shown, so a click on the drawn text maps back to a
-/// field index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShownText {
     start: usize,
@@ -70,9 +67,6 @@ impl ShownText {
         &self.text
     }
 
-    /// The field index of the caret boundary nearest `x`, measured from the
-    /// left edge of the drawn text with the same `measure` the element drew
-    /// it with.
     pub fn caret_at(&self, x: f32, mut measure: impl FnMut(&str) -> f32) -> usize {
         let mut before = 0.0;
         for (offset, (index, letter)) in self.text.char_indices().enumerate() {
@@ -463,9 +457,6 @@ impl<'a> TextFieldElement<'a> {
         }
     }
 
-    /// An element that never draws past `width` pixels, however narrow:
-    /// with a `measure`, the shown text and the caret after it stay inside
-    /// `width`, so pass the room left for the text minus the caret's width.
     pub fn fit(field: &'a TextField, width: f32, advance: f32) -> Self {
         Self {
             budget: width.max(0.0),
@@ -834,7 +825,6 @@ mod tests {
         assert_eq!(window, (0, 15));
     }
 
-    /// Pixel widths set per letter, so a test controls every measurement.
     fn table_width(shown: &str) -> f32 {
         shown
             .chars()

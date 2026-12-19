@@ -46,8 +46,6 @@ impl EditorView {
         group
     }
 
-    /// The text being typed, drawn over the image at the size and place its
-    /// annotation paints, inside `image`: the canvas size within its border.
     fn render_active_text(
         &self,
         image: (f32, f32),
@@ -453,14 +451,10 @@ fn annotation_font() -> Font {
     face
 }
 
-/// The pixel size a text annotation of `size` (a share of the shorter image
-/// side) is drawn at on an image shown at `image`.
 fn text_font_px(size: f32, image: (f32, f32)) -> f32 {
     (size * image.0.min(image.1)).max(1.0)
 }
 
-/// One thing the canvas paints, in annotation order. Text points at its
-/// shaped line in the text cache by index, so a repaint copies no line.
 enum CanvasItem {
     Path(gpui::Path<Pixels>, u32),
     Text(usize, Point<Pixels>),
@@ -534,8 +528,6 @@ fn text_annotations(annotations: &[Annotation]) -> impl Iterator<Item = &TextAnn
         })
 }
 
-/// Shapes the text annotations into the cache when they, the image size or
-/// the scale changed since the last paint; otherwise leaves it untouched.
 fn shape_texts(
     cache: &Rc<RefCell<TextCache>>,
     annotations: &[Annotation],
