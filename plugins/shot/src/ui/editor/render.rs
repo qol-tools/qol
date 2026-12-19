@@ -416,7 +416,7 @@ pub(super) fn normalized_pointer(
 
 enum CanvasItem {
     Path(gpui::Path<Pixels>, u32),
-    Text(gpui::ShapedLine, Point<Pixels>, Pixels),
+    Text(Box<gpui::ShapedLine>, Point<Pixels>, Pixels),
 }
 
 struct CanvasPaint {
@@ -476,9 +476,9 @@ fn display_items(
                     .ok()
                     .map(|path| CanvasItem::Path(path, line.color))
             }
-            Annotation::Text(_) => texts
-                .next()
-                .map(|(line, origin, line_height)| CanvasItem::Text(line, origin, line_height)),
+            Annotation::Text(_) => texts.next().map(|(line, origin, line_height)| {
+                CanvasItem::Text(Box::new(line), origin, line_height)
+            }),
         })
         .collect()
 }
@@ -682,13 +682,7 @@ mod tests {
         let measure = |shown: &str| {
             shown
                 .chars()
-                .map(|ch| {
-                    if ch.width().is_some_and(|width| width > 1) {
-                        20.0
-                    } else {
-                        10.0
-                    }
-                })
+                .map(|ch| if ch.is_ascii() { 10.0 } else { 20.0 })
                 .sum::<f32>()
         };
         let cases = [
