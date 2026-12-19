@@ -14,7 +14,7 @@ use qol_gpui::image::decode::{decode_file, DecodedImage};
 use qol_gpui::kit::next_selectable;
 use qol_gpui::monitor::{ActiveMonitor, MonitorTracker};
 use qol_gpui::picture::fit::fit_within;
-use qol_gpui::surface::{window_keys, Surface, SurfaceDismisser, WindowMemory};
+use qol_gpui::surface::{window_keys, OpenedSurface, Surface, SurfaceDismisser, WindowMemory};
 use qol_gpui::text_edit::{self, TextField};
 use qol_plugin_daemon::notification::send_notification;
 
@@ -454,8 +454,13 @@ struct EditorView {
     text_cache: Rc<RefCell<TextCache>>,
     wheel_generation: u64,
     active_wheel: Option<ActiveWheel>,
+    document_generation: u64,
     dismisser: SurfaceDismisser,
     focus_handle: FocusHandle,
+}
+
+std::thread_local! {
+    static OPEN_EDITOR: RefCell<Option<OpenedSurface<EditorView>>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn load(path: PathBuf, quit_on_close: bool) -> Result<EditorDocument> {
@@ -521,14 +526,48 @@ pub(crate) fn open(
         .ok_or_else(|| anyhow::anyhow!("no monitor state available for screenshot editor"))?;
     let layout = render::editor_layout(document.width, document.height, monitor.size());
     let min_size = render::editor_min_size(layout);
-    Surface::panel(WindowMemory::size_and_place(window_keys::SHOT_EDITOR))
+    let min_size = size(px(min_size.0), px(min_size.1));
+    let mut document = Some(document);
+    let existing = OPEN_EDITOR.with(|slot| slot.borrow_mut().take());
+    if let Some(mut opened) = existing {
+        if opened.update_view(cx, |_, _, _| ()).is_some() {
+            let replaced = opened
+                .update_view(cx, |view, _window, cx| {
+                    let Some(document) = document.take() else {
+                        return false;
+                    };
+                    view.replace_document(document, min_size, cx);
+                    true
+                })
+                .unwrap_or(false);
+            if replaced && opened.present_on(Some(&monitor), cx) {
+                qol_runtime::probe!(
+                    "SHOT_EDIT",
+                    "phase=opened image={}x{} window={:.0}x{:.0} reused=true",
+                    layout.image.0,
+                    layout.image.1,
+                    layout.window.0,
+                    layout.window.1
+                );
+                OPEN_EDITOR.with(|slot| *slot.borrow_mut() = Some(opened));
+                return Ok(());
+            }
+            return Err(anyhow::anyhow!(
+                "existing screenshot editor could not be presented"
+            ));
+        }
+    }
+    let document = document.ok_or_else(|| anyhow::anyhow!("missing screenshot editor document"))?;
+    let opened = Surface::panel(WindowMemory::size_and_place(window_keys::SHOT_EDITOR))
         .title("QoL Shot Editor")
+        .app_id(crate::PLUGIN_ID)
         .title_bar(crate::config::load().title_bar)
         .size(size(px(layout.window.0), px(layout.window.1)))
-        .min_size(size(px(min_size.0), px(min_size.1)))
+        .min_size(min_size)
         .show_focused_on(&monitor, cx, move |dismisser, _window, cx| {
             EditorView::new(document, dismisser, cx)
         })?;
+    OPEN_EDITOR.with(|slot| *slot.borrow_mut() = Some(opened));
     qol_runtime::probe!(
         "SHOT_EDIT",
         "phase=opened image={}x{} window={:.0}x{:.0}",
@@ -563,6 +602,7 @@ impl EditorView {
             text_cache: Rc::new(RefCell::new(TextCache::default())),
             wheel_generation: 0,
             active_wheel: None,
+            document_generation: 0,
             dismisser,
             focus_handle: cx.focus_handle(),
         }
@@ -1047,6 +1087,31 @@ impl EditorView {
             .update(cx, |_, window, _| window.remove_window());
     }
 
+    fn replace_document(
+        &mut self,
+        document: EditorDocument,
+        min_size: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_wheel_popup(cx);
+        self.document = document;
+        self.document_generation = self.document_generation.wrapping_add(1);
+        self.history = UndoHistory::new();
+        self.active_stroke = None;
+        self.active_text = None;
+        self.tool = EditorTool::Pen;
+        self.pen_width = PenWidth::Medium;
+        self.pen_color = qol_gpui::kit::kit().palette.danger;
+        self.selected = PRIMARY_CONTROL;
+        self.output_pending = None;
+        self.output_error = None;
+        self.image_bounds.set(None);
+        self.color_bounds.set(None);
+        *self.text_cache.borrow_mut() = TextCache::default();
+        self.dismisser.set_min_size(min_size);
+        cx.notify();
+    }
+
     fn finish(&mut self, output: EditorOutput, window: &mut Window, cx: &mut Context<Self>) {
         if self.output_pending.is_some() {
             return;
@@ -1059,6 +1124,7 @@ impl EditorView {
         }
         let entity = cx.weak_entity();
         let window_handle = window.window_handle();
+        let document_generation = self.document_generation;
         self.output_pending = Some(output);
         self.output_error = None;
         let path = self.document.path.clone();
@@ -1082,6 +1148,9 @@ impl EditorView {
             let result = task.await;
             let _ = cx.update_window(window_handle, move |_, window, cx| {
                 let _ = entity.update(cx, move |view, cx| {
+                    if view.document_generation != document_generation {
+                        return;
+                    }
                     view.output_pending = None;
                     match result {
                         Ok(pinned_image) => {
