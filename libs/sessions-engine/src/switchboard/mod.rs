@@ -408,6 +408,9 @@ fn chooser_launch_args(profile: &Profile) -> Vec<String> {
         "--here".to_owned(),
         "--choose".to_owned(),
     ];
+    if !profile.model.is_empty() && profile.model != DEFAULT_MODEL {
+        args.extend(["--model".to_owned(), profile.model.clone()]);
+    }
     if !profile.effort.is_empty() {
         args.extend(["--effort".to_owned(), profile.effort.clone()]);
     }
@@ -720,6 +723,21 @@ fn resolve_profile_for_launch(
         harness: Some(harness.id().to_owned()),
         model,
         effort,
+    }
+}
+
+fn resolve_profile_for_choice(
+    chosen: &dyn SwitchboardHarness,
+    profile: &Profile,
+    owner: Option<&str>,
+) -> Profile {
+    if owner == Some(chosen.id()) {
+        return resolve_profile_for_launch(chosen, profile, true);
+    }
+    Profile {
+        harness: Some(chosen.id().to_owned()),
+        model: chosen.resolved_default_model(),
+        effort: chosen.default_effort().to_owned(),
     }
 }
 
@@ -1106,13 +1124,15 @@ fn choose_here(
     parsed: &SwitchboardArgs,
     warn: &mut dyn FnMut(String),
 ) -> Result<Vec<String>> {
+    let stored = parsed.profile();
+    let owner = harness::owner_of_model(&stored.model).map(|harness| harness.id());
     let mut offered = default_harness;
     let mut notice: Option<String> = None;
     loop {
         let Some(chosen) = chooser::choose_harness(offered, notice.as_deref())? else {
             return Ok(Vec::new());
         };
-        let profile = resolve_profile_for_launch(chosen, &parsed.profile(), parsed.model.is_some());
+        let profile = resolve_profile_for_choice(chosen, &stored, owner);
         match here_with(chosen, &profile, warn) {
             Ok(ran) => return here_result(ran),
             Err(error) => {
@@ -1571,5 +1591,57 @@ mod tests {
         let resolved = resolve_profile_for_launch(pi, &parsed.profile(), parsed.model.is_some());
         assert_eq!(resolved.harness.as_deref(), Some("pi"));
         assert_ne!(resolved.model, DEFAULT_MODEL);
+    }
+
+    #[test]
+    fn chooser_launch_args_carry_a_stored_model_and_effort_to_the_tab() {
+        let args = chooser_launch_args(&Profile {
+            harness: None,
+            model: "claude-opus-5-5".to_owned(),
+            effort: "max".to_owned(),
+        });
+        let parsed = parse_args(
+            &args[2..]
+                .iter()
+                .map(OsString::from)
+                .collect::<Vec<OsString>>(),
+        )
+        .unwrap();
+        assert!(parsed.choose);
+        assert_eq!(parsed.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(parsed.effort.as_deref(), Some("max"));
+    }
+
+    #[test]
+    fn a_chooser_pick_takes_the_stored_profile_only_when_its_model_is_its_own() {
+        let stored = Profile {
+            harness: None,
+            model: "claude-opus-5-5".to_owned(),
+            effort: "max".to_owned(),
+        };
+        let claude = harness::by_id("claude").unwrap();
+        let pi = harness::by_id("pi").unwrap();
+        assert_eq!(
+            resolve_profile_for_choice(claude, &stored, Some("claude")),
+            Profile {
+                harness: Some("claude".to_owned()),
+                model: "claude-opus-5-5".to_owned(),
+                effort: "max".to_owned(),
+            }
+        );
+        let other = resolve_profile_for_choice(pi, &stored, Some("claude"));
+        assert_eq!(other.harness.as_deref(), Some("pi"));
+        assert_eq!(other.model, pi.resolved_default_model());
+        assert_eq!(other.effort, pi.default_effort());
+        let unowned = resolve_profile_for_choice(claude, &stored, None);
+        assert_eq!(unowned.model, claude.resolved_default_model());
+        assert_eq!(unowned.effort, claude.default_effort());
+        let effort_only = Profile {
+            effort: "max".to_owned(),
+            ..Profile::default()
+        };
+        let kept = resolve_profile_for_choice(claude, &effort_only, Some("claude"));
+        assert_eq!(kept.model, DEFAULT_MODEL);
+        assert_eq!(kept.effort, "max");
     }
 }

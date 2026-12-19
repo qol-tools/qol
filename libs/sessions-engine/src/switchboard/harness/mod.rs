@@ -101,6 +101,26 @@ fn infer_for_model(model: &str) -> Option<&'static dyn SwitchboardHarness> {
     infer_for_model_with(model, &policy, &defaults)
 }
 
+pub(super) fn owner_of_model(model: &str) -> Option<&'static dyn SwitchboardHarness> {
+    owner_of_model_with(model, infer_for_model(model))
+}
+
+fn owner_of_model_with(
+    model: &str,
+    inferred: Option<&'static dyn SwitchboardHarness>,
+) -> Option<&'static dyn SwitchboardHarness> {
+    let model = model.trim();
+    if model.is_empty() {
+        return None;
+    }
+    inferred.or_else(|| {
+        all()
+            .iter()
+            .copied()
+            .find(|harness| harness.default_model() == model)
+    })
+}
+
 fn infer_for_model_with(
     model: &str,
     policy: &DispatchPolicy,
@@ -593,6 +613,15 @@ mod tests {
             infer_for_model_with("claude-opus-5-5", &policy, &defaults).map(|h| h.id()),
             Some("claude")
         );
+        let owner = |model: &str| {
+            owner_of_model_with(model, infer_for_model_with(model, &policy, &defaults))
+                .map(|harness| harness.id())
+        };
+        assert_eq!(owner("claude-opus-5-5"), Some("claude"));
+        assert_eq!(owner("deepseek-flash"), Some("pi"));
+        assert_eq!(owner("claude-sonnet-5-5"), Some("claude"));
+        assert_eq!(owner("unlisted-model"), None);
+        assert_eq!(owner(" "), None);
         let pi_policy = DispatchPolicy {
             default_model: Some("deepseek-flash".to_owned()),
             ..policy.clone()
