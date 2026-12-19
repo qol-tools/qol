@@ -385,20 +385,18 @@ function claimRecord(
 function admitModel(runCli: (args: string[]) => string | null, modelId: string): string | null {
 	const raw = runCli(["sessions", "switchboard", "hook", "admit-model", modelId]);
 	if (raw === null) {
-		return null;
+		return `Model \`${modelId}\` could not be checked against sessions.toml through qol-cli-sessions.`;
 	}
 	try {
-		const parsed = JSON.parse(raw) as { admitted?: unknown; reason?: unknown; error?: unknown };
-		if (parsed.admitted === false) {
-			return typeof parsed.reason === "string"
-				? parsed.reason
-				: `Model \`${modelId}\` is not admitted by sessions.toml.`;
+		const parsed = JSON.parse(raw) as { model?: unknown; refused?: unknown };
+		if (typeof parsed.refused === "string") {
+			return parsed.refused;
 		}
-		if (typeof parsed.error === "string") {
-			return parsed.error;
+		if (typeof parsed.model === "string" && parsed.model !== "") {
+			return null;
 		}
 	} catch {}
-	return null;
+	return `Model \`${modelId}\` was refused: qol-cli-sessions gave no verdict on it.`;
 }
 
 function handleSessionStart(env: HookEnv): HookOutput {

@@ -111,9 +111,15 @@ test("hooks enforce delegation, spawn validation, fork context, messaging bounds
 			return JSON.stringify({ key: args[args.indexOf("--key") + 1], part: 1 });
 		}
 		if (args[3] === "admit-model") {
+			if (args[4] === "unchecked-model") {
+				return null;
+			}
+			if (args[4] === "unanswered-model") {
+				return "{}";
+			}
 			return args[4] === "banned-model"
-				? JSON.stringify({ admitted: false, reason: "Model banned." })
-				: JSON.stringify({ admitted: true });
+				? JSON.stringify({ refused: "Model banned." })
+				: JSON.stringify({ model: args[4] });
 		}
 		if (args[3] === "fork-context") {
 			return JSON.stringify({ parts: ["ctx"], combined: "Project rule: be concise." });
@@ -186,6 +192,30 @@ test("hooks enforce delegation, spawn validation, fork context, messaging bounds
 			{ ...env, readTranscript: () => ({ hasUserInput: true }) },
 		);
 		assert.equal(bannedModel.decision, "deny");
+		assert.equal(bannedModel.reason, "Model banned.");
+
+		const spawnOn = (model: string) =>
+			runHook(
+				"PreToolUse",
+				{
+					conversationId: swId,
+					toolCall: {
+						name: "invoke_subagent",
+						args: {
+							TypeName: "project-fork",
+							Role: "auth-fix: Repair token refresh",
+							Prompt: `Project: ${projectDir}\nModel: ${model}\nFix token refresh`,
+						},
+					},
+				},
+				{ ...env, readTranscript: () => ({ hasUserInput: true }) },
+			);
+		const uncheckedModel = spawnOn("unchecked-model");
+		assert.equal(uncheckedModel.decision, "deny");
+		assert.match(uncheckedModel.reason ?? "", /could not be checked against sessions\.toml/);
+		const unansweredModel = spawnOn("unanswered-model");
+		assert.equal(unansweredModel.decision, "deny");
+		assert.match(unansweredModel.reason ?? "", /gave no verdict/);
 
 		const goodSpawn = runHook(
 			"PreToolUse",
