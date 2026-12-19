@@ -19,6 +19,7 @@ aho-corasick = { version = "1" }
 bit-set = { version = "0.8" }
 bit-vec = { version = "0.8" }
 bitflags = { version = "2", default-features = false, features = ["serde", "std"] }
+bytemuck = { version = "1", default-features = false, features = ["aarch64_simd", "derive", "extern_crate_alloc", "min_const_generics"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 crc32fast = { version = "1" }
 crossbeam-utils = { version = "0.8" }
@@ -77,6 +78,7 @@ aho-corasick = { version = "1" }
 bit-set = { version = "0.8" }
 bit-vec = { version = "0.8" }
 bitflags = { version = "2", default-features = false, features = ["serde", "std"] }
+bytemuck = { version = "1", default-features = false, features = ["aarch64_simd", "derive", "extern_crate_alloc", "min_const_generics"] }
 cc = { version = "1", default-features = false, features = ["parallel"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 crc32fast = { version = "1" }
@@ -138,7 +140,7 @@ zeroize = { version = "1", features = ["derive"] }
 [target.x86_64-unknown-linux-gnu.dependencies]
 ahash = { version = "0.8", features = ["compile-time-rng", "serde"] }
 arrayvec = { version = "0.7" }
-bytemuck = { version = "1", default-features = false, features = ["aarch64_simd", "derive", "extern_crate_alloc", "min_const_generics", "wasm_simd"] }
+bytemuck = { version = "1", default-features = false, features = ["wasm_simd"] }
 cipher = { version = "0.4", default-features = false, features = ["block-padding", "rand_core", "zeroize"] }
 codespan-reporting = { version = "0.12" }
 compact_str = { version = "0.9", features = ["serde"] }
@@ -198,7 +200,7 @@ zvariant_utils = { version = "3", features = ["gvariant"] }
 [target.x86_64-unknown-linux-gnu.build-dependencies]
 ahash = { version = "0.8", features = ["compile-time-rng", "serde"] }
 arrayvec = { version = "0.7" }
-bytemuck = { version = "1", default-features = false, features = ["aarch64_simd", "derive", "extern_crate_alloc", "min_const_generics", "wasm_simd"] }
+bytemuck = { version = "1", default-features = false, features = ["wasm_simd"] }
 cipher = { version = "0.4", default-features = false, features = ["block-padding", "rand_core", "zeroize"] }
 codespan-reporting = { version = "0.12" }
 compact_str = { version = "0.9", features = ["serde"] }
@@ -391,7 +393,7 @@ tracing = { version = "0.1", features = ["log"] }
 winnow-ca01ad9e24f5d932 = { package = "winnow", version = "0.7" }
 
 [target.x86_64-pc-windows-msvc.dependencies]
-bytemuck = { version = "1", default-features = false, features = ["aarch64_simd", "derive", "extern_crate_alloc", "wasm_simd"] }
+bytemuck = { version = "1", default-features = false, features = ["wasm_simd"] }
 compact_str = { version = "0.9", features = ["serde"] }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
 getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-features = false, features = ["js", "rdrand"] }
@@ -424,7 +426,7 @@ yoke = { version = "0.8", features = ["derive"] }
 zerofrom = { version = "0.1", default-features = false, features = ["alloc", "derive"] }
 
 [target.x86_64-pc-windows-msvc.build-dependencies]
-bytemuck = { version = "1", default-features = false, features = ["aarch64_simd", "derive", "extern_crate_alloc", "wasm_simd"] }
+bytemuck = { version = "1", default-features = false, features = ["wasm_simd"] }
 compact_str = { version = "0.9", features = ["serde"] }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
 getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-features = false, features = ["js", "rdrand"] }

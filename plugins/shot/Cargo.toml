@@ -11,6 +11,7 @@ qol-apps.workspace = true
 qol-color.workspace = true
 qol-config.workspace = true
 qol-conventions.workspace = true
+qol-theme.workspace = true
 qol-fs.workspace = true
 qol-plugin-daemon.workspace = true
 qol-headless.workspace = true
@@ -22,6 +23,7 @@ serde_json.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 futures = "0.3"
 image = { version = "0.25", default-features = false, features = ["png"] }
+cosmic-text = { version = "0.14", default-features = false, features = ["std", "swash"] }
 gpui.workspace = true
 qol-cinnamon.workspace = true
 qol-gpui.workspace = true
