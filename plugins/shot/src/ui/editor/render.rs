@@ -49,7 +49,7 @@ impl EditorView {
         display: (f32, f32),
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<Stateful<Div>> {
         let active = self.active_text.as_ref()?;
         let kit = qol_gpui::kit::kit();
         let font_px = (active.size * display.0.min(display.1)).max(1.0);
