@@ -1,8 +1,9 @@
 use qol_gpui::Icon;
 use qol_gpui::Key;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result};
@@ -13,11 +14,14 @@ use qol_gpui::image::decode::{decode_file, DecodedImage};
 use qol_gpui::kit::next_selectable;
 use qol_gpui::monitor::{ActiveMonitor, MonitorTracker};
 use qol_gpui::picture::fit::fit_within;
-use qol_gpui::surface::{window_keys, Surface, SurfaceDismisser, WindowMemory};
+use qol_gpui::surface::{window_keys, OpenedSurface, Surface, SurfaceDismisser, WindowMemory};
+use qol_gpui::text_edit::{self, TextField};
 use qol_plugin_daemon::notification::send_notification;
 
 use crate::capture::actions::ShotAction;
-use crate::capture::annotation::{save_strokes, NormalizedPoint, PenStroke};
+use crate::capture::annotation::{
+    save_annotations, Annotation, LineAnnotation, NormalizedPoint, PenStroke, TextAnnotation,
+};
 use crate::capture::screenshot::CaptureFileReady;
 use crate::config::CopyCommand;
 use crate::ui::controls::{copy_actions, SurfaceControl};
@@ -35,9 +39,19 @@ const PRIMARY_CONTROL: usize = 3;
 
 pub(crate) struct EditorDocument {
     path: PathBuf,
+    image: Arc<RenderImage>,
     width: u32,
     height: u32,
     quit_on_close: bool,
+}
+
+#[derive(Default)]
+struct TextCache {
+    annotations: Vec<TextAnnotation>,
+    width: f32,
+    height: f32,
+    scale: f32,
+    lines: Vec<(gpui::ShapedLine, NormalizedPoint, Pixels)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,6 +86,14 @@ impl PenWidth {
         }
     }
 
+    fn text_px(self) -> f32 {
+        match self {
+            Self::Thin => 18.0,
+            Self::Medium => 28.0,
+            Self::Thick => 40.0,
+        }
+    }
+
     fn next(self) -> Self {
         match self {
             Self::Thin => Self::Medium,
@@ -79,6 +101,60 @@ impl PenWidth {
             Self::Thick => Self::Thin,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditorTool {
+    Pen,
+    Text,
+}
+
+impl EditorTool {
+    const ALL: [Self; 2] = [Self::Pen, Self::Text];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Pen => "Pen",
+            Self::Text => "Text",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ActiveStroke {
+    color: u32,
+    width: f32,
+    points: Vec<NormalizedPoint>,
+    pointer: NormalizedPoint,
+    straight: bool,
+}
+
+impl ActiveStroke {
+    fn apply_straight(&mut self, straight: bool) -> bool {
+        if self.straight == straight {
+            return false;
+        }
+        if self.straight && !straight && self.points.last() != Some(&self.pointer) {
+            self.points.push(self.pointer);
+        }
+        self.straight = straight;
+        true
+    }
+
+    fn pen_points(&self) -> Vec<NormalizedPoint> {
+        let mut points = self.points.clone();
+        if points.last() != Some(&self.pointer) {
+            points.push(self.pointer);
+        }
+        points
+    }
+}
+
+struct ActiveText {
+    origin: NormalizedPoint,
+    color: u32,
+    size: f32,
+    field: TextField,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,25 +244,27 @@ impl EditorOutput {
         }
     }
 
-    fn perform(self, path: &std::path::Path, strokes: &[PenStroke]) -> Result<()> {
+    fn perform(self, path: &std::path::Path, annotations: &[Annotation]) -> Result<()> {
         match self {
             Self::Save | Self::Pin => {
-                if !strokes.is_empty() {
-                    save_strokes(path, strokes)?;
+                if !annotations.is_empty() {
+                    save_annotations(path, annotations, &qol_gpui::fonts::FACES)?;
                 }
                 Ok(())
             }
-            Self::Action(action) => perform_edit_action(path, strokes, |path| action.perform(path)),
+            Self::Action(action) => {
+                perform_edit_action(path, annotations, |path| action.perform(path))
+            }
         }
     }
 }
 
 fn perform_edit_action(
     path: &std::path::Path,
-    strokes: &[PenStroke],
+    annotations: &[Annotation],
     action: impl FnOnce(&std::path::Path) -> Result<()>,
 ) -> Result<()> {
-    if strokes.is_empty() {
+    if annotations.is_empty() {
         return action(path);
     }
     let original = std::fs::read(path).with_context(|| {
@@ -195,7 +273,7 @@ fn perform_edit_action(
             path.display()
         )
     })?;
-    save_strokes(path, strokes)?;
+    save_annotations(path, annotations, &qol_gpui::fonts::FACES)?;
     if let Err(error) = action(path) {
         if let Err(rollback_error) = qol_fs::atomic_write(path, &original) {
             return Err(anyhow::anyhow!(
@@ -244,6 +322,7 @@ enum EditorCommand {
     Pin,
     Hue,
     Width,
+    Text,
 }
 
 #[derive(Clone, Copy)]
@@ -308,6 +387,15 @@ pub(crate) const EDITOR_KEY_ROWS: &[EditorKeyRow] = &[
     },
     EditorKeyRow {
         hint: Some(EditorHint {
+            key: Key::letter('t'),
+            label: "text",
+            priority: 2,
+            pinned: false,
+        }),
+        bindings: &[("t", EditorCommand::Text)],
+    },
+    EditorKeyRow {
+        hint: Some(EditorHint {
             key: Key::letter('u'),
             label: "undo",
             priority: 1,
@@ -344,6 +432,15 @@ pub(crate) const EDITOR_KEY_ROWS: &[EditorKeyRow] = &[
     },
     EditorKeyRow {
         hint: Some(EditorHint {
+            key: Key::SHIFT,
+            label: "line",
+            priority: 0,
+            pinned: false,
+        }),
+        bindings: &[],
+    },
+    EditorKeyRow {
+        hint: Some(EditorHint {
             key: Key::ESC,
             label: "close",
             priority: 0,
@@ -362,10 +459,12 @@ pub(crate) const EDITOR_KEY_ROWS: &[EditorKeyRow] = &[
 
 struct EditorView {
     document: EditorDocument,
-    history: UndoHistory<PenStroke>,
-    active_stroke: Option<PenStroke>,
+    history: UndoHistory<Annotation>,
+    active_stroke: Option<ActiveStroke>,
+    active_text: Option<ActiveText>,
     pen_color: u32,
     pen_width: PenWidth,
+    tool: EditorTool,
     controls: [EditorControl; CONTROL_COUNT],
     default_copy_action: CopyCommand,
     selected: usize,
@@ -373,24 +472,38 @@ struct EditorView {
     output_error: Option<String>,
     image_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     color_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    text_cache: Rc<RefCell<TextCache>>,
     wheel_generation: u64,
     active_wheel: Option<ActiveWheel>,
+    document_generation: u64,
     dismisser: SurfaceDismisser,
     focus_handle: FocusHandle,
 }
 
+std::thread_local! {
+    static OPEN_EDITOR: RefCell<Option<OpenedSurface<EditorView>>> = const { RefCell::new(None) };
+}
+
 pub(crate) fn load(path: PathBuf, quit_on_close: bool) -> Result<EditorDocument> {
-    let (width, height) = image::image_dimensions(&path)
-        .with_context(|| format!("failed to read screenshot dimensions: {}", path.display()))?;
+    let decoded = decode_file(&path, None)
+        .with_context(|| format!("failed to decode screenshot: {}", path.display()))?;
     Ok(EditorDocument {
         path,
-        width,
-        height,
+        image: decoded.image,
+        width: decoded.width,
+        height: decoded.height,
         quit_on_close,
     })
 }
 
 const OPEN_FAILED_TOAST: &str = "Could not open screenshot editor";
+const EDITOR_BUSY_TOAST: &str = "Finish or close the current edit first";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EditorOpen {
+    Opened,
+    Busy,
+}
 
 /// Waits for the capture file, loads it off the main thread and opens the
 /// editor on it, reporting failures to the user. Every surface that hands
@@ -416,7 +529,12 @@ pub(crate) async fn open_from(
         Err(error) => return report_open_failure("load-error", &path, error),
     };
     match cx.update(|cx| open(document, &tracker, fallback_monitor, cx)) {
-        Ok(Ok(())) => true,
+        Ok(Ok(EditorOpen::Opened)) => true,
+        Ok(Ok(EditorOpen::Busy)) => {
+            qol_runtime::probe!("SHOT_EDIT", "phase=open result=busy");
+            send_notification(EDITOR_BUSY_TOAST, &path.display().to_string());
+            false
+        }
         Ok(Err(error)) => report_open_failure("window-error", &path, error),
         Err(error) => report_open_failure("app-gone", &path, error),
     }
@@ -434,21 +552,69 @@ pub(crate) fn open(
     tracker: &MonitorTracker,
     fallback_monitor: Option<ActiveMonitor>,
     cx: &mut App,
-) -> Result<()> {
+) -> Result<EditorOpen> {
     let monitor = tracker
         .snapshot_monitor()
         .or(fallback_monitor)
         .ok_or_else(|| anyhow::anyhow!("no monitor state available for screenshot editor"))?;
     let layout = render::editor_layout(document.width, document.height, monitor.size());
     let min_size = render::editor_min_size(layout);
-    Surface::panel(WindowMemory::size_and_place(window_keys::SHOT_EDITOR))
+    let min_size = size(px(min_size.0), px(min_size.1));
+    let mut document = Some(document);
+    let existing = OPEN_EDITOR.with(|slot| slot.borrow_mut().take());
+    if let Some(mut opened) = existing {
+        match opened.update_view(cx, |view, _, _| view.can_replace_document()) {
+            Some(true) => {
+                let replaced = opened
+                    .update_view(cx, |view, window, cx| {
+                        let Some(document) = document.take() else {
+                            return false;
+                        };
+                        view.replace_document(document, min_size, window, cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if replaced && opened.present_on(Some(&monitor), cx) {
+                    qol_runtime::probe!(
+                        "SHOT_EDIT",
+                        "phase=opened image={}x{} window={:.0}x{:.0} reused=true",
+                        layout.image.0,
+                        layout.image.1,
+                        layout.window.0,
+                        layout.window.1
+                    );
+                    OPEN_EDITOR.with(|slot| *slot.borrow_mut() = Some(opened));
+                    return Ok(EditorOpen::Opened);
+                }
+                OPEN_EDITOR.with(|slot| *slot.borrow_mut() = Some(opened));
+                return Err(anyhow::anyhow!(
+                    "existing screenshot editor could not be presented"
+                ));
+            }
+            Some(false) => {
+                let focused = opened.present_on(Some(&monitor), cx);
+                OPEN_EDITOR.with(|slot| *slot.borrow_mut() = Some(opened));
+                if focused {
+                    return Ok(EditorOpen::Busy);
+                }
+                return Err(anyhow::anyhow!(
+                    "existing screenshot editor could not be focused"
+                ));
+            }
+            None => {}
+        }
+    }
+    let document = document.ok_or_else(|| anyhow::anyhow!("missing screenshot editor document"))?;
+    let opened = Surface::panel(WindowMemory::size_and_place(window_keys::SHOT_EDITOR))
         .title("QoL Shot Editor")
+        .app_id(crate::PLUGIN_ID)
         .title_bar(crate::config::load().title_bar)
         .size(size(px(layout.window.0), px(layout.window.1)))
-        .min_size(size(px(min_size.0), px(min_size.1)))
+        .min_size(min_size)
         .show_focused_on(&monitor, cx, move |dismisser, _window, cx| {
             EditorView::new(document, dismisser, cx)
         })?;
+    OPEN_EDITOR.with(|slot| *slot.borrow_mut() = Some(opened));
     qol_runtime::probe!(
         "SHOT_EDIT",
         "phase=opened image={}x{} window={:.0}x{:.0}",
@@ -457,7 +623,7 @@ pub(crate) fn open(
         layout.window.0,
         layout.window.1
     );
-    Ok(())
+    Ok(EditorOpen::Opened)
 }
 
 impl EditorView {
@@ -469,8 +635,10 @@ impl EditorView {
             document,
             history: UndoHistory::new(),
             active_stroke: None,
+            active_text: None,
             pen_color: qol_gpui::kit::kit().palette.danger,
             pen_width: PenWidth::Medium,
+            tool: EditorTool::Pen,
             controls: editor_controls(default_copy_action),
             default_copy_action,
             selected: PRIMARY_CONTROL,
@@ -478,10 +646,24 @@ impl EditorView {
             output_error: None,
             image_bounds: Rc::new(Cell::new(None)),
             color_bounds: Rc::new(Cell::new(None)),
+            text_cache: Rc::new(RefCell::new(TextCache::default())),
             wheel_generation: 0,
             active_wheel: None,
+            document_generation: 0,
             dismisser,
             focus_handle: cx.focus_handle(),
+        }
+    }
+
+    fn begin_canvas_press(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.tool {
+            EditorTool::Pen => self.begin_stroke(event, window, cx),
+            EditorTool::Text => self.begin_text(event, cx),
         }
     }
 
@@ -501,10 +683,32 @@ impl EditorView {
             return;
         }
         self.output_error = None;
-        self.active_stroke = Some(PenStroke {
+        self.active_stroke = Some(ActiveStroke {
             color: self.pen_color,
             width,
             points: vec![point],
+            pointer: point,
+            straight: event.modifiers.shift,
+        });
+        self.resettle_selection();
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn begin_text(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        if self.output_pending.is_some() {
+            return;
+        }
+        self.commit_active_text(cx);
+        let Some((origin, min_dim)) = self.pointer_point(event.position, false) else {
+            return;
+        };
+        self.output_error = None;
+        self.active_text = Some(ActiveText {
+            origin,
+            color: self.pen_color,
+            size: self.pen_width.text_px() / min_dim,
+            field: TextField::new(),
         });
         self.resettle_selection();
         cx.stop_propagation();
@@ -520,17 +724,25 @@ impl EditorView {
         if !event.dragging() {
             return;
         }
-        let Some((point, _)) = self.pointer_stroke(event.position, true) else {
+        let Some((point, _)) = self.pointer_point(event.position, true) else {
             return;
         };
         let Some(stroke) = self.active_stroke.as_mut() else {
             return;
         };
-        if stroke.points.last() == Some(&point) {
-            return;
+        let straight = event.modifiers.shift;
+        let mut changed = stroke.apply_straight(straight);
+        if stroke.pointer != point {
+            stroke.pointer = point;
+            changed = true;
         }
-        stroke.points.push(point);
-        cx.notify();
+        if !stroke.straight && stroke.points.last() != Some(&point) {
+            stroke.points.push(point);
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
     }
 
     fn finish_stroke(
@@ -543,27 +755,162 @@ impl EditorView {
             return;
         }
         let final_point = self
-            .pointer_stroke(event.position, true)
+            .pointer_point(event.position, true)
             .map(|(point, _)| point);
-        self.commit_active_stroke(final_point);
+        let straight = event.modifiers.shift;
+        if let Some(stroke) = self.active_stroke.as_mut() {
+            stroke.apply_straight(straight);
+            if let Some(point) = final_point {
+                stroke.pointer = point;
+                if !stroke.straight && stroke.points.last() != Some(&point) {
+                    stroke.points.push(point);
+                }
+            }
+        }
+        self.commit_active_stroke();
         cx.stop_propagation();
         cx.notify();
     }
 
-    fn commit_active_stroke(&mut self, final_point: Option<NormalizedPoint>) {
-        let Some(mut stroke) = self.active_stroke.take() else {
+    fn on_modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let straight = event.modifiers.shift;
+        let Some(stroke) = self.active_stroke.as_mut() else {
             return;
         };
-        if let Some(point) = final_point {
-            if stroke.points.last() != Some(&point) {
-                stroke.points.push(point);
-            }
+        if stroke.apply_straight(straight) {
+            cx.notify();
         }
-        self.history.record(stroke);
+    }
+
+    fn commit_active_stroke(&mut self) {
+        let Some(stroke) = self.active_stroke.take() else {
+            return;
+        };
+        let annotation = if stroke.straight {
+            Annotation::Line(LineAnnotation {
+                color: stroke.color,
+                width: stroke.width,
+                start: stroke.points[0],
+                end: stroke.pointer,
+            })
+        } else {
+            Annotation::Pen(PenStroke {
+                color: stroke.color,
+                width: stroke.width,
+                points: stroke.pen_points(),
+            })
+        };
+        if annotation.is_valid() {
+            self.history.record(annotation);
+        }
         self.resettle_selection();
     }
 
-    fn pointer_stroke(
+    fn active_annotation(&self) -> Option<Annotation> {
+        let stroke = self.active_stroke.as_ref()?;
+        Some(if stroke.straight {
+            Annotation::Line(LineAnnotation {
+                color: stroke.color,
+                width: stroke.width,
+                start: stroke.points[0],
+                end: stroke.pointer,
+            })
+        } else {
+            Annotation::Pen(PenStroke {
+                color: stroke.color,
+                width: stroke.width,
+                points: stroke.pen_points(),
+            })
+        })
+    }
+
+    fn commit_active_text(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.active_text.take() else {
+            return;
+        };
+        let text = active.field.into_text();
+        let chars = text.chars().count();
+        if !text.trim().is_empty() {
+            let annotation = Annotation::Text(TextAnnotation {
+                color: active.color,
+                size: active.size,
+                origin: active.origin,
+                text,
+            });
+            if annotation.is_valid() {
+                self.history.record(annotation);
+            }
+        }
+        qol_runtime::probe!("SHOT_EDIT", "phase=text-commit chars={chars}");
+        self.resettle_selection();
+        cx.notify();
+    }
+
+    fn place_text_cursor(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(bounds) = self.image_bounds.get() else {
+            return;
+        };
+        let Some(active) = self.active_text.as_mut() else {
+            return;
+        };
+        let display_width = bounds.size.width.to_f64() as f32;
+        let display_height = bounds.size.height.to_f64() as f32;
+        let min_dim = display_width.min(display_height);
+        let font_px = (active.size * min_dim).max(1.0);
+        let mut face = gpui::font(qol_theme::font_ui());
+        face.weight = FontWeight(f32::from(qol_theme::text::WEIGHT_REGULAR));
+        let advance = qol_gpui::text::shaped_width(window, "0", face.clone(), font_px).max(1.0);
+        let origin_left = active.origin.x * bounds.size.width.to_f64() as f32;
+        let left = bounds.origin.x.to_f64() as f32 + origin_left;
+        let available = (bounds.size.width.to_f64() as f32 - origin_left).max(1.0);
+        let visible = text_edit::visible_char_count(available, advance);
+        let (view_start, windowed) =
+            text_edit::TextFieldElement::new(&active.field, visible, advance)
+                .with_marks()
+                .measure(|shown| qol_gpui::text::shaped_width(window, shown, face.clone(), font_px))
+                .shown_window();
+        let x = (event.position.x.to_f64() as f32 - left).max(0.0);
+        let cursor = view_start
+            + render::caret_index_in_windowed(&windowed, x, |prefix| {
+                qol_gpui::text::shaped_width(window, prefix, face.clone(), font_px)
+            });
+        active.field.set_cursor(cursor);
+        active.field.clear_selection();
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn set_tool(&mut self, tool: EditorTool, cx: &mut Context<Self>) {
+        if self.tool == tool {
+            return;
+        }
+        self.commit_active_stroke();
+        self.commit_active_text(cx);
+        self.tool = tool;
+        self.output_error = None;
+        qol_runtime::probe!("SHOT_EDIT", "phase=tool tool={}", tool.label());
+        cx.notify();
+    }
+
+    fn toggle_text_tool(&mut self, cx: &mut Context<Self>) {
+        let tool = match self.tool {
+            EditorTool::Pen => EditorTool::Text,
+            EditorTool::Text => EditorTool::Pen,
+        };
+        self.set_tool(tool, cx);
+    }
+
+    fn pointer_point(
         &self,
         position: Point<Pixels>,
         clamp: bool,
@@ -571,11 +918,20 @@ impl EditorView {
         let bounds = self.image_bounds.get()?;
         let width = bounds.size.width.to_f64() as f32;
         let height = bounds.size.height.to_f64() as f32;
-        render::normalized_pointer(bounds, position, clamp)
-            .map(|point| (point, self.pen_width.screen_px() / width.min(height)))
+        render::normalized_pointer(bounds, position, clamp).map(|point| (point, width.min(height)))
+    }
+
+    fn pointer_stroke(
+        &self,
+        position: Point<Pixels>,
+        clamp: bool,
+    ) -> Option<(NormalizedPoint, f32)> {
+        self.pointer_point(position, clamp)
+            .map(|(point, min_dim)| (point, self.pen_width.screen_px() / min_dim))
     }
 
     fn set_pen_width(&mut self, width: PenWidth, cx: &mut Context<Self>) {
+        self.commit_active_text(cx);
         self.pen_width = width;
         qol_runtime::probe!("SHOT_EDIT", "phase=width width={}", width.label());
         cx.notify();
@@ -611,6 +967,10 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.output_pending.is_some() {
+            return;
+        }
+        self.commit_active_text(cx);
         if !self.control_enabled(control) {
             return;
         }
@@ -638,8 +998,19 @@ impl EditorView {
             | EditorControl::Action(_)
             | EditorControl::Save
             | EditorControl::Pin => true,
-            EditorControl::Undo => self.active_stroke.is_some() || self.history.can_undo(),
-            EditorControl::Redo => self.active_stroke.is_none() && self.history.can_redo(),
+            EditorControl::Undo => {
+                self.active_stroke.is_some()
+                    || self
+                        .active_text
+                        .as_ref()
+                        .is_some_and(|active| !active.field.is_empty())
+                    || self.history.can_undo()
+            }
+            EditorControl::Redo => {
+                self.active_stroke.is_none()
+                    && self.active_text.is_none()
+                    && self.history.can_redo()
+            }
         }
     }
 
@@ -647,7 +1018,7 @@ impl EditorView {
         if self.output_pending.is_some() {
             return;
         }
-        self.commit_active_stroke(None);
+        self.commit_active_stroke();
         let applied = match action {
             HistoryAction::Undo if self.history.can_undo() => {
                 self.history.undo();
@@ -662,7 +1033,7 @@ impl EditorView {
         self.output_error = None;
         qol_runtime::probe!(
             "SHOT_EDIT",
-            "phase=history action={} result={} strokes={} can_undo={} can_redo={}",
+            "phase=history action={} result={} annotations={} can_undo={} can_redo={}",
             action.label(),
             if applied { "applied" } else { "empty" },
             self.history.len(),
@@ -748,31 +1119,71 @@ impl EditorView {
             .update(cx, |_, window, _| window.remove_window());
     }
 
+    fn can_replace_document(&self) -> bool {
+        self.output_pending.is_none()
+            && !self.history.can_undo()
+            && !self.history.can_redo()
+            && self.active_stroke.is_none()
+            && self
+                .active_text
+                .as_ref()
+                .is_none_or(|active| active.field.text().trim().is_empty())
+    }
+
+    fn replace_document(
+        &mut self,
+        document: EditorDocument,
+        min_size: Size<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_wheel_popup(cx);
+        let previous = std::mem::replace(&mut self.document, document);
+        let _ = window.drop_image(previous.image);
+        self.document_generation = self.document_generation.wrapping_add(1);
+        self.history = UndoHistory::new();
+        self.active_stroke = None;
+        self.active_text = None;
+        self.tool = EditorTool::Pen;
+        self.pen_width = PenWidth::Medium;
+        self.pen_color = qol_gpui::kit::kit().palette.danger;
+        self.selected = PRIMARY_CONTROL;
+        self.output_pending = None;
+        self.output_error = None;
+        self.image_bounds.set(None);
+        self.color_bounds.set(None);
+        *self.text_cache.borrow_mut() = TextCache::default();
+        self.dismisser.set_min_size(min_size);
+        cx.notify();
+    }
+
     fn finish(&mut self, output: EditorOutput, window: &mut Window, cx: &mut Context<Self>) {
         if self.output_pending.is_some() {
             return;
         }
-        self.commit_active_stroke(None);
+        self.commit_active_stroke();
+        self.commit_active_text(cx);
         if output == EditorOutput::Save && self.history.is_empty() {
             self.close(cx);
             return;
         }
         let entity = cx.weak_entity();
         let window_handle = window.window_handle();
+        let document_generation = self.document_generation;
         self.output_pending = Some(output);
         self.output_error = None;
         let path = self.document.path.clone();
-        let strokes = self.history.applied().to_vec();
-        let stroke_count = strokes.len();
+        let annotations = self.history.applied().to_vec();
+        let annotation_count = annotations.len();
         let action = output.trace_label();
         qol_runtime::probe!(
             "SHOT_EDIT",
-            "phase=output-request action={action} strokes={stroke_count}"
+            "phase=output-request action={action} annotations={annotation_count}"
         );
         // A pin has to show the saved pixels, so it takes the image the worker
         // decodes rather than the path, which gpui may still hold cached.
         let task = cx.background_spawn(async move {
-            output.perform(&path, &strokes)?;
+            output.perform(&path, &annotations)?;
             match output {
                 EditorOutput::Pin => decode_file(&path, None).map(Some),
                 EditorOutput::Save | EditorOutput::Action(_) => Ok(None),
@@ -782,14 +1193,17 @@ impl EditorView {
             let result = task.await;
             let _ = cx.update_window(window_handle, move |_, window, cx| {
                 let _ = entity.update(cx, move |view, cx| {
+                    if view.document_generation != document_generation {
+                        return;
+                    }
                     view.output_pending = None;
                     match result {
                         Ok(pinned_image) => {
                             qol_runtime::probe!(
                                 "SHOT_EDIT",
-                                "phase=output action={action} result=ok strokes={stroke_count}"
+                                "phase=output action={action} result=ok annotations={annotation_count}"
                             );
-                            if stroke_count > 0 {
+                            if annotation_count > 0 {
                                 // The file the surfaces paint from just changed
                                 // underneath gpui's decode of it.
                                 qol_gpui::image::forget_cached_file(view.document.path.clone(), cx);
@@ -874,6 +1288,19 @@ impl EditorView {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_text.is_some() {
+            if matches!(event.keystroke.key.as_str(), "escape" | "enter" | "return") {
+                self.commit_active_text(cx);
+                cx.stop_propagation();
+                return;
+            }
+            if let Some(active) = self.active_text.as_mut() {
+                text_edit::apply_edit_key(&mut active.field, &event.keystroke, cx);
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if let Some(shortcut) =
             editor_shortcut(event.keystroke.key.as_str(), event.keystroke.modifiers)
         {
@@ -910,6 +1337,7 @@ impl EditorView {
             EditorCommand::Pin => self.finish(EditorOutput::Pin, window, cx),
             EditorCommand::Hue => self.open_color_wheel(window, cx),
             EditorCommand::Width => self.cycle_pen_width(cx),
+            EditorCommand::Text => self.toggle_text_tool(cx),
         }
     }
 }
@@ -957,14 +1385,36 @@ fn editor_command_for_key(key: &str) -> Option<EditorCommand> {
 #[cfg(test)]
 mod tests {
     use super::{
-        editor_controls, editor_shortcut, perform_edit_action, EditorControl, EditorOutput,
-        EditorShortcut, HistoryAction, PenWidth,
+        editor_controls, editor_shortcut, perform_edit_action, ActiveStroke, EditorControl,
+        EditorOutput, EditorShortcut, HistoryAction, PenWidth,
     };
     use crate::capture::actions::ShotAction;
-    use crate::capture::annotation::{NormalizedPoint, PenStroke};
+    use crate::capture::annotation::{Annotation, NormalizedPoint, PenStroke, TextAnnotation};
     use crate::config::CopyCommand;
     use gpui::Modifiers;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn releasing_shift_keeps_the_straight_endpoint_in_the_pen_path() {
+        let start = NormalizedPoint { x: 0.1, y: 0.2 };
+        let end = NormalizedPoint { x: 0.8, y: 0.7 };
+        let mut stroke = ActiveStroke {
+            color: 0xff0000,
+            width: 0.01,
+            points: vec![start],
+            pointer: end,
+            straight: true,
+        };
+        assert!(stroke.apply_straight(false));
+        assert!(!stroke.apply_straight(false));
+        assert_eq!(stroke.points, vec![start, end]);
+        assert_eq!(stroke.pen_points(), vec![start, end]);
+        stroke.pointer = NormalizedPoint { x: 0.9, y: 0.6 };
+        assert_eq!(
+            stroke.pen_points(),
+            vec![start, end, NormalizedPoint { x: 0.9, y: 0.6 }]
+        );
+    }
 
     #[test]
     fn editor_shortcuts_accept_standard_chords_only() {
@@ -1065,7 +1515,13 @@ mod tests {
         }
     }
 
-    fn temp_screenshot() -> (std::path::PathBuf, image::RgbaImage) {
+    #[test]
+    fn text_sizes_follow_pen_width_order() {
+        assert!(PenWidth::Thin.text_px() < PenWidth::Medium.text_px());
+        assert!(PenWidth::Medium.text_px() < PenWidth::Thick.text_px());
+    }
+
+    fn temp_image(width: u32, height: u32) -> (std::path::PathBuf, image::RgbaImage) {
         let path = std::env::temp_dir().join(format!(
             "qol-shot-editor-{}-{}.png",
             std::process::id(),
@@ -1074,19 +1530,23 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let image = image::RgbaImage::from_pixel(20, 20, image::Rgba([1, 2, 3, 255]));
+        let image = image::RgbaImage::from_pixel(width, height, image::Rgba([1, 2, 3, 255]));
         image::DynamicImage::ImageRgba8(image.clone())
             .save(&path)
             .unwrap();
         (path, image)
     }
 
-    fn dot(color: u32, x: f32, y: f32) -> PenStroke {
-        PenStroke {
+    fn temp_screenshot() -> (std::path::PathBuf, image::RgbaImage) {
+        temp_image(20, 20)
+    }
+
+    fn dot(color: u32, x: f32, y: f32) -> Annotation {
+        Annotation::Pen(PenStroke {
             color,
             width: 0.1,
             points: vec![NormalizedPoint { x, y }],
-        }
+        })
     }
 
     /// The editor rewrites the screenshot in place, so a pinned image handed back
@@ -1137,6 +1597,26 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(image::open(&path).unwrap().to_rgba8(), original);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn saving_a_text_annotation_paints_the_screenshot() {
+        let (path, original) = temp_image(80, 40);
+        let background = *original.get_pixel(0, 0);
+        let annotations = [Annotation::Text(TextAnnotation {
+            color: 0xffffff,
+            size: 0.4,
+            origin: NormalizedPoint { x: 0.1, y: 0.1 },
+            text: "A".to_string(),
+        })];
+
+        EditorOutput::Save.perform(&path, &annotations).unwrap();
+
+        let painted = image::open(&path).unwrap().to_rgba8();
+        let changed = (0..30).any(|y| (0..30).any(|x| *painted.get_pixel(x, y) != background));
+        assert!(changed);
+        assert_eq!(*painted.get_pixel(79, 39), background);
         std::fs::remove_file(path).unwrap();
     }
 }
