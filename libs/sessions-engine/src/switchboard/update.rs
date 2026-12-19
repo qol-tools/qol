@@ -4,54 +4,53 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Result};
 use serde_json::json;
 
-use super::agents::{self, ForkAgent};
-use super::{paths, plugin};
+use super::harness::{self, SwitchboardHarness};
+use super::paths;
 
 pub(super) const UPDATE: &str = "update";
 
 pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec<String>> {
+    run_with(harness::active_for_env()?, args, warn)
+}
+
+pub(super) fn run_with(
+    harness: &dyn SwitchboardHarness,
+    args: &[OsString],
+    warn: &mut dyn FnMut(String),
+) -> Result<Vec<String>> {
     if !args.is_empty() {
         bail!("usage: qol sessions switchboard update");
     }
     let dir =
         paths::switchboard_dir().ok_or_else(|| anyhow!("the sessions data folder is not known"))?;
-    let fork = ForkAgent::configured()
-        .map_err(|errors| {
-            for error in errors {
-                warn(format!("the fork agent files stay as they are: {error:#}"));
-            }
-        })
-        .ok();
-    let stale = stale(&dir, fork.as_ref());
-    if !stale.is_empty() {
-        plugin::write(&plugin::dir(&dir))?;
-        if let Some(fork) = &fork {
-            agents::write_agent_files(&dir, fork)?;
-        }
-    }
-    Ok(vec![json!({ "stale": stale }).to_string()])
+    run_in(harness, &dir, warn)
 }
 
-fn stale(dir: &Path, fork: Option<&ForkAgent>) -> Vec<String> {
-    plugin::stale(&plugin::dir(dir))
-        .into_iter()
-        .map(|relative| format!("plugin/{relative}"))
-        .chain(
-            fork.map(|fork| agents::stale_agent_files(dir, fork))
-                .unwrap_or_default(),
-        )
-        .collect()
+pub(in crate::switchboard) fn run_in(
+    harness: &dyn SwitchboardHarness,
+    dir: &Path,
+    warn: &mut dyn FnMut(String),
+) -> Result<Vec<String>> {
+    let stale = harness.stale_assets(dir, warn);
+    if !stale.is_empty() {
+        harness.write_assets(dir, warn)?;
+    }
+    Ok(vec![json!({ "stale": stale }).to_string()])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    use super::super::agents::ForkAgent;
+    use super::super::harness::Claude;
+    use super::super::plugin;
+
     #[test]
     fn a_fresh_folder_is_stale_until_written_and_then_current() {
         let root = tempfile::TempDir::new().unwrap();
         let fork = ForkAgent::default();
-        let before = stale(root.path(), Some(&fork));
+        let before = Claude::stale_assets_for(root.path(), Some(&fork));
         assert!(
             before.contains(&"plugin/hooks/register.tsx".to_owned()),
             "{before:?}"
@@ -63,9 +62,11 @@ mod tests {
             "{before:?}"
         );
 
-        plugin::write(&plugin::dir(root.path())).unwrap();
-        agents::write_agent_files(root.path(), &fork).unwrap();
-        assert_eq!(stale(root.path(), Some(&fork)), Vec::<String>::new());
+        Claude::write_assets_for(root.path(), Some(&fork)).unwrap();
+        assert_eq!(
+            Claude::stale_assets_for(root.path(), Some(&fork)),
+            Vec::<String>::new()
+        );
 
         let module = plugin::dir(root.path()).join("hooks/register.tsx");
         std::fs::write(&module, "an older build").unwrap();
@@ -75,7 +76,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            stale(root.path(), Some(&fork)),
+            Claude::stale_assets_for(root.path(), Some(&fork)),
             vec![
                 "plugin/hooks/register.tsx".to_owned(),
                 "plugin/hooks/register.ts".to_owned()
@@ -83,10 +84,9 @@ mod tests {
         );
         let agent = root.path().join(".claude/agents/project-fork.md");
         std::fs::write(&agent, "an older prompt").unwrap();
-        assert!(
-            stale(root.path(), Some(&fork)).contains(&".claude/agents/project-fork.md".to_owned())
-        );
-        assert!(!stale(root.path(), None)
+        assert!(Claude::stale_assets_for(root.path(), Some(&fork))
+            .contains(&".claude/agents/project-fork.md".to_owned()));
+        assert!(!Claude::stale_assets_for(root.path(), None)
             .iter()
             .any(|file| file.starts_with(".claude/agents/")));
     }

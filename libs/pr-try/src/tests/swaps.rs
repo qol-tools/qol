@@ -74,6 +74,7 @@ struct Recorder {
     events: Vec<String>,
     record_at: Option<PathBuf>,
     caught_up: Vec<Vec<String>>,
+    replaced: Vec<Vec<String>>,
     hand_over_fails: bool,
     tray_already_runs: bool,
     reloads: bool,
@@ -125,6 +126,10 @@ impl Host for Recorder {
 
     fn catch_up(&mut self, put_back: &[String]) {
         self.caught_up.push(put_back.to_vec());
+    }
+
+    fn plugins_replaced(&mut self, plugin_ids: &[String]) {
+        self.replaced.push(plugin_ids.to_vec());
     }
 
     fn reload_plugin(&mut self, id: &str) -> Result<bool> {
@@ -543,6 +548,46 @@ fn a_newer_build_is_a_moved_head_whose_live_test_built_this_machine() {
             expected,
             "case: {case}"
         );
+    }
+}
+
+#[test]
+fn plugins_replaced_notifies_the_host_only_when_the_tray_stays_running() {
+    let build = build_for_this_os();
+    let at = machine();
+    let mut host = Recorder::default();
+    let plugin_only = Fake {
+        number: 412,
+        tray: false,
+    };
+    try_build(
+        &plugin_only,
+        &mut host,
+        tried(412, false),
+        build,
+        &at.places,
+    )
+    .unwrap();
+    assert_eq!(host.replaced, vec![vec![PLUGIN.to_string()]]);
+
+    turn_off(&mut host, &at.places).unwrap();
+    assert_eq!(
+        host.replaced,
+        vec![vec![PLUGIN.to_string()], vec![PLUGIN.to_string()]]
+    );
+
+    #[cfg(target_os = "linux")]
+    {
+        host.replaced.clear();
+        let with_tray = Fake {
+            number: 413,
+            tray: true,
+        };
+        try_build(&with_tray, &mut host, tried(413, false), build, &at.places).unwrap();
+        assert!(host.replaced.is_empty());
+
+        turn_off(&mut host, &at.places).unwrap();
+        assert!(host.replaced.is_empty());
     }
 }
 

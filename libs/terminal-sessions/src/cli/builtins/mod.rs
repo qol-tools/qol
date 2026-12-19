@@ -1,3 +1,4 @@
+mod agy;
 mod claude;
 mod codex;
 mod generic;
@@ -17,12 +18,14 @@ pub const CODEX_TOOL_ID: &str = "codex";
 pub const CLAUDE_TOOL_ID: &str = "claude";
 pub const PI_TOOL_ID: &str = "pi";
 pub const KIMI_TOOL_ID: &str = "kimi";
+pub const AGY_TOOL_ID: &str = "agy";
 
 pub const GENERIC_TOOL_ACCENT: CliToolColor = CliToolColor::new(0x87, 0x92, 0xa8);
 pub const CODEX_TOOL_ACCENT: CliToolColor = CliToolColor::new(0xa6, 0xc8, 0xff);
 pub const CLAUDE_TOOL_ACCENT: CliToolColor = CliToolColor::new(0xf4, 0xbc, 0x8b);
 pub const PI_TOOL_ACCENT: CliToolColor = CliToolColor::new(0xee, 0xb4, 0xd0);
 pub const KIMI_TOOL_ACCENT: CliToolColor = CliToolColor::new(0x4f, 0xa8, 0xff);
+pub const AGY_TOOL_ACCENT: CliToolColor = CliToolColor::new(0x7d, 0xd3, 0xfc);
 
 pub fn generic_tool() -> CliTool {
     CliTool::new(valid_id(GENERIC_TOOL_ID), "CLI", GENERIC_TOOL_ACCENT)
@@ -44,12 +47,17 @@ pub fn kimi_tool() -> CliTool {
     CliTool::new(valid_id(KIMI_TOOL_ID), "Kimi", KIMI_TOOL_ACCENT)
 }
 
-pub(super) fn system_strategies() -> [Arc<dyn CliSessionStrategy>; 4] {
+pub fn agy_tool() -> CliTool {
+    CliTool::new(valid_id(AGY_TOOL_ID), "Antigravity", AGY_TOOL_ACCENT)
+}
+
+pub(super) fn system_strategies() -> [Arc<dyn CliSessionStrategy>; 5] {
     [
         Arc::new(codex::CodexStrategy::default()),
         Arc::new(claude::ClaudeStrategy::default()),
         Arc::new(pi::PiStrategy::default()),
         Arc::new(kimi::KimiStrategy::default()),
+        Arc::new(agy::AgyStrategy::default()),
     ]
 }
 
@@ -75,7 +83,7 @@ fn valid_id(id: &'static str) -> CliToolId {
 
 #[cfg(test)]
 mod tests {
-    use super::{claude_tool, codex_tool, generic_tool, kimi_tool, pi_tool};
+    use super::{agy_tool, claude_tool, codex_tool, generic_tool, kimi_tool, pi_tool};
 
     #[test]
     fn built_in_tools_own_distinct_pastel_accents() {
@@ -85,6 +93,7 @@ mod tests {
             (claude_tool(), 0xf4bc8b),
             (pi_tool(), 0xeeb4d0),
             (kimi_tool(), 0x4fa8ff),
+            (agy_tool(), 0x7dd3fc),
         ];
 
         for (tool, expected) in cases {
