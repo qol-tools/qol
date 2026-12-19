@@ -51,7 +51,7 @@ struct TextCache {
     width: f32,
     height: f32,
     scale: f32,
-    lines: Vec<(gpui::ShapedLine, NormalizedPoint, Pixels)>,
+    lines: Vec<(gpui::ShapedLine, Pixels)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,12 +141,39 @@ impl ActiveStroke {
         true
     }
 
+    fn follow(&mut self, point: NormalizedPoint) -> bool {
+        let moved = self.pointer != point;
+        self.pointer = point;
+        if !self.straight && self.points.last() != Some(&point) {
+            self.points.push(point);
+            return true;
+        }
+        moved
+    }
+
     fn pen_points(&self) -> Vec<NormalizedPoint> {
         let mut points = self.points.clone();
         if points.last() != Some(&self.pointer) {
             points.push(self.pointer);
         }
         points
+    }
+
+    fn annotation(&self) -> Annotation {
+        if self.straight {
+            Annotation::Line(LineAnnotation {
+                color: self.color,
+                width: self.width,
+                start: self.points[0],
+                end: self.pointer,
+            })
+        } else {
+            Annotation::Pen(PenStroke {
+                color: self.color,
+                width: self.width,
+                points: self.pen_points(),
+            })
+        }
     }
 }
 
@@ -730,17 +757,8 @@ impl EditorView {
         let Some(stroke) = self.active_stroke.as_mut() else {
             return;
         };
-        let straight = event.modifiers.shift;
-        let mut changed = stroke.apply_straight(straight);
-        if stroke.pointer != point {
-            stroke.pointer = point;
-            changed = true;
-        }
-        if !stroke.straight && stroke.points.last() != Some(&point) {
-            stroke.points.push(point);
-            changed = true;
-        }
-        if changed {
+        let straightened = stroke.apply_straight(event.modifiers.shift);
+        if stroke.follow(point) || straightened {
             cx.notify();
         }
     }
@@ -761,10 +779,7 @@ impl EditorView {
         if let Some(stroke) = self.active_stroke.as_mut() {
             stroke.apply_straight(straight);
             if let Some(point) = final_point {
-                stroke.pointer = point;
-                if !stroke.straight && stroke.points.last() != Some(&point) {
-                    stroke.points.push(point);
-                }
+                stroke.follow(point);
             }
         }
         self.commit_active_stroke();
@@ -791,20 +806,7 @@ impl EditorView {
         let Some(stroke) = self.active_stroke.take() else {
             return;
         };
-        let annotation = if stroke.straight {
-            Annotation::Line(LineAnnotation {
-                color: stroke.color,
-                width: stroke.width,
-                start: stroke.points[0],
-                end: stroke.pointer,
-            })
-        } else {
-            Annotation::Pen(PenStroke {
-                color: stroke.color,
-                width: stroke.width,
-                points: stroke.pen_points(),
-            })
-        };
+        let annotation = stroke.annotation();
         if annotation.is_valid() {
             self.history.record(annotation);
         }
@@ -812,21 +814,7 @@ impl EditorView {
     }
 
     fn active_annotation(&self) -> Option<Annotation> {
-        let stroke = self.active_stroke.as_ref()?;
-        Some(if stroke.straight {
-            Annotation::Line(LineAnnotation {
-                color: stroke.color,
-                width: stroke.width,
-                start: stroke.points[0],
-                end: stroke.pointer,
-            })
-        } else {
-            Annotation::Pen(PenStroke {
-                color: stroke.color,
-                width: stroke.width,
-                points: stroke.pen_points(),
-            })
-        })
+        self.active_stroke.as_ref().map(ActiveStroke::annotation)
     }
 
     fn commit_active_text(&mut self, cx: &mut Context<Self>) {
@@ -851,42 +839,12 @@ impl EditorView {
         cx.notify();
     }
 
-    fn place_text_cursor(
-        &mut self,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(bounds) = self.image_bounds.get() else {
-            return;
-        };
+    fn place_text_cursor(&mut self, cursor: usize, cx: &mut Context<Self>) {
         let Some(active) = self.active_text.as_mut() else {
             return;
         };
-        let display_width = bounds.size.width.to_f64() as f32;
-        let display_height = bounds.size.height.to_f64() as f32;
-        let min_dim = display_width.min(display_height);
-        let font_px = (active.size * min_dim).max(1.0);
-        let mut face = gpui::font(qol_theme::font_ui());
-        face.weight = FontWeight(f32::from(qol_theme::text::WEIGHT_REGULAR));
-        let advance = qol_gpui::text::shaped_width(window, "0", face.clone(), font_px).max(1.0);
-        let origin_left = active.origin.x * bounds.size.width.to_f64() as f32;
-        let left = bounds.origin.x.to_f64() as f32 + origin_left;
-        let available = (bounds.size.width.to_f64() as f32 - origin_left).max(1.0);
-        let visible = text_edit::visible_char_count(available, advance);
-        let (view_start, windowed) =
-            text_edit::TextFieldElement::new(&active.field, visible, advance)
-                .with_marks()
-                .measure(|shown| qol_gpui::text::shaped_width(window, shown, face.clone(), font_px))
-                .shown_window();
-        let x = (event.position.x.to_f64() as f32 - left).max(0.0);
-        let cursor = view_start
-            + render::caret_index_in_windowed(&windowed, x, |prefix| {
-                qol_gpui::text::shaped_width(window, prefix, face.clone(), font_px)
-            });
         active.field.set_cursor(cursor);
         active.field.clear_selection();
-        cx.stop_propagation();
         cx.notify();
     }
 
@@ -1389,7 +1347,9 @@ mod tests {
         EditorOutput, EditorShortcut, HistoryAction, PenWidth,
     };
     use crate::capture::actions::ShotAction;
-    use crate::capture::annotation::{Annotation, NormalizedPoint, PenStroke, TextAnnotation};
+    use crate::capture::annotation::{
+        Annotation, LineAnnotation, NormalizedPoint, PenStroke, TextAnnotation,
+    };
     use crate::config::CopyCommand;
     use gpui::Modifiers;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1413,6 +1373,43 @@ mod tests {
         assert_eq!(
             stroke.pen_points(),
             vec![start, end, NormalizedPoint { x: 0.9, y: 0.6 }]
+        );
+    }
+
+    #[test]
+    fn a_stroke_previews_and_commits_as_the_same_annotation() {
+        let start = NormalizedPoint { x: 0.1, y: 0.2 };
+        let middle = NormalizedPoint { x: 0.4, y: 0.3 };
+        let end = NormalizedPoint { x: 0.8, y: 0.7 };
+        let mut stroke = ActiveStroke {
+            color: 0xff0000,
+            width: 0.01,
+            points: vec![start],
+            pointer: start,
+            straight: false,
+        };
+        assert!(stroke.follow(middle));
+        assert!(!stroke.follow(middle));
+        assert!(stroke.follow(end));
+        assert_eq!(
+            stroke.annotation(),
+            Annotation::Pen(PenStroke {
+                color: 0xff0000,
+                width: 0.01,
+                points: vec![start, middle, end],
+            })
+        );
+        stroke.apply_straight(true);
+        assert!(stroke.follow(middle));
+        assert!(!stroke.follow(middle));
+        assert_eq!(
+            stroke.annotation(),
+            Annotation::Line(LineAnnotation {
+                color: 0xff0000,
+                width: 0.01,
+                start,
+                end: middle,
+            })
         );
     }
 
