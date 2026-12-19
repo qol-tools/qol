@@ -8,6 +8,8 @@ use qol_gpui::theme::TextStyle;
 use qol_gpui::theme::{
     ACTION_CIRCLE_SIZE, HEIGHT_HINT_BAR, HEIGHT_INLINE, SPACE_GUTTER, SPACE_PAD,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 
 impl EditorView {
     fn render_tool_control(&self, cx: &mut Context<Self>) -> Div {
@@ -107,8 +109,16 @@ impl EditorView {
         if let Some(active) = self.active_annotation() {
             annotations.push(active);
         }
+        let text_annotations: Vec<TextAnnotation> = annotations
+            .iter()
+            .filter_map(|annotation| match annotation {
+                Annotation::Text(text) => Some(text.clone()),
+                Annotation::Pen(_) | Annotation::Line(_) => None,
+            })
+            .collect();
         let active_text = self.render_active_text(display, window, cx);
         let image_bounds = self.image_bounds.clone();
+        let text_cache = self.text_cache.clone();
         let cursor = match self.tool {
             EditorTool::Pen => CursorStyle::Crosshair,
             EditorTool::Text => CursorStyle::IBeam,
@@ -128,7 +138,7 @@ impl EditorView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_stroke))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_stroke))
             .child(
-                img(self.document.path.clone())
+                img(self.document.image.clone())
                     .size_full()
                     .object_fit(ObjectFit::Fill),
             )
@@ -138,7 +148,7 @@ impl EditorView {
                         image_bounds.set(Some(bounds));
                         CanvasPaint {
                             paths: display_paths(&annotations, bounds),
-                            texts: display_texts(&annotations, bounds, window),
+                            texts: display_texts(&text_cache, &text_annotations, bounds, window),
                         }
                     },
                     |_, paint, window, cx| {
@@ -456,40 +466,54 @@ fn display_paths(
 }
 
 fn display_texts(
-    annotations: &[Annotation],
+    cache: &Rc<RefCell<TextCache>>,
+    annotations: &[TextAnnotation],
     bounds: Bounds<Pixels>,
     window: &mut Window,
 ) -> Vec<(gpui::ShapedLine, Point<Pixels>, Pixels)> {
     let width = bounds.size.width.to_f64() as f32;
     let height = bounds.size.height.to_f64() as f32;
-    let min_dim = width.min(height);
-    let mut face = font(qol_theme::font_ui());
-    face.weight = FontWeight(f32::from(qol_theme::text::WEIGHT_REGULAR));
-    annotations
+    let scale = window.scale_factor();
+    let mut cache = cache.borrow_mut();
+    if cache.width != width
+        || cache.height != height
+        || cache.scale != scale
+        || cache.annotations.as_slice() != annotations
+    {
+        let min_dim = width.min(height);
+        let mut face = font(qol_theme::font_ui());
+        face.weight = FontWeight(f32::from(qol_theme::text::WEIGHT_REGULAR));
+        cache.lines = annotations
+            .iter()
+            .map(|text| {
+                let font_px = (text.size * min_dim).max(1.0);
+                let line = window.text_system().shape_line(
+                    SharedString::from(text.text.clone()),
+                    px(font_px),
+                    &[TextRun {
+                        len: text.text.len(),
+                        font: face.clone(),
+                        color: Hsla::from(rgb(text.color)),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    }],
+                    None,
+                );
+                (line, text.origin, px(font_px * qol_theme::text::LINE_TEXT))
+            })
+            .collect();
+        cache.annotations = annotations.to_vec();
+        cache.width = width;
+        cache.height = height;
+        cache.scale = scale;
+    }
+    cache
+        .lines
         .iter()
-        .filter_map(|annotation| {
-            let Annotation::Text(text) = annotation else {
-                return None;
-            };
-            let font_px = (text.size * min_dim).max(1.0);
-            let line = window.text_system().shape_line(
-                SharedString::from(text.text.clone()),
-                px(font_px),
-                &[TextRun {
-                    len: text.text.len(),
-                    font: face.clone(),
-                    color: Hsla::from(rgb(text.color)),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }],
-                None,
-            );
-            let origin = qol_gpui::canvas::from_normalized(
-                bounds,
-                gpui::point(text.origin.x, text.origin.y),
-            );
-            Some((line, origin, px(font_px * qol_theme::text::LINE_TEXT)))
+        .map(|(line, origin, line_height)| {
+            let origin = qol_gpui::canvas::from_normalized(bounds, gpui::point(origin.x, origin.y));
+            (line.clone(), origin, *line_height)
         })
         .collect()
 }

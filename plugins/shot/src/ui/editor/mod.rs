@@ -1,8 +1,9 @@
 use qol_gpui::Icon;
 use qol_gpui::Key;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result};
@@ -38,9 +39,19 @@ const PRIMARY_CONTROL: usize = 3;
 
 pub(crate) struct EditorDocument {
     path: PathBuf,
+    image: Arc<RenderImage>,
     width: u32,
     height: u32,
     quit_on_close: bool,
+}
+
+#[derive(Default)]
+struct TextCache {
+    annotations: Vec<TextAnnotation>,
+    width: f32,
+    height: f32,
+    scale: f32,
+    lines: Vec<(gpui::ShapedLine, NormalizedPoint, Pixels)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -440,6 +451,7 @@ struct EditorView {
     output_error: Option<String>,
     image_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     color_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    text_cache: Rc<RefCell<TextCache>>,
     wheel_generation: u64,
     active_wheel: Option<ActiveWheel>,
     dismisser: SurfaceDismisser,
@@ -447,12 +459,13 @@ struct EditorView {
 }
 
 pub(crate) fn load(path: PathBuf, quit_on_close: bool) -> Result<EditorDocument> {
-    let (width, height) = image::image_dimensions(&path)
-        .with_context(|| format!("failed to read screenshot dimensions: {}", path.display()))?;
+    let decoded = decode_file(&path, None)
+        .with_context(|| format!("failed to decode screenshot: {}", path.display()))?;
     Ok(EditorDocument {
         path,
-        width,
-        height,
+        image: decoded.image,
+        width: decoded.width,
+        height: decoded.height,
         quit_on_close,
     })
 }
@@ -547,6 +560,7 @@ impl EditorView {
             output_error: None,
             image_bounds: Rc::new(Cell::new(None)),
             color_bounds: Rc::new(Cell::new(None)),
+            text_cache: Rc::new(RefCell::new(TextCache::default())),
             wheel_generation: 0,
             active_wheel: None,
             dismisser,
