@@ -6,7 +6,7 @@ use qol_theme::{Face, TextStyle};
 
 pub(crate) const SANS_MEDIUM: &[u8] = include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf");
 
-pub(crate) const FACES: [&[u8]; 8] = [
+pub const FACES: [&[u8]; 8] = [
     include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"),
     SANS_MEDIUM,
     include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf"),

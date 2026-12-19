@@ -3,12 +3,30 @@ use qol_gpui::hint_bar::{fit_hints, BarItem, HintDescriptor};
 use qol_gpui::kit::{action_row_width, row_circle_state, ActionCircleGround, ActionCircleSize};
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text::TextStyled;
+use qol_gpui::text_edit::{visible_char_count, CaretStyle, TextFieldElement};
 use qol_gpui::theme::TextStyle;
 use qol_gpui::theme::{
     ACTION_CIRCLE_SIZE, HEIGHT_HINT_BAR, HEIGHT_INLINE, SPACE_GUTTER, SPACE_PAD,
 };
 
 impl EditorView {
+    fn render_tool_control(&self, cx: &mut Context<Self>) -> Div {
+        let kit = qol_gpui::kit::kit();
+        let mut group = kit.segmented_group();
+        for (index, tool) in EditorTool::ALL.into_iter().enumerate() {
+            group = group.child(
+                kit.segment(tool.label(), tool == self.tool)
+                    .id(("shot-editor-tool", index))
+                    .cursor(CursorStyle::PointingHand)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_tool(tool, cx)
+                    })),
+            );
+        }
+        group
+    }
+
     fn render_width_control(&self, cx: &mut Context<Self>) -> Div {
         let kit = qol_gpui::kit::kit();
         let mut group = kit.segmented_group();
@@ -26,11 +44,76 @@ impl EditorView {
         group
     }
 
-    fn render_canvas(&self, display: (f32, f32), cx: &mut Context<Self>) -> impl IntoElement {
-        let mut strokes = self.history.applied().to_vec();
-        strokes.extend(self.active_stroke.iter().cloned());
+    fn render_active_text(
+        &self,
+        display: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let active = self.active_text.as_ref()?;
+        let kit = qol_gpui::kit::kit();
+        let font_px = (active.size * display.0.min(display.1)).max(1.0);
+        let mut font_face = font(qol_theme::font_ui());
+        font_face.weight = FontWeight(f32::from(qol_theme::text::WEIGHT_REGULAR));
+        let advance =
+            qol_gpui::text::shaped_width(window, "0", font_face.clone(), font_px).max(1.0);
+        let left = active.origin.x * display.0;
+        let top = active.origin.y * display.1;
+        let available = (display.0 - left).max(1.0);
+        let visible = visible_char_count(available, advance);
+        let field = TextFieldElement::new(&active.field, visible, advance)
+            .with_marks()
+            .measure(|shown| {
+                qol_gpui::text::shaped_width(window, shown, font_face.clone(), font_px)
+            })
+            .selection(
+                rgba(qol_theme::translucent(
+                    kit.palette.accent,
+                    qol_theme::Alpha::Wash,
+                ))
+                .into(),
+                Some(rgb(active.color).into()),
+            )
+            .caret(CaretStyle {
+                color: rgb(kit.palette.accent).into(),
+                width: 2.0,
+                height: font_px * qol_theme::text::LINE_TEXT,
+                top: 0.0,
+                radius: 1.0,
+            })
+            .render();
+        Some(
+            div()
+                .id("shot-editor-active-text")
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .text_scaled(TextStyle::Value, font_px / TextStyle::Value.spec().size)
+                .text_color(rgb(active.color))
+                .rounded(px(qol_theme::RADIUS_TIGHT))
+                .bg(rgba(kit.washes.fill_hover.packed()))
+                .on_mouse_down(MouseButton::Left, cx.listener(Self::place_text_cursor))
+                .child(field),
+        )
+    }
+
+    fn render_canvas(
+        &self,
+        display: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut annotations = self.history.applied().to_vec();
+        if let Some(active) = self.active_annotation() {
+            annotations.push(active);
+        }
+        let active_text = self.render_active_text(display, window, cx);
         let image_bounds = self.image_bounds.clone();
-        div()
+        let cursor = match self.tool {
+            EditorTool::Pen => CursorStyle::Crosshair,
+            EditorTool::Text => CursorStyle::IBeam,
+        };
+        let mut canvas_view = div()
             .id("shot-editor-canvas")
             .relative()
             .flex_none()
@@ -39,8 +122,8 @@ impl EditorView {
             .overflow_hidden()
             .border_1()
             .border_color(rgb(qol_gpui::kit::kit().palette.border_subtle))
-            .cursor(CursorStyle::Crosshair)
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_stroke))
+            .cursor(cursor)
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_canvas_press))
             .on_mouse_move(cx.listener(Self::extend_stroke))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_stroke))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_stroke))
@@ -51,19 +134,29 @@ impl EditorView {
             )
             .child(
                 canvas(
-                    move |bounds, _, _| {
+                    move |bounds, window, _| {
                         image_bounds.set(Some(bounds));
-                        display_paths(&strokes, bounds)
+                        CanvasPaint {
+                            paths: display_paths(&annotations, bounds),
+                            texts: display_texts(&annotations, bounds, window),
+                        }
                     },
-                    |_, paths, window, _| {
-                        for (path, color) in paths {
+                    |_, paint, window, cx| {
+                        for (path, color) in paint.paths {
                             window.paint_path(path, rgb(color));
+                        }
+                        for (line, origin, line_height) in paint.texts {
+                            let _ = line.paint(origin, line_height, window, cx);
                         }
                     },
                 )
                 .absolute()
                 .inset_0(),
-            )
+            );
+        if let Some(overlay) = active_text {
+            canvas_view = canvas_view.child(overlay);
+        }
+        canvas_view
     }
 
     fn render_control(
@@ -187,12 +280,25 @@ impl Render for EditorView {
             .id("shot-editor")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
+            .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _window, cx| this.commit_active_text(cx)),
+            )
             .flex()
             .flex_col()
             .child(
                 kit.heading("edit screenshot", None)
                     .panel_drag_area()
-                    .child(self.render_width_control(cx)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(qol_theme::SPACE_INSET))
+                            .child(self.render_tool_control(cx))
+                            .child(self.render_width_control(cx)),
+                    ),
             )
             .child(
                 div()
@@ -203,7 +309,7 @@ impl Render for EditorView {
                     .justify_center()
                     .px(px(SPACE_PAD))
                     .pt(px(SPACE_PAD))
-                    .child(self.render_canvas(display, cx)),
+                    .child(self.render_canvas(display, window, cx)),
             )
             .child(
                 div()
@@ -302,31 +408,110 @@ pub(super) fn normalized_pointer(
     })
 }
 
-fn display_paths(strokes: &[PenStroke], bounds: Bounds<Pixels>) -> Vec<(gpui::Path<Pixels>, u32)> {
+struct CanvasPaint {
+    paths: Vec<(gpui::Path<Pixels>, u32)>,
+    texts: Vec<(gpui::ShapedLine, Point<Pixels>, Pixels)>,
+}
+
+fn display_paths(
+    annotations: &[Annotation],
+    bounds: Bounds<Pixels>,
+) -> Vec<(gpui::Path<Pixels>, u32)> {
     let width = bounds.size.width.to_f64() as f32;
     let height = bounds.size.height.to_f64() as f32;
-    strokes
+    let min_dim = width.min(height);
+    annotations
         .iter()
-        .filter_map(|stroke| {
-            let first = *stroke.points.first()?;
-            let mut builder = PathBuilder::stroke(px(stroke.width * width.min(height)));
-            let start = qol_gpui::canvas::from_normalized(bounds, gpui::point(first.x, first.y));
-            builder.move_to(start);
-            if stroke.points.len() == 1 {
-                builder.line_to(start + gpui::point(px(0.1), px(0.1)));
+        .filter_map(|annotation| match annotation {
+            Annotation::Pen(stroke) => {
+                let first = *stroke.points.first()?;
+                let mut builder = PathBuilder::stroke(px(stroke.width * min_dim));
+                let start =
+                    qol_gpui::canvas::from_normalized(bounds, gpui::point(first.x, first.y));
+                builder.move_to(start);
+                if stroke.points.len() == 1 {
+                    builder.line_to(start + gpui::point(px(0.1), px(0.1)));
+                }
+                for normalized in stroke.points.iter().copied().skip(1) {
+                    let target = gpui::point(normalized.x, normalized.y);
+                    builder.line_to(qol_gpui::canvas::from_normalized(bounds, target));
+                }
+                builder.build().ok().map(|path| (path, stroke.color))
             }
-            for normalized in stroke.points.iter().copied().skip(1) {
-                let target = gpui::point(normalized.x, normalized.y);
-                builder.line_to(qol_gpui::canvas::from_normalized(bounds, target));
+            Annotation::Line(line) => {
+                let mut builder = PathBuilder::stroke(px(line.width * min_dim));
+                let start = qol_gpui::canvas::from_normalized(
+                    bounds,
+                    gpui::point(line.start.x, line.start.y),
+                );
+                let end =
+                    qol_gpui::canvas::from_normalized(bounds, gpui::point(line.end.x, line.end.y));
+                builder.move_to(start);
+                builder.line_to(end);
+                builder.build().ok().map(|path| (path, line.color))
             }
-            builder.build().ok().map(|path| (path, stroke.color))
+            Annotation::Text(_) => None,
         })
         .collect()
 }
 
+fn display_texts(
+    annotations: &[Annotation],
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+) -> Vec<(gpui::ShapedLine, Point<Pixels>, Pixels)> {
+    let width = bounds.size.width.to_f64() as f32;
+    let height = bounds.size.height.to_f64() as f32;
+    let min_dim = width.min(height);
+    let mut face = font(qol_theme::font_ui());
+    face.weight = FontWeight(f32::from(qol_theme::text::WEIGHT_REGULAR));
+    annotations
+        .iter()
+        .filter_map(|annotation| {
+            let Annotation::Text(text) = annotation else {
+                return None;
+            };
+            let font_px = (text.size * min_dim).max(1.0);
+            let line = window.text_system().shape_line(
+                SharedString::from(text.text.clone()),
+                px(font_px),
+                &[TextRun {
+                    len: text.text.len(),
+                    font: face.clone(),
+                    color: Hsla::from(rgb(text.color)),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }],
+                None,
+            );
+            let origin = qol_gpui::canvas::from_normalized(
+                bounds,
+                gpui::point(text.origin.x, text.origin.y),
+            );
+            Some((line, origin, px(font_px * qol_theme::text::LINE_TEXT)))
+        })
+        .collect()
+}
+
+pub(super) fn closest_caret_index(widths: &[f32], x: f32) -> usize {
+    let mut best_index = 0;
+    let mut best_distance = f32::INFINITY;
+    for (index, width) in widths.iter().copied().enumerate() {
+        let distance = (width - x).abs();
+        if distance < best_distance {
+            best_distance = distance;
+            best_index = index;
+        }
+    }
+    best_index
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{editor_layout, editor_min_size, image_area, normalized_pointer};
+    use super::{
+        closest_caret_index, editor_layout, editor_min_size, image_area, normalized_pointer,
+    };
     use crate::capture::annotation::NormalizedPoint;
     use gpui::{point, px, size, Bounds};
     use qol_gpui::picture::fit::fit_within;
@@ -416,6 +601,22 @@ mod tests {
             assert!(min.0 <= layout.window.0 && min.1 <= layout.window.1);
             assert!(min.1 < 700.0, "{width}x{height}: {min:?}");
             assert!(image_area(min).1 > 0.0, "{width}x{height}: {min:?}");
+        }
+    }
+
+    #[test]
+    fn closest_caret_index_picks_the_nearest_boundary_and_keeps_the_earlier_tie() {
+        let widths = [0.0, 10.0, 20.0];
+        let cases = [
+            (0.0, 0),
+            (4.0, 0),
+            (6.0, 1),
+            (15.0, 1),
+            (16.0, 2),
+            (99.0, 2),
+        ];
+        for (x, expected) in cases {
+            assert_eq!(closest_caret_index(&widths, x), expected, "x={x}");
         }
     }
 
