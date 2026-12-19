@@ -4,6 +4,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::ops_activity::transfer_done;
 use super::ops_text;
 use super::Browser;
 
@@ -33,6 +34,21 @@ impl Browser {
         if let Some(running) = self.ops.running.take() {
             let trip = running.trip;
             self.ops.history.close(trip.step);
+            let arrived = self
+                .ops
+                .history
+                .step(trip.step)
+                .map_or(0, ops_text::arrived_items);
+            log::warn!(
+                "the window closed before the {} into {} ended, after {arrived} items",
+                ops_text::verb_noun(trip.verb),
+                trip.into.display()
+            );
+            self.transfer_ended(
+                trip.step,
+                &trip.into,
+                transfer_done(trip.verb, arrived, 0, true),
+            );
             self.post(ops_text::cut_off_note(
                 trip.verb,
                 &trip.label,
@@ -40,6 +56,10 @@ impl Browser {
             ));
         }
         if let Some(run) = self.ops.undo.take() {
+            log::warn!(
+                "the window closed before the {} ended",
+                ops_text::word(run.direction)
+            );
             self.post(ops_text::unfinished_note(ops_text::word(run.direction)));
         }
         if mem::take(&mut self.ops.trashing) > 0 {
@@ -53,10 +73,13 @@ impl Browser {
 
     fn drop_queued(&mut self) {
         let waiting = self.ops.queued.len();
-        for (_, trip) in self.ops.queued.drain(..) {
+        let queued: Vec<_> = self.ops.queued.drain(..).map(|(_, trip)| trip).collect();
+        for trip in queued {
             self.ops.history.close(trip.step);
+            self.transfer_ended(trip.step, &trip.into, transfer_done(trip.verb, 0, 0, true));
         }
         if waiting > 0 {
+            log::warn!("the window closed with {waiting} copies or moves not started");
             self.post(ops_text::never_started(waiting));
         }
     }

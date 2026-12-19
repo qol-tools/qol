@@ -12,7 +12,9 @@ Install from the [QoL Tray](../../apps/tray) plugin store.
 
 ## About
 
-`qol-explorer open` opens the window on the home folder, and `qol-explorer open <path>` opens it on that folder. Each window is titled by the folder it shows, as `<folder> - Explorer`.
+`qol-explorer open` opens the window in the folder it was last closed in, on the same file. It opens on the home folder when no window was closed before, when that folder is gone, or when the setting "Open where it was last closed", which is on by default, is off. `qol-explorer open <path>` opens it on that folder whatever the setting says. Each window is titled by the folder it shows, as `<folder> - Explorer`.
+
+Explorer's settings row "Use instead of" (the system's file manager) makes Explorer open folders for the whole system and also takes Super+E from the desktop, so Super+E runs `qol-explorer open`. On Cinnamon and GNOME under X11 the desktop gets Super+E back when qol stops; the XF86Explorer key stays with the desktop, which opens the home folder in Explorer while the row is on.
 
 The list follows the folder on disk, so files that appear, change or vanish show up while the window is open, and a folder that is renamed or removed, or sits under one that is, says it no longer exists. Folders on proc, sys and the other kernel filesystems send no change events, so they are read again every two seconds. Folder rows count their items, leaving out hidden ones until Ctrl+H shows them, and the counts of the rows around the screen follow changes inside those folders. A link shows the size of what it points to and follows changes to it.
 
@@ -21,6 +23,18 @@ The Kind column reads Folder, File, Link, Pipe, Socket, Device or Broken link, t
 Pictures and videos show a preview instead of their icon: a frame as wide as the icon cell, with a play mark on videos, and a small square in the list rows. Explorer reuses the previews other file managers already made, and makes missing ones with the thumbnailers installed on the system (ffmpegthumbnailer for videos, for example), keeping those in qol's cache folder. Each thumbnailer runs in a bubblewrap sandbox with no network, no home folder and only its own file to read, so a crafted file cannot reach the rest of the system; without bwrap installed, only previews other file managers already made show. A thumbnailer installed outside /usr (in /opt or the home folder, for example) is skipped, since the sandbox cannot see it. A file with no thumbnailer for its type keeps its icon. `qol-explorer thumbnail <file>` prints the path of a file's preview, 256 px with `--large`. Linux only for now.
 
 Explorer remembers the row or icon size, whether hidden entries show and how the folder is sorted, and opens with them next time on every machine your profile syncs to. All of them are also on Explorer's settings page; a change there applies the next time Explorer opens. Drag any edge or corner to resize the window, down to 640 by 400, and it reopens where you left it at the size you left it. If Explorer is open when the tray restarts, it opens again afterwards. A wider window gives the sidebar and the Name column more room, up to a limit, so Kind and Size stay close to the names.
+
+## Keep Explorer ready
+
+The setting "Keep Explorer ready" (on by default, kept per machine) makes new windows open at once.
+qol-tray always runs a small Explorer daemon that takes every request to open a window and holds no window itself.
+With the setting on, the daemon keeps one Explorer loaded in the background from the moment qol-tray starts, and that Explorer opens every window, which saves the time a new process takes to start its graphics; it holds about 160 MB of memory while no window is open.
+With it off, the daemon starts a separate Explorer process for each window, as Explorer does on its own, which frees that memory and takes about half a second for each window.
+Closing a window never ends that Explorer, and turning the setting off lets it end once its last window is closed, while new windows start their own process meanwhile.
+If the kept loaded Explorer ends unexpectedly, the daemon starts it again; until it is ready, windows open in their own process.
+`qol-explorer open` run from a terminal or by another program asks the daemon first when the setting is on, and opens the window itself when no daemon answers.
+When qol-tray stops, every Explorer window closes with it, kept ready or not.
+`qol-explorer doctor` says whether the daemon answers while the setting is on.
 
 Picks stay picked when you move to another folder, and the note beside the crumbs says how many sit in other folders. Enter opens a file in its default app, or tells you in a notification that no app could open it.
 
@@ -42,6 +56,17 @@ The notification names where the drive is mounted, and nothing on that drive is 
 On Linux Explorer reads the system's list of mounted drives for this, which also covers a folder mounted a second time somewhere else.
 On macOS and Windows, and on Linux when that list cannot be read, it compares the drive of every folder inside instead.
 A folder it cannot check either way is left alone, and the notification says so.
+
+## Activity
+
+Explorer keeps a history of what its windows did, so a problem can be traced back after the window is gone.
+An entry is added when a window enters a folder, saying how (opened, a key, a click, a menu, the path field, a pin, a drive, a crumb, back, forward or up), and when a copy, cut, paste, drop, duplicate, move to the trash, delete, rename, new folder, new file, undo or redo ends, with how it ended (done, partly done, failed, stopped or cancelled) and how many items it covered.
+Each entry also holds the time, the window's process id, the window's number within that process and the full path of the folder; `qol-explorer activity` shows the two as `pid:window`, and entries saved before windows were numbered show the process id alone.
+A window also adds an entry once it is shown, with the milliseconds from Explorer starting to the app being ready, the window being made, the folder being listed, the first draw and the window showing, so a slow open can be traced to its step.
+A window that the kept ready Explorer opens counts from the moment it was asked for, has no app ready step, and its entry says kept ready.
+The history is the file `activity.jsonl` in Explorer's data folder (`~/.local/share/qol-tray/qol-explorer/` on Linux), readable by your user only, one JSON object per line.
+It keeps the newest 2000 entries and at most 512 KiB, dropping the oldest first.
+`qol-explorer activity` prints the newest 50 entries, oldest first, and `qol-explorer activity <count>` prints that many; `--json` prints them as saved.
 
 ## Pinned folders
 

@@ -80,6 +80,7 @@ wayland = [
     "filedescriptor",
     "xkbcommon",
     "open",
+    "unicode-segmentation",
 ]
 windows-manifest = []
 x11 = [
@@ -98,6 +99,7 @@ x11 = [
     "qol-frame-pacing",
     "filedescriptor",
     "open",
+    "unicode-segmentation",
     "scap?/x11",
 ]
 
@@ -395,6 +397,10 @@ default-features = false
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.open]
 version = "5.2.0"
+optional = true
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.unicode-segmentation]
+version = "1.10"
 optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.wayland-backend]

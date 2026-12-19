@@ -1165,6 +1165,9 @@ pub struct WindowOptions {
     /// Icon image (X11 only)
     pub icon: Option<Arc<image::RgbaImage>>,
 
+    #[allow(missing_docs)]
+    pub opens_invisible: bool,
+
     /// Tab group name, allows opening the window as a native tab on macOS 10.12+. Windows with the same tabbing identifier will be grouped together.
     pub tabbing_identifier: Option<String>,
 }
@@ -1215,6 +1218,12 @@ pub(crate) struct WindowParams {
         allow(dead_code)
     )]
     pub icon: Option<Arc<image::RgbaImage>>,
+
+    #[cfg_attr(
+        not(all(any(target_os = "linux", target_os = "freebsd"), feature = "x11")),
+        allow(dead_code)
+    )]
+    pub opens_invisible: bool,
 
     #[cfg_attr(feature = "wayland", allow(dead_code))]
     pub display_id: Option<DisplayId>,
@@ -1277,6 +1286,7 @@ impl Default for WindowOptions {
             display_id: None,
             window_background: WindowBackgroundAppearance::default(),
             icon: None,
+            opens_invisible: false,
             app_id: None,
             window_min_size: None,
             window_decorations: None,

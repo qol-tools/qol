@@ -1,4 +1,5 @@
 use gpui::{Pixels, Size};
+use qol_window_state::WindowMode;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod fallback;
@@ -20,6 +21,8 @@ pub(super) use windows::Platform;
 
 pub(super) trait SurfacePlatform {
     fn supports_native_reveal_gate() -> bool;
+
+    fn reveal_gate_covers(mode: WindowMode) -> bool;
 
     fn required_layout_epoch(current: u64) -> u64;
 

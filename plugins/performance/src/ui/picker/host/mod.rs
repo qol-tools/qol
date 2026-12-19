@@ -6,7 +6,7 @@ use gpui::{App, Application, Focusable};
 use qol_gpui::command_loop::{spawn_command_loop, LoopFlow};
 use qol_gpui::monitor::{ActiveMonitor, MonitorTracker};
 use qol_gpui::monitor_frame::MonitorOutline;
-use qol_gpui::surface::{OpenedSurface, Surface, SurfaceKind};
+use qol_gpui::surface::{window_keys, OpenedSurface, Surface, WindowMemory};
 use qol_gpui::window::MonitorKey;
 
 use super::{mark, prepare, PickerInit, PickerView, Prepared, Report};
@@ -129,11 +129,13 @@ impl Host {
             return;
         }
         self.close(cx);
-        let surface = Surface::new(SurfaceKind::OverlayPanel)
-            .title(heading)
-            .app_id(PLUGIN_ID)
-            .size(prepared.size)
-            .retain_on_dismiss();
+        let surface = Surface::overlay_panel(WindowMemory::size_and_place(
+            window_keys::PERFORMANCE_PICKER,
+        ))
+        .title(heading)
+        .app_id(PLUGIN_ID)
+        .size(prepared.size)
+        .retain_on_dismiss();
         let outline = self.outline.take().unwrap_or_else(MonitorOutline::prepare);
         let build =
             move |dismisser, _window: &mut gpui::Window, cx: &mut gpui::Context<PickerView>| {

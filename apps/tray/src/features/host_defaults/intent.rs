@@ -65,6 +65,25 @@ impl IntentStore {
     }
 }
 
+pub(super) fn with_companions(
+    intents: &Intents,
+    companions_of: impl Fn(&str, Role) -> Vec<Role>,
+) -> Intents {
+    let mut expanded = intents.clone();
+    for (role_id, plugin_id) in &intents.roles {
+        let Some(role) = Role::parse(role_id) else {
+            continue;
+        };
+        for companion in companions_of(plugin_id, role) {
+            expanded
+                .roles
+                .entry(companion.id().to_string())
+                .or_insert_with(|| plugin_id.clone());
+        }
+    }
+    expanded
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Reclaim {
     Claimed,
@@ -466,5 +485,45 @@ mod tests {
         );
         assert!(matches!(&results[0].1, Reclaim::Refused(_)), "{results:?}");
         assert!(claimed.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_main_role_choice_brings_its_companions_without_overriding_a_choice() {
+        let companions_of = |plugin_id: &str, role: Role| match (plugin_id, role) {
+            ("qol-x", Role::FolderOpen) => vec![Role::SlotFileManager],
+            _ => Vec::new(),
+        };
+        let cases = [
+            (
+                "the companion follows the main role",
+                vec![("folder.open", "qol-x")],
+                vec![("folder.open", "qol-x"), ("slot.file_manager", "qol-x")],
+            ),
+            (
+                "a companion chosen for another plugin stays with it",
+                vec![("folder.open", "qol-x"), ("slot.file_manager", "qol-y")],
+                vec![("folder.open", "qol-x"), ("slot.file_manager", "qol-y")],
+            ),
+            (
+                "another plugin's main role brings nothing",
+                vec![("folder.open", "qol-y")],
+                vec![("folder.open", "qol-y")],
+            ),
+            (
+                "a companion chosen alone brings nothing",
+                vec![("slot.file_manager", "qol-x")],
+                vec![("slot.file_manager", "qol-x")],
+            ),
+            (
+                "an unknown role is kept and brings nothing",
+                vec![("slot.nonsense", "qol-x")],
+                vec![("slot.nonsense", "qol-x")],
+            ),
+            ("no choice brings nothing", vec![], vec![]),
+        ];
+        for (label, chosen, expected) in cases {
+            let expanded = with_companions(&intents(&chosen), companions_of);
+            assert_eq!(expanded, intents(&expected), "case: {label}");
+        }
     }
 }

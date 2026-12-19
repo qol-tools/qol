@@ -1,8 +1,19 @@
 use std::process::ExitCode;
 
+use qol_explorer::app::{self, Launch};
+use qol_explorer::cli;
+
 fn main() -> ExitCode {
     qol_log::init_stderr();
-    qol_explorer::cli::exit_code(std::env::args().skip(1))
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match app::launch(&args) {
+        Launch::Dispatcher => {
+            app::dispatch();
+            ExitCode::SUCCESS
+        }
+        Launch::Resident => cli::resident(),
+        Launch::Cli => cli::exit_code(args),
+    }
 }
 
 #[cfg(test)]
@@ -20,5 +31,21 @@ mod tests {
             manifest.catalog_runtime_args("open"),
             Some(vec!["open".to_string()])
         );
+    }
+
+    #[test]
+    fn the_daemon_is_the_runtime_binary_on_the_inherited_listener_and_takes_theme_changes() {
+        let manifest =
+            PluginManifest::load_and_validate("plugin.toml").expect("plugin.toml invalid");
+        let daemon = manifest
+            .daemon
+            .expect("Explorer declares its dispatcher daemon");
+        let runtime = manifest
+            .runtime
+            .expect("Explorer declares its runtime command");
+        assert!(daemon.enabled);
+        assert!(daemon.inherit_listener);
+        assert_eq!(daemon.command, runtime.command);
+        assert!(manifest.capabilities.gpui);
     }
 }

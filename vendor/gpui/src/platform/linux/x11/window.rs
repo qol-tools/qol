@@ -78,6 +78,7 @@ x11rb::atom_manager! {
         _NET_WM_SYNC_REQUEST,
         _NET_WM_SYNC_REQUEST_COUNTER,
         _NET_WM_BYPASS_COMPOSITOR,
+        _NET_WM_WINDOW_OPACITY,
         _NET_WM_MOVERESIZE,
         _NET_WM_WINDOW_TYPE,
         _NET_WM_WINDOW_TYPE_NOTIFICATION,
@@ -465,6 +466,7 @@ pub struct X11WindowState {
     edge_constraints: Option<EdgeConstraints>,
     pub handle: AnyWindowHandle,
     last_insets: [u32; 4],
+    mapped: bool,
 }
 
 impl X11WindowState {
@@ -790,6 +792,18 @@ impl X11WindowState {
                     ),
                 )?;
             }
+            if params.opens_invisible {
+                check_reply(
+                    || "X11 ChangeProperty32 for _NET_WM_WINDOW_OPACITY failed.",
+                    xcb.change_property32(
+                        xproto::PropMode::REPLACE,
+                        x_window,
+                        atoms._NET_WM_WINDOW_OPACITY,
+                        xproto::AtomEnum::CARDINAL,
+                        &[0],
+                    ),
+                )?;
+            }
             if let Some(titlebar) = params.titlebar
                 && let Some(title) = titlebar.title
             {
@@ -997,6 +1011,7 @@ impl X11WindowState {
                 client_side_decorations_supported,
                 decorations: WindowDecorations::Server,
                 last_insets: [0, 0, 0, 0],
+                mapped: false,
                 edge_constraints: None,
                 counter_id: sync_request_counter,
                 sync: SyncAck::new(),
@@ -1139,6 +1154,26 @@ impl X11Window {
                 state.x_root_window,
                 xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
                 message,
+            ),
+        )?;
+        xcb_flush(&self.0.xcb);
+        Ok(())
+    }
+
+    fn map_into_wm_state<C: Display + Send + Sync + 'static, F: FnOnce() -> C>(
+        &self,
+        failure_context: F,
+        wm_states: &[xproto::Atom],
+    ) -> anyhow::Result<()> {
+        let state = self.0.state.borrow();
+        check_reply(
+            failure_context,
+            self.0.xcb.change_property32(
+                xproto::PropMode::APPEND,
+                self.0.x_window,
+                state.atoms._NET_WM_STATE,
+                xproto::AtomEnum::ATOM,
+                wm_states,
             ),
         )?;
         xcb_flush(&self.0.xcb);
@@ -1885,6 +1920,7 @@ impl PlatformWindow for X11Window {
             || "X11 MapWindow failed.",
             self.0.xcb.map_window(self.0.x_window),
         )?;
+        self.0.state.borrow_mut().mapped = true;
         Ok(())
     }
 
@@ -1918,6 +1954,17 @@ impl PlatformWindow for X11Window {
 
     fn zoom(&self) {
         let state = self.0.state.borrow();
+        if !state.mapped {
+            self.map_into_wm_state(
+                || "X11 ChangeProperty to open a window maximized failed.",
+                &[
+                    state.atoms._NET_WM_STATE_MAXIMIZED_VERT,
+                    state.atoms._NET_WM_STATE_MAXIMIZED_HORZ,
+                ],
+            )
+            .log_err();
+            return;
+        }
         self.set_wm_hints(
             || "X11 SendEvent to maximize a window failed.",
             WmHintPropertyState::Toggle,
@@ -1929,6 +1976,14 @@ impl PlatformWindow for X11Window {
 
     fn toggle_fullscreen(&self) {
         let state = self.0.state.borrow();
+        if !state.mapped {
+            self.map_into_wm_state(
+                || "X11 ChangeProperty to open a window fullscreen failed.",
+                &[state.atoms._NET_WM_STATE_FULLSCREEN],
+            )
+            .log_err();
+            return;
+        }
         self.set_wm_hints(
             || "X11 SendEvent to fullscreen a window failed.",
             WmHintPropertyState::Toggle,

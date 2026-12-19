@@ -11,7 +11,7 @@ use super::{pile, Activation, RowId, SlabSnapshotRow, Toast, ToastTone, WINDOW_R
 use crate::monitor::MonitorTracker;
 use crate::placement::MonitorPlacement;
 use crate::popup_window::{present_topmost, restore_composite};
-use crate::surface::{OpenedSurface, Surface, SurfaceKind};
+use crate::surface::{OpenedSurface, Surface};
 
 mod view;
 
@@ -223,7 +223,7 @@ impl SlabPresenter {
         let host = self.clone();
         let (across, down) = placement.fractions();
         let gravity = pile::Gravity::new(across, down);
-        let surface = Surface::new(SurfaceKind::Toast)
+        let surface = Surface::toast()
             .title(&*self.title)
             .placement(placement)
             .size(size(px(pile::WIDTH.ceil()), px(WINDOW_ROOM)))

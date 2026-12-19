@@ -158,6 +158,16 @@ impl Layout {
         self.line_of(entry) as f32 * self.pitch
     }
 
+    pub(super) fn anchor(self, scroll: f32) -> (usize, f32) {
+        let scroll = scroll.max(0.0);
+        let line = (scroll / self.pitch) as usize;
+        (line * self.columns, scroll - line as f32 * self.pitch)
+    }
+
+    pub(super) fn anchored(self, entry: usize, offset: f32) -> f32 {
+        self.top(entry) + offset
+    }
+
     pub(super) fn shift(self, cursor: usize, cursor_shift: isize) -> f32 {
         let was = cursor.saturating_add_signed(-cursor_shift);
         self.top(cursor) - self.top(was)
@@ -333,6 +343,20 @@ mod tests {
         assert_eq!(layout.entries(3..4, 15), 15..15);
         assert_eq!(layout.shift(13, 6), 104.0);
         assert_eq!(layout.shift(13, 1), 0.0);
+    }
+
+    #[test]
+    fn an_anchor_entry_and_offset_give_back_the_scroll_they_came_from() {
+        for stop in ViewSize::ALL {
+            let layout = Layout::new(stop, 838.0);
+            for scroll in [0.0, 3.5, layout.pitch, layout.pitch * 7.0 + 11.0] {
+                let (entry, offset) = layout.anchor(scroll);
+                assert_eq!(entry % layout.columns, 0, "{stop:?}");
+                assert!((0.0..layout.pitch).contains(&offset), "{stop:?} {scroll}");
+                assert!((layout.anchored(entry, offset) - scroll).abs() < 0.001);
+            }
+            assert_eq!(layout.anchor(-4.0), (0, 0.0));
+        }
     }
 
     #[test]

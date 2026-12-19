@@ -57,6 +57,7 @@ use super::rows::{
     row_value_source, stream_gated, Row, RowControl, RowQueryState, RowSection, SliderHold,
     ITEM_ROW_DANGER, ITEM_ROW_MEMBER,
 };
+use super::scroll_memory::ScrollMemory;
 use super::{
     AttentionFeed, CustomPanelCallback, CustomPanelContext, CustomPanelFactory,
     CustomPanelInvalidator, CustomPanelNotifier, CustomPanelView, PanelSourceGroup,
@@ -335,6 +336,7 @@ pub(super) struct SettingsPanelView {
     sampler_nudges: Vec<futures::channel::mpsc::UnboundedSender<()>>,
     poll_visible: std::sync::Arc<std::sync::atomic::AtomicBool>,
     dismisser: SurfaceDismisser,
+    scroll_memory: ScrollMemory,
     kit: Kit,
     streams: Vec<super::stream::StreamClient>,
     focus_handle: FocusHandle,
@@ -582,6 +584,7 @@ impl SettingsPanelView {
             sampler_nudges: Vec::new(),
             poll_visible: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             dismisser: dismisser.clone(),
+            scroll_memory: dismisser.view_state(),
             kit: crate::kit::kit(),
             focus_handle: cx.focus_handle(),
             nav_guard: PhantomNavGuard::new(),
@@ -676,7 +679,31 @@ impl SettingsPanelView {
         }
         view.resume_runtime_poll(cx);
         view.answer_other_pages(cx);
+        view.restore_page_scroll();
         view
+    }
+
+    fn restore_page_scroll(&self) {
+        let Some(page) = self.selected_source_id() else {
+            return;
+        };
+        let offset = self.scroll_memory.offset(page);
+        if offset > 0.0 {
+            self.stack[0]
+                .body_scroll
+                .handle()
+                .set_offset(point(px(0.0), px(-offset)));
+        }
+    }
+
+    fn remember_page_scroll(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.selected_source_id().map(str::to_string) else {
+            return;
+        };
+        let offset = -f32::from(self.stack[0].body_scroll.handle().offset().y);
+        if self.scroll_memory.set(&page, offset) {
+            self.dismisser.record_view_state(&self.scroll_memory, cx);
+        }
     }
 
     fn level(&self) -> &Level {
@@ -4461,6 +4488,7 @@ impl Render for SettingsPanelView {
         }
         self.fit_lists();
         self.reconcile_focus(window, cx);
+        self.remember_page_scroll(cx);
         let (rail, rail_dots): (Vec<AnyElement>, Vec<AnyElement>) = if self.rail_is_open() {
             let groups = self
                 .panel

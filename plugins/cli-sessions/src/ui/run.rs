@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{px, size, App, AppContext, Application, AsyncApp};
-use qol_gpui::surface::{OpenedSurface, Surface, SurfaceKind, WindowMemory};
+use qol_gpui::surface::{window_keys, OpenedSurface, Surface, WindowMemory};
 use qol_sync::Mutex;
 use qol_terminal_sessions::cli::CliSessionInterpreter;
 use qol_terminal_sessions::{SessionBinding, SessionId};
@@ -173,24 +173,27 @@ fn open_panel(
     corner: Corner,
     cx: &mut App,
 ) -> Option<OpenedSurface<SessionsView>> {
-    let result = Surface::new(SurfaceKind::OverlayPanel)
-        .title(WINDOW_TITLE)
-        .title_bar(config::load().title_bar)
-        .app_id(APP_ID)
-        .size(size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)))
-        .min_size(collapse::unfolded_min_size())
-        .placement(qol_gpui::placement::MonitorPlacement::corner(
-            corner,
-            CORNER_MARGIN,
-        ))
-        .remember(WindowMemory::reopened_by_action(APP_ID, APP_ID, "open"))
-        .stays_live_while({
-            let registry = registry.clone();
-            move || registry.lock().session_holds_focus()
-        })
-        .show_focused(tracker, cx, move |dismisser, window, cx| {
-            SessionsView::new(registry, host, corner, dismisser, window, cx)
-        });
+    let result = Surface::overlay_panel(WindowMemory::reopened_by_action(
+        window_keys::CLI_SESSIONS,
+        APP_ID,
+        "open",
+    ))
+    .title(WINDOW_TITLE)
+    .title_bar(config::load().title_bar)
+    .app_id(APP_ID)
+    .size(size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)))
+    .min_size(collapse::unfolded_min_size())
+    .placement(qol_gpui::placement::MonitorPlacement::corner(
+        corner,
+        CORNER_MARGIN,
+    ))
+    .stays_live_while({
+        let registry = registry.clone();
+        move || registry.lock().session_holds_focus()
+    })
+    .show_focused(tracker, cx, move |dismisser, window, cx| {
+        SessionsView::new(registry, host, corner, dismisser, window, cx)
+    });
     let opened = match result {
         Ok(opened) => opened,
         Err(error) => {

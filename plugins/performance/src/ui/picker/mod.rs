@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::{App, Application, AsyncApp, Pixels, Size};
 use qol_gpui::monitor::MonitorTracker;
 use qol_gpui::source_grid::SourceGrid;
-use qol_gpui::surface::{Surface, SurfaceKind};
+use qol_gpui::surface::{window_keys, Surface, WindowMemory};
 use qol_windowing::{clients, DisplayEnumerator, Platform};
 
 use crate::capture_path::{Pick, PickTrace, SourceTypes};
@@ -128,21 +128,23 @@ pub fn pick(
         qol_gpui::fonts::install(cx);
         qol_gpui::platform::set_accessory_policy();
         let tracker = MonitorTracker::start(cx);
-        let opened = Surface::new(SurfaceKind::OverlayPanel)
-            .title(heading)
-            .app_id(PLUGIN_ID)
-            .size(size)
-            .show_focused(&tracker, cx, move |dismisser, _window, cx| {
-                PickerView::new(
-                    PickerInit {
-                        content,
-                        report,
-                        dismisser,
-                        outline: qol_gpui::monitor_frame::MonitorOutline::prepare(),
-                    },
-                    cx,
-                )
-            });
+        let opened = Surface::overlay_panel(WindowMemory::size_and_place(
+            window_keys::PERFORMANCE_PICKER,
+        ))
+        .title(heading)
+        .app_id(PLUGIN_ID)
+        .size(size)
+        .show_focused(&tracker, cx, move |dismisser, _window, cx| {
+            PickerView::new(
+                PickerInit {
+                    content,
+                    report,
+                    dismisser,
+                    outline: qol_gpui::monitor_frame::MonitorOutline::prepare(),
+                },
+                cx,
+            )
+        });
         match opened {
             Ok(_) => {
                 mark(trace, "surface_opened");
