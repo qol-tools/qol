@@ -755,6 +755,55 @@ impl EditorView {
         cx.notify();
     }
 
+    fn place_text_cursor(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(bounds) = self.image_bounds.get() else {
+            return;
+        };
+        let Some(active) = self.active_text.as_mut() else {
+            return;
+        };
+        let display_width = bounds.size.width.to_f64() as f32;
+        let display_height = bounds.size.height.to_f64() as f32;
+        let min_dim = display_width.min(display_height);
+        let font_px = (active.size * min_dim).max(1.0);
+        let face = gpui::font(qol_theme::font_ui());
+        let advance = qol_gpui::text::shaped_width(window, "0", face.clone(), font_px).max(1.0);
+        let origin_left = active.origin.x * bounds.size.width.to_f64() as f32;
+        let left = bounds.origin.x.to_f64() as f32 + origin_left;
+        let available = (bounds.size.width.to_f64() as f32 - origin_left).max(1.0);
+        let visible = text_edit::visible_char_count(available, advance);
+        let (view_start, view_end) = active.field.visible_window(visible);
+        let windowed: String = active
+            .field
+            .text()
+            .chars()
+            .skip(view_start)
+            .take(view_end - view_start)
+            .collect();
+        let x = (event.position.x.to_f64() as f32 - left).max(0.0);
+        let mut widths = vec![0.0];
+        let mut prefix = String::new();
+        for ch in windowed.chars() {
+            prefix.push(ch);
+            widths.push(qol_gpui::text::shaped_width(
+                window,
+                &prefix,
+                face.clone(),
+                font_px,
+            ));
+        }
+        let cursor = view_start + render::closest_caret_index(&widths, x);
+        active.field.set_cursor(cursor);
+        active.field.clear_selection();
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     fn set_tool(&mut self, tool: EditorTool, cx: &mut Context<Self>) {
         if self.tool == tool {
             return;

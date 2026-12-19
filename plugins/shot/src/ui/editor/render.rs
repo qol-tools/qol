@@ -44,7 +44,12 @@ impl EditorView {
         group
     }
 
-    fn render_active_text(&self, display: (f32, f32), window: &mut Window) -> Option<Div> {
+    fn render_active_text(
+        &self,
+        display: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let active = self.active_text.as_ref()?;
         let kit = qol_gpui::kit::kit();
         let font_px = (active.size * display.0.min(display.1)).max(1.0);
@@ -79,6 +84,7 @@ impl EditorView {
             .render();
         Some(
             div()
+                .id("shot-editor-active-text")
                 .absolute()
                 .left(px(left))
                 .top(px(top))
@@ -86,6 +92,7 @@ impl EditorView {
                 .text_color(rgb(active.color))
                 .rounded(px(qol_theme::RADIUS_TIGHT))
                 .bg(rgba(kit.washes.fill_hover.packed()))
+                .on_mouse_down(MouseButton::Left, cx.listener(Self::place_text_cursor))
                 .child(field),
         )
     }
@@ -100,7 +107,7 @@ impl EditorView {
         if let Some(active) = self.active_annotation() {
             annotations.push(active);
         }
-        let active_text = self.render_active_text(display, window);
+        let active_text = self.render_active_text(display, window, cx);
         let image_bounds = self.image_bounds.clone();
         let cursor = match self.tool {
             EditorTool::Pen => CursorStyle::Crosshair,
@@ -487,9 +494,24 @@ fn display_texts(
         .collect()
 }
 
+pub(super) fn closest_caret_index(widths: &[f32], x: f32) -> usize {
+    let mut best_index = 0;
+    let mut best_distance = f32::INFINITY;
+    for (index, width) in widths.iter().copied().enumerate() {
+        let distance = (width - x).abs();
+        if distance < best_distance {
+            best_distance = distance;
+            best_index = index;
+        }
+    }
+    best_index
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{editor_layout, editor_min_size, image_area, normalized_pointer};
+    use super::{
+        closest_caret_index, editor_layout, editor_min_size, image_area, normalized_pointer,
+    };
     use crate::capture::annotation::NormalizedPoint;
     use gpui::{point, px, size, Bounds};
     use qol_gpui::picture::fit::fit_within;
@@ -579,6 +601,22 @@ mod tests {
             assert!(min.0 <= layout.window.0 && min.1 <= layout.window.1);
             assert!(min.1 < 700.0, "{width}x{height}: {min:?}");
             assert!(image_area(min).1 > 0.0, "{width}x{height}: {min:?}");
+        }
+    }
+
+    #[test]
+    fn closest_caret_index_picks_the_nearest_boundary_and_keeps_the_earlier_tie() {
+        let widths = [0.0, 10.0, 20.0];
+        let cases = [
+            (0.0, 0),
+            (4.0, 0),
+            (6.0, 1),
+            (15.0, 1),
+            (16.0, 2),
+            (99.0, 2),
+        ];
+        for (x, expected) in cases {
+            assert_eq!(closest_caret_index(&widths, x), expected, "x={x}");
         }
     }
 
