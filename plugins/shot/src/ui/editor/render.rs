@@ -109,13 +109,6 @@ impl EditorView {
         if let Some(active) = self.active_annotation() {
             annotations.push(active);
         }
-        let text_annotations: Vec<TextAnnotation> = annotations
-            .iter()
-            .filter_map(|annotation| match annotation {
-                Annotation::Text(text) => Some(text.clone()),
-                Annotation::Pen(_) | Annotation::Line(_) => None,
-            })
-            .collect();
         let active_text = self.render_active_text(display, window, cx);
         let image_bounds = self.image_bounds.clone();
         let text_cache = self.text_cache.clone();
@@ -147,16 +140,19 @@ impl EditorView {
                     move |bounds, window, _| {
                         image_bounds.set(Some(bounds));
                         CanvasPaint {
-                            paths: display_paths(&annotations, bounds),
-                            texts: display_texts(&text_cache, &text_annotations, bounds, window),
+                            items: display_items(&text_cache, &annotations, bounds, window),
                         }
                     },
                     |_, paint, window, cx| {
-                        for (path, color) in paint.paths {
-                            window.paint_path(path, rgb(color));
-                        }
-                        for (line, origin, line_height) in paint.texts {
-                            let _ = line.paint(origin, line_height, window, cx);
+                        for item in paint.items {
+                            match item {
+                                CanvasItem::Path(path, color) => {
+                                    window.paint_path(path, rgb(color));
+                                }
+                                CanvasItem::Text(line, origin, line_height) => {
+                                    let _ = line.paint(origin, line_height, window, cx);
+                                }
+                            }
                         }
                     },
                 )
@@ -418,18 +414,32 @@ pub(super) fn normalized_pointer(
     })
 }
 
-struct CanvasPaint {
-    paths: Vec<(gpui::Path<Pixels>, u32)>,
-    texts: Vec<(gpui::ShapedLine, Point<Pixels>, Pixels)>,
+enum CanvasItem {
+    Path(gpui::Path<Pixels>, u32),
+    Text(gpui::ShapedLine, Point<Pixels>, Pixels),
 }
 
-fn display_paths(
+struct CanvasPaint {
+    items: Vec<CanvasItem>,
+}
+
+fn display_items(
+    cache: &Rc<RefCell<TextCache>>,
     annotations: &[Annotation],
     bounds: Bounds<Pixels>,
-) -> Vec<(gpui::Path<Pixels>, u32)> {
+    window: &mut Window,
+) -> Vec<CanvasItem> {
     let width = bounds.size.width.to_f64() as f32;
     let height = bounds.size.height.to_f64() as f32;
     let min_dim = width.min(height);
+    let text_annotations: Vec<TextAnnotation> = annotations
+        .iter()
+        .filter_map(|annotation| match annotation {
+            Annotation::Text(text) => Some(text.clone()),
+            Annotation::Pen(_) | Annotation::Line(_) => None,
+        })
+        .collect();
+    let mut texts = display_texts(cache, &text_annotations, bounds, window).into_iter();
     annotations
         .iter()
         .filter_map(|annotation| match annotation {
@@ -446,7 +456,10 @@ fn display_paths(
                     let target = gpui::point(normalized.x, normalized.y);
                     builder.line_to(qol_gpui::canvas::from_normalized(bounds, target));
                 }
-                builder.build().ok().map(|path| (path, stroke.color))
+                builder
+                    .build()
+                    .ok()
+                    .map(|path| CanvasItem::Path(path, stroke.color))
             }
             Annotation::Line(line) => {
                 let mut builder = PathBuilder::stroke(px(line.width * min_dim));
@@ -458,9 +471,14 @@ fn display_paths(
                     qol_gpui::canvas::from_normalized(bounds, gpui::point(line.end.x, line.end.y));
                 builder.move_to(start);
                 builder.line_to(end);
-                builder.build().ok().map(|path| (path, line.color))
+                builder
+                    .build()
+                    .ok()
+                    .map(|path| CanvasItem::Path(path, line.color))
             }
-            Annotation::Text(_) => None,
+            Annotation::Text(_) => texts
+                .next()
+                .map(|(line, origin, line_height)| CanvasItem::Text(line, origin, line_height)),
         })
         .collect()
 }
@@ -531,10 +549,25 @@ pub(super) fn closest_caret_index(widths: &[f32], x: f32) -> usize {
     best_index
 }
 
+pub(super) fn caret_index_in_windowed(
+    windowed: &str,
+    x: f32,
+    mut measure: impl FnMut(&str) -> f32,
+) -> usize {
+    let mut widths = vec![0.0];
+    let mut prefix = String::new();
+    for ch in windowed.chars() {
+        prefix.push(ch);
+        widths.push(measure(&prefix));
+    }
+    closest_caret_index(&widths, x)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        closest_caret_index, editor_layout, editor_min_size, image_area, normalized_pointer,
+        caret_index_in_windowed, closest_caret_index, editor_layout, editor_min_size, image_area,
+        normalized_pointer,
     };
     use crate::capture::annotation::NormalizedPoint;
     use gpui::{point, px, size, Bounds};
@@ -641,6 +674,35 @@ mod tests {
         ];
         for (x, expected) in cases {
             assert_eq!(closest_caret_index(&widths, x), expected, "x={x}");
+        }
+    }
+
+    #[test]
+    fn caret_index_measures_wide_characters_in_the_scrolled_window() {
+        let measure = |shown: &str| {
+            shown
+                .chars()
+                .map(|ch| {
+                    if ch.width().is_some_and(|width| width > 1) {
+                        20.0
+                    } else {
+                        10.0
+                    }
+                })
+                .sum::<f32>()
+        };
+        let cases = [
+            ("a你b", 0.0, 0),
+            ("a你b", 25.0, 2),
+            ("a你b", 35.0, 2),
+            ("a你b", 40.0, 3),
+        ];
+        for (shown, x, expected) in cases {
+            assert_eq!(
+                caret_index_in_windowed(shown, x, measure),
+                expected,
+                "x={x}"
+            );
         }
     }
 

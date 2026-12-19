@@ -129,6 +129,27 @@ struct ActiveStroke {
     straight: bool,
 }
 
+impl ActiveStroke {
+    fn apply_straight(&mut self, straight: bool) -> bool {
+        if self.straight == straight {
+            return false;
+        }
+        if self.straight && !straight && self.points.last() != Some(&self.pointer) {
+            self.points.push(self.pointer);
+        }
+        self.straight = straight;
+        true
+    }
+
+    fn pen_points(&self) -> Vec<NormalizedPoint> {
+        let mut points = self.points.clone();
+        if points.last() != Some(&self.pointer) {
+            points.push(self.pointer);
+        }
+        points
+    }
+}
+
 struct ActiveText {
     origin: NormalizedPoint,
     color: u32,
@@ -476,6 +497,13 @@ pub(crate) fn load(path: PathBuf, quit_on_close: bool) -> Result<EditorDocument>
 }
 
 const OPEN_FAILED_TOAST: &str = "Could not open screenshot editor";
+const EDITOR_BUSY_TOAST: &str = "Finish or close the current edit first";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EditorOpen {
+    Opened,
+    Busy,
+}
 
 /// Waits for the capture file, loads it off the main thread and opens the
 /// editor on it, reporting failures to the user. Every surface that hands
@@ -501,7 +529,12 @@ pub(crate) async fn open_from(
         Err(error) => return report_open_failure("load-error", &path, error),
     };
     match cx.update(|cx| open(document, &tracker, fallback_monitor, cx)) {
-        Ok(Ok(())) => true,
+        Ok(Ok(EditorOpen::Opened)) => true,
+        Ok(Ok(EditorOpen::Busy)) => {
+            qol_runtime::probe!("SHOT_EDIT", "phase=open result=busy");
+            send_notification(EDITOR_BUSY_TOAST, &path.display().to_string());
+            false
+        }
         Ok(Err(error)) => report_open_failure("window-error", &path, error),
         Err(error) => report_open_failure("app-gone", &path, error),
     }
@@ -519,7 +552,7 @@ pub(crate) fn open(
     tracker: &MonitorTracker,
     fallback_monitor: Option<ActiveMonitor>,
     cx: &mut App,
-) -> Result<()> {
+) -> Result<EditorOpen> {
     let monitor = tracker
         .snapshot_monitor()
         .or(fallback_monitor)
@@ -530,32 +563,45 @@ pub(crate) fn open(
     let mut document = Some(document);
     let existing = OPEN_EDITOR.with(|slot| slot.borrow_mut().take());
     if let Some(mut opened) = existing {
-        if opened.update_view(cx, |_, _, _| ()).is_some() {
-            let replaced = opened
-                .update_view(cx, |view, _window, cx| {
-                    let Some(document) = document.take() else {
-                        return false;
-                    };
-                    view.replace_document(document, min_size, cx);
-                    true
-                })
-                .unwrap_or(false);
-            if replaced && opened.present_on(Some(&monitor), cx) {
-                qol_runtime::probe!(
-                    "SHOT_EDIT",
-                    "phase=opened image={}x{} window={:.0}x{:.0} reused=true",
-                    layout.image.0,
-                    layout.image.1,
-                    layout.window.0,
-                    layout.window.1
-                );
+        match opened.update_view(cx, |view, _, _| view.can_replace_document()) {
+            Some(true) => {
+                let replaced = opened
+                    .update_view(cx, |view, window, cx| {
+                        let Some(document) = document.take() else {
+                            return false;
+                        };
+                        view.replace_document(document, min_size, window, cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if replaced && opened.present_on(Some(&monitor), cx) {
+                    qol_runtime::probe!(
+                        "SHOT_EDIT",
+                        "phase=opened image={}x{} window={:.0}x{:.0} reused=true",
+                        layout.image.0,
+                        layout.image.1,
+                        layout.window.0,
+                        layout.window.1
+                    );
+                    OPEN_EDITOR.with(|slot| *slot.borrow_mut() = Some(opened));
+                    return Ok(EditorOpen::Opened);
+                }
                 OPEN_EDITOR.with(|slot| *slot.borrow_mut() = Some(opened));
-                return Ok(());
+                return Err(anyhow::anyhow!(
+                    "existing screenshot editor could not be presented"
+                ));
             }
-            OPEN_EDITOR.with(|slot| *slot.borrow_mut() = Some(opened));
-            return Err(anyhow::anyhow!(
-                "existing screenshot editor could not be presented"
-            ));
+            Some(false) => {
+                let focused = opened.present_on(Some(&monitor), cx);
+                OPEN_EDITOR.with(|slot| *slot.borrow_mut() = Some(opened));
+                if focused {
+                    return Ok(EditorOpen::Busy);
+                }
+                return Err(anyhow::anyhow!(
+                    "existing screenshot editor could not be focused"
+                ));
+            }
+            None => {}
         }
     }
     let document = document.ok_or_else(|| anyhow::anyhow!("missing screenshot editor document"))?;
@@ -577,7 +623,7 @@ pub(crate) fn open(
         layout.window.0,
         layout.window.1
     );
-    Ok(())
+    Ok(EditorOpen::Opened)
 }
 
 impl EditorView {
@@ -685,16 +731,12 @@ impl EditorView {
             return;
         };
         let straight = event.modifiers.shift;
-        let mut changed = false;
+        let mut changed = stroke.apply_straight(straight);
         if stroke.pointer != point {
             stroke.pointer = point;
             changed = true;
         }
-        if stroke.straight != straight {
-            stroke.straight = straight;
-            changed = true;
-        }
-        if !straight && stroke.points.last() != Some(&point) {
+        if !stroke.straight && stroke.points.last() != Some(&point) {
             stroke.points.push(point);
             changed = true;
         }
@@ -715,8 +757,9 @@ impl EditorView {
         let final_point = self
             .pointer_point(event.position, true)
             .map(|(point, _)| point);
+        let straight = event.modifiers.shift;
         if let Some(stroke) = self.active_stroke.as_mut() {
-            stroke.straight = event.modifiers.shift;
+            stroke.apply_straight(straight);
             if let Some(point) = final_point {
                 stroke.pointer = point;
                 if !stroke.straight && stroke.points.last() != Some(&point) {
@@ -739,11 +782,9 @@ impl EditorView {
         let Some(stroke) = self.active_stroke.as_mut() else {
             return;
         };
-        if stroke.straight == straight {
-            return;
+        if stroke.apply_straight(straight) {
+            cx.notify();
         }
-        stroke.straight = straight;
-        cx.notify();
     }
 
     fn commit_active_stroke(&mut self) {
@@ -761,7 +802,7 @@ impl EditorView {
             Annotation::Pen(PenStroke {
                 color: stroke.color,
                 width: stroke.width,
-                points: stroke.points,
+                points: stroke.pen_points(),
             })
         };
         if annotation.is_valid() {
@@ -783,7 +824,7 @@ impl EditorView {
             Annotation::Pen(PenStroke {
                 color: stroke.color,
                 width: stroke.width,
-                points: stroke.points.clone(),
+                points: stroke.pen_points(),
             })
         })
     }
@@ -826,33 +867,23 @@ impl EditorView {
         let display_height = bounds.size.height.to_f64() as f32;
         let min_dim = display_width.min(display_height);
         let font_px = (active.size * min_dim).max(1.0);
-        let face = gpui::font(qol_theme::font_ui());
+        let mut face = gpui::font(qol_theme::font_ui());
+        face.weight = FontWeight(f32::from(qol_theme::text::WEIGHT_REGULAR));
         let advance = qol_gpui::text::shaped_width(window, "0", face.clone(), font_px).max(1.0);
         let origin_left = active.origin.x * bounds.size.width.to_f64() as f32;
         let left = bounds.origin.x.to_f64() as f32 + origin_left;
         let available = (bounds.size.width.to_f64() as f32 - origin_left).max(1.0);
         let visible = text_edit::visible_char_count(available, advance);
-        let (view_start, view_end) = active.field.visible_window(visible);
-        let windowed: String = active
-            .field
-            .text()
-            .chars()
-            .skip(view_start)
-            .take(view_end - view_start)
-            .collect();
+        let (view_start, windowed) =
+            text_edit::TextFieldElement::new(&active.field, visible, advance)
+                .with_marks()
+                .measure(|shown| qol_gpui::text::shaped_width(window, shown, face.clone(), font_px))
+                .shown_window();
         let x = (event.position.x.to_f64() as f32 - left).max(0.0);
-        let mut widths = vec![0.0];
-        let mut prefix = String::new();
-        for ch in windowed.chars() {
-            prefix.push(ch);
-            widths.push(qol_gpui::text::shaped_width(
-                window,
-                &prefix,
-                face.clone(),
-                font_px,
-            ));
-        }
-        let cursor = view_start + render::closest_caret_index(&widths, x);
+        let cursor = view_start
+            + render::caret_index_in_windowed(&windowed, x, |prefix| {
+                qol_gpui::text::shaped_width(window, prefix, face.clone(), font_px)
+            });
         active.field.set_cursor(cursor);
         active.field.clear_selection();
         cx.stop_propagation();
@@ -1088,14 +1119,27 @@ impl EditorView {
             .update(cx, |_, window, _| window.remove_window());
     }
 
+    fn can_replace_document(&self) -> bool {
+        self.output_pending.is_none()
+            && !self.history.can_undo()
+            && !self.history.can_redo()
+            && self.active_stroke.is_none()
+            && self
+                .active_text
+                .as_ref()
+                .is_none_or(|active| active.field.text().trim().is_empty())
+    }
+
     fn replace_document(
         &mut self,
         document: EditorDocument,
         min_size: Size<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.close_wheel_popup(cx);
-        self.document = document;
+        let previous = std::mem::replace(&mut self.document, document);
+        let _ = window.drop_image(previous.image);
         self.document_generation = self.document_generation.wrapping_add(1);
         self.history = UndoHistory::new();
         self.active_stroke = None;
@@ -1341,14 +1385,36 @@ fn editor_command_for_key(key: &str) -> Option<EditorCommand> {
 #[cfg(test)]
 mod tests {
     use super::{
-        editor_controls, editor_shortcut, perform_edit_action, EditorControl, EditorOutput,
-        EditorShortcut, HistoryAction, PenWidth,
+        editor_controls, editor_shortcut, perform_edit_action, ActiveStroke, EditorControl,
+        EditorOutput, EditorShortcut, HistoryAction, PenWidth,
     };
     use crate::capture::actions::ShotAction;
     use crate::capture::annotation::{Annotation, NormalizedPoint, PenStroke, TextAnnotation};
     use crate::config::CopyCommand;
     use gpui::Modifiers;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn releasing_shift_keeps_the_straight_endpoint_in_the_pen_path() {
+        let start = NormalizedPoint { x: 0.1, y: 0.2 };
+        let end = NormalizedPoint { x: 0.8, y: 0.7 };
+        let mut stroke = ActiveStroke {
+            color: 0xff0000,
+            width: 0.01,
+            points: vec![start],
+            pointer: end,
+            straight: true,
+        };
+        assert!(stroke.apply_straight(false));
+        assert!(!stroke.apply_straight(false));
+        assert_eq!(stroke.points, vec![start, end]);
+        assert_eq!(stroke.pen_points(), vec![start, end]);
+        stroke.pointer = NormalizedPoint { x: 0.9, y: 0.6 };
+        assert_eq!(
+            stroke.pen_points(),
+            vec![start, end, NormalizedPoint { x: 0.9, y: 0.6 }]
+        );
+    }
 
     #[test]
     fn editor_shortcuts_accept_standard_chords_only() {
