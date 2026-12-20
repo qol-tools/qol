@@ -909,7 +909,7 @@ impl EditorView {
         let handle = self.selected_object.and_then(|index| {
             let rect = self.object_bounds(index, image)?;
             let corner = objects::handle_at(rect, point)?;
-            let corners = rect.corners();
+            let corners = rect.padded(objects::SELECTION_PAD_PX).corners();
             let normalized = |(x, y): (f32, f32)| NormalizedPoint {
                 x: x / image.0,
                 y: y / image.1,
@@ -918,7 +918,7 @@ impl EditorView {
                 index,
                 DragKind::Scale {
                     anchor: normalized(corners[(corner + 2) % 4]),
-                    corner: normalized(corners[corner]),
+                    corner: grab,
                 },
             ))
         });

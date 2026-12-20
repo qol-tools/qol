@@ -549,7 +549,7 @@ struct CanvasPaint {
 fn display_items(
     cache: &Rc<RefCell<TextCache>>,
     annotations: &[Annotation],
-    selected_object: Option<usize>,
+    selection: Option<usize>,
     bounds: Bounds<Pixels>,
     window: &mut Window,
 ) -> Vec<CanvasItem> {
