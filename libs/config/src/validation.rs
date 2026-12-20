@@ -910,6 +910,26 @@ fn validate_row_slider(id: &str, field: &FieldSpec, errors: &mut Vec<ValidationE
 const SLIDER: &str = "slider";
 const RETIRED_SLIDERS: [&str; 2] = ["wide_slider", "level_slider"];
 
+fn is_retired_slider(field: &FieldSpec) -> bool {
+    field
+        .variant
+        .as_deref()
+        .is_some_and(|variant| RETIRED_SLIDERS.contains(&variant))
+}
+
+pub fn upgrade_retired_variants(spec: &ConfigSpec) -> std::borrow::Cow<'_, ConfigSpec> {
+    if !spec.fields.values().any(is_retired_slider) {
+        return std::borrow::Cow::Borrowed(spec);
+    }
+    let mut upgraded = spec.clone();
+    for field in upgraded.fields.values_mut() {
+        if is_retired_slider(field) {
+            field.variant = Some(SLIDER.to_string());
+        }
+    }
+    std::borrow::Cow::Owned(upgraded)
+}
+
 fn validate_slider_level(id: &str, field: &FieldSpec, errors: &mut Vec<ValidationError>) {
     let variant = field.variant.as_deref();
     if let Some(retired) = variant.filter(|variant| RETIRED_SLIDERS.contains(variant)) {

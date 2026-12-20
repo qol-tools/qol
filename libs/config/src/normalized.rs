@@ -154,6 +154,8 @@ pub fn resolve_config_for(
     overrides: &serde_json::Value,
     include_dev_only: bool,
 ) -> Result<ResolvedConfig, Vec<ValidationError>> {
+    let upgraded = crate::validation::upgrade_retired_variants(spec);
+    let spec = upgraded.as_ref();
     let normalized_overrides = normalize_config(spec, overrides);
     let mut errors = validate_spec_collect(spec);
     validate_overrides_shape(&normalized_overrides, &mut errors);
@@ -791,6 +793,33 @@ level_value_from = "output"
         assert_eq!(field.variant.as_deref(), Some("slider"));
         assert_eq!(field.level_query.as_deref(), Some("levels"));
         assert_eq!(field.level_value_from.as_deref(), Some("output"));
+    }
+
+    #[test]
+    fn an_installed_contract_with_a_retired_slider_still_resolves() {
+        for retired in ["level_slider", "wide_slider"] {
+            let spec = parse_spec_str(&format!(
+                r#"
+schema_version = 1
+
+[field.volume]
+type = "number"
+default = 0
+min = 0
+max = 100
+variant = "{retired}"
+level_query = "levels"
+level_value_from = "output"
+"#
+            ))
+            .unwrap();
+            assert!(crate::validation::validate_spec(&spec).is_err());
+            let resolved = resolve_config(&spec, &serde_json::json!({})).unwrap();
+            let field = &resolved.fields[0];
+            assert_eq!(field.variant.as_deref(), Some("slider"), "{retired}");
+            assert_eq!(field.level_query.as_deref(), Some("levels"));
+            assert!(crate::defaults::defaults_json_from_spec(&spec).is_ok());
+        }
     }
 
     #[test]
