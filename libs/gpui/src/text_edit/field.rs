@@ -59,6 +59,13 @@ pub struct ShownText {
 }
 
 impl ShownText {
+    pub fn whole(text: impl Into<String>) -> Self {
+        Self {
+            start: 0,
+            text: text.into(),
+        }
+    }
+
     pub fn start(&self) -> usize {
         self.start
     }
