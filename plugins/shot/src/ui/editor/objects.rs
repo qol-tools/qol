@@ -300,7 +300,7 @@ mod tests {
         assert!(!drawing.replace(5, moved.clone()));
         assert!(drawing.remove(1));
         assert!(!drawing.remove(1));
-        assert_eq!(drawing.annotations(), &[moved.clone()]);
+        assert_eq!(drawing.annotations(), std::slice::from_ref(&moved));
         drawing.undo();
         assert_eq!(drawing.annotations(), &[moved, second.clone()]);
         drawing.undo();
