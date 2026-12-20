@@ -9,7 +9,6 @@ use std::time::Instant;
 use anyhow::{Context as _, Result};
 use gpui::*;
 use qol_gpui::color_wheel::{ColorWheel, ColorWheelPopup, WheelCallbacks, WheelStyle};
-use qol_gpui::history::UndoHistory;
 use qol_gpui::image::decode::{decode_file, DecodedImage};
 use qol_gpui::kit::next_selectable;
 use qol_gpui::monitor::{ActiveMonitor, MonitorTracker};
@@ -29,7 +28,10 @@ use crate::ui::pinned::{PinnedContent, PinnedDismiss};
 use crate::ui::preview::{MAX_THUMB_H, MAX_THUMB_W};
 use crate::ui::shortcuts::shot_action_for_keystroke;
 
+mod objects;
 mod render;
+
+use objects::{Drawing, Transform};
 
 const MAX_IMAGE_WIDTH: f32 = 1000.0;
 const MAX_IMAGE_HEIGHT: f32 = 680.0;
@@ -51,7 +53,13 @@ struct TextCache {
     width: f32,
     height: f32,
     scale: f32,
-    lines: Vec<(gpui::ShapedLine, NormalizedPoint, Pixels)>,
+    shaped: Vec<ShapedText>,
+}
+
+struct ShapedText {
+    lines: Vec<gpui::ShapedLine>,
+    line_height: Pixels,
+    size: (f32, f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,17 +113,28 @@ impl PenWidth {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EditorTool {
+    Select,
     Pen,
     Text,
 }
 
 impl EditorTool {
-    const ALL: [Self; 2] = [Self::Pen, Self::Text];
+    const ALL: [Self; 3] = [Self::Select, Self::Pen, Self::Text];
+    const DEFAULT: Self = Self::Select;
 
     fn label(self) -> &'static str {
         match self {
-            Self::Pen => "Pen",
+            Self::Select => "Select",
+            Self::Pen => "Draw",
             Self::Text => "Text",
+        }
+    }
+
+    fn for_canvas_press(self, text_open: bool) -> Self {
+        if text_open {
+            Self::DEFAULT
+        } else {
+            self
         }
     }
 }
@@ -141,6 +160,16 @@ impl ActiveStroke {
         true
     }
 
+    fn follow(&mut self, point: NormalizedPoint) -> bool {
+        let moved = self.pointer != point;
+        self.pointer = point;
+        if !self.straight && self.points.last() != Some(&point) {
+            self.points.push(point);
+            return true;
+        }
+        moved
+    }
+
     fn pen_points(&self) -> Vec<NormalizedPoint> {
         let mut points = self.points.clone();
         if points.last() != Some(&self.pointer) {
@@ -148,13 +177,179 @@ impl ActiveStroke {
         }
         points
     }
+
+    fn annotation(&self) -> Annotation {
+        if self.straight {
+            Annotation::Line(LineAnnotation {
+                color: self.color,
+                width: self.width,
+                start: self.points[0],
+                end: self.pointer,
+            })
+        } else {
+            Annotation::Pen(PenStroke {
+                color: self.color,
+                width: self.width,
+                points: self.pen_points(),
+            })
+        }
+    }
 }
 
 struct ActiveText {
     origin: NormalizedPoint,
     color: u32,
     size: f32,
+    above: Vec<String>,
     field: TextField,
+    below: Vec<String>,
+}
+
+impl ActiveText {
+    fn new(origin: NormalizedPoint, color: u32, size: f32) -> Self {
+        Self {
+            origin,
+            color,
+            size,
+            above: Vec::new(),
+            field: TextField::new(),
+            below: Vec::new(),
+        }
+    }
+
+    fn field_line(&self) -> usize {
+        self.above.len()
+    }
+
+    fn lines(&self) -> impl Iterator<Item = &str> {
+        self.above
+            .iter()
+            .map(String::as_str)
+            .chain(std::iter::once(self.field.text()))
+            .chain(self.below.iter().map(String::as_str))
+    }
+
+    fn text(&self) -> String {
+        self.lines().collect::<Vec<_>>().join("\n")
+    }
+
+    fn is_empty(&self) -> bool {
+        self.above.is_empty() && self.below.is_empty() && self.field.is_empty()
+    }
+
+    fn break_line(&mut self) {
+        self.field.delete_selection();
+        let text = self.field.text().to_string();
+        let split = text
+            .char_indices()
+            .nth(self.field.cursor())
+            .map_or(text.len(), |(index, _)| index);
+        let (before, after) = text.split_at(split);
+        let before = before.to_string();
+        self.field = TextField::with_text(after);
+        self.field.set_cursor(0);
+        self.above.push(before);
+    }
+
+    fn join_previous(&mut self) -> bool {
+        if self.field.cursor() != 0 || self.field.selected_range().is_some() {
+            return false;
+        }
+        let Some(previous) = self.above.pop() else {
+            return false;
+        };
+        let column = previous.chars().count();
+        self.field = TextField::with_text(previous + self.field.text());
+        self.field.set_cursor(column);
+        true
+    }
+
+    fn join_next(&mut self) -> bool {
+        if self.field.cursor() != self.field.char_len()
+            || self.field.selected_range().is_some()
+            || self.below.is_empty()
+        {
+            return false;
+        }
+        let next = self.below.remove(0);
+        let column = self.field.cursor();
+        self.field = TextField::with_text(format!("{}{next}", self.field.text()));
+        self.field.set_cursor(column);
+        true
+    }
+
+    fn move_line(&mut self, delta: isize) -> bool {
+        let Some(target) = self.field_line().checked_add_signed(delta) else {
+            return false;
+        };
+        if target > self.above.len() + self.below.len() {
+            return false;
+        }
+        let column = self.field.cursor();
+        self.focus_line(target, column);
+        true
+    }
+
+    fn focus_line(&mut self, line: usize, column: usize) {
+        if line != self.field_line() {
+            let mut lines = std::mem::take(&mut self.above);
+            lines.push(std::mem::take(&mut self.field).into_text());
+            lines.append(&mut self.below);
+            let line = line.min(lines.len() - 1);
+            self.below = lines.split_off(line + 1);
+            let current = lines.pop().unwrap_or_default();
+            self.above = lines;
+            self.field = TextField::with_text(current);
+        }
+        self.field.set_cursor(column);
+        self.field.clear_selection();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DragKind {
+    Move,
+    Scale {
+        anchor: NormalizedPoint,
+        corner: NormalizedPoint,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ObjectDrag {
+    index: usize,
+    original: Annotation,
+    grab: NormalizedPoint,
+    kind: DragKind,
+    transform: Option<Transform>,
+}
+
+impl ObjectDrag {
+    fn follow(&mut self, pointer: NormalizedPoint, image: (f32, f32)) -> bool {
+        let transform = match self.kind {
+            DragKind::Move => Transform::Move {
+                dx: pointer.x - self.grab.x,
+                dy: pointer.y - self.grab.y,
+            },
+            DragKind::Scale { anchor, corner } => {
+                let pixel = |point: NormalizedPoint| (point.x * image.0, point.y * image.1);
+                Transform::Scale {
+                    anchor,
+                    factor: objects::scale_factor(pixel(anchor), pixel(corner), pixel(pointer)),
+                }
+            }
+        };
+        let changed = self.transform != Some(transform);
+        self.transform = Some(transform);
+        changed
+    }
+
+    fn annotation(&self) -> Annotation {
+        match self.transform {
+            Some(transform) => objects::transformed(&self.original, transform),
+            None => self.original.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,6 +506,12 @@ fn editor_controls(default_copy_action: CopyCommand) -> [EditorControl; CONTROL_
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextEnd {
+    Commit,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EditorCommand {
     Close,
     MovePrevious,
@@ -322,7 +523,7 @@ enum EditorCommand {
     Pin,
     Hue,
     Width,
-    Text,
+    Tool(EditorTool),
 }
 
 #[derive(Clone, Copy)]
@@ -387,12 +588,30 @@ pub(crate) const EDITOR_KEY_ROWS: &[EditorKeyRow] = &[
     },
     EditorKeyRow {
         hint: Some(EditorHint {
+            key: Key::letter('v'),
+            label: "select",
+            priority: 2,
+            pinned: false,
+        }),
+        bindings: &[("v", EditorCommand::Tool(EditorTool::Select))],
+    },
+    EditorKeyRow {
+        hint: Some(EditorHint {
+            key: Key::letter('d'),
+            label: "draw",
+            priority: 2,
+            pinned: false,
+        }),
+        bindings: &[("d", EditorCommand::Tool(EditorTool::Pen))],
+    },
+    EditorKeyRow {
+        hint: Some(EditorHint {
             key: Key::letter('t'),
             label: "text",
             priority: 2,
             pinned: false,
         }),
-        bindings: &[("t", EditorCommand::Text)],
+        bindings: &[("t", EditorCommand::Tool(EditorTool::Text))],
     },
     EditorKeyRow {
         hint: Some(EditorHint {
@@ -423,15 +642,6 @@ pub(crate) const EDITOR_KEY_ROWS: &[EditorKeyRow] = &[
     },
     EditorKeyRow {
         hint: Some(EditorHint {
-            key: Key::DRAG,
-            label: "draw",
-            priority: 0,
-            pinned: false,
-        }),
-        bindings: &[],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
             key: Key::SHIFT,
             label: "line",
             priority: 0,
@@ -459,7 +669,9 @@ pub(crate) const EDITOR_KEY_ROWS: &[EditorKeyRow] = &[
 
 struct EditorView {
     document: EditorDocument,
-    history: UndoHistory<Annotation>,
+    drawing: Drawing,
+    selected_object: Option<usize>,
+    object_drag: Option<ObjectDrag>,
     active_stroke: Option<ActiveStroke>,
     active_text: Option<ActiveText>,
     pen_color: u32,
@@ -633,12 +845,14 @@ impl EditorView {
         let default_copy_action = crate::config::load().shortcuts.copy_command;
         Self {
             document,
-            history: UndoHistory::new(),
+            drawing: Drawing::default(),
+            selected_object: None,
+            object_drag: None,
             active_stroke: None,
             active_text: None,
             pen_color: qol_gpui::kit::kit().palette.danger,
             pen_width: PenWidth::Medium,
-            tool: EditorTool::Pen,
+            tool: EditorTool::DEFAULT,
             controls: editor_controls(default_copy_action),
             default_copy_action,
             selected: PRIMARY_CONTROL,
@@ -661,10 +875,158 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.tool {
+        let text_open = self.active_text.is_some();
+        if text_open {
+            self.end_text(TextEnd::Commit, cx);
+        }
+        match self.tool.for_canvas_press(text_open) {
+            EditorTool::Select => self.begin_object_press(event, cx),
             EditorTool::Pen => self.begin_stroke(event, window, cx),
             EditorTool::Text => self.begin_text(event, cx),
         }
+    }
+
+    fn image_size(&self) -> Option<(f32, f32)> {
+        let bounds = self.image_bounds.get()?;
+        Some((
+            bounds.size.width.to_f64() as f32,
+            bounds.size.height.to_f64() as f32,
+        ))
+    }
+
+    fn object_bounds(&self, index: usize, image: (f32, f32)) -> Option<objects::Rect> {
+        let annotation = self.drawing.annotations().get(index)?;
+        let text_size = render::text_size(&self.text_cache.borrow(), annotation, image);
+        Some(objects::bounds(annotation, image, text_size))
+    }
+
+    fn object_at(&self, point: (f32, f32), image: (f32, f32)) -> Option<usize> {
+        let cache = self.text_cache.borrow();
+        self.drawing
+            .annotations()
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, annotation)| {
+                let text_size = render::text_size(&cache, annotation, image);
+                objects::hits(annotation, point, image, text_size)
+            })
+            .map(|(index, _)| index)
+    }
+
+    fn begin_object_press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        if self.output_pending.is_some() {
+            return;
+        }
+        let (Some((grab, _)), Some(image)) =
+            (self.pointer_point(event.position, false), self.image_size())
+        else {
+            return;
+        };
+        let point = (grab.x * image.0, grab.y * image.1);
+        let handle = self.selected_object.and_then(|index| {
+            let rect = self.object_bounds(index, image)?;
+            let corner = objects::handle_at(rect, point)?;
+            let corners = rect.padded(objects::SELECTION_PAD_PX).corners();
+            let normalized = |(x, y): (f32, f32)| NormalizedPoint {
+                x: x / image.0,
+                y: y / image.1,
+            };
+            Some((
+                index,
+                DragKind::Scale {
+                    anchor: normalized(corners[(corner + 2) % 4]),
+                    corner: grab,
+                },
+            ))
+        });
+        let target = handle.or_else(|| {
+            self.object_at(point, image)
+                .map(|index| (index, DragKind::Move))
+        });
+        self.output_error = None;
+        self.selected_object = target.map(|(index, _)| index);
+        self.object_drag = target.and_then(|(index, kind)| {
+            Some(ObjectDrag {
+                index,
+                original: self.drawing.annotations().get(index)?.clone(),
+                grab,
+                kind,
+                transform: None,
+            })
+        });
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn drag_object(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
+        if self.object_drag.is_none() {
+            return false;
+        }
+        if !event.dragging() {
+            return true;
+        }
+        let (Some((pointer, _)), Some(image)) =
+            (self.pointer_point(event.position, true), self.image_size())
+        else {
+            return true;
+        };
+        if let Some(drag) = self.object_drag.as_mut() {
+            if drag.follow(pointer, image) {
+                cx.notify();
+            }
+        }
+        true
+    }
+
+    fn release_object(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(drag) = self.object_drag.take() else {
+            return false;
+        };
+        if self.drawing.replace(drag.index, drag.annotation()) {
+            qol_runtime::probe!(
+                "SHOT_EDIT",
+                "phase=object-edit kind={}",
+                match drag.kind {
+                    DragKind::Move => "move",
+                    DragKind::Scale { .. } => "scale",
+                }
+            );
+        }
+        self.resettle_selection();
+        cx.stop_propagation();
+        cx.notify();
+        true
+    }
+
+    fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.selected_object.take() else {
+            return;
+        };
+        self.object_drag = None;
+        if self.drawing.remove(index) {
+            qol_runtime::probe!("SHOT_EDIT", "phase=object-delete");
+        }
+        self.resettle_selection();
+        cx.notify();
+    }
+
+    fn clear_selection(&mut self) {
+        self.selected_object = None;
+        self.object_drag = None;
+    }
+
+    fn shown_annotations(&self) -> Vec<Annotation> {
+        let mut annotations = self.drawing.annotations().to_vec();
+        if let Some(drag) = self.object_drag.as_ref() {
+            if let Some(slot) = annotations.get_mut(drag.index) {
+                *slot = drag.annotation();
+            }
+        }
+        if let Some(active) = self.active_annotation() {
+            annotations.push(active);
+        }
+        annotations
     }
 
     fn begin_stroke(
@@ -699,17 +1061,15 @@ impl EditorView {
         if self.output_pending.is_some() {
             return;
         }
-        self.commit_active_text(cx);
         let Some((origin, min_dim)) = self.pointer_point(event.position, false) else {
             return;
         };
         self.output_error = None;
-        self.active_text = Some(ActiveText {
+        self.active_text = Some(ActiveText::new(
             origin,
-            color: self.pen_color,
-            size: self.pen_width.text_px() / min_dim,
-            field: TextField::new(),
-        });
+            self.pen_color,
+            self.pen_width.text_px() / min_dim,
+        ));
         self.resettle_selection();
         cx.stop_propagation();
         cx.notify();
@@ -721,7 +1081,7 @@ impl EditorView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !event.dragging() {
+        if self.drag_object(event, cx) || !event.dragging() {
             return;
         }
         let Some((point, _)) = self.pointer_point(event.position, true) else {
@@ -730,17 +1090,8 @@ impl EditorView {
         let Some(stroke) = self.active_stroke.as_mut() else {
             return;
         };
-        let straight = event.modifiers.shift;
-        let mut changed = stroke.apply_straight(straight);
-        if stroke.pointer != point {
-            stroke.pointer = point;
-            changed = true;
-        }
-        if !stroke.straight && stroke.points.last() != Some(&point) {
-            stroke.points.push(point);
-            changed = true;
-        }
-        if changed {
+        let straightened = stroke.apply_straight(event.modifiers.shift);
+        if stroke.follow(point) || straightened {
             cx.notify();
         }
     }
@@ -751,7 +1102,7 @@ impl EditorView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_stroke.is_none() {
+        if self.release_object(cx) || self.active_stroke.is_none() {
             return;
         }
         let final_point = self
@@ -761,10 +1112,7 @@ impl EditorView {
         if let Some(stroke) = self.active_stroke.as_mut() {
             stroke.apply_straight(straight);
             if let Some(point) = final_point {
-                stroke.pointer = point;
-                if !stroke.straight && stroke.points.last() != Some(&point) {
-                    stroke.points.push(point);
-                }
+                stroke.follow(point);
             }
         }
         self.commit_active_stroke();
@@ -791,49 +1139,22 @@ impl EditorView {
         let Some(stroke) = self.active_stroke.take() else {
             return;
         };
-        let annotation = if stroke.straight {
-            Annotation::Line(LineAnnotation {
-                color: stroke.color,
-                width: stroke.width,
-                start: stroke.points[0],
-                end: stroke.pointer,
-            })
-        } else {
-            Annotation::Pen(PenStroke {
-                color: stroke.color,
-                width: stroke.width,
-                points: stroke.pen_points(),
-            })
-        };
+        let annotation = stroke.annotation();
         if annotation.is_valid() {
-            self.history.record(annotation);
+            self.drawing.add(annotation);
         }
         self.resettle_selection();
     }
 
     fn active_annotation(&self) -> Option<Annotation> {
-        let stroke = self.active_stroke.as_ref()?;
-        Some(if stroke.straight {
-            Annotation::Line(LineAnnotation {
-                color: stroke.color,
-                width: stroke.width,
-                start: stroke.points[0],
-                end: stroke.pointer,
-            })
-        } else {
-            Annotation::Pen(PenStroke {
-                color: stroke.color,
-                width: stroke.width,
-                points: stroke.pen_points(),
-            })
-        })
+        self.active_stroke.as_ref().map(ActiveStroke::annotation)
     }
 
     fn commit_active_text(&mut self, cx: &mut Context<Self>) {
         let Some(active) = self.active_text.take() else {
             return;
         };
-        let text = active.field.into_text();
+        let text = active.text().trim_end().to_string();
         let chars = text.chars().count();
         if !text.trim().is_empty() {
             let annotation = Annotation::Text(TextAnnotation {
@@ -843,7 +1164,7 @@ impl EditorView {
                 text,
             });
             if annotation.is_valid() {
-                self.history.record(annotation);
+                self.drawing.add(annotation);
             }
         }
         qol_runtime::probe!("SHOT_EDIT", "phase=text-commit chars={chars}");
@@ -851,42 +1172,62 @@ impl EditorView {
         cx.notify();
     }
 
-    fn place_text_cursor(
-        &mut self,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(bounds) = self.image_bounds.get() else {
+    fn cancel_active_text(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.active_text.take() else {
             return;
         };
+        let chars = active.text().chars().count();
+        qol_runtime::probe!("SHOT_EDIT", "phase=text-cancel chars={chars}");
+        self.resettle_selection();
+        cx.notify();
+    }
+
+    fn end_text(&mut self, end: TextEnd, cx: &mut Context<Self>) {
+        match end {
+            TextEnd::Commit => self.commit_active_text(cx),
+            TextEnd::Cancel => self.cancel_active_text(cx),
+        }
+        self.set_tool(EditorTool::DEFAULT, cx);
+    }
+
+    fn place_text_cursor(&mut self, line: usize, cursor: usize, cx: &mut Context<Self>) {
         let Some(active) = self.active_text.as_mut() else {
             return;
         };
-        let display_width = bounds.size.width.to_f64() as f32;
-        let display_height = bounds.size.height.to_f64() as f32;
-        let min_dim = display_width.min(display_height);
-        let font_px = (active.size * min_dim).max(1.0);
-        let mut face = gpui::font(qol_theme::font_ui());
-        face.weight = FontWeight(f32::from(qol_theme::text::WEIGHT_REGULAR));
-        let advance = qol_gpui::text::shaped_width(window, "0", face.clone(), font_px).max(1.0);
-        let origin_left = active.origin.x * bounds.size.width.to_f64() as f32;
-        let left = bounds.origin.x.to_f64() as f32 + origin_left;
-        let available = (bounds.size.width.to_f64() as f32 - origin_left).max(1.0);
-        let visible = text_edit::visible_char_count(available, advance);
-        let (view_start, windowed) =
-            text_edit::TextFieldElement::new(&active.field, visible, advance)
-                .with_marks()
-                .measure(|shown| qol_gpui::text::shaped_width(window, shown, face.clone(), font_px))
-                .shown_window();
-        let x = (event.position.x.to_f64() as f32 - left).max(0.0);
-        let cursor = view_start
-            + render::caret_index_in_windowed(&windowed, x, |prefix| {
-                qol_gpui::text::shaped_width(window, prefix, face.clone(), font_px)
-            });
-        active.field.set_cursor(cursor);
-        active.field.clear_selection();
-        cx.stop_propagation();
+        active.focus_line(line, cursor);
+        cx.notify();
+    }
+
+    fn on_text_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        let key = keystroke.key.as_str();
+        match key {
+            "escape" | "esc" => {
+                self.end_text(TextEnd::Cancel, cx);
+                return;
+            }
+            "enter" | "return" if !keystroke.modifiers.shift => {
+                self.end_text(TextEnd::Commit, cx);
+                return;
+            }
+            _ => {}
+        }
+        let Some(active) = self.active_text.as_mut() else {
+            return;
+        };
+        let handled = match key {
+            "enter" | "return" => {
+                active.break_line();
+                true
+            }
+            "backspace" => active.join_previous(),
+            "delete" => active.join_next(),
+            "up" => active.move_line(-1),
+            "down" => active.move_line(1),
+            _ => false,
+        };
+        if !handled {
+            text_edit::apply_edit_key(&mut active.field, keystroke, cx);
+        }
         cx.notify();
     }
 
@@ -896,18 +1237,11 @@ impl EditorView {
         }
         self.commit_active_stroke();
         self.commit_active_text(cx);
+        self.clear_selection();
         self.tool = tool;
         self.output_error = None;
         qol_runtime::probe!("SHOT_EDIT", "phase=tool tool={}", tool.label());
         cx.notify();
-    }
-
-    fn toggle_text_tool(&mut self, cx: &mut Context<Self>) {
-        let tool = match self.tool {
-            EditorTool::Pen => EditorTool::Text,
-            EditorTool::Text => EditorTool::Pen,
-        };
-        self.set_tool(tool, cx);
     }
 
     fn pointer_point(
@@ -1003,13 +1337,13 @@ impl EditorView {
                     || self
                         .active_text
                         .as_ref()
-                        .is_some_and(|active| !active.field.is_empty())
-                    || self.history.can_undo()
+                        .is_some_and(|active| !active.is_empty())
+                    || self.drawing.can_undo()
             }
             EditorControl::Redo => {
                 self.active_stroke.is_none()
                     && self.active_text.is_none()
-                    && self.history.can_redo()
+                    && self.drawing.can_redo()
             }
         }
     }
@@ -1019,13 +1353,14 @@ impl EditorView {
             return;
         }
         self.commit_active_stroke();
+        self.clear_selection();
         let applied = match action {
-            HistoryAction::Undo if self.history.can_undo() => {
-                self.history.undo();
+            HistoryAction::Undo if self.drawing.can_undo() => {
+                self.drawing.undo();
                 true
             }
-            HistoryAction::Redo if self.history.can_redo() => {
-                self.history.redo();
+            HistoryAction::Redo if self.drawing.can_redo() => {
+                self.drawing.redo();
                 true
             }
             HistoryAction::Undo | HistoryAction::Redo => false,
@@ -1036,9 +1371,9 @@ impl EditorView {
             "phase=history action={} result={} annotations={} can_undo={} can_redo={}",
             action.label(),
             if applied { "applied" } else { "empty" },
-            self.history.len(),
-            self.history.can_undo(),
-            self.history.can_redo()
+            self.drawing.annotations().len(),
+            self.drawing.can_undo(),
+            self.drawing.can_redo()
         );
         self.resettle_selection();
         cx.notify();
@@ -1121,13 +1456,13 @@ impl EditorView {
 
     fn can_replace_document(&self) -> bool {
         self.output_pending.is_none()
-            && !self.history.can_undo()
-            && !self.history.can_redo()
+            && !self.drawing.can_undo()
+            && !self.drawing.can_redo()
             && self.active_stroke.is_none()
             && self
                 .active_text
                 .as_ref()
-                .is_none_or(|active| active.field.text().trim().is_empty())
+                .is_none_or(|active| active.text().trim().is_empty())
     }
 
     fn replace_document(
@@ -1141,10 +1476,11 @@ impl EditorView {
         let previous = std::mem::replace(&mut self.document, document);
         let _ = window.drop_image(previous.image);
         self.document_generation = self.document_generation.wrapping_add(1);
-        self.history = UndoHistory::new();
+        self.drawing = Drawing::default();
+        self.clear_selection();
         self.active_stroke = None;
         self.active_text = None;
-        self.tool = EditorTool::Pen;
+        self.tool = EditorTool::DEFAULT;
         self.pen_width = PenWidth::Medium;
         self.pen_color = qol_gpui::kit::kit().palette.danger;
         self.selected = PRIMARY_CONTROL;
@@ -1163,7 +1499,8 @@ impl EditorView {
         }
         self.commit_active_stroke();
         self.commit_active_text(cx);
-        if output == EditorOutput::Save && self.history.is_empty() {
+        self.release_object(cx);
+        if output == EditorOutput::Save && self.drawing.annotations().is_empty() {
             self.close(cx);
             return;
         }
@@ -1173,7 +1510,7 @@ impl EditorView {
         self.output_pending = Some(output);
         self.output_error = None;
         let path = self.document.path.clone();
-        let annotations = self.history.applied().to_vec();
+        let annotations = self.drawing.annotations().to_vec();
         let annotation_count = annotations.len();
         let action = output.trace_label();
         qol_runtime::probe!(
@@ -1289,17 +1626,23 @@ impl EditorView {
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_text.is_some() {
-            if matches!(event.keystroke.key.as_str(), "escape" | "enter" | "return") {
-                self.commit_active_text(cx);
-                cx.stop_propagation();
-                return;
-            }
-            if let Some(active) = self.active_text.as_mut() {
-                text_edit::apply_edit_key(&mut active.field, &event.keystroke, cx);
-            }
+            self.on_text_key(&event.keystroke, cx);
             cx.stop_propagation();
-            cx.notify();
             return;
+        }
+        if self.selected_object.is_some() && !event.keystroke.modifiers.modified() {
+            match event.keystroke.key.as_str() {
+                "escape" | "esc" => {
+                    self.clear_selection();
+                    cx.notify();
+                    return;
+                }
+                "delete" | "backspace" => {
+                    self.delete_selected(cx);
+                    return;
+                }
+                _ => {}
+            }
         }
         if let Some(shortcut) =
             editor_shortcut(event.keystroke.key.as_str(), event.keystroke.modifiers)
@@ -1337,7 +1680,7 @@ impl EditorView {
             EditorCommand::Pin => self.finish(EditorOutput::Pin, window, cx),
             EditorCommand::Hue => self.open_color_wheel(window, cx),
             EditorCommand::Width => self.cycle_pen_width(cx),
-            EditorCommand::Text => self.toggle_text_tool(cx),
+            EditorCommand::Tool(tool) => self.set_tool(tool, cx),
         }
     }
 }
@@ -1385,11 +1728,14 @@ fn editor_command_for_key(key: &str) -> Option<EditorCommand> {
 #[cfg(test)]
 mod tests {
     use super::{
-        editor_controls, editor_shortcut, perform_edit_action, ActiveStroke, EditorControl,
-        EditorOutput, EditorShortcut, HistoryAction, PenWidth,
+        editor_command_for_key, editor_controls, editor_shortcut, perform_edit_action,
+        ActiveStroke, ActiveText, DragKind, EditorCommand, EditorControl, EditorOutput,
+        EditorShortcut, EditorTool, HistoryAction, ObjectDrag, PenWidth, EDITOR_KEY_ROWS,
     };
     use crate::capture::actions::ShotAction;
-    use crate::capture::annotation::{Annotation, NormalizedPoint, PenStroke, TextAnnotation};
+    use crate::capture::annotation::{
+        Annotation, LineAnnotation, NormalizedPoint, PenStroke, TextAnnotation,
+    };
     use crate::config::CopyCommand;
     use gpui::Modifiers;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1414,6 +1760,167 @@ mod tests {
             stroke.pen_points(),
             vec![start, end, NormalizedPoint { x: 0.9, y: 0.6 }]
         );
+    }
+
+    #[test]
+    fn a_stroke_previews_and_commits_as_the_same_annotation() {
+        let start = NormalizedPoint { x: 0.1, y: 0.2 };
+        let middle = NormalizedPoint { x: 0.4, y: 0.3 };
+        let end = NormalizedPoint { x: 0.8, y: 0.7 };
+        let mut stroke = ActiveStroke {
+            color: 0xff0000,
+            width: 0.01,
+            points: vec![start],
+            pointer: start,
+            straight: false,
+        };
+        assert!(stroke.follow(middle));
+        assert!(!stroke.follow(middle));
+        assert!(stroke.follow(end));
+        assert_eq!(
+            stroke.annotation(),
+            Annotation::Pen(PenStroke {
+                color: 0xff0000,
+                width: 0.01,
+                points: vec![start, middle, end],
+            })
+        );
+        stroke.apply_straight(true);
+        assert!(stroke.follow(middle));
+        assert!(!stroke.follow(middle));
+        assert_eq!(
+            stroke.annotation(),
+            Annotation::Line(LineAnnotation {
+                color: 0xff0000,
+                width: 0.01,
+                start,
+                end: middle,
+            })
+        );
+    }
+
+    fn typed(text: &str) -> ActiveText {
+        let mut active = ActiveText::new(NormalizedPoint { x: 0.0, y: 0.0 }, 0xff0000, 0.1);
+        active.field.insert_str(text);
+        active
+    }
+
+    #[test]
+    fn shift_enter_splits_the_line_at_the_caret_and_backspace_joins_it_again() {
+        let mut active = typed("helloworld");
+        active.field.set_cursor(5);
+        active.break_line();
+        assert_eq!(active.text(), "hello\nworld");
+        assert_eq!((active.field_line(), active.field.cursor()), (1, 0));
+        assert!(active.join_previous());
+        assert_eq!(active.text(), "helloworld");
+        assert_eq!((active.field_line(), active.field.cursor()), (0, 5));
+        assert!(!active.join_previous());
+    }
+
+    #[test]
+    fn up_and_down_keep_the_column_and_delete_at_the_end_joins_the_next_line() {
+        let mut active = typed("first");
+        active.break_line();
+        active.field.insert_str("second line");
+        active.break_line();
+        active.field.insert_str("ab");
+        assert_eq!(active.text(), "first\nsecond line\nab");
+        assert!(active.move_line(-1));
+        assert_eq!((active.field_line(), active.field.cursor()), (1, 2));
+        assert!(active.move_line(-1));
+        assert_eq!((active.field_line(), active.field.cursor()), (0, 2));
+        assert!(!active.move_line(-1));
+        active.focus_line(2, 9);
+        assert_eq!((active.field_line(), active.field.cursor()), (2, 2));
+        assert!(!active.move_line(1));
+        active.focus_line(0, 5);
+        assert!(active.join_next());
+        assert_eq!(active.text(), "firstsecond line\nab");
+        assert_eq!((active.field_line(), active.field.cursor()), (0, 5));
+        assert!(!active.is_empty());
+    }
+
+    #[test]
+    fn a_drag_moves_by_the_pointer_and_scales_from_the_far_corner() {
+        let original = Annotation::Line(LineAnnotation {
+            color: 0xff0000,
+            width: 0.01,
+            start: NormalizedPoint { x: 0.2, y: 0.2 },
+            end: NormalizedPoint { x: 0.4, y: 0.4 },
+        });
+        let mut drag = ObjectDrag {
+            index: 0,
+            original: original.clone(),
+            grab: NormalizedPoint { x: 0.3, y: 0.3 },
+            kind: DragKind::Move,
+            transform: None,
+        };
+        assert_eq!(drag.annotation(), original);
+        assert!(drag.follow(NormalizedPoint { x: 0.5, y: 0.3 }, (100.0, 100.0)));
+        assert!(!drag.follow(NormalizedPoint { x: 0.5, y: 0.3 }, (100.0, 100.0)));
+        let Annotation::Line(moved) = drag.annotation() else {
+            panic!("a line stays a line");
+        };
+        assert!((moved.start.x - 0.4).abs() < 1e-6 && (moved.start.y - 0.2).abs() < 1e-6);
+        let mut drag = ObjectDrag {
+            kind: DragKind::Scale {
+                anchor: NormalizedPoint { x: 0.2, y: 0.2 },
+                corner: NormalizedPoint { x: 0.4, y: 0.4 },
+            },
+            transform: None,
+            ..drag
+        };
+        drag.follow(NormalizedPoint { x: 0.6, y: 0.6 }, (100.0, 100.0));
+        let Annotation::Line(scaled) = drag.annotation() else {
+            panic!("a line stays a line");
+        };
+        assert!((scaled.end.x - 0.6).abs() < 1e-5 && (scaled.width - 0.02).abs() < 1e-6);
+        assert_eq!(scaled.start, NormalizedPoint { x: 0.2, y: 0.2 });
+    }
+
+    #[test]
+    fn v_d_and_t_each_pick_one_tool() {
+        for (key, tool) in [
+            ("v", EditorTool::Select),
+            ("d", EditorTool::Pen),
+            ("t", EditorTool::Text),
+        ] {
+            assert_eq!(editor_command_for_key(key), Some(EditorCommand::Tool(tool)));
+        }
+        for tool in EditorTool::ALL {
+            let bound = EDITOR_KEY_ROWS
+                .iter()
+                .flat_map(|row| row.bindings.iter())
+                .filter(|binding| binding.1 == EditorCommand::Tool(tool))
+                .count();
+            assert_eq!(bound, 1, "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn no_editor_key_does_two_things() {
+        let keys: Vec<&str> = EDITOR_KEY_ROWS
+            .iter()
+            .flat_map(|row| row.bindings.iter())
+            .map(|binding| binding.0)
+            .collect();
+        for (index, key) in keys.iter().enumerate() {
+            assert!(!keys[index + 1..].contains(key), "{key} is bound twice");
+            let accel = key.chars().next().filter(|_| key.chars().count() == 1);
+            for action in ShotAction::ALL {
+                assert_ne!(accel, Some(action.accel()), "{key} is also {action:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_editor_opens_on_select_and_a_click_off_typed_text_returns_to_it() {
+        assert_eq!(EditorTool::DEFAULT, EditorTool::Select);
+        for tool in EditorTool::ALL {
+            assert_eq!(tool.for_canvas_press(true), EditorTool::Select, "{tool:?}");
+            assert_eq!(tool.for_canvas_press(false), tool, "{tool:?}");
+        }
     }
 
     #[test]

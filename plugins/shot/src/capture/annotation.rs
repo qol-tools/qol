@@ -142,7 +142,7 @@ fn apply_line(
     }
 }
 
-fn distance_to_segment(point: (f32, f32), start: (f32, f32), end: (f32, f32)) -> f32 {
+pub(crate) fn distance_to_segment(point: (f32, f32), start: (f32, f32), end: (f32, f32)) -> f32 {
     let dx = end.0 - start.0;
     let dy = end.1 - start.1;
     let length_squared = dx * dx + dy * dy;

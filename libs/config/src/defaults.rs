@@ -10,11 +10,12 @@ pub fn defaults_json_from_contract(contract: &str) -> Result<Value, Vec<Validati
 }
 
 pub fn defaults_json_from_spec(spec: &ConfigSpec) -> Result<Value, Vec<ValidationError>> {
-    let errors = validate_spec_collect(spec);
+    let upgraded = crate::validation::upgrade_retired_variants(spec);
+    let errors = validate_spec_collect(&upgraded);
     if !errors.is_empty() {
         return Err(errors);
     }
-    collect_defaults(spec)
+    collect_defaults(&upgraded)
 }
 
 fn collect_defaults(spec: &ConfigSpec) -> Result<Value, Vec<ValidationError>> {
