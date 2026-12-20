@@ -120,12 +120,21 @@ enum EditorTool {
 
 impl EditorTool {
     const ALL: [Self; 3] = [Self::Select, Self::Pen, Self::Text];
+    const DEFAULT: Self = Self::Select;
 
     fn label(self) -> &'static str {
         match self {
             Self::Select => "Select",
-            Self::Pen => "Pen",
+            Self::Pen => "Draw",
             Self::Text => "Text",
+        }
+    }
+
+    fn for_canvas_press(self, text_open: bool) -> Self {
+        if text_open {
+            Self::DEFAULT
+        } else {
+            self
         }
     }
 }
@@ -497,6 +506,12 @@ fn editor_controls(default_copy_action: CopyCommand) -> [EditorControl; CONTROL_
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextEnd {
+    Commit,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EditorCommand {
     Close,
     MovePrevious,
@@ -508,8 +523,7 @@ enum EditorCommand {
     Pin,
     Hue,
     Width,
-    Select,
-    Text,
+    Tool(EditorTool),
 }
 
 #[derive(Clone, Copy)]
@@ -574,21 +588,30 @@ pub(crate) const EDITOR_KEY_ROWS: &[EditorKeyRow] = &[
     },
     EditorKeyRow {
         hint: Some(EditorHint {
-            key: Key::letter('t'),
-            label: "text",
-            priority: 2,
-            pinned: false,
-        }),
-        bindings: &[("t", EditorCommand::Text)],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
             key: Key::letter('v'),
             label: "select",
             priority: 2,
             pinned: false,
         }),
-        bindings: &[("v", EditorCommand::Select)],
+        bindings: &[("v", EditorCommand::Tool(EditorTool::Select))],
+    },
+    EditorKeyRow {
+        hint: Some(EditorHint {
+            key: Key::letter('d'),
+            label: "draw",
+            priority: 2,
+            pinned: false,
+        }),
+        bindings: &[("d", EditorCommand::Tool(EditorTool::Pen))],
+    },
+    EditorKeyRow {
+        hint: Some(EditorHint {
+            key: Key::letter('t'),
+            label: "text",
+            priority: 2,
+            pinned: false,
+        }),
+        bindings: &[("t", EditorCommand::Tool(EditorTool::Text))],
     },
     EditorKeyRow {
         hint: Some(EditorHint {
@@ -616,15 +639,6 @@ pub(crate) const EDITOR_KEY_ROWS: &[EditorKeyRow] = &[
             pinned: false,
         }),
         bindings: &[("i", EditorCommand::Pin)],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::DRAG,
-            label: "draw",
-            priority: 0,
-            pinned: false,
-        }),
-        bindings: &[],
     },
     EditorKeyRow {
         hint: Some(EditorHint {
@@ -838,7 +852,7 @@ impl EditorView {
             active_text: None,
             pen_color: qol_gpui::kit::kit().palette.danger,
             pen_width: PenWidth::Medium,
-            tool: EditorTool::Pen,
+            tool: EditorTool::DEFAULT,
             controls: editor_controls(default_copy_action),
             default_copy_action,
             selected: PRIMARY_CONTROL,
@@ -861,7 +875,11 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.tool {
+        let text_open = self.active_text.is_some();
+        if text_open {
+            self.end_text(TextEnd::Commit, cx);
+        }
+        match self.tool.for_canvas_press(text_open) {
             EditorTool::Select => self.begin_object_press(event, cx),
             EditorTool::Pen => self.begin_stroke(event, window, cx),
             EditorTool::Text => self.begin_text(event, cx),
@@ -1043,7 +1061,6 @@ impl EditorView {
         if self.output_pending.is_some() {
             return;
         }
-        self.commit_active_text(cx);
         let Some((origin, min_dim)) = self.pointer_point(event.position, false) else {
             return;
         };
@@ -1165,6 +1182,14 @@ impl EditorView {
         cx.notify();
     }
 
+    fn end_text(&mut self, end: TextEnd, cx: &mut Context<Self>) {
+        match end {
+            TextEnd::Commit => self.commit_active_text(cx),
+            TextEnd::Cancel => self.cancel_active_text(cx),
+        }
+        self.set_tool(EditorTool::DEFAULT, cx);
+    }
+
     fn place_text_cursor(&mut self, line: usize, cursor: usize, cx: &mut Context<Self>) {
         let Some(active) = self.active_text.as_mut() else {
             return;
@@ -1177,11 +1202,11 @@ impl EditorView {
         let key = keystroke.key.as_str();
         match key {
             "escape" | "esc" => {
-                self.cancel_active_text(cx);
+                self.end_text(TextEnd::Cancel, cx);
                 return;
             }
             "enter" | "return" if !keystroke.modifiers.shift => {
-                self.commit_active_text(cx);
+                self.end_text(TextEnd::Commit, cx);
                 return;
             }
             _ => {}
@@ -1217,14 +1242,6 @@ impl EditorView {
         self.output_error = None;
         qol_runtime::probe!("SHOT_EDIT", "phase=tool tool={}", tool.label());
         cx.notify();
-    }
-
-    fn toggle_text_tool(&mut self, cx: &mut Context<Self>) {
-        let tool = match self.tool {
-            EditorTool::Select | EditorTool::Pen => EditorTool::Text,
-            EditorTool::Text => EditorTool::Pen,
-        };
-        self.set_tool(tool, cx);
     }
 
     fn pointer_point(
@@ -1463,7 +1480,7 @@ impl EditorView {
         self.clear_selection();
         self.active_stroke = None;
         self.active_text = None;
-        self.tool = EditorTool::Pen;
+        self.tool = EditorTool::DEFAULT;
         self.pen_width = PenWidth::Medium;
         self.pen_color = qol_gpui::kit::kit().palette.danger;
         self.selected = PRIMARY_CONTROL;
@@ -1663,8 +1680,7 @@ impl EditorView {
             EditorCommand::Pin => self.finish(EditorOutput::Pin, window, cx),
             EditorCommand::Hue => self.open_color_wheel(window, cx),
             EditorCommand::Width => self.cycle_pen_width(cx),
-            EditorCommand::Select => self.set_tool(EditorTool::Select, cx),
-            EditorCommand::Text => self.toggle_text_tool(cx),
+            EditorCommand::Tool(tool) => self.set_tool(tool, cx),
         }
     }
 }
@@ -1712,8 +1728,9 @@ fn editor_command_for_key(key: &str) -> Option<EditorCommand> {
 #[cfg(test)]
 mod tests {
     use super::{
-        editor_controls, editor_shortcut, perform_edit_action, ActiveStroke, ActiveText, DragKind,
-        EditorControl, EditorOutput, EditorShortcut, HistoryAction, ObjectDrag, PenWidth,
+        editor_command_for_key, editor_controls, editor_shortcut, perform_edit_action,
+        ActiveStroke, ActiveText, DragKind, EditorCommand, EditorControl, EditorOutput,
+        EditorShortcut, EditorTool, HistoryAction, ObjectDrag, PenWidth, EDITOR_KEY_ROWS,
     };
     use crate::capture::actions::ShotAction;
     use crate::capture::annotation::{
@@ -1860,6 +1877,50 @@ mod tests {
         };
         assert!((scaled.end.x - 0.6).abs() < 1e-5 && (scaled.width - 0.02).abs() < 1e-6);
         assert_eq!(scaled.start, NormalizedPoint { x: 0.2, y: 0.2 });
+    }
+
+    #[test]
+    fn v_d_and_t_each_pick_one_tool() {
+        for (key, tool) in [
+            ("v", EditorTool::Select),
+            ("d", EditorTool::Pen),
+            ("t", EditorTool::Text),
+        ] {
+            assert_eq!(editor_command_for_key(key), Some(EditorCommand::Tool(tool)));
+        }
+        for tool in EditorTool::ALL {
+            let bound = EDITOR_KEY_ROWS
+                .iter()
+                .flat_map(|row| row.bindings.iter())
+                .filter(|binding| binding.1 == EditorCommand::Tool(tool))
+                .count();
+            assert_eq!(bound, 1, "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn no_editor_key_does_two_things() {
+        let keys: Vec<&str> = EDITOR_KEY_ROWS
+            .iter()
+            .flat_map(|row| row.bindings.iter())
+            .map(|binding| binding.0)
+            .collect();
+        for (index, key) in keys.iter().enumerate() {
+            assert!(!keys[index + 1..].contains(key), "{key} is bound twice");
+            let accel = key.chars().next().filter(|_| key.chars().count() == 1);
+            for action in ShotAction::ALL {
+                assert_ne!(accel, Some(action.accel()), "{key} is also {action:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_editor_opens_on_select_and_a_click_off_typed_text_returns_to_it() {
+        assert_eq!(EditorTool::DEFAULT, EditorTool::Select);
+        for tool in EditorTool::ALL {
+            assert_eq!(tool.for_canvas_press(true), EditorTool::Select, "{tool:?}");
+            assert_eq!(tool.for_canvas_press(false), tool, "{tool:?}");
+        }
     }
 
     #[test]
