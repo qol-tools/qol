@@ -42,6 +42,7 @@ const PRIMARY_CONTROL: usize = 3;
 
 pub(crate) struct EditorDocument {
     path: PathBuf,
+    area: Option<crate::Rect>,
     image: Arc<RenderImage>,
     width: u32,
     height: u32,
@@ -550,11 +551,16 @@ std::thread_local! {
     static OPEN_EDITOR: RefCell<Option<OpenedSurface<EditorView>>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn load(path: PathBuf, quit_on_close: bool) -> Result<EditorDocument> {
+pub(crate) fn load(
+    path: PathBuf,
+    area: Option<crate::Rect>,
+    quit_on_close: bool,
+) -> Result<EditorDocument> {
     let decoded = decode_file(&path, None)
         .with_context(|| format!("failed to decode screenshot: {}", path.display()))?;
     Ok(EditorDocument {
         path,
+        area,
         image: decoded.image,
         width: decoded.width,
         height: decoded.height,
@@ -577,6 +583,7 @@ pub(crate) enum EditorOpen {
 /// window; `true` means the editor took over.
 pub(crate) async fn open_from(
     path: PathBuf,
+    area: Option<crate::Rect>,
     file_ready: CaptureFileReady,
     quit_on_close: bool,
     tracker: MonitorTracker,
@@ -587,7 +594,7 @@ pub(crate) async fn open_from(
     let loaded = cx
         .background_spawn(async move {
             file_ready.wait()?;
-            load(document_path, quit_on_close)
+            load(document_path, area, quit_on_close)
         })
         .await;
     let document = match loaded {
@@ -1441,6 +1448,7 @@ impl EditorView {
             ),
             file_ready: CaptureFileReady::ready(),
             started_at: Instant::now(),
+            area: self.document.area,
         };
         let dismiss = if self.document.quit_on_close {
             PinnedDismiss::Quit

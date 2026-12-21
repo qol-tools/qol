@@ -381,23 +381,17 @@ fn park_ghost(title: &str, window: &mut Window, origin: Point<Pixels>) {
     qol_gpui::popup_window::restore_composite(title);
 }
 
-pub(crate) fn fresh_cursor_token(
+pub(crate) fn capture_window_token(
     tracker: &MonitorTracker,
     logical_size: Size<Pixels>,
-) -> Result<CursorWindowPlacement, CursorAnchorError> {
-    let anchor = tracker.cursor_anchor()?;
-    Ok(cursor_window_placement(anchor, logical_size))
-}
-
-fn lean_over_area(
-    token: CursorWindowPlacement,
     area: Option<crate::Rect>,
-) -> CursorWindowPlacement {
+) -> Result<CursorWindowPlacement, CursorAnchorError> {
+    let token = cursor_window_placement(tracker.cursor_anchor()?, logical_size);
     let Some(area) = area else {
-        return token;
+        return Ok(token);
     };
     let lean = CursorLean::toward(token.anchor().native_cursor(), area_center(area));
-    token.leaning(lean)
+    Ok(token.leaning(lean))
 }
 
 fn area_center(area: crate::Rect) -> (f32, f32) {
@@ -442,15 +436,14 @@ pub fn show_capture(
     capture: PreviewCapture,
     cx: &mut App,
 ) -> Result<()> {
-    let area = capture.area;
     let content = GhostContent::from_capture(capture)?;
     let (win_w, win_h) = window_dims(
         content.thumb.0,
         content.thumb.1,
         control_count(ControlSurface::Preview),
     );
-    let token = match fresh_cursor_token(tracker, size(px(win_w), px(win_h))) {
-        Ok(token) => lean_over_area(token, area),
+    let token = match capture_window_token(tracker, size(px(win_w), px(win_h)), content.area) {
+        Ok(token) => token,
         Err(error) => {
             qol_runtime::probe!("SHOT_PREVIEW_PLACE", "result=anchor-failed reason={error}");
             return Err(anyhow::anyhow!("preview cursor anchor failed: {error}"));
@@ -481,6 +474,7 @@ struct GhostContent {
     started_at: Instant,
     ready: bool,
     saved_completion: Option<crate::capture::completion::PreviewCompletion>,
+    area: Option<crate::Rect>,
 }
 
 impl GhostContent {
@@ -494,6 +488,7 @@ impl GhostContent {
             started_at: Instant::now(),
             ready: false,
             saved_completion: None,
+            area: None,
         }
     }
 
@@ -522,6 +517,7 @@ impl GhostContent {
             started_at: capture.started_at,
             ready: true,
             saved_completion: capture.completion,
+            area: capture.area,
         })
     }
 }
@@ -733,7 +729,7 @@ fn open_quit_window(
     let seq = PREVIEW_SEQ.fetch_add(1, Ordering::Relaxed);
     let title = format!("qol-shot-preview-{}-{seq}", std::process::id());
     let tracker = MonitorTracker::start(cx);
-    let token = match fresh_cursor_token(&tracker, size(px(win_w), px(win_h))) {
+    let token = match capture_window_token(&tracker, size(px(win_w), px(win_h)), None) {
         Ok(token) => token,
         Err(error) => {
             qol_runtime::probe!("SHOT_PREVIEW_PLACE", "result=anchor-failed reason={error}");
@@ -755,6 +751,7 @@ fn open_quit_window(
         started_at: Instant::now(),
         ready: true,
         saved_completion,
+        area: None,
     };
     let window_title = title.clone();
     let opened = cx.open_window(options, move |window, cx| {
@@ -866,6 +863,7 @@ pub struct PreviewView {
     dismiss_sub: Option<DismissSub>,
     default_copy_action: CopyCommand,
     saved_completion: Option<crate::capture::completion::PreviewCompletion>,
+    area: Option<crate::Rect>,
     action_pending: bool,
     scheduled_reveal_seq: Option<u64>,
     pending_reveal: Option<PreviewReveal>,
@@ -944,6 +942,7 @@ impl PreviewView {
             dismiss_sub: None,
             default_copy_action: crate::config::load().shortcuts.copy_command,
             saved_completion: content.saved_completion,
+            area: content.area,
             action_pending: false,
             scheduled_reveal_seq: None,
             pending_reveal: None,
@@ -980,6 +979,7 @@ impl PreviewView {
         self.blur_guard_until = Instant::now() + BLUR_GUARD;
         self.default_copy_action = crate::config::load().shortcuts.copy_command;
         self.saved_completion = content.saved_completion;
+        self.area = content.area;
         self.action_pending = false;
         self.scheduled_reveal_seq = None;
         self.pending_reveal = Some(reveal);
@@ -1129,6 +1129,7 @@ impl PreviewView {
         self.file_start.start();
         let file_ready = self.file_ready.clone();
         let path = self.path.clone();
+        let area = self.area;
         let seq = self.seq;
         let quit_on_close = self.mode == DismissMode::Quit;
         let tracker = MonitorTracker::start(cx);
@@ -1139,6 +1140,7 @@ impl PreviewView {
         cx.spawn(async move |_view, cx| {
             let opened = crate::ui::editor::open_from(
                 path,
+                area,
                 file_ready,
                 quit_on_close,
                 tracker,
@@ -1186,6 +1188,7 @@ impl PreviewView {
             size: self.thumb,
             file_ready: self.file_ready.clone(),
             started_at,
+            area: self.area,
         };
         let pin_mode = match self.mode {
             DismissMode::Quit => "quit",
