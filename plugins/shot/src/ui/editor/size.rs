@@ -1,10 +1,7 @@
-use gpui::{Context, Div, Keystroke, ParentElement, SharedString, Styled};
+use gpui::{Context, Div, Keystroke, Styled};
 use qol_gpui::keymap::Command;
-use qol_gpui::kit::kit;
-use qol_gpui::settings_panel::components::RowGround;
 use qol_gpui::settings_panel::number_slider::{
-    compact_track, edit_key, EditAnswer, NumberEdit, NumberRelease, NumberSlider, NumberSpec,
-    Scrub, SliderField,
+    CompactField, CompactSlider, NumberSpec, SliderChange,
 };
 
 use super::keys::EditorCommand;
@@ -90,11 +87,6 @@ pub(super) struct SizeTarget {
     pub(super) object: Option<usize>,
 }
 
-pub(super) struct SizeEdit {
-    target: SizeTarget,
-    edit: NumberEdit,
-}
-
 impl EditorView {
     pub(super) fn size_target(&self) -> Option<SizeTarget> {
         if let Some(index) = self.selected_object {
@@ -130,25 +122,18 @@ impl EditorView {
             .unwrap_or_else(|| self.kind_px(target.kind))
     }
 
-    fn size_number(&self) -> Option<NumberSpec> {
-        let target = self.size_target()?;
-        let value = self.size_preview.unwrap_or_else(|| self.target_px(target));
-        Some(target.kind.range().number(value))
-    }
-
-    fn size_edit(&self) -> Option<&NumberEdit> {
-        self.size_edit
-            .as_ref()
-            .filter(|open| Some(open.target) == self.size_target())
-            .map(|open| &open.edit)
+    fn size_number(&self) -> NumberSpec {
+        match self.size_target() {
+            Some(target) => target.kind.range().number(self.target_px(target)),
+            None => STROKE_SIZE.number(self.stroke_px),
+        }
     }
 
     pub(super) fn sizing(&self) -> bool {
-        self.size_edit().is_some()
+        self.size_slider.editing(&self.size_target())
     }
 
     pub(super) fn apply_size(&mut self, value: f32, cx: &mut Context<Self>) {
-        self.size_preview = None;
         let Some(target) = self.size_target() else {
             return;
         };
@@ -196,153 +181,73 @@ impl EditorView {
         self.apply_size(current + steps * range.step, cx);
     }
 
-    fn begin_size_edit(&mut self) {
-        self.size_edit = self
-            .size_target()
-            .zip(self.size_number())
-            .map(|(target, number)| SizeEdit {
-                target,
-                edit: NumberEdit::begin(number.value),
-            });
-    }
-
     pub(super) fn commit_size_edit(&mut self, cx: &mut Context<Self>) {
-        let number = self.size_number();
-        let Some(open) = self.size_edit.take() else {
-            return;
-        };
-        if Some(open.target) != self.size_target() {
-            cx.notify();
+        if !self.sizing() {
             return;
         }
-        match number.and_then(|number| open.edit.value(&number)) {
+        let target = self.size_target();
+        let number = self.size_number();
+        match self.size_slider.commit(&target, &number) {
             Some(value) => self.apply_size(value as f32, cx),
             None => cx.notify(),
         }
     }
 
     pub(super) fn size_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
-        if !self.sizing() {
-            self.size_edit = None;
-            return false;
-        }
-        let (Some(number), Some(open)) = (self.size_number(), self.size_edit.as_mut()) else {
-            return false;
-        };
-        let answer = edit_key(
-            &mut open.edit,
+        let target = self.size_target();
+        let number = self.size_number();
+        let open = self.size_slider.editing(&target);
+        let answer = self.size_slider.key(
+            &target,
             &keystroke.key,
             keystroke.key_char.as_deref(),
             keystroke.modifiers.shift,
             &number,
         );
-        match answer {
-            EditAnswer::Typing { changed } => {
-                if changed {
-                    self.size_slider.glow((), size_slider, cx);
-                }
-                cx.notify();
-                true
-            }
-            EditAnswer::Restore => {
-                self.size_edit = None;
-                cx.notify();
-                true
-            }
-            EditAnswer::Apply(value) | EditAnswer::Leave(value) => {
-                self.size_edit = None;
-                match value {
-                    Some(value) => self.apply_size(value as f32, cx),
-                    None => cx.notify(),
-                }
-                matches!(answer, EditAnswer::Apply(_))
-            }
+        if !open {
+            return false;
         }
+        match answer.commit {
+            Some(value) => self.apply_size(value as f32, cx),
+            None => cx.notify(),
+        }
+        answer.held
     }
 
     pub(super) fn preview_size(&self, annotations: &mut [Annotation]) {
-        let (Some(value), Some(target), Some(min_dim)) =
-            (self.size_preview, self.size_target(), self.image_min_dim())
-        else {
+        let (Some(value), Some(target), Some(min_dim)) = (
+            self.size_slider.preview(),
+            self.size_target(),
+            self.image_min_dim(),
+        ) else {
             return;
         };
         let Some(slot) = target.object.and_then(|index| annotations.get_mut(index)) else {
             return;
         };
-        let value = target.kind.range().settle(value);
+        let value = target.kind.range().settle(value as f32);
         *slot = objects::resized(slot, value / min_dim);
     }
 }
 
-fn size_slider(view: &mut EditorView) -> &mut NumberSlider<()> {
+fn size_slider(view: &mut EditorView) -> &mut CompactSlider<Option<SizeTarget>> {
     &mut view.size_slider
 }
 
-fn size_drag(view: &mut EditorView) -> &mut Option<()> {
-    &mut view.size_drag
-}
-
-fn scrub(view: &mut EditorView, fraction: f32, coarse: bool, cx: &mut Context<EditorView>) {
-    let Some(number) = view.size_number() else {
-        return;
-    };
-    let Some((scrub, value)) = view.size_slider.drag((), fraction, coarse, &number) else {
-        return;
-    };
-    if scrub == Scrub::Began {
-        view.size_edit = None;
+fn size_changed(view: &mut EditorView, change: SliderChange, cx: &mut Context<EditorView>) {
+    if let SliderChange::Commit(value) = change {
+        view.apply_size(value as f32, cx);
     }
-    view.size_preview = Some(value as f32);
-    cx.notify();
-}
-
-fn release(view: &mut EditorView, cx: &mut Context<EditorView>) {
-    let editing = view.sizing();
-    match view.size_slider.release(0, 0, editing) {
-        NumberRelease::Finish => {
-            view.size_slider.take_drag_start();
-            if let Some(value) = view.size_preview {
-                view.apply_size(value, cx);
-            }
-        }
-        NumberRelease::Edit { begin, .. } => {
-            if begin {
-                view.begin_size_edit();
-            }
-        }
-    }
-    cx.notify();
 }
 
 pub(super) fn render(view: &EditorView, cx: &mut Context<EditorView>) -> Div {
-    let number = view
-        .size_number()
-        .unwrap_or_else(|| STROKE_SIZE.number(view.stroke_px));
-    let interact = move |field: Div| {
-        field.child(compact_track(
-            cx,
-            (),
-            "shot-editor-size",
-            size_drag,
-            size_slider,
-            scrub,
-            release,
-        ))
-    };
-    let slider = view.size_slider.compact(
-        SliderField {
-            key: (),
-            number,
-            edit: view.size_edit(),
-            dragging: view.size_drag.is_some(),
-            unit: Some(SharedString::from("px")),
-            zero: None,
-            stops: None,
-        },
-        interact,
-        RowGround::Pane,
-        kit(),
-    );
+    let target = view.size_target();
+    let field = CompactField::new("shot-editor-size", target, view.size_number())
+        .unit("px")
+        .typing(target.is_some());
+    let slider = view
+        .size_slider
+        .render(field, size_slider, size_changed, cx);
     if EditorCommand::Larger.enabled(&view.mode()) {
         slider
     } else {

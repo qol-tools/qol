@@ -19,9 +19,7 @@ use qol_gpui::settings_panel::components::{
     SettingsQuestion, SettingsRow, SettingsTextField, SettingsTile, SettingsToggle,
     SettingsValueTone, SettingsWell, TileArt,
 };
-use qol_gpui::settings_panel::number_slider::{
-    compact_track, NumberRelease, NumberSlider, Scrub, SliderField,
-};
+use qol_gpui::settings_panel::number_slider::{CompactField, CompactSlider, SliderChange};
 use qol_gpui::settings_panel::{
     adjacent_visible_row, escape_step, intent, settings_list, settings_rows, wrapping_visible_row,
     CustomHints, CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier,
@@ -119,8 +117,7 @@ pub(super) struct NativeToolsView {
     closing: Option<(Mode, String)>,
     editor_text: TextField,
     editor_text_key: Option<(usize, ShortcutActionKind, bool)>,
-    hold_slider: NumberSlider<usize>,
-    hold_drag: Option<usize>,
+    hold: CompactSlider,
     shortcuts: Vec<Shortcut>,
     hotkeys: Vec<HotkeyBinding>,
     plugins: Vec<PluginOption>,
@@ -168,8 +165,7 @@ impl NativeToolsView {
             closing: None,
             editor_text: TextField::new(),
             editor_text_key: None,
-            hold_slider: NumberSlider::default(),
-            hold_drag: None,
+            hold: CompactSlider::default(),
             shortcuts: Vec::new(),
             hotkeys: Vec::new(),
             plugins: Vec::new(),
@@ -287,7 +283,7 @@ impl NativeToolsView {
         });
         self.mode = mode;
         self.editor_text_key = None;
-        self.drop_hold_slider();
+        self.hold.cancel();
         self.editor_step = self.editor_step.wrapping_add(1);
         self.editor_motion = Some(deck::Motion::Push);
         self.marks.push(self.list_mark());
@@ -325,7 +321,7 @@ impl NativeToolsView {
         self.question_closing = None;
         self.marks.clear();
         self.editor_text_key = None;
-        self.drop_hold_slider();
+        self.hold.cancel();
         let leaving = std::mem::replace(&mut self.mode, Mode::List);
         if matches!(leaving, Mode::List) {
             return;
@@ -832,7 +828,7 @@ impl NativeToolsView {
         let key = event.keystroke.key.as_str();
         if modifier_is_secondary(&event.keystroke.modifiers) && matches!(key, "enter" | "return") {
             if let Mode::Hotkey(draft) = &mut self.mode {
-                draft.commit_hold_edit();
+                draft.commit_hold_edit(&mut self.hold);
             }
             if self.editor_first_empty().is_some() {
                 self.open_question();
@@ -844,15 +840,10 @@ impl NativeToolsView {
         }
         if let Mode::Hotkey(draft) = &mut self.mode {
             let key_char = event.keystroke.key_char.as_deref();
-            match hotkey_form_key(draft, key, key_char, event.keystroke.modifiers.shift) {
-                HoldKey::Held { glow } => {
-                    if glow {
-                        self.hold_slider.glow(HOLD_FIELD, hold_slider, cx);
-                    }
-                    cx.notify();
-                    return;
-                }
-                HoldKey::Passed => {}
+            let shift = event.keystroke.modifiers.shift;
+            if hotkey_form_key(draft, &mut self.hold, key, key_char, shift) == HoldKey::Held {
+                cx.notify();
+                return;
             }
         }
         if matches!(key, "escape" | "esc") {
@@ -1636,37 +1627,23 @@ impl NativeToolsView {
         let kit = qol_gpui::kit::kit();
         let selected = draft.selected == HOLD_FIELD;
         let row = RowGround::of(selected, self.body_focused);
-        let interact = |element: Div| {
-            element.child(compact_track(
-                cx,
-                HOLD_FIELD,
-                ("native-tools-hold-track", HOLD_FIELD),
-                hold_drag,
-                hold_slider,
-                |view: &mut Self, fraction: f32, coarse: bool, cx: &mut Context<Self>| {
-                    view.scrub_hold(fraction, coarse);
+        let field = CompactField::new(
+            ("native-tools-hold-track", HOLD_FIELD),
+            (),
+            draft.hold_number(),
+        )
+        .unit(HOLD_UNIT)
+        .zero(HOLD_OFF)
+        .row(row);
+        let value = self
+            .hold
+            .render(field, hold_slider, hold_changed, cx)
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                if event.button == MouseButton::Left {
+                    this.select_editor_field(HOLD_FIELD);
                     cx.notify();
-                },
-                |view: &mut Self, cx: &mut Context<Self>| {
-                    view.release_hold();
-                    cx.notify();
-                },
-            ))
-        };
-        let value = self.hold_slider.compact(
-            SliderField {
-                key: HOLD_FIELD,
-                number: draft.hold_number(),
-                edit: draft.hold_edit.as_ref().filter(|_| selected),
-                dragging: self.hold_drag == Some(HOLD_FIELD),
-                unit: Some(HOLD_UNIT.into()),
-                zero: Some(HOLD_OFF.into()),
-                stops: None,
-            },
-            interact,
-            row,
-            kit,
-        );
+                }
+            }));
         SettingsRow::rule(("native-tools-hold", HOLD_FIELD), kit)
             .selected(selected, self.body_focused)
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1683,50 +1660,6 @@ impl NativeToolsView {
             .into_any_element()
     }
 
-    fn scrub_hold(&mut self, fraction: f32, coarse: bool) {
-        let Mode::Hotkey(draft) = &mut self.mode else {
-            return;
-        };
-        let number = draft.hold_number();
-        let Some((scrub, value)) = self.hold_slider.drag(HOLD_FIELD, fraction, coarse, &number)
-        else {
-            return;
-        };
-        if scrub == Scrub::Began {
-            draft.selected = HOLD_FIELD;
-            draft.hold_edit = None;
-        }
-        draft.set_hold(value);
-    }
-
-    fn release_hold(&mut self) {
-        let Mode::Hotkey(draft) = &mut self.mode else {
-            self.hold_slider.clear();
-            return;
-        };
-        let editing = draft.hold_edit.is_some();
-        match self
-            .hold_slider
-            .release(HOLD_FIELD, draft.selected, editing)
-        {
-            NumberRelease::Finish => {
-                self.hold_slider.take_drag_start();
-            }
-            NumberRelease::Edit { begin, .. } => {
-                draft.selected = HOLD_FIELD;
-                if begin {
-                    draft.begin_hold_edit();
-                }
-            }
-        }
-    }
-
-    fn drop_hold_slider(&mut self) {
-        self.hold_drag = None;
-        self.hold_slider.clear();
-        self.hold_slider.take_drag_start();
-    }
-
     fn select_editor_field(&mut self, index: usize) {
         match &mut self.mode {
             Mode::Shortcut(draft) => {
@@ -1735,7 +1668,7 @@ impl NativeToolsView {
             Mode::Hotkey(draft) => {
                 draft.selected = index.min(HOTKEY_FIELDS - 1);
                 if draft.selected != HOLD_FIELD {
-                    draft.commit_hold_edit();
+                    draft.commit_hold_edit(&mut self.hold);
                 }
             }
             Mode::List => {}
@@ -1755,7 +1688,7 @@ impl NativeToolsView {
             Mode::Hotkey(draft) => match draft.selected {
                 0 => draft.enabled = !draft.enabled,
                 3 => self.start_capture(cx),
-                HOLD_FIELD if draft.hold_edit.is_none() => draft.begin_hold_edit(),
+                HOLD_FIELD if !self.hold.editing(&()) => draft.begin_hold_edit(&mut self.hold),
                 OS_ONLY_FIELD => draft.os_only = !draft.os_only,
                 _ => {}
             },
@@ -2189,7 +2122,8 @@ impl NativeToolsView {
     }
 
     fn hold_editing(&self) -> bool {
-        matches!(&self.mode, Mode::Hotkey(draft) if draft.selected == HOLD_FIELD && draft.hold_edit.is_some())
+        matches!(&self.mode, Mode::Hotkey(draft) if draft.selected == HOLD_FIELD)
+            && self.hold.editing(&())
     }
 
     fn selected_field_is_text(&self, selected: usize) -> bool {
@@ -2479,30 +2413,38 @@ fn navigate_form(selected: &mut usize, count: usize, event: &KeyDownEvent) -> bo
     )
 }
 
-fn hold_drag(view: &mut NativeToolsView) -> &mut Option<usize> {
-    &mut view.hold_drag
+fn hold_slider(view: &mut NativeToolsView) -> &mut CompactSlider {
+    &mut view.hold
 }
 
-fn hold_slider(view: &mut NativeToolsView) -> &mut NumberSlider<usize> {
-    &mut view.hold_slider
+fn hold_changed(
+    view: &mut NativeToolsView,
+    change: SliderChange,
+    _cx: &mut Context<NativeToolsView>,
+) {
+    let (SliderChange::Preview(value) | SliderChange::Commit(value)) = change;
+    if let Mode::Hotkey(draft) = &mut view.mode {
+        draft.set_hold(value);
+    }
 }
 
 fn hotkey_form_key(
     draft: &mut HotkeyDraft,
+    hold: &mut CompactSlider,
     key: &str,
     key_char: Option<&str>,
     shift: bool,
 ) -> HoldKey {
     let mut selected = draft.selected;
     if navigate_form_key(&mut selected, HOTKEY_FIELDS, key, shift) {
-        draft.commit_hold_edit();
+        draft.commit_hold_edit(hold);
         draft.selected = selected;
-        return HoldKey::Held { glow: false };
+        return HoldKey::Held;
     }
     if draft.selected != HOLD_FIELD {
         return HoldKey::Passed;
     }
-    draft.hold_key(key, key_char, shift)
+    draft.hold_key(hold, key, key_char, shift)
 }
 
 fn navigate_form_key(selected: &mut usize, count: usize, key: &str, shift: bool) -> bool {
@@ -2659,6 +2601,8 @@ mod breadcrumb_tests {
 
 #[cfg(test)]
 mod hotkey_field_tests {
+    use qol_gpui::settings_panel::number_slider::CompactSlider;
+
     use super::{
         hotkey_detail, hotkey_form_key, navigate_form_key, HoldKey, HotkeyDraft, HOLD_FIELD,
         HOTKEY_FIELDS, OS_ONLY_FIELD,
@@ -2706,38 +2650,39 @@ mod hotkey_field_tests {
         }
     }
 
-    fn editor_key(draft: &mut HotkeyDraft, key: &str) -> HoldKey {
+    fn editor_key(draft: &mut HotkeyDraft, hold: &mut CompactSlider, key: &str) -> HoldKey {
         let key_char = (key.chars().count() == 1).then_some(key);
-        hotkey_form_key(draft, key, key_char, false)
+        hotkey_form_key(draft, hold, key, key_char, false)
     }
 
     #[test]
     fn the_editor_keys_walk_every_field_and_step_into_the_hold_row() {
-        let moved = HoldKey::Held { glow: false };
+        let moved = HoldKey::Held;
         let mut draft = HotkeyDraft::blank(&[], &[]);
+        let mut hold = CompactSlider::default();
         draft.selected = 0;
         let mut seen = vec![draft.selected];
         for _ in 0..HOTKEY_FIELDS + 1 {
-            assert_eq!(editor_key(&mut draft, "down"), moved);
+            assert_eq!(editor_key(&mut draft, &mut hold, "down"), moved);
             if seen.last() != Some(&draft.selected) {
                 seen.push(draft.selected);
             }
         }
         assert_eq!(seen, [0, 1, 2, 3, HOLD_FIELD, OS_ONLY_FIELD]);
-        assert_eq!(editor_key(&mut draft, "enter"), HoldKey::Passed);
-        assert_eq!(editor_key(&mut draft, "up"), moved);
+        assert_eq!(editor_key(&mut draft, &mut hold, "enter"), HoldKey::Passed);
+        assert_eq!(editor_key(&mut draft, &mut hold, "up"), moved);
         assert_eq!(draft.selected, HOLD_FIELD);
-        assert_eq!(editor_key(&mut draft, "enter"), moved);
-        assert!(draft.hold_edit.is_some());
+        assert_eq!(editor_key(&mut draft, &mut hold, "enter"), moved);
+        assert!(hold.editing(&()));
         for digit in ["7", "5", "0"] {
-            editor_key(&mut draft, digit);
+            editor_key(&mut draft, &mut hold, digit);
         }
         assert_eq!(draft.hold_ms, None, "typing only previews");
-        assert_eq!(editor_key(&mut draft, "tab"), moved);
+        assert_eq!(editor_key(&mut draft, &mut hold, "tab"), moved);
         assert_eq!(draft.selected, OS_ONLY_FIELD);
         assert_eq!(draft.hold_ms, Some(750), "leaving the row applies the edit");
-        assert!(draft.hold_edit.is_none());
-        assert_eq!(editor_key(&mut draft, "escape"), HoldKey::Passed);
+        assert!(!hold.editing(&()));
+        assert_eq!(editor_key(&mut draft, &mut hold, "escape"), HoldKey::Passed);
     }
 
     #[test]
@@ -2761,19 +2706,21 @@ mod hotkey_field_tests {
         ];
         for (keys, stored, selected) in cases {
             let mut draft = HotkeyDraft::blank(&[], &[]);
+            let mut hold = CompactSlider::default();
             draft.selected = HOLD_FIELD;
             for key in keys {
-                editor_key(&mut draft, key);
+                editor_key(&mut draft, &mut hold, key);
             }
             assert_eq!(draft.hold_ms, stored, "{keys:?}");
             assert_eq!(draft.selected, selected, "{keys:?}");
-            assert!(draft.hold_edit.is_none(), "{keys:?}");
+            assert!(!hold.editing(&()), "{keys:?}");
         }
         let mut held = HotkeyDraft::blank(&[], &[]);
+        let mut hold = CompactSlider::default();
         held.selected = HOLD_FIELD;
         held.hold_ms = Some(1500);
         for key in ["enter", "0", "enter"] {
-            editor_key(&mut held, key);
+            editor_key(&mut held, &mut hold, key);
         }
         assert_eq!(held.build(1).hold_ms, None);
     }

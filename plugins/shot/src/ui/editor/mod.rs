@@ -36,7 +36,7 @@ use size::{SizeKind, FONT_SIZE, STROKE_SIZE};
 use keys::{editor_keymap, EditorCommand, EditorMode};
 use objects::{Drawing, Transform};
 use qol_gpui::keymap::{Command, Keymap};
-use qol_gpui::settings_panel::number_slider::NumberSlider;
+use qol_gpui::settings_panel::number_slider::CompactSlider;
 
 const MAX_IMAGE_WIDTH: f32 = 1000.0;
 const MAX_IMAGE_HEIGHT: f32 = 680.0;
@@ -544,10 +544,7 @@ struct EditorView {
     pen_color: u32,
     stroke_px: f32,
     font_px: f32,
-    size_slider: NumberSlider<()>,
-    size_drag: Option<()>,
-    size_edit: Option<size::SizeEdit>,
-    size_preview: Option<f32>,
+    size_slider: CompactSlider<Option<size::SizeTarget>>,
     tool: EditorTool,
     controls: [EditorControl; CONTROL_COUNT],
     keys: Keymap<EditorCommand, EditorMode>,
@@ -732,10 +729,7 @@ impl EditorView {
             pen_color: pen.color(),
             stroke_px: STROKE_SIZE.settle(pen.stroke),
             font_px: FONT_SIZE.settle(pen.font),
-            size_slider: NumberSlider::default(),
-            size_drag: None,
-            size_edit: None,
-            size_preview: None,
+            size_slider: CompactSlider::default(),
             tool: EditorTool::DEFAULT,
             controls: editor_controls(config.shortcuts.copy_command),
             keys: editor_keymap(&config.editor_keys),
