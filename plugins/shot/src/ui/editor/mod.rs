@@ -148,6 +148,13 @@ impl EditorTool {
         }
     }
 
+    const fn uses_pen(self) -> bool {
+        match self {
+            Self::Pen | Self::Text => true,
+            Self::Select => false,
+        }
+    }
+
     const fn falls_back_to_select(self) -> bool {
         match self {
             Self::Select | Self::Text => true,
@@ -1209,10 +1216,8 @@ impl EditorView {
             return false;
         }
         match control {
-            EditorControl::Color
-            | EditorControl::Action(_)
-            | EditorControl::Save
-            | EditorControl::Pin => true,
+            EditorControl::Color => self.tool.uses_pen(),
+            EditorControl::Action(_) | EditorControl::Save | EditorControl::Pin => true,
             EditorControl::Undo => {
                 self.active_stroke.is_some()
                     || self

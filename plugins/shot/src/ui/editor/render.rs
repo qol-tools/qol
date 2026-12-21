@@ -42,7 +42,11 @@ impl EditorView {
                     })),
             );
         }
-        group
+        if self.tool.uses_pen() {
+            group
+        } else {
+            group.invisible()
+        }
     }
 
     fn render_active_text(

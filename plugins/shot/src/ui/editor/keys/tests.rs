@@ -128,9 +128,9 @@ fn the_legend_follows_the_tool_and_the_selected_object() {
     let select = labels(&mode(EditorTool::Select));
     let pen = labels(&mode(EditorTool::Pen));
     let text = labels(&mode(EditorTool::Text));
-    assert!(!select.contains(&"width") && !select.contains(&"line"));
-    assert!(pen.contains(&"width") && pen.contains(&"line"));
-    assert!(text.contains(&"width") && !text.contains(&"line"));
+    assert!(!select.contains(&"width") && !select.contains(&"hue") && !select.contains(&"line"));
+    assert!(pen.contains(&"width") && pen.contains(&"hue") && pen.contains(&"line"));
+    assert!(text.contains(&"width") && text.contains(&"hue") && !text.contains(&"line"));
     for legend in [&select, &pen, &text] {
         assert_eq!(legend.last(), Some(&"close"));
         assert!(!legend.contains(&"delete"));

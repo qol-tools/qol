@@ -40,8 +40,8 @@ fn idle(mode: &EditorMode) -> bool {
     !mode.typing
 }
 
-fn sizing(mode: &EditorMode) -> bool {
-    idle(mode) && matches!(mode.tool, EditorTool::Pen | EditorTool::Text)
+fn penning(mode: &EditorMode) -> bool {
+    idle(mode) && mode.tool.uses_pen()
 }
 
 fn drawing(mode: &EditorMode) -> bool {
@@ -135,7 +135,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         keys: &["H"],
         shown: None,
         hint: Some(Hint::new("hue", 2)),
-        when: idle,
+        when: penning,
     },
     Binding {
         id: "width",
@@ -143,7 +143,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         keys: &["W"],
         shown: None,
         hint: Some(Hint::new("width", 2)),
-        when: sizing,
+        when: penning,
     },
     Binding {
         id: "line",
