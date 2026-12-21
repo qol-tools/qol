@@ -124,7 +124,9 @@ fn typing_only_answers_done_and_cancel() {
         keymap.action(&stroke("escape", Modifiers::none()), &typing),
         Some(EditorCommand::CancelText)
     );
-    for key in ["s", "d", "t", "u", "h", "w", "c", "space", "left", "delete"] {
+    for key in [
+        "s", "d", "t", "u", "h", "[", "]", "c", "space", "left", "delete",
+    ] {
         assert_eq!(
             keymap.action(&stroke(key, Modifiers::none()), &typing),
             None,
@@ -143,9 +145,11 @@ fn the_legend_follows_the_tool_and_the_selected_object() {
     let select = labels(&mode(EditorTool::Select));
     let pen = labels(&mode(EditorTool::Pen));
     let text = labels(&mode(EditorTool::Text));
-    assert!(!select.contains(&"width") && !select.contains(&"hue") && !select.contains(&"line"));
-    assert!(pen.contains(&"width") && pen.contains(&"hue") && pen.contains(&"line"));
-    assert!(text.contains(&"width") && text.contains(&"hue") && !text.contains(&"line"));
+    for sized in ["smaller", "larger", "hue"] {
+        assert!(!select.contains(&sized), "{sized}");
+        assert!(pen.contains(&sized) && text.contains(&sized), "{sized}");
+    }
+    assert!(!select.contains(&"line") && pen.contains(&"line") && !text.contains(&"line"));
     for legend in [&select, &pen, &text] {
         assert_eq!(legend.last(), Some(&"close"));
         assert!(!legend.contains(&"delete"));
@@ -256,12 +260,17 @@ fn every_button_has_a_key_for_the_same_command() {
             assert!(commands.contains(&control.command()), "{control:?}");
         }
     }
-    assert!(commands.contains(&EditorCommand::Width));
+    assert!(commands.contains(&EditorCommand::Smaller));
+    assert!(commands.contains(&EditorCommand::Larger));
 }
 
 #[test]
 fn pen_settings_belong_to_the_tools_that_use_the_pen() {
-    for command in [EditorCommand::Hue, EditorCommand::Width] {
+    for command in [
+        EditorCommand::Hue,
+        EditorCommand::Smaller,
+        EditorCommand::Larger,
+    ] {
         assert!(!command.enabled(&mode(EditorTool::Select)));
         assert!(command.enabled(&mode(EditorTool::Pen)));
         assert!(command.enabled(&mode(EditorTool::Text)));
@@ -301,7 +310,7 @@ fn a_running_save_or_copy_blocks_every_output_and_history_command() {
     }
     assert_eq!(
         labels(&busy),
-        ["activate", "move", "select", "draw", "text", "hue", "width", "line"]
+        ["activate", "move", "select", "draw", "text", "hue", "smaller", "larger", "line"]
     );
 }
 

@@ -28,27 +28,6 @@ impl EditorView {
         group
     }
 
-    fn render_width_control(&self, cx: &mut Context<Self>) -> Div {
-        let kit = qol_gpui::kit::kit();
-        let mut group = kit.segmented_group();
-        for (index, width) in PenWidth::ALL.into_iter().enumerate() {
-            group = group.child(
-                kit.segment(width.label(), width == self.pen_width)
-                    .id(("shot-editor-width", index))
-                    .cursor(CursorStyle::PointingHand)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_pen_width(width, cx)
-                    })),
-            );
-        }
-        if EditorCommand::Width.enabled(&self.mode()) {
-            group
-        } else {
-            group.invisible()
-        }
-    }
-
     fn render_active_text(
         &self,
         image: (f32, f32),
@@ -342,7 +321,7 @@ impl Render for EditorView {
                             .items_center()
                             .gap(px(qol_theme::SPACE_INSET))
                             .child(self.render_tool_control(cx))
-                            .child(self.render_width_control(cx)),
+                            .child(size::render(self, cx)),
                     ),
             )
             .child(

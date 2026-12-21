@@ -29,10 +29,12 @@ use crate::ui::preview::{MAX_THUMB_H, MAX_THUMB_W};
 mod keys;
 mod objects;
 mod render;
+mod size;
 
 use keys::{editor_keymap, EditorCommand, EditorMode};
 use objects::{Drawing, Transform};
 use qol_gpui::keymap::{Command, Keymap};
+use qol_gpui::settings_panel::number_slider::NumberSlider;
 
 const MAX_IMAGE_WIDTH: f32 = 1000.0;
 const MAX_IMAGE_HEIGHT: f32 = 680.0;
@@ -70,62 +72,59 @@ struct EditorLayout {
     window: (f32, f32),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-enum PenWidth {
-    Thin,
-    #[default]
-    Medium,
-    Thick,
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SizeRange {
+    min: f32,
+    max: f32,
+    step: f32,
+    default: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+impl SizeRange {
+    fn settle(self, value: f32) -> f32 {
+        if !value.is_finite() {
+            return self.default;
+        }
+        ((value / self.step).round() * self.step).clamp(self.min, self.max)
+    }
+}
+
+const STROKE_SIZE: SizeRange = SizeRange {
+    min: 1.0,
+    max: 24.0,
+    step: 1.0,
+    default: 5.0,
+};
+
+const FONT_SIZE: SizeRange = SizeRange {
+    min: 12.0,
+    max: 72.0,
+    step: 1.0,
+    default: 28.0,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
 struct PenChoice {
-    width: PenWidth,
+    stroke: f32,
+    font: f32,
     color: Option<u32>,
+}
+
+impl Default for PenChoice {
+    fn default() -> Self {
+        Self {
+            stroke: STROKE_SIZE.default,
+            font: FONT_SIZE.default,
+            color: None,
+        }
+    }
 }
 
 impl PenChoice {
     fn color(self) -> u32 {
         self.color
             .unwrap_or_else(|| qol_gpui::kit::kit().palette.danger)
-    }
-}
-
-impl PenWidth {
-    const ALL: [Self; 3] = [Self::Thin, Self::Medium, Self::Thick];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Thin => "Thin",
-            Self::Medium => "Medium",
-            Self::Thick => "Thick",
-        }
-    }
-
-    fn screen_px(self) -> f32 {
-        match self {
-            Self::Thin => 3.0,
-            Self::Medium => 5.0,
-            Self::Thick => 9.0,
-        }
-    }
-
-    fn text_px(self) -> f32 {
-        match self {
-            Self::Thin => 18.0,
-            Self::Medium => 28.0,
-            Self::Thick => 40.0,
-        }
-    }
-
-    fn next(self) -> Self {
-        match self {
-            Self::Thin => Self::Medium,
-            Self::Medium => Self::Thick,
-            Self::Thick => Self::Thin,
-        }
     }
 }
 
@@ -145,6 +144,14 @@ impl EditorTool {
             Self::Select => "Select",
             Self::Pen => "Draw",
             Self::Text => "Text",
+        }
+    }
+
+    const fn size_range(self) -> Option<SizeRange> {
+        match self {
+            Self::Pen => Some(STROKE_SIZE),
+            Self::Text => Some(FONT_SIZE),
+            Self::Select => None,
         }
     }
 
@@ -564,7 +571,10 @@ struct EditorView {
     active_stroke: Option<ActiveStroke>,
     active_text: Option<ActiveText>,
     pen_color: u32,
-    pen_width: PenWidth,
+    stroke_px: f32,
+    font_px: f32,
+    size_slider: NumberSlider<()>,
+    size_drag: Option<()>,
     tool: EditorTool,
     controls: [EditorControl; CONTROL_COUNT],
     keys: Keymap<EditorCommand, EditorMode>,
@@ -747,7 +757,10 @@ impl EditorView {
             active_stroke: None,
             active_text: None,
             pen_color: pen.color(),
-            pen_width: pen.width,
+            stroke_px: STROKE_SIZE.settle(pen.stroke),
+            font_px: FONT_SIZE.settle(pen.font),
+            size_slider: NumberSlider::default(),
+            size_drag: None,
             tool: EditorTool::DEFAULT,
             controls: editor_controls(config.shortcuts.copy_command),
             keys: editor_keymap(&config.editor_keys),
@@ -964,7 +977,7 @@ impl EditorView {
         self.active_text = Some(ActiveText::new(
             origin,
             self.pen_color,
-            self.pen_width.text_px() / min_dim,
+            self.font_px / min_dim,
         ));
         self.resettle_selection();
         cx.stop_propagation();
@@ -1151,28 +1164,54 @@ impl EditorView {
         clamp: bool,
     ) -> Option<(NormalizedPoint, f32)> {
         self.pointer_point(position, clamp)
-            .map(|(point, min_dim)| (point, self.pen_width.screen_px() / min_dim))
+            .map(|(point, min_dim)| (point, self.stroke_px / min_dim))
     }
 
-    fn set_pen_width(&mut self, width: PenWidth, cx: &mut Context<Self>) {
+    fn tool_size(&self) -> Option<f32> {
+        match self.tool {
+            EditorTool::Pen => Some(self.stroke_px),
+            EditorTool::Text => Some(self.font_px),
+            EditorTool::Select => None,
+        }
+    }
+
+    fn set_tool_size(&mut self, value: f32, cx: &mut Context<Self>) {
+        let Some(range) = self.tool.size_range() else {
+            return;
+        };
+        let value = range.settle(value);
+        if self.tool_size() == Some(value) {
+            return;
+        }
         self.commit_active_text(cx);
-        self.pen_width = width;
-        qol_runtime::probe!("SHOT_EDIT", "phase=width width={}", width.label());
+        match self.tool {
+            EditorTool::Pen => self.stroke_px = value,
+            EditorTool::Text => self.font_px = value,
+            EditorTool::Select => return,
+        }
+        qol_runtime::probe!(
+            "SHOT_EDIT",
+            "phase=size tool={} px={value}",
+            self.tool.label()
+        );
         self.remember_pen(cx);
         cx.notify();
     }
 
+    fn step_tool_size(&mut self, steps: f32, cx: &mut Context<Self>) {
+        let (Some(range), Some(current)) = (self.tool.size_range(), self.tool_size()) else {
+            return;
+        };
+        self.set_tool_size(current + steps * range.step, cx);
+    }
+
     fn remember_pen(&self, cx: &mut App) {
         let pen = PenChoice {
-            width: self.pen_width,
+            stroke: self.stroke_px,
+            font: self.font_px,
             color: Some(self.pen_color),
         };
         self.dismisser.record_view_state(&pen, cx);
-    }
-
-    fn cycle_pen_width(&mut self, cx: &mut Context<Self>) {
-        let width = self.pen_width.next();
-        self.set_pen_width(width, cx);
     }
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -1535,7 +1574,8 @@ impl EditorView {
             EditorCommand::MovePrevious => self.move_selection(-1, cx),
             EditorCommand::MoveNext => self.move_selection(1, cx),
             EditorCommand::Hue => self.open_color_wheel(window, cx),
-            EditorCommand::Width => self.cycle_pen_width(cx),
+            EditorCommand::Smaller => self.step_tool_size(-1.0, cx),
+            EditorCommand::Larger => self.step_tool_size(1.0, cx),
             EditorCommand::Tool(tool) => self.set_tool(tool, cx),
             EditorCommand::History(action) => self.change_history(action, cx),
             EditorCommand::Save => self.finish(EditorOutput::Save, window, cx),
@@ -1566,7 +1606,7 @@ fn parse_rgb24(value: &str) -> Option<u32> {
 mod tests {
     use super::{
         editor_controls, perform_edit_action, ActiveStroke, ActiveText, DragKind, EditorControl,
-        EditorOutput, EditorTool, ObjectDrag, PenChoice, PenWidth,
+        EditorOutput, EditorTool, ObjectDrag, PenChoice, FONT_SIZE, STROKE_SIZE,
     };
     use crate::capture::actions::ShotAction;
     use crate::capture::annotation::{
@@ -1771,38 +1811,34 @@ mod tests {
     #[test]
     fn pen_choice_survives_a_save_and_tolerates_missing_fields() {
         let chosen = PenChoice {
-            width: PenWidth::Thick,
+            stroke: 9.0,
+            font: 40.0,
             color: Some(0x3366ff),
         };
         let saved = serde_json::to_value(chosen).unwrap();
-        assert_eq!(saved["width"], "thick");
         assert_eq!(serde_json::from_value::<PenChoice>(saved).unwrap(), chosen);
         let partial: PenChoice =
-            serde_json::from_value(serde_json::json!({ "width": "thin" })).unwrap();
-        assert_eq!(partial.width, PenWidth::Thin);
+            serde_json::from_value(serde_json::json!({ "font": 18.0 })).unwrap();
+        assert_eq!(partial.font, 18.0);
+        assert_eq!(partial.stroke, STROKE_SIZE.default);
         assert_eq!(partial.color, None);
-        let empty: PenChoice = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert_eq!(empty, PenChoice::default());
-        assert_eq!(empty.width, PenWidth::Medium);
+        let old: PenChoice =
+            serde_json::from_value(serde_json::json!({ "width": "thick" })).unwrap();
+        assert_eq!(old, PenChoice::default());
     }
 
     #[test]
-    fn pen_width_cycles_through_every_preset() {
-        let cycle = [
-            PenWidth::Thin,
-            PenWidth::Medium,
-            PenWidth::Thick,
-            PenWidth::Thin,
-        ];
-        for pair in cycle.windows(2) {
-            assert_eq!(pair[0].next(), pair[1]);
+    fn sizes_settle_on_a_step_inside_their_range() {
+        for range in [STROKE_SIZE, FONT_SIZE] {
+            assert_eq!(range.settle(range.min - 5.0), range.min);
+            assert_eq!(range.settle(range.max + 5.0), range.max);
+            assert_eq!(range.settle(f32::NAN), range.default);
+            assert_eq!(range.settle(range.default + 0.4), range.default);
+            assert!(range.min <= range.default && range.default <= range.max);
         }
-    }
-
-    #[test]
-    fn text_sizes_follow_pen_width_order() {
-        assert!(PenWidth::Thin.text_px() < PenWidth::Medium.text_px());
-        assert!(PenWidth::Medium.text_px() < PenWidth::Thick.text_px());
+        assert_eq!(EditorTool::Pen.size_range(), Some(STROKE_SIZE));
+        assert_eq!(EditorTool::Text.size_range(), Some(FONT_SIZE));
+        assert_eq!(EditorTool::Select.size_range(), None);
     }
 
     fn temp_image(width: u32, height: u32) -> (std::path::PathBuf, image::RgbaImage) {

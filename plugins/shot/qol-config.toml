@@ -317,16 +317,27 @@ item_label = "key"
 placeholder = "e.g. H"
 default = ["H"]
 
-[field.editor_keys_width]
+[field.editor_keys_smaller]
 type = "string_array"
-config_key = "editor_keys.width"
-label = "Width"
-description = "Keys that step through the line widths and text sizes."
+config_key = "editor_keys.smaller"
+label = "Smaller"
+description = "Keys that make the line thinner while drawing and the text smaller while writing."
 section = "editor_keys"
-card_description = "Step through widths and sizes."
+card_description = "Thinner line or smaller text."
 item_label = "key"
-placeholder = "e.g. W"
-default = ["W"]
+placeholder = "e.g. ["
+default = ["["]
+
+[field.editor_keys_larger]
+type = "string_array"
+config_key = "editor_keys.larger"
+label = "Larger"
+description = "Keys that make the line thicker while drawing and the text larger while writing."
+section = "editor_keys"
+card_description = "Thicker line or larger text."
+item_label = "key"
+placeholder = "e.g. ]"
+default = ["]"]
 
 [field.editor_keys_delete_object]
 type = "string_array"

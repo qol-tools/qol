@@ -14,7 +14,8 @@ pub(super) enum EditorCommand {
     MovePrevious,
     MoveNext,
     Hue,
-    Width,
+    Smaller,
+    Larger,
     Tool(EditorTool),
     History(HistoryAction),
     Save,
@@ -44,7 +45,8 @@ impl Command<EditorMode> for EditorCommand {
             | Self::MovePrevious
             | Self::MoveNext
             | Self::Tool(_) => true,
-            Self::Hue | Self::Width => mode.tool.uses_pen(),
+            Self::Hue => mode.tool.uses_pen(),
+            Self::Smaller | Self::Larger => mode.tool.size_range().is_some(),
             Self::History(HistoryAction::Undo) => !mode.busy && mode.can_undo,
             Self::History(HistoryAction::Redo) => !mode.busy && mode.can_redo,
             Self::Save | Self::Pin | Self::Copy(_) | Self::Close => !mode.busy,
@@ -156,11 +158,19 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         when: idle,
     },
     Binding {
-        id: "width",
-        action: Some(EditorCommand::Width),
-        keys: &["W"],
+        id: "smaller",
+        action: Some(EditorCommand::Smaller),
+        keys: &["["],
         shown: None,
-        hint: Some(Hint::new("width", 2)),
+        hint: Some(Hint::new("smaller", 2)),
+        when: idle,
+    },
+    Binding {
+        id: "larger",
+        action: Some(EditorCommand::Larger),
+        keys: &["]"],
+        shown: None,
+        hint: Some(Hint::new("larger", 2)),
         when: idle,
     },
     Binding {
