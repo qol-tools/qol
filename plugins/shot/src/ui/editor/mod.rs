@@ -1566,7 +1566,7 @@ fn parse_rgb24(value: &str) -> Option<u32> {
 mod tests {
     use super::{
         editor_controls, perform_edit_action, ActiveStroke, ActiveText, DragKind, EditorControl,
-        EditorOutput, EditorTool, ObjectDrag, PenWidth,
+        EditorOutput, EditorTool, ObjectDrag, PenChoice, PenWidth,
     };
     use crate::capture::actions::ShotAction;
     use crate::capture::annotation::{
