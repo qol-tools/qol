@@ -1,5 +1,4 @@
 use qol_gpui::Icon;
-use qol_gpui::Key;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -26,12 +25,14 @@ use crate::config::CopyCommand;
 use crate::ui::controls::{copy_actions, SurfaceControl};
 use crate::ui::pinned::{PinnedContent, PinnedDismiss};
 use crate::ui::preview::{MAX_THUMB_H, MAX_THUMB_W};
-use crate::ui::shortcuts::shot_action_for_keystroke;
 
+mod keys;
 mod objects;
 mod render;
 
+use keys::{editor_keymap, EditorCommand, EditorMode};
 use objects::{Drawing, Transform};
+use qol_gpui::keymap::Keymap;
 
 const MAX_IMAGE_WIDTH: f32 = 1000.0;
 const MAX_IMAGE_HEIGHT: f32 = 680.0;
@@ -496,12 +497,6 @@ fn perform_edit_action(
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EditorShortcut {
-    History(HistoryAction),
-    Output(EditorOutput),
-}
-
 struct ActiveWheel {
     generation: u64,
     popup: WindowHandle<ColorWheelPopup>,
@@ -526,161 +521,6 @@ enum TextEnd {
     Cancel,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EditorCommand {
-    Close,
-    MovePrevious,
-    MoveNext,
-    Activate,
-    Undo,
-    Redo,
-    Pin,
-    Hue,
-    Width,
-    Tool(EditorTool),
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct EditorHint {
-    pub(crate) key: Key,
-    pub(crate) label: &'static str,
-    pub(crate) priority: u8,
-    pub(crate) pinned: bool,
-}
-
-pub(crate) struct EditorKeyRow {
-    pub(crate) hint: Option<EditorHint>,
-    bindings: &'static [(&'static str, EditorCommand)],
-}
-
-pub(crate) const EDITOR_KEY_ROWS: &[EditorKeyRow] = &[
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::ENTER,
-            label: "activate",
-            priority: 3,
-            pinned: false,
-        }),
-        bindings: &[
-            ("enter", EditorCommand::Activate),
-            ("return", EditorCommand::Activate),
-            ("space", EditorCommand::Activate),
-        ],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::LEFT_RIGHT,
-            label: "move",
-            priority: 2,
-            pinned: false,
-        }),
-        bindings: &[
-            ("left", EditorCommand::MovePrevious),
-            ("up", EditorCommand::MovePrevious),
-            ("right", EditorCommand::MoveNext),
-            ("down", EditorCommand::MoveNext),
-            ("tab", EditorCommand::MoveNext),
-        ],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::letter('h'),
-            label: "hue",
-            priority: 2,
-            pinned: false,
-        }),
-        bindings: &[("h", EditorCommand::Hue)],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::letter('w'),
-            label: "width",
-            priority: 2,
-            pinned: false,
-        }),
-        bindings: &[("w", EditorCommand::Width)],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::letter('s'),
-            label: "select",
-            priority: 2,
-            pinned: false,
-        }),
-        bindings: &[("s", EditorCommand::Tool(EditorTool::Select))],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::letter('d'),
-            label: "draw",
-            priority: 2,
-            pinned: false,
-        }),
-        bindings: &[("d", EditorCommand::Tool(EditorTool::Pen))],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::letter('t'),
-            label: "text",
-            priority: 2,
-            pinned: false,
-        }),
-        bindings: &[("t", EditorCommand::Tool(EditorTool::Text))],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::letter('u'),
-            label: "undo",
-            priority: 1,
-            pinned: false,
-        }),
-        bindings: &[("u", EditorCommand::Undo)],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::letter('s').secondary(),
-            label: "save",
-            priority: 1,
-            pinned: false,
-        }),
-        bindings: &[],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::letter('i'),
-            label: "pin",
-            priority: 1,
-            pinned: false,
-        }),
-        bindings: &[("i", EditorCommand::Pin)],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::SHIFT,
-            label: "line",
-            priority: 0,
-            pinned: false,
-        }),
-        bindings: &[],
-    },
-    EditorKeyRow {
-        hint: Some(EditorHint {
-            key: Key::ESC,
-            label: "close",
-            priority: 0,
-            pinned: true,
-        }),
-        bindings: &[
-            ("escape", EditorCommand::Close),
-            ("esc", EditorCommand::Close),
-        ],
-    },
-    EditorKeyRow {
-        hint: None,
-        bindings: &[("r", EditorCommand::Redo)],
-    },
-];
-
 struct EditorView {
     document: EditorDocument,
     drawing: Drawing,
@@ -692,7 +532,7 @@ struct EditorView {
     pen_width: PenWidth,
     tool: EditorTool,
     controls: [EditorControl; CONTROL_COUNT],
-    default_copy_action: CopyCommand,
+    keys: Keymap<EditorCommand, EditorMode>,
     selected: usize,
     output_pending: Option<EditorOutput>,
     output_error: Option<String>,
@@ -856,7 +696,7 @@ impl EditorView {
     fn new(document: EditorDocument, dismisser: SurfaceDismisser, cx: &mut Context<Self>) -> Self {
         cx.on_release(|view, cx| view.close_wheel_popup(cx))
             .detach();
-        let default_copy_action = crate::config::load().shortcuts.copy_command;
+        let config = crate::config::load();
         Self {
             document,
             drawing: Drawing::default(),
@@ -867,8 +707,8 @@ impl EditorView {
             pen_color: qol_gpui::kit::kit().palette.danger,
             pen_width: PenWidth::Medium,
             tool: EditorTool::DEFAULT,
-            controls: editor_controls(default_copy_action),
-            default_copy_action,
+            controls: editor_controls(config.shortcuts.copy_command),
+            keys: editor_keymap(&config.editor_keys),
             selected: PRIMARY_CONTROL,
             output_pending: None,
             output_error: None,
@@ -1219,17 +1059,6 @@ impl EditorView {
 
     fn on_text_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
         let key = keystroke.key.as_str();
-        match key {
-            "escape" | "esc" => {
-                self.end_text(TextEnd::Cancel, cx);
-                return;
-            }
-            "enter" | "return" if !keystroke.modifiers.shift => {
-                self.end_text(TextEnd::Commit, cx);
-                return;
-            }
-            _ => {}
-        }
         let Some(active) = self.active_text.as_mut() else {
             return;
         };
@@ -1643,62 +1472,48 @@ impl EditorView {
         self.dismisser.dismiss(cx);
     }
 
+    fn mode(&self) -> EditorMode {
+        EditorMode {
+            tool: self.tool,
+            typing: self.active_text.is_some(),
+            object_selected: self.selected_object.is_some(),
+        }
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let command = self.keys.action(&event.keystroke, &self.mode());
         if self.active_text.is_some() {
-            self.on_text_key(&event.keystroke, cx);
+            match command {
+                Some(EditorCommand::CommitText) => self.end_text(TextEnd::Commit, cx),
+                Some(EditorCommand::CancelText) => self.end_text(TextEnd::Cancel, cx),
+                _ => self.on_text_key(&event.keystroke, cx),
+            }
             cx.stop_propagation();
             return;
         }
-        if self.selected_object.is_some() && !event.keystroke.modifiers.modified() {
-            match event.keystroke.key.as_str() {
-                "escape" | "esc" => {
-                    self.clear_selection();
-                    cx.notify();
-                    return;
-                }
-                "delete" | "backspace" => {
-                    self.delete_selected(cx);
-                    return;
-                }
-                _ => {}
-            }
-        }
-        if let Some(shortcut) =
-            editor_shortcut(event.keystroke.key.as_str(), event.keystroke.modifiers)
-        {
-            match shortcut {
-                EditorShortcut::History(action) => self.change_history(action, cx),
-                EditorShortcut::Output(output) => self.finish(output, window, cx),
-            }
-            return;
-        }
-        if let Some(action) =
-            shot_action_for_keystroke(&event.keystroke, copy_actions(self.default_copy_action))
-        {
-            if matches!(action, ShotAction::Copy | ShotAction::CopyPath) {
-                self.finish(EditorOutput::Action(action), window, cx);
-                return;
-            }
-        }
-        if event.keystroke.modifiers.modified() {
-            return;
-        }
-        let Some(command) = editor_command_for_key(event.keystroke.key.as_str()) else {
+        let Some(command) = command else {
             return;
         };
         match command {
-            EditorCommand::Close => self.close(cx),
-            EditorCommand::MovePrevious => self.move_selection(-1, cx),
-            EditorCommand::MoveNext => self.move_selection(1, cx),
+            EditorCommand::CommitText | EditorCommand::CancelText => {}
             EditorCommand::Activate => {
                 self.activate_control(self.controls[self.selected], window, cx)
             }
-            EditorCommand::Undo => self.change_history(HistoryAction::Undo, cx),
-            EditorCommand::Redo => self.change_history(HistoryAction::Redo, cx),
-            EditorCommand::Pin => self.finish(EditorOutput::Pin, window, cx),
+            EditorCommand::MovePrevious => self.move_selection(-1, cx),
+            EditorCommand::MoveNext => self.move_selection(1, cx),
             EditorCommand::Hue => self.open_color_wheel(window, cx),
             EditorCommand::Width => self.cycle_pen_width(cx),
             EditorCommand::Tool(tool) => self.set_tool(tool, cx),
+            EditorCommand::History(action) => self.change_history(action, cx),
+            EditorCommand::Save => self.finish(EditorOutput::Save, window, cx),
+            EditorCommand::Pin => self.finish(EditorOutput::Pin, window, cx),
+            EditorCommand::Copy(action) => self.finish(EditorOutput::Action(action), window, cx),
+            EditorCommand::DeleteObject => self.delete_selected(cx),
+            EditorCommand::Deselect => {
+                self.clear_selection();
+                cx.notify();
+            }
+            EditorCommand::Close => self.close(cx),
         }
     }
 }
@@ -1714,48 +1529,17 @@ fn parse_rgb24(value: &str) -> Option<u32> {
     Some(qol_color::rgb24(red, green, blue))
 }
 
-fn editor_shortcut(key: &str, modifiers: Modifiers) -> Option<EditorShortcut> {
-    let secondary = Modifiers::secondary_key();
-    if key.eq_ignore_ascii_case("z") && modifiers == secondary {
-        return Some(EditorShortcut::History(HistoryAction::Undo));
-    }
-    let secondary_shift = Modifiers {
-        shift: true,
-        ..secondary
-    };
-    if key.eq_ignore_ascii_case("z") && modifiers == secondary_shift {
-        return Some(EditorShortcut::History(HistoryAction::Redo));
-    }
-    if key.eq_ignore_ascii_case("y") && modifiers == secondary {
-        return Some(EditorShortcut::History(HistoryAction::Redo));
-    }
-    if key.eq_ignore_ascii_case("s") && modifiers == secondary {
-        return Some(EditorShortcut::Output(EditorOutput::Save));
-    }
-    None
-}
-
-fn editor_command_for_key(key: &str) -> Option<EditorCommand> {
-    EDITOR_KEY_ROWS
-        .iter()
-        .flat_map(|row| row.bindings.iter())
-        .find(|binding| binding.0 == key)
-        .map(|binding| binding.1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        editor_command_for_key, editor_controls, editor_shortcut, perform_edit_action,
-        ActiveStroke, ActiveText, DragKind, EditorCommand, EditorControl, EditorOutput,
-        EditorShortcut, EditorTool, HistoryAction, ObjectDrag, PenWidth, EDITOR_KEY_ROWS,
+        editor_controls, perform_edit_action, ActiveStroke, ActiveText, DragKind, EditorControl,
+        EditorTool, ObjectDrag, PenWidth,
     };
     use crate::capture::actions::ShotAction;
     use crate::capture::annotation::{
         Annotation, LineAnnotation, NormalizedPoint, PenStroke, TextAnnotation,
     };
     use crate::config::CopyCommand;
-    use gpui::Modifiers;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -1898,41 +1682,6 @@ mod tests {
     }
 
     #[test]
-    fn s_d_and_t_each_pick_one_tool() {
-        for (key, tool) in [
-            ("s", EditorTool::Select),
-            ("d", EditorTool::Pen),
-            ("t", EditorTool::Text),
-        ] {
-            assert_eq!(editor_command_for_key(key), Some(EditorCommand::Tool(tool)));
-        }
-        for tool in EditorTool::ALL {
-            let bound = EDITOR_KEY_ROWS
-                .iter()
-                .flat_map(|row| row.bindings.iter())
-                .filter(|binding| binding.1 == EditorCommand::Tool(tool))
-                .count();
-            assert_eq!(bound, 1, "{tool:?}");
-        }
-    }
-
-    #[test]
-    fn no_editor_key_does_two_things() {
-        let keys: Vec<&str> = EDITOR_KEY_ROWS
-            .iter()
-            .flat_map(|row| row.bindings.iter())
-            .map(|binding| binding.0)
-            .collect();
-        for (index, key) in keys.iter().enumerate() {
-            assert!(!keys[index + 1..].contains(key), "{key} is bound twice");
-            let accel = key.chars().next().filter(|_| key.chars().count() == 1);
-            for action in ShotAction::ALL {
-                assert_ne!(accel, Some(action.accel()), "{key} is also {action:?}");
-            }
-        }
-    }
-
-    #[test]
     fn the_editor_opens_on_select_and_a_click_off_typed_text_returns_to_it() {
         assert_eq!(EditorTool::DEFAULT, EditorTool::Select);
         for tool in EditorTool::ALL {
@@ -1949,58 +1698,6 @@ mod tests {
             (EditorTool::Text, EditorTool::Select),
         ] {
             assert_eq!(tool.after_use(), after, "{tool:?}");
-        }
-    }
-
-    #[test]
-    fn editor_shortcuts_accept_standard_chords_only() {
-        let secondary = Modifiers::secondary_key();
-        let secondary_shift = Modifiers {
-            shift: true,
-            ..secondary
-        };
-        let secondary_alt = Modifiers {
-            alt: true,
-            ..secondary
-        };
-        let cases = [
-            (
-                "z",
-                secondary,
-                Some(EditorShortcut::History(HistoryAction::Undo)),
-            ),
-            (
-                "Z",
-                secondary,
-                Some(EditorShortcut::History(HistoryAction::Undo)),
-            ),
-            (
-                "z",
-                secondary_shift,
-                Some(EditorShortcut::History(HistoryAction::Redo)),
-            ),
-            (
-                "y",
-                secondary,
-                Some(EditorShortcut::History(HistoryAction::Redo)),
-            ),
-            (
-                "s",
-                secondary,
-                Some(EditorShortcut::Output(EditorOutput::Save)),
-            ),
-            ("c", secondary, None),
-            ("z", secondary_alt, None),
-            ("c", secondary_alt, None),
-            ("z", Modifiers::none(), None),
-            ("x", secondary, None),
-        ];
-        for (key, modifiers, expected) in cases {
-            assert_eq!(
-                editor_shortcut(key, modifiers),
-                expected,
-                "key={key} modifiers={modifiers:?}"
-            );
         }
     }
 

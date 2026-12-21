@@ -1,5 +1,4 @@
 use super::*;
-use qol_gpui::hint_bar::{fit_hints, BarItem, HintDescriptor};
 use qol_gpui::kit::{action_row_width, row_circle_state, ActionCircleGround, ActionCircleSize};
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text::TextStyled;
@@ -300,32 +299,7 @@ impl EditorView {
     }
 
     fn render_hint_bar(&self, window_width: f32) -> Div {
-        let kit = qol_gpui::kit::kit();
-        let mut items = Vec::new();
-        let mut spacer = false;
-        for row in EDITOR_KEY_ROWS {
-            let Some(hint) = row.hint else {
-                continue;
-            };
-            if hint.pinned && !spacer {
-                items.push(BarItem::Spacer);
-                spacer = true;
-            }
-            items.push(BarItem::Hint(if hint.pinned {
-                HintDescriptor::pinned(hint.key, hint.label)
-            } else {
-                HintDescriptor::new(hint.key, hint.label, hint.priority)
-            }));
-        }
-        let mut bar = kit.hint_bar();
-        for item in fit_hints(window_width, &items) {
-            bar = match item {
-                BarItem::Hint(hint) => bar.child(kit.hint(hint.key, hint.label)),
-                BarItem::FixedWidth(_) => bar,
-                BarItem::Spacer => bar.child(div().flex_1()),
-            };
-        }
-        bar
+        self.keys.legend_bar(&self.mode(), window_width)
     }
 }
 
