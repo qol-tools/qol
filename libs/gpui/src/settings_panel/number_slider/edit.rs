@@ -22,6 +22,31 @@ pub enum NumberKey {
     Restore,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EditAnswer {
+    Typing { changed: bool },
+    Apply(Option<f64>),
+    Restore,
+    Leave(Option<f64>),
+}
+
+pub fn edit_key(
+    edit: &mut NumberEdit,
+    key: &str,
+    key_char: Option<&str>,
+    coarse: bool,
+    number: &NumberSpec,
+) -> EditAnswer {
+    match number_key(key, key_char, coarse) {
+        Some(NumberKey::Apply) => EditAnswer::Apply(edit.value(number)),
+        Some(NumberKey::Restore) => EditAnswer::Restore,
+        Some(pressed) => EditAnswer::Typing {
+            changed: edit.press(&pressed, number),
+        },
+        None => EditAnswer::Leave(edit.value(number)),
+    }
+}
+
 pub fn number_key(key: &str, key_char: Option<&str>, coarse: bool) -> Option<NumberKey> {
     if let Some(direction) = horizontal_step_direction(key) {
         return Some(NumberKey::Step { direction, coarse });

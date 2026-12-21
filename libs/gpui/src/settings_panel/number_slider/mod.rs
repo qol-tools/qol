@@ -19,7 +19,7 @@ use numbers::{
     NumberSettle, SliderPress,
 };
 
-pub use edit::{number_key, NumberEdit, NumberKey};
+pub use edit::{edit_key, number_key, EditAnswer, NumberEdit, NumberKey};
 pub use numbers::{NumberRelease, NumberSpec};
 pub use track::compact_track;
 

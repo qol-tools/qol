@@ -4,7 +4,7 @@ use gpui::{Keystroke, Modifiers};
 use qol_hotkeys::grammar::{self, Hotkey, Modifier};
 
 use qol_gpui::settings_panel::components::SettingsQuestion;
-use qol_gpui::settings_panel::number_slider::{number_key, NumberEdit, NumberKey, NumberSpec};
+use qol_gpui::settings_panel::number_slider::{edit_key, EditAnswer, NumberEdit, NumberSpec};
 
 use crate::hotkeys::hold::{clamp_hold_ms, HOLD_MS_MAX, HOLD_MS_STEP};
 use crate::hotkeys::HotkeyBinding;
@@ -461,19 +461,17 @@ impl HotkeyDraft {
             }
             return HoldKey::Passed;
         };
-        match number_key(key, key_char, coarse) {
-            Some(NumberKey::Apply) => {
+        match edit_key(edit, key, key_char, coarse, &number) {
+            EditAnswer::Apply(_) => {
                 self.commit_hold_edit();
                 HoldKey::Held { glow: false }
             }
-            Some(NumberKey::Restore) => {
+            EditAnswer::Restore => {
                 self.hold_edit = None;
                 HoldKey::Held { glow: false }
             }
-            Some(key) => HoldKey::Held {
-                glow: edit.press(&key, &number),
-            },
-            None => {
+            EditAnswer::Typing { changed } => HoldKey::Held { glow: changed },
+            EditAnswer::Leave(_) => {
                 self.commit_hold_edit();
                 HoldKey::Passed
             }

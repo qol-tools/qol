@@ -307,7 +307,10 @@ impl Render for EditorView {
             .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _window, cx| this.commit_active_text(cx)),
+                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                    this.commit_size_edit(cx);
+                    this.commit_active_text(cx);
+                }),
             )
             .flex()
             .flex_col()

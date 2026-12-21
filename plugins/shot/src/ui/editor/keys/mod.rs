@@ -30,6 +30,7 @@ pub(super) enum EditorCommand {
 pub(super) struct EditorMode {
     pub(super) tool: EditorTool,
     pub(super) typing: bool,
+    pub(super) sizing: bool,
     pub(super) object_selected: bool,
     pub(super) busy: bool,
     pub(super) can_undo: bool,
@@ -46,7 +47,13 @@ impl Command<EditorMode> for EditorCommand {
             | Self::MoveNext
             | Self::Tool(_) => true,
             Self::Hue => mode.tool.uses_pen(),
-            Self::Smaller | Self::Larger => mode.tool.size_range().is_some(),
+            Self::Smaller | Self::Larger => {
+                if mode.object_selected {
+                    !mode.busy
+                } else {
+                    mode.tool.size_kind().is_some()
+                }
+            }
             Self::History(HistoryAction::Undo) => !mode.busy && mode.can_undo,
             Self::History(HistoryAction::Redo) => !mode.busy && mode.can_redo,
             Self::Save | Self::Pin | Self::Copy(_) | Self::Close => !mode.busy,
@@ -58,6 +65,10 @@ impl Command<EditorMode> for EditorCommand {
 
 fn typing(mode: &EditorMode) -> bool {
     mode.typing
+}
+
+fn writing(mode: &EditorMode) -> bool {
+    mode.typing && !mode.sizing
 }
 
 fn idle(mode: &EditorMode) -> bool {
@@ -91,7 +102,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         keys: &[],
         shown: Some(Key::ENTER.shift()),
         hint: Some(Hint::new("new line", 2)),
-        when: typing,
+        when: writing,
     },
     Binding {
         id: "cancel_text",

@@ -1,8 +1,8 @@
 use super::super::components::SLIDER_WIDTH;
 use super::numbers::SCRUB_SLOP;
 use super::{
-    number_key, shown_value, stop_number, stop_reading, NumberEdit, NumberKey, NumberRelease,
-    NumberSlider, NumberSpec, Scrub,
+    edit_key, number_key, shown_value, stop_number, stop_reading, EditAnswer, NumberEdit,
+    NumberKey, NumberRelease, NumberSlider, NumberSpec, Scrub,
 };
 
 const HOLD: NumberSpec = NumberSpec {
@@ -387,5 +387,31 @@ fn a_stop_number_spans_every_stop_one_step_apart() {
             max: Some(4.0),
             step: Some(1.0),
         }
+    );
+}
+
+#[test]
+fn an_open_edit_answers_every_key_once() {
+    let cases: [(&str, Option<&str>, EditAnswer); 6] = [
+        ("2", Some("2"), EditAnswer::Typing { changed: true }),
+        ("a", Some("a"), EditAnswer::Typing { changed: false }),
+        ("right", None, EditAnswer::Typing { changed: true }),
+        ("enter", None, EditAnswer::Apply(Some(1000.0))),
+        ("escape", None, EditAnswer::Restore),
+        ("tab", None, EditAnswer::Leave(Some(1000.0))),
+    ];
+    for (key, key_char, expected) in cases {
+        let mut edit = NumberEdit::begin(HOLD.value);
+        assert_eq!(
+            edit_key(&mut edit, key, key_char, false, &HOLD),
+            expected,
+            "{key}"
+        );
+    }
+    let mut edit = NumberEdit::begin(HOLD.value);
+    edit_key(&mut edit, "right", None, false, &HOLD);
+    assert_eq!(
+        edit_key(&mut edit, "enter", None, false, &HOLD),
+        EditAnswer::Apply(Some(1050.0))
     );
 }

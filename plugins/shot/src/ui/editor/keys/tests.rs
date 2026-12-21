@@ -22,6 +22,7 @@ fn mode(tool: EditorTool) -> EditorMode {
     EditorMode {
         tool,
         typing: false,
+        sizing: false,
         object_selected: false,
         busy: false,
         can_undo: true,
@@ -32,7 +33,7 @@ fn mode(tool: EditorTool) -> EditorMode {
 fn every_mode() -> Vec<EditorMode> {
     let mut modes = Vec::new();
     for tool in EditorTool::ALL {
-        for flags in 0..32u8 {
+        for flags in 0..64u8 {
             let flag = |bit: u8| flags & (1 << bit) != 0;
             modes.push(EditorMode {
                 tool,
@@ -41,6 +42,7 @@ fn every_mode() -> Vec<EditorMode> {
                 busy: flag(2),
                 can_undo: flag(3),
                 can_redo: flag(4),
+                sizing: flag(5),
             });
         }
     }
@@ -275,6 +277,35 @@ fn pen_settings_belong_to_the_tools_that_use_the_pen() {
         assert!(command.enabled(&mode(EditorTool::Pen)));
         assert!(command.enabled(&mode(EditorTool::Text)));
     }
+}
+
+#[test]
+fn a_selected_object_can_be_resized_unless_output_is_running() {
+    let selected = EditorMode {
+        object_selected: true,
+        ..mode(EditorTool::Select)
+    };
+    let busy = EditorMode {
+        busy: true,
+        ..selected
+    };
+    for command in [EditorCommand::Smaller, EditorCommand::Larger] {
+        assert!(command.enabled(&selected), "{command:?}");
+        assert!(!command.enabled(&busy), "{command:?}");
+    }
+    let legend = labels(&selected);
+    assert!(legend.contains(&"smaller") && legend.contains(&"larger"));
+    assert!(!legend.contains(&"hue"));
+}
+
+#[test]
+fn typing_a_size_shows_done_and_cancel_but_no_new_line() {
+    let sizing = EditorMode {
+        typing: true,
+        sizing: true,
+        ..mode(EditorTool::Pen)
+    };
+    assert_eq!(labels(&sizing), ["done", "cancel"]);
 }
 
 #[test]

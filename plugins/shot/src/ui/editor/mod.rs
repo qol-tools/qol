@@ -31,6 +31,8 @@ mod objects;
 mod render;
 mod size;
 
+use size::{SizeKind, FONT_SIZE, STROKE_SIZE};
+
 use keys::{editor_keymap, EditorCommand, EditorMode};
 use objects::{Drawing, Transform};
 use qol_gpui::keymap::{Command, Keymap};
@@ -71,37 +73,6 @@ struct EditorLayout {
     image: (f32, f32),
     window: (f32, f32),
 }
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct SizeRange {
-    min: f32,
-    max: f32,
-    step: f32,
-    default: f32,
-}
-
-impl SizeRange {
-    fn settle(self, value: f32) -> f32 {
-        if !value.is_finite() {
-            return self.default;
-        }
-        ((value / self.step).round() * self.step).clamp(self.min, self.max)
-    }
-}
-
-const STROKE_SIZE: SizeRange = SizeRange {
-    min: 1.0,
-    max: 24.0,
-    step: 1.0,
-    default: 5.0,
-};
-
-const FONT_SIZE: SizeRange = SizeRange {
-    min: 12.0,
-    max: 72.0,
-    step: 1.0,
-    default: 28.0,
-};
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
@@ -147,10 +118,10 @@ impl EditorTool {
         }
     }
 
-    const fn size_range(self) -> Option<SizeRange> {
+    const fn size_kind(self) -> Option<SizeKind> {
         match self {
-            Self::Pen => Some(STROKE_SIZE),
-            Self::Text => Some(FONT_SIZE),
+            Self::Pen => Some(SizeKind::Stroke),
+            Self::Text => Some(SizeKind::Font),
             Self::Select => None,
         }
     }
@@ -575,6 +546,8 @@ struct EditorView {
     font_px: f32,
     size_slider: NumberSlider<()>,
     size_drag: Option<()>,
+    size_edit: Option<size::SizeEdit>,
+    size_preview: Option<f32>,
     tool: EditorTool,
     controls: [EditorControl; CONTROL_COUNT],
     keys: Keymap<EditorCommand, EditorMode>,
@@ -761,6 +734,8 @@ impl EditorView {
             font_px: FONT_SIZE.settle(pen.font),
             size_slider: NumberSlider::default(),
             size_drag: None,
+            size_edit: None,
+            size_preview: None,
             tool: EditorTool::DEFAULT,
             controls: editor_controls(config.shortcuts.copy_command),
             keys: editor_keymap(&config.editor_keys),
@@ -784,6 +759,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.commit_size_edit(cx);
         let text_open = self.active_text.is_some();
         if text_open {
             self.end_text(TextEnd::Commit, cx);
@@ -932,6 +908,7 @@ impl EditorView {
                 *slot = drag.annotation();
             }
         }
+        self.preview_size(&mut annotations);
         if let Some(active) = self.active_annotation() {
             annotations.push(active);
         }
@@ -1138,6 +1115,7 @@ impl EditorView {
         if self.tool == tool {
             return;
         }
+        self.commit_size_edit(cx);
         self.commit_active_stroke();
         self.commit_active_text(cx);
         self.clear_selection();
@@ -1165,44 +1143,6 @@ impl EditorView {
     ) -> Option<(NormalizedPoint, f32)> {
         self.pointer_point(position, clamp)
             .map(|(point, min_dim)| (point, self.stroke_px / min_dim))
-    }
-
-    fn tool_size(&self) -> Option<f32> {
-        match self.tool {
-            EditorTool::Pen => Some(self.stroke_px),
-            EditorTool::Text => Some(self.font_px),
-            EditorTool::Select => None,
-        }
-    }
-
-    fn set_tool_size(&mut self, value: f32, cx: &mut Context<Self>) {
-        let Some(range) = self.tool.size_range() else {
-            return;
-        };
-        let value = range.settle(value);
-        if self.tool_size() == Some(value) {
-            return;
-        }
-        self.commit_active_text(cx);
-        match self.tool {
-            EditorTool::Pen => self.stroke_px = value,
-            EditorTool::Text => self.font_px = value,
-            EditorTool::Select => return,
-        }
-        qol_runtime::probe!(
-            "SHOT_EDIT",
-            "phase=size tool={} px={value}",
-            self.tool.label()
-        );
-        self.remember_pen(cx);
-        cx.notify();
-    }
-
-    fn step_tool_size(&mut self, steps: f32, cx: &mut Context<Self>) {
-        let (Some(range), Some(current)) = (self.tool.size_range(), self.tool_size()) else {
-            return;
-        };
-        self.set_tool_size(current + steps * range.step, cx);
     }
 
     fn remember_pen(&self, cx: &mut App) {
@@ -1242,6 +1182,7 @@ impl EditorView {
         if !self.control_enabled(control) {
             return;
         }
+        self.commit_size_edit(cx);
         self.commit_active_text(cx);
         self.selected = self
             .controls
@@ -1534,7 +1475,8 @@ impl EditorView {
     fn mode(&self) -> EditorMode {
         EditorMode {
             tool: self.tool,
-            typing: self.active_text.is_some(),
+            typing: self.active_text.is_some() || self.sizing(),
+            sizing: self.sizing(),
             object_selected: self.selected_object.is_some(),
             busy: self.output_pending.is_some(),
             can_undo: self.active_stroke.is_some()
@@ -1550,6 +1492,10 @@ impl EditorView {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.size_key(&event.keystroke, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let command = self.keys.action(&event.keystroke, &self.mode());
         if self.active_text.is_some() {
             match command {
@@ -1574,8 +1520,8 @@ impl EditorView {
             EditorCommand::MovePrevious => self.move_selection(-1, cx),
             EditorCommand::MoveNext => self.move_selection(1, cx),
             EditorCommand::Hue => self.open_color_wheel(window, cx),
-            EditorCommand::Smaller => self.step_tool_size(-1.0, cx),
-            EditorCommand::Larger => self.step_tool_size(1.0, cx),
+            EditorCommand::Smaller => self.step_size(-1.0, cx),
+            EditorCommand::Larger => self.step_size(1.0, cx),
             EditorCommand::Tool(tool) => self.set_tool(tool, cx),
             EditorCommand::History(action) => self.change_history(action, cx),
             EditorCommand::Save => self.finish(EditorOutput::Save, window, cx),
@@ -1606,7 +1552,7 @@ fn parse_rgb24(value: &str) -> Option<u32> {
 mod tests {
     use super::{
         editor_controls, perform_edit_action, ActiveStroke, ActiveText, DragKind, EditorControl,
-        EditorOutput, EditorTool, ObjectDrag, PenChoice, FONT_SIZE, STROKE_SIZE,
+        EditorOutput, EditorTool, ObjectDrag, PenChoice, SizeKind, FONT_SIZE, STROKE_SIZE,
     };
     use crate::capture::actions::ShotAction;
     use crate::capture::annotation::{
@@ -1836,9 +1782,11 @@ mod tests {
             assert_eq!(range.settle(range.default + 0.4), range.default);
             assert!(range.min <= range.default && range.default <= range.max);
         }
-        assert_eq!(EditorTool::Pen.size_range(), Some(STROKE_SIZE));
-        assert_eq!(EditorTool::Text.size_range(), Some(FONT_SIZE));
-        assert_eq!(EditorTool::Select.size_range(), None);
+        assert_eq!(EditorTool::Pen.size_kind(), Some(SizeKind::Stroke));
+        assert_eq!(EditorTool::Text.size_kind(), Some(SizeKind::Font));
+        assert_eq!(EditorTool::Select.size_kind(), None);
+        assert_eq!(SizeKind::Stroke.range(), STROKE_SIZE);
+        assert_eq!(SizeKind::Font.range(), FONT_SIZE);
     }
 
     fn temp_image(width: u32, height: u32) -> (std::path::PathBuf, image::RgbaImage) {
