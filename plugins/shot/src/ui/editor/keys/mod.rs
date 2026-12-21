@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use qol_gpui::keymap::{Binding, Hint, Keymap};
+use qol_gpui::keymap::{Binding, Command, Hint, Keymap};
 use qol_gpui::Key;
 
 use super::{EditorTool, HistoryAction};
@@ -30,6 +30,28 @@ pub(super) struct EditorMode {
     pub(super) tool: EditorTool,
     pub(super) typing: bool,
     pub(super) object_selected: bool,
+    pub(super) busy: bool,
+    pub(super) can_undo: bool,
+    pub(super) can_redo: bool,
+}
+
+impl Command<EditorMode> for EditorCommand {
+    fn enabled(self, mode: &EditorMode) -> bool {
+        match self {
+            Self::CommitText
+            | Self::CancelText
+            | Self::Activate
+            | Self::MovePrevious
+            | Self::MoveNext
+            | Self::Tool(_) => true,
+            Self::Hue | Self::Width => mode.tool.uses_pen(),
+            Self::History(HistoryAction::Undo) => !mode.busy && mode.can_undo,
+            Self::History(HistoryAction::Redo) => !mode.busy && mode.can_redo,
+            Self::Save | Self::Pin | Self::Copy(_) | Self::Close => !mode.busy,
+            Self::DeleteObject => !mode.busy && mode.object_selected,
+            Self::Deselect => mode.object_selected,
+        }
+    }
 }
 
 fn typing(mode: &EditorMode) -> bool {
@@ -38,10 +60,6 @@ fn typing(mode: &EditorMode) -> bool {
 
 fn idle(mode: &EditorMode) -> bool {
     !mode.typing
-}
-
-fn penning(mode: &EditorMode) -> bool {
-    idle(mode) && mode.tool.uses_pen()
 }
 
 fn drawing(mode: &EditorMode) -> bool {
@@ -135,7 +153,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         keys: &["H"],
         shown: None,
         hint: Some(Hint::new("hue", 2)),
-        when: penning,
+        when: idle,
     },
     Binding {
         id: "width",
@@ -143,7 +161,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         keys: &["W"],
         shown: None,
         hint: Some(Hint::new("width", 2)),
-        when: penning,
+        when: idle,
     },
     Binding {
         id: "line",

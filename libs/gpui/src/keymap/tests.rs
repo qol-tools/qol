@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use gpui::{Keystroke, Modifiers};
 
-use super::{always, default_keys, Binding, Hint, Keymap};
+use super::{always, default_keys, Binding, Command, Hint, Keymap};
 use crate::hint_bar::{BarItem, HintDescriptor};
 use crate::key::Key;
 
@@ -12,6 +12,16 @@ enum Act {
     Draw,
     Close,
     Deselect,
+    Erase,
+}
+
+impl Command<Mode> for Act {
+    fn enabled(self, mode: &Mode) -> bool {
+        match self {
+            Act::Pick | Act::Draw | Act::Close | Act::Deselect => true,
+            Act::Erase => mode.selected,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -42,6 +52,14 @@ const TABLE: &[Binding<Act, Mode>] = &[
         keys: &["D", "Secondary+D"],
         shown: None,
         hint: Some(Hint::new("draw", 1)),
+        when: always,
+    },
+    Binding {
+        id: "erase",
+        action: Some(Act::Erase),
+        keys: &["E"],
+        shown: None,
+        hint: Some(Hint::new("erase", 1)),
         when: always,
     },
     Binding {
@@ -125,6 +143,22 @@ fn the_legend_shows_only_the_rows_live_in_the_mode() {
     assert!(selected.contains(&BarItem::Hint(HintDescriptor::new(Key::DRAG, "move", 0))));
     assert!(selected.contains(&BarItem::Hint(HintDescriptor::pinned(Key::ESC, "deselect"))));
     assert!(!selected.contains(&BarItem::Hint(HintDescriptor::pinned(Key::ESC, "close"))));
+}
+
+#[test]
+fn a_disabled_command_neither_answers_its_key_nor_shows_its_hint() {
+    let keymap = Keymap::defaults(TABLE);
+    let erase = stroke("e", Modifiers::none());
+    assert_eq!(keymap.action(&erase, &MODES[0]), None);
+    assert_eq!(keymap.action(&erase, &MODES[1]), Some(Act::Erase));
+    let shows_erase = |mode: &Mode| {
+        keymap
+            .legend(mode)
+            .iter()
+            .any(|item| matches!(item, BarItem::Hint(hint) if hint.label == "erase"))
+    };
+    assert!(!shows_erase(&MODES[0]));
+    assert!(shows_erase(&MODES[1]));
 }
 
 #[test]

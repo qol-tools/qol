@@ -30,6 +30,10 @@ impl Hint {
     }
 }
 
+pub trait Command<M>: Copy + 'static {
+    fn enabled(self, mode: &M) -> bool;
+}
+
 pub struct Binding<C: 'static, M: 'static> {
     pub id: &'static str,
     pub action: Option<C>,
@@ -63,7 +67,7 @@ pub struct Keymap<C: 'static, M: 'static> {
     unreadable: Vec<String>,
 }
 
-impl<C: Copy + 'static, M: 'static> Keymap<C, M> {
+impl<C: Command<M>, M: 'static> Keymap<C, M> {
     pub fn defaults(table: &'static [Binding<C, M>]) -> Self {
         Self::new(table, &BTreeMap::new())
     }
@@ -107,6 +111,7 @@ impl<C: Copy + 'static, M: 'static> Keymap<C, M> {
         self.live(mode)
             .filter(|(_, keys)| keys.iter().any(|key| key.matches(keystroke)))
             .find_map(|(binding, _)| binding.action)
+            .filter(|action| action.enabled(mode))
     }
 
     pub fn keys(&self, id: &str) -> &[Key] {
@@ -121,7 +126,7 @@ impl<C: Copy + 'static, M: 'static> Keymap<C, M> {
         let mut items = Vec::new();
         let mut pinned = Vec::new();
         for (index, binding) in self.table.iter().enumerate() {
-            if !(binding.when)(mode) {
+            if !(binding.when)(mode) || binding.action.is_some_and(|action| !action.enabled(mode)) {
                 continue;
             }
             let Some(hint) = binding.hint else {

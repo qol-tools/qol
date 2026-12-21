@@ -32,7 +32,7 @@ mod render;
 
 use keys::{editor_keymap, EditorCommand, EditorMode};
 use objects::{Drawing, Transform};
-use qol_gpui::keymap::Keymap;
+use qol_gpui::keymap::{Command, Keymap};
 
 const MAX_IMAGE_WIDTH: f32 = 1000.0;
 const MAX_IMAGE_HEIGHT: f32 = 680.0;
@@ -422,6 +422,17 @@ impl EditorControl {
             Self::Action(action) => Some(SurfaceControl::Action(action).icon()),
             Self::Save => Some(Icon::Tick),
             Self::Pin => Some(SurfaceControl::Pin.icon()),
+        }
+    }
+
+    fn command(self) -> EditorCommand {
+        match self {
+            Self::Color => EditorCommand::Hue,
+            Self::Undo => EditorCommand::History(HistoryAction::Undo),
+            Self::Redo => EditorCommand::History(HistoryAction::Redo),
+            Self::Action(action) => EditorCommand::Copy(action),
+            Self::Save => EditorCommand::Save,
+            Self::Pin => EditorCommand::Pin,
         }
     }
 }
@@ -1189,49 +1200,20 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.output_pending.is_some() {
-            return;
-        }
-        self.commit_active_text(cx);
         if !self.control_enabled(control) {
             return;
         }
+        self.commit_active_text(cx);
         self.selected = self
             .controls
             .iter()
             .position(|candidate| *candidate == control)
             .unwrap_or(0);
-        match control {
-            EditorControl::Color => self.open_color_wheel(window, cx),
-            EditorControl::Undo => self.change_history(HistoryAction::Undo, cx),
-            EditorControl::Redo => self.change_history(HistoryAction::Redo, cx),
-            EditorControl::Action(action) => self.finish(EditorOutput::Action(action), window, cx),
-            EditorControl::Save => self.finish(EditorOutput::Save, window, cx),
-            EditorControl::Pin => self.finish(EditorOutput::Pin, window, cx),
-        }
+        self.run(control.command(), window, cx);
     }
 
     fn control_enabled(&self, control: EditorControl) -> bool {
-        if self.output_pending.is_some() {
-            return false;
-        }
-        match control {
-            EditorControl::Color => self.tool.uses_pen(),
-            EditorControl::Action(_) | EditorControl::Save | EditorControl::Pin => true,
-            EditorControl::Undo => {
-                self.active_stroke.is_some()
-                    || self
-                        .active_text
-                        .as_ref()
-                        .is_some_and(|active| !active.is_empty())
-                    || self.drawing.can_undo()
-            }
-            EditorControl::Redo => {
-                self.active_stroke.is_none()
-                    && self.active_text.is_none()
-                    && self.drawing.can_redo()
-            }
-        }
+        control.command().enabled(&self.mode())
     }
 
     fn change_history(&mut self, action: HistoryAction, cx: &mut Context<Self>) {
@@ -1515,6 +1497,16 @@ impl EditorView {
             tool: self.tool,
             typing: self.active_text.is_some(),
             object_selected: self.selected_object.is_some(),
+            busy: self.output_pending.is_some(),
+            can_undo: self.active_stroke.is_some()
+                || self
+                    .active_text
+                    .as_ref()
+                    .is_some_and(|active| !active.is_empty())
+                || self.drawing.can_undo(),
+            can_redo: self.active_stroke.is_none()
+                && self.active_text.is_none()
+                && self.drawing.can_redo(),
         }
     }
 
@@ -1529,9 +1521,12 @@ impl EditorView {
             cx.stop_propagation();
             return;
         }
-        let Some(command) = command else {
-            return;
-        };
+        if let Some(command) = command {
+            self.run(command, window, cx);
+        }
+    }
+
+    fn run(&mut self, command: EditorCommand, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             EditorCommand::CommitText | EditorCommand::CancelText => {}
             EditorCommand::Activate => {

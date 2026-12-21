@@ -3,10 +3,11 @@ use std::collections::BTreeMap;
 use gpui::{Keystroke, Modifiers};
 use qol_config::contract::FieldDefault;
 use qol_gpui::hint_bar::BarItem;
-use qol_gpui::keymap::{default_keys, Keymap};
+use qol_gpui::keymap::{default_keys, Command, Keymap};
 
 use super::{EditorCommand, EditorMode, EDITOR_KEYS};
 use crate::capture::actions::ShotAction;
+use crate::config::CopyCommand;
 use crate::ui::editor::{EditorTool, HistoryAction};
 
 fn stroke(key: &str, modifiers: Modifiers) -> Keystroke {
@@ -22,23 +23,37 @@ fn mode(tool: EditorTool) -> EditorMode {
         tool,
         typing: false,
         object_selected: false,
+        busy: false,
+        can_undo: true,
+        can_redo: true,
     }
 }
 
 fn every_mode() -> Vec<EditorMode> {
     let mut modes = Vec::new();
     for tool in EditorTool::ALL {
-        for typing in [false, true] {
-            for object_selected in [false, true] {
-                modes.push(EditorMode {
-                    tool,
-                    typing,
-                    object_selected,
-                });
-            }
+        for flags in 0..32u8 {
+            let flag = |bit: u8| flags & (1 << bit) != 0;
+            modes.push(EditorMode {
+                tool,
+                typing: flag(0),
+                object_selected: flag(1),
+                busy: flag(2),
+                can_undo: flag(3),
+                can_redo: flag(4),
+            });
         }
     }
     modes
+}
+
+fn every_stroke() -> Vec<Keystroke> {
+    let keymap = Keymap::defaults(EDITOR_KEYS);
+    EDITOR_KEYS
+        .iter()
+        .flat_map(|binding| keymap.keys(binding.id).iter())
+        .filter_map(|key| key.keystroke())
+        .collect()
 }
 
 fn labels(mode: &EditorMode) -> Vec<&'static str> {
@@ -198,6 +213,96 @@ fn chords_copy_save_and_step_through_history() {
         ..Modifiers::none()
     };
     assert_eq!(keymap.action(&stroke("s", alt), &idle), None);
+}
+
+#[test]
+fn no_key_runs_a_command_and_no_hint_shows_one_the_buttons_have_disabled() {
+    let keymap = Keymap::defaults(EDITOR_KEYS);
+    let strokes = every_stroke();
+    for mode in every_mode() {
+        for stroke in &strokes {
+            if let Some(command) = keymap.action(stroke, &mode) {
+                assert!(
+                    command.enabled(&mode),
+                    "{stroke:?} ran {command:?} in {mode:?}"
+                );
+            }
+        }
+        let shown = labels(&mode);
+        for binding in EDITOR_KEYS {
+            let (Some(command), Some(hint)) = (binding.action, binding.hint) else {
+                continue;
+            };
+            if !command.enabled(&mode) {
+                assert!(
+                    !shown.contains(&hint.label),
+                    "{} shown in {mode:?}",
+                    binding.id
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_button_has_a_key_for_the_same_command() {
+    let commands: Vec<EditorCommand> = EDITOR_KEYS
+        .iter()
+        .filter(|binding| binding.rebindable())
+        .filter_map(|binding| binding.action)
+        .collect();
+    for default_copy in [CopyCommand::CopyImage, CopyCommand::CopyPath] {
+        for control in super::super::editor_controls(default_copy) {
+            assert!(commands.contains(&control.command()), "{control:?}");
+        }
+    }
+    assert!(commands.contains(&EditorCommand::Width));
+}
+
+#[test]
+fn pen_settings_belong_to_the_tools_that_use_the_pen() {
+    for command in [EditorCommand::Hue, EditorCommand::Width] {
+        assert!(!command.enabled(&mode(EditorTool::Select)));
+        assert!(command.enabled(&mode(EditorTool::Pen)));
+        assert!(command.enabled(&mode(EditorTool::Text)));
+    }
+}
+
+#[test]
+fn history_keys_and_buttons_follow_what_can_be_undone() {
+    let keymap = Keymap::defaults(EDITOR_KEYS);
+    let empty = EditorMode {
+        can_undo: false,
+        can_redo: false,
+        ..mode(EditorTool::Pen)
+    };
+    assert_eq!(keymap.action(&stroke("u", Modifiers::none()), &empty), None);
+    assert_eq!(keymap.action(&stroke("r", Modifiers::none()), &empty), None);
+    assert!(!labels(&empty).contains(&"undo"));
+    assert!(labels(&mode(EditorTool::Pen)).contains(&"undo"));
+}
+
+#[test]
+fn a_running_save_or_copy_blocks_every_output_and_history_command() {
+    let busy = EditorMode {
+        busy: true,
+        ..mode(EditorTool::Pen)
+    };
+    for command in [
+        EditorCommand::Save,
+        EditorCommand::Pin,
+        EditorCommand::Copy(ShotAction::Copy),
+        EditorCommand::Copy(ShotAction::CopyPath),
+        EditorCommand::Close,
+        EditorCommand::History(HistoryAction::Undo),
+        EditorCommand::History(HistoryAction::Redo),
+    ] {
+        assert!(!command.enabled(&busy), "{command:?}");
+    }
+    assert_eq!(
+        labels(&busy),
+        ["activate", "move", "select", "draw", "text", "hue", "width", "line"]
+    );
 }
 
 #[test]

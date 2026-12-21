@@ -42,7 +42,7 @@ impl EditorView {
                     })),
             );
         }
-        if self.tool.uses_pen() {
+        if EditorCommand::Width.enabled(&self.mode()) {
             group
         } else {
             group.invisible()
