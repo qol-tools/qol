@@ -70,11 +70,27 @@ struct EditorLayout {
     window: (f32, f32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 enum PenWidth {
     Thin,
+    #[default]
     Medium,
     Thick,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+struct PenChoice {
+    width: PenWidth,
+    color: Option<u32>,
+}
+
+impl PenChoice {
+    fn color(self) -> u32 {
+        self.color
+            .unwrap_or_else(|| qol_gpui::kit::kit().palette.danger)
+    }
 }
 
 impl PenWidth {
@@ -704,6 +720,7 @@ impl EditorView {
         cx.on_release(|view, cx| view.close_wheel_popup(cx))
             .detach();
         let config = crate::config::load();
+        let pen: PenChoice = dismisser.view_state();
         Self {
             document,
             drawing: Drawing::default(),
@@ -711,8 +728,8 @@ impl EditorView {
             object_drag: None,
             active_stroke: None,
             active_text: None,
-            pen_color: qol_gpui::kit::kit().palette.danger,
-            pen_width: PenWidth::Medium,
+            pen_color: pen.color(),
+            pen_width: pen.width,
             tool: EditorTool::DEFAULT,
             controls: editor_controls(config.shortcuts.copy_command),
             keys: editor_keymap(&config.editor_keys),
@@ -1123,7 +1140,16 @@ impl EditorView {
         self.commit_active_text(cx);
         self.pen_width = width;
         qol_runtime::probe!("SHOT_EDIT", "phase=width width={}", width.label());
+        self.remember_pen(cx);
         cx.notify();
+    }
+
+    fn remember_pen(&self, cx: &mut App) {
+        let pen = PenChoice {
+            width: self.pen_width,
+            color: Some(self.pen_color),
+        };
+        self.dismisser.record_view_state(&pen, cx);
     }
 
     fn cycle_pen_width(&mut self, cx: &mut Context<Self>) {
@@ -1296,6 +1322,7 @@ impl EditorView {
             .is_some_and(|active| active.generation == generation)
         {
             self.active_wheel = None;
+            self.remember_pen(cx);
         }
         cx.notify();
     }
@@ -1336,8 +1363,6 @@ impl EditorView {
         self.active_stroke = None;
         self.active_text = None;
         self.tool = EditorTool::DEFAULT;
-        self.pen_width = PenWidth::Medium;
-        self.pen_color = qol_gpui::kit::kit().palette.danger;
         self.selected = PRIMARY_CONTROL;
         self.output_pending = None;
         self.output_error = None;
@@ -1741,6 +1766,24 @@ mod tests {
         for (copy_command, expected) in cases {
             assert_eq!(editor_controls(copy_command), expected);
         }
+    }
+
+    #[test]
+    fn pen_choice_survives_a_save_and_tolerates_missing_fields() {
+        let chosen = PenChoice {
+            width: PenWidth::Thick,
+            color: Some(0x3366ff),
+        };
+        let saved = serde_json::to_value(chosen).unwrap();
+        assert_eq!(saved["width"], "thick");
+        assert_eq!(serde_json::from_value::<PenChoice>(saved).unwrap(), chosen);
+        let partial: PenChoice =
+            serde_json::from_value(serde_json::json!({ "width": "thin" })).unwrap();
+        assert_eq!(partial.width, PenWidth::Thin);
+        assert_eq!(partial.color, None);
+        let empty: PenChoice = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(empty, PenChoice::default());
+        assert_eq!(empty.width, PenWidth::Medium);
     }
 
     #[test]
