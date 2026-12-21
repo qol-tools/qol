@@ -43,6 +43,7 @@ fn capture_area_to_file(
 
 pub struct PreviewCapture {
     pub(crate) path: PathBuf,
+    pub(crate) area: Option<Rect>,
     pub(crate) pixels: Option<PreviewPixels>,
     pub(crate) file_ready: CaptureFileReady,
     pub(crate) file_start: CaptureFileStart,
@@ -277,6 +278,7 @@ fn capture_rect_for_preview(
         return Ok(PreviewCapture {
             completion: Some(preview_completion(&output_file, open_folder_after_save)),
             path: output_file,
+            area: Some(rect),
             pixels: Some(PreviewPixels::bgra(bgra, width, height)),
             file_ready,
             file_start,
@@ -294,6 +296,7 @@ fn capture_rect_for_preview(
         return Ok(PreviewCapture {
             completion: Some(preview_completion(&output_file, open_folder_after_save)),
             path: output_file,
+            area: Some(rect),
             pixels: Some(PreviewPixels::rgba(rgba, w, h)),
             file_ready,
             file_start,
@@ -312,6 +315,7 @@ fn capture_rect_for_preview(
     Ok(PreviewCapture {
         completion: Some(preview_completion(&output_file, open_folder_after_save)),
         path: output_file,
+        area: Some(rect),
         pixels: None,
         file_ready: CaptureFileReady::ready(),
         file_start: CaptureFileStart::ready(),

@@ -130,9 +130,24 @@ impl EditorTool {
         }
     }
 
+    const fn falls_back_to_select(self) -> bool {
+        match self {
+            Self::Select | Self::Text => true,
+            Self::Pen => false,
+        }
+    }
+
+    fn after_use(self) -> Self {
+        if self.falls_back_to_select() {
+            Self::DEFAULT
+        } else {
+            self
+        }
+    }
+
     fn for_canvas_press(self, text_open: bool) -> Self {
         if text_open {
-            Self::DEFAULT
+            Self::Text.after_use()
         } else {
             self
         }
@@ -519,7 +534,6 @@ enum EditorCommand {
     Activate,
     Undo,
     Redo,
-    Save,
     Pin,
     Hue,
     Width,
@@ -588,12 +602,12 @@ pub(crate) const EDITOR_KEY_ROWS: &[EditorKeyRow] = &[
     },
     EditorKeyRow {
         hint: Some(EditorHint {
-            key: Key::letter('v'),
+            key: Key::letter('s'),
             label: "select",
             priority: 2,
             pinned: false,
         }),
-        bindings: &[("v", EditorCommand::Tool(EditorTool::Select))],
+        bindings: &[("s", EditorCommand::Tool(EditorTool::Select))],
     },
     EditorKeyRow {
         hint: Some(EditorHint {
@@ -624,12 +638,12 @@ pub(crate) const EDITOR_KEY_ROWS: &[EditorKeyRow] = &[
     },
     EditorKeyRow {
         hint: Some(EditorHint {
-            key: Key::letter('s'),
+            key: Key::letter('s').secondary(),
             label: "save",
             priority: 1,
             pinned: false,
         }),
-        bindings: &[("s", EditorCommand::Save)],
+        bindings: &[],
     },
     EditorKeyRow {
         hint: Some(EditorHint {
@@ -1116,6 +1130,7 @@ impl EditorView {
             }
         }
         self.commit_active_stroke();
+        self.finish_tool_use(cx);
         cx.stop_propagation();
         cx.notify();
     }
@@ -1187,7 +1202,11 @@ impl EditorView {
             TextEnd::Commit => self.commit_active_text(cx),
             TextEnd::Cancel => self.cancel_active_text(cx),
         }
-        self.set_tool(EditorTool::DEFAULT, cx);
+        self.finish_tool_use(cx);
+    }
+
+    fn finish_tool_use(&mut self, cx: &mut Context<Self>) {
+        self.set_tool(self.tool.after_use(), cx);
     }
 
     fn place_text_cursor(&mut self, line: usize, cursor: usize, cx: &mut Context<Self>) {
@@ -1654,7 +1673,7 @@ impl EditorView {
             return;
         }
         if let Some(action) =
-            shot_action_for_keystroke(&event.keystroke, copy_actions(self.default_copy_action)[0])
+            shot_action_for_keystroke(&event.keystroke, copy_actions(self.default_copy_action))
         {
             if matches!(action, ShotAction::Copy | ShotAction::CopyPath) {
                 self.finish(EditorOutput::Action(action), window, cx);
@@ -1676,7 +1695,6 @@ impl EditorView {
             }
             EditorCommand::Undo => self.change_history(HistoryAction::Undo, cx),
             EditorCommand::Redo => self.change_history(HistoryAction::Redo, cx),
-            EditorCommand::Save => self.finish(EditorOutput::Save, window, cx),
             EditorCommand::Pin => self.finish(EditorOutput::Pin, window, cx),
             EditorCommand::Hue => self.open_color_wheel(window, cx),
             EditorCommand::Width => self.cycle_pen_width(cx),
@@ -1880,9 +1898,9 @@ mod tests {
     }
 
     #[test]
-    fn v_d_and_t_each_pick_one_tool() {
+    fn s_d_and_t_each_pick_one_tool() {
         for (key, tool) in [
-            ("v", EditorTool::Select),
+            ("s", EditorTool::Select),
             ("d", EditorTool::Pen),
             ("t", EditorTool::Text),
         ] {
@@ -1920,6 +1938,17 @@ mod tests {
         for tool in EditorTool::ALL {
             assert_eq!(tool.for_canvas_press(true), EditorTool::Select, "{tool:?}");
             assert_eq!(tool.for_canvas_press(false), tool, "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn only_draw_stays_on_its_tool_after_use() {
+        for (tool, after) in [
+            (EditorTool::Select, EditorTool::Select),
+            (EditorTool::Pen, EditorTool::Pen),
+            (EditorTool::Text, EditorTool::Select),
+        ] {
+            assert_eq!(tool.after_use(), after, "{tool:?}");
         }
     }
 

@@ -23,8 +23,8 @@ use qol_gpui::popup_window::{hide_invisible, reason_scope};
 use qol_gpui::theme::{runtime_theme, ACTION_CIRCLE_GAP, RADIUS_THUMB};
 use qol_gpui::window::{
     centered_window_placement, cursor_window_placement, sync_cursor_window_layout,
-    target_monitor_key, ActiveWindows, CursorWindowPlacement, MonitorKey, ResolvedCursorPlacement,
-    WindowPlacement,
+    target_monitor_key, ActiveWindows, CursorLean, CursorWindowPlacement, MonitorKey,
+    ResolvedCursorPlacement, WindowPlacement,
 };
 use qol_gpui::window_options::PopupWindowOptions;
 
@@ -389,6 +389,24 @@ pub(crate) fn fresh_cursor_token(
     Ok(cursor_window_placement(anchor, logical_size))
 }
 
+fn lean_over_area(
+    token: CursorWindowPlacement,
+    area: Option<crate::Rect>,
+) -> CursorWindowPlacement {
+    let Some(area) = area else {
+        return token;
+    };
+    let lean = CursorLean::toward(token.anchor().native_cursor(), area_center(area));
+    token.leaning(lean)
+}
+
+fn area_center(area: crate::Rect) -> (f32, f32) {
+    (
+        area.x as f32 + area.w as f32 / 2.0,
+        area.y as f32 + area.h as f32 / 2.0,
+    )
+}
+
 fn trace_preview_place(resolved: &ResolvedCursorPlacement) {
     let cursor = resolved.native_cursor();
     let monitor = resolved.native_monitor();
@@ -424,6 +442,7 @@ pub fn show_capture(
     capture: PreviewCapture,
     cx: &mut App,
 ) -> Result<()> {
+    let area = capture.area;
     let content = GhostContent::from_capture(capture)?;
     let (win_w, win_h) = window_dims(
         content.thumb.0,
@@ -431,7 +450,7 @@ pub fn show_capture(
         control_count(ControlSurface::Preview),
     );
     let token = match fresh_cursor_token(tracker, size(px(win_w), px(win_h))) {
-        Ok(token) => token,
+        Ok(token) => lean_over_area(token, area),
         Err(error) => {
             qol_runtime::probe!("SHOT_PREVIEW_PLACE", "result=anchor-failed reason={error}");
             return Err(anyhow::anyhow!("preview cursor anchor failed: {error}"));

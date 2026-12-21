@@ -292,6 +292,36 @@ pub fn cursor_window_placement(
     CursorWindowPlacement {
         anchor,
         logical_size,
+        lean: CursorLean::default(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CursorSide {
+    #[default]
+    After,
+    Before,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CursorLean {
+    pub x: CursorSide,
+    pub y: CursorSide,
+}
+
+impl CursorLean {
+    pub fn toward(cursor: CursorPos, target: (f32, f32)) -> Self {
+        let side = |cursor: f32, target: f32| {
+            if target < cursor {
+                CursorSide::Before
+            } else {
+                CursorSide::After
+            }
+        };
+        Self {
+            x: side(cursor.x, target.0),
+            y: side(cursor.y, target.1),
+        }
     }
 }
 
@@ -299,9 +329,15 @@ pub fn cursor_window_placement(
 pub struct CursorWindowPlacement {
     anchor: CursorAnchor,
     logical_size: Size<Pixels>,
+    lean: CursorLean,
 }
 
 impl CursorWindowPlacement {
+    pub fn leaning(mut self, lean: CursorLean) -> Self {
+        self.lean = lean;
+        self
+    }
+
     pub fn anchor(&self) -> &CursorAnchor {
         &self.anchor
     }
@@ -320,6 +356,7 @@ impl CursorWindowPlacement {
             self.anchor.native_monitor(),
             self.logical_size,
             native_scale_for(window),
+            self.lean,
         )
     }
 }
@@ -368,6 +405,7 @@ fn resolve_cursor_geometry(
     monitor: MonitorBounds,
     logical_size: Size<Pixels>,
     scale: f32,
+    lean: CursorLean,
 ) -> Result<ResolvedCursorPlacement, CursorAnchorError> {
     if !scale.is_finite() || scale <= 0.0 {
         return Err(CursorAnchorError::InvalidGeometry);
@@ -393,6 +431,7 @@ fn resolve_cursor_geometry(
         ),
         point(px(cursor.x), px(cursor.y)),
         size(px(native_width as f32), px(native_height as f32)),
+        lean,
     );
     let native_bounds = NativeDesktopBounds {
         x: native_bounds.origin.x.to_f64(),
@@ -463,30 +502,42 @@ fn cursor_adjacent_bounds(
     monitor: Bounds<Pixels>,
     cursor: Point<Pixels>,
     win_size: Size<Pixels>,
+    lean: CursorLean,
 ) -> Bounds<Pixels> {
     let x = cursor_adjacent_axis(
         monitor.origin.x.to_f64() as f32,
         monitor.size.width.to_f64() as f32,
         cursor.x.to_f64() as f32,
         win_size.width.to_f64() as f32,
+        lean.x,
     );
     let y = cursor_adjacent_axis(
         monitor.origin.y.to_f64() as f32,
         monitor.size.height.to_f64() as f32,
         cursor.y.to_f64() as f32,
         win_size.height.to_f64() as f32,
+        lean.y,
     );
     Bounds::new(point(px(x), px(y)), win_size)
 }
 
-fn cursor_adjacent_axis(origin: f32, available: f32, cursor: f32, window: f32) -> f32 {
+fn cursor_adjacent_axis(
+    origin: f32,
+    available: f32,
+    cursor: f32,
+    window: f32,
+    side: CursorSide,
+) -> f32 {
     let minimum = origin + CURSOR_WINDOW_MARGIN;
     let maximum = (origin + available - CURSOR_WINDOW_MARGIN - window).max(minimum);
-    let forward = cursor + CURSOR_WINDOW_GAP;
-    if forward <= maximum {
-        return forward.max(minimum);
+    let after = cursor + CURSOR_WINDOW_GAP;
+    let before = cursor - CURSOR_WINDOW_GAP - window;
+    match side {
+        CursorSide::After if after <= maximum => after.max(minimum),
+        CursorSide::After => before.clamp(minimum, maximum),
+        CursorSide::Before if before >= minimum => before.min(maximum),
+        CursorSide::Before => after.clamp(minimum, maximum),
     }
-    (cursor - CURSOR_WINDOW_GAP - window).clamp(minimum, maximum)
 }
 
 pub fn display_id_for_monitor(monitor: Option<&ActiveMonitor>, cx: &App) -> Option<DisplayId> {
@@ -520,7 +571,7 @@ fn coord_diff(a: i32, b: i32) -> bool {
 mod tests {
     use super::{
         bounds_match, cursor_adjacent_bounds, non_target_keys, resolve_cursor_geometry,
-        CursorAnchorError, MonitorKey, ResolvedCursorPlacement,
+        CursorAnchorError, CursorLean, CursorSide, MonitorKey, ResolvedCursorPlacement,
     };
     use crate::monitor::multiplied;
     use gpui::{point, px, size, Bounds};
@@ -604,7 +655,7 @@ mod tests {
         ];
 
         for (cursor, expected) in cases {
-            let bounds = cursor_adjacent_bounds(monitor, cursor, window);
+            let bounds = cursor_adjacent_bounds(monitor, cursor, window, CursorLean::default());
             assert_eq!(
                 (
                     bounds.origin.x.to_f64() as f32,
@@ -622,6 +673,7 @@ mod tests {
             Bounds::new(point(px(-1920.0), px(-200.0)), size(px(1920.0), px(1080.0))),
             point(px(-10.0), px(870.0)),
             size(px(360.0), px(240.0)),
+            CursorLean::default(),
         );
 
         assert_eq!(bounds.origin.x.to_f64(), -390.0);
@@ -647,7 +699,61 @@ mod tests {
             },
             size(px(lw), px(lh)),
             scale,
+            CursorLean::default(),
         )
+    }
+
+    #[test]
+    fn a_leaning_window_takes_the_side_it_leans_to_and_flips_only_at_an_edge() {
+        let monitor = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
+        let window = size(px(400.0), px(300.0));
+        let before = CursorLean {
+            x: CursorSide::Before,
+            y: CursorSide::Before,
+        };
+        let cases = [
+            (point(px(1000.0), px(700.0)), before, (580.0, 380.0)),
+            (point(px(300.0), px(700.0)), before, (320.0, 380.0)),
+            (point(px(1000.0), px(200.0)), before, (580.0, 220.0)),
+            (
+                point(px(1000.0), px(700.0)),
+                CursorLean {
+                    x: CursorSide::Before,
+                    y: CursorSide::After,
+                },
+                (580.0, 720.0),
+            ),
+        ];
+
+        for (cursor, lean, expected) in cases {
+            let bounds = cursor_adjacent_bounds(monitor, cursor, window, lean);
+            assert_eq!(
+                (
+                    bounds.origin.x.to_f64() as f32,
+                    bounds.origin.y.to_f64() as f32
+                ),
+                expected,
+                "cursor: {cursor:?} lean: {lean:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_window_leans_toward_its_target_on_each_axis() {
+        let cursor = CursorPos { x: 500.0, y: 400.0 };
+        let cases = [
+            ((100.0, 100.0), CursorSide::Before, CursorSide::Before),
+            ((900.0, 100.0), CursorSide::After, CursorSide::Before),
+            ((100.0, 900.0), CursorSide::Before, CursorSide::After),
+            ((500.0, 400.0), CursorSide::After, CursorSide::After),
+        ];
+        for (target, x, y) in cases {
+            assert_eq!(
+                CursorLean::toward(cursor, target),
+                CursorLean { x, y },
+                "target: {target:?}"
+            );
+        }
     }
 
     #[test]

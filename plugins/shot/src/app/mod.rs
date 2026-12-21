@@ -582,6 +582,7 @@ async fn preview_latest(cx: &AsyncApp, state: &State) {
                 state,
                 PreviewCapture {
                     path,
+                    area: None,
                     pixels: None,
                     file_ready: crate::capture::screenshot::CaptureFileReady::ready(),
                     file_start: crate::capture::screenshot::CaptureFileStart::ready(),
