@@ -11,7 +11,7 @@ use x11rb::protocol::xproto::{InputFocus, Window};
 use x11rb::CURRENT_TIME;
 
 use super::clicks::{listen, Applications};
-use super::Display;
+use super::{hierarchy::Plan, Display};
 
 const CHECK: Duration = Duration::from_millis(50);
 const LINGER: Duration = Duration::from_millis(250);
@@ -139,7 +139,8 @@ fn is_window(focus: Window, root: Window) -> bool {
     focus != root && !nowhere.contains(&focus)
 }
 
-pub(super) fn follow_holds(added: &[Added]) -> Result<PressSubscription> {
+pub(super) fn follow_holds(plan: &Plan, added: &[Added]) -> Result<PressSubscription> {
+    let (main, keyboard) = (plan.core, plan.keyboard);
     let display = Display::open()?;
     let applications = Applications::new(&display)?;
     let mut borrowers = Vec::new();
@@ -152,23 +153,31 @@ pub(super) fn follow_holds(added: &[Added]) -> Result<PressSubscription> {
         });
     }
     listen("qol-pointer-handover", move |presses| {
-        lend(&display, &applications, &mut borrowers, &presses)
+        let mut holds = Holds::default();
+        let lent = lend(
+            &display,
+            &applications,
+            (main, keyboard),
+            &mut borrowers,
+            &mut holds,
+            &presses,
+        );
+        for &client in holds.0.keys() {
+            display.lead(client, main)?;
+        }
+        display.conn.flush()?;
+        lent
     })
 }
 
 fn lend(
     display: &Display,
     applications: &Applications,
+    (main, keyboard): (u16, u16),
     borrowers: &mut [Borrower],
+    holds: &mut Holds,
     presses: &Receiver<PressEvent>,
 ) -> Result<()> {
-    let main = display
-        .conn
-        .xinput_xi_get_client_pointer(x11rb::NONE)?
-        .reply()?
-        .deviceid;
-    let keyboard = display.keyboard_of(main)?;
-    let mut holds = Holds::default();
     loop {
         let press = if holds.0.is_empty() {
             presses.recv().map_err(RecvTimeoutError::from)

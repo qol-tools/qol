@@ -160,7 +160,7 @@ pub(super) fn run(display: Display, mice: &[Mouse]) -> Result<()> {
                             focuses: mouse.focus,
                         })
                         .collect();
-                    let _holds = handover::follow_holds(&added)?;
+                    let _holds = handover::follow_holds(&plan, &added)?;
                     dots::track(&display, &plan, &pointers, window)
                 });
                 display

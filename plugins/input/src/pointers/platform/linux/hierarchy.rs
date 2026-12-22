@@ -33,7 +33,7 @@ pub(super) fn devices(all: &[Info]) -> Vec<Device> {
 #[derive(Serialize, Deserialize)]
 pub(super) struct Plan {
     pub core: u16,
-    keyboard: u16,
+    pub keyboard: u16,
     token: u64,
     selected: Vec<u16>,
 }
