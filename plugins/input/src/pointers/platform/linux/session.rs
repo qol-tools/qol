@@ -152,7 +152,15 @@ pub(super) fn run(display: Display, mice: &[Mouse]) -> Result<()> {
                 let focusing = pointers.iter().zip(mice).filter(|(_, mouse)| mouse.focus);
                 let focusing = focusing.map(|(&pointer, _)| pointer).collect();
                 let session = focus::follow_clicks(focusing).and_then(|_clicks| {
-                    let _holds = handover::follow_holds(pointers.clone())?;
+                    let added: Vec<_> = pointers
+                        .iter()
+                        .zip(mice)
+                        .map(|(&pointer, mouse)| handover::Added {
+                            pointer,
+                            focuses: mouse.focus,
+                        })
+                        .collect();
+                    let _holds = handover::follow_holds(&added)?;
                     dots::track(&display, &plan, &pointers, window)
                 });
                 display

@@ -2,18 +2,31 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use qol_platform::{PressEvent, PressSubscription};
 use x11rb::connection::Connection;
 use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ClientIdValue, ConnectionExt as _};
 use x11rb::protocol::xinput::ConnectionExt as _;
-use x11rb::protocol::xproto::Window;
+use x11rb::protocol::xproto::{InputFocus, Window};
+use x11rb::CURRENT_TIME;
 
 use super::clicks::{listen, Applications};
 use super::Display;
 
 const CHECK: Duration = Duration::from_millis(50);
 const LINGER: Duration = Duration::from_millis(250);
+
+pub(super) struct Added {
+    pub pointer: u16,
+    pub focuses: bool,
+}
+
+struct Borrower {
+    pointer: u16,
+    keyboard: u16,
+    focuses: bool,
+    given: Window,
+}
 
 struct Hold {
     pointer: u16,
@@ -70,6 +83,34 @@ impl Display {
         Ok(())
     }
 
+    fn keyboard_of(&self, pointer: u16) -> Result<u16> {
+        self.devices()?
+            .iter()
+            .find(|device| device.deviceid == pointer)
+            .map(|device| device.attachment)
+            .context("a pointer has no keyboard")
+    }
+
+    fn focus_of(&self, keyboard: u16) -> Result<Window> {
+        Ok(self.conn.xinput_xi_get_focus(keyboard)?.reply()?.focus)
+    }
+
+    fn focus(&self, keyboard: u16, window: Window) -> Result<()> {
+        self.conn
+            .xinput_xi_set_focus(window, CURRENT_TIME, keyboard)?
+            .ignore_error();
+        Ok(())
+    }
+
+    fn pass_focus_on(&self, borrower: &mut Borrower, keyboard: u16) -> Result<()> {
+        let wanted = self.focus_of(borrower.keyboard)?;
+        let asked = wanted != std::mem::replace(&mut borrower.given, wanted);
+        if asked && borrower.focuses && is_window(wanted, self.root) {
+            self.focus(keyboard, wanted)?;
+        }
+        Ok(())
+    }
+
     fn pressed(&self, pointer: u16) -> Result<bool> {
         let position = self.conn.xinput_xi_query_pointer(self.root, pointer)?;
         let position = super::dots::existing(position.reply())?;
@@ -93,18 +134,32 @@ fn same_process(clients: &[ClientIdValue], owner: u32, base: u32) -> Vec<u32> {
         .collect()
 }
 
-pub(super) fn follow_holds(pointers: Vec<u16>) -> Result<PressSubscription> {
+fn is_window(focus: Window, root: Window) -> bool {
+    let nowhere = [InputFocus::NONE, InputFocus::POINTER_ROOT].map(u32::from);
+    focus != root && !nowhere.contains(&focus)
+}
+
+pub(super) fn follow_holds(added: &[Added]) -> Result<PressSubscription> {
     let display = Display::open()?;
     let applications = Applications::new(&display)?;
+    let mut borrowers = Vec::new();
+    for mouse in added {
+        borrowers.push(Borrower {
+            pointer: mouse.pointer,
+            keyboard: display.keyboard_of(mouse.pointer)?,
+            focuses: mouse.focuses,
+            given: x11rb::NONE,
+        });
+    }
     listen("qol-pointer-handover", move |presses| {
-        lend(&display, &applications, &pointers, &presses)
+        lend(&display, &applications, &mut borrowers, &presses)
     })
 }
 
 fn lend(
     display: &Display,
     applications: &Applications,
-    pointers: &[u16],
+    borrowers: &mut [Borrower],
     presses: &Receiver<PressEvent>,
 ) -> Result<()> {
     let main = display
@@ -112,6 +167,7 @@ fn lend(
         .xinput_xi_get_client_pointer(x11rb::NONE)?
         .reply()?
         .deviceid;
+    let keyboard = display.keyboard_of(main)?;
     let mut holds = Holds::default();
     loop {
         let press = if holds.0.is_empty() {
@@ -124,18 +180,30 @@ fn lend(
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         };
-        if let Some(button) = button.filter(|button| pointers.contains(&button.pointer)) {
-            if let Some(window) = applications.below(display, button.pointer)? {
+        let borrower = button.and_then(|button| {
+            borrowers
+                .iter_mut()
+                .find(|borrower| borrower.pointer == button.pointer)
+        });
+        if let Some(borrower) = borrower {
+            if let Some(window) = applications.below(display, borrower.pointer)? {
+                borrower.given = display.focus_of(keyboard)?;
+                display.focus(borrower.keyboard, borrower.given)?;
                 for client in display.clients_beside(window)? {
-                    display.lead(client, button.pointer)?;
-                    holds.take(client, button.pointer, Instant::now());
+                    display.lead(client, borrower.pointer)?;
+                    holds.take(client, borrower.pointer, Instant::now());
                 }
             }
         }
         let mut pressed = Vec::new();
-        for pointer in holds.pointers() {
-            if display.pressed(pointer)? {
-                pressed.push(pointer);
+        let held = holds.pointers();
+        for borrower in borrowers.iter_mut() {
+            if !held.contains(&borrower.pointer) {
+                continue;
+            }
+            display.pass_focus_on(borrower, keyboard)?;
+            if display.pressed(borrower.pointer)? {
+                pressed.push(borrower.pointer);
             }
         }
         for client in holds.finished(&pressed, Instant::now()) {
@@ -168,6 +236,19 @@ mod tests {
             assert_eq!(holds.finished(pressed, at(ms)), expected, "case: {case}");
         }
         assert!(holds.0.is_empty());
+    }
+
+    #[test]
+    fn only_a_window_of_an_application_is_worth_the_keyboard() {
+        let cases = [
+            ("nothing", 0, false),
+            ("the pointer", 1, false),
+            ("the desktop", 0x238, false),
+            ("a window", 0x60_0003, true),
+        ];
+        for (case, focus, expected) in cases {
+            assert_eq!(is_window(focus, 0x238), expected, "case: {case}");
+        }
     }
 
     #[test]

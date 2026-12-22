@@ -98,6 +98,26 @@ impl Display {
         Ok(())
     }
 
+    fn grabbed_cursor(
+        &self,
+        pointer: u16,
+        uncovered: &[Window],
+        known: &Known,
+    ) -> Result<Option<Shape>> {
+        let mut windows = self.conn.query_tree(self.root)?.reply()?.children;
+        windows.extend_from_slice(uncovered);
+        for &window in &windows {
+            self.set_cursor(pointer, window, x11rb::NONE)?;
+        }
+        let shape = self.conn.xfixes_get_cursor_image_and_name()?.reply();
+        for &window in &windows {
+            self.set_cursor(pointer, window, known.others.cursor)?;
+        }
+        Ok(existing(shape)?
+            .map(Shape::from)
+            .filter(|shape| !known.blank(shape.name)))
+    }
+
     pub(super) fn set_cursor_everywhere(&self, pointer: u16, cursor: Cursor) -> Result<()> {
         let mut parents = vec![self.root];
         while !parents.is_empty() {
@@ -262,7 +282,8 @@ struct Marked {
     pointer: u16,
     picture: Overlay,
     dot: Overlay,
-    window: Option<Window>,
+    below: Vec<Window>,
+    uncovered: Vec<Window>,
     own: Option<Shape>,
     drawn: Option<(u32, bool)>,
     hotspot: (i32, i32),
@@ -278,7 +299,8 @@ impl Marked {
             pointer,
             picture: Overlay::create(display, visual)?,
             dot: Overlay::create(display, visual)?,
-            window: None,
+            below: Vec::new(),
+            uncovered: Vec::new(),
             own: None,
             drawn: None,
             hotspot: (0, 0),
@@ -300,7 +322,6 @@ impl Marked {
         self.read_at = Instant::now();
         let conn = &display.conn;
         let windows = display.windows_below(self.pointer)?;
-        let window = windows.last().copied();
         conn.xinput_xi_set_client_pointer(x11rb::NONE, self.pointer)?
             .ignore_error();
         conn.grab_server()?;
@@ -308,7 +329,16 @@ impl Marked {
         for &window in &windows {
             display.set_cursor(self.pointer, window, x11rb::NONE)?;
         }
-        let inherited = conn.xfixes_get_cursor_image_and_name()?;
+        let inherited = conn.xfixes_get_cursor_image_and_name()?.reply();
+        let mut inherited = existing(inherited)?.map(Shape::from);
+        if inherited
+            .as_ref()
+            .is_some_and(|shape| known.blank(shape.name))
+        {
+            inherited = display.grabbed_cursor(self.pointer, &self.uncovered, known)?;
+        } else {
+            self.uncovered.clone_from(&windows);
+        }
         for (index, &window) in windows.iter().rev().enumerate() {
             let blank = if index == 0 {
                 known.current
@@ -318,17 +348,16 @@ impl Marked {
             display.set_cursor(self.pointer, window, blank.cursor)?;
         }
         conn.ungrab_server()?;
-        let (seen, inherited) = (existing(seen.reply())?, existing(inherited.reply())?);
-        let (Some(seen), Some(inherited)) = (seen.map(Shape::from), inherited.map(Shape::from))
-        else {
+        let seen = existing(seen.reply())?.map(Shape::from);
+        let (Some(seen), Some(inherited)) = (seen, inherited) else {
             return Ok(());
         };
         if !known.blank(seen.name) {
             self.own = (seen.serial != inherited.serial).then_some(seen);
-        } else if seen.name == known.others.name || window != self.window {
+        } else if seen.name == known.others.name || windows.last() != self.below.last() {
             self.own = None;
         }
-        self.window = window;
+        self.below = windows;
         if self.own.is_none() && inherited.name == known.enlarged {
             return self.picture.redraw(display);
         }
@@ -337,7 +366,7 @@ impl Marked {
 
     fn draw(&mut self, display: &Display, inherited: &Shape) -> Result<()> {
         let shape = self.own.as_ref().unwrap_or(inherited);
-        let covered = self.window.is_some();
+        let covered = !self.below.is_empty();
         if self.drawn == Some((shape.serial, covered)) {
             return self.picture.redraw(display);
         }
