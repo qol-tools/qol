@@ -3779,10 +3779,24 @@ const loadModels = ($: EngineInterface): Promise<void> => {
     await update($, modelChoices, all => ({ ...recordOf(choices, choiceShape), ...all }))
     await update($, modelsSeen, all => ({ ...recordOf(seen, seenShape), ...all }))
     modelsLoaded = true
+    void askVersions($).catch(() => {})
   })().catch(() => {
     modelsLoading = undefined
   })
   return modelsLoading
+}
+
+const askVersions = async ($: EngineInterface): Promise<void> => {
+  const words = (await modelsOf($)).filter(id => wordOf(id) === id)
+  await Promise.all(
+    words.map(async word => {
+      const told = await $.model.complete({ model: word, prompt: 'Reply with ok.', maxTokens: 1 }).catch(() => undefined)
+      const version = told !== undefined && 'model' in told ? told.model : undefined
+      if (version === undefined || wordOf(version) !== word) return
+      await update($, newestAnswered, all => ({ [word]: version, ...all }))
+      queueMarks($)
+    }),
+  )
 }
 
 const choose = async ($: EngineInterface, key: string, choice: Omit<ModelChoice, 'at'>): Promise<void> => {

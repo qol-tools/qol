@@ -109,6 +109,8 @@ type Answer = (e: any) => { isDelivered: boolean; reason?: string }
 
 const described = new Map<string, string>()
 
+const versions = new Map<string, string>()
+
 const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Spawned[] = [], store = new Map<string, unknown>(), answer: Answer = () => ({ isDelivered: true }), hidden = new Set<string>(), rows = { isCapped: false }, clock = { now: 1_800_000_000_000 }, opens: { id: string; focus?: true }[] = [], session = { id: 'switchboard-session' }) => {
   on('agent.spawn', (_: unknown, e: Spawned) => {
     spawned.push({ prompt: e.prompt, description: e.description, ...(e.model === undefined ? {} : { model: e.model }), ...(e.cwd === undefined ? {} : { cwd: e.cwd }) })
@@ -173,7 +175,8 @@ const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Sp
     sent.push(e)
     return answer(e)
   })
-  on('model.complete', (_: unknown, e: { prompt: string }) => {
+  on('model.complete', (_: unknown, e: { model: string; prompt: string; maxTokens?: number }) => {
+    if (e.maxTokens === 1) return { value: { isAnswered: versions.has(e.model), text: 'ok', usage: {}, model: versions.get(e.model) ?? e.model } }
     sorted.push(e.prompt)
     return { value: { isAnswered: true, text: 'note', usage: {} } }
   })
@@ -6396,6 +6399,30 @@ test('the fork you write to shows its model and effort on one row, its pickers c
   await step('a8', 'claude-opus-5-5', 'medium')
   expect(steps.at(-1)).toEqual({ agentId: 'a8', model: 'haiku', effort: 'max' })
   await ui.unmount()
+})
+
+test('the picker names the version a plain model name runs before any fork answered on it, and keeps the plain name for a model that did not say', async ($, on) => {
+  const store = new Map<string, unknown>([['models-seen', { 'old-fork': { model: 'claude-opus-5-5', effort: 'high', at: 1 } }]])
+  versions.set('opus', 'claude-opus-5-6').set('sonnet', 'claude-sonnet-5-6')
+  engine(on, [], [], [], store)
+  on('clock.after', () => new Promise(() => {}))
+  on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'QOL_SWITCHBOARD_MODELS' ? '["claude-mythos-5-1","opus","sonnet","haiku"]' : undefined }))
+  on('session.messages', () => ({ value: [] }))
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'old-fork: old')
+  await deliver($, notification('a8', 'old-fork: old', 'Done.'), 'task-notification')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' old-fork hi' })
+  await $.command.run({ command: 'model', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
+  await settle()
+  const { value, options } = (await ui.find({ type: 'Select', key: 'model-old-fork' }))?.props as { value?: string; options: { label?: string }[] }
+  expect(value).toBe('opus')
+  expect(options.map(one => one.label)).toEqual(['Mythos 5.1', 'Opus 5.6', 'Sonnet 5.6', 'Haiku'])
+  versions.clear()
 })
 
 test('a fork nobody picked a model for runs the newest version of its model, and the board names the version that answered', async ($, on) => {
