@@ -1,4 +1,5 @@
 mod dots;
+mod focus;
 mod hierarchy;
 mod session;
 mod shape;
@@ -14,7 +15,7 @@ use x11rb::protocol::xinput::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, Window};
 use x11rb::rust_connection::RustConnection;
 
-use super::Inventory;
+use super::{Inventory, Mouse};
 
 struct Display {
     conn: RustConnection,
@@ -86,10 +87,10 @@ pub(crate) fn inventory() -> Result<Inventory> {
     })
 }
 
-pub(crate) fn run(devices: &[u16]) -> Result<()> {
+pub(crate) fn run(mice: &[Mouse]) -> Result<()> {
     let display = Display::open()?;
     display.check_dots()?;
-    session::run(display, devices)
+    session::run(display, mice)
 }
 
 pub(crate) fn recover() -> Result<()> {

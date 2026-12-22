@@ -2,6 +2,7 @@ use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context, Result};
+use qol_windowing::platform::linux::ENLARGED_CURSOR;
 use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use rustix::io::Errno;
 use x11rb::connection::Connection;
@@ -29,18 +30,19 @@ struct Blank {
     name: Atom,
 }
 
-struct Blanks {
+struct Known {
     current: Blank,
     others: Blank,
+    enlarged: Atom,
 }
 
-impl Blanks {
-    fn hide(&self, name: Atom) -> bool {
+impl Known {
+    fn blank(&self, name: Atom) -> bool {
         [self.current.name, self.others.name].contains(&name)
     }
 }
 
-fn existing<T>(reply: Result<T, ReplyError>) -> Result<Option<T>> {
+pub(super) fn existing<T>(reply: Result<T, ReplyError>) -> Result<Option<T>> {
     match reply {
         Ok(reply) => Ok(Some(reply)),
         Err(ReplyError::X11Error(_)) => Ok(None),
@@ -125,7 +127,7 @@ impl Display {
         Ok((position.root_x >> 16, position.root_y >> 16))
     }
 
-    fn windows_below(&self, pointer: u16) -> Result<Vec<Window>> {
+    pub(super) fn windows_below(&self, pointer: u16) -> Result<Vec<Window>> {
         let mut windows = Vec::new();
         let mut window = self.root;
         loop {
@@ -294,7 +296,7 @@ impl Marked {
         (due <= self.moved_at + SETTLE).then_some(due)
     }
 
-    fn read(&mut self, display: &Display, blanks: &Blanks) -> Result<()> {
+    fn read(&mut self, display: &Display, known: &Known) -> Result<()> {
         self.read_at = Instant::now();
         let conn = &display.conn;
         let windows = display.windows_below(self.pointer)?;
@@ -309,9 +311,9 @@ impl Marked {
         let inherited = conn.xfixes_get_cursor_image_and_name()?;
         for (index, &window) in windows.iter().rev().enumerate() {
             let blank = if index == 0 {
-                blanks.current
+                known.current
             } else {
-                blanks.others
+                known.others
             };
             display.set_cursor(self.pointer, window, blank.cursor)?;
         }
@@ -321,12 +323,15 @@ impl Marked {
         else {
             return Ok(());
         };
-        if !blanks.hide(seen.name) {
+        if !known.blank(seen.name) {
             self.own = (seen.serial != inherited.serial).then_some(seen);
-        } else if seen.name == blanks.others.name || window != self.window {
+        } else if seen.name == known.others.name || window != self.window {
             self.own = None;
         }
         self.window = window;
+        if self.own.is_none() && inherited.name == known.enlarged {
+            return self.picture.redraw(display);
+        }
         self.draw(display, &inherited)
     }
 
@@ -373,9 +378,13 @@ pub(super) fn track(
 ) -> Result<()> {
     let conn = &display.conn;
     let visual = display.transparent_visual()?;
-    let blanks = Blanks {
+    let known = Known {
         current: display.blank_cursor(b"qol-input-blank-current")?,
         others: display.blank_cursor(b"qol-input-blank")?,
+        enlarged: conn
+            .intern_atom(false, ENLARGED_CURSOR.to_bytes())?
+            .reply()?
+            .atom,
     };
     conn.xfixes_select_cursor_input(display.root, CursorNotifyMask::DISPLAY_CURSOR)?
         .check()?;
@@ -385,8 +394,8 @@ pub(super) fn track(
     let mut cursors = Vec::new();
     for (&pointer, color) in pointers.iter().zip(COLORS.into_iter().cycle()) {
         let mut cursor = Marked::create(display, visual, pointer, color)?;
-        display.set_cursor_everywhere(pointer, blanks.others.cursor)?;
-        cursor.read(display, &blanks)?;
+        display.set_cursor_everywhere(pointer, known.others.cursor)?;
+        cursor.read(display, &known)?;
         cursor.follow(display, &monitors)?;
         cursors.push(cursor);
     }
@@ -417,7 +426,7 @@ pub(super) fn track(
                         cursor.moved = true;
                     }
                 }
-                Event::XfixesCursorNotify(event) => uncovered = !blanks.hide(event.name),
+                Event::XfixesCursorNotify(event) => uncovered = !known.blank(event.name),
                 Event::RandrScreenChangeNotify(_) => resized = true,
                 Event::Error(error) => bail!("X11 cursor error: {error:?}"),
                 _ => (),
@@ -443,7 +452,7 @@ pub(super) fn track(
             }
             let read = uncovered || cursor.due().is_some_and(|due| due <= now);
             if read {
-                cursor.read(display, &blanks)?;
+                cursor.read(display, &known)?;
             }
             if read || moved || resized {
                 cursor.follow(display, &monitors)?;

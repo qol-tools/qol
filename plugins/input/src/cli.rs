@@ -87,25 +87,25 @@ fn pointers_command() -> Command {
 }
 
 fn multi_cursor_command() -> Command {
-    let usage = format!("{PLUGIN_ID} multi-cursor <device-id>...");
+    let usage = format!("{PLUGIN_ID} multi-cursor <device-id>[:no-focus]...");
     Command::new("multi-cursor")
         .about("Give each selected mouse an independent cursor until Ctrl+C.")
         .usage(usage.clone())
-        .detail("Choose IDs from pointers. Leave one device on the primary pointer. Requires native X11.")
+        .detail("Choose IDs from pointers. A click focuses the window under it, as with the primary pointer; add :no-focus to a device ID to leave the keyboard focus where it is. Leave one device on the primary pointer. Requires native X11.")
         .output("Each added cursor carries a small colored dot. Reports restoration on exit.")
-        .exit_behavior("Exits 64 for missing or non-numeric IDs and non-zero if a device is repeated or unavailable or the session fails.")
+        .exit_behavior("Exits 64 for missing or malformed IDs and non-zero if a device is repeated or unavailable or the session fails.")
         .run_result(move |context| {
             if let Some(flag) = context.args().iter().find(|arg| arg.starts_with('-')) {
                 return Ok(Execution::usage(usage_error(&usage, unexpected(flag))));
             }
-            let ids = context.args().iter().map(|arg| arg.parse::<u16>()).collect::<Result<Vec<_>, _>>();
-            let Ok(ids) = ids else {
-                return Ok(Execution::usage(usage_error(&usage, "expected numeric device IDs")));
+            let mice = context.args().iter().map(|arg| arg.parse::<pointers::Mouse>()).collect::<Result<Vec<_>, _>>();
+            let Ok(mice) = mice else {
+                return Ok(Execution::usage(usage_error(&usage, "expected device IDs like 8 or 8:no-focus")));
             };
-            if ids.is_empty() {
+            if mice.is_empty() {
                 return Ok(Execution::usage(usage_error(&usage, "choose a device from pointers")));
             }
-            pointers::run(&ids)?;
+            pointers::run(&mice)?;
             Ok(Execution::success("Pointer assignments restored.\n"))
         })
 }
@@ -459,7 +459,7 @@ mod tests {
             ),
             (
                 vec!["multi-cursor", "--bogus"],
-                format!("{PLUGIN_ID} multi-cursor <device-id>..."),
+                format!("{PLUGIN_ID} multi-cursor <device-id>[:no-focus]..."),
             ),
             (
                 vec!["recover-pointers", "--bogus"],
@@ -489,12 +489,22 @@ mod tests {
     fn multi_cursor_without_numeric_device_ids_exits_with_the_usage_code() {
         for (tokens, message) in [
             (vec!["multi-cursor"], "choose a device from pointers"),
-            (vec!["multi-cursor", "mouse"], "expected numeric device IDs"),
+            (
+                vec!["multi-cursor", "mouse"],
+                "expected device IDs like 8 or 8:no-focus",
+            ),
             (
                 vec!["multi-cursor", "8", "mouse"],
-                "expected numeric device IDs",
+                "expected device IDs like 8 or 8:no-focus",
             ),
-            (vec!["multi-cursor", "70000"], "expected numeric device IDs"),
+            (
+                vec!["multi-cursor", "8:focus"],
+                "expected device IDs like 8 or 8:no-focus",
+            ),
+            (
+                vec!["multi-cursor", "70000"],
+                "expected device IDs like 8 or 8:no-focus",
+            ),
         ] {
             let execution = app().execute(args(&tokens));
             assert_eq!(execution.exit_code, EXIT_USAGE, "args: {tokens:?}");

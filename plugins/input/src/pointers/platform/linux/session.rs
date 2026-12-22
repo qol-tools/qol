@@ -12,7 +12,8 @@ use x11rb::protocol::xproto::{
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::CURRENT_TIME;
 
-use super::{dots, hierarchy::Plan, Display};
+use super::{dots, focus, hierarchy::Plan, Display};
+use crate::pointers::Mouse;
 
 const SESSION: &[u8] = b"_QOL_INPUT_POINTER_SESSION_V1";
 
@@ -126,7 +127,8 @@ pub(super) fn recover(display: &Display) -> Result<()> {
     })
 }
 
-pub(super) fn run(display: Display, selected: &[u16]) -> Result<()> {
+pub(super) fn run(display: Display, mice: &[Mouse]) -> Result<()> {
+    let selected: Vec<u16> = mice.iter().map(|mouse| mouse.id).collect();
     let window = display.control_window()?;
     let atom = display.session_atom(false)?;
     let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])?;
@@ -145,9 +147,12 @@ pub(super) fn run(display: Display, selected: &[u16]) -> Result<()> {
                 Ok(())
             })?;
         let result = display
-            .exclusive(|| display.claim(atom, window, selected))
+            .exclusive(|| display.claim(atom, window, &selected))
             .and_then(|(plan, pointers)| {
-                let session = dots::track(&display, &plan, &pointers, window);
+                let focusing = pointers.iter().zip(mice).filter(|(_, mouse)| mouse.focus);
+                let focusing = focusing.map(|(&pointer, _)| pointer).collect();
+                let session = focus::follow_clicks(focusing)
+                    .and_then(|_clicks| dots::track(&display, &plan, &pointers, window));
                 display
                     .exclusive(|| {
                         ensure!(

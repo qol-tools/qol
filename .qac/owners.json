@@ -287,7 +287,7 @@
   },
   "input presses": {
     "owner": ["libs/platform/src/presses/", "libs/platform/src/native/platform/windows/hooks.rs"],
-    "use": "qol_platform::watch_presses() for each pointer or key press as it happens, with its event time (drop the PressSubscription to stop), or InputMark::now() before the work, then presses() for when the user last pressed since the mark; one listen-only observer per process reads them from the live event stream",
+    "use": "qol_platform::watch_presses() for each pointer or key press as it happens, with its event time and, on X11, which pointer pressed which button (drop the PressSubscription to stop), or InputMark::now() before the work, then presses() for when the user last pressed since the mark; one listen-only observer per process reads them from the live event stream",
     "texts": [
       "CGEventTapCreate",
       "CGEventTapCreateForPid",

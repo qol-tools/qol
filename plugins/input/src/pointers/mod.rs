@@ -1,6 +1,8 @@
 mod platform;
 
-use anyhow::{ensure, Result};
+use std::str::FromStr;
+
+use anyhow::{bail, ensure, Result};
 use serde::Serialize;
 
 pub(crate) use platform::{inventory, recover, supported};
@@ -18,31 +20,61 @@ pub struct Inventory {
     pub devices: Vec<Device>,
 }
 
-pub fn run(devices: &[u16]) -> Result<()> {
-    ensure!(
-        !devices.is_empty(),
-        "choose at least one device from pointers"
-    );
-    for (index, id) in devices.iter().enumerate() {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mouse {
+    pub id: u16,
+    pub focus: bool,
+}
+
+impl FromStr for Mouse {
+    type Err = anyhow::Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        let (id, focus) = match text.split_once(':') {
+            None => (text, true),
+            Some((id, "no-focus")) => (id, false),
+            Some((_, option)) => bail!("unknown mouse option {option}"),
+        };
+        Ok(Self {
+            id: id.parse()?,
+            focus,
+        })
+    }
+}
+
+pub fn run(mice: &[Mouse]) -> Result<()> {
+    ensure!(!mice.is_empty(), "choose at least one device from pointers");
+    for (index, mouse) in mice.iter().enumerate() {
         ensure!(
-            !devices[..index].contains(id),
-            "device {id} was selected twice"
+            mice[..index].iter().all(|other| other.id != mouse.id),
+            "device {} was selected twice",
+            mouse.id
         );
     }
-    platform::run(devices)
+    platform::run(mice)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::Mouse;
+
     #[test]
     fn rejects_empty_or_duplicate_selections_before_contacting_the_desktop() {
         assert!(super::run(&[])
             .unwrap_err()
             .to_string()
             .contains("at least one device"));
-        assert!(super::run(&[4, 8, 4])
-            .unwrap_err()
-            .to_string()
-            .contains("twice"));
+        let mice = ["4", "8", "4:no-focus"].map(|text| text.parse::<Mouse>().unwrap());
+        assert!(super::run(&mice).unwrap_err().to_string().contains("twice"));
+    }
+
+    #[test]
+    fn a_mouse_focuses_what_it_clicks_unless_told_not_to() {
+        for (text, id, focus) in [("8", 8, true), ("16:no-focus", 16, false)] {
+            assert_eq!(text.parse::<Mouse>().unwrap(), Mouse { id, focus });
+        }
+        for text in ["", ":no-focus", "8:", "8:focus", "8:no-focus:", "mouse"] {
+            assert!(text.parse::<Mouse>().is_err(), "{text}");
+        }
     }
 }

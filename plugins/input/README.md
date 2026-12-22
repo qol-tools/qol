@@ -48,7 +48,13 @@ With two mice on the primary pointer, if the second mouse has device ID 8, run:
 qol-input multi-cursor 8
 ```
 
-Both cursors keep their normal look, including over text and links, and the one device 8 moves carries a small colored dot beside it. The dot never covers the cursor and stays on the screen: it moves to the other side at the right edge and up at the bottom edge. Pass more IDs separated by spaces for more cursors, each with a dot in its own color; colors repeat after six. Leave at least one mouse or touchpad on the primary pointer. Each cursor can move across all monitors. Applications differ in how they handle simultaneous clicks, hover and drag. Keyboard assignments stay as they were.
+Both cursors keep their normal look, including over text and links, and the one device 8 moves carries a small colored dot beside it. The dot never covers the cursor and stays on the screen: it moves to the other side at the right edge and up at the bottom edge. Pass more IDs separated by spaces for more cursors, each with a dot in its own color; colors repeat after six. Leave at least one mouse or touchpad on the primary pointer. Each cursor can move across all monitors. Shaking the primary mouse with the OS Themes cursor effect enlarges only the original cursor. Applications differ in how they handle simultaneous clicks, hover and drag. Keyboard assignments stay as they were.
+
+A click with an added mouse raises the window under it and gives it the keyboard, like a click with the primary mouse. Add `:no-focus` to a device ID to click with that mouse while you keep typing in another window:
+
+```sh
+qol-input multi-cursor 8 9:no-focus
+```
 
 Press Ctrl+C in the terminal to restore the assignments. Unplugging or reassigning a selected device ends the session. If the process crashes, the extra mouse has no visible cursor until recovery: run `qol-input recover-pointers` on the same display; without a native X11 display it exits with an error. The next multi-cursor session and Input daemon startup also attempt recovery. Recovery skips live sessions and refuses to remove a cursor that has acquired unrelated devices.
 

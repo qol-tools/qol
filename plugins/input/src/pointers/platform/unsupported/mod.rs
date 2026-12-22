@@ -1,6 +1,6 @@
 use anyhow::{bail, Result};
 
-use super::Inventory;
+use crate::pointers::{Inventory, Mouse};
 
 fn unavailable<T>() -> Result<T> {
     bail!(
@@ -17,7 +17,7 @@ pub(crate) fn inventory() -> Result<Inventory> {
     unavailable()
 }
 
-pub(crate) fn run(_: &[u16]) -> Result<()> {
+pub(crate) fn run(_: &[Mouse]) -> Result<()> {
     unavailable()
 }
 

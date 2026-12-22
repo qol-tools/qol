@@ -1826,7 +1826,14 @@ mod tests {
         use super::{input_event_for, sensed_press, Press, PressEvent, Sensed};
         use crate::popup_window::{InputEvent, PointerOnWindow};
         let at = std::time::Instant::now();
-        let press = |press, escape| sensed_press(PressEvent { press, at, escape });
+        let press = |press, escape| {
+            sensed_press(PressEvent {
+                press,
+                at,
+                escape,
+                button: None,
+            })
+        };
         let pointer =
             |inside, pressed| Some(InputEvent::Pointer(PointerOnWindow { inside, pressed }));
         let cases = [

@@ -91,6 +91,7 @@ mod tests {
                 press,
                 at,
                 escape: false,
+                button: None,
             };
             assert_eq!(counts(event, since), expected, "case: {case}");
         }
