@@ -3720,13 +3720,17 @@ const clearFork = async ($: EngineInterface, shown: Entry): Promise<string> => {
     if (successor === undefined) return `${name} could not be cleared and keeps its conversation: ${printable(String(started.deny ?? 'no agent started'))}`
     const next = successor
     const fresh: Entry = { ...stand(next, entry.name, project), kind: 'note', headline: CLEARED_HEADLINE, isDismissed: false, at: now, ...(entry.key === undefined ? {} : { key: entry.key }), ...(entry.launcher === undefined ? {} : { launcher: entry.launcher }) }
-    await change($, list => clearedList(list, agentId, fresh))
+    const showCleared = (): Promise<void> => change($, list => clearedList(list, agentId, fresh))
+    const lag = await showCleared()
+      .catch(showCleared)
+      .then(() => undefined, String)
     const isListed = listedAgents(await $.agent.list().catch(() => [])).has(agentId)
     const failed = isListed ? await stopTask($, agentId) : undefined
     if (entry.key !== undefined) await verbExec($, 'page', 'clear', ['--owner', entry.key]).catch(() => undefined)
     if ((await read($, writingTo)) === agentId) await writeTo($, fresh)
     if (viewedFork === agentId) await $.ui.view({ agentId: next }).catch(() => undefined)
     if (failed !== undefined) return `Cleared ${name}, but its old run could not be stopped: ${printable(failed)}`
+    if (lag !== undefined) return `Cleared ${name}, but its board row may lag: ${printable(lag)}`
     return `Cleared ${name}: your next message starts an empty conversation in ${project}. The other forks and the switchboard keep theirs.`
   } catch (error) {
     return successor === undefined ? `${name} could not be cleared and keeps its conversation: ${printable(String(error))}` : `Cleared ${name}, but its board row may lag: ${printable(String(error))}`
