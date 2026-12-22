@@ -267,6 +267,7 @@ const strayPulls = atom({ plugin: 'qol-switchboard', key: 'strayPulls' } as cons
 const strayCapped = atom({ plugin: 'qol-switchboard', key: 'strayCapped' } as const, {} as Record<string, boolean>)
 const modelChoices = atom({ plugin: 'qol-switchboard', key: 'modelChoices' } as const, {} as Record<string, ModelChoice>)
 const modelsSeen = atom({ plugin: 'qol-switchboard', key: 'modelsSeen' } as const, {} as Record<string, ModelSeen>)
+const newestAnswered = atom({ plugin: 'qol-switchboard', key: 'newestAnswered' } as const, {} as Record<string, string>)
 const forkStates = atom({ plugin: 'qol-switchboard', key: 'forkStates' } as const, {} as Record<string, RunState>)
 const accountList = atom({ plugin: 'qol-switchboard', key: 'accounts' } as const, { switchboard: undefined, newForks: '', accounts: [] } as Accounts)
 const idleShown = atom({ plugin: 'qol-switchboard', key: 'idleShown' } as const, false)
@@ -1488,10 +1489,12 @@ const pickedModels = async ($: EngineInterface, list: Entry[]): Promise<Record<s
   await loadModels($)
   const seen = await read($, modelsSeen)
   const choices = await read($, modelChoices)
-  const shown = list.filter(entry => !entry.isDismissed && !isEnded(entry)).map(entry => [entry.agentId, settingIn(seen, choices, keyOf(entry))] as const)
+  const models = await modelsOf($)
+  const answered = await read($, newestAnswered)
+  const shown = list.filter(entry => !entry.isDismissed && !isEnded(entry)).map(entry => [entry.agentId, settingIn(models, seen, choices, keyOf(entry))] as const)
   return Object.fromEntries(
     shown.flatMap(([agentId, one]) =>
-      one.model === undefined && one.effort === undefined ? [] : [[agentId, { ...(one.model === undefined ? {} : { model: pickedLabel(one.model) }), ...(one.effort === undefined ? {} : { effort: one.effort }) }]],
+      one.model === undefined && one.effort === undefined ? [] : [[agentId, { ...(one.model === undefined ? {} : { model: pickedLabel(versionOf(answered, one.model)) }), ...(one.effort === undefined ? {} : { effort: one.effort }) }]],
     ),
   )
 }
@@ -3322,8 +3325,12 @@ const newestOf = (models: string[], model: string): string | undefined => {
 const listedAs = (models: string[], model: string | undefined): string | undefined => {
   if (model === undefined) return undefined
   const word = wordOf(model)
-  return models.find(id => model === id || model.startsWith(`${id}[`) || model.startsWith(`${id}-`)) ?? models.find(id => wordOf(id) === word && (id === word || model === word))
+  return models.find(id => model === id || model.startsWith(`${id}[`) || model.startsWith(`${id}-`)) ?? models.find(id => wordOf(id) === word && model === word)
 }
+
+const nextModel = (models: string[], last: string | undefined, choice: ModelChoice | undefined): string | undefined => choice?.model ?? (last === undefined ? undefined : (newestOf(models, last) ?? last))
+
+const versionOf = (answered: Record<string, string>, model: string): string => answered[model] ?? model
 
 const FAMILY_COLORS: Record<string, string> = { opus: 'claude', sonnet: 'suggestion', haiku: 'cyan' }
 
@@ -3713,14 +3720,14 @@ const noteSeen = async ($: EngineInterface, key: string, model: string, effort: 
 
 const settingOf = async ($: EngineInterface, key: string): Promise<{ model?: string; effort?: string }> => {
   await loadModels($)
-  return settingIn(await read($, modelsSeen), await read($, modelChoices), key)
+  return settingIn(await modelsOf($), await read($, modelsSeen), await read($, modelChoices), key)
 }
 
-const settingIn = (seen: Record<string, ModelSeen>, choices: Record<string, ModelChoice>, key: string): { model?: string; effort?: string } => {
+const settingIn = (models: string[], seen: Record<string, ModelSeen>, choices: Record<string, ModelChoice>, key: string): { model?: string; effort?: string } => {
   const was = seen[key]
   const choice = choices[key]
   const isNewer = choice !== undefined && (was === undefined || was.at < choice.at)
-  const model = (isNewer ? choice?.model : undefined) ?? was?.model
+  const model = nextModel(models, was?.model, choice)
   const effort = (isNewer ? choice?.effort : undefined) ?? was?.effort
   return { ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) }
 }
@@ -3765,9 +3772,10 @@ const setByCommand = async ($: EngineInterface, kind: 'model' | 'effort', args: 
   }
   const now = await settingOf($, key)
   if (kind === 'effort') return `${key} effort: ${now.effort ?? 'shows at its next model call'}. /effort ${EFFORTS.join('|')} changes it; with no fork picked, /effort changes the switchboard.`
+  const answered = await read($, newestAnswered)
   const names = models.map(id => typedName(models, id))
   const how = names.length === 0 ? 'sessions.toml lets a fork run no model, so /model has none to set' : `/model ${names.join('|')} and a level, such as /model ${names[0]} max, changes it, and so does a full model id that sessions.toml admits`
-  return `${key} model: ${now.model === undefined ? 'shows at its next model call' : modelName(now.model)}${now.effort === undefined ? '' : ` at ${now.effort} effort`}. ${how}; with no fork picked, /model changes the switchboard.`
+  return `${key} model: ${now.model === undefined ? 'shows at its next model call' : modelName(versionOf(answered, now.model))}${now.effort === undefined ? '' : ` at ${now.effort} effort`}. ${how}; with no fork picked, /model changes the switchboard.`
 }
 
 type SettingTree = { lead: string; commands: SbCommand[] }
@@ -3783,11 +3791,12 @@ const settingTrees = async ($: EngineInterface, text: string): Promise<SettingTr
   if (target === undefined) return []
   const now = await settingOf($, keyOf(target))
   const models = await modelsOf($)
+  const answered = await read($, newestAnswered)
   const current = listedAs(models, now.model)
   const efforts = EFFORTS.map(name => ({ name, about: 'effort', ...(name === now.effort ? { current: true } : {}) }))
   const used = usedIds(models, [...Object.values(await read($, modelsSeen)), ...Object.values(await read($, modelChoices))])
   const isUsedNow = now.model !== undefined && used.includes(now.model)
-  const listed = models.map(id => ({ name: typedName(models, id), about: modelName(id), ...(id === current && !isUsedNow ? { current: true } : {}), children: efforts }))
+  const listed = models.map(id => ({ name: typedName(models, id), about: modelName(versionOf(answered, id)), ...(id === current && !isUsedNow ? { current: true } : {}), children: efforts }))
   const exact = used.map(id => ({ name: id, word: wordOf(id), about: modelName(id), ...(id === now.model ? { current: true } : {}), children: efforts }))
   return [
     { lead: '/model', commands: [...listed, ...exact] },
@@ -3817,6 +3826,10 @@ export const withChoice = async <T extends { agentId?: string; model: string; ef
 
 const noteAnswered = async ($: EngineInterface, sent: { agentId?: string; model: string; effort?: string | number }, answered: string | undefined): Promise<void> => {
   if (answered === undefined || wordOf(sent.model) !== sent.model || wordOf(answered) !== sent.model) return
+  if ((await read($, newestAnswered))[sent.model] !== answered) {
+    await update($, newestAnswered, all => ({ ...all, [sent.model]: answered }))
+    queueMarks($)
+  }
   const entry = (await read($, board)).find(one => one.agentId === sent.agentId)
   if (entry === undefined) return
   const key = keyOf(entry)
@@ -6110,6 +6123,7 @@ export const register: Register = on => {
     const isPullsShown = await read($, openPullsShown)
     const choices = await read($, modelChoices)
     const seen = await read($, modelsSeen)
+    const answered = await read($, newestAnswered)
     await read($, detailTick)
     if (modelsLoading === undefined) $.clock.after(0, () => void loadModels($))
     const now = await $.clock.now()
@@ -6448,9 +6462,10 @@ export const register: Register = on => {
       const isNewer = choice !== undefined && (was === undefined || was.at < choice.at)
       const pickedModel = isNewer ? choice?.model : undefined
       const pickedEffort = isNewer ? choice?.effort : undefined
-      const shownModel = was?.model ?? fallback
+      const last = was?.model ?? fallback
+      const next = isFork ? nextModel(models, last, choice) : last
       const takesNone = was !== undefined && was.effort === undefined && pickedModel === undefined && pickedEffort === undefined
-      return { was, pickedModel, pickedEffort, shownModel, model: pickedModel ?? shownModel, effort: pickedEffort ?? was?.effort, takesNone, isPending: pickedModel !== undefined || pickedEffort !== undefined }
+      return { was, pickedModel, pickedEffort, next, model: next === undefined ? undefined : versionOf(answered, next), effort: pickedEffort ?? was?.effort, takesNone, isPending: pickedModel !== undefined || pickedEffort !== undefined }
     }
     const modelText = (one: ReturnType<typeof modelOf>) => {
       if (one.model === undefined) return undefined
@@ -6464,15 +6479,15 @@ export const register: Register = on => {
       )
     }
     const modelPickers = (key: string, one: ReturnType<typeof modelOf>) => {
-      const listed = listedAs(models, one.model)
+      const listed = listedAs(models, one.next)
       const color = familyColor(one.model)
       return (
         <Box flexDirection="row">
           {models.length > 0 ? (
             <Select
               key={`model-${key}`}
-              options={[...models.map(id => ({ value: id, label: modelName(id === listed && one.model !== undefined ? one.model : id) })), ...(listed === undefined && one.model !== undefined ? [{ value: one.model, label: modelName(one.model) }] : [])]}
-              {...(one.model === undefined ? {} : { value: listed ?? one.model })}
+              options={[...models.map(id => ({ value: id, label: modelName(id === listed && one.model !== undefined ? one.model : versionOf(answered, id)) })), ...(listed === undefined && one.next !== undefined ? [{ value: one.next, label: modelName(one.next) }] : [])]}
+              {...(one.next === undefined ? {} : { value: listed ?? one.next })}
               onSelect={value => void pickSetting($, 'model', key, value)}
             />
           ) : (

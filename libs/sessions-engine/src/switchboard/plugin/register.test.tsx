@@ -6343,13 +6343,37 @@ test('a fork nobody picked a model for runs the newest version of its model, and
     return ran.at(-1)
   }
   const seen = (key: string) => (store.get('models-seen') as Record<string, { model: string }>)[key]?.model
+  store.set('models-seen', { 'old-fork': { model: 'claude-opus-5-5', effort: 'high', at: 1 }, 'picked-fork': { model: 'claude-opus-5-5', effort: 'high', at: 2 } })
+  store.set('model-choices', { 'picked-fork': { model: 'claude-opus-5-5', at: 1 } })
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'old-fork: old')
   await deliver($, notification('a8', 'old-fork: old', 'Done.'), 'task-notification')
+  await spawn($, 'a9', 'picked-fork: picked')
+  await deliver($, notification('a9', 'picked-fork: picked', 'Done.'), 'task-notification')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const writeTo = (key: string) => $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ` ${key} hi` })
+  const picker = async (key: string) => {
+    const { value, options } = (await ui.find({ type: 'Select', key: `model-${key}` }))?.props as { value?: string; options: { value: string; label?: string }[] }
+    return { value, labels: options.map(one => one.label) }
+  }
+  await step(undefined, 'claude-haiku-5-5')
+  await writeTo('old-fork')
+  expect(await picker('old-fork')).toEqual({ value: 'opus', labels: ['Mythos 5.1', 'Opus', 'Sonnet', 'Haiku', 'Fable'] })
   expect(await step('a8', 'claude-opus-5-5')).toBe('opus')
   expect(seen('old-fork')).toBe('claude-opus-5-6')
+  expect(await picker('old-fork')).toEqual({ value: 'opus', labels: ['Mythos 5.1', 'Opus 5.6', 'Sonnet', 'Haiku', 'Fable'] })
   expect(await step('a8', 'claude-opus-5-5')).toBe('opus')
   expect(seen('old-fork')).toBe('claude-opus-5-6')
+  await writeTo('picked-fork')
+  expect(await picker('picked-fork')).toEqual({ value: 'claude-opus-5-5', labels: ['Mythos 5.1', 'Opus 5.6', 'Sonnet', 'Haiku', 'Fable', 'Opus 5.5'] })
+  expect(await step('a9', 'claude-opus-5-5')).toBe('claude-opus-5-5')
+  await ui.select({ key: 'model-picked-fork', value: 'opus' })
+  expect(await picker('picked-fork')).toEqual({ value: 'opus', labels: ['Mythos 5.1', 'Opus 5.6', 'Sonnet', 'Haiku', 'Fable'] })
+  expect(await step('a9', 'claude-opus-5-5')).toBe('opus')
   expect(await step('a8', 'claude-sonnet-5-5')).toBe('sonnet')
   expect(seen('old-fork')).toBe('claude-sonnet-5-6')
   for (const kept of ['claude-opus-5-5[1m]', 'claude-mythos-5-1', 'glm-5.3-flash']) expect(await step('a8', kept)).toBe(kept)
@@ -6361,6 +6385,7 @@ test('a fork nobody picked a model for runs the newest version of its model, and
   await $.agent.spawn({ prompt: 'Project: /work\nModel: claude-opus-5-5\nfix it', description: 'exact-fork: exact', subagentType: 'project-fork' })
   const exact = (store.get('model-choices') as Record<string, { model?: string }>)['exact-fork']
   expect(exact?.model).toBe('claude-opus-5-5')
+  await ui.unmount()
 })
 
 test('saved model choices that fail their first load are never overwritten by one fork', async ($, on) => {
