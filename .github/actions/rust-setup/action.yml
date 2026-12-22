@@ -74,13 +74,13 @@ runs:
       if: runner.os == 'macOS' && runner.arch == 'X64' && contains(inputs.targets, 'aarch64-apple-darwin') && inputs.lookup-only != 'true'
       shell: bash
       run: |
-        for attempt in 1 2 3; do
-          brew fetch --bottle-tag=arm64_tahoe openssl@3 && break
-          if [ "$attempt" = 3 ]; then exit 1; fi
-        done
+        bottle=$(curl -fsSL --retry 5 --retry-all-errors https://formulae.brew.sh/api/formula/openssl@3.json | jq -e .bottle.stable.files.arm64_tahoe)
+        archive="$RUNNER_TEMP/openssl-arm64.tar.gz"
+        curl -fsSL --retry 5 --retry-all-errors -H "Authorization: Bearer QQ==" -o "$archive" "$(jq -r .url <<< "$bottle")"
+        echo "$(jq -r .sha256 <<< "$bottle")  $archive" | shasum -a 256 --check
         folder="$RUNNER_TEMP/openssl-arm64"
         mkdir -p "$folder"
-        tar -xzf "$(brew --cache --bottle-tag=arm64_tahoe openssl@3)" -C "$folder" --strip-components 2
+        tar -xzf "$archive" -C "$folder" --strip-components 2
         lipo "$folder/lib/libssl.a" -verify_arch arm64
         lipo "$folder/lib/libcrypto.a" -verify_arch arm64
         echo "AARCH64_APPLE_DARWIN_OPENSSL_DIR=$folder" >> "$GITHUB_ENV"
