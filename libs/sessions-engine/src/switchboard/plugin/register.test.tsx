@@ -175,8 +175,8 @@ const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Sp
     sent.push(e)
     return answer(e)
   })
-  on('model.complete', (_: unknown, e: { model: string; prompt: string; maxTokens?: number }) => {
-    if (e.maxTokens === 1) return { value: { isAnswered: versions.has(e.model), text: 'ok', usage: {}, model: versions.get(e.model) ?? e.model } }
+  on('model.complete', (_: unknown, e: { model: string; prompt: string }) => {
+    if (e.prompt === 'Reply with ok.') return { value: { isAnswered: versions.has(e.model), text: 'ok', usage: {}, model: versions.get(e.model) ?? e.model } }
     sorted.push(e.prompt)
     return { value: { isAnswered: true, text: 'note', usage: {} } }
   })
