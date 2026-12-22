@@ -235,6 +235,17 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("name: Versioning\n", versioning)
         self.assertIn(f"    name: {rc.TAG_JOB}\n", versioning)
 
+    def test_an_intel_mac_gets_the_openssl_it_links_into_apple_silicon_files(self):
+        action = (ROOT / ".github/actions/rust-setup/action.yml").read_text()
+        step = action.split("    - name: Fetch the Apple Silicon OpenSSL", 1)[1].split("\n    - name: ", 1)[0]
+
+        self.assertIn("runner.arch == 'X64' && contains(inputs.targets, 'aarch64-apple-darwin')", step)
+        self.assertIn("AARCH64_APPLE_DARWIN_OPENSSL_DIR=", step)
+        for name in ("live-test.yml", "plugin-version.yml"):
+            workflow = (ROOT / ".github/workflows" / name).read_text()
+            self.assertIn("uses: ./.github/actions/rust-setup", workflow)
+            self.assertNotIn("rustup target add", workflow)
+
     def test_every_macos_job_runs_on_the_pool_that_starts_its_jobs(self):
         import plugin_matrix
 

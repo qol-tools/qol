@@ -70,6 +70,21 @@ runs:
         targets: ${{ inputs.targets }}
         components: ${{ inputs.components }}
 
+    - name: Fetch the Apple Silicon OpenSSL an Intel Mac does not have
+      if: runner.os == 'macOS' && runner.arch == 'X64' && contains(inputs.targets, 'aarch64-apple-darwin') && inputs.lookup-only != 'true'
+      shell: bash
+      run: |
+        for attempt in 1 2 3; do
+          brew fetch --bottle-tag=arm64_tahoe openssl@3 && break
+          if [ "$attempt" = 3 ]; then exit 1; fi
+        done
+        folder="$RUNNER_TEMP/openssl-arm64"
+        mkdir -p "$folder"
+        tar -xzf "$(brew --cache --bottle-tag=arm64_tahoe openssl@3)" -C "$folder" --strip-components 2
+        lipo "$folder/lib/libssl.a" -verify_arch arm64
+        lipo "$folder/lib/libcrypto.a" -verify_arch arm64
+        echo "AARCH64_APPLE_DARWIN_OPENSSL_DIR=$folder" >> "$GITHUB_ENV"
+
     - name: Key the build cache on the Cargo profiles
       shell: bash
       working-directory: ${{ inputs.workspace }}
