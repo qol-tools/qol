@@ -20,4 +20,5 @@ plugins/shot/src/platform/**
 plugins/keyremap/src/platform/macos/karabiner/**
 plugins/window-actions/src/platform/**
 plugins/bluetooth/src/platform/**
+plugins/input/src/pointers/platform/**
 libs/peers/src/service/pointz/**

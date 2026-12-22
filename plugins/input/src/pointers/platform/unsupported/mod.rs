@@ -9,6 +9,10 @@ fn unavailable<T>() -> Result<T> {
     )
 }
 
+pub(crate) fn supported() -> bool {
+    false
+}
+
 pub(crate) fn inventory() -> Result<Inventory> {
     unavailable()
 }
@@ -18,5 +22,5 @@ pub(crate) fn run(_: &[u16]) -> Result<()> {
 }
 
 pub(crate) fn recover() -> Result<()> {
-    Ok(())
+    unavailable()
 }

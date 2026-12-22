@@ -47,13 +47,14 @@ fn defines(source: &str, function: &str) -> bool {
 }
 
 #[test]
-fn rulebook_owners_are_the_gpui_platform_folders() {
+fn rulebook_owners_are_the_window_platform_folders() {
     let folders = strings(&chrome_entry()["owner"]);
     assert_eq!(
         folders,
         [
             "libs/gpui/src/popup_window/platform/",
-            "libs/gpui/src/platform/"
+            "libs/gpui/src/platform/",
+            "libs/platform/src/native/platform/overlay/"
         ]
     );
     for folder in folders {
@@ -252,10 +253,19 @@ fn every_exception_is_kept_honest(entry: &Value, word_of: impl Fn(&Value) -> Str
 }
 
 #[test]
-fn window_input_is_owned_by_the_kit_sources() {
+fn window_input_is_owned_by_the_kit_and_the_overlay_sources() {
     let window_input = entry("window input");
-    assert_eq!(window_input["owner"].as_str(), Some("libs/gpui/src/"));
+    assert_eq!(
+        strings(&window_input["owner"]),
+        [
+            "libs/gpui/src/",
+            "libs/platform/src/native/platform/overlay/"
+        ]
+    );
     assert!(workspace().join("libs/gpui/src/lib.rs").is_file());
+    assert!(workspace()
+        .join("libs/platform/src/native/platform/overlay/mod.rs")
+        .is_file());
     assert_eq!(window_input["scope"].as_str(), Some("production"));
 }
 
@@ -279,6 +289,11 @@ fn window_input_names_kit_items_that_exist() {
             "libs/gpui/src/monitor_frame/mod.rs",
             "pub struct MonitorFrame",
             "MonitorFrame",
+        ),
+        (
+            "libs/platform/src/native/platform/overlay/linux.rs",
+            "pub fn pass_clicks_through",
+            "pass_clicks_through",
         ),
         (
             "libs/gpui/src/toast/shape.rs",

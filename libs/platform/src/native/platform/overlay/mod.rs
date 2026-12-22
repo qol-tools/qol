@@ -2,4 +2,4 @@
 mod linux;
 
 #[cfg(target_os = "linux")]
-pub use linux::configure_overlay_window;
+pub use linux::{configure_overlay_window, pass_clicks_through};

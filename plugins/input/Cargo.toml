@@ -20,7 +20,7 @@ workspace-hack.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 qol-desktop-settings.workspace = true
-x11rb = { workspace = true, features = ["xinput", "shape"] }
+x11rb = { workspace = true, features = ["randr", "shape", "xinput"] }
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.3"

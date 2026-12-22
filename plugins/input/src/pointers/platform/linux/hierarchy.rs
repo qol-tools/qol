@@ -154,7 +154,8 @@ impl Plan {
         for d in all {
             if d.type_ == DeviceType::SLAVE_POINTER && d.attachment == master.deviceid {
                 ensure!(
-                    d.deviceid == id || d.name == format!("{name} XTEST pointer").as_bytes(),
+                    self.selected.contains(&d.deviceid)
+                        || d.name == format!("{name} XTEST pointer").as_bytes(),
                     "another device is using cursor {id}"
                 );
             }
@@ -266,6 +267,84 @@ mod tests {
         all[3].enabled = true;
         all[3].classes.clear();
         assert!(Plan::new(&all, &[7], 1).is_err());
+    }
+
+    #[test]
+    fn a_device_with_absolute_axes_cannot_split() {
+        let mut all = desktop();
+        for class in &mut all[4].classes {
+            let DeviceClassData::Valuator(axis) = &mut class.data else {
+                panic!("the fixture has only axes")
+            };
+            axis.mode = ValuatorMode::ABSOLUTE;
+        }
+        assert_eq!(
+            devices(&all).iter().map(|d| d.id).collect::<Vec<_>>(),
+            [7, 9]
+        );
+        assert!(Plan::new(&all, &[8], 1).is_err());
+    }
+
+    fn cursor(plan: &Plan, device: u16, pointer: u16) -> [Info; 2] {
+        let name = plan.name(device);
+        [
+            info(
+                pointer,
+                DeviceType::MASTER_POINTER,
+                pointer + 1,
+                &format!("{name} pointer"),
+            ),
+            info(
+                pointer + 1,
+                DeviceType::MASTER_KEYBOARD,
+                pointer,
+                &format!("{name} keyboard"),
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_session_ends_when_the_primary_pointer_loses_its_last_mouse() {
+        let mut all = desktop();
+        let plan = Plan::new(&all, &[8], 42).unwrap();
+        all.extend(cursor(&plan, 8, 11));
+        all[4].attachment = 11;
+        assert!(plan.intact(&all));
+        all[3].attachment = 18;
+        assert!(!plan.intact(&all));
+    }
+
+    #[test]
+    fn a_selected_mouse_moved_to_another_session_cursor_is_still_restored() {
+        let mut all = desktop();
+        all.push(info(10, DeviceType::SLAVE_POINTER, 2, "Mouse"));
+        let plan = Plan::new(&all, &[8, 10], 42).unwrap();
+        all.extend(cursor(&plan, 8, 11));
+        all.extend(cursor(&plan, 10, 14));
+        all[4].attachment = 14;
+        all[6].attachment = 14;
+        for id in [8, 10] {
+            assert!(plan.removal(&all, id).unwrap().is_some());
+        }
+        all[5].attachment = 14;
+        assert!(plan.removal(&all, 10).is_err());
+    }
+
+    #[test]
+    fn a_pair_holding_a_foreign_keyboard_is_kept() {
+        let mut all = desktop();
+        let plan = Plan::new(&all, &[8], 42).unwrap();
+        all.extend(cursor(&plan, 8, 11));
+        let name = plan.name(8);
+        all.push(info(
+            13,
+            DeviceType::SLAVE_KEYBOARD,
+            12,
+            &format!("{name} XTEST keyboard"),
+        ));
+        assert!(plan.removal(&all, 8).unwrap().is_some());
+        all.push(info(14, DeviceType::SLAVE_KEYBOARD, 12, "Keyboard"));
+        assert!(plan.removal(&all, 8).is_err());
     }
 
     #[test]

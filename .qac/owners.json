@@ -18,7 +18,7 @@
     ]
   },
   "window chrome": {
-    "owner": ["libs/gpui/src/popup_window/platform/", "libs/gpui/src/platform/", "libs/platform/src/native/platform/overlay/linux.rs"],
+    "owner": ["libs/gpui/src/popup_window/platform/", "libs/gpui/src/platform/", "libs/platform/src/native/platform/overlay/"],
     "use": "a chrome entry point (configure_popup_window, configure_overlay_window, disable_window_shadow, ...) that the Surface calls for its SurfaceKind before the window shows",
     "calls": [
       "setHasShadow", "setStyleMask", "setCollectionBehavior", "setAnimationBehavior", "setOpaque",
@@ -153,13 +153,13 @@
     "allow": []
   },
   "window input": {
-    "owner": "libs/gpui/src/",
-    "use": "a kit part in libs/gpui that decides what a window lets through: qol_gpui::monitor_frame::MonitorFrame draws a frame every click passes through, a toast shapes its clickable area with the kit's input region; a window never sets its own input region or mouse passthrough, because a window that fails to let a click through covers what is under it",
+    "owner": ["libs/gpui/src/", "libs/platform/src/native/platform/overlay/"],
+    "use": "a kit part in libs/gpui that decides what a window lets through: qol_gpui::monitor_frame::MonitorFrame draws a frame every click passes through, a toast shapes its clickable area with the kit's input region, and a bare X11 overlay outside gpui calls qol_platform::native::overlay::pass_clicks_through; a window never sets its own input region or mouse passthrough, because a window that fails to let a click through covers what is under it",
     "scope": "production",
     "paths": [
       "set_input_region", "set_input_region_by_title", "set_input_passthrough",
       "setIgnoresMouseEvents", "ignoresMouseEvents",
-      "WS_EX_TRANSPARENT", "WS_EX_LAYERED", "SetWindowRgn"
+      "WS_EX_TRANSPARENT", "WS_EX_LAYERED", "SetWindowRgn", "SK::INPUT"
     ],
     "allow": [
       { "path": "plugins/launcher/src/ui/mod.rs", "text": "set_input_region_by_title", "why": "the launcher shapes its panel's clickable area with the kit's input region call; it moves into a kit part when the launcher panel does, and this line goes with it" }

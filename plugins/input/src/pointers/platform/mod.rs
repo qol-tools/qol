@@ -6,6 +6,6 @@ mod linux;
 mod unsupported;
 
 #[cfg(target_os = "linux")]
-pub(super) use linux::{inventory, recover, run};
+pub(crate) use linux::{inventory, recover, run, supported};
 #[cfg(not(target_os = "linux"))]
-pub(super) use unsupported::{inventory, recover, run};
+pub(crate) use unsupported::{inventory, recover, run, supported};

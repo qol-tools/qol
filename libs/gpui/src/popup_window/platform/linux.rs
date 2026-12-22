@@ -2475,17 +2475,7 @@ fn set_input_passthrough(conn: &impl Connection, wid: u32, passthrough: bool) ->
         )
         .is_ok();
     }
-    shape::rectangles(
-        conn,
-        shape::SO::SET,
-        shape::SK::INPUT,
-        ClipOrdering::UNSORTED,
-        wid,
-        0,
-        0,
-        &[],
-    )
-    .is_ok()
+    qol_platform::native::overlay::pass_clicks_through(conn, wid).is_ok()
 }
 
 fn set_keepalive_input_hint(conn: &impl Connection, wid: u32) -> bool {
@@ -2543,10 +2533,9 @@ mod outline {
     use anyhow::{ensure, Result};
     use qol_platform::{linux_display_backend, LinuxDisplayBackend};
     use x11rb::connection::Connection;
-    use x11rb::protocol::shape;
     use x11rb::protocol::xproto::{
-        ChangeWindowAttributesAux, ClipOrdering, ConfigureWindowAux, ConnectionExt, Rectangle,
-        StackMode, Window, WindowClass,
+        ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt, Rectangle, StackMode, Window,
+        WindowClass,
     };
     use x11rb::rust_connection::RustConnection;
     use x11rb::wrapper::ConnectionExt as _;
@@ -2587,15 +2576,8 @@ mod outline {
                 x11rb::COPY_FROM_PARENT,
                 &attributes,
             )?);
-            pending.push(shape::rectangles(
-                &conn,
-                shape::SO::SET,
-                shape::SK::INPUT,
-                ClipOrdering::UNSORTED,
-                *window,
-                0,
-                0,
-                &[],
+            pending.push(qol_platform::native::overlay::pass_clicks_through(
+                &conn, *window,
             )?);
         }
         conn.sync()?;

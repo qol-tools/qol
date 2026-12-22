@@ -93,7 +93,7 @@ fn multi_cursor_command() -> Command {
         .usage(usage.clone())
         .detail("Choose IDs from pointers. Leave one device on the primary pointer. Requires native X11.")
         .output("Colored labels follow the pointers. Reports restoration on exit.")
-        .exit_behavior("Exits 64 for missing or invalid IDs and non-zero on session errors.")
+        .exit_behavior("Exits 64 for missing or non-numeric IDs and non-zero if a device is repeated or unavailable or the session fails.")
         .run_result(move |context| {
             if let Some(flag) = context.args().iter().find(|arg| arg.starts_with('-')) {
                 return Ok(Execution::usage(usage_error(&usage, unexpected(flag))));
@@ -116,7 +116,9 @@ fn recover_pointers_command() -> Command {
         .about("Recover mouse assignments after an interrupted multi-cursor session.")
         .usage(usage.clone())
         .output("No stdout on success. Leaves live sessions alone.")
-        .exit_behavior("Exits 64 on a usage error and non-zero if restoration fails.")
+        .exit_behavior(
+            "Exits 64 on a usage error and non-zero if unavailable or restoration fails.",
+        )
         .run_result(move |context| {
             if let Err(message) = parse_no_args(context.args(), usage.clone()) {
                 return Ok(Execution::usage(message));
@@ -480,6 +482,24 @@ mod tests {
                 execution.stderr.contains(usage.as_str()),
                 "args: {tokens:?}"
             );
+        }
+    }
+
+    #[test]
+    fn multi_cursor_without_numeric_device_ids_exits_with_the_usage_code() {
+        for (tokens, message) in [
+            (vec!["multi-cursor"], "choose a device from pointers"),
+            (vec!["multi-cursor", "mouse"], "expected numeric device IDs"),
+            (
+                vec!["multi-cursor", "8", "mouse"],
+                "expected numeric device IDs",
+            ),
+            (vec!["multi-cursor", "70000"], "expected numeric device IDs"),
+        ] {
+            let execution = app().execute(args(&tokens));
+            assert_eq!(execution.exit_code, EXIT_USAGE, "args: {tokens:?}");
+            assert!(execution.stdout.is_empty(), "args: {tokens:?}");
+            assert!(execution.stderr.contains(message), "args: {tokens:?}");
         }
     }
 

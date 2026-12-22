@@ -5,6 +5,7 @@ mod session;
 use anyhow::{bail, ensure, Context, Result};
 use qol_platform::{linux_display_backend, LinuxDisplayBackend};
 use x11rb::connection::{Connection, RequestConnection};
+use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shape::ConnectionExt as _;
 use x11rb::protocol::xinput;
 use x11rb::protocol::xinput::ConnectionExt as _;
@@ -16,7 +17,6 @@ use super::Inventory;
 struct Display {
     conn: RustConnection,
     root: Window,
-    screen: usize,
 }
 
 impl Display {
@@ -39,11 +39,7 @@ impl Display {
             (version.major_version, version.minor_version) >= (2, 1),
             "multi-cursor needs XInput 2.1"
         );
-        Ok(Self { conn, root, screen })
-    }
-
-    fn screen(&self) -> &x11rb::protocol::xproto::Screen {
-        &self.conn.setup().roots[self.screen]
+        Ok(Self { conn, root })
     }
 
     fn check_labels(&self) -> Result<()> {
@@ -51,6 +47,11 @@ impl Display {
         ensure!(
             (version.major_version, version.minor_version) >= (1, 1),
             "cursor labels need X Shape 1.1"
+        );
+        let version = self.conn.randr_query_version(1, 5)?.reply()?;
+        ensure!(
+            (version.major_version, version.minor_version) >= (1, 5),
+            "cursor labels need RandR 1.5"
         );
         Ok(())
     }
@@ -65,6 +66,10 @@ impl Display {
     fn devices(&self) -> Result<Vec<xinput::XIDeviceInfo>> {
         Ok(self.conn.xinput_xi_query_device(0u16)?.reply()?.infos)
     }
+}
+
+pub(crate) fn supported() -> bool {
+    linux_display_backend() == LinuxDisplayBackend::X11
 }
 
 pub(crate) fn inventory() -> Result<Inventory> {
@@ -83,8 +88,5 @@ pub(crate) fn run(devices: &[u16]) -> Result<()> {
 }
 
 pub(crate) fn recover() -> Result<()> {
-    if linux_display_backend() != LinuxDisplayBackend::X11 {
-        return Ok(());
-    }
     session::recover(&Display::open()?)
 }
