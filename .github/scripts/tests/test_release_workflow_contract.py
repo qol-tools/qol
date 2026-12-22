@@ -235,6 +235,33 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("name: Versioning\n", versioning)
         self.assertIn(f"    name: {rc.TAG_JOB}\n", versioning)
 
+    def test_every_macos_job_runs_on_the_pool_that_starts_its_jobs(self):
+        import plugin_matrix
+
+        labels = {("plugin_matrix.py", row[0]) for row in plugin_matrix.RUNNERS["macos"]}
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            found = re.findall(r"^\s*(?:- )?(?:os|runs-on): *(macos-\S+)", path.read_text(), re.MULTILINE)
+            labels.update((path.name, label) for label in found)
+        self.assertEqual({label for _, label in labels}, {"macos-26-intel"}, sorted(labels))
+        self.assertLessEqual({"ci.yml", "live-test.yml", "plugin-version.yml"}, {name for name, _ in labels})
+
+    def test_a_pull_request_run_reruns_only_jobs_github_never_started(self):
+        workflow = (ROOT / ".github/workflows/pull-rerun.yml").read_text()
+        for contract in [
+            "workflow_run:\n    workflows: [tests, live test]\n    types: [completed]\n",
+            "permissions:\n  contents: read",
+            "github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'failure'",
+            "actions: write",
+            "RUN_ID: ${{ github.event.workflow_run.id }}",
+            "RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}",
+            "run: python3 .github/scripts/pull_rerun.py",
+            "persist-credentials: false",
+        ]:
+            with self.subTest(contract=contract):
+                self.assertIn(contract, workflow)
+        self.assertNotIn("ref:", workflow)
+        self.assertNotIn("cargo", workflow)
+
     def test_one_gate_job_carries_the_merge_verdict(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         gate = workflow.split("  gate:\n", 1)[1].split("  queue-report:\n", 1)[0]
@@ -1190,7 +1217,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                         self.assertIn("-D warnings", line)
 
     def test_windows_release_jobs_get_a_longer_timeout(self):
-        conditional = "timeout-minutes: ${{ matrix.os == 'windows-latest' && 180 || 120 }}"
+        conditional = "timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 120 || 180 }}"
         cases = [
             ("plugin-version.yml", "  plugin_candidate:\n", "  qol_tray_linux_candidate:\n", conditional),
             ("plugin-version.yml", "  qol_tray_windows_candidate:\n", "    steps:\n", "timeout-minutes: 75"),
