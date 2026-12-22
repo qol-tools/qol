@@ -1,12 +1,12 @@
+mod dots;
 mod hierarchy;
-mod labels;
 mod session;
 
 use anyhow::{bail, ensure, Context, Result};
 use qol_platform::{linux_display_backend, LinuxDisplayBackend};
 use x11rb::connection::{Connection, RequestConnection};
-use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shape::ConnectionExt as _;
+use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xinput;
 use x11rb::protocol::xinput::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, Window};
@@ -42,17 +42,15 @@ impl Display {
         Ok(Self { conn, root })
     }
 
-    fn check_labels(&self) -> Result<()> {
+    fn check_dots(&self) -> Result<()> {
         let version = self.conn.shape_query_version()?.reply()?;
         ensure!(
             (version.major_version, version.minor_version) >= (1, 1),
-            "cursor labels need X Shape 1.1"
+            "cursor dots need X Shape 1.1"
         );
-        let version = self.conn.randr_query_version(1, 5)?.reply()?;
-        ensure!(
-            (version.major_version, version.minor_version) >= (1, 5),
-            "cursor labels need RandR 1.5"
-        );
+        let version = self.conn.xfixes_query_version(1, 0)?.reply()?;
+        ensure!(version.major_version >= 1, "cursor dots need XFixes 1");
+        self.transparent_visual()?;
         Ok(())
     }
 
@@ -74,7 +72,7 @@ pub(crate) fn supported() -> bool {
 
 pub(crate) fn inventory() -> Result<Inventory> {
     let display = Display::open()?;
-    display.check_labels()?;
+    display.check_dots()?;
     Ok(Inventory {
         backend: "X11 MPX",
         devices: hierarchy::devices(&display.devices()?),
@@ -83,7 +81,7 @@ pub(crate) fn inventory() -> Result<Inventory> {
 
 pub(crate) fn run(devices: &[u16]) -> Result<()> {
     let display = Display::open()?;
-    display.check_labels()?;
+    display.check_dots()?;
     session::run(display, devices)
 }
 

@@ -12,7 +12,7 @@ use x11rb::protocol::xproto::{
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::CURRENT_TIME;
 
-use super::{hierarchy::Plan, labels, Display};
+use super::{dots, hierarchy::Plan, Display};
 
 const SESSION: &[u8] = b"_QOL_INPUT_POINTER_SESSION_V1";
 
@@ -147,7 +147,7 @@ pub(super) fn run(display: Display, selected: &[u16]) -> Result<()> {
         let result = display
             .exclusive(|| display.claim(atom, window, selected))
             .and_then(|(plan, pointers)| {
-                let session = labels::track(&display, &plan, &pointers, window);
+                let session = dots::track(&display, &plan, &pointers, window);
                 display
                     .exclusive(|| {
                         ensure!(

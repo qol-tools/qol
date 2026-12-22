@@ -99,7 +99,7 @@ impl Plan {
     }
 
     pub fn start(&self, display: &Display) -> Result<Vec<u16>> {
-        let mut pointers = vec![self.core];
+        let mut pointers = Vec::new();
         for &device in &self.selected {
             display.change(Change::AddMaster(Add {
                 name: self.name(device).into_bytes(),
@@ -139,7 +139,7 @@ impl Plan {
             })
     }
 
-    fn removal(&self, all: &[Info], id: u16) -> Result<Option<Change>> {
+    fn removal(&self, all: &[Info], id: u16) -> Result<Option<Remove>> {
         let Some(master) = self.master(all, id) else {
             return Ok(None);
         };
@@ -166,12 +166,12 @@ impl Plan {
                 );
             }
         }
-        Ok(Some(Change::RemoveMaster(Remove {
+        Ok(Some(Remove {
             deviceid: master.deviceid,
             return_mode: ChangeMode::ATTACH,
             return_pointer: self.core,
             return_keyboard: self.keyboard,
-        })))
+        }))
     }
 
     pub fn restore(&self, display: &Display) -> Result<()> {
@@ -180,7 +180,10 @@ impl Plan {
         let mut failures = Vec::new();
         for &id in &self.selected {
             if let Err(error) = self.removal(&all, id).and_then(|change| match change {
-                Some(change) => display.change(change),
+                Some(change) => {
+                    display.set_cursor_everywhere(change.deviceid, x11rb::NONE)?;
+                    display.change(Change::RemoveMaster(change))
+                }
                 None => Ok(()),
             }) {
                 failures.push(error.to_string());
@@ -375,7 +378,7 @@ mod tests {
         ));
         all[4].attachment = 11;
         assert!(plan.intact(&all));
-        let Some(Change::RemoveMaster(remove)) = plan.removal(&all, 8).unwrap() else {
+        let Some(remove) = plan.removal(&all, 8).unwrap() else {
             panic!("missing removal")
         };
         assert_eq!(
