@@ -35,6 +35,9 @@ enum Command {
 
 pub fn run() -> ExitCode {
     session::recover();
+    if let Err(error) = crate::pointers::recover() {
+        log::warn!("could not recover independent cursors: {error:#}");
+    }
     let (tx, rx) = mpsc::channel();
     let stop = tx.clone();
     platform::on_stop_request(move || drop(stop.send(Command::Kill)));

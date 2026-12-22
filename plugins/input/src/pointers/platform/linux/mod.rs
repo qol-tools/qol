@@ -1,0 +1,90 @@
+mod hierarchy;
+mod labels;
+mod session;
+
+use anyhow::{bail, ensure, Context, Result};
+use qol_platform::{linux_display_backend, LinuxDisplayBackend};
+use x11rb::connection::{Connection, RequestConnection};
+use x11rb::protocol::shape::ConnectionExt as _;
+use x11rb::protocol::xinput;
+use x11rb::protocol::xinput::ConnectionExt as _;
+use x11rb::protocol::xproto::{ConnectionExt as _, Window};
+use x11rb::rust_connection::RustConnection;
+
+use super::Inventory;
+
+struct Display {
+    conn: RustConnection,
+    root: Window,
+    screen: usize,
+}
+
+impl Display {
+    fn open() -> Result<Self> {
+        match linux_display_backend() {
+            LinuxDisplayBackend::X11 => (),
+            LinuxDisplayBackend::Wayland => {
+                bail!("independent cursors require native X11, Wayland is not supported yet")
+            }
+            LinuxDisplayBackend::Unknown => bail!("no X11 desktop detected"),
+        }
+        let (conn, screen) = RustConnection::connect(None).context("cannot connect to X11")?;
+        ensure!(
+            conn.extension_information("XWAYLAND")?.is_none(),
+            "Xwayland cannot manage desktop pointers"
+        );
+        let root = conn.setup().roots[screen].root;
+        let version = conn.xinput_xi_query_version(2, 1)?.reply()?;
+        ensure!(
+            (version.major_version, version.minor_version) >= (2, 1),
+            "multi-cursor needs XInput 2.1"
+        );
+        Ok(Self { conn, root, screen })
+    }
+
+    fn screen(&self) -> &x11rb::protocol::xproto::Screen {
+        &self.conn.setup().roots[self.screen]
+    }
+
+    fn check_labels(&self) -> Result<()> {
+        let version = self.conn.shape_query_version()?.reply()?;
+        ensure!(
+            (version.major_version, version.minor_version) >= (1, 1),
+            "cursor labels need X Shape 1.1"
+        );
+        Ok(())
+    }
+
+    fn exclusive<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.conn.grab_server()?.check()?;
+        let result = operation();
+        self.conn.ungrab_server()?.check()?;
+        result
+    }
+
+    fn devices(&self) -> Result<Vec<xinput::XIDeviceInfo>> {
+        Ok(self.conn.xinput_xi_query_device(0u16)?.reply()?.infos)
+    }
+}
+
+pub(crate) fn inventory() -> Result<Inventory> {
+    let display = Display::open()?;
+    display.check_labels()?;
+    Ok(Inventory {
+        backend: "X11 MPX",
+        devices: hierarchy::devices(&display.devices()?),
+    })
+}
+
+pub(crate) fn run(devices: &[u16]) -> Result<()> {
+    let display = Display::open()?;
+    display.check_labels()?;
+    session::run(display, devices)
+}
+
+pub(crate) fn recover() -> Result<()> {
+    if linux_display_backend() != LinuxDisplayBackend::X11 {
+        return Ok(());
+    }
+    session::recover(&Display::open()?)
+}

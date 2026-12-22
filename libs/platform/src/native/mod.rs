@@ -1,5 +1,6 @@
-#[cfg(windows)]
 mod platform;
 
 #[cfg(windows)]
 pub use platform::windows::{com, hooks, input, registry, security, session, shell, wide};
+
+pub use platform::overlay;

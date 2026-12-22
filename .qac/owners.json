@@ -18,7 +18,7 @@
     ]
   },
   "window chrome": {
-    "owner": ["libs/gpui/src/popup_window/platform/", "libs/gpui/src/platform/"],
+    "owner": ["libs/gpui/src/popup_window/platform/", "libs/gpui/src/platform/", "libs/platform/src/native/platform/overlay/linux.rs"],
     "use": "a chrome entry point (configure_popup_window, configure_overlay_window, disable_window_shadow, ...) that the Surface calls for its SurfaceKind before the window shows",
     "calls": [
       "setHasShadow", "setStyleMask", "setCollectionBehavior", "setAnimationBehavior", "setOpaque",

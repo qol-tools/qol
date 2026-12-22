@@ -2545,8 +2545,8 @@ mod outline {
     use x11rb::connection::Connection;
     use x11rb::protocol::shape;
     use x11rb::protocol::xproto::{
-        ChangeWindowAttributesAux, ClipOrdering, ConfigureWindowAux, ConnectionExt,
-        CreateWindowAux, Rectangle, StackMode, Window, WindowClass,
+        ChangeWindowAttributesAux, ClipOrdering, ConfigureWindowAux, ConnectionExt, Rectangle,
+        StackMode, Window, WindowClass,
     };
     use x11rb::rust_connection::RustConnection;
     use x11rb::wrapper::ConnectionExt as _;
@@ -2572,7 +2572,8 @@ mod outline {
         let mut pending = Vec::with_capacity(EDGES * 2);
         for (index, window) in windows.iter_mut().enumerate() {
             *window = conn.generate_id()?;
-            let attributes = configure_overlay_window(colors[index / SIDES]);
+            let attributes =
+                qol_platform::native::overlay::configure_overlay_window(colors[index / SIDES]);
             pending.push(conn.create_window(
                 0,
                 *window,
@@ -2607,12 +2608,6 @@ mod outline {
             colors,
             visible: false,
         })))
-    }
-
-    fn configure_overlay_window(color: u32) -> CreateWindowAux {
-        CreateWindowAux::new()
-            .override_redirect(1)
-            .background_pixel(color)
     }
 
     fn colors() -> [u32; 2] {

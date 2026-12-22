@@ -1,0 +1,316 @@
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use x11rb::protocol::xinput::{
+    ChangeMode, ConnectionExt as _, DeviceClassData, DeviceType, HierarchyChange,
+    HierarchyChangeData as Change, HierarchyChangeDataAddMaster as Add,
+    HierarchyChangeDataAttachSlave as Attach, HierarchyChangeDataRemoveMaster as Remove,
+    ValuatorMode, XIDeviceInfo as Info,
+};
+use x11rb::x11_utils::Serialize as _;
+
+use super::Display;
+use crate::pointers::Device;
+
+fn mouse(info: &Info) -> bool {
+    info.enabled && info.type_ == DeviceType::SLAVE_POINTER
+        && !info.name.ends_with(b" XTEST pointer")
+        && (0..2).all(|axis| info.classes.iter().any(|class| {
+            matches!(&class.data, DeviceClassData::Valuator(v) if v.number == axis && v.mode == ValuatorMode::RELATIVE)
+        }))
+}
+
+pub(super) fn devices(all: &[Info]) -> Vec<Device> {
+    all.iter()
+        .filter(|info| mouse(info))
+        .map(|info| Device {
+            id: info.deviceid,
+            name: String::from_utf8_lossy(&info.name).into_owned(),
+            pointer: info.attachment,
+        })
+        .collect()
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Plan {
+    pub core: u16,
+    keyboard: u16,
+    token: u64,
+    selected: Vec<u16>,
+}
+
+impl Plan {
+    pub fn new(all: &[Info], selected: &[u16], token: u64) -> Result<Self> {
+        let core = all
+            .iter()
+            .find(|d| {
+                d.type_ == DeviceType::MASTER_POINTER
+                    && d.name.as_slice() == b"Virtual core pointer"
+            })
+            .context("cannot identify the primary X11 pointer")?;
+        let plan = Self {
+            core: core.deviceid,
+            keyboard: core.attachment,
+            token,
+            selected: selected.to_vec(),
+        };
+        plan.validate(all)?;
+        for id in selected {
+            ensure!(
+                all.iter()
+                    .any(|d| d.deviceid == *id && mouse(d) && d.attachment == plan.core),
+                "device {id} is not an available primary pointer device, check pointers"
+            );
+            ensure!(
+                plan.master(all, *id).is_none(),
+                "cursor name already in use"
+            );
+        }
+        ensure!(
+            all.iter()
+                .any(|d| mouse(d) && d.attachment == plan.core && !selected.contains(&d.deviceid)),
+            "leave at least one mouse or touchpad on the primary pointer"
+        );
+        Ok(plan)
+    }
+
+    fn validate(&self, all: &[Info]) -> Result<()> {
+        ensure!(
+            all.iter().any(|d| d.deviceid == self.core
+                && d.type_ == DeviceType::MASTER_POINTER
+                && d.name.as_slice() == b"Virtual core pointer"
+                && d.attachment == self.keyboard)
+                && all.iter().any(|d| d.deviceid == self.keyboard
+                    && d.type_ == DeviceType::MASTER_KEYBOARD
+                    && d.name.as_slice() == b"Virtual core keyboard"
+                    && d.attachment == self.core),
+            "primary X11 device pair changed"
+        );
+        Ok(())
+    }
+
+    fn name(&self, device: u16) -> String {
+        format!("qol-input-{:x}-{device}", self.token)
+    }
+
+    fn master<'a>(&self, all: &'a [Info], device: u16) -> Option<&'a Info> {
+        let name = format!("{} pointer", self.name(device));
+        all.iter()
+            .find(|d| d.type_ == DeviceType::MASTER_POINTER && d.name == name.as_bytes())
+    }
+
+    pub fn start(&self, display: &Display) -> Result<Vec<u16>> {
+        let mut pointers = vec![self.core];
+        for &device in &self.selected {
+            display.change(Change::AddMaster(Add {
+                name: self.name(device).into_bytes(),
+                send_core: true,
+                enable: true,
+            }))?;
+            let all = display.devices()?;
+            let master = self
+                .master(&all, device)
+                .context("X11 did not create a pointer")?
+                .deviceid;
+            ensure!(
+                all.iter()
+                    .any(|d| d.deviceid == device && mouse(d) && d.attachment == self.core),
+                "device {device} changed during setup"
+            );
+            display.change(Change::AttachSlave(Attach {
+                deviceid: device,
+                master,
+            }))?;
+            pointers.push(master);
+        }
+        ensure!(
+            self.intact(&display.devices()?),
+            "X11 did not attach every mouse"
+        );
+        Ok(pointers)
+    }
+
+    pub fn intact(&self, all: &[Info]) -> bool {
+        all.iter().any(|d| mouse(d) && d.attachment == self.core)
+            && self.selected.iter().all(|&id| {
+                self.master(all, id).is_some_and(|p| {
+                    all.iter()
+                        .any(|d| d.deviceid == id && mouse(d) && d.attachment == p.deviceid)
+                })
+            })
+    }
+
+    fn removal(&self, all: &[Info], id: u16) -> Result<Option<Change>> {
+        let Some(master) = self.master(all, id) else {
+            return Ok(None);
+        };
+        let name = self.name(id);
+        ensure!(
+            all.iter().any(|d| d.deviceid == master.attachment
+                && d.type_ == DeviceType::MASTER_KEYBOARD
+                && d.attachment == master.deviceid
+                && d.name == format!("{name} keyboard").as_bytes()),
+            "cursor {id} lost its keyboard pair"
+        );
+        for d in all {
+            if d.type_ == DeviceType::SLAVE_POINTER && d.attachment == master.deviceid {
+                ensure!(
+                    d.deviceid == id || d.name == format!("{name} XTEST pointer").as_bytes(),
+                    "another device is using cursor {id}"
+                );
+            }
+            if d.type_ == DeviceType::SLAVE_KEYBOARD && d.attachment == master.attachment {
+                ensure!(
+                    d.name == format!("{name} XTEST keyboard").as_bytes(),
+                    "another keyboard is using cursor {id}"
+                );
+            }
+        }
+        Ok(Some(Change::RemoveMaster(Remove {
+            deviceid: master.deviceid,
+            return_mode: ChangeMode::ATTACH,
+            return_pointer: self.core,
+            return_keyboard: self.keyboard,
+        })))
+    }
+
+    pub fn restore(&self, display: &Display) -> Result<()> {
+        let all = display.devices()?;
+        self.validate(&all)?;
+        let mut failures = Vec::new();
+        for &id in &self.selected {
+            if let Err(error) = self.removal(&all, id).and_then(|change| match change {
+                Some(change) => display.change(change),
+                None => Ok(()),
+            }) {
+                failures.push(error.to_string());
+            }
+        }
+        ensure!(
+            failures.is_empty(),
+            "could not restore cursors: {}",
+            failures.join(", ")
+        );
+        Ok(())
+    }
+}
+
+impl Display {
+    fn change(&self, data: Change) -> Result<()> {
+        let mut change = HierarchyChange { len: 0, data };
+        change.len = (change.serialize().len() / 4).try_into()?;
+        self.conn.xinput_xi_change_hierarchy(&[change])?.check()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use x11rb::protocol::xinput::{DeviceClass, DeviceClassDataValuator};
+
+    fn info(id: u16, kind: DeviceType, attachment: u16, name: &str) -> Info {
+        let classes = (0..2)
+            .map(|number| DeviceClass {
+                len: 11,
+                sourceid: id,
+                data: DeviceClassData::Valuator(DeviceClassDataValuator {
+                    number,
+                    label: 0,
+                    min: Default::default(),
+                    max: Default::default(),
+                    value: Default::default(),
+                    resolution: 1,
+                    mode: ValuatorMode::RELATIVE,
+                }),
+            })
+            .collect();
+        Info {
+            deviceid: id,
+            type_: kind,
+            attachment,
+            enabled: true,
+            name: name.as_bytes().to_vec(),
+            classes,
+        }
+    }
+
+    fn desktop() -> Vec<Info> {
+        vec![
+            info(2, DeviceType::MASTER_POINTER, 3, "Virtual core pointer"),
+            info(3, DeviceType::MASTER_KEYBOARD, 2, "Virtual core keyboard"),
+            info(
+                4,
+                DeviceType::SLAVE_POINTER,
+                2,
+                "Virtual core XTEST pointer",
+            ),
+            info(7, DeviceType::SLAVE_POINTER, 2, "Mouse"),
+            info(8, DeviceType::SLAVE_POINTER, 2, "Mouse"),
+            info(9, DeviceType::SLAVE_POINTER, 18, "Other seat"),
+        ]
+    }
+
+    #[test]
+    fn only_enabled_relative_devices_on_the_core_can_split() {
+        let mut all = desktop();
+        assert_eq!(
+            devices(&all).iter().map(|d| d.id).collect::<Vec<_>>(),
+            [7, 8, 9]
+        );
+        for id in [2, 3, 4, 9, 99] {
+            assert!(Plan::new(&all, &[id], 1).is_err());
+        }
+        assert!(Plan::new(&all, &[7, 8], 1).is_err());
+        all[3].enabled = false;
+        assert!(Plan::new(&all, &[8], 1).is_err());
+        all[3].enabled = true;
+        all[3].classes.clear();
+        assert!(Plan::new(&all, &[7], 1).is_err());
+    }
+
+    #[test]
+    fn recovery_matches_the_pair_and_preserves_foreign_devices() {
+        let mut all = desktop();
+        let original = Plan::new(&all, &[8], 42).unwrap();
+        let plan: Plan = serde_json::from_slice(&serde_json::to_vec(&original).unwrap()).unwrap();
+        assert!(plan.removal(&all, 8).unwrap().is_none());
+        let name = plan.name(8);
+        all.push(info(
+            11,
+            DeviceType::MASTER_POINTER,
+            12,
+            &format!("{name} pointer"),
+        ));
+        assert!(plan.removal(&all, 8).is_err());
+        all.push(info(
+            12,
+            DeviceType::MASTER_KEYBOARD,
+            11,
+            &format!("{name} keyboard"),
+        ));
+        all.push(info(
+            13,
+            DeviceType::SLAVE_POINTER,
+            11,
+            &format!("{name} XTEST pointer"),
+        ));
+        all[4].attachment = 11;
+        assert!(plan.intact(&all));
+        let Some(Change::RemoveMaster(remove)) = plan.removal(&all, 8).unwrap() else {
+            panic!("missing removal")
+        };
+        assert_eq!(
+            (
+                remove.deviceid,
+                remove.return_pointer,
+                remove.return_keyboard
+            ),
+            (11, 2, 3)
+        );
+        all[4].attachment = 18;
+        assert!(!plan.intact(&all));
+        assert!(plan.removal(&all, 8).unwrap().is_some());
+        all[5].attachment = 11;
+        assert!(plan.removal(&all, 8).is_err());
+    }
+}

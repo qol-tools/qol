@@ -7039,6 +7039,7 @@ dependencies = [
  "signal-hook",
  "windows-sys 0.59.0",
  "workspace-hack",
+ "x11rb",
 ]
 
 [[package]]

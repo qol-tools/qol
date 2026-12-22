@@ -1,0 +1,167 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{ensure, Context, Result};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+use signal_hook::iterator::Signals;
+use x11rb::connection::Connection;
+use x11rb::protocol::xinput::{ConnectionExt as _, EventMask as XISelection, XIEventMask};
+use x11rb::protocol::xproto::{
+    Atom, AtomEnum, ClientMessageEvent, ConnectionExt as _, CreateWindowAux, EventMask, PropMode,
+    Window, WindowClass,
+};
+use x11rb::wrapper::ConnectionExt as _;
+use x11rb::CURRENT_TIME;
+
+use super::{hierarchy::Plan, labels, Display};
+
+const SESSION: &[u8] = b"_QOL_INPUT_POINTER_SESSION_V1";
+
+impl Display {
+    fn session_atom(&self, existing: bool) -> Result<Atom> {
+        Ok(self.conn.intern_atom(existing, SESSION)?.reply()?.atom)
+    }
+
+    fn owner(&self, atom: Atom) -> Result<Window> {
+        Ok(self.conn.get_selection_owner(atom)?.reply()?.owner)
+    }
+
+    fn restore(&self, atom: Atom) -> Result<()> {
+        let saved = self
+            .conn
+            .get_property(false, self.root, atom, AtomEnum::STRING, 0, 4096)?
+            .reply()?;
+        if saved.type_ == x11rb::NONE {
+            return Ok(());
+        }
+        ensure!(
+            saved.bytes_after == 0 && saved.format == 8,
+            "invalid cursor recovery record"
+        );
+        let plan: Plan = serde_json::from_slice(&saved.value)?;
+        plan.restore(self)?;
+        self.conn.delete_property(self.root, atom)?.check()?;
+        Ok(())
+    }
+
+    fn claim(&self, atom: Atom, window: Window, selected: &[u16]) -> Result<(Plan, Vec<u16>)> {
+        ensure!(
+            self.owner(atom)? == x11rb::NONE,
+            "another multi-cursor session is active"
+        );
+        self.restore(atom)?;
+        let token = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64;
+        let plan = Plan::new(&self.devices()?, selected, token)?;
+        self.conn
+            .set_selection_owner(window, atom, CURRENT_TIME)?
+            .check()?;
+        ensure!(
+            self.owner(atom)? == window,
+            "cannot claim multi-cursor session"
+        );
+        self.conn
+            .change_property8(
+                PropMode::REPLACE,
+                self.root,
+                atom,
+                AtomEnum::STRING,
+                &serde_json::to_vec(&plan)?,
+            )?
+            .check()?;
+        match plan.start(self) {
+            Ok(pointers) => Ok((plan, pointers)),
+            Err(error) => {
+                self.restore(atom)
+                    .with_context(|| format!("rollback failed after {error:#}"))?;
+                Err(error)
+            }
+        }
+    }
+
+    fn control_window(&self) -> Result<Window> {
+        let window = self.conn.generate_id()?;
+        self.conn
+            .create_window(
+                0,
+                window,
+                self.root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_ONLY,
+                0,
+                &CreateWindowAux::new(),
+            )?
+            .check()?;
+        self.conn
+            .xinput_xi_select_events(
+                self.root,
+                &[
+                    XISelection {
+                        deviceid: 0,
+                        mask: vec![XIEventMask::HIERARCHY],
+                    },
+                    XISelection {
+                        deviceid: 1,
+                        mask: vec![XIEventMask::RAW_MOTION],
+                    },
+                ],
+            )?
+            .check()?;
+        Ok(window)
+    }
+}
+
+pub(super) fn recover(display: &Display) -> Result<()> {
+    let atom = display.session_atom(true)?;
+    if atom == x11rb::NONE {
+        return Ok(());
+    }
+    display.exclusive(|| {
+        if display.owner(atom)? == x11rb::NONE {
+            display.restore(atom)?;
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn run(display: Display, selected: &[u16]) -> Result<()> {
+    let window = display.control_window()?;
+    let atom = display.session_atom(false)?;
+    let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])?;
+    let handle = signals.handle();
+    std::thread::scope(|scope| {
+        let stop = std::thread::Builder::new()
+            .name("pointer-stop".into())
+            .spawn_scoped(scope, || -> Result<()> {
+                if signals.forever().next().is_some() {
+                    let event = ClientMessageEvent::new(32, window, atom, [0u32; 5]);
+                    display
+                        .conn
+                        .send_event(false, window, EventMask::NO_EVENT, event)?
+                        .check()?;
+                }
+                Ok(())
+            })?;
+        let result = display
+            .exclusive(|| display.claim(atom, window, selected))
+            .and_then(|(plan, pointers)| {
+                let session = labels::track(&display, &plan, &pointers, window);
+                display
+                    .exclusive(|| {
+                        ensure!(
+                            display.owner(atom)? == window,
+                            "multi-cursor ownership changed"
+                        );
+                        display.restore(atom)
+                    })
+                    .context("could not restore the pointer assignments")?;
+                session
+            });
+        handle.close();
+        stop.join()
+            .map_err(|_| anyhow::anyhow!("pointer stop listener panicked"))??;
+        result
+    })
+}

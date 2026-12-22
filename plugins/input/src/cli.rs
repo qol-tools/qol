@@ -5,7 +5,7 @@ use qol_headless::{Command, CommandContext, DoctorCheck, Execution, HeadlessApp}
 use serde_json::Value;
 
 use crate::peripherals::{self, Level, Setting, Status, Switch};
-use crate::PLUGIN_ID;
+use crate::{pointers, PLUGIN_ID};
 
 const UNAVAILABLE: &str = "unavailable";
 
@@ -50,10 +50,80 @@ fn app_with_handlers(handlers: Handlers, doctor_checks: Vec<DoctorCheck>) -> Hea
     HeadlessApp::new(PLUGIN_ID, PLUGIN_ID)
         .about("Set how the mouse, touchpad and keyboard respond.")
         .command(status_command(handlers.status_plain, handlers.status_json))
+        .command(pointers_command())
+        .command(multi_cursor_command())
+        .command(recover_pointers_command())
         .command(set_command(handlers.set))
         .command(toggle_touchpad_command(handlers.toggle_touchpad))
         .command(settings_command(handlers.settings))
         .doctor_checks(doctor_checks)
+}
+
+fn pointers_command() -> Command {
+    let usage = format!("{PLUGIN_ID} pointers [--json]");
+    let json_usage = usage.clone();
+    Command::new("pointers")
+        .about("List relative pointing devices and their current pointer IDs.")
+        .usage(usage.clone())
+        .output("Device ID, pointer ID and name per line, or an inventory with --json.")
+        .exit_behavior("Exits 64 on a usage error and non-zero if unavailable.")
+        .run_result(move |context| {
+            if let Err(message) = parse_no_args(context.args(), usage.clone()) {
+                return Ok(Execution::usage(message));
+            }
+            let mut rows = vec!["Device  Pointer  Name".to_owned()];
+            for device in pointers::inventory()?.devices {
+                rows.push(format!(
+                    "{:<8}{:<9}{}",
+                    device.id, device.pointer, device.name
+                ));
+            }
+            Ok(Execution::success(newline_terminated(rows.join("\n"))))
+        })
+        .run_json(move |context| {
+            parse_no_args(context.args(), json_usage.clone()).map_err(anyhow::Error::msg)?;
+            Ok(serde_json::to_value(pointers::inventory()?)?)
+        })
+}
+
+fn multi_cursor_command() -> Command {
+    let usage = format!("{PLUGIN_ID} multi-cursor <device-id>...");
+    Command::new("multi-cursor")
+        .about("Give each selected mouse an independent cursor until Ctrl+C.")
+        .usage(usage.clone())
+        .detail("Choose IDs from pointers. Leave one device on the primary pointer. Requires native X11.")
+        .output("Colored labels follow the pointers. Reports restoration on exit.")
+        .exit_behavior("Exits 64 for missing or invalid IDs and non-zero on session errors.")
+        .run_result(move |context| {
+            if let Some(flag) = context.args().iter().find(|arg| arg.starts_with('-')) {
+                return Ok(Execution::usage(usage_error(&usage, unexpected(flag))));
+            }
+            let ids = context.args().iter().map(|arg| arg.parse::<u16>()).collect::<Result<Vec<_>, _>>();
+            let Ok(ids) = ids else {
+                return Ok(Execution::usage(usage_error(&usage, "expected numeric device IDs")));
+            };
+            if ids.is_empty() {
+                return Ok(Execution::usage(usage_error(&usage, "choose a device from pointers")));
+            }
+            pointers::run(&ids)?;
+            Ok(Execution::success("Pointer assignments restored.\n"))
+        })
+}
+
+fn recover_pointers_command() -> Command {
+    let usage = format!("{PLUGIN_ID} recover-pointers");
+    Command::new("recover-pointers")
+        .about("Recover mouse assignments after an interrupted multi-cursor session.")
+        .usage(usage.clone())
+        .output("No stdout on success. Leaves live sessions alone.")
+        .exit_behavior("Exits 64 on a usage error and non-zero if restoration fails.")
+        .run_result(move |context| {
+            if let Err(message) = parse_no_args(context.args(), usage.clone()) {
+                return Ok(Execution::usage(message));
+            }
+            pointers::recover()?;
+            Ok(Execution::success(""))
+        })
 }
 
 fn status_command(plain: PlainHandler, json: JsonHandler) -> Command {
@@ -296,7 +366,15 @@ mod tests {
 
     type Log = Arc<Mutex<Vec<String>>>;
 
-    const COMMANDS: [&str; 4] = ["status", "set", "toggle-touchpad", "settings"];
+    const COMMANDS: [&str; 7] = [
+        "pointers",
+        "multi-cursor",
+        "recover-pointers",
+        "status",
+        "set",
+        "toggle-touchpad",
+        "settings",
+    ];
 
     fn sentinel(log: &Log, name: &'static str) -> PlainHandler {
         let log = Arc::clone(log);
@@ -373,6 +451,18 @@ mod tests {
     #[test]
     fn unknown_flags_exit_with_the_usage_code_and_name_the_usage() {
         let cases = [
+            (
+                vec!["pointers", "--bogus"],
+                format!("{PLUGIN_ID} pointers [--json]"),
+            ),
+            (
+                vec!["multi-cursor", "--bogus"],
+                format!("{PLUGIN_ID} multi-cursor <device-id>..."),
+            ),
+            (
+                vec!["recover-pointers", "--bogus"],
+                format!("{PLUGIN_ID} recover-pointers"),
+            ),
             (vec!["status", "--bogus"], usage_status()),
             (vec!["set", "touchpad", "--bogus"], usage_set()),
             (vec!["toggle-touchpad", "--bogus"], usage_toggle_touchpad()),
@@ -490,7 +580,7 @@ mod tests {
     }
 
     #[test]
-    fn json_is_accepted_on_status_and_doctor_only() {
+    fn json_is_accepted_on_status_and_doctor_and_rejected_on_mutations() {
         let log: Log = Arc::new(Mutex::new(Vec::new()));
         let app = sentinel_app(&log);
         let before = app.execute(args(&["--json", "status"]));
@@ -509,6 +599,8 @@ mod tests {
             vec!["set", "touchpad", "on", "--json"],
             vec!["toggle-touchpad", "--json"],
             vec!["settings", "--json"],
+            vec!["multi-cursor", "8", "--json"],
+            vec!["recover-pointers", "--json"],
         ] {
             let log: Log = Arc::new(Mutex::new(Vec::new()));
             let execution = sentinel_app(&log).execute(args(&tokens));
