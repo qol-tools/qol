@@ -52,10 +52,10 @@ type = "string"
 section = "switchboard"
 config_key = "switchboard_model"
 label = "Switchboard model"
-description = "The model the switchboard chat runs on."
+description = "The model the switchboard chat runs on. A plain name, such as sonnet or opus, runs its newest version."
 card_description = "The model the switchboard runs on."
-default = "claude-sonnet-5-5"
-placeholder = "claude-sonnet-5-5"
+default = "sonnet"
+placeholder = "sonnet"
 
 [field.switchboard_effort]
 type = "select"

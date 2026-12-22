@@ -85,7 +85,7 @@ mod tests {
             defaults.service_commands.is_empty(),
             "service_commands defaults to an empty editable list"
         );
-        assert_eq!(defaults.switchboard_model(), "claude-sonnet-5-5");
+        assert_eq!(defaults.switchboard_model(), "sonnet");
         assert_eq!(defaults.switchboard_effort(), "medium");
     }
 
@@ -96,7 +96,7 @@ mod tests {
             switchboard_effort: Some(String::new()),
             ..CliSessionsConfig::default()
         };
-        assert_eq!(config.switchboard_model(), "claude-sonnet-5-5");
+        assert_eq!(config.switchboard_model(), "sonnet");
         assert_eq!(config.switchboard_effort(), "medium");
 
         let config = CliSessionsConfig {

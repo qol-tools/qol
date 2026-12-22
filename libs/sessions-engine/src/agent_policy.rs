@@ -5,6 +5,7 @@ use qol_terminal_sessions::cli::launch_flags::LaneProfile;
 use serde::{Deserialize, Serialize};
 
 pub(super) const EVIDENCE_BASIS: &str = "configuration_declared";
+pub(super) const CLAUDE_FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -790,12 +791,21 @@ fn resolve_recorded_assignment(
     ))
 }
 
+pub(super) fn claude_family_prefix(model: &str) -> Option<String> {
+    CLAUDE_FAMILIES
+        .contains(&model)
+        .then(|| format!("claude-{model}-"))
+}
+
 pub(super) fn model_entry_matches(entry: &str, model: &str) -> bool {
     if model.contains('*') {
         return false;
     }
     match entry.strip_suffix('*') {
-        Some(prefix) => model.starts_with(prefix),
+        Some(prefix) => {
+            model.starts_with(prefix)
+                || claude_family_prefix(model).is_some_and(|family| family.starts_with(prefix))
+        }
         None => entry == model,
     }
 }
@@ -1414,6 +1424,47 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(wrong_tool.contains("tool_models"), "{wrong_tool}");
+    }
+
+    #[test]
+    fn a_family_name_launches_wherever_its_whole_family_may() {
+        let dispatch = |allowed: &[&str], claude: &[&str]| {
+            let owned = |models: &[&str]| models.iter().map(|one| (*one).to_owned()).collect();
+            AgentDispatch::new(
+                DispatchPolicy {
+                    allowed_models: owned(allowed),
+                    tool_models: BTreeMap::from([
+                        ("claude".to_owned(), owned(claude)),
+                        ("agy".to_owned(), owned(&["claude-sonnet-5-5-medium"])),
+                    ]),
+                    ..DispatchPolicy::default()
+                },
+                AssignmentRequest::default(),
+            )
+        };
+        for (allowed, claude, model, is_admitted) in [
+            ("claude-*", "claude-*", "opus", true),
+            ("claude-opus-*", "claude-*", "opus", true),
+            ("claude-opus-*", "claude-*", "sonnet", false),
+            ("claude-*", "claude-opus-5-5", "opus", false),
+            ("claude-opus-5*", "claude-*", "opus", false),
+            ("claude-*", "claude-*", "mythos", false),
+        ] {
+            assert_eq!(
+                dispatch(&[allowed], &[claude])
+                    .admit_launch("claude", Some(model))
+                    .is_ok(),
+                is_admitted,
+                "{allowed} {claude} {model}"
+            );
+        }
+        let every_claude = dispatch(&["claude-*"], &["claude-*"]);
+        assert_eq!(
+            every_claude
+                .resolve_launch_tool(None, Some("sonnet"))
+                .unwrap(),
+            "claude"
+        );
     }
 
     #[test]
