@@ -6322,6 +6322,47 @@ test('the fork you write to shows its model and effort on one row, its pickers c
   await ui.unmount()
 })
 
+test('a fork nobody picked a model for runs the newest version of its model, and the board names the version that answered', async ($, on) => {
+  const store = new Map<string, unknown>()
+  const ran: string[] = []
+  engine(on, [], [], [], store)
+  on('clock.after', () => new Promise(() => {}))
+  const env: Record<string, string> = { QOL_SWITCHBOARD_MODELS: '["claude-mythos-5-1","opus","sonnet","haiku","fable"]' }
+  on('env.get', (_: unknown, e: { name: string }) => ({ value: env[e.name] }))
+  on('session.messages', () => ({ value: [] }))
+  const newest: Record<string, string> = { opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6' }
+  on('turn.step', async function* (_: unknown, e: { agentId?: string; turnId: string; index: number; model: string }) {
+    ran.push(e.model)
+    yield { kind: 'text', index: 0, text: 'ok' }
+    return { turnId: e.turnId, index: e.index, answer: 'ok', toolUses: [], stopReason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, model: newest[e.model] ?? e.model } }
+  })
+  const step = async (agentId: string | undefined, model: string) => {
+    const stream = $.turn.step({ turnId: `t-${ran.length}`, index: 2, model, effort: 'high', messageCount: 2, ...(agentId === undefined ? {} : { agentId }) })
+    for await (const _ of stream) {
+    }
+    return ran.at(-1)
+  }
+  const seen = (key: string) => (store.get('models-seen') as Record<string, { model: string }>)[key]?.model
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'old-fork: old')
+  await deliver($, notification('a8', 'old-fork: old', 'Done.'), 'task-notification')
+  expect(await step('a8', 'claude-opus-5-5')).toBe('opus')
+  expect(seen('old-fork')).toBe('claude-opus-5-6')
+  expect(await step('a8', 'claude-opus-5-5')).toBe('opus')
+  expect(seen('old-fork')).toBe('claude-opus-5-6')
+  expect(await step('a8', 'claude-sonnet-5-5')).toBe('sonnet')
+  expect(seen('old-fork')).toBe('claude-sonnet-5-6')
+  for (const kept of ['claude-opus-5-5[1m]', 'claude-mythos-5-1', 'glm-5.3-flash']) expect(await step('a8', kept)).toBe(kept)
+  expect(await step(undefined, 'claude-sonnet-5-5')).toBe('claude-sonnet-5-5')
+  expect(await step('lane-1', 'claude-opus-5-5')).toBe('claude-opus-5-5')
+  env.QOL_SWITCHBOARD_MODELS = '["claude-opus-5-5","haiku"]'
+  expect(await step('a8', 'claude-opus-5-5')).toBe('claude-opus-5-5')
+  env.QOL_SWITCHBOARD_MODELS = '["opus"]'
+  await $.agent.spawn({ prompt: 'Project: /work\nModel: claude-opus-5-5\nfix it', description: 'exact-fork: exact', subagentType: 'project-fork' })
+  const exact = (store.get('model-choices') as Record<string, { model?: string }>)['exact-fork']
+  expect(exact?.model).toBe('claude-opus-5-5')
+})
+
 test('saved model choices that fail their first load are never overwritten by one fork', async ($, on) => {
   class FlakyStore extends Map<string, unknown> {
     failures = 1
