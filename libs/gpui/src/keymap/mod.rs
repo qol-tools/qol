@@ -49,10 +49,6 @@ impl<C: 'static, M: 'static> Binding<C, M> {
     }
 }
 
-pub fn always<M>(_: &M) -> bool {
-    true
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Clash {
     pub first: &'static str,
@@ -68,32 +64,32 @@ pub struct Keymap<C: 'static, M: 'static> {
 }
 
 impl<C: Command<M>, M: 'static> Keymap<C, M> {
-    pub fn defaults(table: &'static [Binding<C, M>]) -> Self {
-        Self::new(table, &BTreeMap::new())
-    }
-
     pub fn new(table: &'static [Binding<C, M>], chosen: &BTreeMap<String, Vec<String>>) -> Self {
         let mut unreadable = Vec::new();
         let mut keys = Vec::with_capacity(table.len());
         let mut rebound = Vec::with_capacity(table.len());
         for binding in table {
-            let specs: Vec<&str> = match chosen.get(binding.id) {
-                Some(specs) if binding.rebindable() => specs.iter().map(String::as_str).collect(),
-                _ => binding.keys.to_vec(),
+            let mut read = |spec: &str| {
+                let key = Key::parse(spec);
+                if key.is_none() {
+                    unreadable.push(format!("{}: {spec}", binding.id));
+                }
+                key
             };
-            rebound.push(specs != binding.keys);
-            keys.push(
-                specs
-                    .into_iter()
-                    .filter_map(|spec| {
-                        let key = Key::parse(spec);
-                        if key.is_none() {
-                            unreadable.push(format!("{}: {spec}", binding.id));
-                        }
-                        key
-                    })
-                    .collect(),
-            );
+            let own: Vec<Key> = binding.keys.iter().filter_map(|spec| read(spec)).collect();
+            let live = match chosen.get(binding.id) {
+                Some(specs) if binding.rebindable() => {
+                    let picked: Vec<Key> = specs.iter().filter_map(|spec| read(spec)).collect();
+                    if picked.is_empty() && !specs.is_empty() {
+                        own.clone()
+                    } else {
+                        picked
+                    }
+                }
+                _ => own.clone(),
+            };
+            rebound.push(live != own);
+            keys.push(live);
         }
         Self {
             table,
@@ -132,11 +128,8 @@ impl<C: Command<M>, M: 'static> Keymap<C, M> {
             let Some(hint) = binding.hint else {
                 continue;
             };
-            let shown = match binding.shown {
-                Some(shown) if !self.rebound[index] => Some(shown),
-                _ => self.keys[index].first().copied(),
-            };
-            let Some(key) = shown else {
+            let shown = binding.shown.filter(|shown| self.stands(*shown));
+            let Some(key) = shown.or_else(|| self.keys[index].first().copied()) else {
                 continue;
             };
             if hint.pinned {
@@ -170,30 +163,41 @@ impl<C: Command<M>, M: 'static> Keymap<C, M> {
     }
 
     pub fn clashes(&self, modes: &[M]) -> Vec<Clash> {
+        let rows: Vec<_> = self
+            .table
+            .iter()
+            .zip(&self.keys)
+            .filter(|(binding, _)| binding.action.is_some())
+            .collect();
         let mut clashes = Vec::new();
-        for mode in modes {
-            let live: Vec<_> = self
-                .live(mode)
-                .filter(|(binding, _)| binding.action.is_some())
-                .collect();
-            for (index, (first, first_keys)) in live.iter().enumerate() {
-                for (second, second_keys) in &live[index + 1..] {
-                    for key in first_keys.iter() {
-                        let stroke = key.keystroke();
-                        let shared = second_keys.iter().any(|other| other.keystroke() == stroke);
-                        let clash = Clash {
-                            first: first.id,
-                            second: second.id,
-                            key: format!("{key:?}"),
-                        };
-                        if shared && !clashes.contains(&clash) {
-                            clashes.push(clash);
-                        }
-                    }
+        for (index, (first, first_keys)) in rows.iter().enumerate() {
+            for (second, second_keys) in &rows[index + 1..] {
+                let Some(key) = first_keys.iter().find(|key| {
+                    let stroke = key.keystroke();
+                    second_keys.iter().any(|other| other.keystroke() == stroke)
+                }) else {
+                    continue;
+                };
+                if modes
+                    .iter()
+                    .any(|mode| (first.when)(mode) && (second.when)(mode))
+                {
+                    clashes.push(Clash {
+                        first: first.id,
+                        second: second.id,
+                        key: format!("{key:?}"),
+                    });
                 }
             }
         }
         clashes
+    }
+
+    fn stands(&self, shown: Key) -> bool {
+        self.table
+            .iter()
+            .zip(&self.rebound)
+            .all(|(binding, rebound)| !rebound || binding.shown != Some(shown))
     }
 
     fn live<'a>(&'a self, mode: &'a M) -> impl Iterator<Item = (&'a Binding<C, M>, &'a [Key])> {

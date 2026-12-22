@@ -186,6 +186,7 @@ fn keys_map_to_number_keys() {
         ("escape", None, false, Some(NumberKey::Restore)),
         ("esc", None, false, Some(NumberKey::Restore)),
         ("backspace", None, false, Some(NumberKey::Erase)),
+        ("delete", None, false, Some(NumberKey::Erase)),
         ("5", Some("5"), false, Some(typed("5"))),
         (".", Some("."), false, Some(typed("."))),
         ("up", None, false, None),
@@ -441,7 +442,7 @@ fn a_compact_entry_answers_its_keys_and_passes_the_rest() {
         held: false,
         commit,
     };
-    let cases: [(&[&str], SliderKey, bool); 10] = [
+    let cases: [(&[&str], SliderKey, bool); 11] = [
         (&["7"], held(None), true),
         (&["right"], held(None), true),
         (&["x"], held(None), true),
@@ -450,6 +451,7 @@ fn a_compact_entry_answers_its_keys_and_passes_the_rest() {
         (&["1", "5", "0", "0", "enter"], held(Some(1500.0)), false),
         (&["1", "5", "escape"], held(None), false),
         (&["backspace", "enter"], held(None), false),
+        (&["delete"], held(None), true),
         (&["2", "5", "tab"], left(Some(50.0)), false),
         (&["end", "up"], left(Some(3000.0)), false),
     ];

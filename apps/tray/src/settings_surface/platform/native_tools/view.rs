@@ -1688,7 +1688,7 @@ impl NativeToolsView {
             Mode::Hotkey(draft) => match draft.selected {
                 0 => draft.enabled = !draft.enabled,
                 3 => self.start_capture(cx),
-                HOLD_FIELD if !self.hold.editing(&()) => draft.begin_hold_edit(&mut self.hold),
+                HOLD_FIELD if !self.hold.editing(&()) => self.hold.begin((), &draft.hold_number()),
                 OS_ONLY_FIELD => draft.os_only = !draft.os_only,
                 _ => {}
             },

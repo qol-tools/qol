@@ -37,6 +37,27 @@ pub(super) struct EditorMode {
     pub(super) can_redo: bool,
 }
 
+impl EditorMode {
+    fn every() -> Vec<Self> {
+        let mut modes = Vec::new();
+        for tool in EditorTool::ALL {
+            for flags in 0..64u8 {
+                let flag = |bit: u8| flags & (1 << bit) != 0;
+                modes.push(Self {
+                    tool,
+                    typing: flag(0),
+                    object_selected: flag(1),
+                    busy: flag(2),
+                    can_undo: flag(3),
+                    can_redo: flag(4),
+                    sizing: flag(5),
+                });
+            }
+        }
+        modes
+    }
+}
+
 impl Command<EditorMode> for EditorCommand {
     fn enabled(self, mode: &EditorMode) -> bool {
         match self {
@@ -132,7 +153,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         id: "next",
         action: Some(EditorCommand::MoveNext),
         keys: &["Right", "Down", "Tab"],
-        shown: None,
+        shown: Some(Key::LEFT_RIGHT),
         hint: None,
         when: idle,
     },
@@ -279,7 +300,15 @@ pub(super) fn editor_keymap(
 ) -> Keymap<EditorCommand, EditorMode> {
     let keymap = Keymap::new(EDITOR_KEYS, chosen);
     for unreadable in keymap.unreadable() {
-        log::warn!("the editor cannot read the key {unreadable:?}, so it does nothing");
+        log::warn!("the editor cannot read the key {unreadable:?}, so it skips it");
+    }
+    for clash in keymap.clashes(&EditorMode::every()) {
+        log::warn!(
+            "the editor keys {} and {} share a key, so it only runs {}",
+            clash.first,
+            clash.second,
+            clash.first
+        );
     }
     keymap
 }

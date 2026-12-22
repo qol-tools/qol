@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use gpui::{Keystroke, Modifiers};
 use qol_config::contract::FieldDefault;
-use qol_gpui::hint_bar::BarItem;
+use qol_gpui::hint_bar::{BarItem, HintDescriptor};
 use qol_gpui::keymap::{default_keys, Command, Keymap};
 
 use super::{EditorCommand, EditorMode, EDITOR_KEYS};
@@ -30,27 +30,16 @@ fn mode(tool: EditorTool) -> EditorMode {
     }
 }
 
-fn every_mode() -> Vec<EditorMode> {
-    let mut modes = Vec::new();
-    for tool in EditorTool::ALL {
-        for flags in 0..64u8 {
-            let flag = |bit: u8| flags & (1 << bit) != 0;
-            modes.push(EditorMode {
-                tool,
-                typing: flag(0),
-                object_selected: flag(1),
-                busy: flag(2),
-                can_undo: flag(3),
-                can_redo: flag(4),
-                sizing: flag(5),
-            });
-        }
-    }
-    modes
+fn chosen(pairs: &[(&str, &str)]) -> Keymap<EditorCommand, EditorMode> {
+    let chosen = pairs
+        .iter()
+        .map(|(id, key)| ((*id).to_owned(), vec![(*key).to_owned()]))
+        .collect();
+    super::editor_keymap(&chosen)
 }
 
 fn every_stroke() -> Vec<Keystroke> {
-    let keymap = Keymap::defaults(EDITOR_KEYS);
+    let keymap = chosen(&[]);
     EDITOR_KEYS
         .iter()
         .flat_map(|binding| keymap.keys(binding.id).iter())
@@ -58,20 +47,27 @@ fn every_stroke() -> Vec<Keystroke> {
         .collect()
 }
 
-fn labels(mode: &EditorMode) -> Vec<&'static str> {
-    Keymap::defaults(EDITOR_KEYS)
+fn hints(keymap: &Keymap<EditorCommand, EditorMode>, mode: &EditorMode) -> Vec<HintDescriptor> {
+    keymap
         .legend(mode)
         .into_iter()
         .filter_map(|item| match item {
-            BarItem::Hint(hint) => Some(hint.label),
+            BarItem::Hint(hint) => Some(hint),
             BarItem::FixedWidth(_) | BarItem::Spacer => None,
         })
         .collect()
 }
 
+fn labels(mode: &EditorMode) -> Vec<&'static str> {
+    hints(&chosen(&[]), mode)
+        .iter()
+        .map(|hint| hint.label)
+        .collect()
+}
+
 #[test]
 fn no_two_editor_keys_share_a_chord_in_any_mode() {
-    let clashes = Keymap::defaults(EDITOR_KEYS).clashes(&every_mode());
+    let clashes = chosen(&[]).clashes(&EditorMode::every());
     assert!(clashes.is_empty(), "{clashes:?}");
 }
 
@@ -96,7 +92,7 @@ fn every_rebindable_key_has_a_settings_field_with_its_defaults() {
 
 #[test]
 fn the_s_d_and_t_keys_pick_the_tools() {
-    let keymap = Keymap::defaults(EDITOR_KEYS);
+    let keymap = chosen(&[]);
     for (key, tool) in [
         ("s", EditorTool::Select),
         ("d", EditorTool::Pen),
@@ -113,7 +109,7 @@ fn the_s_d_and_t_keys_pick_the_tools() {
 
 #[test]
 fn typing_only_answers_done_and_cancel() {
-    let keymap = Keymap::defaults(EDITOR_KEYS);
+    let keymap = chosen(&[]);
     let typing = EditorMode {
         typing: true,
         ..mode(EditorTool::Text)
@@ -166,7 +162,7 @@ fn the_legend_follows_the_tool_and_the_selected_object() {
 
 #[test]
 fn escape_steps_back_one_level_at_a_time() {
-    let keymap = Keymap::defaults(EDITOR_KEYS);
+    let keymap = chosen(&[]);
     let escape = stroke("escape", Modifiers::none());
     let holding = EditorMode {
         object_selected: true,
@@ -184,7 +180,7 @@ fn escape_steps_back_one_level_at_a_time() {
 
 #[test]
 fn chords_copy_save_and_step_through_history() {
-    let keymap = Keymap::defaults(EDITOR_KEYS);
+    let keymap = chosen(&[]);
     let idle = mode(EditorTool::Pen);
     let secondary = Modifiers::secondary_key();
     let secondary_shift = Modifiers {
@@ -223,9 +219,9 @@ fn chords_copy_save_and_step_through_history() {
 
 #[test]
 fn no_key_runs_a_command_and_no_hint_shows_one_the_buttons_have_disabled() {
-    let keymap = Keymap::defaults(EDITOR_KEYS);
+    let keymap = chosen(&[]);
     let strokes = every_stroke();
-    for mode in every_mode() {
+    for mode in EditorMode::every() {
         for stroke in &strokes {
             if let Some(command) = keymap.action(stroke, &mode) {
                 assert!(
@@ -310,7 +306,7 @@ fn typing_a_size_shows_done_and_cancel_but_no_new_line() {
 
 #[test]
 fn history_keys_and_buttons_follow_what_can_be_undone() {
-    let keymap = Keymap::defaults(EDITOR_KEYS);
+    let keymap = chosen(&[]);
     let empty = EditorMode {
         can_undo: false,
         can_redo: false,
@@ -347,13 +343,51 @@ fn a_running_save_or_copy_blocks_every_output_and_history_command() {
 
 #[test]
 fn a_chosen_key_moves_a_tool_and_its_legend() {
-    let chosen = BTreeMap::from([("select".to_owned(), vec!["V".to_owned()])]);
-    let keymap = super::editor_keymap(&chosen);
+    let keymap = chosen(&[("select", "V")]);
     let idle = mode(EditorTool::Pen);
     assert_eq!(
         keymap.action(&stroke("v", Modifiers::none()), &idle),
         Some(EditorCommand::Tool(EditorTool::Select))
     );
     assert_eq!(keymap.action(&stroke("s", Modifiers::none()), &idle), None);
-    assert_eq!(keymap.keys("select"), [qol_gpui::Key::letter('v')]);
+    let select = hints(&keymap, &idle)
+        .into_iter()
+        .find(|hint| hint.label == "select")
+        .expect("select hint");
+    assert_eq!(select.key, qol_gpui::Key::letter('v'));
+}
+
+#[test]
+fn a_size_entry_answers_the_keys_its_legend_shows() {
+    let keymap = chosen(&[("commit_text", "F"), ("cancel_text", "Q")]);
+    let sizing = EditorMode {
+        typing: true,
+        sizing: true,
+        ..mode(EditorTool::Pen)
+    };
+    let shown: Vec<_> = hints(&keymap, &sizing)
+        .into_iter()
+        .map(|hint| (hint.key.keystroke(), hint.label))
+        .collect();
+    let commands: Vec<_> = shown
+        .iter()
+        .map(|(stroke, _)| keymap.action(stroke.as_ref().expect("a real key"), &sizing))
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            Some(EditorCommand::CommitText),
+            Some(EditorCommand::CancelText)
+        ]
+    );
+}
+
+#[test]
+fn a_chosen_key_another_command_holds_is_a_clash() {
+    let clashes = chosen(&[("text", "D")]).clashes(&EditorMode::every());
+    let pairs: Vec<_> = clashes
+        .iter()
+        .map(|clash| (clash.first, clash.second))
+        .collect();
+    assert_eq!(pairs, [("draw", "text")]);
 }

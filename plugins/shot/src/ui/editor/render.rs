@@ -280,10 +280,6 @@ impl EditorView {
             .child(label)
             .into_any_element()
     }
-
-    fn render_hint_bar(&self, window_width: f32) -> Div {
-        self.keys.legend_bar(&self.mode(), window_width)
-    }
 }
 
 impl Render for EditorView {
@@ -364,7 +360,7 @@ impl Render for EditorView {
                     .text(TextStyle::Detail)
                     .child(self.render_label()),
             )
-            .child(self.render_hint_bar(viewport.0))
+            .child(self.keys.legend_bar(&self.mode(), viewport.0))
     }
 }
 

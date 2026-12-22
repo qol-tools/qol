@@ -24,6 +24,17 @@ impl SizeRange {
         self.round(value).clamp(self.min, self.max)
     }
 
+    pub(super) fn stepped(self, current: f32, steps: f32) -> Option<f32> {
+        let from = self.round(current);
+        let to = from + steps * self.step;
+        let to = if steps > 0.0 {
+            to.min(self.max.max(from))
+        } else {
+            to.max(self.min.min(from))
+        };
+        (to != from).then_some(to)
+    }
+
     fn round(self, value: f32) -> f32 {
         (value / self.step).round() * self.step
     }
@@ -137,7 +148,6 @@ impl EditorView {
         let Some(target) = self.size_target() else {
             return;
         };
-        let value = target.kind.range().settle(value);
         let min_dim = self.image_min_dim();
         match (target.object, min_dim) {
             (Some(index), Some(min_dim)) if self.output_pending.is_none() => {
@@ -158,9 +168,10 @@ impl EditorView {
             }
             _ => {}
         }
+        let pen = target.kind.range().settle(value);
         match target.kind {
-            SizeKind::Stroke => self.stroke_px = value,
-            SizeKind::Font => self.font_px = value,
+            SizeKind::Stroke => self.stroke_px = pen,
+            SizeKind::Font => self.font_px = pen,
         }
         qol_runtime::probe!(
             "SHOT_EDIT",
@@ -176,9 +187,9 @@ impl EditorView {
         let Some(target) = self.size_target() else {
             return;
         };
-        let range = target.kind.range();
-        let current = range.round(self.target_px(target));
-        self.apply_size(current + steps * range.step, cx);
+        if let Some(value) = target.kind.range().stepped(self.target_px(target), steps) {
+            self.apply_size(value, cx);
+        }
     }
 
     pub(super) fn commit_size_edit(&mut self, cx: &mut Context<Self>) {
@@ -195,8 +206,22 @@ impl EditorView {
 
     pub(super) fn size_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let target = self.size_target();
+        let open = self.sizing();
+        if open {
+            match self.keys.action(keystroke, &self.mode()) {
+                Some(EditorCommand::CommitText) => {
+                    self.commit_size_edit(cx);
+                    return true;
+                }
+                Some(EditorCommand::CancelText) => {
+                    self.size_slider.cancel();
+                    cx.notify();
+                    return true;
+                }
+                _ => {}
+            }
+        }
         let number = self.size_number();
-        let open = self.size_slider.editing(&target);
         let answer = self.size_slider.key(
             &target,
             &keystroke.key,

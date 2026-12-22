@@ -685,6 +685,7 @@ mod tests {
         monitor: (f32, f32, f32, f32),
         logical: (f32, f32),
         scale: f32,
+        lean: CursorLean,
     ) -> Result<ResolvedCursorPlacement, CursorAnchorError> {
         let (x, y) = cursor;
         let (mx, my, mw, mh) = monitor;
@@ -699,7 +700,7 @@ mod tests {
             },
             size(px(lw), px(lh)),
             scale,
-            CursorLean::default(),
+            lean,
         )
     }
 
@@ -763,6 +764,7 @@ mod tests {
             (0.0, 0.0, 1280.0, 800.0),
             (360.0, 225.0),
             2.0,
+            CursorLean::default(),
         )
         .expect("valid placement");
 
@@ -779,12 +781,34 @@ mod tests {
     }
 
     #[test]
+    fn resolution_puts_a_leaning_window_on_the_side_it_leans_to() {
+        let lean = CursorLean::toward(
+            CursorPos {
+                x: 1000.0,
+                y: 700.0,
+            },
+            (200.0, 100.0),
+        );
+        let placement = resolve_at(
+            (1000.0, 700.0),
+            (0.0, 0.0, 1920.0, 1080.0),
+            (400.0, 300.0),
+            1.0,
+            lean,
+        )
+        .expect("valid placement");
+
+        assert_eq!(native_of(&placement), (580.0, 380.0, 400.0, 300.0));
+    }
+
+    #[test]
     fn resolution_at_scale1_keeps_native_and_logical_identical() {
         let placement = resolve_at(
             (320.0, 400.0),
             (0.0, 0.0, 1920.0, 1080.0),
             (360.0, 225.0),
             1.0,
+            CursorLean::default(),
         )
         .expect("valid placement");
 
@@ -800,6 +824,7 @@ mod tests {
             (-1920.0, -200.0, 1920.0, 1080.0),
             (360.0, 240.0),
             1.0,
+            CursorLean::default(),
         )
         .expect("valid placement");
         assert_eq!(native_of(&negative), (-390.0, 610.0, 360.0, 240.0));
@@ -810,6 +835,7 @@ mod tests {
             (1920.0, 0.0, 2560.0, 1440.0),
             (400.0, 300.0),
             1.0,
+            CursorLean::default(),
         )
         .expect("valid placement");
         assert_eq!(native_of(&clamped), (4040.0, 720.0, 400.0, 300.0));
@@ -824,7 +850,8 @@ mod tests {
                         (320.0, 400.0),
                         (0.0, 0.0, 1280.0, 800.0),
                         (360.0, 225.0),
-                        scale
+                        scale,
+                        CursorLean::default(),
                     ),
                     Err(CursorAnchorError::InvalidGeometry)
                 ),
@@ -840,7 +867,13 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    resolve_at((320.0, 400.0), (0.0, 0.0, 1280.0, 800.0), logical, 2.0),
+                    resolve_at(
+                        (320.0, 400.0),
+                        (0.0, 0.0, 1280.0, 800.0),
+                        logical,
+                        2.0,
+                        CursorLean::default()
+                    ),
                     Err(CursorAnchorError::InvalidGeometry)
                 ),
                 "logical={logical:?}"
@@ -864,7 +897,13 @@ mod tests {
         for logical in [(2.0e38, 225.0), (360.0, 2.0e38)] {
             assert!(
                 matches!(
-                    resolve_at((320.0, 400.0), (0.0, 0.0, 1280.0, 800.0), logical, 2.0),
+                    resolve_at(
+                        (320.0, 400.0),
+                        (0.0, 0.0, 1280.0, 800.0),
+                        logical,
+                        2.0,
+                        CursorLean::default()
+                    ),
                     Err(CursorAnchorError::InvalidGeometry)
                 ),
                 "logical={logical:?}"

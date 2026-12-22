@@ -542,6 +542,7 @@ struct EditorView {
     active_stroke: Option<ActiveStroke>,
     active_text: Option<ActiveText>,
     pen_color: u32,
+    chosen_color: Option<u32>,
     stroke_px: f32,
     font_px: f32,
     size_slider: CompactSlider<Option<size::SizeTarget>>,
@@ -727,6 +728,7 @@ impl EditorView {
             active_stroke: None,
             active_text: None,
             pen_color: pen.color(),
+            chosen_color: pen.color,
             stroke_px: STROKE_SIZE.settle(pen.stroke),
             font_px: FONT_SIZE.settle(pen.font),
             size_slider: CompactSlider::default(),
@@ -996,7 +998,7 @@ impl EditorView {
             }
         }
         self.commit_active_stroke();
-        self.finish_tool_use(cx);
+        self.set_tool(self.tool.after_use(), cx);
         cx.stop_propagation();
         cx.notify();
     }
@@ -1068,10 +1070,6 @@ impl EditorView {
             TextEnd::Commit => self.commit_active_text(cx),
             TextEnd::Cancel => self.cancel_active_text(cx),
         }
-        self.finish_tool_use(cx);
-    }
-
-    fn finish_tool_use(&mut self, cx: &mut Context<Self>) {
         self.set_tool(self.tool.after_use(), cx);
     }
 
@@ -1114,6 +1112,7 @@ impl EditorView {
         self.commit_active_text(cx);
         self.clear_selection();
         self.tool = tool;
+        self.resettle_selection();
         self.output_error = None;
         qol_runtime::probe!("SHOT_EDIT", "phase=tool tool={}", tool.label());
         cx.notify();
@@ -1143,7 +1142,7 @@ impl EditorView {
         let pen = PenChoice {
             stroke: self.stroke_px,
             font: self.font_px,
-            color: Some(self.pen_color),
+            color: self.chosen_color,
         };
         self.dismisser.record_view_state(&pen, cx);
     }
@@ -1283,6 +1282,7 @@ impl EditorView {
             .is_some_and(|active| active.generation == generation)
         {
             self.active_wheel = None;
+            self.chosen_color = Some(self.pen_color);
             self.remember_pen(cx);
         }
         cx.notify();
@@ -1781,6 +1781,28 @@ mod tests {
         assert_eq!(EditorTool::Select.size_kind(), None);
         assert_eq!(SizeKind::Stroke.range(), STROKE_SIZE);
         assert_eq!(SizeKind::Font.range(), FONT_SIZE);
+    }
+
+    #[test]
+    fn a_step_never_moves_a_size_the_other_way() {
+        let cases = [
+            (28.0, 1.0, Some(29.0)),
+            (27.999_998, 1.0, Some(29.0)),
+            (28.0, -1.0, Some(27.0)),
+            (160.0, 1.0, None),
+            (200.3, 1.0, None),
+            (200.3, -1.0, Some(199.0)),
+            (8.0, -1.0, None),
+            (3.2, -1.0, None),
+            (3.2, 1.0, Some(4.0)),
+        ];
+        for (current, steps, expected) in cases {
+            assert_eq!(
+                FONT_SIZE.stepped(current, steps),
+                expected,
+                "{current} {steps}"
+            );
+        }
     }
 
     fn temp_image(width: u32, height: u32) -> (std::path::PathBuf, image::RgbaImage) {

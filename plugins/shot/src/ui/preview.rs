@@ -27,6 +27,7 @@ use qol_gpui::window::{
     ResolvedCursorPlacement, WindowPlacement,
 };
 use qol_gpui::window_options::PopupWindowOptions;
+use qol_runtime::CursorPos;
 
 use crate::capture::actions::ShotAction;
 use crate::capture::screenshot::{CaptureFileReady, CaptureFileStart, PreviewCapture};
@@ -387,18 +388,19 @@ pub(crate) fn capture_window_token(
     area: Option<crate::Rect>,
 ) -> Result<CursorWindowPlacement, CursorAnchorError> {
     let token = cursor_window_placement(tracker.cursor_anchor()?, logical_size);
-    let Some(area) = area else {
-        return Ok(token);
-    };
-    let lean = CursorLean::toward(token.anchor().native_cursor(), area_center(area));
+    let lean = capture_lean(token.anchor().native_cursor(), area);
     Ok(token.leaning(lean))
 }
 
-fn area_center(area: crate::Rect) -> (f32, f32) {
-    (
+fn capture_lean(cursor: CursorPos, area: Option<crate::Rect>) -> CursorLean {
+    let Some(area) = area else {
+        return CursorLean::default();
+    };
+    let center = (
         area.x as f32 + area.w as f32 / 2.0,
         area.y as f32 + area.h as f32 / 2.0,
-    )
+    );
+    CursorLean::toward(cursor, center)
 }
 
 fn trace_preview_place(resolved: &ResolvedCursorPlacement) {
@@ -1572,15 +1574,47 @@ fn window_dims(thumb_w: f32, thumb_h: f32, action_count: usize) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use qol_gpui::window::target_monitor_key;
-    use qol_runtime::MonitorBounds;
+    use qol_gpui::window::{CursorLean, CursorSide};
+    use qol_runtime::{CursorPos, MonitorBounds};
 
     use super::{
-        combine_focus_truth, dismissable, missing_monitors, reveal_blur_guard, window_dims,
-        ActiveMonitor, MonitorTopology, BLUR_GUARD, MAX_THUMB_H, MAX_THUMB_W, PARKED_REVEAL_GUARD,
+        capture_lean, combine_focus_truth, dismissable, missing_monitors, reveal_blur_guard,
+        window_dims, ActiveMonitor, MonitorTopology, BLUR_GUARD, MAX_THUMB_H, MAX_THUMB_W,
+        PARKED_REVEAL_GUARD,
     };
     use qol_gpui::image::decode::decode_file;
     use qol_gpui::kit::{action_row_width, ActionCircleSize};
     use qol_gpui::picture::fit::fit_within;
+
+    #[test]
+    fn a_capture_window_leans_toward_the_middle_of_the_captured_area() {
+        let area = crate::Rect {
+            x: 100,
+            y: 100,
+            w: 600,
+            h: 400,
+        };
+        let cases = [
+            ((700.0, 500.0), CursorSide::Before, CursorSide::Before),
+            ((100.0, 500.0), CursorSide::After, CursorSide::Before),
+            ((700.0, 100.0), CursorSide::Before, CursorSide::After),
+            ((100.0, 100.0), CursorSide::After, CursorSide::After),
+        ];
+        for ((x, y), lean_x, lean_y) in cases {
+            assert_eq!(
+                capture_lean(CursorPos { x, y }, Some(area)),
+                CursorLean {
+                    x: lean_x,
+                    y: lean_y
+                },
+                "cursor: {x},{y}"
+            );
+        }
+        assert_eq!(
+            capture_lean(CursorPos { x: 700.0, y: 500.0 }, None),
+            CursorLean::default()
+        );
+    }
 
     #[test]
     fn focus_truth_recovers_when_any_owned_window_holds_focus() {

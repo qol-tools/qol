@@ -438,10 +438,6 @@ impl HotkeyDraft {
         self.hold_ms = (ms > 0).then(|| clamp_hold_ms(ms));
     }
 
-    pub(super) fn begin_hold_edit(&self, hold: &mut CompactSlider) {
-        hold.begin((), &self.hold_number());
-    }
-
     pub(super) fn commit_hold_edit(&mut self, hold: &mut CompactSlider) {
         if let Some(value) = hold.commit(&(), &self.hold_number()) {
             self.set_hold(value);
@@ -457,7 +453,7 @@ impl HotkeyDraft {
     ) -> HoldKey {
         if !hold.editing(&()) {
             if matches!(key, "enter" | "return" | "space") {
-                self.begin_hold_edit(hold);
+                hold.begin((), &self.hold_number());
                 return HoldKey::Held;
             }
             return HoldKey::Passed;

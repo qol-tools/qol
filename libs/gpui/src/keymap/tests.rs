@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use gpui::{Keystroke, Modifiers};
 
-use super::{always, default_keys, Binding, Command, Hint, Keymap};
+use super::{default_keys, Binding, Command, Hint, Keymap};
 use crate::hint_bar::{BarItem, HintDescriptor};
 use crate::key::Key;
 
@@ -27,6 +27,10 @@ impl Command<Mode> for Act {
 #[derive(Clone, Copy)]
 struct Mode {
     selected: bool,
+}
+
+fn always(_: &Mode) -> bool {
+    true
 }
 
 fn idle(mode: &Mode) -> bool {
@@ -112,7 +116,7 @@ fn chosen(pairs: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
 
 #[test]
 fn one_key_does_what_the_active_mode_says() {
-    let keymap = Keymap::defaults(TABLE);
+    let keymap = Keymap::new(TABLE, &BTreeMap::new());
     let escape = stroke("escape", Modifiers::none());
     assert_eq!(keymap.action(&escape, &MODES[0]), Some(Act::Close));
     assert_eq!(keymap.action(&escape, &MODES[1]), Some(Act::Deselect));
@@ -129,7 +133,7 @@ fn one_key_does_what_the_active_mode_says() {
 
 #[test]
 fn the_legend_shows_only_the_rows_live_in_the_mode() {
-    let keymap = Keymap::defaults(TABLE);
+    let keymap = Keymap::new(TABLE, &BTreeMap::new());
     assert_eq!(
         keymap.legend(&MODES[0]),
         vec![
@@ -147,7 +151,7 @@ fn the_legend_shows_only_the_rows_live_in_the_mode() {
 
 #[test]
 fn a_disabled_command_neither_answers_its_key_nor_shows_its_hint() {
-    let keymap = Keymap::defaults(TABLE);
+    let keymap = Keymap::new(TABLE, &BTreeMap::new());
     let erase = stroke("e", Modifiers::none());
     assert_eq!(keymap.action(&erase, &MODES[0]), None);
     assert_eq!(keymap.action(&erase, &MODES[1]), Some(Act::Erase));
@@ -195,6 +199,57 @@ fn unreadable_keys_are_reported_and_the_readable_ones_kept() {
 }
 
 #[test]
+fn a_choice_without_a_readable_key_keeps_the_defaults() {
+    let keymap = Keymap::new(TABLE, &chosen(&[("draw", &["Nope+Q", "Wat"])]));
+    assert_eq!(keymap.unreadable(), ["draw: Nope+Q", "draw: Wat"]);
+    let defaults = Keymap::new(TABLE, &BTreeMap::new());
+    assert_eq!(keymap.keys("draw"), defaults.keys("draw"));
+    assert_eq!(keymap.legend(&MODES[0]), defaults.legend(&MODES[0]));
+}
+
+const PAIR: &[Binding<Act, Mode>] = &[
+    Binding {
+        id: "previous",
+        action: Some(Act::Pick),
+        keys: &["Left"],
+        shown: Some(Key::LEFT_RIGHT),
+        hint: Some(Hint::new("move", 2)),
+        when: always,
+    },
+    Binding {
+        id: "next",
+        action: Some(Act::Draw),
+        keys: &["Right"],
+        shown: Some(Key::LEFT_RIGHT),
+        hint: None,
+        when: always,
+    },
+];
+
+#[test]
+fn a_shared_legend_key_stands_only_while_every_row_that_shows_it_keeps_its_keys() {
+    let cases: [(&[(&str, &[&str])], Option<Key>); 6] = [
+        (&[], Some(Key::LEFT_RIGHT)),
+        (&[("next", &["Right"])], Some(Key::LEFT_RIGHT)),
+        (&[("previous", &["B"])], Some(Key::letter('b'))),
+        (&[("next", &["N"])], Key::parse("Left")),
+        (
+            &[("previous", &["B"]), ("next", &["N"])],
+            Some(Key::letter('b')),
+        ),
+        (&[("previous", &[])], None),
+    ];
+    for (picks, expected) in cases {
+        let legend = Keymap::new(PAIR, &chosen(picks)).legend(&MODES[0]);
+        let expected: Vec<_> = expected
+            .map(|key| BarItem::Hint(HintDescriptor::new(key, "move", 2)))
+            .into_iter()
+            .collect();
+        assert_eq!(legend, expected, "{picks:?}");
+    }
+}
+
+#[test]
 fn rows_without_an_action_cannot_be_rebound() {
     let keymap = Keymap::new(TABLE, &chosen(&[("drag", &["X"])]));
     assert!(keymap.keys("drag").is_empty());
@@ -204,14 +259,16 @@ fn rows_without_an_action_cannot_be_rebound() {
 
 #[test]
 fn clashes_are_found_per_mode_and_only_there() {
-    assert!(Keymap::defaults(TABLE).clashes(&MODES).is_empty());
+    assert!(Keymap::new(TABLE, &BTreeMap::new())
+        .clashes(&MODES)
+        .is_empty());
     let clashing = Keymap::new(TABLE, &chosen(&[("pick", &["Escape"])]));
     let pairs: Vec<_> = clashing
         .clashes(&MODES)
         .iter()
         .map(|clash| (clash.first, clash.second))
         .collect();
-    assert_eq!(pairs, [("pick", "close"), ("pick", "deselect")]);
+    assert_eq!(pairs, [("pick", "deselect"), ("pick", "close")]);
 }
 
 #[test]

@@ -56,7 +56,7 @@ pub fn number_key(key: &str, key_char: Option<&str>, coarse: bool) -> Option<Num
         "end" => Some(NumberKey::Highest),
         "enter" | "return" => Some(NumberKey::Apply),
         "escape" | "esc" => Some(NumberKey::Restore),
-        "backspace" => Some(NumberKey::Erase),
+        "backspace" | "delete" => Some(NumberKey::Erase),
         _ => key_char
             .filter(|typed| !typed.is_empty())
             .map(|typed| NumberKey::Type(typed.to_string())),
