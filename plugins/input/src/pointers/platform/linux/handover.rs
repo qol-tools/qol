@@ -83,7 +83,7 @@ impl Display {
         Ok(())
     }
 
-    fn keyboard_of(&self, pointer: u16) -> Result<u16> {
+    pub(super) fn keyboard_of(&self, pointer: u16) -> Result<u16> {
         self.devices()?
             .iter()
             .find(|device| device.deviceid == pointer)

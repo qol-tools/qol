@@ -4,6 +4,7 @@ mod dots;
 mod focus;
 mod handover;
 mod hierarchy;
+mod modifiers;
 mod motion;
 mod primary;
 mod session;

@@ -4,16 +4,18 @@ use anyhow::Result;
 use x11rb::connection::Connection;
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xinput::ConnectionExt as _;
-use x11rb::protocol::xproto::{ConnectionExt as _, Cursor, Window};
+use x11rb::protocol::xproto::{ConnectionExt as _, Cursor, Visualid, Window};
 
-use super::dots::{existing, Known};
+use super::dots::{existing, Known, Overlay};
 use super::motion::{Motion, Seat};
-use super::shape::Shape;
+use super::shape::{Area, Shape};
 use super::Display;
 
 pub(super) struct Primary {
     pub pointer: u16,
     pub motion: Motion,
+    dot: Overlay,
+    bounds: Option<Area>,
     window: Option<Window>,
     shape: Option<Shape>,
     pin: Option<(Window, Cursor)>,
@@ -21,15 +23,18 @@ pub(super) struct Primary {
 }
 
 impl Primary {
-    pub fn new(pointer: u16, now: Instant) -> Self {
-        Self {
+    pub fn new(display: &Display, visual: Visualid, pointer: u16, color: u32) -> Result<Self> {
+        let now = Instant::now();
+        Ok(Self {
             pointer,
             motion: Motion::starting(now),
+            dot: Overlay::dot(display, visual, color)?,
+            bounds: None,
             window: None,
             shape: None,
             pin: None,
             read_at: now,
-        }
+        })
     }
 
     pub fn due(&self) -> Option<Instant> {
@@ -60,8 +65,11 @@ impl Primary {
         let Some(shape) = existing(shape)?.map(Shape::from) else {
             return Ok(());
         };
-        if known.drawn_by_qol(shape.name) {
+        if known.ours(shape.name) {
             return Ok(());
+        }
+        if known.enlarged(shape.name) {
+            return self.outline(display, shape.bounds());
         }
         let kept = self
             .shape
@@ -71,12 +79,30 @@ impl Primary {
             if !seat.caused_change(seats, now) {
                 let cursor = display.copied_cursor(kept)?;
                 display.set_cursor(self.pointer, window, cursor)?;
+                let bounds = kept.bounds();
                 self.pin = Some((window, cursor));
-                return Ok(());
+                return self.outline(display, bounds);
             }
         }
+        let bounds = shape.bounds();
         self.shape = Some(shape);
+        self.outline(display, bounds)
+    }
+
+    fn outline(&mut self, display: &Display, bounds: Option<Area>) -> Result<()> {
+        if bounds.is_some() != self.bounds.is_some() {
+            self.dot.show(display, bounds.is_some())?;
+        }
+        self.bounds = bounds;
         Ok(())
+    }
+
+    pub fn follow(&self, display: &Display, monitors: &[Area]) -> Result<()> {
+        let Some(bounds) = self.bounds else {
+            return Ok(());
+        };
+        let point = display.position(self.pointer)?;
+        self.dot.place_beside(display, point, bounds, monitors)
     }
 
     pub fn unpin(&mut self, display: &Display) -> Result<()> {

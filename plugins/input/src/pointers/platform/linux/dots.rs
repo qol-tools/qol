@@ -19,13 +19,14 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::protocol::Event;
 
+use super::modifiers::Modifiers;
 use super::motion::{Motion, Seat};
 use super::primary::Primary;
 use super::shape::{beside, dot, Area, Shape, DOT};
 use super::{hierarchy::Plan, Display};
 
 const COPIED: &[u8] = b"qol-input-copied";
-const COLORS: [u32; 6] = [0xc53559, 0x205ed2, 0x087763, 0x7738c6, 0xa14b10, 0x26526e];
+const COLORS: [u32; 6] = [0x205ed2, 0xc53559, 0x087763, 0x7738c6, 0xa14b10, 0x26526e];
 
 #[derive(Clone, Copy)]
 struct Blank {
@@ -45,12 +46,12 @@ impl Known {
         [self.current.name, self.others.name].contains(&name)
     }
 
-    fn ours(&self, name: Atom) -> bool {
+    pub(super) fn ours(&self, name: Atom) -> bool {
         self.blank(name) || name == self.copied
     }
 
-    pub(super) fn drawn_by_qol(&self, name: Atom) -> bool {
-        self.ours(name) || name == self.enlarged
+    pub(super) fn enlarged(&self, name: Atom) -> bool {
+        name == self.enlarged
     }
 }
 
@@ -208,7 +209,7 @@ impl Display {
         Ok(())
     }
 
-    fn position(&self, pointer: u16) -> Result<(i32, i32)> {
+    pub(super) fn position(&self, pointer: u16) -> Result<(i32, i32)> {
         let position = self
             .conn
             .xinput_xi_query_pointer(self.root, pointer)?
@@ -262,7 +263,7 @@ impl Display {
     }
 }
 
-struct Overlay(Window);
+pub(super) struct Overlay(Window);
 
 impl Overlay {
     fn create(display: &Display, visual: Visualid) -> Result<Self> {
@@ -291,6 +292,12 @@ impl Overlay {
         Ok(Self(window))
     }
 
+    pub(super) fn dot(display: &Display, visual: Visualid, color: u32) -> Result<Self> {
+        let overlay = Self::create(display, visual)?;
+        overlay.paint(display, DOT, DOT, &dot(color))?;
+        Ok(overlay)
+    }
+
     fn paint(&self, display: &Display, width: u16, height: u16, pixels: &[u32]) -> Result<()> {
         let conn = &display.conn;
         let pixmap = display.pixmap(self.0, (width, height), pixels)?;
@@ -309,7 +316,7 @@ impl Overlay {
         Ok(())
     }
 
-    fn show(&self, display: &Display, visible: bool) -> Result<()> {
+    pub(super) fn show(&self, display: &Display, visible: bool) -> Result<()> {
         if visible {
             display.conn.map_window(self.0)?;
         } else {
@@ -325,6 +332,21 @@ impl Overlay {
             .stack_mode(StackMode::ABOVE);
         display.conn.configure_window(self.0, &geometry)?;
         Ok(())
+    }
+
+    pub(super) fn place_beside(
+        &self,
+        display: &Display,
+        point: (i32, i32),
+        bounds: Area,
+        monitors: &[Area],
+    ) -> Result<()> {
+        let monitor = monitors
+            .iter()
+            .find(|monitor| monitor.contains(point))
+            .or(monitors.first())
+            .context("no monitor holds the pointer")?;
+        self.place(display, beside(bounds.shifted(point), *monitor))
     }
 }
 
@@ -345,10 +367,10 @@ struct Marked {
 
 impl Marked {
     fn create(display: &Display, visual: Visualid, pointer: u16, color: u32) -> Result<Self> {
-        let marked = Self {
+        Ok(Self {
             pointer,
             picture: Overlay::create(display, visual)?,
-            dot: Overlay::create(display, visual)?,
+            dot: Overlay::dot(display, visual, color)?,
             below: Vec::new(),
             uncovered: Vec::new(),
             own: None,
@@ -358,9 +380,7 @@ impl Marked {
             bounds: None,
             motion: Motion::starting(Instant::now()),
             read_at: Instant::now(),
-        };
-        marked.dot.paint(display, DOT, DOT, &dot(color))?;
-        Ok(marked)
+        })
     }
 
     fn due(&self) -> Option<Instant> {
@@ -414,7 +434,7 @@ impl Marked {
         }
         let stayed = windows.last() == self.below.last();
         self.below = windows;
-        if self.own.is_none() && inherited.name == known.enlarged {
+        if self.own.is_none() && known.enlarged(inherited.name) {
             return self.picture.redraw(display);
         }
         let serial = self.own.as_ref().unwrap_or(&inherited).serial;
@@ -468,17 +488,11 @@ impl Marked {
             return Ok(());
         };
         let point = display.position(self.pointer)?;
-        let monitor = monitors
-            .iter()
-            .find(|monitor| monitor.contains(point))
-            .or(monitors.first())
-            .context("no monitor holds the pointer")?;
         self.picture.place(
             display,
             (point.0 - self.hotspot.0, point.1 - self.hotspot.1),
         )?;
-        self.dot
-            .place(display, beside(bounds.shifted(point), *monitor))
+        self.dot.place_beside(display, point, bounds, monitors)
     }
 }
 
@@ -503,7 +517,7 @@ pub(super) fn track(
         .check()?;
     conn.randr_select_input(display.root, NotifyMask::SCREEN_CHANGE)?
         .check()?;
-    let mut primary = Primary::new(plan.core, Instant::now());
+    let mut primary = Primary::new(display, visual, plan.core, COLORS[0])?;
     let tracked = track_all(
         display,
         plan,
@@ -527,9 +541,10 @@ fn track_all(
     primary: &mut Primary,
 ) -> Result<()> {
     let conn = &display.conn;
+    let modifiers = Modifiers::share(display, plan.keyboard, pointers)?;
     let mut monitors = display.monitors()?;
     let mut cursors = Vec::new();
-    for (&pointer, color) in pointers.iter().zip(COLORS.into_iter().cycle()) {
+    for (&pointer, color) in pointers.iter().zip(COLORS.into_iter().cycle().skip(1)) {
         let mut cursor = Marked::create(display, visual, pointer, color)?;
         display.set_cursor_everywhere(pointer, known.others.cursor)?;
         let windows = display.windows_below(pointer)?;
@@ -566,6 +581,9 @@ fn track_all(
                     moved.insert(event.deviceid);
                 }
                 Event::XfixesCursorNotify(event) => uncovered = !known.ours(event.name),
+                Event::XkbStateNotify(event) => {
+                    modifiers.changed(display, event.device_id, event.mods)?;
+                }
                 Event::RandrScreenChangeNotify(_) => resized = true,
                 Event::Error(error) => bail!("X11 cursor error: {error:?}"),
                 _ => (),
@@ -598,7 +616,8 @@ fn track_all(
         }
         let read = |due: Option<Instant>| uncovered || due.is_some_and(|due| due <= now);
         let reads: Vec<bool> = cursors.iter().map(|cursor| read(cursor.due())).collect();
-        if reads.contains(&true) || read(primary.due()) {
+        let look = reads.contains(&true) || read(primary.due());
+        if look {
             let mut below = Vec::new();
             for cursor in &cursors {
                 below.push(display.windows_below(cursor.pointer)?);
@@ -619,6 +638,9 @@ fn track_all(
                     cursor.read(display, known, windows, &seats, now)?;
                 }
             }
+        }
+        if look || resized || moved.contains(&primary.pointer) {
+            primary.follow(display, &monitors)?;
         }
         for (cursor, read) in cursors.iter().zip(reads) {
             if read || resized || moved.contains(&cursor.pointer) {

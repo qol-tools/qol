@@ -92,7 +92,7 @@ fn multi_cursor_command() -> Command {
         .about("Give each selected mouse an independent cursor until Ctrl+C.")
         .usage(usage.clone())
         .detail("Choose IDs from pointers. A click focuses the window under it, as with the primary pointer; add :no-focus to a device ID to leave the keyboard focus where it is. Leave one device on the primary pointer. Requires native X11.")
-        .output("Each added cursor carries a small colored dot. Reports restoration on exit.")
+        .output("Each cursor carries a small dot in its own color. Reports restoration on exit.")
         .exit_behavior("Exits 64 for missing or malformed IDs and non-zero if a device is repeated or unavailable or the session fails.")
         .run_result(move |context| {
             if let Some(flag) = context.args().iter().find(|arg| arg.starts_with('-')) {
