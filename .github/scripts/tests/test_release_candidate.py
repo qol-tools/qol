@@ -99,8 +99,8 @@ class CandidatePlanTests(unittest.TestCase):
             [(row["os"], row["target"]) for row in matrix],
             [
                 ("ubuntu-24.04", "x86_64-unknown-linux-gnu"),
-                ("macos-latest", "aarch64-apple-darwin"),
-                ("macos-latest", "x86_64-apple-darwin"),
+                ("macos-26-intel", "aarch64-apple-darwin"),
+                ("macos-26-intel", "x86_64-apple-darwin"),
             ],
         )
         plugins = [plugin for row in matrix for plugin in row["plugins"]]
