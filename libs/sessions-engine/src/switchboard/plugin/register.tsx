@@ -1316,7 +1316,7 @@ const tabTo = async ($: EngineInterface, key: string): Promise<void> => {
   if (key === (await read($, current))) return
   const list = await boardNow($)
   const entry = reachable(list).find(one => keyOf(one) === key)
-  if (key !== '' && entry === undefined) return offerTab($)
+  if (entry === undefined) return offerTab($)
   await setCurrent($, entry)
   await writeToSoon($, entry)
   const next = nextWaiting(list, key)
@@ -1997,18 +1997,18 @@ export const nextWaiting = (list: Entry[], here: string): Entry | undefined => {
   return next === undefined || keyOf(next) === here ? undefined : next
 }
 
-const LEAVE_HINT = 'tab to the switchboard · nobody else is waiting'
-const IDLE_HINT = 'tab · nobody is waiting'
+const STAY_HINT = 'nobody else is waiting · esc for the switchboard'
+const IDLE_HINT = 'nobody is waiting · space and a name opens a fork'
 const NEXT_HINT = /^tab to ([a-z0-9][a-z0-9-]*) · \d+ waiting$/
 
 export const tabHint = (list: Entry[], here: string): string | undefined => {
   const next = nextWaiting(list, here)
-  if (next === undefined && here !== '') return LEAVE_HINT
+  if (next === undefined && here !== '') return STAY_HINT
   if (next === undefined) return reachable(list).length === 0 ? undefined : IDLE_HINT
   return `tab to ${keyOf(next)} · ${waitingRows(list).filter(entry => keyOf(entry) !== here).length} waiting`
 }
 
-export const tabbedKey = (text: string): string | undefined => (text === LEAVE_HINT || text === IDLE_HINT ? '' : NEXT_HINT.exec(text)?.[1])
+export const tabbedKey = (text: string): string | undefined => (text === STAY_HINT || text === IDLE_HINT ? '' : NEXT_HINT.exec(text)?.[1])
 
 const keyStarts = (rows: Entry[], typed: string): Entry[] => rows.filter(entry => keyOf(entry).startsWith(typed))
 
