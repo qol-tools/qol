@@ -139,7 +139,7 @@ impl Display {
         Ok(())
     }
 
-    fn position(&self, pointer: u16) -> Result<(i32, i32)> {
+    pub(super) fn position(&self, pointer: u16) -> Result<(i32, i32)> {
         let position = self
             .conn
             .xinput_xi_query_pointer(self.root, pointer)?

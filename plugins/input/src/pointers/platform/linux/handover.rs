@@ -6,12 +6,14 @@ use anyhow::{Context, Result};
 use qol_platform::{PressEvent, PressSubscription};
 use x11rb::connection::Connection;
 use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ClientIdValue, ConnectionExt as _};
-use x11rb::protocol::xinput::ConnectionExt as _;
-use x11rb::protocol::xproto::{InputFocus, Window};
+use x11rb::protocol::xinput::{ConnectionExt as _, GrabOwner};
+use x11rb::protocol::xproto::{
+    ConnectionExt as _, GrabMode, GrabStatus, InputFocus, MapState, Window, WindowClass,
+};
 use x11rb::CURRENT_TIME;
 
 use super::clicks::{listen, Applications};
-use super::{hierarchy::Plan, Display};
+use super::{dots::existing, hierarchy::Plan, Display};
 
 const CHECK: Duration = Duration::from_millis(50);
 const LINGER: Duration = Duration::from_millis(250);
@@ -49,7 +51,7 @@ impl Holds {
         pointers
     }
 
-    fn finished(&mut self, pressed: &[u16], now: Instant) -> Vec<u32> {
+    fn finished(&mut self, pressed: &[u16], now: Instant) -> Vec<(u32, u16)> {
         let mut finished = Vec::new();
         self.0.retain(|&client, hold| {
             if pressed.contains(&hold.pointer) {
@@ -57,7 +59,7 @@ impl Holds {
             }
             let kept = now < hold.until;
             if !kept {
-                finished.push(client);
+                finished.push((client, hold.pointer));
             }
             kept
         });
@@ -111,9 +113,67 @@ impl Display {
         Ok(())
     }
 
+    fn release_confined(&self, client: u32, pointer: u16) -> Result<()> {
+        let Some(window) = self.confinement(client, pointer)? else {
+            return Ok(());
+        };
+        let conn = &self.conn;
+        let grab = conn
+            .xinput_xi_grab_device(
+                self.root,
+                CURRENT_TIME,
+                x11rb::NONE,
+                pointer,
+                GrabMode::ASYNC,
+                GrabMode::ASYNC,
+                GrabOwner::OWNER,
+                &[],
+            )?
+            .reply()?;
+        match grab.status {
+            GrabStatus::SUCCESS => conn
+                .xinput_xi_ungrab_device(CURRENT_TIME, pointer)?
+                .ignore_error(),
+            GrabStatus::ALREADY_GRABBED => {
+                conn.unmap_window(window)?.ignore_error();
+                conn.map_window(window)?.ignore_error();
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn confinement(&self, client: u32, pointer: u16) -> Result<Option<Window>> {
+        let base = !self.conn.setup().resource_id_mask;
+        let (x, y) = self.position(pointer)?;
+        for window in self.conn.query_tree(self.root)?.reply()?.children {
+            if window & base != client & base {
+                continue;
+            }
+            let attributes = self.conn.get_window_attributes(window)?;
+            let geometry = self.conn.get_geometry(window)?;
+            let (Some(attributes), Some(geometry)) =
+                (existing(attributes.reply())?, existing(geometry.reply())?)
+            else {
+                continue;
+            };
+            let covers = |start: i16, size: u16, at: i32| {
+                (i32::from(start)..i32::from(start) + i32::from(size)).contains(&at)
+            };
+            if attributes.class == WindowClass::INPUT_ONLY
+                && attributes.map_state == MapState::VIEWABLE
+                && covers(geometry.x, geometry.width, x)
+                && covers(geometry.y, geometry.height, y)
+            {
+                return Ok(Some(window));
+            }
+        }
+        Ok(None)
+    }
+
     fn pressed(&self, pointer: u16) -> Result<bool> {
         let position = self.conn.xinput_xi_query_pointer(self.root, pointer)?;
-        let position = super::dots::existing(position.reply())?;
+        let position = existing(position.reply())?;
         Ok(position.is_some_and(|position| position.buttons.iter().any(|&bits| bits != 0)))
     }
 }
@@ -215,8 +275,12 @@ fn lend(
                 pressed.push(borrower.pointer);
             }
         }
-        for client in holds.finished(&pressed, Instant::now()) {
+        let finished = holds.finished(&pressed, Instant::now());
+        for &(client, _) in &finished {
             display.lead(client, main)?;
+        }
+        for (client, pointer) in finished {
+            display.release_confined(client, pointer)?;
         }
         display.conn.flush()?;
     }
@@ -234,12 +298,12 @@ mod tests {
         holds.take(7, 20, start);
         holds.take(8, 22, start);
         assert_eq!(holds.pointers(), [20, 22]);
-        let steps: [(&str, u64, &[u16], &[u32]); 5] = [
+        let steps: [(&str, u64, &[u16], &[(u32, u16)]); 5] = [
             ("both held", 200, &[20, 22], &[]),
             ("one released", 400, &[20], &[]),
-            ("the released one lingered", 450, &[20], &[8]),
+            ("the released one lingered", 450, &[20], &[(8, 22)]),
             ("just released", 500, &[], &[]),
-            ("lingered", 700, &[], &[7]),
+            ("lingered", 700, &[], &[(7, 20)]),
         ];
         for (case, ms, pressed, expected) in steps {
             assert_eq!(holds.finished(pressed, at(ms)), expected, "case: {case}");
