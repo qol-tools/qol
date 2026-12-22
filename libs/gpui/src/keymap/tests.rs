@@ -102,7 +102,9 @@ fn stroke(key: &str, modifiers: Modifiers) -> Keystroke {
     }
 }
 
-fn chosen(pairs: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
+type Pick<'a> = (&'a str, &'a [&'a str]);
+
+fn chosen(pairs: &[Pick]) -> BTreeMap<String, Vec<String>> {
     pairs
         .iter()
         .map(|(id, specs)| {
@@ -228,7 +230,7 @@ const PAIR: &[Binding<Act, Mode>] = &[
 
 #[test]
 fn a_shared_legend_key_stands_only_while_every_row_that_shows_it_keeps_its_keys() {
-    let cases: [(&[(&str, &[&str])], Option<Key>); 6] = [
+    let cases: [(&[Pick], Option<Key>); 6] = [
         (&[], Some(Key::LEFT_RIGHT)),
         (&[("next", &["Right"])], Some(Key::LEFT_RIGHT)),
         (&[("previous", &["B"])], Some(Key::letter('b'))),
