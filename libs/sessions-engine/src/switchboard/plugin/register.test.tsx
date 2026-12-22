@@ -5825,6 +5825,17 @@ test('with nobody waiting the hint says so in place of an old one, and Tab chang
   expect(sent).toHaveLength(0)
 })
 
+test('Tab on a hint whose fork is gone stays where you write, says so, and offers the next fork', async ($, on) => {
+  const { box, tab } = await inbox($, on, INBOX)
+  await tab()
+  const gone = 'tab to closed-fork · 2 waiting'
+  expect((await typed($, gone)).drop).toBe('Writing to old-fork. Esc on an empty prompt leaves.')
+  box.hint = gone
+  await tab()
+  expect(box.hint).toBe('tab to mid-fork · 2 waiting')
+  expect((await typed($, 'amber')).drop).toBe('→ old-fork')
+})
+
 test('an Enter or a letter that follows Tab before the box is empty never sends the hint as a message', async ($, on) => {
   const { box, sent } = await inbox($, on, INBOX)
   const hint = box.hint

@@ -1316,6 +1316,7 @@ const tabTo = async ($: EngineInterface, key: string): Promise<void> => {
   if (key === (await read($, current))) return
   const list = await boardNow($)
   const entry = reachable(list).find(one => keyOf(one) === key)
+  if (key !== '' && entry === undefined) return offerTab($)
   await setCurrent($, entry)
   await writeToSoon($, entry)
   const next = nextWaiting(list, key)
@@ -5628,7 +5629,8 @@ export const register: Register = on => {
     if (tabbed !== undefined) {
       await tabTo($, tabbed)
       clearBox($, typedSince(e.text))
-      return dropAs(`Writing to ${tabbed === '' ? 'the switchboard' : `${tabbed}. Esc on an empty prompt leaves`}.`)
+      const at = await read($, current)
+      return dropAs(`Writing to ${at === '' ? 'the switchboard' : `${at}. Esc on an empty prompt leaves`}.`)
     }
     const command = afterSpace(e.text)
     if (command !== undefined && TYPED_SB.test(command)) {
