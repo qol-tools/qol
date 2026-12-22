@@ -62,6 +62,7 @@ pub struct PinnedContent {
     pub size: (f32, f32),
     pub file_ready: CaptureFileReady,
     pub started_at: Instant,
+    pub area: Option<crate::Rect>,
 }
 
 struct PinnedWindowSpec {
@@ -121,6 +122,7 @@ fn create_parked(
         size: PIN_CACHE_SIZE,
         file_ready: CaptureFileReady::ready(),
         started_at: Instant::now(),
+        area: None,
     };
     let key = PIN_POOL.with(|pool| pool.key(topology, PIN_CACHE_SIZE_KEY));
     let spec = PinnedWindowSpec {
@@ -183,7 +185,7 @@ pub(crate) fn open_at_cursor<V: 'static>(
     };
     let tracker = MonitorTracker::start(cx);
     let pin_size = size(px(content.size.0), px(content.size.1));
-    let token = match crate::ui::preview::fresh_cursor_token(&tracker, pin_size) {
+    let token = match crate::ui::preview::capture_window_token(&tracker, pin_size, content.area) {
         Ok(token) => token,
         Err(error) => {
             qol_runtime::probe!(
@@ -425,6 +427,7 @@ mod cache {
         view.path = content.path;
         view.image = content.image;
         view.file_ready = content.file_ready;
+        view.area = content.area;
         view.dismiss = dismiss;
         view.border = border;
         view.default_copy_action = default_copy_action;
@@ -478,6 +481,7 @@ pub struct PinnedView {
     path: PathBuf,
     image: Option<Arc<RenderImage>>,
     file_ready: CaptureFileReady,
+    area: Option<crate::Rect>,
     title: String,
     dismiss: PinnedDismiss,
     border: bool,
@@ -516,6 +520,7 @@ impl PinnedView {
             path: content.path,
             image: content.image,
             file_ready: content.file_ready,
+            area: content.area,
             title: spec.title,
             dismiss: spec.dismiss,
             border: spec.border,
@@ -1038,6 +1043,7 @@ impl PinnedView {
         };
         self.action_pending = true;
         let path = self.path.clone();
+        let area = self.area;
         let file_ready = self.file_ready.clone();
         let quit_on_close = self.dismiss == PinnedDismiss::Quit;
         let tracker = MonitorTracker::start(cx);
@@ -1049,6 +1055,7 @@ impl PinnedView {
         cx.spawn(async move |_view, cx| {
             let opened = crate::ui::editor::open_from(
                 path,
+                area,
                 file_ready,
                 quit_on_close,
                 tracker,
