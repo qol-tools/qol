@@ -40,7 +40,7 @@ On macOS:
 
 ## Multiple cursors on Linux
 
-On a native X11 desktop with XInput 2.1, Shape 1.1 and XFixes, run `qol-input pointers` to see the current device IDs. Use `--json` for the same inventory with the backend name. IDs can change when devices reconnect.
+On a native X11 desktop with XInput 2.1, Shape 1.1, XFixes 2 and RandR 1.5, run `qol-input pointers` to see the current device IDs. Use `--json` for the same inventory with the backend name. IDs can change when devices reconnect.
 
 With two mice on the primary pointer, if the second mouse has device ID 8, run:
 
@@ -48,7 +48,7 @@ With two mice on the primary pointer, if the second mouse has device ID 8, run:
 qol-input multi-cursor 8
 ```
 
-The original cursor keeps its normal look and device 8 gets a small colored dot instead of an arrow. The dot marks the exact click point and keeps its shape over text and links. Pass more IDs separated by spaces for more dots, each in its own color; colors repeat after six. Leave at least one mouse or touchpad on the primary pointer. Each cursor can move across all monitors. Applications differ in how they handle simultaneous clicks, hover and drag. Keyboard assignments stay as they were.
+Both cursors keep their normal look, including over text and links, and the one device 8 moves carries a small colored dot beside it. The dot never covers the cursor and stays on the screen: it moves to the other side at the right edge and up at the bottom edge. Pass more IDs separated by spaces for more cursors, each with a dot in its own color; colors repeat after six. Leave at least one mouse or touchpad on the primary pointer. Each cursor can move across all monitors. Applications differ in how they handle simultaneous clicks, hover and drag. Keyboard assignments stay as they were.
 
 Press Ctrl+C in the terminal to restore the assignments. Unplugging or reassigning a selected device ends the session. If the process crashes, the extra mouse has no visible cursor until recovery: run `qol-input recover-pointers` on the same display; without a native X11 display it exits with an error. The next multi-cursor session and Input daemon startup also attempt recovery. Recovery skips live sessions and refuses to remove a cursor that has acquired unrelated devices.
 

@@ -1,37 +1,43 @@
+use std::os::fd::AsFd;
+use std::time::{Duration, Instant};
+
 use anyhow::{bail, ensure, Context, Result};
+use rustix::event::{poll, PollFd, PollFlags, Timespec};
+use rustix::io::Errno;
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyError;
+use x11rb::protocol::randr::{ConnectionExt as _, NotifyMask};
 use x11rb::protocol::xfixes::{ConnectionExt as _, CursorNotifyMask};
 use x11rb::protocol::xinput::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    ChangeWindowAttributesAux, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateGCAux,
-    Cursor, ImageFormat, Rectangle, StackMode, VisualClass, Visualid, Window, WindowClass,
+    Atom, ChangeWindowAttributesAux, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _,
+    CreateGCAux, Cursor, ImageFormat, Rectangle, StackMode, VisualClass, Visualid, Window,
+    WindowClass,
 };
 use x11rb::protocol::Event;
 
+use super::shape::{beside, dot, Area, Shape, DOT};
 use super::{hierarchy::Plan, Display};
 
 const COLORS: [u32; 6] = [0xc53559, 0x205ed2, 0x087763, 0x7738c6, 0xa14b10, 0x26526e];
-const SIZE: u16 = 16;
-const RING: f32 = 7.0;
-const FILL: f32 = 5.0;
+const REREAD: Duration = Duration::from_millis(60);
+const SETTLE: Duration = Duration::from_millis(300);
 
-fn image(color: u32) -> Vec<u8> {
-    let center = (f32::from(SIZE) - 1.0) / 2.0;
-    let mut pixels = Vec::with_capacity(usize::from(SIZE).pow(2) * 4);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let distance = (f32::from(x) - center).hypot(f32::from(y) - center);
-            let covered = |radius: f32| (radius - distance + 0.5).clamp(0.0, 1.0);
-            let (ring, fill) = (covered(RING), covered(FILL));
-            let blend = |value: u8| ((ring - fill) * 255.0 + fill * f32::from(value)).round() as u8;
-            let [_, red, green, blue] = color.to_be_bytes();
-            let alpha = (ring * 255.0).round() as u8;
-            let pixel = u32::from_be_bytes([alpha, blend(red), blend(green), blend(blue)]);
-            pixels.extend(pixel.to_ne_bytes());
-        }
+#[derive(Clone, Copy)]
+struct Blank {
+    cursor: Cursor,
+    name: Atom,
+}
+
+struct Blanks {
+    current: Blank,
+    others: Blank,
+}
+
+impl Blanks {
+    fn hide(&self, name: Atom) -> bool {
+        [self.current.name, self.others.name].contains(&name)
     }
-    pixels
 }
 
 fn existing<T>(reply: Result<T, ReplyError>) -> Result<Option<T>> {
@@ -57,7 +63,7 @@ impl Display {
             .context("cursor dots need a 32-bit X11 visual")
     }
 
-    fn blank_cursor(&self) -> Result<Cursor> {
+    fn blank_cursor(&self, name: &[u8]) -> Result<Blank> {
         let conn = &self.conn;
         let (pixmap, gc, cursor) = (
             conn.generate_id()?,
@@ -78,7 +84,9 @@ impl Display {
             .check()?;
         conn.free_gc(gc)?.check()?;
         conn.free_pixmap(pixmap)?.check()?;
-        Ok(cursor)
+        conn.xfixes_set_cursor_name(cursor, name)?.check()?;
+        let name = conn.intern_atom(false, name)?.reply()?.atom;
+        Ok(Blank { cursor, name })
     }
 
     fn set_cursor(&self, pointer: u16, window: Window, cursor: Cursor) -> Result<()> {
@@ -109,27 +117,64 @@ impl Display {
         Ok(())
     }
 
-    fn set_cursor_below(&self, pointer: u16, cursor: Cursor) -> Result<()> {
+    fn position(&self, pointer: u16) -> Result<(i32, i32)> {
+        let position = self
+            .conn
+            .xinput_xi_query_pointer(self.root, pointer)?
+            .reply()?;
+        Ok((position.root_x >> 16, position.root_y >> 16))
+    }
+
+    fn windows_below(&self, pointer: u16) -> Result<Vec<Window>> {
+        let mut windows = Vec::new();
         let mut window = self.root;
         loop {
             let position = self.conn.xinput_xi_query_pointer(window, pointer)?;
             match existing(position.reply())? {
                 Some(position) if position.child != x11rb::NONE => window = position.child,
-                _ => return Ok(()),
+                _ => return Ok(windows),
             }
-            self.set_cursor(pointer, window, cursor)?;
+            windows.push(window);
+        }
+    }
+
+    fn monitors(&self) -> Result<Vec<Area>> {
+        let reply = self.conn.randr_get_monitors(self.root, true)?.reply()?;
+        Ok(reply
+            .monitors
+            .iter()
+            .map(|monitor| Area {
+                left: monitor.x.into(),
+                top: monitor.y.into(),
+                right: i32::from(monitor.x) + i32::from(monitor.width),
+                bottom: i32::from(monitor.y) + i32::from(monitor.height),
+            })
+            .collect())
+    }
+
+    fn next_event(&self, deadline: Instant) -> Result<Option<Event>> {
+        loop {
+            if let Some(event) = self.conn.poll_for_event()? {
+                return Ok(Some(event));
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(None);
+            }
+            let socket = self.conn.stream().as_fd();
+            let mut sockets = [PollFd::from_borrowed_fd(socket, PollFlags::IN)];
+            match poll(&mut sockets, Some(&Timespec::try_from(left)?)) {
+                Ok(_) | Err(Errno::INTR) => (),
+                Err(error) => return Err(error.into()),
+            }
         }
     }
 }
 
-struct Dot {
-    pointer: u16,
-    moved: bool,
-    window: Window,
-}
+struct Overlay(Window);
 
-impl Dot {
-    fn create(display: &Display, visual: Visualid, pointer: u16, color: u32) -> Result<Self> {
+impl Overlay {
+    fn create(display: &Display, visual: Visualid) -> Result<Self> {
         let conn = &display.conn;
         let (window, colormap) = (conn.generate_id()?, conn.generate_id()?);
         conn.create_colormap(ColormapAlloc::NONE, colormap, display.root, visual)?
@@ -141,10 +186,10 @@ impl Dot {
             32,
             window,
             display.root,
-            0,
-            0,
-            SIZE,
-            SIZE,
+            -512,
+            -512,
+            1,
+            1,
             0,
             WindowClass::INPUT_OUTPUT,
             visual,
@@ -152,49 +197,171 @@ impl Dot {
         )?
         .check()?;
         qol_platform::native::overlay::pass_clicks_through(conn, window)?.check()?;
+        Ok(Self(window))
+    }
+
+    fn paint(&self, display: &Display, width: u16, height: u16, pixels: &[u32]) -> Result<()> {
+        let conn = &display.conn;
         let (pixmap, gc) = (conn.generate_id()?, conn.generate_id()?);
-        conn.create_pixmap(32, pixmap, window, SIZE, SIZE)?
-            .check()?;
-        conn.create_gc(gc, pixmap, &CreateGCAux::new())?.check()?;
+        let bytes: Vec<u8> = pixels
+            .iter()
+            .flat_map(|pixel| pixel.to_ne_bytes())
+            .collect();
+        conn.create_pixmap(32, pixmap, self.0, width, height)?;
+        conn.create_gc(gc, pixmap, &CreateGCAux::new())?;
         conn.put_image(
             ImageFormat::Z_PIXMAP,
             pixmap,
             gc,
-            SIZE,
-            SIZE,
+            width,
+            height,
             0,
             0,
             0,
             32,
-            &image(color),
-        )?
-        .check()?;
+            &bytes,
+        )?;
         let painted = ChangeWindowAttributesAux::new().background_pixmap(pixmap);
-        conn.change_window_attributes(window, &painted)?.check()?;
-        conn.free_gc(gc)?.check()?;
-        conn.free_pixmap(pixmap)?.check()?;
-        let dot = Self {
-            pointer,
-            moved: false,
-            window,
-        };
-        dot.position(display)?;
-        conn.map_window(window)?.check()?;
-        Ok(dot)
+        conn.change_window_attributes(self.0, &painted)?;
+        let size = ConfigureWindowAux::new()
+            .width(u32::from(width))
+            .height(u32::from(height));
+        conn.configure_window(self.0, &size)?;
+        conn.free_gc(gc)?;
+        conn.free_pixmap(pixmap)?;
+        self.redraw(display)
     }
 
-    fn position(&self, display: &Display) -> Result<()> {
-        let conn = &display.conn;
-        let position = conn
-            .xinput_xi_query_pointer(display.root, self.pointer)?
-            .reply()?;
-        let half = i32::from(SIZE / 2);
-        let geometry = ConfigureWindowAux::new()
-            .x((position.root_x >> 16) - half)
-            .y((position.root_y >> 16) - half)
-            .stack_mode(StackMode::ABOVE);
-        conn.configure_window(self.window, &geometry)?;
+    fn redraw(&self, display: &Display) -> Result<()> {
+        display.conn.clear_area(false, self.0, 0, 0, 0, 0)?;
         Ok(())
+    }
+
+    fn show(&self, display: &Display, visible: bool) -> Result<()> {
+        if visible {
+            display.conn.map_window(self.0)?;
+        } else {
+            display.conn.unmap_window(self.0)?;
+        }
+        Ok(())
+    }
+
+    fn place(&self, display: &Display, (x, y): (i32, i32)) -> Result<()> {
+        let geometry = ConfigureWindowAux::new()
+            .x(x)
+            .y(y)
+            .stack_mode(StackMode::ABOVE);
+        display.conn.configure_window(self.0, &geometry)?;
+        Ok(())
+    }
+}
+
+struct Marked {
+    pointer: u16,
+    picture: Overlay,
+    dot: Overlay,
+    window: Option<Window>,
+    own: Option<Shape>,
+    drawn: Option<(u32, bool)>,
+    hotspot: (i32, i32),
+    bounds: Option<Area>,
+    moved: bool,
+    moved_at: Instant,
+    read_at: Instant,
+}
+
+impl Marked {
+    fn create(display: &Display, visual: Visualid, pointer: u16, color: u32) -> Result<Self> {
+        let marked = Self {
+            pointer,
+            picture: Overlay::create(display, visual)?,
+            dot: Overlay::create(display, visual)?,
+            window: None,
+            own: None,
+            drawn: None,
+            hotspot: (0, 0),
+            bounds: None,
+            moved: false,
+            moved_at: Instant::now(),
+            read_at: Instant::now(),
+        };
+        marked.dot.paint(display, DOT, DOT, &dot(color))?;
+        Ok(marked)
+    }
+
+    fn due(&self) -> Option<Instant> {
+        let due = self.read_at + REREAD;
+        (due <= self.moved_at + SETTLE).then_some(due)
+    }
+
+    fn read(&mut self, display: &Display, blanks: &Blanks) -> Result<()> {
+        self.read_at = Instant::now();
+        let conn = &display.conn;
+        let windows = display.windows_below(self.pointer)?;
+        let window = windows.last().copied();
+        conn.xinput_xi_set_client_pointer(x11rb::NONE, self.pointer)?
+            .ignore_error();
+        conn.grab_server()?;
+        let seen = conn.xfixes_get_cursor_image_and_name()?;
+        for &window in &windows {
+            display.set_cursor(self.pointer, window, x11rb::NONE)?;
+        }
+        let inherited = conn.xfixes_get_cursor_image_and_name()?;
+        for (index, &window) in windows.iter().rev().enumerate() {
+            let blank = if index == 0 {
+                blanks.current
+            } else {
+                blanks.others
+            };
+            display.set_cursor(self.pointer, window, blank.cursor)?;
+        }
+        conn.ungrab_server()?;
+        let (seen, inherited) = (existing(seen.reply())?, existing(inherited.reply())?);
+        let (Some(seen), Some(inherited)) = (seen.map(Shape::from), inherited.map(Shape::from))
+        else {
+            return Ok(());
+        };
+        if !blanks.hide(seen.name) {
+            self.own = (seen.serial != inherited.serial).then_some(seen);
+        } else if seen.name == blanks.others.name || window != self.window {
+            self.own = None;
+        }
+        self.window = window;
+        self.draw(display, &inherited)
+    }
+
+    fn draw(&mut self, display: &Display, inherited: &Shape) -> Result<()> {
+        let shape = self.own.as_ref().unwrap_or(inherited);
+        let covered = self.window.is_some();
+        if self.drawn == Some((shape.serial, covered)) {
+            return self.picture.redraw(display);
+        }
+        self.drawn = Some((shape.serial, covered));
+        self.hotspot = shape.hotspot;
+        self.bounds = shape.bounds();
+        self.picture
+            .paint(display, shape.width, shape.height, &shape.pixels)?;
+        let visible = self.bounds.is_some();
+        self.picture.show(display, visible && covered)?;
+        self.dot.show(display, visible)
+    }
+
+    fn follow(&self, display: &Display, monitors: &[Area]) -> Result<()> {
+        let Some(bounds) = self.bounds else {
+            return Ok(());
+        };
+        let point = display.position(self.pointer)?;
+        let monitor = monitors
+            .iter()
+            .find(|monitor| monitor.contains(point))
+            .or(monitors.first())
+            .context("no monitor holds the pointer")?;
+        self.picture.place(
+            display,
+            (point.0 - self.hotspot.0, point.1 - self.hotspot.1),
+        )?;
+        self.dot
+            .place(display, beside(bounds.shifted(point), *monitor))
     }
 }
 
@@ -206,18 +373,31 @@ pub(super) fn track(
 ) -> Result<()> {
     let conn = &display.conn;
     let visual = display.transparent_visual()?;
-    let blank = display.blank_cursor()?;
+    let blanks = Blanks {
+        current: display.blank_cursor(b"qol-input-blank-current")?,
+        others: display.blank_cursor(b"qol-input-blank")?,
+    };
     conn.xfixes_select_cursor_input(display.root, CursorNotifyMask::DISPLAY_CURSOR)?
         .check()?;
-    let mut dots = Vec::new();
+    conn.randr_select_input(display.root, NotifyMask::SCREEN_CHANGE)?
+        .check()?;
+    let mut monitors = display.monitors()?;
+    let mut cursors = Vec::new();
     for (&pointer, color) in pointers.iter().zip(COLORS.into_iter().cycle()) {
-        dots.push(Dot::create(display, visual, pointer, color)?);
-        display.set_cursor_everywhere(pointer, blank)?;
+        let mut cursor = Marked::create(display, visual, pointer, color)?;
+        display.set_cursor_everywhere(pointer, blanks.others.cursor)?;
+        cursor.read(display, &blanks)?;
+        cursor.follow(display, &monitors)?;
+        cursors.push(cursor);
     }
+    conn.flush()?;
     loop {
-        let mut reshaped = false;
-        let mut event = conn.wait_for_event()?;
-        for index in 0..128 {
+        let mut next = match cursors.iter().filter_map(Marked::due).min() {
+            Some(deadline) => display.next_event(deadline)?,
+            None => Some(conn.wait_for_event()?),
+        };
+        let (mut uncovered, mut resized, mut left) = (false, false, 128);
+        while let Some(event) = next {
             match event {
                 Event::ClientMessage(event) if event.window == window => return Ok(()),
                 Event::SelectionClear(event) if event.owner == window => {
@@ -230,62 +410,45 @@ pub(super) fn track(
                     );
                 }
                 Event::XinputRawMotion(event) => {
-                    if let Some(dot) = dots.iter_mut().find(|dot| dot.pointer == event.deviceid) {
-                        dot.moved = true;
+                    if let Some(cursor) = cursors
+                        .iter_mut()
+                        .find(|cursor| cursor.pointer == event.deviceid)
+                    {
+                        cursor.moved = true;
                     }
                 }
-                Event::XfixesCursorNotify(_) => reshaped = true,
+                Event::XfixesCursorNotify(event) => uncovered = !blanks.hide(event.name),
+                Event::RandrScreenChangeNotify(_) => resized = true,
                 Event::Error(error) => bail!("X11 cursor error: {error:?}"),
                 _ => (),
             }
-            if index == 127 {
-                break;
-            }
-            let Some(next) = conn.poll_for_event()? else {
-                break;
+            left -= 1;
+            next = if left == 0 {
+                None
+            } else {
+                conn.poll_for_event()?
             };
-            event = next;
         }
-        for dot in &mut dots {
-            if dot.moved {
-                dot.position(display)?;
-                dot.moved = false;
+        if resized {
+            let found = display.monitors()?;
+            if !found.is_empty() {
+                monitors = found;
             }
-            if reshaped {
-                display.set_cursor_below(dot.pointer, blank)?;
+        }
+        let now = Instant::now();
+        for cursor in &mut cursors {
+            let moved = std::mem::take(&mut cursor.moved);
+            if moved {
+                cursor.moved_at = now;
+            }
+            let read = uncovered || cursor.due().is_some_and(|due| due <= now);
+            if read {
+                cursor.read(display, &blanks)?;
+            }
+            if read || moved || resized {
+                cursor.follow(display, &monitors)?;
             }
         }
         conn.flush()?;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{image, SIZE};
-
-    #[test]
-    fn a_dot_is_a_filled_disc_with_a_white_ring_and_clear_corners() {
-        let pixels: Vec<u32> = image(0xc53559)
-            .as_chunks()
-            .0
-            .iter()
-            .map(|&pixel| u32::from_ne_bytes(pixel))
-            .collect();
-        let at = |x: u16, y: u16| pixels[usize::from(y * SIZE + x)];
-        assert_eq!(at(8, 8), 0xffc53559);
-        assert_eq!(at(8, 13), 0xffffffff);
-        for corner in [(0, 0), (15, 0), (0, 15), (15, 15)] {
-            assert_eq!(at(corner.0, corner.1), 0);
-        }
-    }
-
-    #[test]
-    fn dot_colors_never_exceed_their_opacity() {
-        for &pixel in image(0xffffff).as_chunks().0 {
-            let pixel = u32::from_ne_bytes(pixel);
-            for shift in [0, 8, 16] {
-                assert!((pixel >> shift) & 0xff <= pixel >> 24);
-            }
-        }
     }
 }

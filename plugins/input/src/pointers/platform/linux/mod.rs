@@ -1,10 +1,12 @@
 mod dots;
 mod hierarchy;
 mod session;
+mod shape;
 
 use anyhow::{bail, ensure, Context, Result};
 use qol_platform::{linux_display_backend, LinuxDisplayBackend};
 use x11rb::connection::{Connection, RequestConnection};
+use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shape::ConnectionExt as _;
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xinput;
@@ -48,8 +50,13 @@ impl Display {
             (version.major_version, version.minor_version) >= (1, 1),
             "cursor dots need X Shape 1.1"
         );
-        let version = self.conn.xfixes_query_version(1, 0)?.reply()?;
-        ensure!(version.major_version >= 1, "cursor dots need XFixes 1");
+        let version = self.conn.xfixes_query_version(2, 0)?.reply()?;
+        ensure!(version.major_version >= 2, "cursor dots need XFixes 2");
+        let version = self.conn.randr_query_version(1, 5)?.reply()?;
+        ensure!(
+            (version.major_version, version.minor_version) >= (1, 5),
+            "cursor dots need RandR 1.5"
+        );
         self.transparent_visual()?;
         Ok(())
     }
