@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { afterSpace, backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
+import { afterSpace, backAtRestart, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, nextWaiting, tabHint, tabbedKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -5723,6 +5723,121 @@ test('Tab on an empty box writes a space and the first key-name so Enter makes i
   expect((await tabAt($, `${key} `)).text).toBe(`${key} `)
   await typed($, 'qols board')
   expect((await typed($, first.text)).drop).toContain(`Writing to ${key}`)
+})
+
+const inboxRow = (agentId: string, at: number, more: object = {}) => ({ agentId, name: `${agentId}-fork: a fork`, kind: 'ask', headline: 'Which colour?', at, isWorking: false, isDismissed: false, ...more })
+
+test('the inbox order starts at the fork that has waited longest, a second Tab skips the fork in view, and the last one leads back to the switchboard', () => {
+  const rows = [inboxRow('new', 3), inboxRow('old', 1), inboxRow('mid', 2), inboxRow('busy', 0, { isWorking: true }), inboxRow('note', 0, { kind: 'note' })] as any[]
+  const cases: [string, string | undefined, string][] = [
+    ['', 'old-fork', 'tab to old-fork · 3 waiting'],
+    ['old-fork', 'mid-fork', 'tab to mid-fork · 2 waiting'],
+    ['mid-fork', 'new-fork', 'tab to new-fork · 2 waiting'],
+    ['new-fork', 'old-fork', 'tab to old-fork · 2 waiting'],
+    ['busy-fork', 'old-fork', 'tab to old-fork · 3 waiting'],
+  ]
+  for (const [here, next, hint] of cases) {
+    const found = nextWaiting(rows, here)
+    expect(found?.name.split(':')[0]).toBe(next)
+    expect(tabHint(rows, here)).toBe(hint)
+    expect(tabbedKey(hint)).toBe(next)
+  }
+  const leave = tabHint([rows[0]], 'new-fork')
+  expect(leave).toBe('tab to the switchboard · nobody else is waiting')
+  expect(tabbedKey(leave ?? '')).toBe('')
+  expect(tabHint([rows[3]], 'busy-fork')).toBe(leave)
+  expect(tabHint([], '')).toBeUndefined()
+  expect(tabHint([rows[3]], '')).toBe('tab · nobody is waiting')
+  expect(tabbedKey('tab · nobody is waiting')).toBe('')
+  for (const text of ['', ' old-fork ', 'tab to old-fork', 'tab to old-fork · 3 waiting now', 'please tab to old-fork · 3 waiting']) expect(tabbedKey(text)).toBeUndefined()
+})
+
+test('a stopped fork counted as needing you is in the inbox too', () => {
+  const rows = [inboxRow('cut', 1, { kind: 'note', isInterrupted: true })] as any[]
+  expect(needYouCount(rows)).toBe(1)
+  expect(tabHint(rows, '')).toBe('tab to cut-fork · 1 waiting')
+})
+
+const inbox = async ($: any, on: any, rows: object[]) => {
+  const store = new Map<string, unknown>([['cuts-healed-2', true], ['board:switchboard-session', rows]])
+  const box = { text: '', hint: '' }
+  const sent: any[] = []
+  engine(on, sent, [], [], store)
+  on('agent.list', () => ({ value: [] }))
+  on('clock.after', () => new Promise(() => {}))
+  on('session.messages', () => ({ value: [] }))
+  on('prompt.read', () => ({ value: { text: box.text, cursor: box.text.length } }))
+  on('prompt.fill', (_: unknown, e: { text: string }) => {
+    box.text = e.text
+    return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  on('prompt.suggest', (_: unknown, e: { text: string }) => {
+    if (box.text !== '') return { isShown: false }
+    box.hint = e.text
+    return { isShown: true }
+  })
+  passEdit(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await typed($, 'qols board')
+  await settle()
+  const change = async (kind = 'engine') => {
+    await $.prompt.change({ origin: { kind }, text: box.text, cursor: box.text.length })
+    await settle()
+  }
+  const tab = async () => {
+    box.text = box.hint
+    await change()
+    expect(box.text).toBe('')
+    await change('plugin')
+  }
+  return { box, sent, tab }
+}
+
+const INBOX = [inboxRow('old', 1), inboxRow('mid', 2), inboxRow('new', 3)]
+
+test('Tab on the empty prompt goes through the forks that need you with nothing left in the box, and a typed line goes to the fork Tab opened', async ($, on) => {
+  const { box, sent, tab } = await inbox($, on, INBOX)
+  expect(box.hint).toBe('tab to old-fork · 3 waiting')
+  await tab()
+  expect(box.hint).toBe('tab to mid-fork · 2 waiting')
+  await tab()
+  expect(box.hint).toBe('tab to new-fork · 2 waiting')
+  expect((await typed($, 'amber')).drop).toBe('→ mid-fork')
+  expect(sent).toHaveLength(1)
+  expect(JSON.stringify(sent[0])).toContain('amber')
+})
+
+test('Tab with nobody else waiting goes back to the switchboard', async ($, on) => {
+  const { box, tab } = await inbox($, on, INBOX.slice(0, 1))
+  await tab()
+  expect(box.hint).toBe('tab to the switchboard · nobody else is waiting')
+  await tab()
+  expect((await typed($, 'hello there')).drop).toBeUndefined()
+  expect(box.hint).toBe('tab to old-fork · 1 waiting')
+})
+
+test('with nobody waiting the hint says so in place of an old one, and Tab changes nothing', async ($, on) => {
+  const { box, sent, tab } = await inbox($, on, [inboxRow('done', 1, { kind: 'note' })])
+  expect(box.hint).toBe('tab · nobody is waiting')
+  await tab()
+  expect((await typed($, 'hello there')).drop).toBeUndefined()
+  expect(sent).toHaveLength(0)
+})
+
+test('an Enter or a letter that follows Tab before the box is empty never sends the hint as a message', async ($, on) => {
+  const { box, sent } = await inbox($, on, INBOX)
+  const hint = box.hint
+  expect((await typed($, hint)).drop).toBe('Writing to old-fork. Esc on an empty prompt leaves.')
+  box.text = hint
+  await $.prompt.change({ origin: { kind: 'engine' }, text: hint, cursor: hint.length })
+  await settle()
+  expect([box.text, box.hint]).toEqual(['', 'tab to mid-fork · 2 waiting'])
+  const next = box.hint
+  const edited = await $.prompt.edit({ origin: { kind: 'composer' }, text: next, cursor: next.length, start: next.length, end: next.length, inputText: 'am' })
+  expect(edited).toMatchObject({ text: 'am', cursor: 2 })
+  expect((await typed($, 'amber')).drop).toBe('→ mid-fork')
+  expect(sent).toHaveLength(1)
 })
 
 test('sb runs its commands only after a leading space, and its hint, typeahead and Tab follow the same rule', async ($, on) => {
