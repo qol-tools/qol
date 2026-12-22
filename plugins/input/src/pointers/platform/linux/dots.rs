@@ -266,8 +266,10 @@ mod tests {
     #[test]
     fn a_dot_is_a_filled_disc_with_a_white_ring_and_clear_corners() {
         let pixels: Vec<u32> = image(0xc53559)
-            .chunks_exact(4)
-            .map(|pixel| u32::from_ne_bytes(pixel.try_into().unwrap()))
+            .as_chunks()
+            .0
+            .iter()
+            .map(|&pixel| u32::from_ne_bytes(pixel))
             .collect();
         let at = |x: u16, y: u16| pixels[usize::from(y * SIZE + x)];
         assert_eq!(at(8, 8), 0xffc53559);
@@ -279,8 +281,8 @@ mod tests {
 
     #[test]
     fn dot_colors_never_exceed_their_opacity() {
-        for pixel in image(0xffffff).chunks_exact(4) {
-            let pixel = u32::from_ne_bytes(pixel.try_into().unwrap());
+        for &pixel in image(0xffffff).as_chunks().0 {
+            let pixel = u32::from_ne_bytes(pixel);
             for shift in [0, 8, 16] {
                 assert!((pixel >> shift) & 0xff <= pixel >> 24);
             }
