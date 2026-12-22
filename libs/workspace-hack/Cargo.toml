@@ -79,7 +79,6 @@ bit-set = { version = "0.8" }
 bit-vec = { version = "0.8" }
 bitflags = { version = "2", default-features = false, features = ["serde", "std"] }
 bytemuck = { version = "1", default-features = false, features = ["aarch64_simd", "derive", "extern_crate_alloc", "min_const_generics"] }
-cc = { version = "1", default-features = false, features = ["parallel"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 crc32fast = { version = "1" }
 crossbeam-utils = { version = "0.8" }
@@ -149,7 +148,6 @@ futures-io = { version = "0.3" }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
 getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-features = false, features = ["js", "rdrand", "std"] }
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
-git2 = { version = "0.20", default-features = false, features = ["https", "vendored-libgit2", "vendored-openssl"] }
 half = { version = "2", features = ["bytemuck", "num-traits", "rand_distr", "use-intrinsics", "zerocopy"] }
 hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16", features = ["serde"] }
 hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
@@ -158,7 +156,6 @@ hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "ht
 inout = { version = "0.1", default-features = false, features = ["block-padding"] }
 lazy_static = { version = "1", default-features = false, features = ["spin_no_std"] }
 libc = { version = "0.2", features = ["extra_traits"] }
-libgit2-sys = { version = "0.18", default-features = false, features = ["https", "vendored", "vendored-openssl"] }
 linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 memmap2 = { version = "0.9", default-features = false, features = ["stable_deref_trait"] }
 naga = { version = "25", features = ["spv-out", "wgsl-in"] }
@@ -201,6 +198,7 @@ zvariant_utils = { version = "3", features = ["gvariant"] }
 ahash = { version = "0.8", features = ["compile-time-rng", "serde"] }
 arrayvec = { version = "0.7" }
 bytemuck = { version = "1", default-features = false, features = ["wasm_simd"] }
+cc = { version = "1", default-features = false, features = ["parallel"] }
 cipher = { version = "0.4", default-features = false, features = ["block-padding", "rand_core", "zeroize"] }
 codespan-reporting = { version = "0.12" }
 compact_str = { version = "0.9", features = ["serde"] }
@@ -209,7 +207,6 @@ futures-io = { version = "0.3" }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
 getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-features = false, features = ["js", "rdrand", "std"] }
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
-git2 = { version = "0.20", default-features = false, features = ["https", "vendored-libgit2", "vendored-openssl"] }
 half = { version = "2", features = ["bytemuck", "num-traits", "rand_distr", "use-intrinsics", "zerocopy"] }
 hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16", features = ["serde"] }
 hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
@@ -218,7 +215,6 @@ hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "ht
 inout = { version = "0.1", default-features = false, features = ["block-padding"] }
 lazy_static = { version = "1", default-features = false, features = ["spin_no_std"] }
 libc = { version = "0.2", features = ["extra_traits"] }
-libgit2-sys = { version = "0.18", default-features = false, features = ["https", "vendored", "vendored-openssl"] }
 linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 memmap2 = { version = "0.9", default-features = false, features = ["stable_deref_trait"] }
 naga = { version = "25", features = ["spv-out", "wgsl-in"] }
@@ -264,13 +260,11 @@ core-foundation-sys = { git = "https://github.com/servo/core-foundation-rs", tag
 errno = { version = "0.3" }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
-git2 = { version = "0.20", default-features = false, features = ["https", "vendored-libgit2"] }
 half = { version = "2", features = ["num-traits"] }
 hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "native-tokio", "ring", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "http1", "http2", "server", "service"] }
 libc = { version = "0.2", features = ["extra_traits"] }
-libgit2-sys = { version = "0.18", default-features = false, features = ["https", "vendored"] }
 naga = { version = "25", features = ["msl-out", "wgsl-in"] }
 nix-5f5a217a62ea0662 = { package = "nix", version = "0.31", features = ["fs"] }
 nom = { version = "7" }
@@ -293,18 +287,17 @@ winnow-ca01ad9e24f5d932 = { package = "winnow", version = "0.7" }
 [target.aarch64-apple-darwin.build-dependencies]
 arrayvec = { version = "0.7" }
 block2 = { version = "0.6" }
+cc = { version = "1", default-features = false, features = ["parallel"] }
 codespan-reporting = { version = "0.12" }
 core-foundation-sys = { git = "https://github.com/servo/core-foundation-rs", tag = "core-text-v21.0.0" }
 errno = { version = "0.3" }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
-git2 = { version = "0.20", default-features = false, features = ["https", "vendored-libgit2"] }
 half = { version = "2", features = ["num-traits"] }
 hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "native-tokio", "ring", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "http1", "http2", "server", "service"] }
 libc = { version = "0.2", features = ["extra_traits"] }
-libgit2-sys = { version = "0.18", default-features = false, features = ["https", "vendored"] }
 naga = { version = "25", features = ["msl-out", "wgsl-in"] }
 nix-5f5a217a62ea0662 = { package = "nix", version = "0.31", features = ["fs"] }
 nom = { version = "7" }
@@ -332,13 +325,11 @@ core-foundation-sys = { git = "https://github.com/servo/core-foundation-rs", tag
 errno = { version = "0.3" }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
-git2 = { version = "0.20", default-features = false, features = ["https", "vendored-libgit2", "vendored-openssl"] }
 half = { version = "2", features = ["num-traits"] }
 hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "native-tokio", "ring", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "http1", "http2", "server", "service"] }
 libc = { version = "0.2", features = ["extra_traits"] }
-libgit2-sys = { version = "0.18", default-features = false, features = ["https", "vendored", "vendored-openssl"] }
 naga = { version = "25", features = ["msl-out", "wgsl-in"] }
 nix-5f5a217a62ea0662 = { package = "nix", version = "0.31", features = ["fs"] }
 nom = { version = "7" }
@@ -361,18 +352,17 @@ winnow-ca01ad9e24f5d932 = { package = "winnow", version = "0.7" }
 [target.x86_64-apple-darwin.build-dependencies]
 arrayvec = { version = "0.7" }
 block2 = { version = "0.6" }
+cc = { version = "1", default-features = false, features = ["parallel"] }
 codespan-reporting = { version = "0.12" }
 core-foundation-sys = { git = "https://github.com/servo/core-foundation-rs", tag = "core-text-v21.0.0" }
 errno = { version = "0.3" }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
-git2 = { version = "0.20", default-features = false, features = ["https", "vendored-libgit2", "vendored-openssl"] }
 half = { version = "2", features = ["num-traits"] }
 hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "native-tokio", "ring", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "http1", "http2", "server", "service"] }
 libc = { version = "0.2", features = ["extra_traits"] }
-libgit2-sys = { version = "0.18", default-features = false, features = ["https", "vendored", "vendored-openssl"] }
 naga = { version = "25", features = ["msl-out", "wgsl-in"] }
 nix-5f5a217a62ea0662 = { package = "nix", version = "0.31", features = ["fs"] }
 nom = { version = "7" }
@@ -398,13 +388,11 @@ compact_str = { version = "0.9", features = ["serde"] }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
 getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-features = false, features = ["js", "rdrand"] }
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
-git2 = { version = "0.20", default-features = false, features = ["https", "vendored-libgit2"] }
 half = { version = "2", features = ["bytemuck", "num-traits", "rand_distr", "use-intrinsics", "zerocopy"] }
 hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16", features = ["serde"] }
 hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "native-tokio", "ring", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "http1", "http2", "server", "service"] }
-libgit2-sys = { version = "0.18", default-features = false, features = ["https", "vendored"] }
 memmap2 = { version = "0.9", default-features = false, features = ["stable_deref_trait"] }
 rand_distr = { version = "0.5" }
 regex-automata = { version = "0.4", default-features = false, features = ["dfa"] }
@@ -427,17 +415,16 @@ zerofrom = { version = "0.1", default-features = false, features = ["alloc", "de
 
 [target.x86_64-pc-windows-msvc.build-dependencies]
 bytemuck = { version = "1", default-features = false, features = ["wasm_simd"] }
+cc = { version = "1", default-features = false, features = ["parallel"] }
 compact_str = { version = "0.9", features = ["serde"] }
 futures-task = { version = "0.3", default-features = false, features = ["std"] }
 getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-features = false, features = ["js", "rdrand"] }
 getrandom-9fbad63c4bcf4a8f = { package = "getrandom", version = "0.4", default-features = false, features = ["std", "sys_rng"] }
-git2 = { version = "0.20", default-features = false, features = ["https", "vendored-libgit2"] }
 half = { version = "2", features = ["bytemuck", "num-traits", "rand_distr", "use-intrinsics", "zerocopy"] }
 hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16", features = ["serde"] }
 hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "native-tokio", "ring", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "http1", "http2", "server", "service"] }
-libgit2-sys = { version = "0.18", default-features = false, features = ["https", "vendored"] }
 memmap2 = { version = "0.9", default-features = false, features = ["stable_deref_trait"] }
 rand_distr = { version = "0.5" }
 regex-automata = { version = "0.4", default-features = false, features = ["dfa"] }
