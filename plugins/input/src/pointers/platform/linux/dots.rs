@@ -24,12 +24,10 @@ fn image(color: u32) -> Vec<u8> {
             let distance = (f32::from(x) - center).hypot(f32::from(y) - center);
             let covered = |radius: f32| (radius - distance + 0.5).clamp(0.0, 1.0);
             let (ring, fill) = (covered(RING), covered(FILL));
-            let channel = |shift: u32| {
-                let value = ((color >> shift) & 0xff) as f32;
-                ((ring - fill) * 255.0 + fill * value).round() as u32
-            };
-            let alpha = (ring * 255.0).round() as u32;
-            let pixel = (alpha << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0);
+            let blend = |value: u8| ((ring - fill) * 255.0 + fill * f32::from(value)).round() as u8;
+            let [_, red, green, blue] = color.to_be_bytes();
+            let alpha = (ring * 255.0).round() as u8;
+            let pixel = u32::from_be_bytes([alpha, blend(red), blend(green), blend(blue)]);
             pixels.extend(pixel.to_ne_bytes());
         }
     }
