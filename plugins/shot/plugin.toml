@@ -18,6 +18,7 @@ audio = "os"
 video = "os"
 capture = "os"
 shortcuts = "os"
+editor_keys = "os"
 title_bar = "os"
 
 [runtime]
