@@ -10,6 +10,7 @@ const ANSWER: Duration = Duration::from_millis(100);
 pub(super) struct Motion {
     since: Instant,
     last: Instant,
+    pub held: bool,
 }
 
 impl Motion {
@@ -17,6 +18,7 @@ impl Motion {
         Self {
             since: now,
             last: now,
+            held: false,
         }
     }
 
@@ -55,11 +57,12 @@ pub(super) struct Seat {
 
 impl Seat {
     pub fn caused_change(&self, seats: &[Seat], now: Instant) -> bool {
-        self.motion.just_moved(now)
+        self.motion.held
+            || self.motion.just_moved(now)
             || !seats.iter().any(|seat| {
                 seat.pointer != self.pointer
                     && seat.window == self.window
-                    && seat.motion.recent(now)
+                    && (seat.motion.held || seat.motion.recent(now))
             })
     }
 }
@@ -87,6 +90,10 @@ mod tests {
             let caused = seats[0].caused_change(&seats, at(1000));
             assert_eq!(caused, expected, "case: {case}");
         }
+        let mut pressing = [seat(2, 1, 0), seat(14, 1, 500)];
+        pressing[1].motion.held = true;
+        assert!(!pressing[0].caused_change(&pressing, at(1000)));
+        assert!(pressing[1].caused_change(&pressing, at(1000)));
         let both = [seat(2, 1, 950), seat(14, 1, 990)];
         assert!(both.iter().all(|seat| seat.caused_change(&both, at(1000))));
     }

@@ -1,16 +1,24 @@
+use std::path::PathBuf;
+
 use anyhow::Result;
-use x11rb::connection::Connection;
+use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ConnectionExt as _};
 use x11rb::protocol::xinput::{ConnectionExt as _, GrabOwner};
 use x11rb::protocol::xproto::{
-    AtomEnum, ConnectionExt as _, GrabMode, GrabStatus, MapState, Window, WindowClass,
+    ConnectionExt as _, GrabMode, GrabStatus, MapState, Window, WindowClass,
 };
 use x11rb::CURRENT_TIME;
 
 use super::{dots::existing, Display};
 
 impl Display {
-    pub(super) fn release_confined(&self, pointer: u16) -> Result<()> {
+    pub(super) fn release_confined(&self, pointer: u16, application: Window) -> Result<()> {
+        let Some(program) = self.program(application)? else {
+            return Ok(());
+        };
         for window in self.confinements(pointer)? {
+            if self.program(window)?.as_ref() != Some(&program) {
+                continue;
+            }
             if !self.grabbed(pointer)? {
                 return Ok(());
             }
@@ -49,13 +57,8 @@ impl Display {
             return Ok(Vec::new());
         };
         let (x, y) = (position.root_x >> 16, position.root_y >> 16);
-        let base = !conn.setup().resource_id_mask;
-        let manager = self.window_manager()?;
         let mut asked = Vec::new();
         for window in conn.query_tree(self.root)?.reply()?.children {
-            if manager.is_some_and(|manager| window & base == manager & base) {
-                continue;
-            }
             let attributes = conn.get_window_attributes(window)?;
             asked.push((window, attributes, conn.get_geometry(window)?));
         }
@@ -77,16 +80,14 @@ impl Display {
         Ok(confinements)
     }
 
-    fn window_manager(&self) -> Result<Option<Window>> {
-        let conn = &self.conn;
-        let check = conn
-            .intern_atom(false, b"_NET_SUPPORTING_WM_CHECK")?
-            .reply()?
-            .atom;
-        let window = conn
-            .get_property(false, self.root, check, AtomEnum::WINDOW, 0, 1)?
-            .reply()?;
-        Ok(window.value32().and_then(|mut windows| windows.next()))
+    fn program(&self, resource: u32) -> Result<Option<PathBuf>> {
+        let owner = ClientIdSpec {
+            client: resource,
+            mask: ClientIdMask::LOCAL_CLIENT_PID,
+        };
+        let found = existing(self.conn.res_query_client_ids(&[owner])?.reply())?;
+        let process = found.and_then(|found| found.ids.first()?.value.first().copied());
+        Ok(process.and_then(|process| qol_process::process_image_path(process).ok()))
     }
 }
 

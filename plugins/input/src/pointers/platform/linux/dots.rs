@@ -19,6 +19,7 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::protocol::Event;
 
+use super::clicks::Applications;
 use super::modifiers::Modifiers;
 use super::motion::{Motion, Seat};
 use super::primary::Primary;
@@ -541,6 +542,7 @@ fn track_all(
     primary: &mut Primary,
 ) -> Result<()> {
     let conn = &display.conn;
+    let applications = Applications::new(display)?;
     let modifiers = Modifiers::share(display, plan.keyboard, pointers)?;
     let mut monitors = display.monitors()?;
     let mut cursors = Vec::new();
@@ -577,9 +579,7 @@ fn track_all(
                         "a pointer lost its mouse or a device was reassigned"
                     );
                 }
-                Event::XinputRawMotion(event)
-                | Event::XinputRawButtonPress(event)
-                | Event::XinputRawButtonRelease(event) => {
+                Event::XinputRawMotion(event) | Event::XinputRawButtonRelease(event) => {
                     moved.insert(event.deviceid);
                 }
                 Event::XfixesCursorNotify(event) => uncovered = !known.ours(event.name),
@@ -614,16 +614,20 @@ fn track_all(
             primary.motion.note(now);
         }
         if started && !display.pressed(primary.pointer)? {
-            display.release_confined(primary.pointer)?;
+            if let Some(application) = applications.below(display, primary.pointer)? {
+                display.release_confined(primary.pointer, application)?;
+            }
         }
         let read = |due: Option<Instant>| uncovered || due.is_some_and(|due| due <= now);
         let reads: Vec<bool> = cursors.iter().map(|cursor| read(cursor.due())).collect();
         let look = reads.contains(&true) || read(primary.due());
         if look {
             let mut below = Vec::new();
-            for cursor in &cursors {
+            for cursor in &mut cursors {
+                cursor.motion.held = display.pressed(cursor.pointer)?;
                 below.push(display.windows_below(cursor.pointer)?);
             }
+            primary.motion.held = display.pressed(primary.pointer)?;
             let mut seats: Vec<Seat> = cursors.iter().map(Marked::seat).collect();
             for (seat, windows) in seats.iter_mut().zip(&below) {
                 seat.window = windows.last().copied();

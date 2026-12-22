@@ -26,6 +26,7 @@ struct Borrower {
     keyboard: u16,
     focuses: bool,
     given: Window,
+    application: Window,
 }
 
 struct Hold {
@@ -166,6 +167,7 @@ pub(super) fn follow_holds(plan: &Plan, added: &[Added]) -> Result<PressSubscrip
             keyboard: display.keyboard_of(mouse.pointer)?,
             focuses: mouse.focuses,
             given: x11rb::NONE,
+            application: x11rb::NONE,
         });
     }
     listen("qol-pointer-handover", move |presses| {
@@ -218,6 +220,7 @@ fn lend(
                 _ => None,
             };
             if let Some(window) = window {
+                borrower.application = window;
                 borrower.given = display.focus_of(keyboard)?;
                 display.focus(borrower.keyboard, borrower.given)?;
                 for client in display.clients_beside(window)? {
@@ -241,9 +244,10 @@ fn lend(
             display.lead(client, main)?;
         }
         let still_held = holds.pointers();
-        for pointer in held {
-            if !still_held.contains(&pointer) {
-                display.release_confined(pointer)?;
+        for borrower in borrowers.iter() {
+            let pointer = borrower.pointer;
+            if held.contains(&pointer) && !still_held.contains(&pointer) {
+                display.release_confined(pointer, borrower.application)?;
             }
         }
         display.conn.flush()?;

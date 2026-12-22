@@ -20,6 +20,7 @@ workspace-hack.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 qol-desktop-settings.workspace = true
+qol-process.workspace = true
 qol-windowing.workspace = true
 rustix = { version = "1", features = ["event"] }
 x11rb = { workspace = true, features = ["randr", "render", "res", "shape", "xfixes", "xinput", "xkb"] }
