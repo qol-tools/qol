@@ -1,8 +1,11 @@
 mod clicks;
+mod confinement;
 mod dots;
 mod focus;
 mod handover;
 mod hierarchy;
+mod motion;
+mod primary;
 mod session;
 mod shape;
 

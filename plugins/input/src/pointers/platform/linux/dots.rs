@@ -1,5 +1,6 @@
+use std::collections::BTreeSet;
 use std::os::fd::AsFd;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::{bail, ensure, Context, Result};
 use qol_windowing::platform::linux::ENLARGED_CURSOR;
@@ -8,21 +9,23 @@ use rustix::io::Errno;
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyError;
 use x11rb::protocol::randr::{ConnectionExt as _, NotifyMask};
+use x11rb::protocol::render::{ConnectionExt as _, CreatePictureAux, PictType};
 use x11rb::protocol::xfixes::{ConnectionExt as _, CursorNotifyMask};
 use x11rb::protocol::xinput::ConnectionExt as _;
 use x11rb::protocol::xproto::{
     Atom, ChangeWindowAttributesAux, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _,
-    CreateGCAux, Cursor, ImageFormat, Rectangle, StackMode, VisualClass, Visualid, Window,
+    CreateGCAux, Cursor, ImageFormat, Pixmap, Rectangle, StackMode, VisualClass, Visualid, Window,
     WindowClass,
 };
 use x11rb::protocol::Event;
 
+use super::motion::{Motion, Seat};
+use super::primary::Primary;
 use super::shape::{beside, dot, Area, Shape, DOT};
 use super::{hierarchy::Plan, Display};
 
+const COPIED: &[u8] = b"qol-input-copied";
 const COLORS: [u32; 6] = [0xc53559, 0x205ed2, 0x087763, 0x7738c6, 0xa14b10, 0x26526e];
-const REREAD: Duration = Duration::from_millis(60);
-const SETTLE: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy)]
 struct Blank {
@@ -30,15 +33,24 @@ struct Blank {
     name: Atom,
 }
 
-struct Known {
+pub(super) struct Known {
     current: Blank,
     others: Blank,
+    copied: Atom,
     enlarged: Atom,
 }
 
 impl Known {
     fn blank(&self, name: Atom) -> bool {
         [self.current.name, self.others.name].contains(&name)
+    }
+
+    fn ours(&self, name: Atom) -> bool {
+        self.blank(name) || name == self.copied
+    }
+
+    pub(super) fn drawn_by_qol(&self, name: Atom) -> bool {
+        self.ours(name) || name == self.enlarged
     }
 }
 
@@ -91,7 +103,64 @@ impl Display {
         Ok(Blank { cursor, name })
     }
 
-    fn set_cursor(&self, pointer: u16, window: Window, cursor: Cursor) -> Result<()> {
+    fn pixmap(
+        &self,
+        drawable: Window,
+        (width, height): (u16, u16),
+        pixels: &[u32],
+    ) -> Result<Pixmap> {
+        let conn = &self.conn;
+        let (pixmap, gc) = (conn.generate_id()?, conn.generate_id()?);
+        let bytes: Vec<u8> = pixels
+            .iter()
+            .flat_map(|pixel| pixel.to_ne_bytes())
+            .collect();
+        conn.create_pixmap(32, pixmap, drawable, width, height)?;
+        conn.create_gc(gc, pixmap, &CreateGCAux::new())?;
+        conn.put_image(
+            ImageFormat::Z_PIXMAP,
+            pixmap,
+            gc,
+            width,
+            height,
+            0,
+            0,
+            0,
+            32,
+            &bytes,
+        )?;
+        conn.free_gc(gc)?;
+        Ok(pixmap)
+    }
+
+    pub(super) fn copied_cursor(&self, shape: &Shape) -> Result<Cursor> {
+        let conn = &self.conn;
+        let format = conn
+            .render_query_pict_formats()?
+            .reply()?
+            .formats
+            .iter()
+            .find(|format| {
+                format.type_ == PictType::DIRECT
+                    && format.depth == 32
+                    && format.direct.alpha_shift == 24
+                    && format.direct.alpha_mask == 0xff
+                    && format.direct.red_shift == 16
+            })
+            .map(|format| format.id)
+            .context("the X server has no 32-bit cursor format")?;
+        let pixmap = self.pixmap(self.root, (shape.width, shape.height), &shape.pixels)?;
+        let (picture, cursor) = (conn.generate_id()?, conn.generate_id()?);
+        conn.render_create_picture(picture, pixmap, format, &CreatePictureAux::new())?;
+        let (x, y) = shape.hotspot;
+        conn.render_create_cursor(cursor, picture, u16::try_from(x)?, u16::try_from(y)?)?;
+        conn.render_free_picture(picture)?;
+        conn.free_pixmap(pixmap)?;
+        conn.xfixes_set_cursor_name(cursor, COPIED)?;
+        Ok(cursor)
+    }
+
+    pub(super) fn set_cursor(&self, pointer: u16, window: Window, cursor: Cursor) -> Result<()> {
         self.conn
             .xinput_xi_change_cursor(window, cursor, pointer)?
             .ignore_error();
@@ -139,7 +208,7 @@ impl Display {
         Ok(())
     }
 
-    pub(super) fn position(&self, pointer: u16) -> Result<(i32, i32)> {
+    fn position(&self, pointer: u16) -> Result<(i32, i32)> {
         let position = self
             .conn
             .xinput_xi_query_pointer(self.root, pointer)?
@@ -224,32 +293,13 @@ impl Overlay {
 
     fn paint(&self, display: &Display, width: u16, height: u16, pixels: &[u32]) -> Result<()> {
         let conn = &display.conn;
-        let (pixmap, gc) = (conn.generate_id()?, conn.generate_id()?);
-        let bytes: Vec<u8> = pixels
-            .iter()
-            .flat_map(|pixel| pixel.to_ne_bytes())
-            .collect();
-        conn.create_pixmap(32, pixmap, self.0, width, height)?;
-        conn.create_gc(gc, pixmap, &CreateGCAux::new())?;
-        conn.put_image(
-            ImageFormat::Z_PIXMAP,
-            pixmap,
-            gc,
-            width,
-            height,
-            0,
-            0,
-            0,
-            32,
-            &bytes,
-        )?;
+        let pixmap = display.pixmap(self.0, (width, height), pixels)?;
         let painted = ChangeWindowAttributesAux::new().background_pixmap(pixmap);
         conn.change_window_attributes(self.0, &painted)?;
         let size = ConfigureWindowAux::new()
             .width(u32::from(width))
             .height(u32::from(height));
         conn.configure_window(self.0, &size)?;
-        conn.free_gc(gc)?;
         conn.free_pixmap(pixmap)?;
         self.redraw(display)
     }
@@ -286,10 +336,10 @@ struct Marked {
     uncovered: Vec<Window>,
     own: Option<Shape>,
     drawn: Option<(u32, bool)>,
+    refused: Option<u32>,
     hotspot: (i32, i32),
     bounds: Option<Area>,
-    moved: bool,
-    moved_at: Instant,
+    motion: Motion,
     read_at: Instant,
 }
 
@@ -303,10 +353,10 @@ impl Marked {
             uncovered: Vec::new(),
             own: None,
             drawn: None,
+            refused: None,
             hotspot: (0, 0),
             bounds: None,
-            moved: false,
-            moved_at: Instant::now(),
+            motion: Motion::starting(Instant::now()),
             read_at: Instant::now(),
         };
         marked.dot.paint(display, DOT, DOT, &dot(color))?;
@@ -314,14 +364,19 @@ impl Marked {
     }
 
     fn due(&self) -> Option<Instant> {
-        let due = self.read_at + REREAD;
-        (due <= self.moved_at + SETTLE).then_some(due)
+        self.motion.due(self.read_at)
     }
 
-    fn read(&mut self, display: &Display, known: &Known) -> Result<()> {
-        self.read_at = Instant::now();
+    fn read(
+        &mut self,
+        display: &Display,
+        known: &Known,
+        windows: Vec<Window>,
+        seats: &[Seat],
+        now: Instant,
+    ) -> Result<()> {
+        self.read_at = now;
         let conn = &display.conn;
-        let windows = display.windows_below(self.pointer)?;
         conn.xinput_xi_set_client_pointer(x11rb::NONE, self.pointer)?
             .ignore_error();
         conn.grab_server()?;
@@ -357,11 +412,39 @@ impl Marked {
         } else if seen.name == known.others.name || windows.last() != self.below.last() {
             self.own = None;
         }
+        let stayed = windows.last() == self.below.last();
         self.below = windows;
         if self.own.is_none() && inherited.name == known.enlarged {
             return self.picture.redraw(display);
         }
+        let serial = self.own.as_ref().unwrap_or(&inherited).serial;
+        if stayed && self.refuses(serial, seats, now) {
+            return self.picture.redraw(display);
+        }
         self.draw(display, &inherited)
+    }
+
+    fn refuses(&mut self, serial: u32, seats: &[Seat], now: Instant) -> bool {
+        let refused = match self.drawn {
+            Some((drawn, _)) if drawn != serial => {
+                if self.refused == Some(serial) {
+                    !self.motion.answered(now)
+                } else {
+                    !self.seat().caused_change(seats, now)
+                }
+            }
+            _ => false,
+        };
+        self.refused = refused.then_some(serial);
+        refused
+    }
+
+    fn seat(&self) -> Seat {
+        Seat {
+            pointer: self.pointer,
+            window: self.below.last().copied(),
+            motion: self.motion,
+        }
     }
 
     fn draw(&mut self, display: &Display, inherited: &Shape) -> Result<()> {
@@ -410,6 +493,7 @@ pub(super) fn track(
     let known = Known {
         current: display.blank_cursor(b"qol-input-blank-current")?,
         others: display.blank_cursor(b"qol-input-blank")?,
+        copied: conn.intern_atom(false, COPIED)?.reply()?.atom,
         enlarged: conn
             .intern_atom(false, ENLARGED_CURSOR.to_bytes())?
             .reply()?
@@ -419,22 +503,53 @@ pub(super) fn track(
         .check()?;
     conn.randr_select_input(display.root, NotifyMask::SCREEN_CHANGE)?
         .check()?;
+    let mut primary = Primary::new(plan.core, Instant::now());
+    let tracked = track_all(
+        display,
+        plan,
+        pointers,
+        window,
+        &known,
+        visual,
+        &mut primary,
+    );
+    let unpinned = primary.unpin(display);
+    tracked.and(unpinned)
+}
+
+fn track_all(
+    display: &Display,
+    plan: &Plan,
+    pointers: &[u16],
+    window: Window,
+    known: &Known,
+    visual: Visualid,
+    primary: &mut Primary,
+) -> Result<()> {
+    let conn = &display.conn;
     let mut monitors = display.monitors()?;
     let mut cursors = Vec::new();
     for (&pointer, color) in pointers.iter().zip(COLORS.into_iter().cycle()) {
         let mut cursor = Marked::create(display, visual, pointer, color)?;
         display.set_cursor_everywhere(pointer, known.others.cursor)?;
-        cursor.read(display, &known)?;
+        let windows = display.windows_below(pointer)?;
+        cursor.read(display, known, windows, &[], Instant::now())?;
         cursor.follow(display, &monitors)?;
         cursors.push(cursor);
     }
     conn.flush()?;
     loop {
-        let mut next = match cursors.iter().filter_map(Marked::due).min() {
+        let mut next = match cursors
+            .iter()
+            .filter_map(Marked::due)
+            .chain(primary.due())
+            .min()
+        {
             Some(deadline) => display.next_event(deadline)?,
             None => Some(conn.wait_for_event()?),
         };
         let (mut uncovered, mut resized, mut left) = (false, false, 128);
+        let mut moved = BTreeSet::new();
         while let Some(event) = next {
             match event {
                 Event::ClientMessage(event) if event.window == window => return Ok(()),
@@ -448,14 +563,9 @@ pub(super) fn track(
                     );
                 }
                 Event::XinputRawMotion(event) | Event::XinputRawButtonRelease(event) => {
-                    if let Some(cursor) = cursors
-                        .iter_mut()
-                        .find(|cursor| cursor.pointer == event.deviceid)
-                    {
-                        cursor.moved = true;
-                    }
+                    moved.insert(event.deviceid);
                 }
-                Event::XfixesCursorNotify(event) => uncovered = !known.blank(event.name),
+                Event::XfixesCursorNotify(event) => uncovered = !known.ours(event.name),
                 Event::RandrScreenChangeNotify(_) => resized = true,
                 Event::Error(error) => bail!("X11 cursor error: {error:?}"),
                 _ => (),
@@ -474,16 +584,44 @@ pub(super) fn track(
             }
         }
         let now = Instant::now();
+        let mut started = false;
         for cursor in &mut cursors {
-            let moved = std::mem::take(&mut cursor.moved);
-            if moved {
-                cursor.moved_at = now;
+            if moved.contains(&cursor.pointer) {
+                started |= cursor.motion.note(now);
             }
-            let read = uncovered || cursor.due().is_some_and(|due| due <= now);
-            if read {
-                cursor.read(display, &known)?;
+        }
+        if moved.contains(&primary.pointer) {
+            primary.motion.note(now);
+        }
+        if started && !display.pressed(primary.pointer)? {
+            display.release_confined(primary.pointer)?;
+        }
+        let read = |due: Option<Instant>| uncovered || due.is_some_and(|due| due <= now);
+        let reads: Vec<bool> = cursors.iter().map(|cursor| read(cursor.due())).collect();
+        if reads.contains(&true) || read(primary.due()) {
+            let mut below = Vec::new();
+            for cursor in &cursors {
+                below.push(display.windows_below(cursor.pointer)?);
             }
-            if read || moved || resized {
+            let mut seats: Vec<Seat> = cursors.iter().map(Marked::seat).collect();
+            for (seat, windows) in seats.iter_mut().zip(&below) {
+                seat.window = windows.last().copied();
+            }
+            let seat = Seat {
+                pointer: primary.pointer,
+                window: display.windows_below(primary.pointer)?.last().copied(),
+                motion: primary.motion,
+            };
+            primary.read(display, known, &seat, &seats, now)?;
+            seats.push(seat);
+            for ((cursor, windows), &read) in cursors.iter_mut().zip(below).zip(&reads) {
+                if read {
+                    cursor.read(display, known, windows, &seats, now)?;
+                }
+            }
+        }
+        for (cursor, read) in cursors.iter().zip(reads) {
+            if read || resized || moved.contains(&cursor.pointer) {
                 cursor.follow(display, &monitors)?;
             }
         }

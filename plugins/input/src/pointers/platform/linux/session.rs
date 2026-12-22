@@ -26,13 +26,13 @@ impl Display {
         Ok(self.conn.get_selection_owner(atom)?.reply()?.owner)
     }
 
-    fn restore(&self, atom: Atom) -> Result<()> {
+    fn restore(&self, atom: Atom) -> Result<Option<u16>> {
         let saved = self
             .conn
             .get_property(false, self.root, atom, AtomEnum::STRING, 0, 4096)?
             .reply()?;
         if saved.type_ == x11rb::NONE {
-            return Ok(());
+            return Ok(None);
         }
         ensure!(
             saved.bytes_after == 0 && saved.format == 8,
@@ -41,6 +41,14 @@ impl Display {
         let plan: Plan = serde_json::from_slice(&saved.value)?;
         plan.restore(self)?;
         self.conn.delete_property(self.root, atom)?.check()?;
+        Ok(Some(plan.core))
+    }
+
+    fn restore_after_crash(&self, atom: Atom) -> Result<()> {
+        if let Some(primary) = self.restore(atom)? {
+            self.set_cursor_everywhere(primary, x11rb::NONE)?;
+            self.conn.sync()?;
+        }
         Ok(())
     }
 
@@ -49,7 +57,7 @@ impl Display {
             self.owner(atom)? == x11rb::NONE,
             "another multi-cursor session is active"
         );
-        self.restore(atom)?;
+        self.restore_after_crash(atom)?;
         let token = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64;
         let plan = Plan::new(&self.devices()?, selected, token)?;
         self.conn
@@ -121,7 +129,7 @@ pub(super) fn recover(display: &Display) -> Result<()> {
     }
     display.exclusive(|| {
         if display.owner(atom)? == x11rb::NONE {
-            display.restore(atom)?;
+            display.restore_after_crash(atom)?;
         }
         Ok(())
     })
