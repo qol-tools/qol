@@ -5747,8 +5747,8 @@ test('the inbox order starts at the fork that has waited longest, a second Tab s
   expect(tabbedKey(stay ?? '')).toBe('')
   expect(tabHint([rows[3]], 'busy-fork')).toBe(stay)
   expect(tabHint([], '')).toBeUndefined()
-  expect(tabHint([rows[3]], '')).toBe('nobody is waiting · space and a name opens a fork')
-  expect(tabbedKey('nobody is waiting · space and a name opens a fork')).toBe('')
+  expect(tabHint([rows[3]], '')).toBe('tab to busy-fork · nobody is waiting')
+  expect(tabbedKey('tab to busy-fork · nobody is waiting')).toBe('busy-fork')
   for (const text of ['', ' old-fork ', 'tab to old-fork', 'tab to old-fork · 3 waiting now', 'please tab to old-fork · 3 waiting']) expect(tabbedKey(text)).toBeUndefined()
 })
 
@@ -5818,12 +5818,14 @@ test('Tab with nobody else waiting stays on the fork, so the next line still goe
   expect(sent).toHaveLength(1)
 })
 
-test('with nobody waiting the hint says so in place of an old one, and Tab changes nothing', async ($, on) => {
-  const { box, sent, tab } = await inbox($, on, [inboxRow('done', 1, { kind: 'note' })])
-  expect(box.hint).toBe('nobody is waiting · space and a name opens a fork')
+test('with nobody waiting Tab on the switchboard opens the first fork on the board, and the hint says nobody waits', async ($, on) => {
+  const { box, sent, tab } = await inbox($, on, [inboxRow('done', 1, { kind: 'note' }), inboxRow('rest', 2, { kind: 'note' })])
+  const first = tabbedKey(box.hint)
+  expect(box.hint).toBe(`tab to ${first} · nobody is waiting`)
   await tab()
-  expect((await typed($, 'hello there')).drop).toBeUndefined()
-  expect(sent).toHaveLength(0)
+  expect(box.hint).toBe('nobody else is waiting · esc for the switchboard')
+  expect((await typed($, 'hello there')).drop).toBe(`→ ${first}`)
+  expect(sent).toHaveLength(1)
 })
 
 test('Tab on a hint whose fork is gone stays where you write, says so, and offers the next fork', async ($, on) => {
