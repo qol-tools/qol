@@ -7,7 +7,7 @@ use qol_platform::{PressEvent, PressSubscription};
 use x11rb::connection::Connection;
 use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ClientIdValue, ConnectionExt as _};
 use x11rb::protocol::xinput::ConnectionExt as _;
-use x11rb::protocol::xproto::{InputFocus, Window};
+use x11rb::protocol::xproto::{ConnectionExt as _, EventMask, InputFocus, Window};
 use x11rb::CURRENT_TIME;
 
 use super::clicks::{listen, Applications};
@@ -74,6 +74,22 @@ impl Display {
         let clients = self.conn.res_query_client_ids(&[every])?.reply()?.ids;
         let base = !self.conn.setup().resource_id_mask;
         Ok(same_process(&clients, window & base, base))
+    }
+
+    fn takes_core_clicks(&self, pointer: u16, application: Window) -> Result<bool> {
+        let windows = self.windows_below(pointer)?;
+        for window in windows
+            .into_iter()
+            .skip_while(|&below| below != application)
+        {
+            let attributes = existing(self.conn.get_window_attributes(window)?.reply())?;
+            if attributes
+                .is_some_and(|found| found.all_event_masks.contains(EventMask::BUTTON_PRESS))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn lead(&self, client: u32, pointer: u16) -> Result<()> {
@@ -195,7 +211,13 @@ fn lend(
                 .find(|borrower| borrower.pointer == button.pointer)
         });
         if let Some(borrower) = borrower {
-            if let Some(window) = applications.below(display, borrower.pointer)? {
+            let window = match applications.below(display, borrower.pointer)? {
+                Some(window) if display.takes_core_clicks(borrower.pointer, window)? => {
+                    Some(window)
+                }
+                _ => None,
+            };
+            if let Some(window) = window {
                 borrower.given = display.focus_of(keyboard)?;
                 display.focus(borrower.keyboard, borrower.given)?;
                 for client in display.clients_beside(window)? {
