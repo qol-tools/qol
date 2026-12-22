@@ -3314,6 +3314,11 @@ const admitModel = async ($: EngineInterface, id: string): Promise<Admitted | un
   return ran === undefined || ran.exitCode !== 0 ? undefined : admittedOf(ran.stdout)
 }
 
+const newestOf = (models: string[], model: string): string | undefined => {
+  const word = wordOf(model)
+  return word !== model && !model.includes('[') && models.includes(word) ? word : undefined
+}
+
 const listedAs = (models: string[], model: string | undefined): string | undefined => {
   if (model === undefined) return undefined
   const word = wordOf(model)
@@ -3802,9 +3807,22 @@ export const withChoice = async <T extends { agentId?: string; model: string; ef
   if (key === undefined) return e
   await loadModels($)
   const choice = agentId === undefined ? undefined : (await read($, modelChoices))[key]
-  const sent = { ...e, ...(choice?.model === undefined ? {} : { model: choice.model }), ...(choice?.effort === undefined ? {} : { effort: choice.effort }) }
-  await noteSeen($, key, sent.model, typeof sent.effort === 'string' ? sent.effort : undefined, choice)
+  const model = agentId === undefined ? undefined : (choice?.model ?? newestOf(await modelsOf($), e.model))
+  const sent = { ...e, ...(model === undefined ? {} : { model }), ...(choice?.effort === undefined ? {} : { effort: choice.effort }) }
+  const was = (await read($, modelsSeen))[key]?.model
+  const shown = was !== undefined && wordOf(was) === sent.model ? was : sent.model
+  await noteSeen($, key, shown, typeof sent.effort === 'string' ? sent.effort : undefined, choice)
   return sent
+}
+
+const noteAnswered = async ($: EngineInterface, sent: { agentId?: string; model: string; effort?: string | number }, answered: string | undefined): Promise<void> => {
+  if (answered === undefined || wordOf(sent.model) !== sent.model || wordOf(answered) !== sent.model) return
+  const entry = (await read($, board)).find(one => one.agentId === sent.agentId)
+  if (entry === undefined) return
+  const key = keyOf(entry)
+  const choice = (await read($, modelChoices))[key]
+  if (choice !== undefined && choice.at > ((await read($, modelsSeen))[key]?.at ?? 0)) return
+  await noteSeen($, key, answered, typeof sent.effort === 'string' ? sent.effort : undefined, choice)
 }
 
 export const printable = (text: string): string => text.replace(TERMINAL_CODE, '').replace(CONTROL, '')
@@ -5969,7 +5987,8 @@ export const register: Register = on => {
     const reply = await heldReply($, e.agentId, e.turnId)
     if (reply === undefined || e.index > 1) {
       if (reply !== undefined && agentId !== undefined) await finishHold($, agentId)
-      const stream = next(await withChoice($, e).catch(() => e))
+      const sent = await withChoice($, e).catch(() => e)
+      const stream = next(sent)
       if (agentId === undefined) return yield* stream
       const live = stream[Symbol.asyncIterator]()
       const { cut, drop } = cutOf(agentId)
@@ -5986,7 +6005,10 @@ export const register: Register = on => {
             yield { kind: 'stop', stopReason: 'end_turn', usage: null }
             return cutReply(e, '')
           }
-          if (step.done === true) return step.value
+          if (step.done === true) {
+            await noteAnswered($, sent, step.value.usage?.model).catch(() => undefined)
+            return step.value
+          }
           if (step.value.kind === 'tool') hasTool = true
           yield step.value
           pending = live.next()
