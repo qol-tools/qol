@@ -3536,6 +3536,8 @@ const detailsRead = async ($: EngineInterface, own: readonly Pull[]): Promise<Re
 
 const CLOSE = 'close-fork'
 const INTERRUPT = 'interrupt-fork'
+const CLEAR = 'clear'
+const TYPED_CLEAR = /^\/(?:clear|reset|new)$/
 const RELEASE_CHORDS_TIMEOUT_MS = 1_000
 
 type BoundChords = { launch: string; keys: Record<string, string> }
@@ -3567,7 +3569,17 @@ const CLOSED_REASON = 'Closed by the user.'
 const CLOSED_ABOVE_REASON = 'Closed with the fork that started it.'
 const RECENT_MAX = 5
 export const CLOSE_AGAIN_MS = 10_000
-let closeArmed = { agentId: '', at: 0 }
+type Armed = { agentId: string; at: number }
+const DISARMED: Armed = { agentId: '', at: 0 }
+let closeArmed = DISARMED
+let clearArmed = DISARMED
+
+const isArmed = (armed: Armed, agentId: string, now: number): boolean => armed.agentId === agentId && now - armed.at < CLOSE_AGAIN_MS
+
+const busyWith = (watching: readonly Pull[], one: Entry): string | undefined => {
+  const watched = pullsOf(watching, one.agentId).find(pull => pull.mergeCommit === undefined && pull.isWatched)
+  return one.isWorking ? 'is still working' : watched !== undefined ? `still watches #${watched.number ?? '?'}` : undefined
+}
 
 const subForksText = (count: number): string => `${count} sub-fork${count === 1 ? '' : 's'}`
 
@@ -3635,13 +3647,10 @@ export const closeFork = async ($: EngineInterface): Promise<string> => {
   const now = await $.clock.now()
   const subs = forksUnder(list, entry)
   const watching = await read($, pulls)
-  const busyOf = (one: Entry): string | undefined => {
-    const watched = pullsOf(watching, one.agentId).find(pull => pull.mergeCommit === undefined && pull.isWatched)
-    return one.isWorking ? 'is still working' : watched !== undefined ? `still watches #${watched.number ?? '?'}` : undefined
-  }
+  const busyOf = (one: Entry): string | undefined => busyWith(watching, one)
   const busy = busyOf(entry)
   const busySubs = subs.filter(sub => busyOf(sub) !== undefined)
-  const isForced = closeArmed.agentId === agentId && now - closeArmed.at < CLOSE_AGAIN_MS
+  const isForced = isArmed(closeArmed, agentId, now)
   if ((busy !== undefined || busySubs.length > 0) && !isForced) {
     closeArmed = { agentId, at: now }
     const withSubs = subs.length === 0 ? '' : `, with its ${subForksText(subs.length)}`
@@ -3652,7 +3661,7 @@ export const closeFork = async ($: EngineInterface): Promise<string> => {
     const others = busySubs.length === 1 ? '' : ` and ${busySubs.length - 1} more of its sub-forks ${busySubs.length === 2 ? 'is' : 'are'} busy`
     return `${name}'s sub-fork ${atWork}${others}, so ${name} stays open. ${again} again closes it anyway${withSubs}.`
   }
-  closeArmed = { agentId: '', at: 0 }
+  closeArmed = DISARMED
   for (const one of [...subs].reverse().concat(entry)) {
     const failed = await endFork($, one)
     if (failed !== undefined) return failed
@@ -3668,6 +3677,77 @@ export const closeFork = async ($: EngineInterface): Promise<string> => {
   const subCount = subs.length + offBoard
   if (subCount === 0) return `Closed ${name}. Its row in the agent list turns red until Claude Code drops it, within half a minute.`
   return `Closed ${name} and its ${subForksText(subCount)}. Their rows in the agent list turn red until Claude Code drops them, within half a minute.`
+}
+
+const clearedText = (name: string): string => `The session ${name} was cleared from the switchboard: its earlier conversation is over and this one starts empty. Wait for the next message.`
+const CLEARED_HEADLINE = 'Cleared: your next message starts an empty conversation.'
+const clearsStarting = new Set<string>()
+
+const holdCleared = async ($: EngineInterface, agentId: string, text: string): Promise<void> => {
+  const cleared = [...clearsStarting].find(one => text.includes(one))
+  if (cleared === undefined) return
+  clearsStarting.delete(cleared)
+  await putHold($, agentId, { reply: RESTARTED_REPLY, text: cleared, wasCut: false, at: await $.clock.now() })
+}
+
+export const clearedList = (list: Entry[], agentId: string, fresh: Entry): Entry[] =>
+  upsert(
+    list.map(one => (one.agentId === agentId ? { ...one, successor: fresh.agentId, isWorking: false, isDismissed: true } : one)),
+    fresh.agentId,
+    () => fresh,
+  )
+
+const clearFork = async ($: EngineInterface, shown: Entry): Promise<string> => {
+  const { agentId, project } = shown
+  const name = keyName(shown.name)
+  if ((await headlessAccount($, agentId)) !== undefined) return `${name} runs on another account, where it cannot be cleared: close it and start a new fork instead.`
+  if (project === undefined) return `${name} has no project folder on the board, so it cannot start over: close it and start a new fork instead.`
+  const now = await $.clock.now()
+  const busy = busyWith(await read($, pulls), shown)
+  if (busy !== undefined && !isArmed(clearArmed, agentId, now)) {
+    clearArmed = { agentId, at: now }
+    return `${name} ${busy}, so it keeps its conversation. /${CLEAR} again clears it anyway.`
+  }
+  clearArmed = DISARMED
+  const entry = shown.key === undefined ? await backfill($, shown) : shown
+  const cleared = clearedText(name)
+  clearsStarting.add(cleared)
+  if (entry.key !== undefined) handoffClaims.set(entry.name, { key: entry.key, description: entry.name })
+  let successor: string | undefined
+  try {
+    const started = await $.agent.spawn({ subagentType: FORK, description: entry.name, prompt: `Project: ${project}\n${cleared}` })
+    successor = started.agentId
+    if (successor === undefined) return `${name} could not be cleared and keeps its conversation: ${printable(String(started.deny ?? 'no agent started'))}`
+    const next = successor
+    const fresh: Entry = { ...stand(next, entry.name, project), kind: 'note', headline: CLEARED_HEADLINE, isDismissed: false, at: now, ...(entry.key === undefined ? {} : { key: entry.key }), ...(entry.launcher === undefined ? {} : { launcher: entry.launcher }) }
+    await change($, list => clearedList(list, agentId, fresh))
+    const isListed = listedAgents(await $.agent.list().catch(() => [])).has(agentId)
+    const failed = isListed ? await stopTask($, agentId) : undefined
+    if (entry.key !== undefined) await verbExec($, 'page', 'clear', ['--owner', entry.key]).catch(() => undefined)
+    if ((await read($, writingTo)) === agentId) await writeTo($, fresh)
+    if (viewedFork === agentId) await $.ui.view({ agentId: next }).catch(() => undefined)
+    if (failed !== undefined) return `Cleared ${name}, but its old run could not be stopped: ${printable(failed)}`
+    return `Cleared ${name}: your next message starts an empty conversation in ${project}. The other forks and the switchboard keep theirs.`
+  } catch (error) {
+    return successor === undefined ? `${name} could not be cleared and keeps its conversation: ${printable(String(error))}` : `Cleared ${name}, but its board row may lag: ${printable(String(error))}`
+  } finally {
+    if (successor === undefined) clearsStarting.delete(cleared)
+    handoffClaims.delete(entry.name)
+  }
+}
+
+const keepBoard = async ($: EngineInterface, from: string, rows: readonly Entry[]): Promise<void> => {
+  const id = await $.session.id()
+  if (id === from) return
+  modelsLoading = undefined
+  modelsLoaded = false
+  loading = Promise.resolve()
+  await writeBoard($, list => [...rows.filter(row => !list.some(one => one.agentId === row.agentId)), ...list])
+  await holdRows($, rows.length)
+  await persist($)
+  await $.store.delete(STORE_PREFIX + from)
+  await loadModels($)
+  await refreshStatus($)
 }
 
 const dropTypedKey = async ($: EngineInterface, key: string): Promise<void> => {
@@ -5573,6 +5653,18 @@ export const register: Register = on => {
 
   on('command.run', { command: INTERRUPT }, async $ => ({ text: await interruptFork($) })).catch(() => ({ text: 'The fork could not be interrupted.' }))
 
+  on('command.run', { command: CLEAR }, async ($, e, next) => {
+    await ensureLoaded($)
+    const rows = await boardNow($)
+    const agentId = viewedFork ?? (await read($, writingTo))
+    const entry = agentId === '' ? undefined : rows.find(one => one.agentId === agentId)
+    if (entry !== undefined) return { text: await clearFork($, entry) }
+    const from = await $.session.id()
+    const done = await next(e)
+    await keepBoard($, from, rows).catch(() => undefined)
+    return done
+  }).catch(() => ({ text: 'The clear could not finish.' }))
+
   for (const kind of ['model', 'effort'] as const) {
     on('command.run', { command: kind }, async ($, e, next) => {
       const text = await setByCommand($, kind, e.args)
@@ -5603,6 +5695,14 @@ export const register: Register = on => {
       isAutoOpenPending = false
       clearTypedToggle($)
       return dropAs(await toggleBoard($))
+    }
+    if (typed !== undefined && TYPED_CLEAR.test(typed.message)) {
+      if (viewing === undefined) {
+        await setCurrent($, typed.entry).catch(() => undefined)
+        await writeToSoon($, typed.entry)
+      }
+      clearBox($, typedSince(e.text))
+      return dropAs(await clearFork($, typed.entry))
     }
     if (viewing !== undefined && (typed === undefined || typed.entry.agentId === viewing)) {
       const own = (await boardNow($)).find(entry => entry.agentId === viewing)
@@ -5963,6 +6063,7 @@ export const register: Register = on => {
     if (e.agentId !== undefined) turnsStarted.set(e.agentId, e.turnId)
     if (e.agentId !== undefined) turnsRunning.set(e.agentId, e.turnId)
     if (e.agentId !== undefined) await forgetActivity($, e.agentId)
+    if (e.agentId !== undefined) await holdCleared($, e.agentId, e.text)
     const isHeld = await claimHold($, e.agentId, e.turnId, e.text)
     if (e.agentId !== undefined && !isHeld) {
       const forkId = e.agentId
