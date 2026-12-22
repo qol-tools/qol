@@ -15,7 +15,7 @@ use x11rb::protocol::xinput::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, Window};
 use x11rb::rust_connection::RustConnection;
 
-use super::{Inventory, Mouse};
+use crate::pointers::{Inventory, Mouse};
 
 struct Display {
     conn: RustConnection,
