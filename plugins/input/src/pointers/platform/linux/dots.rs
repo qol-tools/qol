@@ -446,7 +446,7 @@ impl Marked {
 
     fn refuses(&mut self, serial: u32, seats: &[Seat], now: Instant) -> bool {
         let refused = match self.drawn {
-            Some((drawn, _)) if drawn != serial => {
+            Some((drawn, _)) if drawn != serial && self.bounds.is_some() => {
                 if self.refused == Some(serial) {
                     !self.motion.answered(now)
                 } else {
@@ -577,7 +577,9 @@ fn track_all(
                         "a pointer lost its mouse or a device was reassigned"
                     );
                 }
-                Event::XinputRawMotion(event) | Event::XinputRawButtonRelease(event) => {
+                Event::XinputRawMotion(event)
+                | Event::XinputRawButtonPress(event)
+                | Event::XinputRawButtonRelease(event) => {
                     moved.insert(event.deviceid);
                 }
                 Event::XfixesCursorNotify(event) => uncovered = !known.ours(event.name),

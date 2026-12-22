@@ -74,7 +74,7 @@ impl Primary {
         let kept = self
             .shape
             .as_ref()
-            .filter(|kept| stayed && kept.serial != shape.serial);
+            .filter(|kept| stayed && kept.serial != shape.serial && kept.bounds().is_some());
         if let (Some(kept), Some(window)) = (kept, seat.window) {
             if !seat.caused_change(seats, now) {
                 let cursor = display.copied_cursor(kept)?;
