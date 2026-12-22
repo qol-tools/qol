@@ -38,9 +38,12 @@ def rerun(repo: str, run_id: int, attempt: int) -> str:
         return f"left alone: {', '.join(job['name'] for job in ran)} ran and failed"
     if not failed:
         return "left alone: no job failed"
-    branch = quote(run["head_branch"], safe="/")
-    if api([f"repos/{repo}/git/ref/heads/{branch}"])["object"]["sha"] != run["head_sha"]:
-        return "left alone: the branch has a newer push, and a rerun would cancel its run"
+    branch = run["head_branch"]
+    refs = api([f"repos/{repo}/git/matching-refs/heads/{quote(branch, safe='/')}"])
+    if {"ref": f"refs/heads/{branch}", "sha": run["head_sha"]} not in [
+        {"ref": ref["ref"], "sha": ref["object"]["sha"]} for ref in refs
+    ]:
+        return "left alone: the branch is gone or has a newer push, whose run a rerun would cancel"
     api(["--method", "POST", f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs"])
     return f"reran: GitHub never started {', '.join(job['name'] for job in failed)}"
 

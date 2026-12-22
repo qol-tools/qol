@@ -10,6 +10,7 @@ import pull_rerun as pr
 
 REPO = "o/r"
 HEAD = "a" * 40
+BRANCH = "shot editor#keys"
 NO_RUNNER = [{"message": "The job was not acquired by Runner of type hosted even after multiple attempts"}]
 MACOS = "Build for the live test (macos)"
 
@@ -30,7 +31,7 @@ class PullRerunTests(unittest.TestCase):
             "conclusion": "failure",
             "run_attempt": 1,
             "head_sha": HEAD,
-            "head_branch": "shot editor#keys",
+            "head_branch": BRANCH,
             "head_repository": {"full_name": REPO},
             **changes,
         }
@@ -43,8 +44,10 @@ class PullRerunTests(unittest.TestCase):
                 return notes
             if "/jobs?" in path:
                 return {"jobs": jobs}
-            if "/git/ref/" in path:
-                return {"object": {"sha": branch_sha}}
+            if "/git/matching-refs/" in path:
+                longer = {"ref": f"refs/heads/{BRANCH}-2", "object": {"sha": HEAD}}
+                own = {"ref": f"refs/heads/{BRANCH}", "object": {"sha": branch_sha}}
+                return [own, longer] if branch_sha else [longer]
             return run
 
         with patch.object(pr, "api", api):
@@ -62,7 +65,7 @@ class PullRerunTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertIn("never started", self.rerun(jobs))
                 self.assertEqual(self.posts(), [f"repos/{REPO}/actions/runs/9/rerun-failed-jobs"])
-        self.assertIn([f"repos/{REPO}/git/ref/heads/shot%20editor%23keys"], self.calls)
+        self.assertIn([f"repos/{REPO}/git/matching-refs/heads/shot%20editor%23keys"], self.calls)
 
     def test_leaves_every_other_run_alone(self):
         cases = [
@@ -70,6 +73,7 @@ class PullRerunTests(unittest.TestCase):
             ("cancelled by a newer push", {"jobs": [unstarted()], "notes": [{"message": "Canceling since a higher priority waiting request exists"}]}),
             ("only the gate failed", {"jobs": [job(pr.GATE_JOB, "failure")]}),
             ("the branch moved on", {"jobs": [unstarted()], "branch_sha": "b" * 40}),
+            ("the branch was deleted", {"jobs": [unstarted()], "branch_sha": None}),
             ("a fork's branch", {"jobs": [unstarted()], "head_repository": {"full_name": "x/r"}}),
             ("a merge queue run", {"jobs": [unstarted()], "event": "merge_group"}),
             ("a cancelled run", {"jobs": [unstarted()], "conclusion": "cancelled"}),
