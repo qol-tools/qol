@@ -1,5 +1,7 @@
+mod clicks;
 mod dots;
 mod focus;
+mod handover;
 mod hierarchy;
 mod session;
 mod shape;
@@ -8,6 +10,7 @@ use anyhow::{bail, ensure, Context, Result};
 use qol_platform::{linux_display_backend, LinuxDisplayBackend};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::randr::ConnectionExt as _;
+use x11rb::protocol::res::ConnectionExt as _;
 use x11rb::protocol::shape::ConnectionExt as _;
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xinput;
@@ -57,6 +60,11 @@ impl Display {
         ensure!(
             (version.major_version, version.minor_version) >= (1, 5),
             "cursor dots need RandR 1.5"
+        );
+        let version = self.conn.res_query_version(1, 2)?.reply()?;
+        ensure!(
+            (version.server_major, version.server_minor) >= (1, 2),
+            "multi-cursor needs X-Resource 1.2"
         );
         self.transparent_visual()?;
         Ok(())

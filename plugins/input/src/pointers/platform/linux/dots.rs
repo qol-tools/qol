@@ -418,7 +418,7 @@ pub(super) fn track(
                         "a pointer lost its mouse or a device was reassigned"
                     );
                 }
-                Event::XinputRawMotion(event) => {
+                Event::XinputRawMotion(event) | Event::XinputRawButtonRelease(event) => {
                     if let Some(cursor) = cursors
                         .iter_mut()
                         .find(|cursor| cursor.pointer == event.deviceid)

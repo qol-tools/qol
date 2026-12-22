@@ -12,7 +12,7 @@ use x11rb::protocol::xproto::{
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::CURRENT_TIME;
 
-use super::{dots, focus, hierarchy::Plan, Display};
+use super::{dots, focus, handover, hierarchy::Plan, Display};
 use crate::pointers::Mouse;
 
 const SESSION: &[u8] = b"_QOL_INPUT_POINTER_SESSION_V1";
@@ -105,7 +105,7 @@ impl Display {
                     },
                     XISelection {
                         deviceid: 1,
-                        mask: vec![XIEventMask::RAW_MOTION],
+                        mask: vec![XIEventMask::RAW_MOTION | XIEventMask::RAW_BUTTON_RELEASE],
                     },
                 ],
             )?
@@ -151,8 +151,10 @@ pub(super) fn run(display: Display, mice: &[Mouse]) -> Result<()> {
             .and_then(|(plan, pointers)| {
                 let focusing = pointers.iter().zip(mice).filter(|(_, mouse)| mouse.focus);
                 let focusing = focusing.map(|(&pointer, _)| pointer).collect();
-                let session = focus::follow_clicks(focusing)
-                    .and_then(|_clicks| dots::track(&display, &plan, &pointers, window));
+                let session = focus::follow_clicks(focusing).and_then(|_clicks| {
+                    let _holds = handover::follow_holds(pointers.clone())?;
+                    dots::track(&display, &plan, &pointers, window)
+                });
                 display
                     .exclusive(|| {
                         ensure!(

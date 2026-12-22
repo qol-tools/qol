@@ -40,7 +40,7 @@ On macOS:
 
 ## Multiple cursors on Linux
 
-On a native X11 desktop with XInput 2.1, Shape 1.1, XFixes 2 and RandR 1.5, run `qol-input pointers` to see the current device IDs. Use `--json` for the same inventory with the backend name. IDs can change when devices reconnect.
+On a native X11 desktop with XInput 2.1, Shape 1.1, X-Resource 1.2, XFixes 2 and RandR 1.5, run `qol-input pointers` to see the current device IDs. Use `--json` for the same inventory with the backend name. IDs can change when devices reconnect.
 
 With two mice on the primary pointer, if the second mouse has device ID 8, run:
 
@@ -55,6 +55,8 @@ A click with an added mouse raises the window under it and gives it the keyboard
 ```sh
 qol-input multi-cursor 8 9:no-focus
 ```
+
+While you hold a button on an added mouse, the application under it follows that mouse, so a game that turns its camera on a held button keeps the cursor where the drag began. The application goes back to the primary mouse a moment after the release.
 
 Press Ctrl+C in the terminal to restore the assignments. Unplugging or reassigning a selected device ends the session. If the process crashes, the extra mouse has no visible cursor until recovery: run `qol-input recover-pointers` on the same display; without a native X11 display it exits with an error. The next multi-cursor session and Input daemon startup also attempt recovery. Recovery skips live sessions and refuses to remove a cursor that has acquired unrelated devices.
 

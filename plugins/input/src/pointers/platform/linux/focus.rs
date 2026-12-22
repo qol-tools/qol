@@ -1,11 +1,11 @@
 use std::time::Duration;
 
-use anyhow::{anyhow, Result};
-use qol_platform::{PressEvent, PressSubscription, PressedButton};
+use anyhow::Result;
+use qol_platform::{PressSubscription, PressedButton};
 use qol_windowing::foreground::{self, Event, Hazard, Lead, Request, Target};
 use qol_windowing::WindowId;
-use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, Window};
 
+use super::clicks::{listen, Applications};
 use super::Display;
 
 const PATIENCE: Duration = Duration::from_millis(500);
@@ -19,81 +19,28 @@ pub(super) fn follow_clicks(pointers: Vec<u16>) -> Result<Option<PressSubscripti
         return Ok(None);
     }
     let display = Display::open()?;
-    let focus = ClickFocus::new(&display)?;
-    let (subscription, presses) = qol_platform::watch_presses()
-        .map_err(|refusal| anyhow!("mouse clicks cannot be observed: {refusal:?}"))?;
-    let follow = move |PressEvent { button, .. }| -> Result<()> {
-        let Some(button) = button.filter(|&button| takes_focus(button, &pointers)) else {
-            return Ok(());
-        };
-        focus.clicked(&display, &display.windows_below(button.pointer)?)
-    };
-    std::thread::Builder::new()
-        .name("qol-click-focus".into())
-        .spawn(move || {
-            if let Err(error) = presses.into_iter().try_for_each(follow) {
-                log::warn!("clicks of added mice no longer focus windows: {error:#}");
-            }
-        })?;
-    Ok(Some(subscription))
-}
-
-struct ClickFocus {
-    managed: Atom,
-    kind: Atom,
-    dock: Atom,
-}
-
-impl ClickFocus {
-    fn new(display: &Display) -> Result<Self> {
-        let atom = |name: &[u8]| -> Result<Atom> {
-            Ok(display.conn.intern_atom(false, name)?.reply()?.atom)
-        };
-        Ok(Self {
-            managed: atom(b"WM_STATE")?,
-            kind: atom(b"_NET_WM_WINDOW_TYPE")?,
-            dock: atom(b"_NET_WM_WINDOW_TYPE_DOCK")?,
-        })
-    }
-
-    fn clicked(&self, display: &Display, below: &[Window]) -> Result<()> {
-        let Some(window) = self.application(display, below)? else {
-            return Ok(());
-        };
-        foreground::request(
-            Request {
-                target: Target::Window(WindowId::from_u32(window)),
-                lead: Lead::Assert,
-                hazard: Hazard::None,
-                patience: PATIENCE,
-            },
-            |_: &Event| {},
-        );
-        Ok(())
-    }
-
-    fn application(&self, display: &Display, below: &[Window]) -> Result<Option<Window>> {
-        for &window in below {
-            if self.property(display, window, self.managed)?.is_empty() {
+    let applications = Applications::new(&display)?;
+    let subscription = listen("qol-click-focus", move |presses| {
+        for button in presses.into_iter().filter_map(|press| press.button) {
+            if !takes_focus(button, &pointers) {
                 continue;
             }
-            let docked = self
-                .property(display, window, self.kind)?
-                .contains(&self.dock);
-            return Ok((!docked).then_some(window));
+            let Some(window) = applications.below(&display, button.pointer)? else {
+                continue;
+            };
+            foreground::request(
+                Request {
+                    target: Target::Window(WindowId::from_u32(window)),
+                    lead: Lead::Assert,
+                    hazard: Hazard::None,
+                    patience: PATIENCE,
+                },
+                |_: &Event| {},
+            );
         }
-        Ok(None)
-    }
-
-    fn property(&self, display: &Display, window: Window, name: Atom) -> Result<Vec<u32>> {
-        let property = display
-            .conn
-            .get_property(false, window, name, AtomEnum::ANY, 0, 16)?;
-        let reply = super::dots::existing(property.reply())?;
-        Ok(reply
-            .and_then(|reply| Some(reply.value32()?.collect()))
-            .unwrap_or_default())
-    }
+        Ok(())
+    })?;
+    Ok(Some(subscription))
 }
 
 #[cfg(test)]
