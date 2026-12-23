@@ -4,7 +4,7 @@ use gpui::{Keystroke, Modifiers};
 use qol_hotkeys::grammar::{self, Hotkey, Modifier};
 
 use qol_gpui::settings_panel::components::SettingsQuestion;
-use qol_gpui::settings_panel::number_slider::{number_key, NumberEdit, NumberKey, NumberSpec};
+use qol_gpui::settings_panel::number_slider::{CompactSlider, NumberSpec};
 
 use crate::hotkeys::hold::{clamp_hold_ms, HOLD_MS_MAX, HOLD_MS_STEP};
 use crate::hotkeys::HotkeyBinding;
@@ -340,7 +340,7 @@ pub(super) const OS_ONLY_FIELD: usize = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HoldKey {
     Passed,
-    Held { glow: bool },
+    Held,
 }
 
 #[derive(Clone, Debug)]
@@ -352,7 +352,6 @@ pub(super) struct HotkeyDraft {
     pub(super) enabled: bool,
     pub(super) os_only: bool,
     pub(super) hold_ms: Option<u32>,
-    pub(super) hold_edit: Option<NumberEdit>,
     pub(super) selected: usize,
     pub(super) recording: bool,
     pub(super) capture_session: Option<u64>,
@@ -379,7 +378,6 @@ impl HotkeyDraft {
             enabled: true,
             os_only: false,
             hold_ms: None,
-            hold_edit: None,
             selected: 3,
             recording: false,
             capture_session: None,
@@ -395,7 +393,6 @@ impl HotkeyDraft {
             enabled: hotkey.enabled,
             os_only: hotkey.os_only,
             hold_ms: hotkey.hold_ms,
-            hold_edit: None,
             selected: 0,
             recording: false,
             capture_session: None,
@@ -441,42 +438,34 @@ impl HotkeyDraft {
         self.hold_ms = (ms > 0).then(|| clamp_hold_ms(ms));
     }
 
-    pub(super) fn begin_hold_edit(&mut self) {
-        self.hold_edit = Some(NumberEdit::begin(self.hold_number().value));
-    }
-
-    pub(super) fn commit_hold_edit(&mut self) {
-        let number = self.hold_number();
-        if let Some(value) = self.hold_edit.take().and_then(|edit| edit.value(&number)) {
+    pub(super) fn commit_hold_edit(&mut self, hold: &mut CompactSlider) {
+        if let Some(value) = hold.commit(&(), &self.hold_number()) {
             self.set_hold(value);
         }
     }
 
-    pub(super) fn hold_key(&mut self, key: &str, key_char: Option<&str>, coarse: bool) -> HoldKey {
-        let number = self.hold_number();
-        let Some(edit) = self.hold_edit.as_mut() else {
+    pub(super) fn hold_key(
+        &mut self,
+        hold: &mut CompactSlider,
+        key: &str,
+        key_char: Option<&str>,
+        coarse: bool,
+    ) -> HoldKey {
+        if !hold.editing(&()) {
             if matches!(key, "enter" | "return" | "space") {
-                self.begin_hold_edit();
-                return HoldKey::Held { glow: false };
+                hold.begin((), &self.hold_number());
+                return HoldKey::Held;
             }
             return HoldKey::Passed;
-        };
-        match number_key(key, key_char, coarse) {
-            Some(NumberKey::Apply) => {
-                self.commit_hold_edit();
-                HoldKey::Held { glow: false }
-            }
-            Some(NumberKey::Restore) => {
-                self.hold_edit = None;
-                HoldKey::Held { glow: false }
-            }
-            Some(key) => HoldKey::Held {
-                glow: edit.press(&key, &number),
-            },
-            None => {
-                self.commit_hold_edit();
-                HoldKey::Passed
-            }
+        }
+        let answer = hold.key(&(), key, key_char, coarse, &self.hold_number());
+        if let Some(value) = answer.commit {
+            self.set_hold(value);
+        }
+        if answer.held {
+            HoldKey::Held
+        } else {
+            HoldKey::Passed
         }
     }
 
@@ -1034,33 +1023,38 @@ mod tests {
         ];
         for (start, keys, stored) in cases {
             let mut draft = HotkeyDraft::blank(&[], &[]);
+            let mut hold = CompactSlider::default();
             draft.hold_ms = start;
             for (key, key_char, shift) in &keys {
-                draft.hold_key(key, *key_char, *shift);
+                draft.hold_key(&mut hold, key, *key_char, *shift);
             }
             assert_eq!(draft.hold_ms, stored, "{start:?} {keys:?}");
-            assert!(draft.hold_edit.is_none(), "{start:?} {keys:?}");
+            assert!(!hold.editing(&()), "{start:?} {keys:?}");
         }
     }
 
     #[test]
-    fn a_hold_key_glows_only_when_the_previewed_time_moves() {
+    fn a_hold_key_is_held_while_the_entry_is_open_and_only_previews() {
         let mut draft = HotkeyDraft::blank(&[], &[]);
+        let mut hold = CompactSlider::default();
         draft.hold_ms = Some(1000);
-        let held = |glow| HoldKey::Held { glow };
         for ((key, key_char, shift), expected) in [
             (named("right", false), HoldKey::Passed),
-            (ENTER, held(false)),
-            (typed("x"), held(false)),
-            (typed("7"), held(true)),
-            (named("right", false), held(true)),
-            (named("left", true), held(true)),
-            (named("home", false), held(false)),
-            (named("end", false), held(true)),
-            (named("escape", false), held(false)),
+            (ENTER, HoldKey::Held),
+            (typed("x"), HoldKey::Held),
+            (typed("7"), HoldKey::Held),
+            (named("right", false), HoldKey::Held),
+            (named("left", true), HoldKey::Held),
+            (named("home", false), HoldKey::Held),
+            (named("end", false), HoldKey::Held),
+            (named("escape", false), HoldKey::Held),
             (named("escape", false), HoldKey::Passed),
         ] {
-            assert_eq!(draft.hold_key(key, key_char, shift), expected, "{key}");
+            assert_eq!(
+                draft.hold_key(&mut hold, key, key_char, shift),
+                expected,
+                "{key}"
+            );
         }
         assert_eq!(draft.hold_ms, Some(1000));
     }
@@ -1068,14 +1062,18 @@ mod tests {
     #[test]
     fn a_key_the_hold_edit_does_not_own_applies_it_and_passes_on() {
         let mut draft = HotkeyDraft::blank(&[], &[]);
-        draft.hold_key("enter", None, false);
+        let mut hold = CompactSlider::default();
+        draft.hold_key(&mut hold, "enter", None, false);
         for digit in ["5", "0", "0"] {
-            draft.hold_key(digit, Some(digit), false);
+            draft.hold_key(&mut hold, digit, Some(digit), false);
         }
         assert_eq!(draft.hold_ms, None, "typing only previews");
-        assert_eq!(draft.hold_key("up", None, false), HoldKey::Passed);
+        assert_eq!(
+            draft.hold_key(&mut hold, "up", None, false),
+            HoldKey::Passed
+        );
         assert_eq!(draft.hold_ms, Some(500));
-        assert!(draft.hold_edit.is_none());
+        assert!(!hold.editing(&()));
     }
 
     #[test]

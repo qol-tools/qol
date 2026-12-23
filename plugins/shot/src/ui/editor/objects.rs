@@ -171,6 +171,24 @@ pub(super) fn transformed(annotation: &Annotation, transform: Transform) -> Anno
     next
 }
 
+pub(super) fn size_of(annotation: &Annotation) -> f32 {
+    match annotation {
+        Annotation::Pen(stroke) => stroke.width,
+        Annotation::Line(line) => line.width,
+        Annotation::Text(text) => text.size,
+    }
+}
+
+pub(super) fn resized(annotation: &Annotation, size: f32) -> Annotation {
+    let mut next = annotation.clone();
+    match &mut next {
+        Annotation::Pen(stroke) => stroke.width = size,
+        Annotation::Line(line) => line.width = size,
+        Annotation::Text(text) => text.size = size,
+    }
+    next
+}
+
 pub(super) fn scale_factor(anchor: (f32, f32), corner: (f32, f32), pointer: (f32, f32)) -> f32 {
     let diagonal = (corner.0 - anchor.0, corner.1 - anchor.1);
     let length_squared = diagonal.0 * diagonal.0 + diagonal.1 * diagonal.1;
@@ -258,7 +276,9 @@ pub(super) fn handle_at(rect: Rect, point: (f32, f32)) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bounds, handle_at, hits, scale_factor, transformed, Drawing, Transform};
+    use super::{
+        bounds, handle_at, hits, resized, scale_factor, size_of, transformed, Drawing, Transform,
+    };
     use crate::capture::annotation::{
         Annotation, LineAnnotation, NormalizedPoint, PenStroke, TextAnnotation,
     };
@@ -357,6 +377,17 @@ mod tests {
         };
         assert_eq!(grown_text.origin, point(0.75, 0.5));
         assert!((grown_text.size - 0.4).abs() < 1e-6);
+    }
+
+    #[test]
+    fn resizing_sets_the_width_or_text_size_and_keeps_the_rest() {
+        let start = point(0.1, 0.2);
+        for annotation in [line(start, point(0.5, 0.6)), text(start)] {
+            let grown = resized(&annotation, 0.07);
+            assert_eq!(size_of(&grown), 0.07);
+            assert_ne!(grown, annotation);
+            assert_eq!(resized(&grown, size_of(&annotation)), annotation);
+        }
     }
 
     #[test]

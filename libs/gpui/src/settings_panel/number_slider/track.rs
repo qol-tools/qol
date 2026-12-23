@@ -13,10 +13,10 @@ fn track_fraction(x: Pixels, area: Bounds<Pixels>) -> f32 {
     (((x - area.left()).to_f64() / area.size.width.to_f64()).clamp(0.0, 1.0)) as f32
 }
 
-fn slider_track<V, K, O, M, R>(
+fn slider_track<V, K, S, O, M, R>(
     cx: &mut Context<V>,
     key: K,
-    slot: fn(&mut V) -> &mut Option<K>,
+    slot: S,
     on_down: O,
     move_to: M,
     release: R,
@@ -24,6 +24,7 @@ fn slider_track<V, K, O, M, R>(
 where
     V: 'static,
     K: Clone + PartialEq + 'static,
+    S: Fn(&mut V) -> &mut Option<K> + Copy + 'static,
     O: Fn(&mut V, f32, &mut Context<V>) + 'static,
     M: Fn(&mut V, f32, bool, &mut Context<V>) + 'static,
     R: Fn(&mut V, &mut Context<V>) + 'static,
@@ -66,17 +67,18 @@ where
         )
 }
 
-fn watch_slider_drag<V, K, M, R>(
+fn watch_slider_drag<V, K, S, M, R>(
     window: &mut Window,
     view: WeakEntity<V>,
     key: K,
-    slot: fn(&mut V) -> &mut Option<K>,
+    slot: S,
     bounds: Bounds<Pixels>,
     move_to: M,
     release: R,
 ) where
     V: 'static,
     K: Clone + PartialEq + 'static,
+    S: Fn(&mut V) -> &mut Option<K> + Copy + 'static,
     M: Fn(&mut V, f32, bool, &mut Context<V>) + 'static,
     R: Fn(&mut V, &mut Context<V>) + 'static,
 {
@@ -121,18 +123,20 @@ fn watch_slider_drag<V, K, M, R>(
     });
 }
 
-pub fn compact_track<V, K, M, R>(
+pub(crate) fn compact_track<V, K, S, L, M, R>(
     cx: &mut Context<V>,
     key: K,
     id: impl Into<ElementId>,
-    slot: fn(&mut V) -> &mut Option<K>,
-    slider: fn(&mut V) -> &mut NumberSlider<K>,
+    slot: S,
+    slider: L,
     scrub: M,
     release: R,
 ) -> Stateful<Div>
 where
     V: 'static,
     K: Clone + Eq + std::hash::Hash + 'static,
+    S: Fn(&mut V) -> &mut Option<K> + Copy + 'static,
+    L: Fn(&mut V) -> &mut NumberSlider<K> + Copy + 'static,
     M: Fn(&mut V, f32, bool, &mut Context<V>) + 'static,
     R: Fn(&mut V, &mut Context<V>) + 'static,
 {
