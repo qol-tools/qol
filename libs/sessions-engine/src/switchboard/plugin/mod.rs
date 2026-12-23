@@ -261,12 +261,15 @@ mod tests {
             "const HEADER",
             "fork_done",
             "isDoneOpen",
-            "model.complete",
             "HAIKU",
             "parseSorting",
         ] {
             assert!(!MODULE.contains(retired), "{retired}");
         }
+        let version_question =
+            "$.model.complete({ model: word, prompt: 'Reply with ok.', maxTokens: 1 })";
+        assert!(MODULE.contains(version_question));
+        assert_eq!(MODULE.matches("$.model.").count(), 1);
         for name in [
             "a fork that asked the user still needs you after turns the user did not start end without the ask",
             "a turn that ends with nothing stated needs you for a fork the switchboard started and never for a sub-fork",
