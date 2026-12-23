@@ -7,7 +7,7 @@ use qol_terminal_sessions::cli::{CliLaunchProgram, CliSessionInterpreter};
 use super::chords;
 use super::commands::CommandNode;
 use super::LaunchPlan;
-use crate::agent_policy::{enforce_tool_model, DispatchPolicy};
+use crate::agent_policy::{enforce_tool_model, DispatchPolicy, CLAUDE_FAMILIES};
 use crate::launch::LaunchDefaults;
 
 mod antigravity;
@@ -130,14 +130,7 @@ fn infer_for_model_with(
     if trimmed.is_empty() {
         return None;
     }
-    if super::agents::admit_for(
-        "claude",
-        &super::agents::CLAUDE_FAMILIES,
-        trimmed,
-        defaults,
-        policy,
-    )
-    .is_ok()
+    if super::agents::admit_for("claude", &CLAUDE_FAMILIES, trimmed, defaults, policy).is_ok()
         && is_claude_model_name(trimmed, defaults)
     {
         return Some(&CLAUDE);
@@ -166,10 +159,7 @@ fn infer_for_model_with(
 fn is_claude_model_name(model: &str, defaults: &LaunchDefaults) -> bool {
     let resolved = defaults.alias(Some(model.to_owned())).unwrap_or_default();
     let lower = resolved.to_ascii_lowercase();
-    lower.starts_with("claude-")
-        || super::agents::CLAUDE_FAMILIES
-            .iter()
-            .any(|family| *family == lower)
+    lower.starts_with("claude-") || CLAUDE_FAMILIES.iter().any(|family| *family == lower)
 }
 
 fn default_for_environment(path_env: Option<&str>) -> &'static dyn SwitchboardHarness {

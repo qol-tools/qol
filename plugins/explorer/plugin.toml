@@ -4,7 +4,7 @@ uid = "2f4c2ef3-2e20-4be6-8c5f-183d28fbc59d"
 name = "Explorer"
 icon = "explorer"
 description = "Browse and pick files from the keyboard"
-version = "0.48.3"
+version = "0.53.0"
 author = "KMRH47"
 platforms = ["linux"]
 
@@ -16,8 +16,10 @@ view_size = "core"
 show_hidden = "core"
 sort_by = "core"
 sort_descending = "core"
+resume_last_folder = "core"
 pins = "device"
 title_bar = "os"
+keep_ready = "device"
 
 [runtime]
 command = "qol-explorer"
@@ -33,11 +35,18 @@ picture = "gear"
 args = ["settings"]
 
 [capabilities]
+gpui = true
 doctor = true
 
 [menu]
 label = "Explorer"
 items = []
+
+[daemon]
+enabled = true
+inherit_listener = true
+command = "qol-explorer"
+socket = "/tmp/qol-explorer.sock"
 
 [[shortcuts]]
 id = "open"
@@ -48,6 +57,10 @@ app_window = true
 
 [[default_for]]
 role = "folder.open"
+action = "open"
+
+[[default_for]]
+role = "slot.file_manager"
 action = "open"
 
 [[dependencies.binaries]]

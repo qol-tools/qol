@@ -18,6 +18,7 @@ pub(crate) struct Meter {
     listening: Listening,
     _system_tap: Option<SystemTap>,
     borrowed_microphone: Option<ObjectId>,
+    includes_volume: bool,
     peaks: Box<Peaks>,
 }
 
@@ -34,11 +35,11 @@ impl Meter {
                             .to_owned(),
                     ));
                 }
-                Self::listen(device, id, None, bluetooth.then_some(id))
+                Self::listen(device, id, None, bluetooth.then_some(id), true)
             }
             Direction::Output => {
                 let system_tap = SystemTap::create()?;
-                Self::listen(device, system_tap.device(), Some(system_tap), None)
+                Self::listen(device, system_tap.device(), Some(system_tap), None, false)
             }
         }
     }
@@ -48,6 +49,7 @@ impl Meter {
         source: ObjectId,
         system_tap: Option<SystemTap>,
         borrowed_microphone: Option<ObjectId>,
+        includes_volume: bool,
     ) -> Result<Self, AudioError> {
         io::require_float_samples(source, Direction::Input)?;
         let peaks = Box::new(Peaks::new(window_size(sample_rate(source))));
@@ -58,6 +60,7 @@ impl Meter {
             listening,
             _system_tap: system_tap,
             borrowed_microphone,
+            includes_volume,
             peaks,
         })
     }
@@ -80,9 +83,18 @@ impl Meter {
     }
 
     pub(crate) fn peak_before_volume(&self, percent: u32) -> f32 {
-        let _ = percent;
-        self.peak()
+        before_volume(self.peak(), percent, self.includes_volume)
     }
+}
+
+fn before_volume(peak: f32, percent: u32, includes_volume: bool) -> f32 {
+    if !includes_volume {
+        return peak;
+    }
+    if percent == 0 {
+        return 0.0;
+    }
+    (peak * 100.0 / percent as f32).min(1.0)
 }
 
 fn another_app_records(device: ObjectId) -> bool {
@@ -250,6 +262,17 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn the_microphone_level_is_shown_once_at_its_input_volume() {
+        let shown =
+            |peak: f32, percent: u32| before_volume(peak, percent, true) * percent as f32 / 100.0;
+        assert!((shown(0.3, 50) - 0.3).abs() < 1e-6);
+        assert!((shown(0.3, 100) - 0.3).abs() < 1e-6);
+        assert!((shown(0.8, 40) - 0.4).abs() < 1e-6);
+        assert_eq!(before_volume(0.3, 0, true), 0.0);
+        assert_eq!(before_volume(0.3, 50, false), 0.3);
     }
 
     #[test]

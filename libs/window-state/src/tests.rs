@@ -50,6 +50,8 @@ fn saved(monitor: MonitorRef, bounds_on_monitor: WindowRect) -> WindowState {
             page: Some("__core-updates".into()),
         }),
         user_sized: false,
+        mode: WindowMode::Windowed,
+        view: None,
     }
 }
 
@@ -296,4 +298,96 @@ fn a_state_saved_before_user_sizing_existed_loads_as_not_user_sized() {
     json.as_object_mut().unwrap().remove("user_sized");
     let state: WindowState = serde_json::from_value(json).unwrap();
     assert!(!state.user_sized);
+}
+
+#[test]
+fn a_version_one_file_loads_as_windowed_without_view_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = WindowStateStore::new(dir.path());
+    let mut json = serde_json::to_value(saved(
+        reference("left", "DP-1", area(0.0, 0.0, 1920.0, 1080.0)),
+        rect(80.0, 100.0, 400.0, 300.0),
+    ))
+    .unwrap();
+    let object = json.as_object_mut().unwrap();
+    object.insert("version".into(), 1.into());
+    object.remove("mode");
+    object.remove("view");
+    std::fs::write(dir.path().join("settings.json"), json.to_string()).unwrap();
+    let loaded = store.load("settings").unwrap();
+    assert_eq!(loaded.version, SCHEMA_VERSION);
+    assert_eq!(loaded.mode, WindowMode::Windowed);
+    assert_eq!(loaded.view, None);
+    assert_eq!(loaded.bounds_on_monitor, rect(80.0, 100.0, 400.0, 300.0));
+}
+
+#[test]
+fn other_versions_are_rejected_and_saving_writes_the_current_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = WindowStateStore::new(dir.path());
+    let mut state = saved(
+        reference("left", "DP-1", area(0.0, 0.0, 1920.0, 1080.0)),
+        rect(0.0, 0.0, 10.0, 10.0),
+    );
+    for version in [0, 3] {
+        state.version = version;
+        std::fs::write(
+            dir.path().join("settings.json"),
+            serde_json::to_vec(&state).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(store.load("settings"), None, "{version}");
+    }
+    state.version = 1;
+    store.save(&state).unwrap();
+    let written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("settings.json")).unwrap()).unwrap();
+    assert_eq!(written["version"], SCHEMA_VERSION);
+}
+
+#[test]
+fn mode_and_view_round_trip_through_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = WindowStateStore::new(dir.path());
+    let state = WindowState {
+        mode: WindowMode::Maximized,
+        view: Some(serde_json::json!({"tab": 3, "filter": "png"})),
+        ..saved(
+            reference("left", "DP-1", area(0.0, 0.0, 1920.0, 1080.0)),
+            rect(80.0, 100.0, 400.0, 300.0),
+        )
+    };
+    store.save(&state).unwrap();
+    assert_eq!(store.load("settings"), Some(state));
+    let fullscreen = serde_json::to_value(WindowMode::Fullscreen).unwrap();
+    assert_eq!(fullscreen, serde_json::json!("fullscreen"));
+}
+
+#[test]
+fn an_unknown_future_field_is_ignored() {
+    let mut json = serde_json::to_value(saved(
+        reference("left", "DP-1", area(0.0, 0.0, 1920.0, 1080.0)),
+        rect(80.0, 100.0, 400.0, 300.0),
+    ))
+    .unwrap();
+    json.as_object_mut()
+        .unwrap()
+        .insert("from_the_future".into(), serde_json::json!({"a": 1}));
+    let state: WindowState = serde_json::from_value(json).unwrap();
+    assert_eq!(state.key, "settings");
+}
+
+#[test]
+fn saved_monitor_finds_only_a_connected_monitor() {
+    let monitors = layout();
+    let connected = saved(
+        reference("old-edid", "HDMI-1", area(1920.0, 0.0, 2560.0, 1440.0)),
+        rect(80.0, 100.0, 400.0, 300.0),
+    );
+    assert_eq!(saved_monitor(&connected, &monitors).unwrap().id, "right");
+    let gone = saved(
+        reference("gone", "DP-3", area(4480.0, 0.0, 1920.0, 1080.0)),
+        rect(80.0, 100.0, 400.0, 300.0),
+    );
+    assert!(saved_monitor(&gone, &monitors).is_none());
 }

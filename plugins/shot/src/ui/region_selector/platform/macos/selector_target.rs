@@ -178,7 +178,7 @@ struct CfGuard(*const c_void);
 
 impl CfGuard {
     fn new(value: *const c_void) -> Option<Self> {
-        (!value.is_null()).then_some(Self(value))
+        (!value.is_null()).then(|| Self(value))
     }
 
     fn as_ptr(&self) -> *const c_void {

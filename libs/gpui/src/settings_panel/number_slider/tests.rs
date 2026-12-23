@@ -1,8 +1,8 @@
 use super::super::components::SLIDER_WIDTH;
 use super::numbers::SCRUB_SLOP;
 use super::{
-    number_key, shown_value, stop_number, stop_reading, NumberEdit, NumberKey, NumberRelease,
-    NumberSlider, NumberSpec, Scrub,
+    edit_key, number_key, shown_value, stop_number, stop_reading, CompactSlider, EditAnswer,
+    NumberEdit, NumberKey, NumberRelease, NumberSlider, NumberSpec, Scrub, SliderKey,
 };
 
 const HOLD: NumberSpec = NumberSpec {
@@ -186,6 +186,7 @@ fn keys_map_to_number_keys() {
         ("escape", None, false, Some(NumberKey::Restore)),
         ("esc", None, false, Some(NumberKey::Restore)),
         ("backspace", None, false, Some(NumberKey::Erase)),
+        ("delete", None, false, Some(NumberKey::Erase)),
         ("5", Some("5"), false, Some(typed("5"))),
         (".", Some("."), false, Some(typed("."))),
         ("up", None, false, None),
@@ -264,7 +265,7 @@ fn a_shift_drag_pulls_four_times_from_where_it_started() {
             "key {key} fraction {fraction} coarse {coarse}"
         );
     }
-    assert_eq!(slider.drag_start(), Some(&(1, 1000.0)));
+    assert_eq!(slider.drag_start, Some((1, 1000.0)));
     assert_eq!(slider.take_drag_start(), Some((1, 1000.0)));
     assert_eq!(slider.take_drag_start(), None);
 }
@@ -305,7 +306,7 @@ fn a_host_drag_scrubs_from_the_pressed_value_and_follows_it() {
     assert_eq!(slider.drag(4, 0.75, false, &HOLD), None, "no press");
     slider.press(0.5);
     assert_eq!(slider.drag(4, near, false, &HOLD), None, "inside the slop");
-    assert_eq!(slider.drag_start(), None);
+    assert_eq!(slider.drag_start, None);
     let cases = [
         (0.75, false, Scrub::Began, 2250.0, 0.75),
         (0.3, true, Scrub::Moving, 600.0, 0.2),
@@ -319,7 +320,7 @@ fn a_host_drag_scrubs_from_the_pressed_value_and_follows_it() {
             "fraction {fraction} coarse {coarse}"
         );
         assert_eq!(slider.scrub, Some(follows), "fraction {fraction}");
-        assert_eq!(slider.drag_start(), Some(&(4, HOLD.value)));
+        assert_eq!(slider.drag_start, Some((4, HOLD.value)));
     }
     let open = NumberSpec {
         value: 4.0,
@@ -388,4 +389,205 @@ fn a_stop_number_spans_every_stop_one_step_apart() {
             step: Some(1.0),
         }
     );
+}
+
+#[test]
+fn an_open_edit_answers_every_key_once() {
+    let cases: [(&str, Option<&str>, EditAnswer); 6] = [
+        ("2", Some("2"), EditAnswer::Typing { changed: true }),
+        ("a", Some("a"), EditAnswer::Typing { changed: false }),
+        ("right", None, EditAnswer::Typing { changed: true }),
+        ("enter", None, EditAnswer::Apply(Some(1000.0))),
+        ("escape", None, EditAnswer::Restore),
+        ("tab", None, EditAnswer::Leave(Some(1000.0))),
+    ];
+    for (key, key_char, expected) in cases {
+        let mut edit = NumberEdit::begin(HOLD.value);
+        assert_eq!(
+            edit_key(&mut edit, key, key_char, false, &HOLD),
+            expected,
+            "{key}"
+        );
+    }
+    let mut edit = NumberEdit::begin(HOLD.value);
+    edit_key(&mut edit, "right", None, false, &HOLD);
+    assert_eq!(
+        edit_key(&mut edit, "enter", None, false, &HOLD),
+        EditAnswer::Apply(Some(1050.0))
+    );
+}
+
+fn opened(at: usize) -> CompactSlider<usize> {
+    let mut slider = CompactSlider::default();
+    slider.begin(at, &HOLD);
+    slider
+}
+
+fn pressed(slider: &mut CompactSlider<usize>, at: usize, keys: &[&str]) -> SliderKey {
+    let mut answer = SliderKey {
+        held: false,
+        commit: None,
+    };
+    for key in keys {
+        let key_char = (key.chars().count() == 1).then_some(*key);
+        answer = slider.key(&at, key, key_char, false, &HOLD);
+    }
+    answer
+}
+
+#[test]
+fn a_compact_entry_answers_its_keys_and_passes_the_rest() {
+    let held = |commit| SliderKey { held: true, commit };
+    let left = |commit| SliderKey {
+        held: false,
+        commit,
+    };
+    let cases: [(&[&str], SliderKey, bool); 11] = [
+        (&["7"], held(None), true),
+        (&["right"], held(None), true),
+        (&["x"], held(None), true),
+        (&["enter"], held(Some(1000.0)), false),
+        (&["right", "enter"], held(Some(1050.0)), false),
+        (&["1", "5", "0", "0", "enter"], held(Some(1500.0)), false),
+        (&["1", "5", "escape"], held(None), false),
+        (&["backspace", "enter"], held(None), false),
+        (&["delete"], held(None), true),
+        (&["2", "5", "tab"], left(Some(50.0)), false),
+        (&["end", "up"], left(Some(3000.0)), false),
+    ];
+    for (keys, answer, open) in cases {
+        let mut slider = opened(1);
+        assert_eq!(pressed(&mut slider, 1, keys), answer, "{keys:?}");
+        assert_eq!(slider.editing(&1), open, "{keys:?}");
+    }
+}
+
+#[test]
+fn a_compact_entry_belongs_to_the_target_it_opened_on() {
+    let passed = SliderKey {
+        held: false,
+        commit: None,
+    };
+    let mut idle = CompactSlider::<usize>::default();
+    assert_eq!(pressed(&mut idle, 1, &["enter"]), passed);
+    assert_eq!(idle.commit(&1, &HOLD), None);
+    let mut moved = opened(1);
+    assert!(!moved.editing(&2));
+    assert_eq!(pressed(&mut moved, 2, &["7"]), passed);
+    assert!(
+        !moved.editing(&1),
+        "a key for another target drops the entry"
+    );
+    let mut stale = opened(1);
+    pressed(&mut stale, 1, &["right"]);
+    assert_eq!(stale.commit(&2, &HOLD), None);
+    assert!(!stale.editing(&1));
+    let mut kept = opened(1);
+    pressed(&mut kept, 1, &["right"]);
+    assert_eq!(kept.commit(&1, &HOLD), Some(1050.0));
+    assert!(!kept.editing(&1));
+}
+
+#[test]
+fn a_compact_key_glows_only_when_the_preview_moves() {
+    let cases = [
+        ("7", true),
+        ("right", true),
+        ("home", true),
+        ("end", true),
+        ("x", false),
+        ("enter", false),
+        ("escape", false),
+        ("tab", false),
+    ];
+    for (key, glows) in cases {
+        let mut slider = opened(1);
+        pressed(&mut slider, 1, &[key]);
+        assert_eq!(slider.glow.get().is_some(), glows, "{key}");
+        assert_eq!(slider.slider.glowing(&()), glows, "{key}");
+    }
+    let mut cancelled = opened(1);
+    pressed(&mut cancelled, 1, &["7"]);
+    cancelled.cancel();
+    assert_eq!(cancelled.glow.get(), None);
+    assert!(!cancelled.slider.glowing(&()));
+    assert!(!cancelled.editing(&1));
+}
+
+#[test]
+fn a_click_release_begins_typing_only_when_typing_is_on() {
+    let far = 0.5 + (SCRUB_SLOP + 1.0) / SLIDER_WIDTH;
+    let cases = [
+        (true, false, None, true),
+        (false, false, None, false),
+        (true, true, Some(1600.0), false),
+        (false, true, Some(1600.0), false),
+    ];
+    for (typing, scrubbed, commit, begins) in cases {
+        let mut slider = CompactSlider::<usize>::default();
+        slider.slider.press(0.5);
+        if scrubbed {
+            slider.scrub(far, false, &HOLD);
+        }
+        assert_eq!(
+            slider.release(3, &HOLD, typing),
+            commit,
+            "typing {typing} scrubbed {scrubbed}"
+        );
+        assert_eq!(
+            slider.editing(&3),
+            begins,
+            "typing {typing} scrubbed {scrubbed}"
+        );
+        assert_eq!(slider.preview(), None);
+    }
+    let mut typed = opened(3);
+    pressed(&mut typed, 3, &["right"]);
+    typed.slider.press(0.5);
+    assert_eq!(typed.release(3, &HOLD, true), None);
+    assert_eq!(
+        typed.commit(&3, &HOLD),
+        Some(1050.0),
+        "a click on an open entry keeps what was typed"
+    );
+    let mut other = opened(3);
+    pressed(&mut other, 3, &["right"]);
+    other.slider.press(0.5);
+    other.release(4, &HOLD, true);
+    assert_eq!(
+        other.commit(&4, &HOLD),
+        Some(1000.0),
+        "a click for another target opens its own entry"
+    );
+}
+
+#[test]
+fn a_compact_scrub_previews_then_commits_on_release() {
+    let near = 0.5 + (SCRUB_SLOP - 1.0) / SLIDER_WIDTH;
+    let far = 0.5 + (SCRUB_SLOP + 1.0) / SLIDER_WIDTH;
+    let mut slider = opened(2);
+    assert_eq!(slider.scrub(far, false, &HOLD), None, "no press");
+    slider.slider.press(0.5);
+    assert_eq!(slider.scrub(near, false, &HOLD), None, "inside the slop");
+    assert_eq!(slider.preview(), None);
+    assert!(slider.editing(&2), "a press alone keeps the entry");
+    let cases = [
+        (far, false, 1600.0),
+        (0.3, true, 600.0),
+        (1.0, false, 3000.0),
+        (0.75, false, 2250.0),
+    ];
+    for (fraction, coarse, value) in cases {
+        assert_eq!(
+            slider.scrub(fraction, coarse, &HOLD),
+            Some(value),
+            "fraction {fraction} coarse {coarse}"
+        );
+        assert_eq!(slider.preview(), Some(value), "fraction {fraction}");
+        assert!(!slider.editing(&2), "a scrub drops the entry");
+    }
+    assert_eq!(slider.release(2, &HOLD, true), Some(2250.0));
+    assert_eq!(slider.preview(), None);
+    assert!(!slider.editing(&2), "a scrub release never begins typing");
+    assert_eq!(slider.slider.drag_start, None);
 }

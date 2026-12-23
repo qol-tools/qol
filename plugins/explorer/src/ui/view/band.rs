@@ -94,7 +94,9 @@ pub(super) fn render(
         let Some(folder) = paths.get(index).cloned() else {
             return;
         };
-        let _ = on_crumb.update(cx, |view, cx| view.navigate(folder, cx));
+        let _ = on_crumb.update(cx, |view, cx| {
+            view.navigate(folder, crate::activity::Via::Crumb, cx)
+        });
     })
     .on_edit(move |_window, cx| {
         if edit_gesture.borrow().is_moving() {

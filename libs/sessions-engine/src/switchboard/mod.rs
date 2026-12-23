@@ -48,7 +48,7 @@ use super::spawn::{
 };
 
 pub const SWITCHBOARD_KEY: &str = "switchboard";
-pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
+pub const DEFAULT_MODEL: &str = "sonnet";
 pub const DEFAULT_EFFORT: &str = "medium";
 pub const HERE_TAKEN_EXIT: u8 = 3;
 const SWITCHBOARD_SURFACE: &str = "tab";
@@ -1342,6 +1342,7 @@ mod tests {
             "The model, effort, folder and tokens show only there, never on the fork lines.",
             "such as /model haiku max, or /effort and a level",
             "or a full model id that sessions.toml admits, such as /model claude-opus-5-5",
+            "A fork whose model you did not pick runs the newest version of its model",
             "Opening a fork the agent list no longer holds sends it one short message to start its hold",
             "is logged as a row in the chat, which the model never reads",
             "files a merged result on the fork board without waking the fork",

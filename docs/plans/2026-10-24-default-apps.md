@@ -30,6 +30,7 @@ A role is one job, named the same on every OS. Business code, the settings page 
 | `slot.screenshot` | slot | shot |
 | `slot.clipboard_history` | slot | clipboard |
 | `slot.dictation` | slot | voice |
+| `slot.file_manager` | slot | explorer |
 | `slot.window_snap` | slot | window-actions |
 | `slot.tray_applet` | additive | bluetooth, sound |
 | `slot.lock` | route only | none; qol's key calls the host lock |
@@ -64,6 +65,7 @@ To be confirmed by the live probe; `I` marks a cell that needs a guest test firs
 | `slot.screenshot` | Silent (media-keys) | Silent (PrtSc toggle `I`, Win+Shift+S hook only) | Silent (symbolic hotkeys 28 to 31, 184) |
 | `slot.clipboard_history` | Silent (no host tool) | Silent via the hook (Win+V) | Silent (no host key) |
 | `slot.dictation` | Silent (no host tool) | Silent via the hook (Win+H) | `I` (preference key not found) |
+| `slot.file_manager` | Silent (media-keys `home`, Super+E only; XF86Explorer stays) | Not researched (Win+E) | Not researched |
 | `slot.window_snap` | Silent (wm keybindings, exists) | Silent via the hook (FancyZones precedent) | `I` on 15+ |
 
 Other desktops: GNOME (mutter and media-keys schemas) is verified; KDE (kglobalaccel) and XFCE (xfconf) are partly forum-sourced.
@@ -164,7 +166,7 @@ Moving dconf and spices into `slot/backends/` waits until a second consumer need
 
 1. All plugins, Linux Cinnamon working end to end:
    - `libs/host-defaults` with roles, reports, the claim ledger and every OS answering honestly. Windows and macOS report every role `Impossible("not built on <OS> yet")` until their steps land; fallback reports `Impossible("unsupported OS")`.
-   - `[[default_for]]` in the manifests of explorer (`folder.open`), launcher (`slot.launcher`), alt-tab (`slot.window_switcher`), shot (`slot.screenshot`), clipboard (`slot.clipboard_history`) and voice (`slot.dictation`).
+   - `[[default_for]]` in the manifests of explorer (`folder.open`, then its companion `slot.file_manager`), launcher (`slot.launcher`), alt-tab (`slot.window_switcher`), shot (`slot.screenshot`), clipboard (`slot.clipboard_history`) and voice (`slot.dictation`).
    - window-actions waits: the host's snap keys map to several of its actions, and `[[default_for]]` names one action per role.
    - The generated row on every one of those plugin pages, `qol-tray defaults`, the doctor check and crash replay at start.
    - Linux `folder.open` through `mimeapps.list` and `qol-open.desktop`; Linux slots through the hotkey layer plus the existing takeover.

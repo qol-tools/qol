@@ -14,12 +14,6 @@ pub enum ShotAction {
 }
 
 impl ShotAction {
-    pub const ALL: &'static [ShotAction] = &[
-        ShotAction::Copy,
-        ShotAction::CopyPath,
-        ShotAction::OpenFolder,
-    ];
-
     pub fn perform(self, path: &Path) -> Result<()> {
         match self {
             ShotAction::Copy => platform::copy_image_to_clipboard(path),

@@ -1,4 +1,4 @@
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::time::Duration;
 
@@ -78,6 +78,45 @@ impl Client {
         let raw = String::from_utf8(raw)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         parse_response(&raw)
+    }
+
+    pub fn stream_events(
+        &self,
+        path: &str,
+        on_open: impl FnOnce(),
+        mut on_data: impl FnMut(&str) -> bool,
+    ) -> io::Result<()> {
+        let request = self.build_request(Method::Get, path, "", "keep-alive")?;
+        let mut stream = self.connect()?;
+        stream.write_all(request.as_bytes())?;
+        let mut reader = BufReader::new(stream);
+        let chunked = read_event_stream_head(&mut reader)?;
+        on_open();
+        let mut body: Box<dyn BufRead> = if chunked {
+            Box::new(BufReader::new(Dechunked::new(reader)))
+        } else {
+            Box::new(reader)
+        };
+        let mut data = String::new();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if body.read_line(&mut line)? == 0 {
+                return Ok(());
+            }
+            let line = line.trim_end_matches(['\r', '\n']);
+            if line.is_empty() {
+                if !data.is_empty() && !on_data(&data) {
+                    return Ok(());
+                }
+                data.clear();
+            } else if let Some(value) = line.strip_prefix("data:") {
+                if !data.is_empty() {
+                    data.push('\n');
+                }
+                data.push_str(value.strip_prefix(' ').unwrap_or(value));
+            }
+        }
     }
 
     fn connect(&self) -> io::Result<TcpStream> {
@@ -285,6 +324,96 @@ pub fn stream_token(token: &str, port: u16) -> Option<String> {
     Some(hex(&mac.finalize().into_bytes()))
 }
 
+fn read_event_stream_head(reader: &mut impl BufRead) -> io::Result<bool> {
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let status = line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid HTTP status line"))?;
+    let mut chunked = false;
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "local HTTP connection closed before the event stream headers ended",
+            ));
+        }
+        let header = line.trim_end_matches(['\r', '\n']);
+        if header.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            chunked |= name.trim().eq_ignore_ascii_case("transfer-encoding")
+                && value.to_ascii_lowercase().contains("chunked");
+        }
+    }
+    if status != 200 {
+        return Err(io::Error::other(format!(
+            "the event stream answered HTTP {status}"
+        )));
+    }
+    Ok(chunked)
+}
+
+struct Dechunked<R> {
+    inner: R,
+    left: usize,
+    done: bool,
+}
+
+impl<R: BufRead> Dechunked<R> {
+    fn new(inner: R) -> Self {
+        Self {
+            inner,
+            left: 0,
+            done: false,
+        }
+    }
+
+    fn next_chunk(&mut self) -> io::Result<()> {
+        let mut size = String::new();
+        loop {
+            size.clear();
+            if self.inner.read_line(&mut size)? == 0 {
+                self.done = true;
+                return Ok(());
+            }
+            if !size.trim().is_empty() {
+                break;
+            }
+        }
+        let digits = size.trim().split(';').next().unwrap_or_default();
+        self.left = usize::from_str_radix(digits, 16)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid HTTP chunk size"))?;
+        self.done = self.left == 0;
+        Ok(())
+    }
+}
+
+impl<R: BufRead> Read for Dechunked<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.left == 0 && !self.done {
+            self.next_chunk()?;
+        }
+        if self.done || buf.is_empty() {
+            return Ok(0);
+        }
+        let wanted = buf.len().min(self.left);
+        let read = self.inner.read(&mut buf[..wanted])?;
+        if read == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "local HTTP connection closed inside a chunk",
+            ));
+        }
+        self.left -= read;
+        Ok(read)
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -319,6 +448,72 @@ fn parse_response(raw: &str) -> io::Result<Response> {
 mod tests {
     use super::is_stale_connection;
     use std::io;
+
+    #[test]
+    fn an_event_stream_yields_each_data_block_across_chunks() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).unwrap();
+            let events = ": keep-alive\n\ndata: {\"a\":1}\n\ndata: line one\ndata: line two\n\n";
+            let (first, second) = events.split_at(20);
+            let body = format!(
+                "{:x}\r\n{first}\r\n{:x}\r\n{second}\r\n0\r\n\r\n",
+                first.len(),
+                second.len()
+            );
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{body}"
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+        });
+        let mut opened = false;
+        let mut seen = Vec::new();
+        super::Client::new(port, "token")
+            .stream_events(
+                qol_conventions::api_routes::EVENTS,
+                || opened = true,
+                |data| {
+                    seen.push(data.to_string());
+                    true
+                },
+            )
+            .unwrap();
+        server.join().unwrap();
+        assert!(opened);
+        assert_eq!(seen, ["{\"a\":1}", "line one\nline two"]);
+    }
+
+    #[test]
+    fn an_event_stream_refused_by_the_server_is_an_error() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).unwrap();
+            socket
+                .write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n")
+                .unwrap();
+        });
+        let mut opened = false;
+        let result = super::Client::new(port, "token").stream_events(
+            qol_conventions::api_routes::EVENTS,
+            || opened = true,
+            |_| true,
+        );
+        server.join().unwrap();
+        assert!(result.is_err());
+        assert!(!opened);
+    }
 
     /// A kept-alive socket closed under us is retried on a fresh connection.
     /// A timeout is not: retrying would pay the budget twice and issue a

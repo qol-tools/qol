@@ -24,6 +24,9 @@ pub(super) const IS_HIDDEN: [u8; 4] = *b"hidn";
 pub(super) const IS_RUNNING_SOMEWHERE: [u8; 4] = *b"gone";
 pub(super) const RELATED_DEVICES: [u8; 4] = *b"akin";
 pub(super) const VIRTUAL_MAIN_VOLUME: [u8; 4] = *b"vmvc";
+pub(super) const VOLUME_SCALAR: [u8; 4] = *b"volm";
+pub(super) const SERVICE_RESTARTED: [u8; 4] = *b"srst";
+const RUN_LOOP: [u8; 4] = *b"rnlp";
 pub(super) const MUTE: [u8; 4] = *b"mute";
 pub(super) const NOMINAL_SAMPLE_RATE: [u8; 4] = *b"nsrt";
 pub(super) const VIRTUAL_FORMAT: [u8; 4] = *b"sfmt";
@@ -35,14 +38,39 @@ pub(super) const PROCESS_IS_RUNNING_INPUT: [u8; 4] = *b"piri";
 const GLOBAL_SCOPE: [u8; 4] = *b"glob";
 const INPUT_SCOPE: [u8; 4] = *b"inpt";
 const OUTPUT_SCOPE: [u8; 4] = *b"outp";
-const MAIN_ELEMENT: u32 = 0;
+pub(super) const MAIN_ELEMENT: u32 = 0;
 const ID_SIZE: usize = std::mem::size_of::<ObjectId>();
 
 #[repr(C)]
-struct Address {
+pub(super) struct Address {
     selector: u32,
     scope: u32,
     element: u32,
+}
+
+pub(super) type ListenerProc =
+    unsafe extern "C" fn(ObjectId, u32, *const Address, *mut c_void) -> i32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Heard {
+    pub(super) object: ObjectId,
+    pub(super) selector: [u8; 4],
+    pub(super) direction: Option<Direction>,
+}
+
+impl Address {
+    fn heard(&self, object: ObjectId) -> Heard {
+        let direction = match self.scope.to_be_bytes() {
+            OUTPUT_SCOPE => Some(Direction::Output),
+            INPUT_SCOPE => Some(Direction::Input),
+            _ => None,
+        };
+        Heard {
+            object,
+            selector: self.selector.to_be_bytes(),
+            direction,
+        }
+    }
 }
 
 #[link(name = "CoreAudio", kind = "framework")]
@@ -62,6 +90,18 @@ extern "C" {
         qualifier: *const c_void,
         size: *mut u32,
         data: *mut c_void,
+    ) -> i32;
+    fn AudioObjectAddPropertyListener(
+        object: ObjectId,
+        address: *const Address,
+        listener: ListenerProc,
+        client: *mut c_void,
+    ) -> i32;
+    fn AudioObjectRemovePropertyListener(
+        object: ObjectId,
+        address: *const Address,
+        listener: ListenerProc,
+        client: *mut c_void,
     ) -> i32;
     fn AudioObjectSetPropertyData(
         object: ObjectId,
@@ -105,10 +145,14 @@ impl Property {
     }
 
     fn address(self) -> Address {
+        self.address_on(MAIN_ELEMENT)
+    }
+
+    fn address_on(self, element: u32) -> Address {
         Address {
             selector: u32::from_be_bytes(self.selector),
             scope: u32::from_be_bytes(self.scope),
-            element: MAIN_ELEMENT,
+            element,
         }
     }
 
@@ -136,6 +180,57 @@ pub(super) fn status_text(status: i32) -> String {
 pub(super) fn has(object: ObjectId, property: Property) -> bool {
     let address = property.address();
     unsafe { AudioObjectHasProperty(object, &address) != 0 }
+}
+
+pub(super) fn has_on(object: ObjectId, property: Property, element: u32) -> bool {
+    let address = property.address_on(element);
+    unsafe { AudioObjectHasProperty(object, &address) != 0 }
+}
+
+pub(super) fn add_listener(
+    object: ObjectId,
+    property: Property,
+    element: u32,
+    listener: ListenerProc,
+    client: *mut c_void,
+) -> Result<(), AudioError> {
+    let address = property.address_on(element);
+    let status = unsafe { AudioObjectAddPropertyListener(object, &address, listener, client) };
+    if status != 0 {
+        return Err(property.refused(object, status));
+    }
+    Ok(())
+}
+
+pub(super) fn remove_listener(
+    object: ObjectId,
+    property: Property,
+    element: u32,
+    listener: ListenerProc,
+    client: *mut c_void,
+) {
+    let address = property.address_on(element);
+    unsafe {
+        AudioObjectRemovePropertyListener(object, &address, listener, client);
+    }
+}
+
+pub(super) unsafe fn heard(object: ObjectId, count: u32, addresses: *const Address) -> Vec<Heard> {
+    if addresses.is_null() {
+        return Vec::new();
+    }
+    unsafe { std::slice::from_raw_parts(addresses, count as usize) }
+        .iter()
+        .map(|address| address.heard(object))
+        .collect()
+}
+
+pub(super) fn notify_on_own_thread() -> Result<(), AudioError> {
+    write_from(
+        SYSTEM,
+        Property::global(RUN_LOOP),
+        std::ptr::null::<c_void>(),
+    )
 }
 
 pub(super) fn read_into<T: Copy>(
@@ -252,6 +347,33 @@ mod tests {
         assert_eq!(status_text(i32::from_be_bytes(*b"who?")), "'who?'");
         assert_eq!(status_text(i32::from_be_bytes(*b"nope")), "'nope'");
         assert_eq!(status_text(-50), "status -50");
+    }
+
+    #[test]
+    fn a_heard_address_names_its_selector_and_direction() {
+        let cases = [
+            (
+                Property::scoped(VIRTUAL_MAIN_VOLUME, Direction::Output).address_on(MAIN_ELEMENT),
+                VIRTUAL_MAIN_VOLUME,
+                Some(Direction::Output),
+            ),
+            (
+                Property::scoped(MUTE, Direction::Input).address_on(1),
+                MUTE,
+                Some(Direction::Input),
+            ),
+            (
+                Property::default_device(Direction::Output).address(),
+                DEFAULT_OUTPUT,
+                None,
+            ),
+        ];
+        for (address, selector, direction) in cases {
+            let heard = address.heard(7);
+            assert_eq!(heard.object, 7);
+            assert_eq!(heard.selector, selector);
+            assert_eq!(heard.direction, direction);
+        }
     }
 
     #[test]

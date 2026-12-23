@@ -57,6 +57,31 @@ impl Report {
             lifetimes: Vec::new(),
         }
     }
+
+    pub fn admits(&self, lifetime: Lifetime) -> bool {
+        self.state == State::Silent && self.lifetimes.contains(&lifetime)
+    }
+
+    pub fn with_companions(
+        mut self,
+        lifetime: Lifetime,
+        companions: &[(Report, Lifetime)],
+    ) -> Self {
+        for (companion, companion_lifetime) in companions {
+            if companion.triggers.is_empty() || !companion.admits(*companion_lifetime) {
+                continue;
+            }
+            self.triggers.extend(companion.triggers.iter().cloned());
+            if *companion_lifetime != lifetime {
+                self.kept.push(format!(
+                    "{} {}.",
+                    companion.triggers.join(", "),
+                    lifetime_clause(*companion_lifetime)
+                ));
+            }
+        }
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,11 +168,16 @@ fn unsupported_lifetime(lifetime: Lifetime) -> &'static str {
     }
 }
 
-fn lifetime_sentence(lifetime: Lifetime) -> &'static str {
+fn lifetime_clause(lifetime: Lifetime) -> &'static str {
     match lifetime {
-        Lifetime::PortableSession => "Goes back when qol stops.",
-        Lifetime::ResidentPolicy => "Stays while qol is off.",
+        Lifetime::PortableSession => "goes back when qol stops",
+        Lifetime::ResidentPolicy => "stays while qol is off",
     }
+}
+
+fn lifetime_sentence(lifetime: Lifetime) -> String {
+    let (first, rest) = lifetime_clause(lifetime).split_at(1);
+    format!("{}{rest}.", first.to_ascii_uppercase())
 }
 
 fn description(report: &Report, lifetime: Lifetime) -> String {
@@ -159,7 +189,7 @@ fn description(report: &Report, lifetime: Lifetime) -> String {
     if let Some(ask) = ask_text(&report.state) {
         parts.push(ask.to_string());
     }
-    parts.push(lifetime_sentence(lifetime).to_string());
+    parts.push(lifetime_sentence(lifetime));
     parts.join(" ")
 }
 
@@ -247,6 +277,12 @@ mod tests {
                 Role::SlotDictation,
                 Owner::Unreadable,
                 Some("Use instead of the system's dictation"),
+            ),
+            (
+                "unreadable file manager key",
+                Role::SlotFileManager,
+                Owner::Unreadable,
+                Some("Use instead of the system's file manager"),
             ),
             ("no host tool", Role::SlotDictation, Owner::NoHostTool, None),
         ];
@@ -414,6 +450,103 @@ mod tests {
         report.triggers.clear();
         let row = row_text(&report, false, Lifetime::PortableSession).unwrap();
         assert_eq!(row.description, "Goes back when qol stops.");
+    }
+
+    fn companion(state: State, triggers: &[&str], lifetimes: &[Lifetime]) -> Report {
+        Report {
+            role: Role::SlotFileManager,
+            state,
+            owner: named("Home folder key"),
+            triggers: triggers.iter().map(|key| (*key).to_string()).collect(),
+            kept: Vec::new(),
+            restore: Restore::Exact,
+            lifetimes: lifetimes.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_companion_the_host_admits_adds_its_keys_to_the_row() {
+        let portable = Lifetime::PortableSession;
+        let resident = Lifetime::ResidentPolicy;
+        let silent = || State::Silent;
+        let refused = || State::Impossible {
+            reason: "Wayland".to_string(),
+        };
+        let cases = [
+            (
+                "same lifetime",
+                portable,
+                vec![(companion(silent(), &["Super+E"], &[portable]), portable)],
+                "Takes over: opening folders, Super+E. Goes back when qol stops.",
+            ),
+            (
+                "the companion goes back while the row stays",
+                resident,
+                vec![(companion(silent(), &["Super+E"], &[portable]), portable)],
+                "Takes over: opening folders, Super+E. Super+E goes back when qol stops. Stays while qol is off.",
+            ),
+            (
+                "a refused companion adds nothing",
+                portable,
+                vec![(companion(refused(), &["Super+E"], &[portable]), portable)],
+                "Takes over: opening folders. Goes back when qol stops.",
+            ),
+            (
+                "a companion without its lifetime adds nothing",
+                portable,
+                vec![(companion(silent(), &["Super+E"], &[resident]), portable)],
+                "Takes over: opening folders. Goes back when qol stops.",
+            ),
+            (
+                "a companion with no keys adds nothing",
+                resident,
+                vec![(companion(silent(), &[], &[portable]), portable)],
+                "Takes over: opening folders. Stays while qol is off.",
+            ),
+            (
+                "companions keep their order",
+                portable,
+                vec![
+                    (companion(silent(), &["Super+E"], &[portable]), portable),
+                    (companion(silent(), &["Super+F"], &[portable]), portable),
+                ],
+                "Takes over: opening folders, Super+E, Super+F. Goes back when qol stops.",
+            ),
+        ];
+        for (label, lifetime, companions, expected) in cases {
+            let mut main = report(Role::FolderOpen, State::Silent, named("Nemo"));
+            main.triggers = vec!["opening folders".to_string()];
+            let merged = main.with_companions(lifetime, &companions);
+            let row = row_text(&merged, false, lifetime).expect("row");
+            assert_eq!(row.description, expected, "case: {label}");
+        }
+    }
+
+    #[test]
+    fn a_report_admits_only_a_silent_state_with_the_lifetime() {
+        let cases = [
+            (State::Silent, Lifetime::PortableSession, true),
+            (State::Silent, Lifetime::ResidentPolicy, false),
+            (
+                State::NeedsConfirmation {
+                    ask: "Confirm.".to_string(),
+                },
+                Lifetime::PortableSession,
+                false,
+            ),
+            (
+                State::Unknown {
+                    reason: "unread".to_string(),
+                },
+                Lifetime::PortableSession,
+                false,
+            ),
+        ];
+        for (state, lifetime, expected) in cases {
+            let mut report = report(Role::SlotFileManager, state.clone(), named("Tool"));
+            report.lifetimes = vec![Lifetime::PortableSession];
+            assert_eq!(report.admits(lifetime), expected, "{state:?} {lifetime:?}");
+        }
     }
 
     #[test]

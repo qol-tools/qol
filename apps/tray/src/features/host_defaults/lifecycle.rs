@@ -44,6 +44,17 @@ fn reclaim_intended_roles() {
     if intents.roles.is_empty() {
         return;
     }
+    let intents = intent::with_companions(&intents, |plugin_id, role| {
+        catalog::load_plugin(plugin_id)
+            .map(|plugin| {
+                plugin
+                    .companions_of(role)
+                    .into_iter()
+                    .map(|companion| companion.role)
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
     let host = host();
     let ledger = store::ledger().ok();
     let results = intent::reclaim(

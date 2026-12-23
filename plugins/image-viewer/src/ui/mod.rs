@@ -8,7 +8,7 @@ use std::time::Instant;
 use gpui::{px, size, App, Context, Window};
 use qol_conventions::image_viewer::{MonitorArea, OpenRequest};
 use qol_gpui::monitor::{ActiveMonitor, MonitorTracker};
-use qol_gpui::surface::{OpenedSurface, Surface, SurfaceDismisser, SurfaceKind, WindowMemory};
+use qol_gpui::surface::{window_keys, OpenedSurface, Surface, SurfaceDismisser, WindowMemory};
 use qol_gpui::window::MonitorKey;
 
 use crate::album::Album;
@@ -16,7 +16,6 @@ use crate::config::ViewerConfig;
 use view::ViewerView;
 
 const APP_NAME: &str = "Image Viewer";
-const MEMORY_KEY: &str = "image-viewer";
 const DEFAULT_SIZE: (f32, f32) = (1280.0, 800.0);
 const MIN_SIZE: (f32, f32) = (480.0, 320.0);
 const AREA_SHARE: f32 = 0.9;
@@ -116,12 +115,11 @@ impl Viewer {
         cx: &mut App,
     ) {
         let (width, height) = window_size(monitor.as_ref().map(monitor_area));
-        let surface = Surface::new(SurfaceKind::Panel)
+        let surface = Surface::panel(WindowMemory::size_and_place(window_keys::IMAGE_VIEWER))
             .app_id(crate::PLUGIN_ID)
             .title(window_title(&album.file_name()))
             .title_bar(self.config.title_bar)
             .retain_on_dismiss()
-            .remember(WindowMemory::size_and_place(MEMORY_KEY))
             .size(size(px(width), px(height)))
             .min_size(size(px(MIN_SIZE.0), px(MIN_SIZE.1)));
         let config = self.config.clone();

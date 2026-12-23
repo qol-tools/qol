@@ -23,10 +23,11 @@ use qol_gpui::popup_window::{hide_invisible, reason_scope};
 use qol_gpui::theme::{runtime_theme, ACTION_CIRCLE_GAP, RADIUS_THUMB};
 use qol_gpui::window::{
     centered_window_placement, cursor_window_placement, sync_cursor_window_layout,
-    target_monitor_key, ActiveWindows, CursorWindowPlacement, MonitorKey, ResolvedCursorPlacement,
-    WindowPlacement,
+    target_monitor_key, ActiveWindows, CursorLean, CursorWindowPlacement, MonitorKey,
+    ResolvedCursorPlacement, WindowPlacement,
 };
 use qol_gpui::window_options::PopupWindowOptions;
+use qol_runtime::CursorPos;
 
 use crate::capture::actions::ShotAction;
 use crate::capture::screenshot::{CaptureFileReady, CaptureFileStart, PreviewCapture};
@@ -381,12 +382,25 @@ fn park_ghost(title: &str, window: &mut Window, origin: Point<Pixels>) {
     qol_gpui::popup_window::restore_composite(title);
 }
 
-pub(crate) fn fresh_cursor_token(
+pub(crate) fn capture_window_token(
     tracker: &MonitorTracker,
     logical_size: Size<Pixels>,
+    area: Option<crate::Rect>,
 ) -> Result<CursorWindowPlacement, CursorAnchorError> {
-    let anchor = tracker.cursor_anchor()?;
-    Ok(cursor_window_placement(anchor, logical_size))
+    let token = cursor_window_placement(tracker.cursor_anchor()?, logical_size);
+    let lean = capture_lean(token.anchor().native_cursor(), area);
+    Ok(token.leaning(lean))
+}
+
+fn capture_lean(cursor: CursorPos, area: Option<crate::Rect>) -> CursorLean {
+    let Some(area) = area else {
+        return CursorLean::default();
+    };
+    let center = (
+        area.x as f32 + area.w as f32 / 2.0,
+        area.y as f32 + area.h as f32 / 2.0,
+    );
+    CursorLean::toward(cursor, center)
 }
 
 fn trace_preview_place(resolved: &ResolvedCursorPlacement) {
@@ -430,7 +444,7 @@ pub fn show_capture(
         content.thumb.1,
         control_count(ControlSurface::Preview),
     );
-    let token = match fresh_cursor_token(tracker, size(px(win_w), px(win_h))) {
+    let token = match capture_window_token(tracker, size(px(win_w), px(win_h)), content.area) {
         Ok(token) => token,
         Err(error) => {
             qol_runtime::probe!("SHOT_PREVIEW_PLACE", "result=anchor-failed reason={error}");
@@ -462,6 +476,7 @@ struct GhostContent {
     started_at: Instant,
     ready: bool,
     saved_completion: Option<crate::capture::completion::PreviewCompletion>,
+    area: Option<crate::Rect>,
 }
 
 impl GhostContent {
@@ -475,6 +490,7 @@ impl GhostContent {
             started_at: Instant::now(),
             ready: false,
             saved_completion: None,
+            area: None,
         }
     }
 
@@ -503,6 +519,7 @@ impl GhostContent {
             started_at: capture.started_at,
             ready: true,
             saved_completion: capture.completion,
+            area: capture.area,
         })
     }
 }
@@ -714,7 +731,7 @@ fn open_quit_window(
     let seq = PREVIEW_SEQ.fetch_add(1, Ordering::Relaxed);
     let title = format!("qol-shot-preview-{}-{seq}", std::process::id());
     let tracker = MonitorTracker::start(cx);
-    let token = match fresh_cursor_token(&tracker, size(px(win_w), px(win_h))) {
+    let token = match capture_window_token(&tracker, size(px(win_w), px(win_h)), None) {
         Ok(token) => token,
         Err(error) => {
             qol_runtime::probe!("SHOT_PREVIEW_PLACE", "result=anchor-failed reason={error}");
@@ -736,6 +753,7 @@ fn open_quit_window(
         started_at: Instant::now(),
         ready: true,
         saved_completion,
+        area: None,
     };
     let window_title = title.clone();
     let opened = cx.open_window(options, move |window, cx| {
@@ -847,6 +865,7 @@ pub struct PreviewView {
     dismiss_sub: Option<DismissSub>,
     default_copy_action: CopyCommand,
     saved_completion: Option<crate::capture::completion::PreviewCompletion>,
+    area: Option<crate::Rect>,
     action_pending: bool,
     scheduled_reveal_seq: Option<u64>,
     pending_reveal: Option<PreviewReveal>,
@@ -925,6 +944,7 @@ impl PreviewView {
             dismiss_sub: None,
             default_copy_action: crate::config::load().shortcuts.copy_command,
             saved_completion: content.saved_completion,
+            area: content.area,
             action_pending: false,
             scheduled_reveal_seq: None,
             pending_reveal: None,
@@ -961,6 +981,7 @@ impl PreviewView {
         self.blur_guard_until = Instant::now() + BLUR_GUARD;
         self.default_copy_action = crate::config::load().shortcuts.copy_command;
         self.saved_completion = content.saved_completion;
+        self.area = content.area;
         self.action_pending = false;
         self.scheduled_reveal_seq = None;
         self.pending_reveal = Some(reveal);
@@ -1110,6 +1131,7 @@ impl PreviewView {
         self.file_start.start();
         let file_ready = self.file_ready.clone();
         let path = self.path.clone();
+        let area = self.area;
         let seq = self.seq;
         let quit_on_close = self.mode == DismissMode::Quit;
         let tracker = MonitorTracker::start(cx);
@@ -1120,6 +1142,7 @@ impl PreviewView {
         cx.spawn(async move |_view, cx| {
             let opened = crate::ui::editor::open_from(
                 path,
+                area,
                 file_ready,
                 quit_on_close,
                 tracker,
@@ -1167,6 +1190,7 @@ impl PreviewView {
             size: self.thumb,
             file_ready: self.file_ready.clone(),
             started_at,
+            area: self.area,
         };
         let pin_mode = match self.mode {
             DismissMode::Quit => "quit",
@@ -1550,15 +1574,47 @@ fn window_dims(thumb_w: f32, thumb_h: f32, action_count: usize) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use qol_gpui::window::target_monitor_key;
-    use qol_runtime::MonitorBounds;
+    use qol_gpui::window::{CursorLean, CursorSide};
+    use qol_runtime::{CursorPos, MonitorBounds};
 
     use super::{
-        combine_focus_truth, dismissable, missing_monitors, reveal_blur_guard, window_dims,
-        ActiveMonitor, MonitorTopology, BLUR_GUARD, MAX_THUMB_H, MAX_THUMB_W, PARKED_REVEAL_GUARD,
+        capture_lean, combine_focus_truth, dismissable, missing_monitors, reveal_blur_guard,
+        window_dims, ActiveMonitor, MonitorTopology, BLUR_GUARD, MAX_THUMB_H, MAX_THUMB_W,
+        PARKED_REVEAL_GUARD,
     };
     use qol_gpui::image::decode::decode_file;
     use qol_gpui::kit::{action_row_width, ActionCircleSize};
     use qol_gpui::picture::fit::fit_within;
+
+    #[test]
+    fn a_capture_window_leans_toward_the_middle_of_the_captured_area() {
+        let area = crate::Rect {
+            x: 100,
+            y: 100,
+            w: 600,
+            h: 400,
+        };
+        let cases = [
+            ((700.0, 500.0), CursorSide::Before, CursorSide::Before),
+            ((100.0, 500.0), CursorSide::After, CursorSide::Before),
+            ((700.0, 100.0), CursorSide::Before, CursorSide::After),
+            ((100.0, 100.0), CursorSide::After, CursorSide::After),
+        ];
+        for ((x, y), lean_x, lean_y) in cases {
+            assert_eq!(
+                capture_lean(CursorPos { x, y }, Some(area)),
+                CursorLean {
+                    x: lean_x,
+                    y: lean_y
+                },
+                "cursor: {x},{y}"
+            );
+        }
+        assert_eq!(
+            capture_lean(CursorPos { x: 700.0, y: 500.0 }, None),
+            CursorLean::default()
+        );
+    }
 
     #[test]
     fn focus_truth_recovers_when_any_owned_window_holds_focus() {

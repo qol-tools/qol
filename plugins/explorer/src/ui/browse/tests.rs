@@ -12,6 +12,7 @@ use super::{Browser, Drained, Opening, PathStep, REFRESH_QUIET, STALLED_AFTER};
 use crate::listing::{ItemCount, ListingState, SortBy, SortOrder};
 use crate::relay::Message;
 use crate::ui::keys::Step;
+use crate::ui::resume::Resume;
 
 fn touch(folder: &Path, name: &str) {
     fs::write(folder.join(name), name).unwrap();
@@ -36,6 +37,7 @@ fn settle(browser: &mut Browser) -> Drained {
         settled.changed |= drained.changed;
         if drained.scroll.is_some() {
             settled.scroll = drained.scroll;
+            settled.anchor = drained.anchor;
             settled.cursor_shift = drained.cursor_shift;
         }
         assert!(Instant::now() < deadline, "the read never finished");
@@ -1918,4 +1920,55 @@ fn a_sort_applies_to_a_folder_that_is_still_loading_and_to_every_folder_after() 
     browser.go(other.path().to_path_buf(), 0.0);
     settle(&mut browser);
     assert_eq!(names(&browser), ["dir", "a.txt", "c.txt", "b.txt"]);
+}
+
+fn resumed(folder: &Path, selected: &str, anchor: &str, offset: f32) -> (Browser, Drained) {
+    let mut browser = Browser::new(folder.to_path_buf(), folder.to_path_buf(), false);
+    browser.resume(Resume {
+        selected: Some(folder.join(selected)),
+        anchor: Some(folder.join(anchor)),
+        offset,
+    });
+    let drained = settle(&mut browser);
+    (browser, drained)
+}
+
+#[test]
+fn a_resumed_folder_reports_its_anchor_row_and_selects_the_saved_entry() {
+    let temp = abc_folder();
+    let (browser, drained) = resumed(temp.path(), "c.txt", "b.txt", 9.0);
+    assert_eq!(drained.anchor, Some((1, 9.0)));
+    assert_eq!(browser.cursor(), 2);
+}
+
+#[test]
+fn a_resumed_folder_without_its_anchor_falls_back_to_the_selection() {
+    let temp = abc_folder();
+    let (browser, drained) = resumed(temp.path(), "c.txt", "gone.txt", 9.0);
+    assert_eq!(drained.anchor, None);
+    assert_eq!(browser.cursor(), 2);
+    assert!(drained.scroll.is_some());
+}
+
+#[test]
+fn a_resumed_folder_without_anchor_or_selection_stays_at_the_top() {
+    let temp = abc_folder();
+    let (browser, drained) = resumed(temp.path(), "gone.txt", "gone.txt", 9.0);
+    assert_eq!(drained.anchor, None);
+    assert_eq!(browser.cursor(), 0);
+}
+
+#[test]
+fn leaving_the_resumed_folder_before_it_loads_drops_the_resume() {
+    let temp = abc_folder();
+    let other = tempfile::tempdir().unwrap();
+    touch(other.path(), "b.txt");
+    let mut browser = Browser::new(temp.path().to_path_buf(), temp.path().to_path_buf(), false);
+    browser.resume(Resume {
+        selected: None,
+        anchor: Some(other.path().join("b.txt")),
+        offset: 4.0,
+    });
+    browser.go(other.path().to_path_buf(), 0.0);
+    assert_eq!(settle(&mut browser).anchor, None);
 }

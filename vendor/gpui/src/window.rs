@@ -1058,6 +1058,7 @@ impl Window {
             window_min_size,
             window_decorations,
             icon,
+            opens_invisible,
             #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
             tabbing_identifier,
         } = options;
@@ -1079,6 +1080,7 @@ impl Window {
                 display_id,
                 window_min_size,
                 icon,
+                opens_invisible,
                 #[cfg(target_os = "macos")]
                 tabbing_identifier,
             },

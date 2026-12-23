@@ -8,12 +8,14 @@ use super::hooks::{
 };
 use super::plugin::{ACCOUNTS_TOOL, BOARD_TOOL, CLOSE_TOOL, RESUME_TOOL};
 use super::resume::FORK_AGENT;
-use crate::agent_policy::{enforce_allowed_model, enforce_tool_model, DispatchPolicy};
+use crate::agent_policy::{
+    claude_family_prefix, enforce_allowed_model, enforce_tool_model, DispatchPolicy,
+    CLAUDE_FAMILIES,
+};
 use crate::launch::LaunchDefaults;
 
 pub(super) const AGENT: &str = "switchboard";
 const CLAUDE: &str = "claude";
-pub(super) const CLAUDE_FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
 const SESSIONS_TOOLS: &str = "mcp__sessions__*";
 const ASK_TOOL: &str = "AskUserQuestion";
 pub(super) const REVIEW_LANES: [&str; 14] = [
@@ -94,16 +96,13 @@ pub(super) fn admit_for(
     policy: &DispatchPolicy,
 ) -> anyhow::Result<()> {
     let named = defaults.alias(Some(model.to_owned())).unwrap_or_default();
-    let listed = |id: &str| -> anyhow::Result<()> {
-        enforce_allowed_model(id, &policy.allowed_models)?;
-        enforce_tool_model(tool, id, &policy.tool_models)
+    let admitted = enforce_allowed_model(&named, &policy.allowed_models)
+        .and_then(|()| enforce_tool_model(tool, &named, &policy.tool_models));
+    let family = claude_family_prefix(&named).filter(|_| families.contains(&named.as_str()));
+    let Some(family) = family else {
+        return admitted;
     };
-    let by_name = listed(&named);
-    if by_name.is_ok() || !families.contains(&named.as_str()) {
-        return by_name;
-    }
-    let family = format!("{tool}-{named}-");
-    listed(&family).with_context(|| {
+    admitted.with_context(|| {
         format!(
             "`{named}` is Claude Code's name for its newest {family}* model, so it launches only where every {family}* model may; a full model id on a `Model:` line under the Project line is checked on its own"
         )
@@ -365,6 +364,13 @@ mod tests {
             ForkAgent::resolve(&defaults(Some("fast"), None), &wrong_model).model,
             None
         );
+        let every_claude = policy(&[("claude", &["claude-*"])], &["claude-*"]);
+        assert_eq!(
+            ForkAgent::resolve(&defaults(Some("opus"), None), &every_claude)
+                .model
+                .as_deref(),
+            Some("opus")
+        );
         let not_allowed = policy(&[], &["claude-sonnet-*"]);
         assert_eq!(
             ForkAgent::resolve(&defaults(Some("fast"), None), &not_allowed).model,
@@ -475,7 +481,8 @@ mod tests {
         assert!(admit("haiku", &unaliased, &policy(&[], &[])).is_ok());
         let by_name = policy(&[("claude", &["opus", "claude-*"])], &["opus", "sonnet"]);
         assert!(admit("opus", &unaliased, &by_name).is_ok());
-        assert!(admit("sonnet", &unaliased, &by_name).is_err());
+        assert!(admit("sonnet", &unaliased, &by_name).is_ok());
+        assert!(admit("haiku", &unaliased, &by_name).is_err());
         assert!(admit("claude-opus-5-5", &unaliased, &by_name).is_err());
     }
 

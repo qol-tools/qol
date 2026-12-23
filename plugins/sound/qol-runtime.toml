@@ -11,6 +11,7 @@ poll_interval_ms = 5000
 [query.volume]
 description = "The volume of the output everything plays on"
 poll_interval_ms = 2000
+pushed_on = ["macos"]
 
 [query.inputs]
 description = "Microphones every app can listen to"
@@ -23,10 +24,12 @@ poll_interval_ms = 5000
 [query.input_volume]
 description = "The volume of the microphone every app listens to"
 poll_interval_ms = 2000
+pushed_on = ["macos"]
 
 [query.mute_status]
 description = "Whether the output and the microphone are muted"
 poll_interval_ms = 2000
+pushed_on = ["macos"]
 
 [query.levels]
 description = "Live peak level of the output and the microphone, from 0 to 1"

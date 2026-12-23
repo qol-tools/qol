@@ -6,7 +6,8 @@ pub use qol_windowing::{MonitorBounds, WindowRect};
 
 pub use store::WindowStateStore;
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
+const OLDEST_READABLE_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WindowState {
@@ -21,6 +22,19 @@ pub struct WindowState {
     pub reopen: Option<Reopen>,
     #[serde(default)]
     pub user_sized: bool,
+    #[serde(default)]
+    pub mode: WindowMode,
+    #[serde(default)]
+    pub view: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowMode {
+    #[default]
+    Windowed,
+    Maximized,
+    Fullscreen,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -87,7 +101,12 @@ pub fn resolve<'a>(
     saved: &WindowState,
     monitors: &'a [Monitor],
 ) -> Option<(&'a Monitor, WindowRect)> {
-    let monitor = monitors
+    let monitor = saved_monitor(saved, monitors).or_else(|| nearest_to_saved(saved, monitors))?;
+    Some((monitor, place_on(saved, monitor.bounds, monitor.work_area)))
+}
+
+pub fn saved_monitor<'a>(saved: &WindowState, monitors: &'a [Monitor]) -> Option<&'a Monitor> {
+    monitors
         .iter()
         .find(|monitor| monitor.id == saved.monitor.id)
         .or_else(|| {
@@ -95,8 +114,6 @@ pub fn resolve<'a>(
                 .iter()
                 .find(|monitor| monitor.connector == saved.monitor.connector)
         })
-        .or_else(|| nearest_to_saved(saved, monitors))?;
-    Some((monitor, place_on(saved, monitor.bounds, monitor.work_area)))
 }
 
 pub fn place_on(

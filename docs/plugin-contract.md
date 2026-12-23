@@ -141,7 +141,14 @@ Sections:
   every key the system tool answers (Alt+Tab and Alt+Shift+Tab for the window
   switcher), so the next start does not free the key again; turning it back on
   turns the extra keys' bindings on again. Handler roles
-  follow the host's residency.
+  follow the host's residency. The first entry names the plugin's settings
+  row; every later entry is a companion that follows it: turning the row on
+  also takes each companion the host allows silently, turning it off gives
+  them back, the row lists their keys, and each start takes them again while
+  the first role is chosen. Explorer declares `folder.open` and then
+  `slot.file_manager`, so its row also takes Super+E (Cinnamon's and GNOME's
+  Home folder key); the separate XF86Explorer key stays with the desktop,
+  which opens the home folder through `folder.open`.
 - `[launcher]` (`LauncherSpec`): optional launcher integration. `kind` is `app`
   (the default host behavior is unchanged) or `flow` (the launcher keeps focus
   and runs a runtime query while the user types). `title` is required and names
@@ -370,7 +377,13 @@ that `qol-config.toml` fields (and section `actions`) bind to. Schema in
 - `[action.<name>]`: `description`, optional `confirm`, optional `input` map,
   optional `agent_tool` (bool), optional `tool_description`.
 - `[query.<name>]`: `description`, `poll_interval_ms`, optional `agent_tool`
-  (bool), optional `tool_description`, optional `input` map.
+  (bool), optional `tool_description`, optional `input` map, optional
+  `pushed_on` (list of `linux`, `macos`, `windows`). On an OS that `pushed_on`
+  names, the settings panel does not poll the query. It asks once when the page
+  opens, again whenever the plugin's daemon pushes the query's name with
+  `PlatformStateClient::send_queries_changed`, and again after the tray's
+  `/api/events` stream reconnects. On every other OS it polls every
+  `poll_interval_ms`.
 - `[stream.<name>]`: `description`, `throttle_ms` (clamped 16..=1000), optional
   `initial_query`. While a control streams, the settings panel sends at most one
   frame per `throttle_ms` on that stream; a frame inside the window is held, a

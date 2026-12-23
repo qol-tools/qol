@@ -70,6 +70,21 @@ runs:
         targets: ${{ inputs.targets }}
         components: ${{ inputs.components }}
 
+    - name: Fetch the Apple Silicon OpenSSL an Intel Mac does not have
+      if: runner.os == 'macOS' && runner.arch == 'X64' && contains(inputs.targets, 'aarch64-apple-darwin') && inputs.lookup-only != 'true'
+      shell: bash
+      run: |
+        bottle=$(curl -fsSL --retry 5 --retry-all-errors https://formulae.brew.sh/api/formula/openssl@3.json | jq -e .bottle.stable.files.arm64_tahoe)
+        archive="$RUNNER_TEMP/openssl-arm64.tar.gz"
+        curl -fsSL --retry 5 --retry-all-errors -H "Authorization: Bearer QQ==" -o "$archive" "$(jq -r .url <<< "$bottle")"
+        echo "$(jq -r .sha256 <<< "$bottle")  $archive" | shasum -a 256 --check
+        folder="$RUNNER_TEMP/openssl-arm64"
+        mkdir -p "$folder"
+        tar -xzf "$archive" -C "$folder" --strip-components 2
+        lipo "$folder/lib/libssl.a" -verify_arch arm64
+        lipo "$folder/lib/libcrypto.a" -verify_arch arm64
+        echo "AARCH64_APPLE_DARWIN_OPENSSL_DIR=$folder" >> "$GITHUB_ENV"
+
     - name: Key the build cache on the Cargo profiles
       shell: bash
       working-directory: ${{ inputs.workspace }}

@@ -9,7 +9,8 @@ mod field;
 mod platform;
 
 pub use field::{
-    marked, needs_mark, single_line, visible_char_count, CaretStyle, TextField, TextFieldElement,
+    marked, needs_mark, single_line, visible_char_count, CaretStyle, ShownText, TextField,
+    TextFieldElement,
 };
 
 use std::cell::RefCell;

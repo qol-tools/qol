@@ -104,6 +104,9 @@ fn handle_json_request(request: &str, writer: &mut LocalStream, shared: &SharedS
         RuntimeRequest::PushStatus { plugin_id, status } => {
             handle_push_status(writer, &plugin_id, &status)
         }
+        RuntimeRequest::PushQueriesChanged { plugin_id, queries } => {
+            handle_push_queries_changed(writer, &plugin_id, queries)
+        }
     }
 
     true
@@ -223,6 +226,19 @@ fn handle_push_status(writer: &mut LocalStream, plugin_id: &str, status: &serde_
         crate::runtime::PluginStatusRegistry::shared().set(plugin_id, status.clone());
     }
     respond_to_push(writer, plugin_id, "status", accepted);
+}
+
+fn handle_push_queries_changed(writer: &mut LocalStream, plugin_id: &str, queries: Vec<String>) {
+    let accepted = push_plugin_known(plugin_id);
+    if accepted {
+        if let Some(events) = crate::runtime::events() {
+            events.send(crate::daemon::DaemonEvent::QueriesChanged {
+                plugin_id: plugin_id.to_string(),
+                queries,
+            });
+        }
+    }
+    respond_to_push(writer, plugin_id, "queries", accepted);
 }
 
 /// The push channel only accepts ids of plugins the host actually knows:

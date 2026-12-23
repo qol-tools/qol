@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     anchored, canvas, deferred, div, font, px, relative, rgb, rgba, AnyElement, App, Bounds, Div,
-    ElementId, Font, MouseButton, Pixels, Rgba, SharedString, Window,
+    ElementId, MouseButton, Pixels, Rgba, SharedString, Window,
 };
 use qol_theme::{translucent, Alpha, TextStyle};
 
@@ -434,7 +434,7 @@ fn path_field(
             top: 1.0,
             radius: 1.0,
         });
-    let (start, shown) = text.shown_window();
+    let shown = text.shown_text();
     let text = text.render();
     let text_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
     let measured = text_bounds.clone();
@@ -473,8 +473,9 @@ fn path_field(
                     };
                     cx.stop_propagation();
                     let x = f32::from(event.position.x - bounds.origin.x);
-                    let offset = char_at(window, &shown, x, mono.clone(), size);
-                    on_caret(start + offset, window, cx);
+                    let index = shown
+                        .caret_at(x, |prefix| shaped_width(window, prefix, mono.clone(), size));
+                    on_caret(index, window, cx);
                 })
         });
     div()
@@ -495,23 +496,6 @@ fn path_field(
             },
         )
         .into_any_element()
-}
-
-fn char_at(window: &mut Window, shown: &str, x: f32, mono: Font, size: f32) -> usize {
-    let mut before = 0.0;
-    for (offset, (index, letter)) in shown.char_indices().enumerate() {
-        let after = shaped_width(
-            window,
-            &shown[..index + letter.len_utf8()],
-            mono.clone(),
-            size,
-        );
-        if x < (before + after) / 2.0 {
-            return offset;
-        }
-        before = after;
-    }
-    shown.chars().count()
 }
 
 fn suggestion_menu(

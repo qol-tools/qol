@@ -67,7 +67,8 @@ fn unreadable_owner(role: Role) -> Owner {
         | Role::FolderReveal
         | Role::SlotLauncher
         | Role::SlotWindowSwitcher
-        | Role::SlotScreenshot => Owner::Unreadable,
+        | Role::SlotScreenshot
+        | Role::SlotFileManager => Owner::Unreadable,
     }
 }
 
@@ -143,6 +144,11 @@ fn cinnamon_tool(role: Role) -> Option<Tool> {
             implied: &[],
             owner: "GNOME Screenshot",
         }),
+        Role::SlotFileManager => Some(Tool {
+            keys: &["Super+E"],
+            implied: &[],
+            owner: "Cinnamon's Home folder key",
+        }),
         Role::FolderOpen
         | Role::FolderReveal
         | Role::SlotClipboardHistory
@@ -167,6 +173,11 @@ fn gnome_tool(role: Role) -> Option<Tool> {
             implied: &[],
             owner: "GNOME Screenshot",
         }),
+        Role::SlotFileManager => Some(Tool {
+            keys: &["Super+E"],
+            implied: &[],
+            owner: "GNOME's Home folder key",
+        }),
         Role::FolderOpen
         | Role::FolderReveal
         | Role::SlotClipboardHistory
@@ -179,12 +190,13 @@ mod tests {
     use super::*;
     use qol_hotkeys::grammar;
 
-    const SLOTS: [Role; 5] = [
+    const SLOTS: [Role; 6] = [
         Role::SlotLauncher,
         Role::SlotWindowSwitcher,
         Role::SlotScreenshot,
         Role::SlotClipboardHistory,
         Role::SlotDictation,
+        Role::SlotFileManager,
     ];
 
     fn x11(desktop: &str) -> Session {
@@ -211,7 +223,11 @@ mod tests {
             ("ubuntu:GNOME", "/org/gnome/"),
         ];
         for (desktop, prefix) in cases {
-            for role in [Role::SlotWindowSwitcher, Role::SlotScreenshot] {
+            for role in [
+                Role::SlotWindowSwitcher,
+                Role::SlotScreenshot,
+                Role::SlotFileManager,
+            ] {
                 let route = route(&x11(desktop), role).expect("route");
                 assert_eq!(route.answered_in, vec![prefix.to_string()], "{desktop}");
             }
@@ -240,6 +256,18 @@ mod tests {
                 "GNOME Shell",
             ),
             ("GNOME", Role::SlotScreenshot, "Print", "GNOME Screenshot"),
+            (
+                "X-Cinnamon",
+                Role::SlotFileManager,
+                "Super+E",
+                "Cinnamon's Home folder key",
+            ),
+            (
+                "ubuntu:GNOME",
+                Role::SlotFileManager,
+                "Super+E",
+                "GNOME's Home folder key",
+            ),
         ];
         for (desktop, role, key, owner) in cases {
             let session = x11(desktop);
@@ -252,6 +280,15 @@ mod tests {
             assert_eq!(report.triggers, vec![key.to_string()]);
             assert_eq!(report.restore, Restore::Exact);
             assert_eq!(report.lifetimes, vec![Lifetime::PortableSession]);
+        }
+    }
+
+    #[test]
+    fn the_file_manager_slot_takes_super_e_and_leaves_the_explorer_key_to_the_host() {
+        for desktop in ["X-Cinnamon", "GNOME"] {
+            let route = route(&x11(desktop), Role::SlotFileManager).expect("route");
+            assert_eq!(route.keys, vec!["Super+E".to_string()], "{desktop}");
+            assert_eq!(route.reaches, vec!["Super+E".to_string()], "{desktop}");
         }
     }
 

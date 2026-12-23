@@ -4,7 +4,7 @@ uid = "2d5d2f78-a7b8-4c8b-82ea-9cbe05f4cec1"
 name = "Image Viewer"
 icon = "image-viewer"
 description = "View pictures, and step through the rest of their folder, in one window"
-version = "0.2.2"
+version = "0.7.0"
 author = "KMRH47"
 platforms = ["linux", "macos", "windows"]
 

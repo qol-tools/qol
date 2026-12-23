@@ -111,10 +111,16 @@ pub mod image_viewer;
 pub mod operations;
 pub mod plugin_id;
 pub mod pr_try;
+pub mod window_keys;
 
 pub mod core_queries {
     pub const UPDATES: &str = "updates";
     pub const PLUGINS: &str = "plugins";
+}
+
+pub mod tray_events {
+    pub const QUERIES_CHANGED: &str = "queries_changed";
+    pub const EVENTS_LAGGED: &str = "events_lagged";
 }
 
 pub mod api_routes {
@@ -124,6 +130,7 @@ pub mod api_routes {
     pub const BUILD_INFO: &str = "/api/build-info";
     pub const AUTH_HEALTH: &str = "/api/auth/health";
     pub const CONFIG: &str = "/api/config";
+    pub const EVENTS: &str = "/api/events";
 
     pub fn shortcut(id: &str) -> String {
         format!("{SHORTCUTS}/{id}")

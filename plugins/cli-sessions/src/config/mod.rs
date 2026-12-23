@@ -138,7 +138,7 @@ mod tests {
             "service_commands defaults to an empty editable list"
         );
         assert_eq!(defaults.switchboard_harness(), None);
-        assert_eq!(defaults.switchboard_model(), "claude-sonnet-5-5");
+        assert_eq!(defaults.switchboard_model(), "sonnet");
         assert_eq!(defaults.switchboard_pi_model(), None);
         assert_eq!(defaults.switchboard_agy_model(), None);
         assert_eq!(defaults.switchboard_effort(), "medium");
@@ -156,7 +156,7 @@ mod tests {
             ..CliSessionsConfig::default()
         };
         assert_eq!(config.switchboard_harness(), None);
-        assert_eq!(config.switchboard_model(), "claude-sonnet-5-5");
+        assert_eq!(config.switchboard_model(), "sonnet");
         assert_eq!(config.switchboard_pi_model(), None);
         assert_eq!(config.switchboard_effort(), "medium");
 

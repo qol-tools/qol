@@ -740,6 +740,7 @@ const leaveFork = async ($: EngineInterface): Promise<void> => {
   if ((await read($, current)) !== '') {
     await update($, current, () => '')
     await writeTo($, undefined).catch(() => undefined)
+    void offerTab($).catch(() => {})
   }
   $.clock.after(0, () => void openBoard($, false).catch(() => undefined))
 }
@@ -749,7 +750,10 @@ const openBoard = async ($: EngineInterface, armed: boolean, focus?: true): Prom
   const wasShown = await isBoardShown($).catch(() => false)
   const opened = await $.ui.open({ id: PANE, title: TITLE, ...(focus === undefined ? {} : { focus }), ...(armed ? { closeOnEscape: true } : {}) })
   escArmed = armed
-  if (!wasShown) $.ui.invalidate('ui.render')
+  if (!wasShown) {
+    $.ui.invalidate('ui.render')
+    void offerTab($).catch(() => {})
+  }
   return opened
 }
 
@@ -758,6 +762,7 @@ const setCurrent = async ($: EngineInterface, entry: Entry | undefined): Promise
   const key = entry === undefined || pane?.isShown !== true ? '' : keyOf(entry)
   if ((await read($, current)) !== key) await update($, current, () => key)
   if (pane !== undefined && escArmed !== (key !== '')) await openBoard($, key !== '')
+  void offerTab($).catch(() => {})
 }
 
 const sameSaid = (a: Said[], b: Said[]): boolean =>
@@ -1311,7 +1316,7 @@ const refreshCount = async ($: EngineInterface, list: Entry[]): Promise<void> =>
 const refreshStatus = async ($: EngineInterface): Promise<void> => {
   const list = await boardNow($)
   await refreshCount($, list)
-  suggestFork($, list)
+  void offerTab($).catch(() => {})
   await lightRows($, list, await read($, writingTo))
 }
 
@@ -1325,9 +1330,31 @@ const queueMarks = ($: EngineInterface, list?: Entry[]): void => {
   marksQueue = marksQueue.then(async () => writeMarks($, list ?? (await boardNow($)))).catch(() => {})
 }
 
-const suggestFork = ($: EngineInterface, list: Entry[]): void => {
-  const first = viewedFork === undefined ? reachable(list)[0] : undefined
-  if (first !== undefined) void $.prompt.suggest({ text: ` ${keyOf(first)} ` }).catch(() => {})
+const tabOffer = async ($: EngineInterface): Promise<string | undefined> => {
+  const list = await boardNow($)
+  if (await isBoardShown($)) return tabHint(list, await read($, current))
+  const first = reachable(list)[0]
+  return first === undefined ? undefined : ` ${keyOf(first)} `
+}
+
+const offerTab = async ($: EngineInterface): Promise<void> => {
+  const text = viewedFork === undefined ? await tabOffer($) : undefined
+  if (text !== undefined) await $.prompt.suggest({ text })
+}
+
+const tabTo = async ($: EngineInterface, key: string): Promise<void> => {
+  if (key === (await read($, current))) return
+  const list = await boardNow($)
+  const entry = reachable(list).find(one => keyOf(one) === key)
+  if (entry === undefined) return offerTab($)
+  await setCurrent($, entry)
+  await writeToSoon($, entry)
+  const next = nextWaiting(list, key)
+  if (next !== undefined) warmSaid($, next.agentId)
+}
+
+const emptyTabbed = async ($: EngineInterface, text: string): Promise<void> => {
+  if ((await $.prompt.read()).text === text) await $.prompt.fill({ text: '', mode: 'replace' })
 }
 
 const isCut = (entry: Entry): boolean => entry.isInterrupted === true && !entry.isDismissed && !entry.isWorking && entry.isDone !== true
@@ -1988,6 +2015,30 @@ export const reachable = (list: Entry[]): Entry[] => {
     return true
   })
 }
+
+const waitingRows = (list: Entry[]): Entry[] => {
+  const stopped = stoppedFamilies(list)
+  return reachable(list).filter(entry => needsYou(list, entry) || stopped.includes(entry))
+}
+
+export const nextWaiting = (list: Entry[], here: string): Entry | undefined => {
+  const rows = waitingRows(list)
+  const next = rows[(rows.findIndex(entry => keyOf(entry) === here) + 1) % rows.length]
+  return next === undefined || keyOf(next) === here ? undefined : next
+}
+
+const STAY_HINT = 'nobody else is waiting · esc for the switchboard'
+const NEXT_HINT = /^tab to ([a-z0-9][a-z0-9-]*) · (?:\d+|nobody is) waiting$/
+
+export const tabHint = (list: Entry[], here: string): string | undefined => {
+  const next = nextWaiting(list, here)
+  if (next === undefined && here !== '') return STAY_HINT
+  const first = reachable(list)[0]
+  if (next === undefined) return first === undefined ? undefined : `tab to ${keyOf(first)} · nobody is waiting`
+  return `tab to ${keyOf(next)} · ${waitingRows(list).filter(entry => keyOf(entry) !== here).length} waiting`
+}
+
+export const tabbedKey = (text: string): string | undefined => (text === STAY_HINT ? '' : NEXT_HINT.exec(text)?.[1])
 
 const keyStarts = (rows: Entry[], typed: string): Entry[] => rows.filter(entry => keyOf(entry).startsWith(typed))
 
@@ -3344,6 +3395,11 @@ const admitModel = async ($: EngineInterface, id: string): Promise<Admitted | un
   return ran === undefined || ran.exitCode !== 0 ? undefined : admittedOf(ran.stdout)
 }
 
+const newestOf = (models: string[], model: string): string | undefined => {
+  const word = wordOf(model)
+  return word !== model && !model.includes('[') && models.includes(word) ? word : undefined
+}
+
 const listedAs = (models: string[], model: string | undefined): string | undefined => {
   if (model === undefined) return undefined
   const word = wordOf(model)
@@ -3891,9 +3947,22 @@ export const withChoice = async <T extends { agentId?: string; model: string; ef
   if (key === undefined) return e
   await loadModels($)
   const choice = agentId === undefined ? undefined : (await read($, modelChoices))[key]
-  const sent = { ...e, ...(choice?.model === undefined ? {} : { model: choice.model }), ...(choice?.effort === undefined ? {} : { effort: choice.effort }) }
-  await noteSeen($, key, sent.model, typeof sent.effort === 'string' ? sent.effort : undefined, choice)
+  const model = agentId === undefined ? undefined : (choice?.model ?? newestOf(await modelsOf($), e.model))
+  const sent = { ...e, ...(model === undefined ? {} : { model }), ...(choice?.effort === undefined ? {} : { effort: choice.effort }) }
+  const was = (await read($, modelsSeen))[key]?.model
+  const shown = was !== undefined && wordOf(was) === sent.model ? was : sent.model
+  await noteSeen($, key, shown, typeof sent.effort === 'string' ? sent.effort : undefined, choice)
   return sent
+}
+
+const noteAnswered = async ($: EngineInterface, sent: { agentId?: string; model: string; effort?: string | number }, answered: string | undefined): Promise<void> => {
+  if (answered === undefined || wordOf(sent.model) !== sent.model || wordOf(answered) !== sent.model) return
+  const entry = (await read($, board)).find(one => one.agentId === sent.agentId)
+  if (entry === undefined) return
+  const key = keyOf(entry)
+  const choice = (await read($, modelChoices))[key]
+  if (choice !== undefined && choice.at > ((await read($, modelsSeen))[key]?.at ?? 0)) return
+  await noteSeen($, key, answered, typeof sent.effort === 'string' ? sent.effort : undefined, choice)
 }
 
 export const printable = (text: string): string => text.replace(TERMINAL_CODE, '').replace(CONTROL, '')
@@ -5657,6 +5726,13 @@ export const register: Register = on => {
     if (isHeldSend(e.text)) return dropAs(HELD_SENT)
     await clearHookSaid($).catch(() => undefined)
     const viewing = viewedFork
+    const tabbed = viewing === undefined ? tabbedKey(e.text) : undefined
+    if (tabbed !== undefined) {
+      await tabTo($, tabbed)
+      clearBox($, typedSince(e.text))
+      const at = await read($, current)
+      return dropAs(`Writing to ${at === '' ? 'the switchboard' : `${at}. Esc on an empty prompt leaves`}.`)
+    }
     const command = afterSpace(typedText(e))
     if (command !== undefined && TYPED_SB.test(command)) {
       if (tree.commands.length === 0) await loadTree($)
@@ -5738,6 +5814,7 @@ export const register: Register = on => {
     $.ui.invalidate('ui.render')
     await update($, current, () => '')
     await writeTo($, undefined).catch(() => undefined)
+    void offerTab($).catch(() => {})
   }).catch(($, e, next) => (next.called ? undefined : e.origin.kind === 'person' && escArmed ? KEPT_OPEN : next(e)))
 
   on('prompt.autocomplete', async ($, e, next) => {
@@ -5759,6 +5836,11 @@ export const register: Register = on => {
   on('prompt.edit', async ($, e, next) => {
     const isTab = e.key?.key === 'tab' && e.key.ctrl === undefined && e.key.meta === undefined
     const isMain = viewedFork === undefined
+    const tabbed = isMain ? tabbedKey(e.text) : undefined
+    if (tabbed !== undefined) {
+      await tabTo($, tabbed)
+      return next({ ...e, text: '', cursor: 0, start: 0, end: 0 })
+    }
     if (isTab) {
       for (const one of await treesAt($, e.text)) {
         const sb = sbTab(one.commands, e.text, e.key?.shift === true ? -1 : 1, one.lead)
@@ -5768,6 +5850,11 @@ export const register: Register = on => {
         return { text: sb, cursor: sb.length, decorations: hint === undefined ? [] : [hint] }
       }
       const list = await boardNow($)
+      if (isMain && e.text === '' && e.key?.shift !== true && (await isBoardShown($))) {
+        const key = tabbedKey((await tabOffer($)) ?? '')
+        if (key !== undefined) await tabTo($, key)
+        return { text: '', cursor: 0 }
+      }
       const command = afterSpace(e.text)
       const current = (command ?? '').trim()
       const isKeyOnly = e.text.trim() === '' || (command === `${current} ` && reachable(list).some(entry => keyOf(entry) === current))
@@ -5792,7 +5879,7 @@ export const register: Register = on => {
       if (after.text === '') {
         if (isMain) {
           await writeToTyped($, undefined)
-          suggestFork($, await boardNow($))
+          void offerTab($).catch(() => {})
         }
         return after
       }
@@ -5814,7 +5901,15 @@ export const register: Register = on => {
     const after = await next(e)
     try {
       if (e.origin.kind === 'engine') await clearPutBack($, e.text)
-      if (viewedFork === undefined) await writeToTyped($, typedTarget(await boardNow($), e.text))
+      if (viewedFork !== undefined) return after
+      const tabbed = tabbedKey(e.text)
+      if (tabbed !== undefined) {
+        await emptyTabbed($, e.text)
+        await tabTo($, tabbed)
+        return after
+      }
+      await writeToTyped($, typedTarget(await boardNow($), e.text))
+      if (e.text === '') void offerTab($).catch(() => {})
     } catch {}
     return after
   }).catch(($, e, next) => next(e))
@@ -6080,7 +6175,8 @@ export const register: Register = on => {
     const reply = await heldReply($, e.agentId, e.turnId)
     if (reply === undefined || e.index > 1) {
       if (reply !== undefined && agentId !== undefined) await finishHold($, agentId)
-      const stream = next(await withChoice($, e).catch(() => e))
+      const sent = await withChoice($, e).catch(() => e)
+      const stream = next(sent)
       if (agentId === undefined) return yield* stream
       const live = stream[Symbol.asyncIterator]()
       const { cut, drop } = cutOf(agentId)
@@ -6097,7 +6193,10 @@ export const register: Register = on => {
             yield { kind: 'stop', stopReason: 'end_turn', usage: null }
             return cutReply(e, '')
           }
-          if (step.done === true) return step.value
+          if (step.done === true) {
+            await noteAnswered($, sent, step.value.usage?.model).catch(() => undefined)
+            return step.value
+          }
           if (step.value.kind === 'tool') hasTool = true
           yield step.value
           pending = live.next()
@@ -6138,7 +6237,7 @@ export const register: Register = on => {
     if (e.agentId !== undefined && (await read($, writingTo)) === e.agentId) {
       if (typeof e.answer === 'string' && e.answer.trim() !== '' && !isHeldReply(e.answer) && !e.isAborted) await update($, freshReply, () => e.agentId ?? '')
     }
-    if (e.agentId === undefined && viewedFork === undefined) suggestFork($, await boardNow($))
+    if (e.agentId === undefined && viewedFork === undefined) void offerTab($).catch(() => {})
     if (e.agentId === undefined) {
       rowLanded()
       await followFocus($).catch(() => {})
@@ -6148,8 +6247,8 @@ export const register: Register = on => {
 
   on('prompt.suggest', { origin: { kind: 'suggestion' } }, async ($, e, next) => {
     if (viewedFork !== undefined) return next(e)
-    const first = reachable(await boardNow($))[0]
-    return first === undefined ? next(e) : next({ ...e, text: ` ${keyOf(first)} ` })
+    const text = await tabOffer($)
+    return next(text === undefined ? e : { ...e, text })
   }).catch(($, e, next) => (next.called ? { isShown: false } : next(e)))
 
   on('session.append', async ($, e, next) => {

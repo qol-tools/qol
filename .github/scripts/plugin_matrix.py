@@ -6,8 +6,8 @@ from pathlib import Path
 RUNNERS = {
     "linux": [("ubuntu-24.04", "x86_64-unknown-linux-gnu", "linux", "x86_64", "")],
     "macos": [
-        ("macos-latest", "aarch64-apple-darwin", "macos", "aarch64", ""),
-        ("macos-latest", "x86_64-apple-darwin", "macos", "x86_64", ""),
+        ("macos-26-intel", "aarch64-apple-darwin", "macos", "aarch64", ""),
+        ("macos-26-intel", "x86_64-apple-darwin", "macos", "x86_64", ""),
     ],
     "windows": [("windows-latest", "x86_64-pc-windows-msvc", "windows", "x86_64", ".exe")],
 }

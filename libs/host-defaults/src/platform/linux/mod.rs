@@ -23,7 +23,8 @@ impl HostDefaults for Platform {
             | Role::SlotWindowSwitcher
             | Role::SlotScreenshot
             | Role::SlotClipboardHistory
-            | Role::SlotDictation => slots::probe(&Session::current(), role),
+            | Role::SlotDictation
+            | Role::SlotFileManager => slots::probe(&Session::current(), role),
         }
     }
 

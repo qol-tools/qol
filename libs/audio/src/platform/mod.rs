@@ -4,6 +4,8 @@ mod linux;
 mod macos;
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 mod no_bluetooth_audio;
+#[cfg(not(target_os = "macos"))]
+mod no_change_watch;
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod no_level_meter;
 #[cfg(not(target_os = "windows"))]
@@ -28,10 +30,12 @@ pub(crate) use linux::{
 pub(crate) use macos::{
     companion_input, effective_default, identity_for_node, is_muted, list_audio_devices,
     list_devices, resolve_audio_device, set_default_output, set_muted, set_volume_percent,
-    volume_percent, Meter,
+    volume_percent, watch_changes, ChangeWatch, Meter,
 };
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub use no_bluetooth_audio::{bluetooth_endpoints, disconnect_bluetooth, reconnect_bluetooth};
+#[cfg(not(target_os = "macos"))]
+pub(crate) use no_change_watch::{watch_changes, ChangeWatch};
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(crate) use no_level_meter::Meter;
 #[cfg(not(target_os = "windows"))]
