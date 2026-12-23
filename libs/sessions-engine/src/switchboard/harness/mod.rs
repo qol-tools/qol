@@ -609,7 +609,7 @@ mod tests {
         };
         assert_eq!(owner("claude-opus-5-5"), Some("claude"));
         assert_eq!(owner("deepseek-flash"), Some("pi"));
-        assert_eq!(owner("claude-sonnet-5-5"), Some("claude"));
+        assert_eq!(owner("sonnet"), Some("claude"));
         assert_eq!(owner("unlisted-model"), None);
         assert_eq!(owner(" "), None);
         let pi_policy = DispatchPolicy {
