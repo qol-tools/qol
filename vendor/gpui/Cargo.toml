@@ -57,7 +57,6 @@ test-support = [
     "leak-detection",
     "collections/test-support",
     "rand",
-    "util/test-support",
     "http_client/test-support",
     "wayland",
     "x11",
