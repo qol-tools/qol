@@ -44,6 +44,12 @@ def planned_crates(plan: dict) -> set[str] | None:
     return set(plan["crates"].split())
 
 
+def reached_crates(plan: dict, pkgs: dict) -> set[str]:
+    test_only = set(plan.get("test_only", "").split())
+    planned = set(plan["crates"].split())
+    return affected_crates.dependents_closure(planned - test_only, pkgs) | test_only
+
+
 def pull_head(repo: str, number: int) -> str:
     return gh_json([f"repos/{repo}/pulls/{number}"])["head"]["sha"]
 
@@ -109,15 +115,16 @@ def covered_plan(repo: str, head_ref: str, queue_base: str) -> dict:
     tested = planned_crates(record.get("plan") or {})
     if tested is None:
         raise Untrusted(f"pull request run {run['id']} planned the full workspace")
-    landed = planned_crates(affected_plan(record["base"], queue_base))
+    landed_plan = affected_plan(record["base"], queue_base)
+    landed = planned_crates(landed_plan)
     if landed is None:
         raise Untrusted(f"a change that landed since {record['base']} reaches the full workspace")
     pkgs = affected_crates.workspace_graph()
     if not pkgs:
         raise Untrusted("cargo metadata unavailable")
     overlap = (
-        affected_crates.dependents_closure(tested, pkgs)
-        & affected_crates.dependents_closure(landed, pkgs)
+        reached_crates(record["plan"], pkgs)
+        & reached_crates(landed_plan, pkgs)
         & set(pkgs)
     )
     print(
