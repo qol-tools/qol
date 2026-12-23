@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { afterSpace, asTyped, backAtRestart, closeQuestion, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, nextWaiting, tabHint, tabbedKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
+import { afterSpace, asTyped, backAtRestart, clearedList, closeQuestion, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, nextWaiting, tabHint, tabbedKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -109,14 +109,16 @@ type Answer = (e: any) => { isDelivered: boolean; reason?: string }
 
 const described = new Map<string, string>()
 
-const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Spawned[] = [], store = new Map<string, unknown>(), answer: Answer = () => ({ isDelivered: true }), hidden = new Set<string>(), rows = { isCapped: false }, clock = { now: 1_800_000_000_000 }, opens: { id: string; focus?: true }[] = []) => {
+const versions = new Map<string, string>()
+
+const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Spawned[] = [], store = new Map<string, unknown>(), answer: Answer = () => ({ isDelivered: true }), hidden = new Set<string>(), rows = { isCapped: false }, clock = { now: 1_800_000_000_000 }, opens: { id: string; focus?: true }[] = [], session = { id: 'switchboard-session' }) => {
   on('agent.spawn', (_: unknown, e: Spawned) => {
     spawned.push({ prompt: e.prompt, description: e.description, ...(e.model === undefined ? {} : { model: e.model }), ...(e.cwd === undefined ? {} : { cwd: e.cwd }) })
     const fork = /^Project: \/work\nLauncher: [^\n]*\nfork (\S+)$/.exec(e.prompt)
     return { model: 'haiku', agentId: fork === null ? `successor-${spawned.length}` : fork[1] }
   })
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
-  on('session.id', () => ({ value: 'switchboard-session' }))
+  on('session.id', () => ({ value: session.id }))
   on('store.get', (_: unknown, e: { key: string }) => ({ value: store.get(e.key) }))
   on('store.set', (_: unknown, e: { key: string; value: unknown }) => {
     store.set(e.key, e.value)
@@ -173,7 +175,8 @@ const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Sp
     sent.push(e)
     return answer(e)
   })
-  on('model.complete', (_: unknown, e: { prompt: string }) => {
+  on('model.complete', (_: unknown, e: { model: string; prompt: string }) => {
+    if (e.prompt === 'Reply with ok.') return { value: { isAnswered: versions.has(e.model), text: 'ok', usage: {}, model: versions.get(e.model) ?? e.model } }
     sorted.push(e.prompt)
     return { value: { isAnswered: true, text: 'note', usage: {} } }
   })
@@ -6280,6 +6283,82 @@ test('the close command stops the fork you write to and drops it from the board,
   expect(rows().find(row => row.agentId === 'a8')?.isClosed).toBeUndefined()
 })
 
+test('clear asks twice before it empties a working fork, goes by the fork you write to or its typed name, and a fork whose fresh start fails keeps its conversation', async ($, on) => {
+  const store = new Map<string, unknown>()
+  const stops: string[] = []
+  const sent: unknown[] = []
+  engine(on, sent, [], [], store)
+  on('clock.after', () => new Promise(() => {}))
+  on('env.get', () => ({ value: undefined }))
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
+  on('session.messages', () => ({ value: [] }))
+  on('tool.call', (_: unknown, e: { tool: string; task_id?: string }) => {
+    stops.push(`${e.tool} ${e.task_id ?? ''}`)
+    return { result: { message: 'stopped' } }
+  })
+  let wholeClears = 0
+  on('command.run', { command: 'clear' }, () => {
+    wholeClears += 1
+    return { text: 'the switchboard cleared itself' }
+  })
+  const clear = async () => String((await $.command.run({ command: 'clear', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })).text)
+  const row = (agentId: string) => (store.get('board:switchboard-session') as { agentId: string; isDismissed?: boolean; successor?: string }[]).find(one => one.agentId === agentId)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'a9', 'other-fork: other')
+  await deliver($, notification('a9', 'other-fork: other', 'The build is green.'), 'task-notification')
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' asking-fork hi' })
+  expect(await clear()).toBe('asking-fork is still working, so it keeps its conversation. /clear again clears it anyway.')
+  expect(await clear()).toContain('asking-fork could not be cleared and keeps its conversation: ')
+  const typedClear = await typed($, ' other-fork /clear')
+  expect(String(typedClear.drop)).toContain('other-fork could not be cleared and keeps its conversation: ')
+  expect(sent).toEqual([])
+  expect(stops).toEqual([])
+  expect(wholeClears).toBe(0)
+  for (const agentId of ['a8', 'a9']) {
+    expect(row(agentId)).toMatchObject({ isDismissed: false })
+    expect(row(agentId)?.successor).toBeUndefined()
+  }
+})
+
+test('a cleared fork leaves the board for its fresh start, which links back to it, and no other row changes', () => {
+  const entry = (agentId: string) => ({ agentId, name: `${agentId}: does work`, project: '/work', kind: 'ask' as const, isWorking: true, isDismissed: false, at: 1 })
+  const fresh = { ...entry('fresh'), name: 'a8: does work', kind: 'note' as const, isWorking: false }
+  const list = clearedList([entry('a8'), entry('a9')] as Parameters<typeof clearedList>[0], 'a8', fresh as Parameters<typeof clearedList>[2])
+  expect(list.find(one => one.agentId === 'a8')).toMatchObject({ successor: 'fresh', isWorking: false, isDismissed: true })
+  expect(list.find(one => one.agentId === 'fresh')).toMatchObject({ name: 'a8: does work', isWorking: false, isDismissed: false })
+  expect(list.find(one => one.agentId === 'a9')).toEqual(entry('a9'))
+  expect(list).toHaveLength(3)
+})
+
+test("clearing the switchboard's own conversation keeps every fork and its model on the board, which Claude Code drops from plugin state without a new start", async ($, on) => {
+  const store = new Map<string, unknown>()
+  const session = { id: 'switchboard-session' }
+  engine(on, [], [], [], store, undefined, undefined, undefined, undefined, undefined, session)
+  on('clock.after', () => new Promise(() => {}))
+  on('env.get', () => ({ value: undefined }))
+  on('session.messages', () => ({ value: [] }))
+  on('command.run', { command: 'clear' }, () => {
+    session.id = 'after-clear'
+    return { text: '' }
+  })
+  store.set('models-seen', { 'asking-fork': { model: 'claude-opus-5-5', effort: 'high', at: 1 } })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'asking-fork: asks')
+  await spawn($, 'a9', 'other-fork: other')
+  await deliver($, notification('a9', 'other-fork: other', 'The build is green.'), 'task-notification')
+  await $.command.run({ command: 'clear', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
+  const kept = (key: string) => ((store.get(key) as { agentId: string; isWorking?: boolean }[] | undefined) ?? []).map(one => [one.agentId, one.isWorking])
+  expect(kept('board:after-clear')).toEqual([['a8', true], ['a9', false]])
+  expect(store.has('board:switchboard-session')).toBe(false)
+  await deliver($, notification('a8', 'asking-fork: asks', 'Which colour, amber or teal?'), 'task-notification')
+  expect(kept('board:after-clear').sort()).toEqual([['a8', false], ['a9', false]])
+  expect(Object.keys(store.get('models-seen') as Record<string, unknown>)).toEqual(['asking-fork'])
+})
+
 test('closing a fork also closes the recorded forks below it that have no board row, also below a fork closed before, and counts only the ones it closed', async ($, on) => {
   const store = new Map<string, unknown>()
   const calls: string[][] = []
@@ -6700,6 +6779,30 @@ test('the fork you write to shows its model and effort on one row, its pickers c
   await ui.unmount()
 })
 
+test('the picker names the version a plain model name runs before any fork answered on it, and keeps the plain name for a model that did not say', async ($, on) => {
+  const store = new Map<string, unknown>([['models-seen', { 'old-fork': { model: 'claude-opus-5-5', effort: 'high', at: 1 } }]])
+  versions.set('opus', 'claude-opus-5-6').set('sonnet', 'claude-sonnet-5-6')
+  engine(on, [], [], [], store)
+  on('clock.after', () => new Promise(() => {}))
+  on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'QOL_SWITCHBOARD_MODELS' ? '["claude-mythos-5-1","opus","sonnet","haiku"]' : undefined }))
+  on('session.messages', () => ({ value: [] }))
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'a8', 'old-fork: old')
+  await deliver($, notification('a8', 'old-fork: old', 'Done.'), 'task-notification')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ' old-fork hi' })
+  await $.command.run({ command: 'model', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })
+  await settle()
+  const { value, options } = (await ui.find({ type: 'Select', key: 'model-old-fork' }))?.props as { value?: string; options: { label?: string }[] }
+  expect(value).toBe('opus')
+  expect(options.map(one => one.label)).toEqual(['Mythos 5.1', 'Opus 5.6', 'Sonnet 5.6', 'Haiku'])
+  versions.clear()
+})
+
 test('a fork nobody picked a model for runs the newest version of its model, and the board names the version that answered', async ($, on) => {
   const store = new Map<string, unknown>()
   const ran: string[] = []
@@ -6721,13 +6824,37 @@ test('a fork nobody picked a model for runs the newest version of its model, and
     return ran.at(-1)
   }
   const seen = (key: string) => (store.get('models-seen') as Record<string, { model: string }>)[key]?.model
+  store.set('models-seen', { 'old-fork': { model: 'claude-opus-5-5', effort: 'high', at: 1 }, 'picked-fork': { model: 'claude-opus-5-5', effort: 'high', at: 2 } })
+  store.set('model-choices', { 'picked-fork': { model: 'claude-opus-5-5', at: 1 } })
+  on('prompt.edit', (_: unknown, e: { text: string; start: number; end: number; inputText: string }) => ({
+    text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end),
+    cursor: e.start + e.inputText.length,
+  }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await spawn($, 'a8', 'old-fork: old')
   await deliver($, notification('a8', 'old-fork: old', 'Done.'), 'task-notification')
+  await spawn($, 'a9', 'picked-fork: picked')
+  await deliver($, notification('a9', 'picked-fork: picked', 'Done.'), 'task-notification')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const writeTo = (key: string) => $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: ` ${key} hi` })
+  const picker = async (key: string) => {
+    const { value, options } = (await ui.find({ type: 'Select', key: `model-${key}` }))?.props as { value?: string; options: { value: string; label?: string }[] }
+    return { value, labels: options.map(one => one.label) }
+  }
+  await step(undefined, 'claude-haiku-5-5')
+  await writeTo('old-fork')
+  expect(await picker('old-fork')).toEqual({ value: 'opus', labels: ['Mythos 5.1', 'Opus', 'Sonnet', 'Haiku', 'Fable'] })
   expect(await step('a8', 'claude-opus-5-5')).toBe('opus')
   expect(seen('old-fork')).toBe('claude-opus-5-6')
+  expect(await picker('old-fork')).toEqual({ value: 'opus', labels: ['Mythos 5.1', 'Opus 5.6', 'Sonnet', 'Haiku', 'Fable'] })
   expect(await step('a8', 'claude-opus-5-5')).toBe('opus')
   expect(seen('old-fork')).toBe('claude-opus-5-6')
+  await writeTo('picked-fork')
+  expect(await picker('picked-fork')).toEqual({ value: 'claude-opus-5-5', labels: ['Mythos 5.1', 'Opus 5.6', 'Sonnet', 'Haiku', 'Fable', 'Opus 5.5'] })
+  expect(await step('a9', 'claude-opus-5-5')).toBe('claude-opus-5-5')
+  await ui.select({ key: 'model-picked-fork', value: 'opus' })
+  expect(await picker('picked-fork')).toEqual({ value: 'opus', labels: ['Mythos 5.1', 'Opus 5.6', 'Sonnet', 'Haiku', 'Fable'] })
+  expect(await step('a9', 'claude-opus-5-5')).toBe('opus')
   expect(await step('a8', 'claude-sonnet-5-5')).toBe('sonnet')
   expect(seen('old-fork')).toBe('claude-sonnet-5-6')
   for (const kept of ['claude-opus-5-5[1m]', 'claude-mythos-5-1', 'glm-5.3-flash']) expect(await step('a8', kept)).toBe(kept)
@@ -6739,6 +6866,7 @@ test('a fork nobody picked a model for runs the newest version of its model, and
   await $.agent.spawn({ prompt: 'Project: /work\nModel: claude-opus-5-5\nfix it', description: 'exact-fork: exact', subagentType: 'project-fork' })
   const exact = (store.get('model-choices') as Record<string, { model?: string }>)['exact-fork']
   expect(exact?.model).toBe('claude-opus-5-5')
+  await ui.unmount()
 })
 
 test('saved model choices that fail their first load are never overwritten by one fork', async ($, on) => {

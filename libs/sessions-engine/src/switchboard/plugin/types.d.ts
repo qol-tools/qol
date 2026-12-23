@@ -114,6 +114,7 @@ declare module 'claude-code' {
       strayCapped: Record<string, boolean>
       modelChoices: Record<string, ModelChoice>
       modelsSeen: Record<string, ModelSeen>
+      newestAnswered: Record<string, string>
       forkStates: Record<string, RunState>
       accounts: Accounts
       idleShown: boolean

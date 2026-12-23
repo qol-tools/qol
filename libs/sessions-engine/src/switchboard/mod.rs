@@ -1343,6 +1343,8 @@ mod tests {
             "such as /model haiku max, or /effort and a level",
             "or a full model id that sessions.toml admits, such as /model claude-opus-5-5",
             "A fork whose model you did not pick runs the newest version of its model",
+            "/clear while you write to a fork or have it open empties that fork's conversation alone",
+            "/clear with no fork picked clears the switchboard's own conversation and keeps every fork on the board",
             "Opening a fork the agent list no longer holds sends it one short message to start its hold",
             "is logged as a row in the chat, which the model never reads",
             "files a merged result on the fork board without waking the fork",
