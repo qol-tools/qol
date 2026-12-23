@@ -1,5 +1,4 @@
 use super::*;
-use qol_gpui::hint_bar::{fit_hints, BarItem, HintDescriptor};
 use qol_gpui::kit::{action_row_width, row_circle_state, ActionCircleGround, ActionCircleSize};
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text::TextStyled;
@@ -23,23 +22,6 @@ impl EditorView {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.set_tool(tool, cx)
-                    })),
-            );
-        }
-        group
-    }
-
-    fn render_width_control(&self, cx: &mut Context<Self>) -> Div {
-        let kit = qol_gpui::kit::kit();
-        let mut group = kit.segmented_group();
-        for (index, width) in PenWidth::ALL.into_iter().enumerate() {
-            group = group.child(
-                kit.segment(width.label(), width == self.pen_width)
-                    .id(("shot-editor-width", index))
-                    .cursor(CursorStyle::PointingHand)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_pen_width(width, cx)
                     })),
             );
         }
@@ -298,35 +280,6 @@ impl EditorView {
             .child(label)
             .into_any_element()
     }
-
-    fn render_hint_bar(&self, window_width: f32) -> Div {
-        let kit = qol_gpui::kit::kit();
-        let mut items = Vec::new();
-        let mut spacer = false;
-        for row in EDITOR_KEY_ROWS {
-            let Some(hint) = row.hint else {
-                continue;
-            };
-            if hint.pinned && !spacer {
-                items.push(BarItem::Spacer);
-                spacer = true;
-            }
-            items.push(BarItem::Hint(if hint.pinned {
-                HintDescriptor::pinned(hint.key, hint.label)
-            } else {
-                HintDescriptor::new(hint.key, hint.label, hint.priority)
-            }));
-        }
-        let mut bar = kit.hint_bar();
-        for item in fit_hints(window_width, &items) {
-            bar = match item {
-                BarItem::Hint(hint) => bar.child(kit.hint(hint.key, hint.label)),
-                BarItem::FixedWidth(_) => bar,
-                BarItem::Spacer => bar.child(div().flex_1()),
-            };
-        }
-        bar
-    }
 }
 
 impl Render for EditorView {
@@ -350,7 +303,10 @@ impl Render for EditorView {
             .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _window, cx| this.commit_active_text(cx)),
+                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                    this.commit_size_edit(cx);
+                    this.commit_active_text(cx);
+                }),
             )
             .flex()
             .flex_col()
@@ -364,7 +320,7 @@ impl Render for EditorView {
                             .items_center()
                             .gap(px(qol_theme::SPACE_INSET))
                             .child(self.render_tool_control(cx))
-                            .child(self.render_width_control(cx)),
+                            .child(size::render(self, cx)),
                     ),
             )
             .child(
@@ -404,7 +360,7 @@ impl Render for EditorView {
                     .text(TextStyle::Detail)
                     .child(self.render_label()),
             )
-            .child(self.render_hint_bar(viewport.0))
+            .child(self.keys.legend_bar(&self.mode(), viewport.0))
     }
 }
 

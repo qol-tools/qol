@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 const CONFIG_CONTRACT: &str = qol_config::plugin_config_contract!();
@@ -12,6 +14,8 @@ pub struct Config {
     pub capture: CaptureConfig,
     #[serde(default)]
     pub shortcuts: ShortcutsConfig,
+    #[serde(default)]
+    pub editor_keys: BTreeMap<String, Vec<String>>,
     #[serde(default = "default_true")]
     pub title_bar: bool,
 }
@@ -23,6 +27,7 @@ impl Default for Config {
             video: VideoConfig::default(),
             capture: CaptureConfig::default(),
             shortcuts: ShortcutsConfig::default(),
+            editor_keys: BTreeMap::new(),
             title_bar: default_true(),
         }
     }

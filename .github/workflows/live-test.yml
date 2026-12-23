@@ -62,7 +62,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             artifact: live-test-build-linux-x86_64
           - platform: macos
-            os: macos-latest
+            os: macos-26-intel
             target: aarch64-apple-darwin
             artifact: live-test-build-macos-aarch64
     env:

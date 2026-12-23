@@ -1,3 +1,4 @@
+mod compact;
 pub(in crate::settings_panel) mod edit;
 pub(in crate::settings_panel) mod numbers;
 mod track;
@@ -19,13 +20,15 @@ use numbers::{
     NumberSettle, SliderPress,
 };
 
-pub use edit::{number_key, NumberEdit, NumberKey};
-pub use numbers::{NumberRelease, NumberSpec};
-pub use track::compact_track;
+pub use compact::{CompactField, CompactSlider, SliderChange, SliderKey};
+pub(crate) use edit::{edit_key, number_key, EditAnswer, NumberEdit, NumberKey};
+pub(crate) use numbers::NumberRelease;
+pub use numbers::NumberSpec;
+pub(crate) use track::compact_track;
 
-pub const KEY_GLOW: Duration = Duration::from_millis(260);
+pub(crate) const KEY_GLOW: Duration = Duration::from_millis(260);
 
-pub struct NumberSlider<K> {
+pub(crate) struct NumberSlider<K> {
     hover: Option<K>,
     press: Option<SliderPress>,
     scrub: Option<f32>,
@@ -50,13 +53,13 @@ impl<K> Default for NumberSlider<K> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scrub {
+pub(crate) enum Scrub {
     Still,
     Began,
     Moving,
 }
 
-pub struct SliderField<'a, K> {
+pub(crate) struct SliderField<'a, K> {
     pub key: K,
     pub number: NumberSpec,
     pub edit: Option<&'a NumberEdit>,
@@ -99,10 +102,6 @@ impl<K: Clone + Eq + Hash + 'static> NumberSlider<K> {
 
     pub fn begin_drag(&mut self, start: Option<(K, f64)>) {
         self.drag_start = start;
-    }
-
-    pub fn drag_start(&self) -> Option<&(K, f64)> {
-        self.drag_start.as_ref()
     }
 
     pub fn take_drag_start(&mut self) -> Option<(K, f64)> {
@@ -161,21 +160,15 @@ impl<K: Clone + Eq + Hash + 'static> NumberSlider<K> {
         slider: fn(&mut V) -> &mut Self,
         cx: &mut Context<V>,
     ) {
+        let generation = self.light(key);
+        fade_glow(cx, move |view: &mut V| slider(view).end_glow(generation));
+    }
+
+    fn light(&mut self, key: K) -> usize {
         self.key_glow_generation = self.key_glow_generation.wrapping_add(1);
         let generation = self.key_glow_generation;
         self.key_glow = Some((key, generation));
-        cx.spawn(move |this: WeakEntity<V>, cx: &mut AsyncApp| {
-            let mut async_cx = cx.clone();
-            async move {
-                async_cx.background_executor().timer(KEY_GLOW).await;
-                let _ = this.update(&mut async_cx, |view, cx| {
-                    if slider(view).end_glow(generation) {
-                        cx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
+        generation
     }
 
     pub fn end_glow(&mut self, generation: usize) -> bool {
@@ -324,6 +317,21 @@ impl<K: Clone + Eq + Hash + 'static> NumberSlider<K> {
             .get(&key)
             .and_then(|bloom| bloom.in_flight(now))
     }
+}
+
+fn fade_glow<V: 'static>(cx: &mut Context<V>, end: impl Fn(&mut V) -> bool + 'static) {
+    cx.spawn(move |this: WeakEntity<V>, cx: &mut AsyncApp| {
+        let mut async_cx = cx.clone();
+        async move {
+            async_cx.background_executor().timer(KEY_GLOW).await;
+            let _ = this.update(&mut async_cx, |view, cx| {
+                if end(view) {
+                    cx.notify();
+                }
+            });
+        }
+    })
+    .detach();
 }
 
 pub fn compact_width() -> f32 {

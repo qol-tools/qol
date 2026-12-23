@@ -5,6 +5,19 @@ edition = "2021"
 description = "Versioned plugin configuration contract for qol-tools"
 license = "PolyForm-Noncommercial-1.0.0"
 
+[package.metadata.qol]
+test-inputs = [
+    "../../plugins/*/plugin.toml",
+    "../../plugins/*/qol-config.toml",
+    "../../apps/tray/src/settings_surface/platform/*-config.toml",
+    "../../.qac/owners.json",
+    "../../apps/tray/src/paths/platform/linux.rs",
+    "../../libs/apps/src/tray_install/platform/windows.rs",
+    "../../plugins/launcher/src/discovery/legacy_store.rs",
+    "../../tools/cli/src/commands/dev_env/legacy_config.rs",
+    "../../tools/cli/src/dev_console/disk.rs",
+]
+
 [dependencies]
 log.workspace = true
 anyhow = "1"

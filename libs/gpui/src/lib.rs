@@ -21,6 +21,7 @@ pub mod image;
 pub mod image_registry;
 pub mod keepalive;
 pub mod key;
+pub mod keymap;
 pub mod kit;
 pub mod monitor;
 pub mod monitor_frame;

@@ -6,11 +6,12 @@ set of changed crates plus every crate that (transitively) depends on them, so a
 shared-lib edit still rebuilds its dependents. A file a crate embeds with
 include_str! or include_bytes! counts as a change to that crate, wherever the
 file lives, and so does a file its build script reads, which the crate declares
-as globs relative to itself under [package.metadata.qol] build-inputs. Anything
-ambiguous - a global file changed, no usable base, cargo
-metadata or the embedded file list unavailable - falls back to the full
-workspace. The bias is always toward over-building, never toward skipping
-something that should run.
+as globs relative to itself under [package.metadata.qol] build-inputs. A file only
+its tests read, declared the same way under test-inputs, runs that crate without
+the crates that depend on it. Anything ambiguous - a global file changed, no
+usable base, cargo metadata or the embedded file list unavailable - falls back to
+the full workspace. The bias is always toward over-building, never toward
+skipping something that should run.
 """
 import fnmatch
 import json
@@ -303,7 +304,8 @@ def workspace_graph():
             "dir": rel,
             "deps": set(),
             "doctest": any(target["doctest"] for target in pkg["targets"]),
-            "build_inputs": build_inputs(pkg, rel),
+            "build_inputs": declared_inputs(pkg, rel, "build-inputs"),
+            "test_inputs": declared_inputs(pkg, rel, "test-inputs"),
         }
     names = set(pkgs)
     for pkg in data["packages"]:
@@ -315,19 +317,19 @@ def workspace_graph():
     return pkgs
 
 
-def build_inputs(pkg, directory):
-    declared = ((pkg.get("metadata") or {}).get("qol") or {}).get("build-inputs", [])
+def declared_inputs(pkg, directory, key):
+    declared = ((pkg.get("metadata") or {}).get("qol") or {}).get(key, [])
     return [
         os.path.normpath(os.path.join(directory, pattern)).replace(os.sep, "/")
         for pattern in declared
     ]
 
 
-def build_input_readers(path, pkgs):
+def input_readers(path, pkgs, field):
     return [
         name
         for name, info in pkgs.items()
-        if any(fnmatch.fnmatchcase(path, pattern) for pattern in info.get("build_inputs", ()))
+        if any(fnmatch.fnmatchcase(path, pattern) for pattern in info.get(field, ()))
     ]
 
 
@@ -365,13 +367,14 @@ def args(packages, all_targets):
     return f"{flags}{feature_flags(packages)}"
 
 
-def affected_outputs(affected, pkgs):
+def affected_outputs(affected, pkgs, test_only=()):
     macos = sorted(a for a in affected if a not in MACOS_EXCLUDE)
     ubuntu = sorted(a for a in affected if a not in UBUNTU_EXCLUDE)
     windows = sorted(a for a in affected if a not in WINDOWS_EXCLUDE)
     return {
         "full": False,
         "crates": " ".join(sorted(affected)),
+        "test_only": " ".join(sorted(test_only)),
         # The ubuntu runner also runs the workspace-wide format, workspace-hack
         # and lockfile gates, so it runs them when any runner has work.
         "lint_skip": not (ubuntu or macos or windows),
@@ -440,14 +443,18 @@ def main():
 
     owners = [owning_package(f, pkgs) for f in files]
     owners += [owning_package(source, pkgs) for f in files for source in embedders[f]]
-    owners += [reader for f in files for reader in build_input_readers(f, pkgs)]
+    owners += [reader for f in files for reader in input_readers(f, pkgs, "build_inputs")]
     seeds ={owner for owner in owners if owner} | lock_seeds
-    if not seeds:
+    testers = {reader for f in files for reader in input_readers(f, pkgs, "test_inputs")}
+    if not seeds and not testers:
         return skip_all("no crate-owning changes (docs/non-build files only)")
 
     affected = dependents_closure(seeds, pkgs)
-    sys.stderr.write(f"[affected] changed={sorted(seeds)} affected={sorted(affected)}\n")
-    emit(affected_outputs(affected, pkgs))
+    test_only = testers - affected
+    sys.stderr.write(
+        f"[affected] changed={sorted(seeds)} affected={sorted(affected)} test_only={sorted(test_only)}\n"
+    )
+    emit(affected_outputs(affected | test_only, pkgs, test_only))
 
 
 if __name__ == "__main__":

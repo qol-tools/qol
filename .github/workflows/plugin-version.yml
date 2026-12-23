@@ -221,7 +221,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.has_plugins == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 180 || 120 }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 120 || 180 }}
     permissions:
       contents: read
     # RUSTFLAGS env overrides the repo's [target.*] rustflags, so the lld
@@ -645,8 +645,8 @@ jobs:
     name: Candidate qol-tray (macos)
     needs: prepare
     if: needs.prepare.outputs.has_qol_tray == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 45
+    runs-on: macos-26-intel
+    timeout-minutes: 120
     permissions:
       contents: read
     env:
