@@ -264,6 +264,9 @@ jobs:
             test_args: ${{ needs.plan.outputs.windows_test }}
             doctest: ${{ needs.plan.outputs.windows_doctest }}
             skip: ${{ needs.plan.outputs.windows_skip }}
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && matrix.os == 'macos-26-intel' && matrix.skip != 'true' && 'pull-request-macos-tests' || format('lint-test-{0}-{1}', github.run_id, matrix.os) }}
+      queue: max
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

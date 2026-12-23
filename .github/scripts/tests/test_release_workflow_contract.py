@@ -256,6 +256,31 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertEqual({label for _, label in labels}, {"macos-26-intel"}, sorted(labels))
         self.assertLessEqual({"ci.yml", "live-test.yml", "plugin-version.yml"}, {name for name, _ in labels})
 
+    def test_pull_requests_leave_macs_free_for_the_merge_queue(self):
+        groups = {}
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            triggers, jobs = path.read_text().split("\njobs:\n", 1)
+            if not re.search(r"^  pull_request(?:_target)?:", triggers, re.MULTILINE):
+                continue
+            for job in re.split(r"\n(?=  [\w-]+:\n)", jobs):
+                name = job.strip().split(":", 1)[0]
+                queue_only = path.name == "ci.yml" and name == "release-build"
+                if queue_only or not re.search(r"\bos: macos-|runs-on: macos-", job):
+                    continue
+                limit = re.search(r"    concurrency:\n      group: (.+)\n      queue: max\n", job)
+                self.assertIsNotNone(limit, f"{path.name} {name} can take every Mac from the merge queue")
+                groups[(path.name, name)] = limit.group(1)
+        self.assertEqual(
+            groups,
+            {
+                ("ci.yml", "check"): "${{ github.event_name == 'pull_request' && matrix.os == 'macos-26-intel' && "
+                "matrix.skip != 'true' && 'pull-request-macos-tests' || "
+                "format('lint-test-{0}-{1}', github.run_id, matrix.os) }}",
+                ("live-test.yml", "build"): "${{ matrix.platform == 'macos' && 'pull-request-macos-live-build' || "
+                "format('live-build-{0}-{1}', github.run_id, matrix.platform) }}",
+            },
+        )
+
     def test_a_pull_request_run_reruns_only_jobs_github_never_started(self):
         workflow = (ROOT / ".github/workflows/pull-rerun.yml").read_text()
         for contract in [
