@@ -4,7 +4,6 @@ use qol_pr_try::{
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
-use std::io::Write;
 use std::path::Path;
 
 use super::{build_github_request, send_checked};
@@ -21,6 +20,7 @@ pub(crate) struct Actions {
     token: String,
     client: reqwest::Client,
     runtime: tokio::runtime::Handle,
+    on_percent: fn(u8),
 }
 
 #[derive(Debug, Deserialize)]
@@ -96,7 +96,13 @@ impl Actions {
             token,
             client: crate::features::plugin_store::blob_client(),
             runtime,
+            on_percent: |_| {},
         }
+    }
+
+    pub(crate) fn on_percent(mut self, on_percent: fn(u8)) -> Self {
+        self.on_percent = on_percent;
+        self
     }
 
     fn url(&self, path: &str) -> String {
@@ -116,12 +122,7 @@ impl Actions {
         let request = build_github_request(&self.client, &self.url(path), Some(&self.token));
         self.runtime.block_on(async {
             let response = send_checked(request).await?;
-            let mut body = observe_body(response);
-            while let Some(chunk) = body.chunk().await? {
-                file.write_all(chunk.as_ref())?;
-            }
-            file.sync_all()?;
-            anyhow::Ok(())
+            observe_body(response).save(file, self.on_percent).await
         })
     }
 }

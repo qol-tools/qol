@@ -1,3 +1,6 @@
+use std::fs::File;
+use std::io::Write;
+
 use super::{failure, shared, Shared, Watch};
 
 pub struct ObservedBody {
@@ -17,10 +20,6 @@ impl ObservedBody {
         }
     }
 
-    pub fn content_length(&self) -> Option<u64> {
-        self.response.content_length()
-    }
-
     pub async fn chunk(&mut self) -> reqwest::Result<Option<impl AsRef<[u8]>>> {
         let chunk = self.response.chunk().await;
         match &chunk {
@@ -37,5 +36,29 @@ impl ObservedBody {
             body.extend_from_slice(chunk.as_ref());
         }
         Ok(body)
+    }
+
+    pub async fn save(
+        mut self,
+        file: &mut File,
+        mut on_percent: impl FnMut(u8),
+    ) -> anyhow::Result<()> {
+        let total = self.response.content_length();
+        let mut downloaded: u64 = 0;
+        let mut last_percent: u8 = 0;
+        while let Some(chunk) = self.chunk().await? {
+            let chunk = chunk.as_ref();
+            file.write_all(chunk)?;
+            downloaded += chunk.len() as u64;
+            let percent = total
+                .map(|t| ((downloaded * 100) / t).min(100) as u8)
+                .unwrap_or(0);
+            if percent != last_percent {
+                on_percent(percent);
+                last_percent = percent;
+            }
+        }
+        file.sync_all()?;
+        Ok(())
     }
 }

@@ -7,6 +7,7 @@ pub struct Trial {
     pub pull_request: u64,
     pub head: String,
     pub tray: bool,
+    pub update_restarts_tray: bool,
     pub plugins: Vec<String>,
 }
 
@@ -34,6 +35,8 @@ fn from_record(record: &TryRecord, standing_in: bool) -> Option<Trial> {
             .unwrap_or_default()
             .to_string(),
         tray: standing_in && record.tray.is_some(),
+        update_restarts_tray: qol_pr_try::update_try(record)
+            .is_some_and(|update| !update.keep_tray),
         plugins: record
             .plugins
             .iter()
@@ -73,6 +76,7 @@ mod tests {
                 pull_request: 435,
                 head: "eb1f5793b".into(),
                 tray: true,
+                update_restarts_tray: true,
                 plugins: vec!["qol-launcher".into()],
             })
         );
@@ -83,6 +87,25 @@ mod tests {
         let trial = from_record(&record(true, &[]), false).unwrap();
         assert!(!trial.tray);
         assert!(from_record(&record(false, &[]), true).is_none());
+    }
+
+    #[test]
+    fn an_update_restarts_the_tray_whenever_the_tried_build_replaced_it() {
+        let cases = [
+            ("the tray build runs", true, true, true),
+            ("the installed tray runs after a reboot", true, false, true),
+            ("a plugins-only try", false, false, false),
+            (
+                "a plugins-only try while a build stands in",
+                false,
+                true,
+                false,
+            ),
+        ];
+        for (name, tray, standing_in, restarts) in cases {
+            let trial = from_record(&record(tray, &["qol-launcher"]), standing_in).unwrap();
+            assert_eq!(trial.update_restarts_tray, restarts, "{name}");
+        }
     }
 
     #[test]

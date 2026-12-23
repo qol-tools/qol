@@ -21,6 +21,10 @@ pub(super) struct Bound {
 }
 
 impl Bound {
+    pub(super) fn launch_id(&self) -> &str {
+        &self.launch
+    }
+
     pub(super) fn handoff(&self) -> String {
         let chords = self
             .chords
@@ -33,6 +37,13 @@ impl Bound {
             })
             .collect::<Vec<_>>();
         serde_json::json!({ "launch": self.launch, "chords": chords }).to_string()
+    }
+}
+
+pub(super) fn runtime_only() -> Bound {
+    Bound {
+        launch: launch_id(),
+        chords: wanted(),
     }
 }
 

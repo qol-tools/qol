@@ -1,5 +1,4 @@
 use anyhow::Result;
-use std::io::Write;
 use std::path::Path;
 
 use crate::daemon::{DaemonEvent, EventBus};
@@ -102,27 +101,12 @@ async fn download_to(url: &str, dest: &Path, on_percent: impl FnMut(u8)) -> Resu
 async fn write_response(
     response: reqwest::Response,
     dest: &Path,
-    mut on_percent: impl FnMut(u8),
+    on_percent: impl FnMut(u8),
 ) -> Result<()> {
-    let mut body = crate::features::connection_health::observe_body(response);
-    let total = body.content_length();
     let mut file = std::fs::File::create(dest)?;
-    let mut downloaded: u64 = 0;
-    let mut last_percent: u8 = 0;
-    while let Some(chunk) = body.chunk().await? {
-        let chunk = chunk.as_ref();
-        file.write_all(chunk)?;
-        downloaded += chunk.len() as u64;
-        let percent = total
-            .map(|t| ((downloaded * 100) / t).min(100) as u8)
-            .unwrap_or(0);
-        if percent != last_percent {
-            on_percent(percent);
-            last_percent = percent;
-        }
-    }
-    file.sync_all()?;
-    Ok(())
+    crate::features::connection_health::observe_body(response)
+        .save(&mut file, on_percent)
+        .await
 }
 
 #[cfg(test)]

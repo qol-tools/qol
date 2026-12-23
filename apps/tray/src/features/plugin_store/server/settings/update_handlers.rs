@@ -460,7 +460,7 @@ fn build_updates_payload(view: &UpdatesView, now: SystemTime) -> UpdatesPayload 
         trial: view.trial.as_ref().map(|trial| TrialPayload {
             pull_request: trial.pull_request,
             head: trial.head.clone(),
-            tray: trial.tray,
+            tray: trial.update_restarts_tray,
             newer: view.newer_build.clone(),
         }),
         can_try_pull_requests: false,
@@ -778,6 +778,7 @@ mod tests {
             pull_request: 435,
             head: "eb1f5793b".to_string(),
             tray,
+            update_restarts_tray: tray,
             plugins: plugins.iter().map(|id| (*id).to_string()).collect(),
         }
     }
@@ -926,6 +927,27 @@ mod tests {
             serde_json::json!({ "pull_request": 435, "head": "eb1f5793b", "newer": "a1b2c3d4e" })
         );
         assert!(updates_attention(&payload, 0));
+    }
+
+    #[test]
+    fn a_tried_tray_build_that_no_longer_runs_still_tells_the_page_an_update_restarts_qol() {
+        let mut state = view(host("3.66.1", None), Vec::new());
+        state.trial = Some(Trial {
+            update_restarts_tray: true,
+            ..trial(false, &["qol-launcher"])
+        });
+        state.newer_build = Some("a1b2c3d4e".to_string());
+        let payload = build_updates_payload(&state, SystemTime::UNIX_EPOCH);
+        let wire = serde_json::to_value(&payload).unwrap();
+        assert_eq!(
+            wire["trial"],
+            serde_json::json!({
+                "pull_request": 435,
+                "head": "eb1f5793b",
+                "tray": true,
+                "newer": "a1b2c3d4e"
+            })
+        );
     }
 
     #[test]

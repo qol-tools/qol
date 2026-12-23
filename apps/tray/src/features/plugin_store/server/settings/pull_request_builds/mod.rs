@@ -16,12 +16,13 @@ use crate::features::plugin_store::github::Actions;
 use crate::features::profile::pull_request_builds;
 use crate::installer::trial::Trial;
 use qol_conventions::pr_try::{
-    DISMISS_ACTION as DISMISS, END_ACTION as END, TRY_ACTION as TRY,
-    TRY_WITH_TRAY_ACTION as TRY_WITH_TRAY,
+    DISMISS_ACTION as DISMISS, END_ACTION as END, RELOAD_PLUGINS_ACTION as RELOAD_PLUGINS,
+    TRY_ACTION as TRY, TRY_WITH_TRAY_ACTION as TRY_WITH_TRAY,
 };
 
 const BUSY: &str = "A pull request build is already loading";
 const NO_NUMBER: &str = "Choose a pull request";
+const NO_PLUGIN: &str = "Choose a plugin";
 const NO_PLACES: &str = "Couldn't find where qol keeps its files";
 const NO_START: &str = "Couldn't start getting the build";
 const LIST_FAILED: &str = "Couldn't list the pull request builds";
@@ -54,7 +55,7 @@ impl Newer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub(super) enum Job {
-    Getting { number: u64 },
+    Getting { number: u64, percent: Option<u8> },
     Ending,
     NeedsTray { number: u64 },
     Failed { message: String },
@@ -68,6 +69,12 @@ impl Job {
 
 pub(super) fn current() -> Option<Job> {
     JOB.lock().clone()
+}
+
+fn record_percent(downloaded: u8) {
+    if let Some(Job::Getting { percent, .. }) = JOB.lock().as_mut() {
+        *percent = Some(downloaded);
+    }
 }
 
 pub(super) fn shown() -> bool {
@@ -165,6 +172,22 @@ pub(super) fn post_action(
             }
             action_ok("Dismissed")
         }
+        RELOAD_PLUGINS => {
+            let Some(id) = request.id.as_deref() else {
+                return Some(action_error(StatusCode::BAD_REQUEST, NO_PLUGIN));
+            };
+            if let Err(message) =
+                crate::features::plugin_store::server::helpers::validate_plugin_id(id)
+            {
+                return Some(action_error(StatusCode::BAD_REQUEST, message));
+            }
+            let state = state.clone();
+            let plugin_id = id.to_string();
+            tokio::task::spawn_blocking(move || {
+                reload_replaced_plugins(&state, &[plugin_id]);
+            });
+            action_ok("Reloading")
+        }
         _ => return None,
     };
     Some(response)
@@ -193,6 +216,7 @@ impl Run {
         match self {
             Self::Try(tried) => Job::Getting {
                 number: tried.number,
+                percent: None,
             },
             Self::Off => Job::Ending,
         }
@@ -224,7 +248,7 @@ fn start(state: &AppState, run: Run) -> Response {
     let runtime = tokio::runtime::Handle::current();
     let source = match run {
         Run::Try(_) => match signed_in(runtime.clone()) {
-            Some(source) => Some(source),
+            Some(source) => Some(source.on_percent(record_percent)),
             None => return action_error(StatusCode::UNAUTHORIZED, SIGN_IN),
         },
         Run::Off => None,
@@ -333,7 +357,7 @@ impl Host for TrayHost {
         settle: &mut dyn FnMut() -> Result<()>,
     ) -> Result<TrayBack> {
         settle()?;
-        if !qol_pr_try::runs_binary(std::process::id(), try_binary) {
+        if !self.tray_build_runs(try_binary)? {
             return Ok(TrayBack {
                 said: "the installed tray already runs".to_string(),
                 started: false,
@@ -345,6 +369,10 @@ impl Host for TrayHost {
     fn running_install(&self, downloads: &Path) -> Result<Option<PathBuf>> {
         let current = qol_conventions::artifact::normalized_executable(std::env::current_exe()?);
         Ok(installed_unless_tried(current, downloads))
+    }
+
+    fn tray_build_runs(&self, try_binary: &Path) -> Result<bool> {
+        Ok(qol_pr_try::runs_binary(std::process::id(), try_binary))
     }
 
     fn reload_plugin(&mut self, id: &str) -> Result<bool> {
@@ -379,6 +407,22 @@ impl Host for TrayHost {
             }
         });
     }
+
+    fn plugins_replaced(&mut self, plugin_ids: &[String]) {
+        reload_replaced_plugins(&self.state, plugin_ids);
+    }
+}
+
+fn reload_replaced_plugins(state: &AppState, plugin_ids: &[String]) {
+    if plugin_ids.is_empty() {
+        return;
+    }
+    for id in plugin_ids {
+        crate::features::plugin_store::server::helpers::reload_plugin_and_notify_without_profile_sync(
+            state, id,
+        );
+    }
+    crate::settings_surface::plugins_changed();
 }
 
 fn installed_unless_tried(current: PathBuf, downloads: &Path) -> Option<PathBuf> {
@@ -443,7 +487,13 @@ mod tests {
 
     #[test]
     fn runs_name_the_job_they_show() {
-        assert_eq!(tried(7, true).job(), Job::Getting { number: 7 });
+        assert_eq!(
+            tried(7, true).job(),
+            Job::Getting {
+                number: 7,
+                percent: None
+            }
+        );
         assert_eq!(Run::Off.job(), Job::Ending);
     }
 
@@ -492,7 +542,7 @@ mod tests {
             assert!(refused(action, false), "{action}");
             assert!(!refused(action, true), "{action}");
         }
-        for action in [END, DISMISS, "check_updates"] {
+        for action in [END, DISMISS, RELOAD_PLUGINS, "check_updates"] {
             assert!(!refused(action, false), "{action}");
         }
     }

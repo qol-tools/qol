@@ -11,6 +11,7 @@ use qol_terminal_sessions::cli::{CliLaunchProgram, CliSessionInterpreter, CliToo
 use serde::{Deserialize, Serialize};
 
 use super::commands::CommandNode;
+use super::harness::SwitchboardHarness;
 use super::{live_switchboard, open_on, Profile, LANE_EXEC_PREFIX, SWITCHBOARD_SURFACE};
 
 pub(super) const AUTH: &str = "auth";
@@ -57,7 +58,11 @@ struct Listing {
     profiles: Vec<Row>,
 }
 
-pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec<String>> {
+pub(super) fn run(
+    harness: &dyn SwitchboardHarness,
+    args: &[OsString],
+    warn: &mut dyn FnMut(String),
+) -> Result<Vec<String>> {
     let words = args
         .iter()
         .map(|arg| {
@@ -67,7 +72,7 @@ pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec
         .collect::<Result<Vec<_>>>()?;
     match words.as_slice() {
         [] | ["--list"] => list(),
-        [REOPEN] => reopen(warn).map(|()| Vec::new()),
+        [REOPEN] => reopen(harness, warn).map(|()| Vec::new()),
         [name] if !name.starts_with('-') => switch(name),
         _ => bail!("usage: qol sessions switchboard auth [--list | <profile>]"),
     }
@@ -187,22 +192,22 @@ fn switch(name: &str) -> Result<Vec<String>> {
     Ok(vec![switching.to_string()])
 }
 
-fn reopen(warn: &mut dyn FnMut(String)) -> Result<()> {
+fn reopen(harness: &dyn SwitchboardHarness, warn: &mut dyn FnMut(String)) -> Result<()> {
     std::thread::sleep(CLOSE_SETTLE);
     let terminals = super::super::service()?;
     let interpreter = CliSessionInterpreter::system();
     if let Some(binding) = terminals.snapshot().ok().and_then(|snapshot| {
-        live_switchboard(&interpreter, snapshot.sessions()).and_then(|held| held.binding().ok())
+        live_switchboard(harness, &interpreter, snapshot.sessions())
+            .and_then(|held| held.binding().ok())
     }) {
         terminals
             .close(&binding)
             .context("failed to close the switchboard")?;
     }
     let deadline = Instant::now() + CLOSE_WAIT;
-    while !terminals
-        .snapshot()
-        .is_ok_and(|snapshot| live_switchboard(&interpreter, snapshot.sessions()).is_none())
-    {
+    while !terminals.snapshot().is_ok_and(|snapshot| {
+        live_switchboard(harness, &interpreter, snapshot.sessions()).is_none()
+    }) {
         if Instant::now() >= deadline {
             bail!(
                 "the switchboard did not close within {}s",
@@ -211,7 +216,13 @@ fn reopen(warn: &mut dyn FnMut(String)) -> Result<()> {
         }
         std::thread::sleep(CLOSE_POLL);
     }
-    open_on(&Profile::default(), Some(SWITCHBOARD_SURFACE), warn).map(drop)
+    open_on(
+        harness,
+        &Profile::default(),
+        Some(SWITCHBOARD_SURFACE),
+        warn,
+    )
+    .map(drop)
 }
 
 fn current() -> Result<Option<PathBuf>> {
@@ -492,7 +503,8 @@ mod tests {
     #[test]
     fn auth_takes_a_list_a_profile_or_nothing() {
         let words = |values: &[&str]| values.iter().map(OsString::from).collect::<Vec<_>>();
-        assert!(run(&words(&["-x"]), &mut |_| {}).is_err());
-        assert!(run(&words(&["a", "b"]), &mut |_| {}).is_err());
+        let claude = super::super::harness::Claude;
+        assert!(run(&claude, &words(&["-x"]), &mut |_| {}).is_err());
+        assert!(run(&claude, &words(&["a", "b"]), &mut |_| {}).is_err());
     }
 }

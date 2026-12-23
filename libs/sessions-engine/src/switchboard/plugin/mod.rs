@@ -7,12 +7,13 @@ pub(super) const NAME: &str = "qol-switchboard";
 pub(super) const BOARD_TOOL: &str = "mcp__qol-switchboard__fork_board";
 pub(super) const RESUME_TOOL: &str = "mcp__qol-switchboard__resume_session";
 pub(super) const ACCOUNTS_TOOL: &str = "mcp__qol-switchboard__fork_accounts";
+pub(super) const CLOSE_TOOL: &str = "mcp__qol-switchboard__fork_close";
 pub(super) const BOARD_COMMAND: &str = "/board";
 const FOLDER: &str = "plugin";
 const MANIFEST: &str = r#"{
   "name": "qol-switchboard",
-  "version": "1.21.0",
-  "description": "Starts each switchboard fork in its project folder, files each fork's final report on the fork board beside the chat and logs it as a row in the chat without a switchboard turn, files a fork under needs you from what the fork itself states with fork_needs and never from a model's reading of its report, holds a fork's turn open once until it has stated that, keeps the notice that the user resumed a fork out of the switchboard's context, runs each fork's pull request watcher under CLI Sessions, files a merged result without waking its fork, gives each fork any other watcher result, keeps each fork's identity, done mark and stop in one session record, brings each unfinished fork back into the agent list when the switchboard opens, hides each fork's agent list row while the board shows it, and draws the session in view in one layout in every state: its goal and what reads like a page (a fork's workflow page while that fork or one of its sub-forks is the one viewed or written to, its test, its question) at the top, and its status line right over the fork list with what it does, its sub-forks and its tags, the switchboard's with each account's 5-hour and weekly limits, its context and what it spent, sending a failed check's note to its fork as the user's words, hands a problem a fork found outside its task to the fork that owns the topic or to a new fork of the switchboard's own, and lets the switchboard read and set the Claude account new forks start on.",
+  "version": "1.23.0",
+  "description": "Starts each switchboard fork in its project folder, files each fork's final report on the fork board beside the chat and logs it as a row in the chat without a switchboard turn, files a fork under needs you from what the fork itself states with fork_needs and never from a model's reading of its report, holds a fork's turn open once until it has stated that, keeps the notice that the user resumed a fork out of the switchboard's context, runs each fork's pull request watcher under CLI Sessions, files a merged result without waking its fork, gives each fork any other watcher result, keeps each fork's identity, done mark and stop in one session record, brings each unfinished fork back into the agent list when the switchboard opens, hides each fork's agent list row while the board shows it, and draws the session in view in one layout in every state: its goal and what reads like a page (a fork's workflow page while that fork or one of its sub-forks is the one viewed or written to, its test, its question) at the top, and its status line right over the fork list with what it does, its sub-forks and its tags, the switchboard's with each account's 5-hour and weekly limits, its context and what it spent, sending a failed check's note to its fork as the user's words, hands a problem a fork found outside its task to the fork that owns the topic or to a new fork of the switchboard's own, closes a fork an agent asked to close with fork_close only once the user approves it in a dialog, and lets the switchboard read and set the Claude account new forks start on.",
   "types": "./types/index.d.ts"
 }
 "#;
@@ -165,10 +166,7 @@ mod tests {
             assert!(!MODULE.contains(retired), "{retired}");
         }
         for retired in ["take over", "the stopped fork's own description"] {
-            assert!(
-                !super::super::SWITCHBOARD_ROLE.contains(retired),
-                "{retired}"
-            );
+            assert!(!super::super::role(&[]).contains(retired), "{retired}");
         }
         assert!(MODULE_TESTS.contains("reaches it in its own conversation under a new id"));
     }
@@ -242,6 +240,12 @@ mod tests {
             .unwrap();
         assert!(MODULE.contains(&format!("const ACCOUNTS = '{accounts}'")));
         assert!(MODULE_TESTS.contains(ACCOUNTS_TOOL));
+        assert!(MODULE.contains(&format!("const CLOSE_TOOL_NAME = '{CLOSE_TOOL}'")));
+        let close = CLOSE_TOOL.strip_prefix(&format!("mcp__{NAME}__")).unwrap();
+        assert!(MODULE.contains(&format!("const CLOSE_TOOL = '{close}'")));
+        assert!(MODULE.contains("on('tool.call', { tool: CLOSE_TOOL_NAME }, async ($, e) => {"));
+        assert!(MODULE.contains("{ options: [CLOSE_NO, CLOSE_YES], header: CLOSE_HEADER }"));
+        assert!(MODULE_TESTS.contains(CLOSE_TOOL));
         for needle in [
             "const HANDOFF_NAME = 'mcp__qol-switchboard__fork_handoff'",
             "on('tool.call', { tool: HANDOFF_NAME }, async ($, e) => {",

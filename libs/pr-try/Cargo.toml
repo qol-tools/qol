@@ -22,5 +22,8 @@ tempfile = "3.8"
 workspace-hack.workspace = true
 zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
 
+[dev-dependencies]
+qol-sim.workspace = true
+
 [lints]
 workspace = true

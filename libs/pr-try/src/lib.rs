@@ -6,6 +6,7 @@ mod manifest;
 mod platform;
 mod plugin_list;
 mod source;
+mod tray_step;
 mod unpack;
 
 use anyhow::{Context, Result};
@@ -13,6 +14,7 @@ use install::{Restored, SwapKind};
 use qol_conventions::pr_try::short_sha;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use tray_step::TrayStep;
 
 pub use daemon::runs_binary;
 pub use install::{Places, RecordFile, State};
@@ -21,6 +23,7 @@ pub use source::{
     ready, succeeded, MissingArtifact, OpenPull, PullRequest, Run, Source, LIST_LIMIT, RUN_LIMIT,
     WORKFLOW,
 };
+pub use tray_step::update_try;
 pub use unpack::unpack_zip;
 
 pub const REPO: &str = "qol-tools/qol";
@@ -42,7 +45,9 @@ pub trait Host {
         settle: &mut dyn FnMut() -> Result<()>,
     ) -> Result<TrayBack>;
     fn running_install(&self, downloads: &Path) -> Result<Option<PathBuf>>;
+    fn tray_build_runs(&self, try_binary: &Path) -> Result<bool>;
     fn catch_up(&mut self, put_back: &[String]);
+    fn plugins_replaced(&mut self, _plugin_ids: &[String]) {}
     fn reload_plugin(&mut self, _id: &str) -> Result<bool> {
         Ok(false)
     }
@@ -102,9 +107,12 @@ pub fn try_build(
     places: &Places,
 ) -> Result<Tried> {
     let number = request.number;
-    if let Some(refusal) =
-        running_tray_refusal(number, request.keep_tray, &State::load(&places.state)?)
-    {
+    let recorded = State::load(&places.state)?;
+    let build_runs = match recorded.tray.as_deref().filter(|_| request.keep_tray) {
+        Some(try_binary) => host.tray_build_runs(try_binary)?,
+        None => false,
+    };
+    if let Some(refusal) = tray_step::refusal(request, &recorded, build_runs) {
         return Err(refusal.into());
     }
     let pull = source::trusted(source.pull_request(number)?, REPO, number)?;
@@ -114,26 +122,24 @@ pub fn try_build(
     source::fetch(source, &run, build, &dir)?;
     let carried = manifest::read(&dir.join(manifest::FILE))?;
     carried.check(number, &head, build.target)?;
-    if request.keep_tray && !carried.tray.is_empty() {
-        return Err(RestartsTray::Carries(number).into());
-    }
-    let tray_build = if carried.tray.is_empty() {
-        None
-    } else {
-        Some(platform::tray_binary(&dir.join("tray"))?)
+    let mut state = State::load(&places.state)?;
+    let step = tray_step::step(request, !carried.tray.is_empty(), &state)?;
+    let tray_build = match step {
+        TrayStep::Starts => Some(platform::tray_binary(&dir.join("tray"))?),
+        TrayStep::ComesBack | TrayStep::Stays => None,
     };
     if let Some(binary) = &tray_build {
         install::verify_binary(binary, TRAY_BINARY)?;
         platform::prepare_tray(binary)?;
     }
-    let mut state = State::load(&places.state)?;
-    let previous_tray = state.tray.clone().filter(|_| tray_build.is_none());
-    let tray_starts = if tray_build.is_some() {
-        Some(TRAY_BUILD_STARTS)
-    } else {
-        previous_tray.as_ref().map(|_| INSTALLED_TRAY_STARTS)
+    let previous_tray = state.tray.clone().filter(|_| step == TrayStep::ComesBack);
+    let tray_starts = match step {
+        TrayStep::Starts => Some(TRAY_BUILD_STARTS),
+        TrayStep::ComesBack => Some(INSTALLED_TRAY_STARTS),
+        TrayStep::Stays => None,
     };
     let mut waiting = Vec::new();
+    let mut reloaded = Vec::new();
     let switching = state.pull_request.is_some_and(|other| other != number);
     let dropped = |swapped: &install::Swapped| switching || !carried.replaces(&swapped.id);
     if switching || state.plugins.iter().any(dropped) {
@@ -154,6 +160,11 @@ pub fn try_build(
             &mut waiting,
             &dropped,
         );
+        if restore_starts.is_none() {
+            for id in &put_back {
+                push_unique(&mut reloaded, id);
+            }
+        }
         let kept = put_back
             .into_iter()
             .filter(|id| !carried.replaces(id))
@@ -248,6 +259,7 @@ pub fn try_build(
             continue;
         }
         let restart = daemon::restart(&places.pids, &plugin.id, &target)?;
+        push_unique(&mut reloaded, &plugin.id);
         host.say(&format!(
             "  {} {}: {}",
             plugin.id,
@@ -285,6 +297,8 @@ pub fn try_build(
             back.said
         ));
         restart_unless_started(places, host, &back, &waiting)?;
+    } else if !reloaded.is_empty() {
+        host.plugins_replaced(&reloaded);
     }
     let state = State::load(&places.state)?;
     if state.plugins.is_empty() && state.tray.is_none() {
@@ -436,7 +450,11 @@ fn put_back_tray(
     waiting: &[Waiting],
 ) -> Result<()> {
     let Some(try_binary) = state.tray.clone() else {
-        return State::clear(&places.state);
+        State::clear(&places.state)?;
+        if !put_back.is_empty() {
+            host.plugins_replaced(put_back);
+        }
+        return Ok(());
     };
     put_back.push(TRAY_BINARY.to_string());
     let installed = installed_tray(state)?;
@@ -458,11 +476,22 @@ fn restart_unless_started(
     if back.started {
         return Ok(());
     }
+    let mut reloaded = Vec::new();
     for plugin in waiting {
         let restart = daemon::restart(&places.pids, &plugin.id, &plugin.target)?;
+        push_unique(&mut reloaded, &plugin.id);
         host.say(&format!("  {}: {}", plugin.id, restart.describe()));
     }
+    if !reloaded.is_empty() {
+        host.plugins_replaced(&reloaded);
+    }
     Ok(())
+}
+
+fn push_unique(list: &mut Vec<String>, id: &str) {
+    if !list.iter().any(|existing| existing == id) {
+        list.push(id.to_string());
+    }
 }
 
 fn keep_on_failure<T>(put_back: Result<T>, kept: &State, path: &Path) -> Result<T> {
@@ -475,17 +504,6 @@ fn keep_on_failure<T>(put_back: Result<T>, kept: &State, path: &Path) -> Result<
             "the record of the tray build could not be kept either: {saved:#}"
         ))),
     }
-}
-
-fn running_tray_refusal(number: u64, keep_tray: bool, state: &State) -> Option<RestartsTray> {
-    state
-        .tray
-        .as_ref()
-        .filter(|_| keep_tray)
-        .map(|_| RestartsTray::Running {
-            tried: number,
-            running: state.pull_request.unwrap_or(number),
-        })
 }
 
 fn installed_tray(state: &State) -> Result<PathBuf> {

@@ -34,7 +34,9 @@ fn valid_plugin_entry(entry: std::fs::DirEntry) -> Option<(String, std::path::Pa
     Some((id, path))
 }
 
-pub(super) fn validate_plugin_id(plugin_id: &str) -> Result<(), &'static str> {
+pub(in crate::features::plugin_store::server) fn validate_plugin_id(
+    plugin_id: &str,
+) -> Result<(), &'static str> {
     super::super::validation::validate_plugin_id(plugin_id)
 }
 
@@ -91,6 +93,13 @@ pub(super) fn read_plugin_version(plugin_dir: &std::path::Path) -> Result<String
 
 pub(super) fn reload_plugin_and_notify(state: &AppState, plugin_id: &str) {
     reload_manager_and_notify_inner(state, true, Some(plugin_id));
+}
+
+pub(in crate::features::plugin_store::server) fn reload_plugin_and_notify_without_profile_sync(
+    state: &AppState,
+    plugin_id: &str,
+) {
+    reload_manager_and_notify_inner(state, false, Some(plugin_id));
 }
 
 pub(super) fn reload_manager_and_notify_without_profile_sync(state: &AppState) {

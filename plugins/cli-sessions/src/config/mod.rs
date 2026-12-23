@@ -16,8 +16,13 @@ pub fn contract() -> &'static str {
 pub struct CliSessionsConfig {
     pub corner: Option<String>,
     pub service_commands: Vec<String>,
+    pub switchboard_harness: Option<String>,
     pub switchboard_model: Option<String>,
+    pub switchboard_pi_model: Option<String>,
+    pub switchboard_agy_model: Option<String>,
     pub switchboard_effort: Option<String>,
+    pub switchboard_pi_effort: Option<String>,
+    pub switchboard_agy_effort: Option<String>,
     pub title_bar: bool,
 }
 
@@ -26,9 +31,22 @@ impl CliSessionsConfig {
         parse_corner(self.corner.as_deref().unwrap_or_default())
     }
 
+    pub fn switchboard_harness(&self) -> Option<&str> {
+        non_blank(self.switchboard_harness.as_deref())
+            .filter(|value| !value.eq_ignore_ascii_case("auto"))
+    }
+
     pub fn switchboard_model(&self) -> &str {
         non_blank(self.switchboard_model.as_deref())
             .unwrap_or(qol_sessions_engine::switchboard::DEFAULT_MODEL)
+    }
+
+    pub fn switchboard_pi_model(&self) -> Option<&str> {
+        non_blank(self.switchboard_pi_model.as_deref())
+    }
+
+    pub fn switchboard_agy_model(&self) -> Option<&str> {
+        non_blank(self.switchboard_agy_model.as_deref())
     }
 
     pub fn switchboard_effort(&self) -> &str {
@@ -36,10 +54,44 @@ impl CliSessionsConfig {
             .unwrap_or(qol_sessions_engine::switchboard::DEFAULT_EFFORT)
     }
 
+    pub fn switchboard_pi_effort(&self) -> &str {
+        non_blank(self.switchboard_pi_effort.as_deref())
+            .unwrap_or(qol_sessions_engine::switchboard::DEFAULT_EFFORT)
+    }
+
+    pub fn switchboard_agy_effort(&self) -> &str {
+        non_blank(self.switchboard_agy_effort.as_deref())
+            .unwrap_or(qol_sessions_engine::switchboard::DEFAULT_EFFORT)
+    }
+
     pub fn switchboard_profile(&self) -> qol_sessions_engine::switchboard::Profile {
+        let harness = self.switchboard_harness().map(str::to_owned);
+        let (model, effort) = match harness.as_deref() {
+            Some("pi") => (
+                self.switchboard_pi_model()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        qol_sessions_engine::switchboard::default_model_for_harness(Some("pi"))
+                    }),
+                self.switchboard_pi_effort().to_owned(),
+            ),
+            Some("agy") => (
+                self.switchboard_agy_model()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        qol_sessions_engine::switchboard::default_model_for_harness(Some("agy"))
+                    }),
+                self.switchboard_agy_effort().to_owned(),
+            ),
+            _ => (
+                self.switchboard_model().to_owned(),
+                self.switchboard_effort().to_owned(),
+            ),
+        };
         qol_sessions_engine::switchboard::Profile {
-            model: self.switchboard_model().to_owned(),
-            effort: self.switchboard_effort().to_owned(),
+            harness,
+            model,
+            effort,
         }
     }
 }
@@ -85,26 +137,89 @@ mod tests {
             defaults.service_commands.is_empty(),
             "service_commands defaults to an empty editable list"
         );
+        assert_eq!(defaults.switchboard_harness(), None);
         assert_eq!(defaults.switchboard_model(), "sonnet");
+        assert_eq!(defaults.switchboard_pi_model(), None);
+        assert_eq!(defaults.switchboard_agy_model(), None);
         assert_eq!(defaults.switchboard_effort(), "medium");
+        assert_eq!(defaults.switchboard_pi_effort(), "medium");
+        assert_eq!(defaults.switchboard_agy_effort(), "medium");
     }
 
     #[test]
     fn blank_switchboard_fields_fall_back_to_the_profile_defaults() {
         let config = CliSessionsConfig {
+            switchboard_harness: Some("auto".to_owned()),
             switchboard_model: Some("  ".to_owned()),
+            switchboard_pi_model: Some(" ".to_owned()),
             switchboard_effort: Some(String::new()),
             ..CliSessionsConfig::default()
         };
+        assert_eq!(config.switchboard_harness(), None);
         assert_eq!(config.switchboard_model(), "sonnet");
+        assert_eq!(config.switchboard_pi_model(), None);
         assert_eq!(config.switchboard_effort(), "medium");
 
+        let pi_config = CliSessionsConfig {
+            switchboard_harness: Some("pi".to_owned()),
+            switchboard_model: Some("claude-sonnet-5-5".to_owned()),
+            switchboard_pi_model: Some("deepseek-v4-flash".to_owned()),
+            ..CliSessionsConfig::default()
+        };
+        assert_eq!(pi_config.switchboard_harness(), Some("pi"));
+        assert_eq!(pi_config.switchboard_profile().model, "deepseek-v4-flash");
+
+        let pi_default = CliSessionsConfig {
+            switchboard_harness: Some("pi".to_owned()),
+            switchboard_model: Some("claude-sonnet-5-5".to_owned()),
+            switchboard_pi_model: None,
+            ..CliSessionsConfig::default()
+        };
+        assert_ne!(
+            pi_default.switchboard_profile().model,
+            qol_sessions_engine::switchboard::DEFAULT_MODEL
+        );
+
+        let agy_config = CliSessionsConfig {
+            switchboard_harness: Some("agy".to_owned()),
+            switchboard_agy_model: Some("gemini-4-neon-high".to_owned()),
+            switchboard_agy_effort: Some("high".to_owned()),
+            ..CliSessionsConfig::default()
+        };
+        assert_eq!(agy_config.switchboard_harness(), Some("agy"));
+        assert_eq!(agy_config.switchboard_profile().model, "gemini-4-neon-high");
+        assert_eq!(agy_config.switchboard_profile().effort, "high");
+
         let config = CliSessionsConfig {
+            switchboard_harness: Some("claude".to_owned()),
             switchboard_model: Some("claude-opus-5-5".to_owned()),
             switchboard_effort: Some("high".to_owned()),
             ..CliSessionsConfig::default()
         };
+        assert_eq!(config.switchboard_harness(), Some("claude"));
         assert_eq!(config.switchboard_model(), "claude-opus-5-5");
         assert_eq!(config.switchboard_effort(), "high");
+    }
+
+    #[test]
+    fn a_stored_model_and_effort_stay_in_force_while_the_harness_is_auto_or_unset() {
+        for harness in [None, Some("auto"), Some(" ")] {
+            let config = CliSessionsConfig {
+                switchboard_harness: harness.map(str::to_owned),
+                switchboard_model: Some("claude-opus-5-5".to_owned()),
+                switchboard_effort: Some("high".to_owned()),
+                ..CliSessionsConfig::default()
+            };
+            let profile = config.switchboard_profile();
+            assert_eq!(profile.harness, None, "{harness:?}");
+            assert_eq!(profile.model, "claude-opus-5-5", "{harness:?}");
+            assert_eq!(profile.effort, "high", "{harness:?}");
+        }
+        let unset = CliSessionsConfig::default().switchboard_profile();
+        assert_eq!(unset.model, qol_sessions_engine::switchboard::DEFAULT_MODEL);
+        assert_eq!(
+            unset.effort,
+            qol_sessions_engine::switchboard::DEFAULT_EFFORT
+        );
     }
 }

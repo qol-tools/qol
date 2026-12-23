@@ -383,6 +383,42 @@ async fn a_whole_body_leaves_nothing_waiting() {
 }
 
 #[tokio::test]
+async fn a_saved_body_reports_its_percent_only_when_its_size_is_known() {
+    let cases: [(&str, &'static [u8], Option<u8>); 2] = [
+        (
+            "sized",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789",
+            Some(100),
+        ),
+        (
+            "unsized",
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n0123456789",
+            None,
+        ),
+    ];
+    for (case, reply, last) in cases {
+        let shared = isolated();
+        let url = serve(reply, false).await;
+        let response = observe(shared, reqwest::Client::new().get(url))
+            .await
+            .unwrap();
+        let mut saved = tempfile::NamedTempFile::new().unwrap();
+        let mut percents = Vec::new();
+        ObservedBody::on(shared, response)
+            .save(saved.as_file_mut(), |percent| percents.push(percent))
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(saved.path()).unwrap(),
+            b"0123456789",
+            "{case}"
+        );
+        assert_eq!(percents.last().copied(), last, "{case}");
+        assert!(percents.is_sorted(), "{case}: {percents:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_body_that_times_out_is_unreachable() {
     let shared = isolated();
     let url = serve(

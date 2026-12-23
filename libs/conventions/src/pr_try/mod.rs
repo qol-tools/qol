@@ -9,6 +9,7 @@ pub const TRY_ACTION: &str = "try_pull_request";
 pub const TRY_WITH_TRAY_ACTION: &str = "try_pull_request_with_tray";
 pub const END_ACTION: &str = "end_pull_request_try";
 pub const DISMISS_ACTION: &str = "dismiss_pull_request_try";
+pub const RELOAD_PLUGINS_ACTION: &str = "reload_pr_try_plugins";
 pub const CARRIES_TRAY_EXIT_CODE: i32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

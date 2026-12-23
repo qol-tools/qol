@@ -178,6 +178,12 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
         });
     }
 
+    pub fn set_busy_detail(&mut self, detail: impl Into<SharedString>) {
+        if let Some(answer) = self.busy.and_then(|index| self.answers.get_mut(index)) {
+            answer.busy_detail = detail.into();
+        }
+    }
+
     pub fn on_key(&mut self, key: &str, key_char: Option<&str>) -> QuestionKey<A> {
         if self.busy.is_some() {
             return QuestionKey::Held;
@@ -394,6 +400,17 @@ mod tests {
         assert!(hints.right.is_empty());
         question.set_busy(None);
         assert!(!question.busy());
+    }
+
+    #[test]
+    fn only_a_running_answer_takes_a_new_busy_detail() {
+        let mut question = SettingsQuestion::save_changes(Some("Docs"), "shortcut", 1, 2);
+        question.set_busy_detail("Saved 45%.");
+        assert_eq!(question.answers[0].busy_detail, "Saving Docs.");
+        question.set_busy(Some(1));
+        question.set_busy_detail("Saved 45%.");
+        assert_eq!(question.answers[0].busy_detail, "Saved 45%.");
+        assert_eq!(question.answers[1].busy_detail, "");
     }
 
     #[test]

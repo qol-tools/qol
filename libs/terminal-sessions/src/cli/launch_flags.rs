@@ -81,7 +81,7 @@ pub fn takes_remote_control(tool: &str) -> bool {
 
 fn permission_flags(tool: &CliToolId) -> Vec<String> {
     match tool.as_str() {
-        "claude" => vec!["--dangerously-skip-permissions".to_owned()],
+        "claude" | "agy" => vec!["--dangerously-skip-permissions".to_owned()],
         _ => Vec::new(),
     }
 }
@@ -106,7 +106,7 @@ pub fn resume_permission_flags(tool: &CliToolId, mode: Option<&str>) -> Vec<Stri
 
 fn model_flags(tool: &CliToolId, model: &str) -> Result<Vec<String>> {
     let flag = match tool.as_str() {
-        "pi" | "codex" | "claude" | "kimi" => "--model",
+        "pi" | "codex" | "claude" | "kimi" | "agy" => "--model",
         other => {
             return Err(LaunchFlagError(format!(
             "tool `{other}` has no model override flag; launch it directly with the model instead",
@@ -122,7 +122,7 @@ pub fn takes_effort(tool: &str) -> bool {
 
 fn effort_flag(tool: &str) -> Option<&'static str> {
     match tool {
-        "claude" => Some("--effort"),
+        "claude" | "agy" => Some("--effort"),
         "pi" => Some("--thinking"),
         _ => None,
     }
@@ -199,8 +199,22 @@ mod tests {
     }
 
     #[test]
+    fn agy_launches_skip_permission_prompts_and_carry_model_and_effort() {
+        assert_eq!(
+            launch_flags(&tool("agy"), Some("gemini-4-neon-medium"), Some("high")).unwrap(),
+            [
+                "--dangerously-skip-permissions",
+                "--model",
+                "gemini-4-neon-medium",
+                "--effort",
+                "high"
+            ]
+        );
+    }
+
+    #[test]
     fn every_registered_tool_takes_a_model_and_unknown_tools_are_refused() {
-        for id in ["pi", "codex", "claude", "kimi"] {
+        for id in ["pi", "codex", "claude", "kimi", "agy"] {
             let flags = launch_flags(&tool(id), Some("flash-x"), None).unwrap();
             assert!(flags.ends_with(&["--model".to_owned(), "flash-x".to_owned()]));
         }

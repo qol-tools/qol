@@ -7509,6 +7509,7 @@ dependencies = [
  "qol-fs",
  "qol-platform",
  "qol-process",
+ "qol-sim",
  "serde",
  "serde_json",
  "tempfile",
