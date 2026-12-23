@@ -13,8 +13,6 @@ unmaintained = "workspace"
 ignore = [
   { id = "RUSTSEC-2026-0194", reason = "quick-xml: build-time codegen and plist's plain Reader only (security review T12)" },
   { id = "RUSTSEC-2026-0195", reason = "quick-xml: no NsReader at runtime (security review T12)" },
-  { id = "RUSTSEC-2026-0183", reason = "git2 Remote::list is never called (security review T12)" },
-  { id = "RUSTSEC-2026-0184", reason = "git2 blame_buffer is never called (security review T12)" },
   { id = "RUSTSEC-2026-0387", reason = "crypto-bigint: p256 only parses public keys in shipped code (security review T12)" },
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained font parser pinned by cosmic-text and usvg under gpui; no fixed fork exists yet (security review T12)" },
   { id = "RUSTSEC-2026-0370", reason = "zvariant: folded into zbus, which still ships it (security review T12)" },

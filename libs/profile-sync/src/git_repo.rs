@@ -48,7 +48,7 @@ impl GitRepo {
         let repo = Repository::init_opts(
             repo_path,
             git2::RepositoryInitOptions::new()
-                .initial_head(DEFAULT_BRANCH)
+                .initial_head(DEFAULT_BRANCH)?
                 .mkpath(true),
         )
         .with_context(|| format!("init repo at {}", repo_path.display()))?;
@@ -83,7 +83,7 @@ impl GitRepo {
         fo.remote_callbacks(callbacks);
         let mut builder = RepoBuilder::new();
         builder.fetch_options(fo);
-        builder.branch(DEFAULT_BRANCH);
+        builder.branch(DEFAULT_BRANCH)?;
         builder
             .clone(remote_url, repo_path)
             .with_context(|| format!("clone {remote_url} -> {}", repo_path.display()))?;
@@ -279,7 +279,7 @@ impl GitRepo {
         Ok(statuses.iter().any(|entry| {
             entry
                 .path()
-                .is_some_and(|path| crate::scope::is_sync_allowlisted(Path::new(path)))
+                .is_ok_and(|path| crate::scope::is_sync_allowlisted(Path::new(path)))
         }))
     }
 
@@ -354,7 +354,7 @@ impl GitRepo {
         let when = match (line_no, repo.blame_file(Path::new(file), Some(&mut opts))) {
             (Some(idx), Ok(blame)) => blame
                 .get_line(idx + 1)
-                .map(|hunk| hunk.final_signature().when()),
+                .and_then(|hunk| hunk.final_signature().map(|signature| signature.when())),
             _ => None,
         };
         let when = when.or_else(|| repo.find_commit(oid).ok().map(|commit| commit.time()));
@@ -958,7 +958,7 @@ mod tests {
             uid: 0,
             gid: 0,
             file_size: 0,
-            id: git2::Oid::zero(),
+            id: git2::Oid::ZERO_SHA1,
             flags: 0,
             flags_extended: 0,
             path: b"default/core/link".to_vec(),

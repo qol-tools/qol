@@ -1,9 +1,10 @@
 use std::fs::{self, File, OpenOptions};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use qol_terminal_sessions::cli::{CliSessionInterpreter, GENERIC_TOOL_ID};
 use qol_terminal_sessions::{
-    SessionFacts, SessionInventory, SpawnIdentity, SpawnKey, SpawnSurface, TerminalSessionService,
+    SessionBinding, SessionFacts, SessionInventory, SpawnIdentity, SpawnKey, SpawnSurface,
+    TerminalSessionService,
 };
 
 pub(super) const RESERVED_KEYS: [&str; 3] = [
@@ -12,12 +13,14 @@ pub(super) const RESERVED_KEYS: [&str; 3] = [
     super::mailbox::USER_SENDER,
 ];
 
-pub(super) struct AdoptLock {
+pub(super) const LOCK_FILE: &str = "adopt.lock";
+
+struct AdoptLock {
     _file: File,
 }
 
 impl AdoptLock {
-    pub(super) fn acquire(path: &Path) -> Result<Self, String> {
+    fn acquire(path: &Path) -> Result<Self, String> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)
                 .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
@@ -34,6 +37,83 @@ impl AdoptLock {
     }
 }
 
+pub(super) struct Adoption<'a> {
+    pub(super) terminals: &'a TerminalSessionService,
+    pub(super) records: &'a super::record::RecordStore,
+    pub(super) mail: &'a super::mailbox::MailboxStore,
+    pub(super) lineage: &'a super::lineage::LineageStore,
+    pub(super) parked_dir: &'a Path,
+    pub(super) lock: PathBuf,
+}
+
+impl Adoption<'_> {
+    pub(super) fn terminal_keys(&self) -> Result<Vec<String>, String> {
+        let facts = self
+            .terminals
+            .discover()
+            .map_err(|error| format!("discovery failed: {error}"))?;
+        Ok(super::contract::spawn_keys(facts))
+    }
+
+    pub(super) fn live_keys(&self) -> Result<Vec<String>, String> {
+        let mut keys = self.terminal_keys()?;
+        let forks = self
+            .records
+            .open(&keys)
+            .map_err(|error| format!("failed to read the session records: {error}"))?;
+        keys.extend(forks.into_iter().map(|record| record.key));
+        Ok(keys)
+    }
+
+    pub(super) fn run<T>(
+        &self,
+        adopt: impl FnOnce(&dyn Fn(&str) -> bool) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _lock = AdoptLock::acquire(&self.lock)?;
+        let live = self.live_keys()?;
+        let claimed = |key: &str| {
+            RESERVED_KEYS.contains(&key)
+                || live.iter().any(|live| live == key)
+                || self.mail.exists(key)
+                || self.lineage.knows(key)
+                || qol_terminal_sessions::park::wakeable(self.parked_dir, key).is_some()
+        };
+        adopt(&claimed)
+    }
+
+    pub(super) fn fork_parent(
+        &self,
+        interpreter: &CliSessionInterpreter,
+        parent: Option<&str>,
+        fork_key: &str,
+    ) -> Option<String> {
+        let binding = parent?.parse::<SessionBinding>().ok()?;
+        let facts = super::bridge::resolve_target(self.terminals, &binding).ok()?;
+        if let Some(identity) = &facts.spawn_identity {
+            return Some(identity.key.as_str().to_owned());
+        }
+        if interpreter.describe(&facts).tool.id.as_str() == GENERIC_TOOL_ID {
+            return None;
+        }
+        self.run(|claimed| {
+            let facts = super::bridge::resolve_target(self.terminals, &binding)
+                .map_err(|error| error.to_string())?;
+            key_session(self.terminals, interpreter, &facts, &|key| {
+                key == fork_key || claimed(key)
+            })
+        })
+        .inspect_err(|error| {
+            qol_runtime::probe!(
+                "CLI_SESSION_FORK",
+                "event=parent_not_keyed parent={} error={}",
+                binding,
+                error
+            );
+        })
+        .ok()
+    }
+}
+
 pub(super) fn key_slug(name: &str) -> Option<String> {
     let mut slug = String::new();
     for character in name.chars().flat_map(char::to_lowercase) {
@@ -45,6 +125,19 @@ pub(super) fn key_slug(name: &str) -> Option<String> {
     }
     let slug = slug.trim_matches('-');
     (!slug.is_empty()).then(|| slug.to_owned())
+}
+
+fn top_level_slug(slug: &str) -> &str {
+    let max = super::lineage::TOP_LEVEL_MAX;
+    if slug.len() <= max {
+        return slug;
+    }
+    let cut = &slug[..max];
+    let whole_words = match cut.rfind('-') {
+        Some(at) if !slug[max..].starts_with('-') => &cut[..at],
+        _ => cut,
+    };
+    whole_words.trim_end_matches('-')
 }
 
 pub(super) fn unique_key(base: &str, claimed: &dyn Fn(&str) -> bool) -> String {
@@ -88,6 +181,23 @@ fn tag(
     Ok(key)
 }
 
+fn key_session(
+    terminals: &TerminalSessionService,
+    interpreter: &CliSessionInterpreter,
+    session: &SessionFacts,
+    claimed: &dyn Fn(&str) -> bool,
+) -> Result<String, String> {
+    if let Some(identity) = &session.spawn_identity {
+        return Ok(identity.key.as_str().to_owned());
+    }
+    let name = session_name(session, interpreter);
+    let slug = key_slug(&name).ok_or_else(|| {
+        format!("the terminal's name `{name}` has no letters or digits to make a key from")
+    })?;
+    let key = unique_key(top_level_slug(&slug), claimed);
+    tag(terminals, interpreter, session, key)
+}
+
 pub(super) fn adopt_caller(
     terminals: &TerminalSessionService,
     interpreter: &CliSessionInterpreter,
@@ -104,14 +214,7 @@ pub(super) fn adopt_caller(
                 .is_ok_and(|binding| terminals.is_current(&binding).unwrap_or(false))
         })
         .ok_or_else(|| "this call does not come from a terminal sessions_list shows".to_owned())?;
-    if let Some(identity) = &caller.spawn_identity {
-        return Ok(identity.key.as_str().to_owned());
-    }
-    let name = session_name(caller, interpreter);
-    let base = key_slug(&name).ok_or_else(|| {
-        format!("the terminal's name `{name}` has no letters or digits to make a key from")
-    })?;
-    tag(terminals, interpreter, caller, unique_key(&base, claimed))
+    key_session(terminals, interpreter, caller, claimed)
 }
 
 pub(super) fn adopt_recipient(
@@ -162,6 +265,22 @@ mod tests {
         assert_eq!(key_slug("v2.1_build").as_deref(), Some("v2.1_build"));
         assert_eq!(key_slug("✳ ◐"), None);
         assert_eq!(key_slug(""), None);
+    }
+
+    #[test]
+    fn a_long_name_is_cut_at_a_whole_word_so_keys_fit_under_it() {
+        for (slug, cut) in [
+            ("wow-stuff", "wow-stuff"),
+            ("exactly-twenty-four-long", "exactly-twenty-four-long"),
+            ("exactly-twenty-four-long-tail", "exactly-twenty-four-long"),
+            (
+                "auto-close-gap-for-hand-opened-tabs",
+                "auto-close-gap-for-hand",
+            ),
+            ("abcdefghijklmnopqrstuvwxyz0123", "abcdefghijklmnopqrstuvwx"),
+        ] {
+            assert_eq!(top_level_slug(slug), cut, "{slug}");
+        }
     }
 
     #[test]
