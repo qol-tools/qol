@@ -89,10 +89,10 @@ mod tests {
     fn the_newest_chromium_version_in_a_program_is_its_own() {
         let cases: [(&str, &[u8], Option<u32>); 10] = [
             ("a user agent", b"\0Chrome/152.0.7977.169 \0", Some(152)),
-            ("a bare version", b"\0159.0.8154.112\0", Some(159)),
+            ("a bare version", b"\x00159.0.8154.112\0", Some(159)),
             (
                 "an older one beside it",
-                b"\0148.0.7778.280\0 110.0.5415.0\0",
+                b"\x00148.0.7778.280\0 110.0.5415.0\0",
                 Some(148),
             ),
             ("a made up user agent", b" Chrome/120.0.0.0 ", None),
