@@ -65,6 +65,9 @@ jobs:
             os: macos-26-intel
             target: aarch64-apple-darwin
             artifact: live-test-build-macos-aarch64
+    concurrency:
+      group: ${{ matrix.platform == 'macos' && 'pull-request-macos-live-build' || format('live-build-{0}-{1}', github.run_id, matrix.platform) }}
+      queue: max
     env:
       RUSTFLAGS: -D warnings ${{ matrix.platform == 'linux' && '-C link-arg=-fuse-ld=lld' || '' }}
       TARGET: ${{ matrix.target }}
