@@ -12,7 +12,7 @@ use x11rb::protocol::xproto::{
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::CURRENT_TIME;
 
-use super::{dots, focus, handover, hierarchy::Plan, Display};
+use super::{dots, focus, handover, hierarchy::Plan, keys, Display};
 use crate::pointers::Mouse;
 
 const SESSION: &[u8] = b"_QOL_INPUT_POINTER_SESSION_V1";
@@ -86,7 +86,7 @@ impl Display {
         }
     }
 
-    fn control_window(&self) -> Result<Window> {
+    pub(super) fn message_window(&self) -> Result<Window> {
         let window = self.conn.generate_id()?;
         self.conn
             .create_window(
@@ -103,6 +103,19 @@ impl Display {
                 &CreateWindowAux::new(),
             )?
             .check()?;
+        Ok(window)
+    }
+
+    pub(super) fn wake(&self, window: Window) -> Result<()> {
+        let event = ClientMessageEvent::new(32, window, AtomEnum::NONE, [0u32; 5]);
+        self.conn
+            .send_event(false, window, EventMask::NO_EVENT, event)?
+            .check()?;
+        Ok(())
+    }
+
+    fn control_window(&self) -> Result<Window> {
+        let window = self.message_window()?;
         self.conn
             .xinput_xi_select_events(
                 self.root,
@@ -146,11 +159,7 @@ pub(super) fn run(display: Display, mice: &[Mouse]) -> Result<()> {
             .name("pointer-stop".into())
             .spawn_scoped(scope, || -> Result<()> {
                 if signals.forever().next().is_some() {
-                    let event = ClientMessageEvent::new(32, window, atom, [0u32; 5]);
-                    display
-                        .conn
-                        .send_event(false, window, EventMask::NO_EVENT, event)?
-                        .check()?;
+                    display.wake(window)?;
                 }
                 Ok(())
             })?;
@@ -169,7 +178,9 @@ pub(super) fn run(display: Display, mice: &[Mouse]) -> Result<()> {
                         })
                         .collect();
                     let _holds = handover::follow_holds(&plan, &added)?;
-                    dots::track(&display, &plan, &pointers, window)
+                    keys::repeating(plan.keyboard, || {
+                        dots::track(&display, &plan, &pointers, window)
+                    })
                 });
                 display
                     .exclusive(|| {

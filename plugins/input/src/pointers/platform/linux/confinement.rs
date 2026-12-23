@@ -80,13 +80,17 @@ impl Display {
         Ok(confinements)
     }
 
-    fn program(&self, resource: u32) -> Result<Option<PathBuf>> {
+    pub(super) fn process(&self, resource: u32) -> Result<Option<u32>> {
         let owner = ClientIdSpec {
             client: resource,
             mask: ClientIdMask::LOCAL_CLIENT_PID,
         };
         let found = existing(self.conn.res_query_client_ids(&[owner])?.reply())?;
-        let process = found.and_then(|found| found.ids.first()?.value.first().copied());
+        Ok(found.and_then(|found| found.ids.first()?.value.first().copied()))
+    }
+
+    fn program(&self, resource: u32) -> Result<Option<PathBuf>> {
+        let process = self.process(resource)?;
         Ok(process.and_then(|process| qol_process::process_image_path(process).ok()))
     }
 }

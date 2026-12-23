@@ -91,7 +91,7 @@ fn multi_cursor_command() -> Command {
     Command::new("multi-cursor")
         .about("Give each selected mouse an independent cursor until Ctrl+C.")
         .usage(usage.clone())
-        .detail("Choose IDs from pointers. A click focuses the window under it, as with the primary pointer; add :no-focus to a device ID to leave the keyboard focus where it is. Leave one device on the primary pointer. Requires native X11.")
+        .detail("Choose IDs from pointers. A click focuses the window under it, as with the primary pointer; add :no-focus to a device ID to leave the keyboard focus where it is. Leave one device on the primary pointer. Apps built on Chromium before version 160 stop hearing the keyboard once a cursor is added, so keys are repeated to the focused one while the session runs. Requires native X11.")
         .output("Each cursor carries a small dot in its own color. Reports restoration on exit.")
         .exit_behavior("Exits 64 for missing or malformed IDs and non-zero if a device is repeated or unavailable or the session fails.")
         .run_result(move |context| {

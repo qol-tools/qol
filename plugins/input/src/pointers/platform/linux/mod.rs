@@ -1,9 +1,11 @@
+mod chromium;
 mod clicks;
 mod confinement;
 mod dots;
 mod focus;
 mod handover;
 mod hierarchy;
+mod keys;
 mod modifiers;
 mod motion;
 mod primary;

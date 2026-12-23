@@ -56,6 +56,8 @@ A click with an added mouse raises the window under it and gives it the keyboard
 qol-input multi-cursor 8 9:no-focus
 ```
 
+Apps built on Chromium before version 160, such as Discord and VS Code, stop hearing the keyboard once a cursor is added. While the session runs, Input repeats each key to the focused one, so typing and shortcuts work there too.
+
 While you hold a button on an added mouse, the application under it follows that mouse, so a game that turns its camera on a held button keeps the cursor where the drag began. The application goes back to the primary mouse a moment after the release.
 
 Press Ctrl+C in the terminal to restore the assignments. Unplugging or reassigning a selected device ends the session. If the process crashes, the extra mouse has no visible cursor until recovery: run `qol-input recover-pointers` on the same display; without a native X11 display it exits with an error. The next multi-cursor session and Input daemon startup also attempt recovery. Recovery skips live sessions and refuses to remove a cursor that has acquired unrelated devices.
