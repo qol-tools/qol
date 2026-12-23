@@ -715,7 +715,7 @@ fn version_jump(current: &str, latest: Option<&str>) -> String {
     }
 }
 
-fn download_value(progress: Option<f64>) -> String {
+pub(super) fn download_value(progress: Option<f64>) -> String {
     let percent = progress.unwrap_or(0.0).clamp(0.0, 100.0).round() as i64;
     format!("Downloading {percent}%")
 }
@@ -769,7 +769,13 @@ mod tests {
         ))
         .unwrap();
         assert!(on.can_try_pull_requests);
-        assert_eq!(on.pull_request_build, Some(Job::Getting { number: 621 }));
+        assert_eq!(
+            on.pull_request_build,
+            Some(Job::Getting {
+                number: 621,
+                percent: None
+            })
+        );
     }
 
     fn target(id: &str, name: &str, state: TargetState) -> UpdateTarget {
@@ -1643,7 +1649,10 @@ mod tests {
         );
         assert_eq!(busy_summary(&state), None);
 
-        state.pull_request_build = Some(Job::Getting { number: 621 });
+        state.pull_request_build = Some(Job::Getting {
+            number: 621,
+            percent: None,
+        });
         let getting = row(&state);
         assert_eq!(
             (getting.value.as_str(), getting.opens, getting.spinner),
@@ -1681,7 +1690,10 @@ mod tests {
             vec![target("launcher", "Launcher", TargetState::Queued)],
         );
         state.running = true;
-        state.pull_request_build = Some(Job::Getting { number: 621 });
+        state.pull_request_build = Some(Job::Getting {
+            number: 621,
+            percent: None,
+        });
         let status = summary(&state);
         assert_eq!(status.label, "Updating plugins");
         assert_eq!(status.action, Some(RowAction::StopUpdates));

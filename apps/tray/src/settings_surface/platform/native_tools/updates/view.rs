@@ -74,7 +74,9 @@ fn page_try_outcome(trying: Option<u64>, job: Option<&Job>) -> PageTryOutcome {
         return PageTryOutcome::Idle;
     };
     match job {
-        Some(Job::Getting { number: getting }) if *getting == number => PageTryOutcome::Wait,
+        Some(Job::Getting {
+            number: getting, ..
+        }) if *getting == number => PageTryOutcome::Wait,
         Some(Job::NeedsTray { number: needs }) if *needs == number => PageTryOutcome::AskTray,
         Some(Job::Failed { message }) => PageTryOutcome::Failed(message.clone()),
         _ => PageTryOutcome::Done,
@@ -400,9 +402,12 @@ impl UpdatesView {
         let Some(builds) = self.card.as_mut().and_then(Card::builds_mut) else {
             return;
         };
-        if builds.question.as_ref().is_some_and(SettingsQuestion::busy) {
-            if !matches!(job, Some(Job::Getting { .. })) {
-                self.leave(cx);
+        if let Some(question) = builds.question.as_mut().filter(|question| question.busy()) {
+            match job {
+                Some(Job::Getting { number, percent }) => {
+                    question.set_busy_detail(pull_request_build::restarting(number, percent));
+                }
+                _ => self.leave(cx),
             }
             return;
         }
@@ -410,7 +415,9 @@ impl UpdatesView {
             return;
         };
         match job {
-            Some(Job::Getting { number: getting }) if getting == number => {}
+            Some(Job::Getting {
+                number: getting, ..
+            }) if getting == number => {}
             Some(Job::NeedsTray { number: needs }) if needs == number => {
                 builds.trying = None;
                 self.open_question(number);
@@ -1014,6 +1021,14 @@ impl UpdatesView {
         }
     }
 
+    fn getting(&self, number: u64) -> String {
+        let job = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.pull_request_build.as_ref());
+        pull_request_build::getting(number, pull_request_build::percent_of(job, number))
+    }
+
     fn render_card_list(&self, card: &Card, live: bool, cx: &mut Context<Self>) -> AnyElement {
         let rows = self.card_rows(card);
         let plugins = match card.kind {
@@ -1035,7 +1050,9 @@ impl UpdatesView {
                     &rows[index],
                     selected,
                     focused,
-                    card.trying().filter(|_| spins),
+                    card.trying()
+                        .filter(|_| spins)
+                        .map(|number| self.getting(number)),
                     cx,
                 )
             })
@@ -1057,13 +1074,14 @@ impl UpdatesView {
         row: &CardRow,
         selected: bool,
         focused: bool,
-        getting: Option<u64>,
+        getting: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let kit = kit();
         let ground = RowGround::of(selected, focused);
+        let spins = getting.is_some();
         let detail = match getting {
-            Some(number) => Some(pull_request_build::getting(number).into()),
+            Some(getting) => Some(getting.into()),
             None => (!row.detail.is_empty()).then(|| row.detail.clone().into()),
         };
         SettingsRow::setting(("updates-card-row", index), kit)
@@ -1082,7 +1100,7 @@ impl UpdatesView {
             .child(settings_label_group(row.label.clone(), detail, ground, kit))
             .child(
                 settings_value_group()
-                    .children(getting.map(|_| {
+                    .children(spins.then(|| {
                         settings_action_spinner(("updates-card-spinner", index), kit)
                             .size(px(SPINNER_SIZE))
                     }))
@@ -1091,7 +1109,7 @@ impl UpdatesView {
                             settings_tag("running", SettingsValueTone::Muted, ground, kit)
                         }),
                     )
-                    .children(row.verb.filter(|_| getting.is_none()).map(|verb| {
+                    .children(row.verb.filter(|_| !spins).map(|verb| {
                         settings_action_word(
                             ("updates-card-action", index),
                             verb,
@@ -1731,7 +1749,13 @@ mod tests {
             PageTryOutcome::Idle
         );
         assert_eq!(
-            page_try_outcome(Some(720), Some(&Job::Getting { number: 720 })),
+            page_try_outcome(
+                Some(720),
+                Some(&Job::Getting {
+                    number: 720,
+                    percent: None
+                })
+            ),
             PageTryOutcome::Wait
         );
         assert_eq!(

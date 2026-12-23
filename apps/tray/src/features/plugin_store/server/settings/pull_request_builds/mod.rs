@@ -55,7 +55,7 @@ impl Newer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub(super) enum Job {
-    Getting { number: u64 },
+    Getting { number: u64, percent: Option<u8> },
     Ending,
     NeedsTray { number: u64 },
     Failed { message: String },
@@ -69,6 +69,12 @@ impl Job {
 
 pub(super) fn current() -> Option<Job> {
     JOB.lock().clone()
+}
+
+fn record_percent(downloaded: u8) {
+    if let Some(Job::Getting { percent, .. }) = JOB.lock().as_mut() {
+        *percent = Some(downloaded);
+    }
 }
 
 pub(super) fn shown() -> bool {
@@ -210,6 +216,7 @@ impl Run {
         match self {
             Self::Try(tried) => Job::Getting {
                 number: tried.number,
+                percent: None,
             },
             Self::Off => Job::Ending,
         }
@@ -241,7 +248,7 @@ fn start(state: &AppState, run: Run) -> Response {
     let runtime = tokio::runtime::Handle::current();
     let source = match run {
         Run::Try(_) => match signed_in(runtime.clone()) {
-            Some(source) => Some(source),
+            Some(source) => Some(source.on_percent(record_percent)),
             None => return action_error(StatusCode::UNAUTHORIZED, SIGN_IN),
         },
         Run::Off => None,
@@ -480,7 +487,13 @@ mod tests {
 
     #[test]
     fn runs_name_the_job_they_show() {
-        assert_eq!(tried(7, true).job(), Job::Getting { number: 7 });
+        assert_eq!(
+            tried(7, true).job(),
+            Job::Getting {
+                number: 7,
+                percent: None
+            }
+        );
         assert_eq!(Run::Off.job(), Job::Ending);
     }
 
