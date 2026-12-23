@@ -359,16 +359,18 @@ impl McpSessionServer {
         &self,
         adopt: impl FnOnce(&dyn Fn(&str) -> bool) -> Result<T, String>,
     ) -> Result<T, String> {
-        let _lock = super::adopt::AdoptLock::acquire(&self.reports_dir.join("adopt.lock"))?;
-        let live = self.live_keys()?;
-        let claimed = |key: &str| {
-            super::adopt::RESERVED_KEYS.contains(&key)
-                || live.iter().any(|live| live == key)
-                || self.mail.exists(key)
-                || self.lineage.knows(key)
-                || qol_terminal_sessions::park::wakeable(&self.parked_dir, key).is_some()
-        };
-        adopt(&claimed)
+        self.adoption().run(adopt)
+    }
+
+    fn adoption(&self) -> super::adopt::Adoption<'_> {
+        super::adopt::Adoption {
+            terminals: self.terminals.as_ref(),
+            records: &self.records,
+            mail: &self.mail,
+            lineage: &self.lineage,
+            parked_dir: &self.parked_dir,
+            lock: self.reports_dir.join(super::adopt::LOCK_FILE),
+        }
     }
 
     fn prs(&self) -> super::prs::PrStore {
@@ -385,21 +387,11 @@ impl McpSessionServer {
     }
 
     fn terminal_keys(&self) -> Result<Vec<String>, String> {
-        let facts = self
-            .terminals
-            .discover()
-            .map_err(|error| format!("discovery failed: {error}"))?;
-        Ok(super::contract::spawn_keys(facts))
+        self.adoption().terminal_keys()
     }
 
     fn live_keys(&self) -> Result<Vec<String>, String> {
-        let mut keys = self.terminal_keys()?;
-        let forks = self
-            .records
-            .open(&keys)
-            .map_err(|error| format!("failed to read the session records: {error}"))?;
-        keys.extend(forks.into_iter().map(|record| record.key));
-        Ok(keys)
+        self.adoption().live_keys()
     }
 
     fn tool_send(&self, arguments: &Value) -> Result<String, String> {
@@ -1271,7 +1263,9 @@ impl McpSessionServer {
         }
         let parent = Some(super::bridge::driver_token(self.terminals.as_ref()))
             .filter(|token| !token.is_empty());
-        let parent_key = super::lineage::session_key(self.terminals.as_ref(), parent.as_deref());
+        let parent_key = self
+            .adoption()
+            .fork_parent(&self.interpreter, parent.as_deref(), asked);
         let key = super::lineage::child_key(parent_key.as_deref(), asked)?;
         let key = key.as_str();
         let chat = if copy_chat && !blank {
@@ -7851,7 +7845,7 @@ mod tests {
     }
 
     #[test]
-    fn e2e_a_fork_from_an_unkeyed_terminal_records_no_parent_and_cannot_report() {
+    fn e2e_a_fork_from_a_plain_shell_records_no_parent_and_cannot_report() {
         let root = tempfile::TempDir::new().unwrap();
         let cwd = spawn_cwd(&root);
         let backend = Arc::new(
@@ -7874,6 +7868,57 @@ mod tests {
             json!({"tool": "claude", "cwd": cwd, "key": "orphan", "model": "opus", "brief": "x", "copy_chat": false}),
         ));
         assert_eq!(server.lineage.parent("orphan").unwrap(), None);
+    }
+
+    #[test]
+    fn e2e_a_fork_from_a_tab_opened_by_hand_keys_the_tab_and_can_report_done_to_it() {
+        let root = tempfile::TempDir::new().unwrap();
+        let cwd = spawn_cwd(&root);
+        let backend = Arc::new(
+            FakeBackend::new(Vec::new(), false, false).with_id(BackendId::new("kitty").unwrap()),
+        );
+        backend.enable_spawner();
+        backend.set_current(untagged_claude("hand", "\u{2733} Wow Stuff"));
+        let server = server_with_backend(backend.clone(), root.path().to_path_buf());
+        for word in ["fix", "docs"] {
+            let outcome = tool_json(&tool_call(
+                &server,
+                "session_fork",
+                json!({"tool": "claude", "cwd": cwd, "key": word, "model": "opus", "brief": "x", "copy_chat": false, "report": true}),
+            ));
+            let key = format!("wow-stuff-{word}");
+            assert_eq!(outcome["key"], key.as_str());
+            assert_eq!(
+                server.lineage.parent(&key).unwrap().as_deref(),
+                Some("wow-stuff")
+            );
+        }
+        assert_eq!(
+            *backend.tags.lock().unwrap(),
+            [("hand".to_owned(), "wow-stuff".to_owned())]
+        );
+
+        backend.add_lane(lane_facts("wow-stuff", &cwd));
+        backend.set_current(lane_facts("wow-stuff-fix", &cwd));
+        let sent = tool_json(&tool_call(
+            &server,
+            "session_send",
+            json!({"to": "parent", "kind": "report", "done": true, "text": "merged"}),
+        ));
+        assert_eq!(sent["to"], "wow-stuff");
+    }
+
+    #[test]
+    fn a_tab_named_like_its_fork_never_becomes_its_own_parent() {
+        let (server, backend, _root) = keyed_server(&[]);
+        let hand = untagged_claude("hand", "Fix The Map");
+        let token = hand.binding().unwrap().token();
+        backend.set_current(hand);
+        let parent =
+            server
+                .adoption()
+                .fork_parent(&server.interpreter, Some(&token), "fix-the-map");
+        assert_eq!(parent.as_deref(), Some("fix-the-map-2"));
     }
 
     #[test]
