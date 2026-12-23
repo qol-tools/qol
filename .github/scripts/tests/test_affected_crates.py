@@ -417,6 +417,67 @@ class LocalPlannerContract(unittest.TestCase):
                         self.assertEqual(emit.call_args.args[0]["crates"], crates)
 
     @patch.object(ac, "embedded_files")
+    @patch.object(ac, "emit")
+    @patch.object(ac, "skip_all")
+    @patch.object(ac, "workspace_graph")
+    @patch.object(ac, "changed_files")
+    def test_a_file_only_tests_read_runs_that_crate_without_its_dependents(
+        self, changed_files, graph, skip_all, emit, embedded_files
+    ):
+        graph.return_value = {
+            "qol-config": {
+                "dir": "libs/config",
+                "deps": set(),
+                "doctest": False,
+                "test_inputs": ["plugins/*/qol-config.toml", ".qac/owners.json"],
+            },
+            "qol-tray": {"dir": "apps/tray", "deps": {"qol-config"}, "doctest": False},
+            "qol-shot": {"dir": "plugins/shot", "deps": set(), "doctest": False},
+        }
+        embedded_files.return_value = []
+        cases = [
+            (["plugins/shot/qol-config.toml"], "qol-config qol-shot", "qol-config"),
+            ([".qac/owners.json"], "qol-config", "qol-config"),
+            (["plugins/shot/src/main.rs"], "qol-shot", ""),
+            (
+                ["plugins/shot/qol-config.toml", "libs/config/src/lib.rs"],
+                "qol-config qol-shot qol-tray",
+                "",
+            ),
+            (["docs/qol-config.toml"], None, None),
+        ]
+        with patch.object(ac, "UBUNTU_EXCLUDE", set()), patch.dict(
+            os.environ, {"BASE_SHA": "base", "HEAD_SHA": "head"}
+        ):
+            for paths, crates, test_only in cases:
+                with self.subTest(paths=paths):
+                    changed_files.return_value = paths
+                    emit.reset_mock()
+                    skip_all.reset_mock()
+                    ac.main()
+                    if crates is None:
+                        skip_all.assert_called_once()
+                        emit.assert_not_called()
+                        continue
+                    plan = emit.call_args.args[0]
+                    self.assertEqual(plan["crates"], crates)
+                    self.assertEqual(plan["test_only"], test_only)
+                    self.assertEqual(
+                        plan["ubuntu_test"], " ".join(f"-p {crate}" for crate in crates.split())
+                    )
+
+    def test_the_config_guards_run_when_a_plugin_file_changes(self):
+        graph = ac.workspace_graph()
+        for path in (
+            "plugins/shot/plugin.toml",
+            "plugins/shot/qol-config.toml",
+            "apps/tray/src/settings_surface/platform/core-config.toml",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue((ac.REPO_ROOT / path).is_file())
+                self.assertIn("qol-config", ac.input_readers(path, graph, "test_inputs"))
+
+    @patch.object(ac, "embedded_files")
     @patch.object(ac, "full_workspace")
     @patch.object(ac, "workspace_graph")
     @patch.object(ac, "changed_files")
@@ -694,14 +755,15 @@ class LocalPlannerContract(unittest.TestCase):
                 {"binary": False, "library": True, "disabled": False},
             )
 
-    def test_build_inputs_resolve_from_the_crate_folder(self):
+    def test_declared_inputs_resolve_from_the_crate_folder(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "Cargo.toml").write_text(
                 '[workspace]\nmembers=["libs/ids", "plain"]\nresolver="2"\n'
             )
             manifests = {
-                "libs/ids": '[package.metadata.qol]\nbuild-inputs=["../../plugins/*/plugin.toml"]\n',
+                "libs/ids": '[package.metadata.qol]\nbuild-inputs=["../../plugins/*/plugin.toml"]\n'
+                'test-inputs=["../../plugins/*/qol-config.toml"]\n',
                 "plain": "",
             }
             for folder, metadata in manifests.items():
@@ -723,6 +785,10 @@ class LocalPlannerContract(unittest.TestCase):
             self.assertEqual(
                 {name: package["build_inputs"] for name, package in graph.items()},
                 {"ids": ["plugins/*/plugin.toml"], "plain": []},
+            )
+            self.assertEqual(
+                {name: package["test_inputs"] for name, package in graph.items()},
+                {"ids": ["plugins/*/qol-config.toml"], "plain": []},
             )
 
 

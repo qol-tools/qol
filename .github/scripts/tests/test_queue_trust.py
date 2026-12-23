@@ -177,6 +177,21 @@ class QueueTrustTests(unittest.TestCase):
             self.assertIs(plan[f"{system}_skip"], False)
             self.assertIs(plan[f"{system}_doctest"], False)
 
+    def test_a_crate_only_its_tests_reach_overlaps_without_its_dependents(self):
+        self.graph = {**GRAPH, "lib-a": {**GRAPH["lib-a"], "test_inputs": ["plugins/*/plugin.toml"]}}
+        self.diffs[(TESTED_BASE, QUEUE_BASE)] = ["plugins/x/plugin.toml"]
+        self.diffs[(QUEUE_BASE, QUEUE_HEAD)] = ["plugins/y/plugin.toml"]
+        cases = [
+            (ac.affected_outputs({"app-a"}, GRAPH), True, ""),
+            (ac.affected_outputs({"app-a", "lib-a"}, GRAPH, {"lib-a"}), False, "lib-a"),
+        ]
+        for tested, trusted, crates in cases:
+            with self.subTest(trusted=trusted):
+                self.record = {**self.record, "plan": tested}
+                plan = self.decide()
+                self.assertIs(plan["trusted"], trusted)
+                self.assertEqual(plan["crates"], crates)
+
     def test_closures_follow_the_queue_tree_dependency_graph(self):
         self.record = {**self.record, "plan": pr_plan({"lib-b", "app-b", "app-ab"})}
         self.diffs[(TESTED_BASE, QUEUE_BASE)] = ["apps/a/src/main.rs"]
