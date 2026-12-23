@@ -477,6 +477,20 @@ class LocalPlannerContract(unittest.TestCase):
                 self.assertTrue((ac.REPO_ROOT / path).is_file())
                 self.assertIn("qol-config", ac.input_readers(path, graph, "test_inputs"))
 
+    def test_the_config_guards_run_when_a_file_their_exceptions_name_changes(self):
+        graph = ac.workspace_graph()
+        owners = json.loads((ac.REPO_ROOT / ".qac/owners.json").read_text())
+        exceptions = {
+            item["path"]
+            for entry in owners.values()
+            if entry["owner"] == "libs/config/src/"
+            for item in entry["allow"]
+        }
+        self.assertTrue(exceptions)
+        for path in sorted(exceptions):
+            with self.subTest(path=path):
+                self.assertIn("qol-config", ac.input_readers(path, graph, "test_inputs"))
+
     @patch.object(ac, "embedded_files")
     @patch.object(ac, "full_workspace")
     @patch.object(ac, "workspace_graph")
