@@ -1,3 +1,5 @@
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use x11rb::protocol::xinput::{
@@ -10,6 +12,8 @@ use x11rb::x11_utils::Serialize as _;
 
 use super::{layout, Display};
 use crate::pointers::Device;
+
+const NOTICED_BY_PROGRAMS: Duration = Duration::from_secs(2);
 
 fn mouse(info: &Info) -> bool {
     info.enabled && info.type_ == DeviceType::SLAVE_POINTER
@@ -46,6 +50,10 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    pub fn token(now: SystemTime) -> Result<u64> {
+        Ok(now.duration_since(UNIX_EPOCH)?.as_nanos().try_into()?)
+    }
+
     pub fn new(all: &[Info], selected: &[u16], token: u64) -> Result<Self> {
         let core = all
             .iter()
@@ -137,6 +145,14 @@ impl Plan {
             "X11 did not attach every mouse"
         );
         Ok(pointers)
+    }
+
+    pub fn unnoticed(&self, now: SystemTime) -> Duration {
+        let created = UNIX_EPOCH + Duration::from_nanos(self.token);
+        now.duration_since(created)
+            .map_or(NOTICED_BY_PROGRAMS, |age| {
+                NOTICED_BY_PROGRAMS.saturating_sub(age)
+            })
     }
 
     pub fn intact(&self, all: &[Info]) -> bool {
@@ -325,6 +341,18 @@ mod tests {
                 &format!("{name} keyboard"),
             ),
         ]
+    }
+
+    #[test]
+    fn a_cursor_is_kept_until_programs_have_noticed_it() {
+        let created = UNIX_EPOCH + Duration::from_secs(1_000);
+        let token = Plan::token(created).unwrap();
+        let plan = Plan::new(&desktop(), &[8], token).unwrap();
+        let half = NOTICED_BY_PROGRAMS / 2;
+        assert_eq!(plan.unnoticed(created), NOTICED_BY_PROGRAMS);
+        assert_eq!(plan.unnoticed(created + half), half);
+        assert_eq!(plan.unnoticed(created + half * 4), Duration::ZERO);
+        assert_eq!(plan.unnoticed(created - half), NOTICED_BY_PROGRAMS);
     }
 
     #[test]

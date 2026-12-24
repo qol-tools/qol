@@ -1,5 +1,5 @@
 use std::sync::{Arc, Weak};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use anyhow::{ensure, Context, Result};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -43,7 +43,7 @@ impl Display {
         Ok(self.conn.get_selection_owner(atom)?.reply()?.owner)
     }
 
-    fn restore(&self, atom: Atom) -> Result<Option<u16>> {
+    fn saved(&self, atom: Atom) -> Result<Option<Plan>> {
         let saved = self
             .conn
             .get_property(false, self.root, atom, AtomEnum::STRING, 0, 4096)?
@@ -55,27 +55,25 @@ impl Display {
             saved.bytes_after == 0 && saved.format == 8,
             "invalid cursor recovery record"
         );
-        let plan: Plan = serde_json::from_slice(&saved.value)?;
-        plan.restore(self)?;
-        self.conn.delete_property(self.root, atom)?.check()?;
-        Ok(Some(plan.core))
+        Ok(Some(serde_json::from_slice(&saved.value)?))
     }
 
-    fn restore_after_crash(&self, atom: Atom) -> Result<()> {
-        if let Some(primary) = self.restore(atom)? {
-            self.set_cursor_everywhere(primary, x11rb::NONE)?;
-            self.conn.sync()?;
-        }
+    fn restore(&self, atom: Atom, plan: &Plan) -> Result<()> {
+        plan.restore(self)?;
+        self.conn.delete_property(self.root, atom)?.check()?;
         Ok(())
     }
 
-    fn claim(&self, atom: Atom, window: Window, selected: &[u16]) -> Result<(Plan, Vec<u16>)> {
+    fn claim(&self, atom: Atom, window: Window, selected: &[u16]) -> Result<Plan> {
         ensure!(
             self.owner(atom)? == x11rb::NONE,
             "another multi-cursor session is active"
         );
-        self.restore_after_crash(atom)?;
-        let token = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as u64;
+        ensure!(
+            self.saved(atom)?.is_none(),
+            "cursors of an earlier session are left, try again"
+        );
+        let token = Plan::token(SystemTime::now())?;
         let plan = Plan::new(&self.devices()?, selected, token)?;
         self.conn
             .set_selection_owner(window, atom, CURRENT_TIME)?
@@ -93,14 +91,7 @@ impl Display {
                 &serde_json::to_vec(&plan)?,
             )?
             .check()?;
-        match plan.start(self) {
-            Ok(pointers) => Ok((plan, pointers)),
-            Err(error) => {
-                self.restore(atom)
-                    .with_context(|| format!("rollback failed after {error:#}"))?;
-                Err(error)
-            }
-        }
+        Ok(plan)
     }
 
     pub(super) fn message_window(&self) -> Result<Window> {
@@ -157,11 +148,19 @@ pub(super) fn recover(display: &Display) -> Result<()> {
     if atom == x11rb::NONE {
         return Ok(());
     }
+    if display.owner(atom)? != x11rb::NONE {
+        return Ok(());
+    }
+    let Some(plan) = display.saved(atom)? else {
+        return Ok(());
+    };
+    std::thread::sleep(plan.unnoticed(SystemTime::now()));
     display.exclusive(|| {
-        if display.owner(atom)? == x11rb::NONE {
-            display.restore_after_crash(atom)?;
+        if display.owner(atom)? != x11rb::NONE {
+            return Ok(());
         }
-        Ok(())
+        display.restore(atom, &plan)?;
+        display.set_cursor_everywhere(plan.core, x11rb::NONE)
     })
 }
 
@@ -190,22 +189,31 @@ pub(super) fn run(
         display: Arc::downgrade(&display),
         window,
     })?;
-    let (plan, pointers) = display.exclusive(|| display.claim(atom, window, &selected))?;
-    let session = follow(&display, &plan, &pointers, mice, window);
+    recover(&display)?;
+    let (plan, pointers) = display.exclusive(|| {
+        let plan = display.claim(atom, window, &selected)?;
+        let pointers = plan.start(&display);
+        Ok((plan, pointers))
+    })?;
+    let session = pointers.and_then(|pointers| follow(&display, &plan, &pointers, mice, window));
+    std::thread::sleep(plan.unnoticed(SystemTime::now()));
     display
         .exclusive(|| {
             ensure!(
                 display.owner(atom)? == window,
                 "multi-cursor ownership changed"
             );
-            display.restore(atom)?;
+            display.restore(atom, &plan)?;
             display
                 .conn
                 .set_selection_owner(x11rb::NONE, atom, CURRENT_TIME)?
                 .check()?;
             Ok(())
         })
-        .context("could not restore the pointer assignments")?;
+        .with_context(|| match &session {
+            Ok(()) => "could not restore the pointer assignments".to_owned(),
+            Err(error) => format!("could not restore the pointer assignments after {error:#}"),
+        })?;
     session
 }
 

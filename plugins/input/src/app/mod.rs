@@ -94,10 +94,13 @@ fn follow_choice(config: Config) {
 }
 
 fn change_cursors(change: impl FnOnce(&mut Config)) -> anyhow::Result<()> {
-    let mut config = config::load();
+    let saved = config::load();
+    let mut config = saved;
     change(&mut config);
-    config::save(config)?;
-    CURSORS.choose(config)
+    if config == saved {
+        return CURSORS.choose(config);
+    }
+    config::save(config)
 }
 
 fn classify(action: &str) -> Option<Action> {
