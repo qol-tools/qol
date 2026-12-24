@@ -112,7 +112,7 @@ fn cursor_focus_command(handler: PlainHandler) -> Command {
     Command::new(CURSOR_FOCUS)
         .about("Choose whether a click with an added cursor moves the keyboard.")
         .usage(usage_switch(CURSOR_FOCUS))
-        .detail("On, a click with an added cursor moves the keyboard to the window under it, as with the main cursor. Off, typing stays where it is. The choice is kept. Needs a running qol-tray.")
+        .detail("On, a click with an added cursor moves the keyboard to the window under it, as with the main cursor. A fullscreen window is left out, so a game can be clicked while you type elsewhere. Off, typing stays where it is. The choice is kept. Needs a running qol-tray.")
         .output("No stdout on success.")
         .exit_behavior("Exits 64 on a usage error and non-zero if qol-tray does not run Input or the choice is not saved.")
         .run_result(handler)
@@ -166,7 +166,7 @@ fn multi_cursor_command() -> Command {
     Command::new("multi-cursor")
         .about("Give each selected mouse an independent cursor until Ctrl+C.")
         .usage(usage.clone())
-        .detail("Choose IDs from pointers. A click focuses the window under it, as with the primary pointer; add :no-focus to a device ID to leave the keyboard focus where it is. Leave one device on the primary pointer. Apps built on Chromium before version 160 stop hearing the keyboard once a cursor is added, so keys are repeated to the focused one while the session runs. Requires native X11.")
+        .detail("Choose IDs from pointers. A click focuses the window under it, as with the primary pointer, unless that window is fullscreen; add :no-focus to a device ID to leave the keyboard focus where it is. Leave one device on the primary pointer. Apps built on Chromium before version 160 stop hearing the keyboard once a cursor is added, so keys are repeated to the focused one while the session runs. Requires native X11.")
         .output("Each cursor carries a small dot in its own color. Reports restoration on exit.")
         .exit_behavior("Exits 64 for missing or malformed IDs and non-zero if a device is repeated or unavailable or the session fails.")
         .run_result(move |context| {

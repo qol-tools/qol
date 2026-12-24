@@ -190,10 +190,10 @@ impl Fleet {
         };
         let dot = platform::color_name(cursor);
         match (&self.failed, cursor) {
-            (None, 0) if split => format!("Moves the main cursor, marked with a {dot} dot."),
-            (_, 0) => "Moves the main cursor.".to_owned(),
+            (None, 0) if split => format!("Main cursor, {dot} dot"),
+            (_, 0) => "Main cursor".to_owned(),
             (Some((_, error)), _) => format!("Shares the main cursor: {error}"),
-            (None, _) => format!("Moves its own cursor, marked with a {dot} dot."),
+            (None, _) => format!("Own cursor, {dot} dot"),
         }
     }
 }
@@ -500,7 +500,7 @@ mod tests {
         let shown = fleet.rows();
         let told: Vec<_> = shown.iter().map(|row| (&*row.id, row.can_lead)).collect();
         assert_eq!(told, [("A", true), ("B", true), ("B (2)", false)]);
-        assert!(shown[2].detail.starts_with("Moves the main cursor, marked"));
+        assert!(shown[2].detail.starts_with("Main cursor, "));
         fleet.plugged(mice(&found[..2]));
         assert_eq!(ids(fleet.wanted()), [16], "A stands in for the chosen one");
         fleet.plugged(mice(&[(10, "A"), (16, "B"), (22, "B")]));
@@ -531,12 +531,12 @@ mod tests {
         };
         let mut fleet = fleet(&[(10, "A"), (16, "B")]);
         let shown = details(&fleet);
-        assert!(shown[0].starts_with("Moves the main cursor, marked"));
-        assert!(shown[1].starts_with("Moves its own cursor, marked"));
+        assert!(shown[0].starts_with("Main cursor, "));
+        assert!(shown[1].starts_with("Own cursor, "));
         fleet.failed = Some((fleet.assigned().unwrap(), "taken".into()));
         assert_eq!(
             details(&fleet),
-            ["Moves the main cursor.", "Shares the main cursor: taken"]
+            ["Main cursor", "Shares the main cursor: taken"]
         );
         fleet.plugged(mice(&[(10, "A")]));
         assert!(details(&fleet)[1].starts_with("Unplugged."));

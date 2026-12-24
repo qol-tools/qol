@@ -146,7 +146,7 @@ input = { id = "{id}" }
 type = "action"
 label = "Clicks take the keyboard"
 active_label = "Clicks take the keyboard"
-description = "A click with an added cursor also moves your typing there."
+description = "A click with an added cursor also moves your typing there, except in a fullscreen game."
 section = "mouse_cursors"
 action = "cursor_focus_on"
 active_action = "cursor_focus_off"
