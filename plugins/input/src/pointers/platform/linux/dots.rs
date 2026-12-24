@@ -616,10 +616,13 @@ fn track_all(
                         "a pointer lost its mouse or a device was reassigned"
                     );
                 }
-                Event::XinputRawMotion(event) | Event::XinputRawButtonRelease(event) => {
+                Event::XinputRawMotion(event) => {
                     moved.insert(event.deviceid);
                 }
-                Event::XinputRawButtonPress(_) => drags.watch(display)?,
+                Event::XinputRawButtonRelease(event) => {
+                    moved.insert(event.deviceid);
+                    drags.watch(display)?;
+                }
                 Event::XinputEnter(event) => drags.note(&event, true),
                 Event::XinputLeave(event) => drags.note(&event, false),
                 Event::XfixesCursorNotify(event) => uncovered = !known.ours(event.name),
