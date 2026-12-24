@@ -7031,6 +7031,8 @@ dependencies = [
  "qol-plugin-api",
  "qol-plugin-daemon",
  "qol-process",
+ "qol-runtime",
+ "qol-sync",
  "qol-windowing",
  "rustix 1.1.6",
  "serde",

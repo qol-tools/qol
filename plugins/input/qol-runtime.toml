@@ -16,6 +16,26 @@ poll_interval_ms = 2000
 description = "How many milliseconds a held key waits before it repeats, and how many times a second it repeats"
 poll_interval_ms = 2000
 
+[query.cursors]
+description = "Whether each mouse moves its own cursor, and whether a click with an added cursor takes the keyboard; null where it cannot be changed now, with the reason in unavailable"
+poll_interval_ms = 2000
+
+[query.cursor_mice]
+description = "The mice while each one has its own cursor, with the cursor each one moves; empty while they share one"
+poll_interval_ms = 2000
+
+[action.cursors_on]
+description = "Give each mouse its own cursor"
+
+[action.cursors_off]
+description = "Make every mouse move the same cursor"
+
+[action.cursor_focus_on]
+description = "Make a click with an added cursor move the keyboard to the window under it"
+
+[action.cursor_focus_off]
+description = "Leave the keyboard where it is when an added cursor clicks"
+
 [action.set_pointer_speed]
 description = "Set how far the pointer travels when the mouse moves: input requires a value between 0 and 100"
 input = { value = "number" }

@@ -1,17 +1,26 @@
 mod platform;
 
 use std::process::ExitCode;
-use std::sync::mpsc;
+use std::sync::{mpsc, LazyLock};
+use std::time::Duration;
 
+use anyhow::{bail, Context};
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
+use qol_runtime::protocol::DaemonResponse;
 use serde::Serialize;
 
+use crate::config::{self, Config};
 use crate::peripherals::{self, session, Level, Switch};
+use crate::pointers::cursors::{self, Cursors};
 
 const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
     socket: SocketSource::EnvRequired,
     support_replace_existing: true,
 };
+
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+
+static CURSORS: LazyLock<Cursors> = LazyLock::new(Cursors::new);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
@@ -23,6 +32,10 @@ enum Action {
     Mouse,
     Touchpad,
     Keyboard,
+    Cursors,
+    CursorMice,
+    CursorPerMouse(bool),
+    CursorFocus(bool),
     Set(Level),
     Turn(Switch, bool),
     ToggleTouchpad,
@@ -39,6 +52,7 @@ pub fn run() -> ExitCode {
         if let Err(error) = crate::pointers::recover() {
             log::warn!("could not recover independent cursors: {error:#}");
         }
+        follow_choice(config::load());
     }
     let (tx, rx) = mpsc::channel();
     let stop = tx.clone();
@@ -52,8 +66,38 @@ pub fn run() -> ExitCode {
     match rx.recv() {
         Ok(Command::Kill) | Err(mpsc::RecvError) => core_daemon::cleanup(&DAEMON_CONFIG),
     }
+    CURSORS.stop();
     session::release();
     ExitCode::SUCCESS
+}
+
+pub(crate) fn request(action: &str) -> anyhow::Result<()> {
+    let answer = core_daemon::send_request(
+        &DAEMON_CONFIG,
+        action,
+        serde_json::Value::Null,
+        ANSWER_TIMEOUT,
+    );
+    match answer.context("Input is not running, start qol-tray first")? {
+        DaemonResponse::Handled { .. } => Ok(()),
+        DaemonResponse::Error { message } => bail!(message),
+        DaemonResponse::Fallback | DaemonResponse::NotReady { .. } => {
+            bail!("Input did not take `{action}`, try again")
+        }
+    }
+}
+
+fn follow_choice(config: Config) {
+    if let Err(error) = CURSORS.choose(config) {
+        log::error!("the cursor choice was not applied: {error:#}");
+    }
+}
+
+fn change_cursors(change: impl FnOnce(&mut Config)) -> anyhow::Result<()> {
+    let mut config = config::load();
+    change(&mut config);
+    config::save(config)?;
+    CURSORS.choose(config)
 }
 
 fn classify(action: &str) -> Option<Action> {
@@ -65,6 +109,12 @@ fn classify(action: &str) -> Option<Action> {
         "mouse" => Some(Action::Mouse),
         "touchpad" => Some(Action::Touchpad),
         "keyboard" => Some(Action::Keyboard),
+        "cursors" => Some(Action::Cursors),
+        "cursor_mice" => Some(Action::CursorMice),
+        "cursors_on" => Some(Action::CursorPerMouse(true)),
+        "cursors_off" => Some(Action::CursorPerMouse(false)),
+        "cursor_focus_on" => Some(Action::CursorFocus(true)),
+        "cursor_focus_off" => Some(Action::CursorFocus(false)),
         "toggle_touchpad" => Some(Action::ToggleTouchpad),
         "settings" => Some(Action::Settings),
         theme if theme == "theme" || theme.starts_with("theme ") => Some(Action::Theme),
@@ -99,7 +149,13 @@ fn dispatch(action: &str, input: &serde_json::Value) -> ReadResult<Command> {
         return ReadResult::Error(format!("unknown action `{action}`"));
     };
     match parsed {
-        Action::Ping | Action::Reload | Action::Theme => ReadResult::Handled,
+        Action::Ping | Action::Theme => ReadResult::Handled,
+        Action::Reload => {
+            if crate::pointers::supported() {
+                follow_choice(config::load());
+            }
+            ReadResult::Handled
+        }
         Action::Kill => ReadResult::Command(Command::Kill),
         Action::Devices => query(Ok(peripherals::devices()), "failed to list the devices"),
         Action::Mouse => query(peripherals::mouse(), "failed to read the mouse settings"),
@@ -111,6 +167,17 @@ fn dispatch(action: &str, input: &serde_json::Value) -> ReadResult<Command> {
             peripherals::keyboard(),
             "failed to read the keyboard settings",
         ),
+        Action::Cursors => query(
+            Ok(cursors::switches(config::load())),
+            "failed to read the cursors",
+        ),
+        Action::CursorMice => query(Ok(CURSORS.rows()), "failed to list the mice"),
+        Action::CursorPerMouse(on) => {
+            handled(change_cursors(|config| config.cursor_per_mouse = on))
+        }
+        Action::CursorFocus(on) => {
+            handled(change_cursors(|config| config.cursor_clicks_focus = on))
+        }
         Action::Set(level) => set_level(action, level, input),
         Action::Turn(switch, on) => handled(peripherals::set_switch(switch, on)),
         Action::ToggleTouchpad => handled(peripherals::toggle_touchpad().map(|_| ())),
@@ -165,13 +232,9 @@ mod tests {
     use qol_plugin_api::manifest::PluginManifest;
 
     #[test]
-    fn ping_reload_and_kill_are_answered_without_a_backend() {
+    fn ping_and_kill_are_answered_without_a_backend() {
         assert!(matches!(
             dispatch("ping", &serde_json::Value::Null),
-            ReadResult::Handled
-        ));
-        assert!(matches!(
-            dispatch("reload", &serde_json::Value::Null),
             ReadResult::Handled
         ));
         assert!(matches!(
@@ -239,6 +302,12 @@ mod tests {
             ("touchpad", Action::Touchpad),
             ("keyboard", Action::Keyboard),
             ("toggle_touchpad", Action::ToggleTouchpad),
+            ("cursors", Action::Cursors),
+            ("cursor_mice", Action::CursorMice),
+            ("cursors_on", Action::CursorPerMouse(true)),
+            ("cursors_off", Action::CursorPerMouse(false)),
+            ("cursor_focus_on", Action::CursorFocus(true)),
+            ("cursor_focus_off", Action::CursorFocus(false)),
             ("settings", Action::Settings),
             ("theme", Action::Theme),
             ("theme bone amber", Action::Theme),
@@ -332,6 +401,7 @@ mod tests {
                 ("mouse_pointer", Some("mouse")),
                 ("mouse_scrolling", Some("mouse")),
                 ("mouse_buttons", Some("mouse")),
+                ("mouse_cursors", Some("mouse")),
                 ("touchpad_pointer", Some("touchpad")),
                 ("touchpad_clicking", Some("touchpad")),
                 ("touchpad_scrolling", Some("touchpad")),

@@ -1,5 +1,6 @@
 pub mod app;
 pub mod cli;
+pub(crate) mod config;
 pub mod doctor;
 pub mod peripherals;
 pub mod pointers;

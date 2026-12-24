@@ -1,3 +1,4 @@
+use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{ensure, Context, Result};
@@ -16,6 +17,22 @@ use super::{dots, focus, handover, hierarchy::Plan, keys, Display};
 use crate::pointers::Mouse;
 
 const SESSION: &[u8] = b"_QOL_INPUT_POINTER_SESSION_V1";
+
+pub(crate) struct Stopper {
+    display: Weak<Display>,
+    window: Window,
+}
+
+impl Stopper {
+    pub(crate) fn stop(&self) {
+        let Some(display) = self.display.upgrade() else {
+            return;
+        };
+        if let Err(error) = display.wake(self.window) {
+            log::warn!("could not ask the cursors to stop: {error:#}");
+        }
+    }
+}
 
 impl Display {
     fn session_atom(&self, existing: bool) -> Result<Atom> {
@@ -148,54 +165,69 @@ pub(super) fn recover(display: &Display) -> Result<()> {
     })
 }
 
-pub(super) fn run(display: Display, mice: &[Mouse]) -> Result<()> {
+pub(super) fn stop_on_signal(stopper: Stopper) -> Result<()> {
+    let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])?;
+    std::thread::Builder::new()
+        .name("pointer-stop".into())
+        .spawn(move || {
+            if signals.forever().next().is_some() {
+                stopper.stop();
+            }
+        })?;
+    Ok(())
+}
+
+pub(super) fn run(
+    display: Display,
+    mice: &[Mouse],
+    started: impl FnOnce(Stopper) -> Result<()>,
+) -> Result<()> {
+    let display = Arc::new(display);
     let selected: Vec<u16> = mice.iter().map(|mouse| mouse.id).collect();
     let window = display.control_window()?;
     let atom = display.session_atom(false)?;
-    let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])?;
-    let handle = signals.handle();
-    std::thread::scope(|scope| {
-        let stop = std::thread::Builder::new()
-            .name("pointer-stop".into())
-            .spawn_scoped(scope, || -> Result<()> {
-                if signals.forever().next().is_some() {
-                    display.wake(window)?;
-                }
-                Ok(())
-            })?;
-        let result = display
-            .exclusive(|| display.claim(atom, window, &selected))
-            .and_then(|(plan, pointers)| {
-                let focusing = pointers.iter().zip(mice).filter(|(_, mouse)| mouse.focus);
-                let focusing = focusing.map(|(&pointer, _)| pointer).collect();
-                let session = focus::follow_clicks(focusing).and_then(|_clicks| {
-                    let added: Vec<_> = pointers
-                        .iter()
-                        .zip(mice)
-                        .map(|(&pointer, mouse)| handover::Added {
-                            pointer,
-                            focuses: mouse.focus,
-                        })
-                        .collect();
-                    let _holds = handover::follow_holds(&plan, &added)?;
-                    keys::repeating(plan.keyboard, || {
-                        dots::track(&display, &plan, &pointers, window)
-                    })
-                });
-                display
-                    .exclusive(|| {
-                        ensure!(
-                            display.owner(atom)? == window,
-                            "multi-cursor ownership changed"
-                        );
-                        display.restore(atom)
-                    })
-                    .context("could not restore the pointer assignments")?;
-                session
-            });
-        handle.close();
-        stop.join()
-            .map_err(|_| anyhow::anyhow!("pointer stop listener panicked"))??;
-        result
+    started(Stopper {
+        display: Arc::downgrade(&display),
+        window,
+    })?;
+    let (plan, pointers) = display.exclusive(|| display.claim(atom, window, &selected))?;
+    let session = follow(&display, &plan, &pointers, mice, window);
+    display
+        .exclusive(|| {
+            ensure!(
+                display.owner(atom)? == window,
+                "multi-cursor ownership changed"
+            );
+            display.restore(atom)?;
+            display
+                .conn
+                .set_selection_owner(x11rb::NONE, atom, CURRENT_TIME)?
+                .check()?;
+            Ok(())
+        })
+        .context("could not restore the pointer assignments")?;
+    session
+}
+
+fn follow(
+    display: &Display,
+    plan: &Plan,
+    pointers: &[u16],
+    mice: &[Mouse],
+    window: Window,
+) -> Result<()> {
+    let focusing = pointers.iter().zip(mice).filter(|(_, mouse)| mouse.focus);
+    let _clicks = focus::follow_clicks(focusing.map(|(&pointer, _)| pointer).collect())?;
+    let added: Vec<_> = pointers
+        .iter()
+        .zip(mice)
+        .map(|(&pointer, mouse)| handover::Added {
+            pointer,
+            focuses: mouse.focus,
+        })
+        .collect();
+    let _holds = handover::follow_holds(plan, &added)?;
+    keys::repeating(plan.keyboard, || {
+        dots::track(display, plan, pointers, window)
     })
 }

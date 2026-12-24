@@ -119,6 +119,10 @@ impl Display {
         Ok(())
     }
 
+    fn forget_focus(&self, keyboard: u16) -> Result<()> {
+        self.focus(keyboard, InputFocus::POINTER_ROOT.into())
+    }
+
     fn pass_focus_on(&self, borrower: &mut Borrower, keyboard: u16) -> Result<()> {
         let wanted = self.focus_of(borrower.keyboard)?;
         let asked = wanted != std::mem::replace(&mut borrower.given, wanted);
@@ -222,6 +226,9 @@ fn lend(
             if let Some(window) = window {
                 borrower.application = window;
                 borrower.given = display.focus_of(keyboard)?;
+                if !borrower.focuses {
+                    display.forget_focus(borrower.keyboard)?;
+                }
                 display.focus(borrower.keyboard, borrower.given)?;
                 for client in display.clients_beside(window)? {
                     display.lead(client, borrower.pointer)?;
@@ -248,6 +255,9 @@ fn lend(
             let pointer = borrower.pointer;
             if held.contains(&pointer) && !still_held.contains(&pointer) {
                 display.release_confined(pointer, borrower.application)?;
+                if !borrower.focuses {
+                    display.forget_focus(borrower.keyboard)?;
+                }
             }
         }
         display.conn.flush()?;

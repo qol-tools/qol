@@ -12,6 +12,7 @@ mod motion;
 mod primary;
 mod session;
 mod shape;
+mod watch;
 
 use anyhow::{bail, ensure, Context, Result};
 use qol_platform::{linux_display_backend, LinuxDisplayBackend};
@@ -26,7 +27,10 @@ use x11rb::protocol::xkb::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, Window};
 use x11rb::rust_connection::RustConnection;
 
-use crate::pointers::{Inventory, Mouse};
+use crate::pointers::{Device, Inventory, Mouse};
+
+pub(crate) use dots::color_name;
+pub(crate) use session::Stopper;
 
 struct Display {
     conn: RustConnection,
@@ -38,7 +42,7 @@ impl Display {
         match linux_display_backend() {
             LinuxDisplayBackend::X11 => (),
             LinuxDisplayBackend::Wayland => {
-                bail!("independent cursors require native X11, Wayland is not supported yet")
+                bail!("Needs an X11 desktop. This one runs Wayland.")
             }
             LinuxDisplayBackend::Unknown => bail!("no X11 desktop detected"),
         }
@@ -108,9 +112,17 @@ pub(crate) fn inventory() -> Result<Inventory> {
 }
 
 pub(crate) fn run(mice: &[Mouse]) -> Result<()> {
+    run_until(mice, session::stop_on_signal)
+}
+
+pub(crate) fn run_until(mice: &[Mouse], started: impl FnOnce(Stopper) -> Result<()>) -> Result<()> {
     let display = Display::open()?;
     display.check_dots()?;
-    session::run(display, mice)
+    session::run(display, mice, started)
+}
+
+pub(crate) fn watch(changed: impl Fn(Vec<Device>)) -> Result<()> {
+    watch::watch(&Display::open()?, changed)
 }
 
 pub(crate) fn recover() -> Result<()> {

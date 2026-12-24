@@ -1,3 +1,4 @@
+pub(crate) mod cursors;
 mod platform;
 
 use std::str::FromStr;
@@ -7,11 +8,12 @@ use serde::Serialize;
 
 pub(crate) use platform::{inventory, recover, supported};
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Device {
     pub id: u16,
     pub name: String,
     pub pointer: u16,
+    pub moved: bool,
 }
 
 #[derive(Debug, Serialize)]

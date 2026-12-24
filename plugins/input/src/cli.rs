@@ -8,6 +8,8 @@ use crate::peripherals::{self, Level, Setting, Status, Switch};
 use crate::{pointers, PLUGIN_ID};
 
 const UNAVAILABLE: &str = "unavailable";
+const CURSORS: &str = "cursors";
+const CURSOR_FOCUS: &str = "cursor-focus";
 
 pub fn exit_code(args: impl IntoIterator<Item = String>) -> ExitCode {
     app().run(args)
@@ -21,6 +23,8 @@ struct Handlers {
     status_json: JsonHandler,
     set: PlainHandler,
     toggle_touchpad: PlainHandler,
+    cursors: PlainHandler,
+    cursor_focus: PlainHandler,
     settings: PlainHandler,
 }
 
@@ -31,6 +35,8 @@ impl Handlers {
             status_json: Box::new(status_json),
             set: Box::new(set),
             toggle_touchpad: Box::new(toggle_touchpad),
+            cursors: Box::new(|context| switch_cursors(context, CURSORS)),
+            cursor_focus: Box::new(|context| switch_cursors(context, CURSOR_FOCUS)),
             settings: Box::new(settings),
         }
     }
@@ -51,6 +57,8 @@ fn app_with_handlers(handlers: Handlers, doctor_checks: Vec<DoctorCheck>) -> Hea
         .about("Set how the mouse, touchpad and keyboard respond.")
         .command(status_command(handlers.status_plain, handlers.status_json))
         .command(pointers_command())
+        .command(cursors_command(handlers.cursors))
+        .command(cursor_focus_command(handlers.cursor_focus))
         .command(multi_cursor_command())
         .command(recover_pointers_command())
         .command(set_command(handlers.set))
@@ -84,6 +92,42 @@ fn pointers_command() -> Command {
             parse_no_args(context.args(), json_usage.clone()).map_err(anyhow::Error::msg)?;
             Ok(serde_json::to_value(pointers::inventory()?)?)
         })
+}
+
+fn cursors_command(handler: PlainHandler) -> Command {
+    Command::new(CURSORS)
+        .about("Give each mouse its own cursor, or make them share one.")
+        .usage(usage_switch(CURSORS))
+        .detail("The choice is kept, as with the switch in the Input settings. A mouse gets its cursor once it moves. Needs an X11 desktop and a running qol-tray; multi-cursor picks the mice by hand and needs no qol-tray.")
+        .output("No stdout on success.")
+        .exit_behavior("Exits 64 on a usage error and non-zero if qol-tray does not run Input or the choice is not saved.")
+        .run_result(handler)
+}
+
+fn cursor_focus_command(handler: PlainHandler) -> Command {
+    Command::new(CURSOR_FOCUS)
+        .about("Choose whether a click with an added cursor moves the keyboard.")
+        .usage(usage_switch(CURSOR_FOCUS))
+        .detail("On, a click with an added cursor moves the keyboard to the window under it, as with the main cursor. Off, typing stays where it is. The choice is kept. Needs a running qol-tray.")
+        .output("No stdout on success.")
+        .exit_behavior("Exits 64 on a usage error and non-zero if qol-tray does not run Input or the choice is not saved.")
+        .run_result(handler)
+}
+
+fn switch_cursors(context: &CommandContext, command: &str) -> Result<Execution> {
+    let choice = match context.args() {
+        [choice] if ["on", "off"].contains(&choice.as_str()) => choice,
+        [] | [_] => {
+            let detail = format!("{command} takes on or off");
+            return Ok(Execution::usage(usage_error(usage_switch(command), detail)));
+        }
+        [_, extra, ..] => {
+            let detail = unexpected(extra);
+            return Ok(Execution::usage(usage_error(usage_switch(command), detail)));
+        }
+    };
+    crate::app::request(&format!("{}_{choice}", command.replace('-', "_")))?;
+    Ok(Execution::success(""))
 }
 
 fn multi_cursor_command() -> Command {
@@ -279,6 +323,10 @@ fn usage_toggle_touchpad() -> String {
     format!("{PLUGIN_ID} toggle-touchpad")
 }
 
+fn usage_switch(command: &str) -> String {
+    format!("{PLUGIN_ID} {command} <on|off>")
+}
+
 fn usage_settings() -> String {
     format!("{PLUGIN_ID} settings")
 }
@@ -368,8 +416,10 @@ mod tests {
 
     type Log = Arc<Mutex<Vec<String>>>;
 
-    const COMMANDS: [&str; 7] = [
+    const COMMANDS: [&str; 9] = [
         "pointers",
+        "cursors",
+        "cursor-focus",
         "multi-cursor",
         "recover-pointers",
         "status",
@@ -404,6 +454,8 @@ mod tests {
             status_json: json_sentinel(log, "status"),
             set: sentinel(log, "set"),
             toggle_touchpad: sentinel(log, "toggle-touchpad"),
+            cursors: sentinel(log, "cursors"),
+            cursor_focus: sentinel(log, "cursor-focus"),
             settings: sentinel(log, "settings"),
         };
         app_with_handlers(handlers, vec![check])
@@ -610,6 +662,19 @@ mod tests {
     }
 
     #[test]
+    fn a_cursor_switch_without_on_or_off_is_a_usage_error() {
+        for tokens in [
+            vec!["cursors"],
+            vec!["cursors", "yes"],
+            vec!["cursor-focus", "on", "off"],
+        ] {
+            let execution = app().execute(args(&tokens));
+            assert_eq!(execution.exit_code, EXIT_USAGE, "args: {tokens:?}");
+            assert!(execution.stderr.contains("<on|off>"), "args: {tokens:?}");
+        }
+    }
+
+    #[test]
     fn json_is_accepted_on_status_and_doctor_and_rejected_on_mutations() {
         let log: Log = Arc::new(Mutex::new(Vec::new()));
         let app = sentinel_app(&log);
@@ -629,6 +694,7 @@ mod tests {
             vec!["set", "touchpad", "on", "--json"],
             vec!["toggle-touchpad", "--json"],
             vec!["settings", "--json"],
+            vec!["cursors", "on", "--json"],
             vec!["multi-cursor", "8", "--json"],
             vec!["recover-pointers", "--json"],
         ] {
@@ -677,7 +743,7 @@ mod tests {
                 COMMANDS.contains(&command.as_str()),
                 "`{command}` is not a command"
             );
-            if let [_, setting, ..] = argv.as_slice() {
+            if let ("set", [_, setting, ..]) = (command.as_str(), argv.as_slice()) {
                 assert!(
                     Setting::parse(setting).is_some(),
                     "action `{}` names the unknown setting `{setting}`",

@@ -26,8 +26,20 @@ use super::primary::Primary;
 use super::shape::{beside, dot, Area, Shape, DOT};
 use super::{hierarchy::Plan, Display};
 
+const COLORS: [(&str, u32); 6] = [
+    ("blue", 0x205ed2),
+    ("red", 0xc53559),
+    ("green", 0x087763),
+    ("purple", 0x7738c6),
+    ("orange", 0xa14b10),
+    ("slate", 0x26526e),
+];
+
+pub(crate) fn color_name(cursor: usize) -> &'static str {
+    COLORS[cursor % COLORS.len()].0
+}
+
 const COPIED: &[u8] = b"qol-input-copied";
-const COLORS: [u32; 6] = [0x205ed2, 0xc53559, 0x087763, 0x7738c6, 0xa14b10, 0x26526e];
 
 #[derive(Clone, Copy)]
 struct Blank {
@@ -518,7 +530,7 @@ pub(super) fn track(
         .check()?;
     conn.randr_select_input(display.root, NotifyMask::SCREEN_CHANGE)?
         .check()?;
-    let mut primary = Primary::new(display, visual, plan.core, COLORS[0])?;
+    let mut primary = Primary::new(display, visual, plan.core, COLORS[0].1)?;
     let tracked = track_all(
         display,
         plan,
@@ -546,7 +558,7 @@ fn track_all(
     let modifiers = Modifiers::share(display, plan.keyboard, pointers)?;
     let mut monitors = display.monitors()?;
     let mut cursors = Vec::new();
-    for (&pointer, color) in pointers.iter().zip(COLORS.into_iter().cycle().skip(1)) {
+    for (&pointer, (_, color)) in pointers.iter().zip(COLORS.into_iter().cycle().skip(1)) {
         let mut cursor = Marked::create(display, visual, pointer, color)?;
         display.set_cursor_everywhere(pointer, known.others.cursor)?;
         let windows = display.windows_below(pointer)?;

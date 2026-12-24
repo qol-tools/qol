@@ -40,7 +40,9 @@ On macOS:
 
 ## Multiple cursors on Linux
 
-On a native X11 desktop with XInput 2.1, Shape 1.1, X-Resource 1.2, XFixes 2 and RandR 1.5, run `qol-input pointers` to see the current device IDs. Use `--json` for the same inventory with the backend name. IDs can change when devices reconnect.
+Open Input in the qol settings, choose Mouse and turn on "A cursor for each mouse". A mouse gets its cursor once it moves, and gets it back when you plug it in again. Mice lists which mouse moves which cursor. Turn off "Clicks take the keyboard" to click with an added cursor while your typing stays where it is. The choice is kept until you turn it off. `qol-input cursors on` and `qol-input cursor-focus off` do the same from a terminal.
+
+To pick the mice by hand, or without qol-tray, use a session in a terminal. On a native X11 desktop with XInput 2.1, Shape 1.1, X-Resource 1.2, XFixes 2 and RandR 1.5, run `qol-input pointers` to see the current device IDs. Use `--json` for the same inventory with the backend name. IDs can change when devices reconnect.
 
 With two mice on the primary pointer, if the second mouse has device ID 8, run:
 
@@ -71,6 +73,7 @@ Explore multiseat separately. A seat could group a monitor, mouse, keyboard and 
 ## Settings
 
 - Mouse sets pointer speed, acceleration, swapped buttons, double-click time and natural scrolling.
+- On Linux, Mouse also gives each mouse its own cursor.
 - Touchpad turns the touchpad on or off and sets tap to click, natural scrolling and pointer speed. Its rows read unavailable when no touchpad is connected.
 - Keyboard sets how long a held key waits before it repeats, and how fast it repeats.
 

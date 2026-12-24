@@ -98,6 +98,26 @@ label = "Set Key Repeat Rate"
 args = ["set", "repeat-rate"]
 hotkey = false
 
+[action.cursors_on]
+label = "Give Each Mouse a Cursor"
+args = ["cursors", "on"]
+hotkey = false
+
+[action.cursors_off]
+label = "Share One Cursor"
+args = ["cursors", "off"]
+hotkey = false
+
+[action.cursor_focus_on]
+label = "Let Added Cursors Take the Keyboard"
+args = ["cursor-focus", "on"]
+hotkey = false
+
+[action.cursor_focus_off]
+label = "Keep the Keyboard From Added Cursors"
+args = ["cursor-focus", "off"]
+hotkey = false
+
 [action.settings]
 label = "Settings"
 kind = "settings"
