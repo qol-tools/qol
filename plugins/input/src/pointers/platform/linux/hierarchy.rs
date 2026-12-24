@@ -15,6 +15,13 @@ use crate::pointers::Device;
 
 const NOTICED_BY_PROGRAMS: Duration = Duration::from_secs(2);
 
+pub(super) fn unnoticed(change: SystemTime, now: SystemTime) -> Duration {
+    now.duration_since(change)
+        .map_or(NOTICED_BY_PROGRAMS, |age| {
+            NOTICED_BY_PROGRAMS.saturating_sub(age)
+        })
+}
+
 fn mouse(info: &Info) -> bool {
     info.enabled && info.type_ == DeviceType::SLAVE_POINTER
         && !info.name.ends_with(b" XTEST pointer")
@@ -147,12 +154,8 @@ impl Plan {
         Ok(pointers)
     }
 
-    pub fn unnoticed(&self, now: SystemTime) -> Duration {
-        let created = UNIX_EPOCH + Duration::from_nanos(self.token);
-        now.duration_since(created)
-            .map_or(NOTICED_BY_PROGRAMS, |age| {
-                NOTICED_BY_PROGRAMS.saturating_sub(age)
-            })
+    pub fn created(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_nanos(self.token)
     }
 
     pub fn intact(&self, all: &[Info]) -> bool {
@@ -344,15 +347,16 @@ mod tests {
     }
 
     #[test]
-    fn a_cursor_is_kept_until_programs_have_noticed_it() {
+    fn a_cursor_change_is_kept_until_programs_have_noticed_it() {
         let created = UNIX_EPOCH + Duration::from_secs(1_000);
         let token = Plan::token(created).unwrap();
         let plan = Plan::new(&desktop(), &[8], token).unwrap();
+        assert_eq!(plan.created(), created);
         let half = NOTICED_BY_PROGRAMS / 2;
-        assert_eq!(plan.unnoticed(created), NOTICED_BY_PROGRAMS);
-        assert_eq!(plan.unnoticed(created + half), half);
-        assert_eq!(plan.unnoticed(created + half * 4), Duration::ZERO);
-        assert_eq!(plan.unnoticed(created - half), NOTICED_BY_PROGRAMS);
+        assert_eq!(unnoticed(created, created), NOTICED_BY_PROGRAMS);
+        assert_eq!(unnoticed(created, created + half), half);
+        assert_eq!(unnoticed(created, created + half * 4), Duration::ZERO);
+        assert_eq!(unnoticed(created, created - half), NOTICED_BY_PROGRAMS);
     }
 
     #[test]

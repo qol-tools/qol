@@ -2,6 +2,7 @@ use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
 use anyhow::{ensure, Context, Result};
+use serde::{de::DeserializeOwned, Serialize};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use x11rb::connection::Connection;
@@ -13,10 +14,12 @@ use x11rb::protocol::xproto::{
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::CURRENT_TIME;
 
-use super::{dots, focus, handover, hierarchy::Plan, keys, Display};
+use super::hierarchy::{unnoticed, Plan};
+use super::{dots, focus, handover, keys, Display};
 use crate::pointers::Mouse;
 
 const SESSION: &[u8] = b"_QOL_INPUT_POINTER_SESSION_V1";
+const REMOVED: &[u8] = b"_QOL_INPUT_POINTERS_REMOVED_V1";
 
 pub(crate) struct Stopper {
     display: Weak<Display>,
@@ -35,15 +38,15 @@ impl Stopper {
 }
 
 impl Display {
-    fn session_atom(&self, existing: bool) -> Result<Atom> {
-        Ok(self.conn.intern_atom(existing, SESSION)?.reply()?.atom)
+    fn atom(&self, existing: bool, name: &[u8]) -> Result<Atom> {
+        Ok(self.conn.intern_atom(existing, name)?.reply()?.atom)
     }
 
     fn owner(&self, atom: Atom) -> Result<Window> {
         Ok(self.conn.get_selection_owner(atom)?.reply()?.owner)
     }
 
-    fn saved(&self, atom: Atom) -> Result<Option<Plan>> {
+    fn saved<T: DeserializeOwned>(&self, atom: Atom) -> Result<Option<T>> {
         let saved = self
             .conn
             .get_property(false, self.root, atom, AtomEnum::STRING, 0, 4096)?
@@ -58,9 +61,27 @@ impl Display {
         Ok(Some(serde_json::from_slice(&saved.value)?))
     }
 
+    fn save(&self, atom: Atom, value: &impl Serialize) -> Result<()> {
+        let value = serde_json::to_vec(value)?;
+        self.conn
+            .change_property8(PropMode::REPLACE, self.root, atom, AtomEnum::STRING, &value)?
+            .check()?;
+        Ok(())
+    }
+
     fn restore(&self, atom: Atom, plan: &Plan) -> Result<()> {
-        plan.restore(self)?;
+        let restored = plan.restore(self);
+        self.save(self.atom(false, REMOVED)?, &SystemTime::now())?;
+        restored?;
         self.conn.delete_property(self.root, atom)?.check()?;
+        Ok(())
+    }
+
+    fn wait_until_removal_is_noticed(&self) -> Result<()> {
+        let removed: Option<SystemTime> = self.saved(self.atom(false, REMOVED)?)?;
+        if let Some(removed) = removed {
+            std::thread::sleep(unnoticed(removed, SystemTime::now()));
+        }
         Ok(())
     }
 
@@ -70,7 +91,7 @@ impl Display {
             "another multi-cursor session is active"
         );
         ensure!(
-            self.saved(atom)?.is_none(),
+            self.saved::<Plan>(atom)?.is_none(),
             "cursors of an earlier session are left, try again"
         );
         let token = Plan::token(SystemTime::now())?;
@@ -82,15 +103,7 @@ impl Display {
             self.owner(atom)? == window,
             "cannot claim multi-cursor session"
         );
-        self.conn
-            .change_property8(
-                PropMode::REPLACE,
-                self.root,
-                atom,
-                AtomEnum::STRING,
-                &serde_json::to_vec(&plan)?,
-            )?
-            .check()?;
+        self.save(atom, &plan)?;
         Ok(plan)
     }
 
@@ -144,17 +157,17 @@ impl Display {
 }
 
 pub(super) fn recover(display: &Display) -> Result<()> {
-    let atom = display.session_atom(true)?;
+    let atom = display.atom(true, SESSION)?;
     if atom == x11rb::NONE {
         return Ok(());
     }
     if display.owner(atom)? != x11rb::NONE {
         return Ok(());
     }
-    let Some(plan) = display.saved(atom)? else {
+    let Some(plan) = display.saved::<Plan>(atom)? else {
         return Ok(());
     };
-    std::thread::sleep(plan.unnoticed(SystemTime::now()));
+    std::thread::sleep(unnoticed(plan.created(), SystemTime::now()));
     display.exclusive(|| {
         if display.owner(atom)? != x11rb::NONE {
             return Ok(());
@@ -184,19 +197,20 @@ pub(super) fn run(
     let display = Arc::new(display);
     let selected: Vec<u16> = mice.iter().map(|mouse| mouse.id).collect();
     let window = display.control_window()?;
-    let atom = display.session_atom(false)?;
+    let atom = display.atom(false, SESSION)?;
     started(Stopper {
         display: Arc::downgrade(&display),
         window,
     })?;
     recover(&display)?;
+    display.wait_until_removal_is_noticed()?;
     let (plan, pointers) = display.exclusive(|| {
         let plan = display.claim(atom, window, &selected)?;
         let pointers = plan.start(&display);
         Ok((plan, pointers))
     })?;
     let session = pointers.and_then(|pointers| follow(&display, &plan, &pointers, mice, window));
-    std::thread::sleep(plan.unnoticed(SystemTime::now()));
+    std::thread::sleep(unnoticed(plan.created(), SystemTime::now()));
     display
         .exclusive(|| {
             ensure!(
