@@ -8,6 +8,10 @@ version = "0.36.0"
 author = "KMRH47"
 platforms = ["linux", "macos", "windows"]
 
+[config.scope]
+cursor_per_mouse = "device"
+cursor_clicks_focus = "device"
+
 [runtime]
 command = "qol-input"
 
