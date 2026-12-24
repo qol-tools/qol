@@ -6,6 +6,7 @@ mod focus;
 mod handover;
 mod hierarchy;
 mod keys;
+mod layout;
 mod modifiers;
 mod motion;
 mod primary;
@@ -21,6 +22,7 @@ use x11rb::protocol::shape::ConnectionExt as _;
 use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xinput;
 use x11rb::protocol::xinput::ConnectionExt as _;
+use x11rb::protocol::xkb::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, Window};
 use x11rb::rust_connection::RustConnection;
 
@@ -71,6 +73,10 @@ impl Display {
         ensure!(
             (version.server_major, version.server_minor) >= (1, 2),
             "multi-cursor needs X-Resource 1.2"
+        );
+        ensure!(
+            self.conn.xkb_use_extension(1, 0)?.reply()?.supported,
+            "multi-cursor needs XKB 1.0"
         );
         self.transparent_visual()?;
         Ok(())

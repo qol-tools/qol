@@ -56,7 +56,7 @@ A click with an added mouse raises the window under it and gives it the keyboard
 qol-input multi-cursor 8 9:no-focus
 ```
 
-Apps built on Chromium before version 160, such as Discord and VS Code, stop hearing the keyboard once a cursor is added. While the session runs, Input repeats each key to the focused one, so typing and shortcuts work there too.
+Apps built on Chromium before version 160, such as Discord and VS Code, stop hearing the keyboard once a cursor is added. While the session runs, Input repeats each key to the focused one, so typing and shortcuts work there too. Added cursors take the keyboard layout as it is when the session starts.
 
 While you hold a button on an added mouse, the application under it follows that mouse, so a game that turns its camera on a held button keeps the cursor where the drag began. The application goes back to the primary mouse a moment after the release.
 

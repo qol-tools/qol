@@ -1,4 +1,4 @@
-use anyhow::{ensure, Result};
+use anyhow::Result;
 use x11rb::protocol::xkb::{ConnectionExt as _, EventType, Group, MapPart, SelectEventsAux};
 use x11rb::protocol::xproto::ModMask;
 
@@ -18,10 +18,6 @@ impl Modifiers {
             added.push(display.keyboard_of(pointer)?);
         }
         let conn = &display.conn;
-        ensure!(
-            conn.xkb_use_extension(1, 0)?.reply()?.supported,
-            "multi-cursor needs XKB 1.0"
-        );
         conn.xkb_select_events(
             keyboard,
             EventType::default(),

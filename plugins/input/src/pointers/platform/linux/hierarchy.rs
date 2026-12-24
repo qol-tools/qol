@@ -8,7 +8,7 @@ use x11rb::protocol::xinput::{
 };
 use x11rb::x11_utils::Serialize as _;
 
-use super::Display;
+use super::{layout, Display};
 use crate::pointers::Device;
 
 fn mouse(info: &Info) -> bool {
@@ -109,8 +109,11 @@ impl Plan {
             let all = display.devices()?;
             let master = self
                 .master(&all, device)
-                .context("X11 did not create a pointer")?
-                .deviceid;
+                .context("X11 did not create a pointer")?;
+            if let Err(error) = layout::share(display, self.keyboard, master.attachment) {
+                log::warn!("device {device} keeps the default keyboard layout: {error:#}");
+            }
+            let master = master.deviceid;
             ensure!(
                 all.iter()
                     .any(|d| d.deviceid == device && mouse(d) && d.attachment == self.core),
