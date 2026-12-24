@@ -6,7 +6,7 @@ use x11rb::protocol::composite::ConnectionExt as _;
 use x11rb::protocol::xinput::{
     ConnectionExt as _, DeviceType, EnterEvent, EventMask as Selection, NotifyMode, XIEventMask,
 };
-use x11rb::protocol::xproto::{Atom, ConnectionExt as _, Cursor, GrabStatus, Window};
+use x11rb::protocol::xproto::{Atom, ConnectionExt as _, Cursor, GrabStatus, ModMask, Window};
 use x11rb::CURRENT_TIME;
 
 use super::clicks::Applications;
@@ -32,6 +32,7 @@ pub(super) struct Drags<'a> {
     owner: Window,
     stage: Window,
     asked: Option<bool>,
+    pressing: bool,
     live: Option<Drag>,
 }
 
@@ -57,6 +58,7 @@ impl<'a> Drags<'a> {
             owner: x11rb::NONE,
             stage: x11rb::NONE,
             asked: None,
+            pressing: false,
             live: None,
         };
         drags.watch(display)?;
@@ -125,7 +127,7 @@ impl<'a> Drags<'a> {
                 self.end(display)?;
                 return Ok(Some(Step::Ended));
             }
-        } else if asked == Some(true) {
+        } else if asked == Some(true) || self.gripped(display, applications, moved)? {
             return self.begin(display, applications);
         }
         let Some(drag) = &mut self.live else {
@@ -138,6 +140,23 @@ impl<'a> Drags<'a> {
             drag.hold_over(display, pointer, self.blank)?;
         }
         Ok(None)
+    }
+
+    fn gripped(
+        &mut self,
+        display: &Display,
+        applications: &Applications,
+        moved: &BTreeSet<u16>,
+    ) -> Result<bool> {
+        if moved.is_empty() {
+            return Ok(false);
+        }
+        let before = self.pressing;
+        self.pressing = display.pressed(self.core)?;
+        if before || !self.pressing {
+            return Ok(false);
+        }
+        Ok(applications.frame_below(display, self.core)? || display.alt_held(self.core)?)
     }
 
     fn begin(&mut self, display: &Display, applications: &Applications) -> Result<Option<Step>> {
@@ -226,6 +245,12 @@ impl Display {
                 && !device.name.ends_with(b" XTEST pointer")
         });
         Ok(attached.map(|device| device.deviceid).collect())
+    }
+
+    fn alt_held(&self, pointer: u16) -> Result<bool> {
+        let position = self.conn.xinput_xi_query_pointer(self.root, pointer)?;
+        let mods = existing(position.reply())?.map_or(0, |position| position.mods.effective);
+        Ok(mods & u32::from(ModMask::M1 | ModMask::M4) != 0)
     }
 
     fn bring(&self, pointer: u16, to: u16) -> Result<()> {

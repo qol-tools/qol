@@ -4,7 +4,7 @@ use anyhow::{anyhow, Result};
 use qol_platform::{PressEvent, PressSubscription};
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, Window};
 
-use super::Display;
+use super::{dots::existing, Display};
 
 pub(super) fn listen(
     name: &str,
@@ -58,6 +58,22 @@ impl Applications {
         Ok(None)
     }
 
+    pub(super) fn frame_below(&self, display: &Display, pointer: u16) -> Result<bool> {
+        let below = display.windows_below(pointer)?;
+        let Some(&frame) = below.first() else {
+            return Ok(false);
+        };
+        let Some(tree) = existing(display.conn.query_tree(frame)?.reply())? else {
+            return Ok(false);
+        };
+        for window in tree.children {
+            if !self.property(display, window, self.managed)?.is_empty() {
+                return Ok(!below.contains(&window));
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn fullscreen_below(&self, display: &Display, pointer: u16) -> Result<bool> {
         let Some(window) = self.below(display, pointer)? else {
             return Ok(false);
@@ -70,7 +86,7 @@ impl Applications {
         let property = display
             .conn
             .get_property(false, window, name, AtomEnum::ANY, 0, 16)?;
-        let reply = super::dots::existing(property.reply())?;
+        let reply = existing(property.reply())?;
         Ok(reply
             .and_then(|reply| Some(reply.value32()?.collect()))
             .unwrap_or_default())
