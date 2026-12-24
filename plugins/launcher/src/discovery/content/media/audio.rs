@@ -27,7 +27,7 @@ pub fn flac(file: &mut File) -> Option<Media> {
     let bits = ((packed >> 36) & 0x1f) + 1;
     let samples = packed & 0xF_FFFF_FFFF;
     Some(Media {
-        seconds: (rate > 0 && samples > 0).then(|| samples as f64 / rate as f64),
+        seconds: (rate > 0 && samples > 0).then_some(samples as f64 / rate as f64),
         bits: Some(bits),
         ..Media::default()
     })
