@@ -49,6 +49,7 @@ impl Primary {
         known: &Known,
         seat: &Seat,
         seats: &[Seat],
+        shaken: bool,
         now: Instant,
     ) -> Result<()> {
         self.read_at = now;
@@ -70,21 +71,25 @@ impl Primary {
         if known.ours(shape.name) {
             return Ok(());
         }
-        if known.enlarged(shape.name) {
+        let enlarged = known.enlarged(shape.name);
+        if enlarged && shaken {
             return self.outline(display, shape.bounds());
         }
         let kept = self
             .shape
             .as_ref()
-            .filter(|kept| stayed && kept.serial != shape.serial && kept.bounds().is_some());
+            .filter(|kept| kept.serial != shape.serial && kept.bounds().is_some());
         if let (Some(kept), Some(window)) = (kept, seat.window) {
-            if !seat.caused_change(seats, now) {
+            if enlarged || (stayed && !seat.caused_change(seats, now)) {
                 let cursor = display.copied_cursor(kept)?;
                 display.set_cursor(self.pointer, window, cursor)?;
                 let bounds = kept.bounds();
                 self.pin = Some((window, cursor));
                 return self.outline(display, bounds);
             }
+        }
+        if enlarged {
+            return self.outline(display, shape.bounds());
         }
         let bounds = shape.bounds();
         self.shape = Some(shape);

@@ -349,5 +349,42 @@
       { "path": "libs/gpui/src/popup_window/platform/macos.rs", "text": "addGlobalMonitorForEventsMatchingMask_handler", "why": "watches pointer moves only, for input regions and toast hover; moves are not presses, and the toast reads its presses from watch_presses" },
       { "path": "libs/gpui/src/popup_window/platform/macos.rs", "text": "addLocalMonitorForEventsMatchingMask_handler", "why": "watches pointer moves over qol's own windows for input regions; moves are not presses" }
     ]
+  },
+  "cursor position": {
+    "owner": [
+      "libs/platform/src/native/platform/cursor/",
+      "plugins/input/src/pointers/platform/linux/"
+    ],
+    "use": "qol_platform::native::cursor: CursorInUse::on(&conn) once, then read(&conn, root, window) for the place and buttons of the cursor the user is using and warp(&conn, root, point) to move it, or Pointer::of(&conn, pointer, window) for the pointer a press names; with a cursor per mouse, X11's own query always answers for the main cursor, so a hand read opens windows at the wrong mouse",
+    "texts": [
+      "XQueryPointer",
+      "XIQueryPointer",
+      "XWarpPointer",
+      "XIWarpPointer",
+      "getmouselocation",
+      "mousemove",
+      "mousemove_relative"
+    ],
+    "paths": [
+      "query_pointer",
+      "xi_query_pointer",
+      "xinput_xi_query_pointer",
+      "XQueryPointer",
+      "XIQueryPointer",
+      "QueryPointerRequest",
+      "XIQueryPointerRequest",
+      "warp_pointer",
+      "xi_warp_pointer",
+      "xinput_xi_warp_pointer",
+      "XWarpPointer",
+      "XIWarpPointer"
+    ],
+    "allow": [
+      { "path": "plugins/pointz/src/input/platform/linux.rs", "text": "XQueryPointer", "why": "the phone moves the main cursor through XTEST, so it reads that same cursor" },
+      { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/connection.rs", "text": "query_pointer", "why": "the position must match the XFixes cursor picture drawn into the capture, which is always the main cursor's" },
+      { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/xlib.rs", "text": "query_pointer", "why": "the position must match the XFixes cursor picture drawn into the capture, which is always the main cursor's" },
+      { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/xlib.rs", "text": "XQueryPointer", "why": "the position must match the XFixes cursor picture drawn into the capture, which is always the main cursor's" },
+      { "path": "tools/cli/src/commands/emu/workflow/qol_shot/platform/linux.rs", "text": "mousemove", "why": "drives the one mouse of a test guest" }
+    ]
   }
 }

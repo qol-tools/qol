@@ -52,7 +52,10 @@ pub(super) fn follow_clicks(pointers: Vec<u16>) -> Result<Option<PressSubscripti
             if !takes_focus(button, &pointers) {
                 continue;
             }
-            if applications.fullscreen_below(&display, button.pointer)? {
+            if applications
+                .fullscreen_below(&display, button.pointer)?
+                .is_some()
+            {
                 continue;
             }
             activate_screen(&display, button.pointer)?;

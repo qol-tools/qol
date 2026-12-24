@@ -2,11 +2,13 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
+use qol_platform::native::cursor::CursorInUse;
 use qol_windowing::MonitorBounds;
+use x11rb::connection::Connection;
 
 use super::fullscreen_pin;
 use super::scripts;
-use super::system::{run_cinnamon_eval, run_status};
+use super::system::run_cinnamon_eval;
 
 const SETTLE_POLL: Duration = Duration::from_millis(10);
 const SETTLE_CHECKS: u32 = 120;
@@ -133,44 +135,23 @@ fn field<'a>(output: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn reveal_taskbar() -> Result<(), String> {
-    let output = Command::new("xdotool")
-        .args(["getmouselocation", "--shell"])
-        .output()
-        .map_err(|error| format!("Failed to run xdotool: {error}"))?;
-
-    if !output.status.success() {
-        return Err("Failed to read mouse location".to_string());
-    }
-
-    let raw = String::from_utf8_lossy(&output.stdout);
-    let mut x = None;
-    let mut y = None;
-    for line in raw.lines() {
-        if let Some(value) = line.strip_prefix("X=") {
-            x = value.parse::<i32>().ok();
-        }
-        if let Some(value) = line.strip_prefix("Y=") {
-            y = value.parse::<i32>().ok();
-        }
-    }
-
-    let x = x.ok_or_else(|| "Missing mouse X coordinate".to_string())?;
-    let y = y.ok_or_else(|| "Missing mouse Y coordinate".to_string())?;
-
-    let (edge_x, edge_y) = display_edge_point(x, y)?;
-
-    run_status(
-        "xdotool",
-        &[
-            "mousemove",
-            "--sync",
-            &edge_x.to_string(),
-            &edge_y.to_string(),
-        ],
-    )?;
+    let (conn, screen) = x11rb::connect(None)
+        .map_err(|error| format!("Failed to connect to the X server: {error}"))?;
+    let root = conn.setup().roots[screen].root;
+    let cursor = CursorInUse::on(&conn);
+    let (x, y) = cursor
+        .read(&conn, root, root)
+        .ok_or("Failed to read mouse location")?
+        .root;
+    let edge = display_edge_point(x, y)?;
+    let warp = |(x, y): (i32, i32)| {
+        cursor
+            .warp(&conn, root, (x as i16, y as i16))
+            .map_err(|error| format!("Failed to move the mouse: {error}"))
+    };
+    warp(edge)?;
     thread::sleep(Duration::from_millis(100));
-    run_status("xdotool", &["mousemove", &x.to_string(), &y.to_string()])?;
-    Ok(())
+    warp((x, y))
 }
 
 fn display_edge_point(pointer_x: i32, pointer_y: i32) -> Result<(i32, i32), String> {

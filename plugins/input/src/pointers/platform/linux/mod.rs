@@ -6,6 +6,7 @@ mod drag;
 mod focus;
 mod handover;
 mod hierarchy;
+mod in_use;
 mod keys;
 mod layout;
 mod modifiers;

@@ -22,9 +22,20 @@ pub(super) fn unnoticed(change: SystemTime, now: SystemTime) -> Duration {
         })
 }
 
+pub(super) fn synthetic(info: &Info) -> bool {
+    info.name.ends_with(b" XTEST pointer")
+}
+
+pub(super) fn synthetic_mice(all: &[Info]) -> Vec<u16> {
+    all.iter()
+        .filter(|info| synthetic(info))
+        .map(|info| info.deviceid)
+        .collect()
+}
+
 fn mouse(info: &Info) -> bool {
     info.enabled && info.type_ == DeviceType::SLAVE_POINTER
-        && !info.name.ends_with(b" XTEST pointer")
+        && !synthetic(info)
         && (0..2).all(|axis| info.classes.iter().any(|class| {
             matches!(&class.data, DeviceClassData::Valuator(v) if v.number == axis && v.mode == ValuatorMode::RELATIVE)
         }))

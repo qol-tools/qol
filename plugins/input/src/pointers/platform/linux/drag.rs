@@ -14,7 +14,7 @@ use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::CURRENT_TIME;
 
 use super::clicks::Applications;
-use super::{dots::existing, Display};
+use super::{dots::existing, hierarchy::synthetic, Display};
 
 const LAST_POINTER_DIRECTION: u32 = 8;
 
@@ -268,7 +268,9 @@ impl<'a> Drags<'a> {
             return Ok(Some(self.core));
         }
         for &pointer in self.added {
-            if display.pressed(pointer)? && !applications.fullscreen_below(display, pointer)? {
+            if display.pressed(pointer)?
+                && applications.fullscreen_below(display, pointer)?.is_none()
+            {
                 return Ok(Some(pointer));
             }
         }
@@ -307,7 +309,7 @@ impl Drag {
         if pointer == self.mover || self.held.contains(&pointer) {
             return Ok(());
         }
-        if !applications.fullscreen_below(display, pointer)? {
+        if applications.fullscreen_below(display, pointer)?.is_none() {
             self.hold(display, pointer, blank)?;
         }
         Ok(())
@@ -327,7 +329,7 @@ impl Display {
         let attached = devices.iter().filter(|device| {
             device.type_ == DeviceType::SLAVE_POINTER
                 && device.attachment == pointer
-                && !device.name.ends_with(b" XTEST pointer")
+                && !synthetic(device)
         });
         Ok(attached.map(|device| device.deviceid).collect())
     }

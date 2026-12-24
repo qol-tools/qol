@@ -1,7 +1,9 @@
+use qol_platform::PressedButton;
+
 pub(crate) enum HitTest {}
 
 impl HitTest {
-    pub(crate) fn pointer_outside(&self) -> bool {
+    pub(crate) fn pointer_outside(&self, _pressed: Option<PressedButton>) -> bool {
         match *self {}
     }
 }

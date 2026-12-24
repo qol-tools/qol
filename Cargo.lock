@@ -3478,6 +3478,7 @@ dependencies = [
  "profiling",
  "qol-frame-pacing",
  "qol-image-scale",
+ "qol-platform",
  "rand 0.9.4",
  "raw-window-handle",
  "resvg",

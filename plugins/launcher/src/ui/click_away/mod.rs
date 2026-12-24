@@ -13,7 +13,7 @@ pub(crate) struct Monitor {
 
 impl Monitor {
     pub(crate) fn dismisses(&self, event: PressEvent) -> bool {
-        counts(event, self.since) && self.hit.pointer_outside()
+        counts(event, self.since) && self.hit.pointer_outside(event.button)
     }
 }
 

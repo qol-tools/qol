@@ -74,12 +74,16 @@ impl Applications {
         Ok(false)
     }
 
-    pub(super) fn fullscreen_below(&self, display: &Display, pointer: u16) -> Result<bool> {
+    pub(super) fn fullscreen_below(
+        &self,
+        display: &Display,
+        pointer: u16,
+    ) -> Result<Option<Window>> {
         let Some(window) = self.below(display, pointer)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let state = self.property(display, window, self.state)?;
-        Ok(state.contains(&self.fullscreen))
+        Ok(state.contains(&self.fullscreen).then_some(window))
     }
 
     fn property(&self, display: &Display, window: Window, name: Atom) -> Result<Vec<u32>> {

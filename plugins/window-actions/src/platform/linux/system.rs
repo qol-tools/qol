@@ -178,18 +178,6 @@ pub(crate) fn run_cinnamon_eval(script: &str) -> Result<String, String> {
     result
 }
 
-pub(crate) fn run_status(command: &str, args: &[&str]) -> Result<(), String> {
-    let status = Command::new(command)
-        .args(args)
-        .status()
-        .map_err(|error| format!("Failed to run {command}: {error}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{command} exited with status {status}"))
-    }
-}
-
 fn run_output(command: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new(command)
         .args(args)

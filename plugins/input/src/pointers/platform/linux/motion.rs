@@ -9,7 +9,7 @@ const ANSWER: Duration = Duration::from_millis(100);
 #[derive(Clone, Copy)]
 pub(super) struct Motion {
     since: Instant,
-    last: Instant,
+    pub last: Instant,
     pub held: bool,
 }
 
@@ -40,7 +40,7 @@ impl Motion {
         self.just_moved(now) && now.duration_since(self.since) >= REREAD
     }
 
-    fn just_moved(&self, now: Instant) -> bool {
+    pub fn just_moved(&self, now: Instant) -> bool {
         now.duration_since(self.last) <= ANSWER
     }
 

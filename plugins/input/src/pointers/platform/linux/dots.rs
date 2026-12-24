@@ -21,11 +21,13 @@ use x11rb::protocol::Event;
 
 use super::clicks::Applications;
 use super::drag::{Drags, Step};
+use super::hierarchy::{synthetic_mice, Plan};
+use super::in_use::InUse;
 use super::modifiers::Modifiers;
 use super::motion::{Motion, Seat};
 use super::primary::Primary;
 use super::shape::{beside, dot, Area, Shape, DOT};
-use super::{hierarchy::Plan, Display};
+use super::Display;
 
 const COLORS: [(&str, u32); 6] = [
     ("blue", 0x205ed2),
@@ -424,7 +426,7 @@ impl Marked {
         known: &Known,
         windows: Vec<Window>,
         seats: &[Seat],
-        frozen: bool,
+        (frozen, shaken): (bool, bool),
         now: Instant,
     ) -> Result<()> {
         self.read_at = now;
@@ -466,7 +468,7 @@ impl Marked {
         }
         let stayed = windows.last() == self.below.last();
         self.below = windows;
-        if self.own.is_none() && known.enlarged(inherited.name) {
+        if self.own.is_none() && !shaken && known.enlarged(inherited.name) {
             return self.picture.redraw(display);
         }
         let serial = self.own.as_ref().unwrap_or(&inherited).serial;
@@ -576,13 +578,15 @@ fn track_all(
     let conn = &display.conn;
     let applications = Applications::new(display)?;
     let modifiers = Modifiers::share(display, plan.keyboard, drags.added)?;
+    let mut in_use = InUse::starting(display, plan.core)?;
+    let synthetic = synthetic_mice(&display.devices()?);
     let mut monitors = display.monitors()?;
     let mut cursors = Vec::new();
     for (&pointer, (_, color)) in drags.added.iter().zip(COLORS.into_iter().cycle().skip(1)) {
         let mut cursor = Marked::create(display, visual, pointer, color)?;
         display.set_cursor_everywhere(pointer, known.others.cursor)?;
         let windows = display.windows_below(pointer)?;
-        cursor.read(display, known, windows, &[], false, Instant::now())?;
+        cursor.read(display, known, windows, &[], (false, false), Instant::now())?;
         cursor.follow(display, &monitors)?;
         cursors.push(cursor);
     }
@@ -604,6 +608,7 @@ fn track_all(
         };
         let (mut uncovered, mut resized, mut left) = (false, false, 128);
         let mut moved = BTreeSet::new();
+        let mut used = Vec::new();
         while let Some(event) = next {
             match event {
                 Event::ClientMessage(event) if event.window == window => return Ok(()),
@@ -622,6 +627,9 @@ fn track_all(
                 }
                 Event::XinputRawButtonRelease(event) => {
                     moved.insert(event.deviceid);
+                    if !synthetic.contains(&event.sourceid) {
+                        used.push(event.deviceid);
+                    }
                     drags.watch(display)?;
                 }
                 Event::XinputEnter(event) => drags.note(&event, true),
@@ -654,8 +662,9 @@ fn track_all(
                 started |= cursor.motion.note(now);
             }
         }
+        let added_started = started;
         if moved.contains(&primary.pointer) {
-            primary.motion.note(now);
+            started |= primary.motion.note(now);
         }
         match drags.follow(display, &applications, &moved)? {
             Some(Step::Begun(Some(home))) => primary.stay(display, home)?,
@@ -666,7 +675,7 @@ fn track_all(
             Some(Step::Begun(None)) | None => (),
         }
         let staying = drags.frozen(primary.pointer);
-        if started && !drags.live() && !display.pressed(primary.pointer)? {
+        if added_started && !drags.live() && !display.pressed(primary.pointer)? {
             if let Some(application) = applications.below(display, primary.pointer)? {
                 display.release_confined(primary.pointer, application)?;
             }
@@ -674,6 +683,26 @@ fn track_all(
         let read = |due: Option<Instant>| uncovered || due.is_some_and(|due| due <= now);
         let reads: Vec<bool> = cursors.iter().map(|cursor| read(cursor.due())).collect();
         let look = reads.contains(&true) || read(primary.due());
+        if started || look {
+            let mut moving: Vec<(Instant, u16)> = cursors
+                .iter()
+                .map(|cursor| (cursor.pointer, cursor.motion))
+                .chain([(primary.pointer, primary.motion)])
+                .filter(|(_, motion)| motion.just_moved(now))
+                .map(|(pointer, motion)| (motion.last, pointer))
+                .collect();
+            moving.sort_unstable();
+            if !moving.iter().any(|&(_, pointer)| in_use.is(pointer)) {
+                used = moving
+                    .into_iter()
+                    .map(|(_, pointer)| pointer)
+                    .chain(used)
+                    .collect();
+            }
+        }
+        if !drags.live() {
+            in_use.follow(display, &applications, &used)?;
+        }
         if look {
             let mut below = Vec::new();
             for cursor in &mut cursors {
@@ -691,13 +720,14 @@ fn track_all(
                 motion: primary.motion,
             };
             if !staying {
-                primary.read(display, known, &seat, &seats, now)?;
+                let shaken = in_use.is(primary.pointer);
+                primary.read(display, known, &seat, &seats, shaken, now)?;
             }
             seats.push(seat);
             for ((cursor, windows), &read) in cursors.iter_mut().zip(below).zip(&reads) {
                 if read {
-                    let frozen = drags.frozen(cursor.pointer);
-                    cursor.read(display, known, windows, &seats, frozen, now)?;
+                    let held = (drags.frozen(cursor.pointer), in_use.is(cursor.pointer));
+                    cursor.read(display, known, windows, &seats, held, now)?;
                 }
             }
             display.raise(&overlays)?;

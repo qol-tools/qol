@@ -205,9 +205,7 @@ fn the_presses_advice_names_the_api_the_crate_exports() {
     }
 }
 
-#[test]
-fn every_presses_exception_still_holds() {
-    let entry = presses_entry();
+fn assert_guarded_exceptions_hold(entry: &Value) {
     let texts = strings(&entry["texts"]);
     let paths = strings(&entry["paths"]);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -222,6 +220,57 @@ fn every_presses_exception_still_holds() {
         assert!(
             item["why"].as_str().is_some_and(|why| !why.is_empty()),
             "{path} needs a why"
+        );
+    }
+}
+
+#[test]
+fn every_presses_exception_still_holds() {
+    assert_guarded_exceptions_hold(&presses_entry());
+}
+
+const CURSOR_OWNER: &str = "libs/platform/src/native/platform/cursor/";
+
+#[test]
+fn every_cursor_exception_still_holds() {
+    assert_guarded_exceptions_hold(&entry("cursor position"));
+}
+
+#[test]
+fn the_cursor_advice_names_the_api_the_owner_exports() {
+    let entry = entry("cursor position");
+    let advice = entry["use"].as_str().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let owner = std::fs::read_to_string(root.join(CURSOR_OWNER).join("linux.rs")).unwrap();
+    assert!(strings(&entry["owner"]).contains(&CURSOR_OWNER));
+    for (function, call) in [
+        ("on", "CursorInUse::on("),
+        ("read", "read("),
+        ("warp", "warp("),
+        ("of", "Pointer::of("),
+    ] {
+        assert!(advice.contains(call), "the advice never names {call}");
+        assert!(
+            names(&owner, &format!("pub fn {function}")),
+            "the cursor owner has no pub fn {function}"
+        );
+    }
+}
+
+#[test]
+fn the_vendored_window_layer_reads_the_cursor_through_its_owner() {
+    let entry = entry("cursor position");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut sources = Vec::new();
+    rust_sources(
+        &root.join("vendor/gpui/src/platform/linux/x11"),
+        &mut sources,
+    );
+    assert!(sources.iter().any(|source| names(source, "CursorInUse")));
+    for read in strings(&entry["paths"]) {
+        assert!(
+            sources.iter().all(|source| !names(source, read)),
+            "vendored gpui reads the cursor by hand with {read}"
         );
     }
 }

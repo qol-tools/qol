@@ -2,6 +2,7 @@ use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
 use anyhow::{ensure, Context, Result};
+use qol_platform::native::cursor::CursorInUse;
 use serde::{de::DeserializeOwned, Serialize};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
@@ -72,6 +73,7 @@ impl Display {
     fn restore(&self, atom: Atom, plan: &Plan) -> Result<()> {
         let restored = plan.restore(self);
         self.save(self.atom(false, REMOVED)?, &SystemTime::now())?;
+        CursorInUse::on(&self.conn).withdraw(&self.conn, self.root)?;
         restored?;
         self.conn.delete_property(self.root, atom)?.check()?;
         Ok(())

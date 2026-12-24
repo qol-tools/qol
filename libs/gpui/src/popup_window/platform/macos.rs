@@ -638,7 +638,10 @@ pub fn pointer_on_window_by_title(title: &str) -> Option<crate::popup_window::Po
     })
 }
 
-pub fn pointer_over_window_by_title(title: &str) -> bool {
+pub fn pointer_over_window_by_title(
+    title: &str,
+    _pressed: Option<qol_platform::PressedButton>,
+) -> bool {
     pointer_on_window_by_title(title).is_some_and(|pointer| pointer.inside)
 }
 
