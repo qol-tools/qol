@@ -125,6 +125,64 @@ fn write_snapshot_file(path: &Path, snapshot: &HealthSnapshot) -> anyhow::Result
     crate::file_io::atomic_write(path, &serde_json::to_vec(snapshot)?)
 }
 
+/// Process-wide map of plugins that are running but not yet serving.
+///
+/// The supervisor writes it on every readiness pass and the dashboard reads it
+/// over `/api/readiness`, so a page loaded mid-warmup sees the same deferred
+/// state that later arrives live as a `readiness_changed` event.
+#[derive(Default)]
+pub struct ReadinessRegistry {
+    warming: qol_sync::Mutex<std::collections::HashMap<String, PluginRuntimeStatus>>,
+}
+
+static READINESS: std::sync::OnceLock<ReadinessRegistry> = std::sync::OnceLock::new();
+
+impl ReadinessRegistry {
+    pub fn shared() -> &'static Self {
+        READINESS.get_or_init(ReadinessRegistry::default)
+    }
+
+    pub fn snapshot(&self) -> std::collections::HashMap<String, PluginRuntimeStatus> {
+        self.warming.lock().clone()
+    }
+
+    /// Replaces the warming set with the `Starting` plugins of `projected` and
+    /// broadcasts one event per plugin whose readiness actually changed.
+    pub(crate) fn reconcile(&self, projected: &[PluginHealth]) {
+        let next: std::collections::HashMap<String, PluginRuntimeStatus> = projected
+            .iter()
+            .filter(|health| matches!(health.status, PluginRuntimeStatus::Starting { .. }))
+            .map(|health| (health.plugin_id.clone(), health.status.clone()))
+            .collect();
+        let mut warming = self.warming.lock();
+        if *warming == next {
+            return;
+        }
+        let mut changed: Vec<(String, Option<PluginRuntimeStatus>)> = next
+            .iter()
+            .filter(|(id, status)| warming.get(*id) != Some(status))
+            .map(|(id, status)| (id.clone(), Some(status.clone())))
+            .collect();
+        changed.extend(
+            warming
+                .keys()
+                .filter(|id| !next.contains_key(*id))
+                .map(|id| (id.clone(), None)),
+        );
+        *warming = next;
+        drop(warming);
+        let Some(events) = crate::runtime::events() else {
+            return;
+        };
+        for (plugin_id, runtime_status) in changed {
+            events.send(crate::daemon::DaemonEvent::ReadinessChanged {
+                plugin_id,
+                runtime_status,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,63 +274,5 @@ mod unix_tests {
             probe_daemon_readiness_with_timeout(&socket, Duration::from_millis(50)),
             DaemonReadiness::Unknown
         );
-    }
-}
-
-/// Process-wide map of plugins that are running but not yet serving.
-///
-/// The supervisor writes it on every readiness pass and the dashboard reads it
-/// over `/api/readiness`, so a page loaded mid-warmup sees the same deferred
-/// state that later arrives live as a `readiness_changed` event.
-#[derive(Default)]
-pub struct ReadinessRegistry {
-    warming: qol_sync::Mutex<std::collections::HashMap<String, PluginRuntimeStatus>>,
-}
-
-static READINESS: std::sync::OnceLock<ReadinessRegistry> = std::sync::OnceLock::new();
-
-impl ReadinessRegistry {
-    pub fn shared() -> &'static Self {
-        READINESS.get_or_init(ReadinessRegistry::default)
-    }
-
-    pub fn snapshot(&self) -> std::collections::HashMap<String, PluginRuntimeStatus> {
-        self.warming.lock().clone()
-    }
-
-    /// Replaces the warming set with the `Starting` plugins of `projected` and
-    /// broadcasts one event per plugin whose readiness actually changed.
-    pub(crate) fn reconcile(&self, projected: &[PluginHealth]) {
-        let next: std::collections::HashMap<String, PluginRuntimeStatus> = projected
-            .iter()
-            .filter(|health| matches!(health.status, PluginRuntimeStatus::Starting { .. }))
-            .map(|health| (health.plugin_id.clone(), health.status.clone()))
-            .collect();
-        let mut warming = self.warming.lock();
-        if *warming == next {
-            return;
-        }
-        let mut changed: Vec<(String, Option<PluginRuntimeStatus>)> = next
-            .iter()
-            .filter(|(id, status)| warming.get(*id) != Some(status))
-            .map(|(id, status)| (id.clone(), Some(status.clone())))
-            .collect();
-        changed.extend(
-            warming
-                .keys()
-                .filter(|id| !next.contains_key(*id))
-                .map(|id| (id.clone(), None)),
-        );
-        *warming = next;
-        drop(warming);
-        let Some(events) = crate::runtime::events() else {
-            return;
-        };
-        for (plugin_id, runtime_status) in changed {
-            events.send(crate::daemon::DaemonEvent::ReadinessChanged {
-                plugin_id,
-                runtime_status,
-            });
-        }
     }
 }
