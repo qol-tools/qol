@@ -30,7 +30,7 @@ use super::model::{
     can_check, page, plugin_card_rows, PluginsRow, RowAction, Summary, SummaryDot, TargetRow,
     TargetState, UpdatesSnapshot, ValueTone,
 };
-use super::pull_request_build::{self, BuildRow, CardRow, Job, TrayAnswer};
+use super::pull_request_build::{self, BuildRow, CardRow, Job, TrayAnswer, TryStep};
 
 const PLUGINS_TITLE: &str = "Installed plugins";
 const CARD_DEPTH: usize = 1;
@@ -226,6 +226,7 @@ pub(super) struct UpdatesView {
     snapshot: Option<UpdatesSnapshot>,
     visited: BTreeSet<String>,
     pending: bool,
+    updating: Option<u64>,
     last_render: Option<Instant>,
     poll_skipped: bool,
     reloading: bool,
@@ -258,6 +259,7 @@ impl UpdatesView {
             snapshot: None,
             visited: BTreeSet::new(),
             pending: false,
+            updating: None,
             last_render: None,
             poll_skipped: false,
             reloading: false,
@@ -370,6 +372,10 @@ impl UpdatesView {
             .snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.pull_request_build.clone());
+        if self.card.is_none() {
+            self.follow_update(job.as_ref(), cx);
+            return;
+        }
         let Some(builds) = self.card.as_mut().and_then(Card::builds_mut) else {
             return;
         };
@@ -382,16 +388,31 @@ impl UpdatesView {
         let Some(number) = builds.trying else {
             return;
         };
-        match job {
-            Some(Job::Getting { number: getting }) if getting == number => {}
-            Some(Job::NeedsTray { number: needs }) if needs == number => {
+        match pull_request_build::try_step(job.as_ref(), number) {
+            TryStep::Loading => {}
+            TryStep::AsksToRestart => {
                 builds.trying = None;
                 self.open_question(number);
             }
-            _ => {
+            TryStep::Failed(_) | TryStep::Over => {
                 builds.trying = None;
                 self.leave(cx);
             }
+        }
+    }
+
+    fn follow_update(&mut self, job: Option<&Job>, cx: &mut Context<Self>) {
+        let Some(number) = self.updating else {
+            return;
+        };
+        match pull_request_build::try_step(job, number) {
+            TryStep::Loading => {}
+            TryStep::AsksToRestart => self.open_card(cx),
+            TryStep::Failed(message) => {
+                self.updating = None;
+                self.fail(&message, cx);
+            }
+            TryStep::Over => self.updating = None,
         }
     }
 
@@ -745,6 +766,10 @@ impl UpdatesView {
         let Some(action) = rows.get(self.selected).and_then(PageRow::action).cloned() else {
             return;
         };
+        if self.pending {
+            return;
+        }
+        self.updating = pull_request_build::tried_by(&action).or(self.updating);
         self.run_action(action, cx);
     }
 
@@ -796,6 +821,7 @@ impl UpdatesView {
     }
 
     fn stop_trying(&mut self) {
+        self.updating = None;
         if let Some(builds) = self.card.as_mut().and_then(Card::builds_mut) {
             builds.trying = None;
             if let Some(question) = builds.question.as_mut() {

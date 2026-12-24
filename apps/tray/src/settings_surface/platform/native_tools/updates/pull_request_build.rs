@@ -143,6 +143,30 @@ pub(super) fn needs_tray(snapshot: &UpdatesSnapshot) -> Option<u64> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum TryStep {
+    Loading,
+    AsksToRestart,
+    Failed(String),
+    Over,
+}
+
+pub(super) fn try_step(job: Option<&Job>, tried: u64) -> TryStep {
+    match job {
+        Some(Job::Getting { number }) if *number == tried => TryStep::Loading,
+        Some(Job::NeedsTray { number }) if *number == tried => TryStep::AsksToRestart,
+        Some(Job::Failed { message }) => TryStep::Failed(sentence(message)),
+        _ => TryStep::Over,
+    }
+}
+
+pub(super) fn tried_by(action: &RowAction) -> Option<u64> {
+    match action {
+        RowAction::TryPullRequest(number) | RowAction::TryWithTray(number) => Some(*number),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TrayAnswer {
     Restart,
@@ -346,6 +370,36 @@ mod tests {
         ];
         for (action, expected) in cases {
             assert_eq!(action_request(&action), expected, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn an_update_from_the_status_row_is_followed_to_its_answer() {
+        for tray in [false, true] {
+            let update = newer_summary(&Trial {
+                tray,
+                newer: Some("178778dd6".to_string()),
+                ..trial(747)
+            })
+            .and_then(|summary| summary.action)
+            .unwrap();
+            assert_eq!(tried_by(&update), Some(747), "tray: {tray}");
+        }
+        assert_eq!(tried_by(&RowAction::Check), None);
+        let failed = Job::Failed {
+            message: "gh failed".to_string(),
+        };
+        let cases = [
+            (Some(Job::Getting { number: 747 }), TryStep::Loading),
+            (Some(Job::NeedsTray { number: 747 }), TryStep::AsksToRestart),
+            (Some(failed), TryStep::Failed("gh failed.".to_string())),
+            (Some(Job::Getting { number: 621 }), TryStep::Over),
+            (Some(Job::NeedsTray { number: 621 }), TryStep::Over),
+            (Some(Job::Ending), TryStep::Over),
+            (None, TryStep::Over),
+        ];
+        for (job, expected) in cases {
+            assert_eq!(try_step(job.as_ref(), 747), expected, "{job:?}");
         }
     }
 
