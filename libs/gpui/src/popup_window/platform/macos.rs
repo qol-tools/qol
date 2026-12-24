@@ -545,7 +545,7 @@ impl InputWatch {
     pub async fn next(&mut self) -> Option<crate::popup_window::InputEvent> {
         loop {
             let sensed = self.events.next().await?;
-            let inside = || pointer_over_window_by_title(&self.title);
+            let inside = || pointer_over_window_by_title(&self.title, None);
             if let Some(event) = input_event_for(sensed, inside) {
                 return Some(event);
             }
