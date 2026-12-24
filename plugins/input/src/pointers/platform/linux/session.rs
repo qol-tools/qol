@@ -173,6 +173,9 @@ pub(super) fn recover(display: &Display) -> Result<()> {
             return Ok(());
         }
         display.restore(atom, &plan)?;
+        for button in 1..=3 {
+            display.press(plan.core, button, false)?;
+        }
         display.set_cursor_everywhere(plan.core, x11rb::NONE)
     })
 }

@@ -6,15 +6,21 @@ use x11rb::protocol::composite::ConnectionExt as _;
 use x11rb::protocol::xinput::{
     ConnectionExt as _, DeviceType, EnterEvent, EventMask as Selection, NotifyMode, XIEventMask,
 };
-use x11rb::protocol::xproto::{Atom, ConnectionExt as _, Cursor, GrabStatus, ModMask, Window};
+use x11rb::protocol::xproto::{
+    Atom, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, Cursor, EventMask,
+    GrabStatus, ModMask, Window, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT,
+};
+use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::CURRENT_TIME;
 
 use super::clicks::Applications;
 use super::{dots::existing, Display};
 
+const LAST_POINTER_DIRECTION: u32 = 8;
+
 struct Drag {
     mover: u16,
-    window: Window,
+    pressed: Option<u8>,
     home: Option<(i32, i32)>,
     held: Vec<u16>,
 }
@@ -29,6 +35,8 @@ pub(super) struct Drags<'a> {
     pub added: &'a [u16],
     blank: Cursor,
     compositor: Atom,
+    move_resize: Atom,
+    request: Option<ClientMessageEvent>,
     owner: Window,
     stage: Window,
     asked: Option<bool>,
@@ -55,12 +63,23 @@ impl<'a> Drags<'a> {
                 .intern_atom(false, name.as_bytes())?
                 .reply()?
                 .atom,
+            move_resize: display
+                .conn
+                .intern_atom(false, b"_NET_WM_MOVERESIZE")?
+                .reply()?
+                .atom,
+            request: None,
             owner: x11rb::NONE,
             stage: x11rb::NONE,
             asked: None,
             pressing: false,
             live: None,
         };
+        let selection = ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY);
+        display
+            .conn
+            .change_window_attributes(display.root, &selection)?
+            .check()?;
         drags.watch(display)?;
         Ok(drags)
     }
@@ -107,6 +126,14 @@ impl<'a> Drags<'a> {
         }
     }
 
+    pub fn request(&mut self, message: ClientMessageEvent) {
+        let wanted = message.type_ == self.move_resize
+            && message.data.as_data32()[2] <= LAST_POINTER_DIRECTION;
+        if wanted && self.live.is_none() {
+            self.request = Some(message);
+        }
+    }
+
     pub fn frozen(&self, pointer: u16) -> bool {
         self.live.as_ref().is_some_and(|drag| drag.mover != pointer)
     }
@@ -122,13 +149,18 @@ impl<'a> Drags<'a> {
         moved: &BTreeSet<u16>,
     ) -> Result<Option<Step>> {
         let asked = self.asked.take();
+        if let Some(request) = self.request.take() {
+            return self.grant(display, applications, request);
+        }
         if let Some(drag) = &self.live {
-            if asked == Some(false) || !display.pressed(drag.mover)? {
+            let released = asked == Some(false) && drag.pressed.is_none();
+            if released || !display.pressed(drag.mover)? {
                 self.end(display)?;
                 return Ok(Some(Step::Ended));
             }
         } else if asked == Some(true) || self.gripped(display, applications, moved)? {
-            return self.begin(display, applications);
+            let mover = self.mover(display, applications)?;
+            return self.begin(display, applications, mover);
         }
         let Some(drag) = &mut self.live else {
             return Ok(None);
@@ -137,7 +169,7 @@ impl<'a> Drags<'a> {
             display.bring(self.core, drag.mover)?;
         }
         for &pointer in self.added.iter().filter(|pointer| moved.contains(pointer)) {
-            drag.hold_over(display, pointer, self.blank)?;
+            drag.still(display, applications, pointer, self.blank)?;
         }
         Ok(None)
     }
@@ -159,16 +191,60 @@ impl<'a> Drags<'a> {
         Ok(applications.frame_below(display, self.core)? || display.alt_held(self.core)?)
     }
 
-    fn begin(&mut self, display: &Display, applications: &Applications) -> Result<Option<Step>> {
-        let Some(mover) = self.mover(display, applications)? else {
+    fn grant(
+        &mut self,
+        display: &Display,
+        applications: &Applications,
+        mut request: ClientMessageEvent,
+    ) -> Result<Option<Step>> {
+        if display.pressed(self.core)? {
+            return self.begin(display, applications, Some(self.core));
+        }
+        let mut mover = None;
+        for &pointer in self.added {
+            if display.pressed(pointer)?
+                && display.windows_below(pointer)?.contains(&request.window)
+            {
+                mover = Some(pointer);
+            }
+        }
+        let begun = self.begin(display, applications, mover)?;
+        let Some(drag) = &mut self.live else {
             return Ok(None);
         };
-        let Some(&window) = display.windows_below(mover)?.first() else {
+        let mut data = request.data.as_data32();
+        let button = u8::try_from(data[3].clamp(1, 3))?;
+        display.press_unseen(self.core, button, true)?;
+        drag.pressed = Some(button);
+        let (x, y) = display.position(self.core)?;
+        data[0] = x.cast_unsigned();
+        data[1] = y.cast_unsigned();
+        data[3] = u32::from(button);
+        request.data = data.into();
+        display
+            .conn
+            .send_event(
+                false,
+                display.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                request,
+            )?
+            .ignore_error();
+        Ok(begun)
+    }
+
+    fn begin(
+        &mut self,
+        display: &Display,
+        applications: &Applications,
+        mover: Option<u16>,
+    ) -> Result<Option<Step>> {
+        let Some(mover) = mover else {
             return Ok(None);
         };
         let mut drag = Drag {
             mover,
-            window,
+            pressed: None,
             home: None,
             held: Vec::new(),
         };
@@ -180,7 +256,7 @@ impl<'a> Drags<'a> {
             display.bring(self.core, mover)?;
         }
         for &pointer in self.added {
-            drag.hold_over(display, pointer, self.blank)?;
+            drag.still(display, applications, pointer, self.blank)?;
         }
         let home = drag.home;
         self.live = Some(drag);
@@ -203,6 +279,9 @@ impl<'a> Drags<'a> {
         let Some(drag) = self.live.take() else {
             return Ok(());
         };
+        if let Some(button) = drag.pressed {
+            display.press_unseen(self.core, button, false)?;
+        }
         for device in drag.held {
             display
                 .conn
@@ -218,11 +297,17 @@ impl<'a> Drags<'a> {
 }
 
 impl Drag {
-    fn hold_over(&mut self, display: &Display, pointer: u16, blank: Cursor) -> Result<()> {
+    fn still(
+        &mut self,
+        display: &Display,
+        applications: &Applications,
+        pointer: u16,
+        blank: Cursor,
+    ) -> Result<()> {
         if pointer == self.mover || self.held.contains(&pointer) {
             return Ok(());
         }
-        if display.windows_below(pointer)?.first() == Some(&self.window) {
+        if !applications.fullscreen_below(display, pointer)? {
             self.hold(display, pointer, blank)?;
         }
         Ok(())
@@ -245,6 +330,32 @@ impl Display {
                 && !device.name.ends_with(b" XTEST pointer")
         });
         Ok(attached.map(|device| device.deviceid).collect())
+    }
+
+    pub(super) fn press(&self, pointer: u16, button: u8, down: bool) -> Result<()> {
+        let kind = if down {
+            BUTTON_PRESS_EVENT
+        } else {
+            BUTTON_RELEASE_EVENT
+        };
+        self.conn
+            .xinput_xi_set_client_pointer(x11rb::NONE, pointer)?
+            .ignore_error();
+        self.conn
+            .xtest_fake_input(kind, button, CURRENT_TIME, x11rb::NONE, 0, 0, 0)?
+            .check()?;
+        Ok(())
+    }
+
+    fn press_unseen(&self, pointer: u16, button: u8, down: bool) -> Result<()> {
+        let unseen = self.grab(pointer, x11rb::NONE)? == Some(GrabStatus::SUCCESS);
+        let pressed = self.press(pointer, button, down);
+        if unseen {
+            self.conn
+                .xinput_xi_ungrab_device(CURRENT_TIME, pointer)?
+                .ignore_error();
+        }
+        pressed
     }
 
     fn alt_held(&self, pointer: u16) -> Result<bool> {

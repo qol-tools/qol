@@ -607,6 +607,7 @@ fn track_all(
         while let Some(event) = next {
             match event {
                 Event::ClientMessage(event) if event.window == window => return Ok(()),
+                Event::ClientMessage(event) => drags.request(event),
                 Event::SelectionClear(event) if event.owner == window => {
                     bail!("lost multi-cursor ownership")
                 }

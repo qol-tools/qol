@@ -26,6 +26,7 @@ use x11rb::protocol::xinput;
 use x11rb::protocol::xinput::ConnectionExt as _;
 use x11rb::protocol::xkb::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, Window};
+use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
 use crate::pointers::{Device, Inventory, Mouse};
@@ -83,6 +84,7 @@ impl Display {
             self.conn.xkb_use_extension(1, 0)?.reply()?.supported,
             "multi-cursor needs XKB 1.0"
         );
+        self.conn.xtest_get_version(2, 2)?.reply()?;
         self.transparent_visual()?;
         Ok(())
     }
