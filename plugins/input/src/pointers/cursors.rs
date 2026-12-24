@@ -431,7 +431,7 @@ mod tests {
         let mut fleet = fleet(&[(10, "A"), (16, "A")]);
         assert_eq!(ids(fleet.wanted()), [16]);
         fleet.plugged(mice(&[(16, "A")]));
-        assert_eq!(ids(fleet.wanted()), []);
+        assert!(ids(fleet.wanted()).is_empty());
         assert_eq!(fleet.rows().len(), 2);
     }
 
