@@ -78,12 +78,19 @@ fn settable(kind: &KeyType) -> SetKeyType {
     }
 }
 
+fn flags_for(values: &SetMapAux) -> SetMapFlags {
+    if values.types.is_some() {
+        return SetMapFlags::RESIZE_TYPES | SetMapFlags::RECOMPUTE_ACTIONS;
+    }
+    SetMapFlags::RECOMPUTE_ACTIONS
+}
+
 fn set(display: &Display, keyboard: u16, layout: &GetMapReply, values: &SetMapAux) -> Result<()> {
     display
         .conn
         .xkb_set_map(
             keyboard,
-            SetMapFlags::RESIZE_TYPES | SetMapFlags::RECOMPUTE_ACTIONS,
+            flags_for(values),
             layout.min_key_code,
             layout.max_key_code,
             layout.first_type,
@@ -151,8 +158,9 @@ mod tests {
     }
 
     #[test]
-    fn an_odd_modifier_list_ends_its_request() {
+    fn an_odd_modifier_list_ends_its_request_and_only_types_resize() {
         let map = GetMapMap {
+            types_rtrn: Some(Vec::new()),
             modmap_rtrn: Some(vec![KeyModMap::default()]),
             vmodmap_rtrn: Some(vec![KeyVModMap::default()]),
             ..Default::default()
@@ -160,5 +168,7 @@ mod tests {
         let [keys, virtual_keys] = aligned_requests(&map);
         assert!(keys.modmap.is_some() && keys.vmodmap.is_none());
         assert!(virtual_keys.modmap.is_none() && virtual_keys.vmodmap.is_some());
+        assert_eq!(u16::from(flags_for(&keys)), 3);
+        assert_eq!(u16::from(flags_for(&virtual_keys)), 2);
     }
 }
