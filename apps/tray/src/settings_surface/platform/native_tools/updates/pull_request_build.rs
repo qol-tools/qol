@@ -156,14 +156,19 @@ pub(super) fn try_step(job: Option<&Job>, tried: u64) -> TryStep {
         Some(Job::Getting { number }) if *number == tried => TryStep::Loading,
         Some(Job::NeedsTray { number }) if *number == tried => TryStep::AsksToRestart,
         Some(Job::Failed { message }) => TryStep::Failed(sentence(message)),
-        _ => TryStep::Over,
+        Some(Job::Getting { .. } | Job::NeedsTray { .. } | Job::Ending) | None => TryStep::Over,
     }
 }
 
 pub(super) fn tried_by(action: &RowAction) -> Option<u64> {
     match action {
         RowAction::TryPullRequest(number) | RowAction::TryWithTray(number) => Some(*number),
-        _ => None,
+        RowAction::Check
+        | RowAction::Update(_)
+        | RowAction::UpdateAll
+        | RowAction::StopUpdates
+        | RowAction::EndTry
+        | RowAction::KeepTray => None,
     }
 }
 
