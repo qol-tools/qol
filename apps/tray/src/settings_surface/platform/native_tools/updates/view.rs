@@ -407,7 +407,10 @@ impl UpdatesView {
         };
         match pull_request_build::try_step(job, number) {
             TryStep::Loading => {}
-            TryStep::AsksToRestart => self.open_card(cx),
+            TryStep::AsksToRestart => {
+                self.updating = None;
+                self.open_card(cx);
+            }
             TryStep::Failed(message) => {
                 self.updating = None;
                 self.fail(&message, cx);
@@ -469,6 +472,7 @@ impl UpdatesView {
                 if let Some(question) = self.card.as_mut().and_then(Card::question_mut) {
                     question.set_busy(Some(TrayAnswer::Restart));
                 }
+                self.updating = Some(number);
                 self.run_action(RowAction::TryWithTray(number), cx);
             }
         }
