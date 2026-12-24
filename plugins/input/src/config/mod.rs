@@ -17,7 +17,7 @@ pub(crate) fn load() -> Config {
 }
 
 pub(crate) fn save(config: Config) -> Result<()> {
-    let value = serde_json::to_value(config)?;
+    let value = serde_json::to_value(&config)?;
     let saved = qol_runtime::PlatformStateClient::from_env().set_plugin_config(PLUGIN_ID, &value);
     ensure!(
         saved || load() == config,
