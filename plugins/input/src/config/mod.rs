@@ -5,10 +5,11 @@ use crate::PLUGIN_ID;
 
 const CONFIG_CONTRACT: &str = qol_config::plugin_config_contract!();
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Config {
     pub cursor_per_mouse: bool,
     pub cursor_clicks_focus: bool,
+    pub cursor_main_mouse: String,
 }
 
 pub(crate) fn load() -> Config {
@@ -37,6 +38,7 @@ mod tests {
             Config {
                 cursor_per_mouse: false,
                 cursor_clicks_focus: true,
+                cursor_main_mouse: String::new(),
             }
         );
     }

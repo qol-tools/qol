@@ -36,6 +36,7 @@ enum Action {
     CursorMice,
     CursorPerMouse(bool),
     CursorFocus(bool),
+    MainMouse,
     Set(Level),
     Turn(Switch, bool),
     ToggleTouchpad,
@@ -71,13 +72,8 @@ pub fn run() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-pub(crate) fn request(action: &str) -> anyhow::Result<()> {
-    let answer = core_daemon::send_request(
-        &DAEMON_CONFIG,
-        action,
-        serde_json::Value::Null,
-        ANSWER_TIMEOUT,
-    );
+pub(crate) fn request(action: &str, input: serde_json::Value) -> anyhow::Result<()> {
+    let answer = core_daemon::send_request(&DAEMON_CONFIG, action, input, ANSWER_TIMEOUT);
     match answer.context("Input is not running, start qol-tray first")? {
         DaemonResponse::Handled { .. } => Ok(()),
         DaemonResponse::Error { message } => bail!(message),
@@ -95,12 +91,21 @@ fn follow_choice(config: Config) {
 
 fn change_cursors(change: impl FnOnce(&mut Config)) -> anyhow::Result<()> {
     let saved = config::load();
-    let mut config = saved;
+    let mut config = saved.clone();
     change(&mut config);
     if config == saved {
         return CURSORS.choose(config);
     }
     config::save(config)
+}
+
+fn choose_main_mouse(input: &serde_json::Value) -> anyhow::Result<()> {
+    let id = input
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .context("main_mouse requires the id of a mouse")?;
+    CURSORS.check_known(id)?;
+    change_cursors(|config| config.cursor_main_mouse = id.to_owned())
 }
 
 fn classify(action: &str) -> Option<Action> {
@@ -118,6 +123,7 @@ fn classify(action: &str) -> Option<Action> {
         "cursors_off" => Some(Action::CursorPerMouse(false)),
         "cursor_focus_on" => Some(Action::CursorFocus(true)),
         "cursor_focus_off" => Some(Action::CursorFocus(false)),
+        "main_mouse" => Some(Action::MainMouse),
         "toggle_touchpad" => Some(Action::ToggleTouchpad),
         "settings" => Some(Action::Settings),
         theme if theme == "theme" || theme.starts_with("theme ") => Some(Action::Theme),
@@ -181,6 +187,7 @@ fn dispatch(action: &str, input: &serde_json::Value) -> ReadResult<Command> {
         Action::CursorFocus(on) => {
             handled(change_cursors(|config| config.cursor_clicks_focus = on))
         }
+        Action::MainMouse => handled(choose_main_mouse(input)),
         Action::Set(level) => set_level(action, level, input),
         Action::Turn(switch, on) => handled(peripherals::set_switch(switch, on)),
         Action::ToggleTouchpad => handled(peripherals::toggle_touchpad().map(|_| ())),
@@ -311,6 +318,7 @@ mod tests {
             ("cursors_off", Action::CursorPerMouse(false)),
             ("cursor_focus_on", Action::CursorFocus(true)),
             ("cursor_focus_off", Action::CursorFocus(false)),
+            ("main_mouse", Action::MainMouse),
             ("settings", Action::Settings),
             ("theme", Action::Theme),
             ("theme bone amber", Action::Theme),

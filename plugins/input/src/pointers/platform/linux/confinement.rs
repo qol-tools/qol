@@ -4,7 +4,7 @@ use anyhow::Result;
 use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ConnectionExt as _};
 use x11rb::protocol::xinput::{ConnectionExt as _, GrabOwner};
 use x11rb::protocol::xproto::{
-    ConnectionExt as _, GrabMode, GrabStatus, MapState, Window, WindowClass,
+    ConnectionExt as _, Cursor, GrabMode, GrabStatus, MapState, Window, WindowClass,
 };
 use x11rb::CURRENT_TIME;
 
@@ -28,26 +28,28 @@ impl Display {
         Ok(())
     }
 
-    fn grabbed(&self, pointer: u16) -> Result<bool> {
+    pub(super) fn grab(&self, device: u16, cursor: Cursor) -> Result<Option<GrabStatus>> {
         let grab = self.conn.xinput_xi_grab_device(
             self.root,
             CURRENT_TIME,
-            x11rb::NONE,
-            pointer,
+            cursor,
+            device,
             GrabMode::ASYNC,
             GrabMode::ASYNC,
-            GrabOwner::OWNER,
+            GrabOwner::NO_OWNER,
             &[],
         )?;
-        let Some(grab) = existing(grab.reply())? else {
-            return Ok(false);
-        };
-        if grab.status == GrabStatus::SUCCESS {
+        Ok(existing(grab.reply())?.map(|grab| grab.status))
+    }
+
+    fn grabbed(&self, pointer: u16) -> Result<bool> {
+        let status = self.grab(pointer, x11rb::NONE)?;
+        if status == Some(GrabStatus::SUCCESS) {
             self.conn
                 .xinput_xi_ungrab_device(CURRENT_TIME, pointer)?
                 .ignore_error();
         }
-        Ok(grab.status == GrabStatus::ALREADY_GRABBED)
+        Ok(status == Some(GrabStatus::ALREADY_GRABBED))
     }
 
     fn confinements(&self, pointer: u16) -> Result<Vec<Window>> {

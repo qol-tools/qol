@@ -135,6 +135,13 @@ row_label = "{name}"
 row_subtitle = "{detail}"
 card_description = "One entry per mouse."
 
+[field.cursor_mice.row_action]
+action = "main_mouse"
+label = "Make main"
+description = "This mouse moves the main cursor. The others get their own."
+when = "can_lead"
+input = { id = "{id}" }
+
 [field.cursor_focus]
 type = "action"
 label = "Clicks take the keyboard"
@@ -159,6 +166,13 @@ type = "boolean"
 label = "Clicks take the keyboard"
 section = "mouse_cursors"
 default = true
+hidden = true
+
+[field.cursor_main_mouse]
+type = "string"
+label = "Main mouse"
+section = "mouse_cursors"
+default = ""
 hidden = true
 
 [field.touchpad]

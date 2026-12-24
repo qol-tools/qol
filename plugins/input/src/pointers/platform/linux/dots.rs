@@ -20,6 +20,7 @@ use x11rb::protocol::xproto::{
 use x11rb::protocol::Event;
 
 use super::clicks::Applications;
+use super::drag::{Drags, Step};
 use super::modifiers::Modifiers;
 use super::motion::{Motion, Seat};
 use super::primary::Primary;
@@ -257,6 +258,22 @@ impl Display {
             .collect())
     }
 
+    fn raise(&self, overlays: &[Window]) -> Result<()> {
+        let windows = self.conn.query_tree(self.root)?.reply()?.children;
+        let below = windows.len().saturating_sub(overlays.len());
+        if windows[below..]
+            .iter()
+            .all(|window| overlays.contains(window))
+        {
+            return Ok(());
+        }
+        let above = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
+        for &overlay in overlays {
+            self.conn.configure_window(overlay, &above)?;
+        }
+        Ok(())
+    }
+
     fn next_event(&self, deadline: Instant) -> Result<Option<Event>> {
         loop {
             if let Some(event) = self.conn.poll_for_event()? {
@@ -276,10 +293,10 @@ impl Display {
     }
 }
 
-pub(super) struct Overlay(Window);
+pub(super) struct Overlay(pub(super) Window);
 
 impl Overlay {
-    fn create(display: &Display, visual: Visualid) -> Result<Self> {
+    pub(super) fn create(display: &Display, visual: Visualid) -> Result<Self> {
         let conn = &display.conn;
         let (window, colormap) = (conn.generate_id()?, conn.generate_id()?);
         conn.create_colormap(ColormapAlloc::NONE, colormap, display.root, visual)?
@@ -307,11 +324,15 @@ impl Overlay {
 
     pub(super) fn dot(display: &Display, visual: Visualid, color: u32) -> Result<Self> {
         let overlay = Self::create(display, visual)?;
-        overlay.paint(display, DOT, DOT, &dot(color))?;
+        overlay.fill(display, DOT, DOT, &dot(color))?;
         Ok(overlay)
     }
 
-    fn paint(&self, display: &Display, width: u16, height: u16, pixels: &[u32]) -> Result<()> {
+    pub(super) fn paint(&self, display: &Display, shape: &Shape) -> Result<()> {
+        self.fill(display, shape.width, shape.height, &shape.pixels)
+    }
+
+    fn fill(&self, display: &Display, width: u16, height: u16, pixels: &[u32]) -> Result<()> {
         let conn = &display.conn;
         let pixmap = display.pixmap(self.0, (width, height), pixels)?;
         let painted = ChangeWindowAttributesAux::new().background_pixmap(pixmap);
@@ -338,11 +359,8 @@ impl Overlay {
         Ok(())
     }
 
-    fn place(&self, display: &Display, (x, y): (i32, i32)) -> Result<()> {
-        let geometry = ConfigureWindowAux::new()
-            .x(x)
-            .y(y)
-            .stack_mode(StackMode::ABOVE);
+    pub(super) fn place(&self, display: &Display, (x, y): (i32, i32)) -> Result<()> {
+        let geometry = ConfigureWindowAux::new().x(x).y(y);
         display.conn.configure_window(self.0, &geometry)?;
         Ok(())
     }
@@ -406,6 +424,7 @@ impl Marked {
         known: &Known,
         windows: Vec<Window>,
         seats: &[Seat],
+        frozen: bool,
         now: Instant,
     ) -> Result<()> {
         self.read_at = now;
@@ -451,7 +470,7 @@ impl Marked {
             return self.picture.redraw(display);
         }
         let serial = self.own.as_ref().unwrap_or(&inherited).serial;
-        if stayed && self.refuses(serial, seats, now) {
+        if frozen || (stayed && self.refuses(serial, seats, now)) {
             return self.picture.redraw(display);
         }
         self.draw(display, &inherited)
@@ -489,8 +508,7 @@ impl Marked {
         self.drawn = Some((shape.serial, covered));
         self.hotspot = shape.hotspot;
         self.bounds = shape.bounds();
-        self.picture
-            .paint(display, shape.width, shape.height, &shape.pixels)?;
+        self.picture.paint(display, shape)?;
         let visible = self.bounds.is_some();
         self.picture.show(display, visible && covered)?;
         self.dot.show(display, visible)
@@ -531,41 +549,48 @@ pub(super) fn track(
     conn.randr_select_input(display.root, NotifyMask::SCREEN_CHANGE)?
         .check()?;
     let mut primary = Primary::new(display, visual, plan.core, COLORS[0].1)?;
+    let mut drags = Drags::new(display, plan.core, pointers, known.others.cursor)?;
     let tracked = track_all(
         display,
         plan,
-        pointers,
         window,
         &known,
         visual,
         &mut primary,
+        &mut drags,
     );
+    let ended = drags.end(display);
     let unpinned = primary.unpin(display);
-    tracked.and(unpinned)
+    tracked.and(ended).and(unpinned)
 }
 
 fn track_all(
     display: &Display,
     plan: &Plan,
-    pointers: &[u16],
     window: Window,
     known: &Known,
     visual: Visualid,
     primary: &mut Primary,
+    drags: &mut Drags,
 ) -> Result<()> {
     let conn = &display.conn;
     let applications = Applications::new(display)?;
-    let modifiers = Modifiers::share(display, plan.keyboard, pointers)?;
+    let modifiers = Modifiers::share(display, plan.keyboard, drags.added)?;
     let mut monitors = display.monitors()?;
     let mut cursors = Vec::new();
-    for (&pointer, (_, color)) in pointers.iter().zip(COLORS.into_iter().cycle().skip(1)) {
+    for (&pointer, (_, color)) in drags.added.iter().zip(COLORS.into_iter().cycle().skip(1)) {
         let mut cursor = Marked::create(display, visual, pointer, color)?;
         display.set_cursor_everywhere(pointer, known.others.cursor)?;
         let windows = display.windows_below(pointer)?;
-        cursor.read(display, known, windows, &[], Instant::now())?;
+        cursor.read(display, known, windows, &[], false, Instant::now())?;
         cursor.follow(display, &monitors)?;
         cursors.push(cursor);
     }
+    let overlays: Vec<Window> = cursors
+        .iter()
+        .flat_map(|cursor| [cursor.picture.0, cursor.dot.0])
+        .chain(primary.overlays())
+        .collect();
     conn.flush()?;
     loop {
         let mut next = match cursors
@@ -594,6 +619,9 @@ fn track_all(
                 Event::XinputRawMotion(event) | Event::XinputRawButtonRelease(event) => {
                     moved.insert(event.deviceid);
                 }
+                Event::XinputRawButtonPress(_) => drags.watch(display)?,
+                Event::XinputEnter(event) => drags.note(&event, true),
+                Event::XinputLeave(event) => drags.note(&event, false),
                 Event::XfixesCursorNotify(event) => uncovered = !known.ours(event.name),
                 Event::XkbStateNotify(event) => {
                     modifiers.changed(display, event.device_id, event.mods)?;
@@ -625,7 +653,16 @@ fn track_all(
         if moved.contains(&primary.pointer) {
             primary.motion.note(now);
         }
-        if started && !display.pressed(primary.pointer)? {
+        match drags.follow(display, &applications, &moved)? {
+            Some(Step::Begun(Some(home))) => primary.stay(display, home)?,
+            Some(Step::Ended) => {
+                primary.leave(display)?;
+                uncovered = true;
+            }
+            Some(Step::Begun(None)) | None => (),
+        }
+        let staying = drags.frozen(primary.pointer);
+        if started && !drags.live() && !display.pressed(primary.pointer)? {
             if let Some(application) = applications.below(display, primary.pointer)? {
                 display.release_confined(primary.pointer, application)?;
             }
@@ -649,15 +686,19 @@ fn track_all(
                 window: display.windows_below(primary.pointer)?.last().copied(),
                 motion: primary.motion,
             };
-            primary.read(display, known, &seat, &seats, now)?;
+            if !staying {
+                primary.read(display, known, &seat, &seats, now)?;
+            }
             seats.push(seat);
             for ((cursor, windows), &read) in cursors.iter_mut().zip(below).zip(&reads) {
                 if read {
-                    cursor.read(display, known, windows, &seats, now)?;
+                    let frozen = drags.frozen(cursor.pointer);
+                    cursor.read(display, known, windows, &seats, frozen, now)?;
                 }
             }
+            display.raise(&overlays)?;
         }
-        if look || resized || moved.contains(&primary.pointer) {
+        if !staying && (look || resized || moved.contains(&primary.pointer)) {
             primary.follow(display, &monitors)?;
         }
         for (cursor, read) in cursors.iter().zip(reads) {

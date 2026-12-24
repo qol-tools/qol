@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use qol_runtime::protocol::NotificationLevel;
 use qol_sync::Mutex;
 use serde::Serialize;
@@ -26,6 +26,7 @@ pub(crate) struct Row {
     id: String,
     name: String,
     detail: String,
+    can_lead: bool,
 }
 
 pub(crate) fn switches(config: Config) -> Switches {
@@ -117,12 +118,30 @@ impl Fleet {
         }
     }
 
+    fn key(&self, place: usize) -> String {
+        let name = &self.known[place].name;
+        let twins = self.known[..place].iter();
+        match twins.filter(|mouse| mouse.name == *name).count() {
+            0 => name.clone(),
+            before => format!("{name} ({})", before + 1),
+        }
+    }
+
+    fn main(&self) -> Option<usize> {
+        let chosen = &self.choice.as_ref()?.cursor_main_mouse;
+        let present = || (0..self.known.len()).filter(|&place| self.known[place].present);
+        present()
+            .find(|&place| self.key(place) == *chosen)
+            .or_else(|| present().next())
+    }
+
     fn assigned(&self) -> Option<Vec<Mouse>> {
-        let focus = self.choice?.cursor_clicks_focus;
-        let present = self.known.iter().filter(|mouse| mouse.present);
-        let mice: Vec<_> = present
-            .skip(1)
-            .map(|mouse| Mouse {
+        let focus = self.choice.as_ref()?.cursor_clicks_focus;
+        let main = self.main();
+        let others = self.known.iter().enumerate();
+        let mice: Vec<_> = others
+            .filter(|&(place, mouse)| mouse.present && Some(place) != main)
+            .map(|(_, mouse)| Mouse {
                 id: mouse.id,
                 focus,
             })
@@ -144,15 +163,22 @@ impl Fleet {
             return Vec::new();
         }
         let split = self.assigned().is_some();
-        let mut cursors = 0..;
+        let main = self.main();
+        let mut added = 1..;
         self.known
             .iter()
-            .map(|mouse| {
-                let cursor = mouse.present.then(|| cursors.next()).flatten();
+            .enumerate()
+            .map(|(place, mouse)| {
+                let cursor = if Some(place) == main {
+                    Some(0)
+                } else {
+                    mouse.present.then(|| added.next()).flatten()
+                };
                 Row {
-                    id: mouse.id.to_string(),
+                    id: self.key(place),
                     name: mouse.name.clone(),
                     detail: self.detail(cursor, split),
+                    can_lead: cursor.is_some_and(|cursor| cursor > 0),
                 }
             })
             .collect()
@@ -268,6 +294,16 @@ impl Cursors {
         self.rows.lock().clone()
     }
 
+    pub(crate) fn check_known(&self, id: &str) -> Result<()> {
+        let rows = self.rows();
+        ensure!(!rows.is_empty(), "turn on a cursor for each mouse first");
+        ensure!(
+            rows.iter().any(|row| row.id == id),
+            "no mouse is called `{id}`"
+        );
+        Ok(())
+    }
+
     pub(crate) fn stop(&self) {
         let supervisor = self.supervisor.lock().take();
         let Some(supervisor) = supervisor else {
@@ -287,8 +323,9 @@ fn supervise(inbox: &Receiver<Message>, sender: &Sender<Message>, rows: &Mutex<V
     for message in inbox {
         match message {
             Message::Choose(config) => {
+                let on = config.cursor_per_mouse;
                 fleet.choose(config);
-                if config.cursor_per_mouse && !watched {
+                if on && !watched {
                     watched = watch(sender.clone());
                 }
             }
@@ -377,10 +414,12 @@ mod tests {
     const ON: Config = Config {
         cursor_per_mouse: true,
         cursor_clicks_focus: true,
+        cursor_main_mouse: String::new(),
     };
     const OFF: Config = Config {
         cursor_per_mouse: false,
-        ..ON
+        cursor_clicks_focus: true,
+        cursor_main_mouse: String::new(),
     };
 
     fn mice(found: &[(u16, &str)]) -> Vec<Device> {
@@ -433,6 +472,39 @@ mod tests {
         fleet.plugged(mice(&[(16, "A")]));
         assert!(ids(fleet.wanted()).is_empty());
         assert_eq!(fleet.rows().len(), 2);
+    }
+
+    #[test]
+    fn the_chosen_mouse_keeps_the_main_cursor() {
+        let led_by = |name: &str, found: &[(u16, &str)]| {
+            let mut fleet = Fleet::default();
+            fleet.choose(Config {
+                cursor_main_mouse: name.into(),
+                ..ON
+            });
+            fleet.plugged(mice(found));
+            fleet
+        };
+        let found = [(10, "A"), (16, "B"), (18, "B")];
+        for (chosen, expected) in [
+            ("", [16, 18]),
+            ("A", [16, 18]),
+            ("B", [10, 18]),
+            ("B (2)", [10, 16]),
+            ("gone", [16, 18]),
+        ] {
+            let mut fleet = led_by(chosen, &found);
+            assert_eq!(ids(fleet.wanted()), expected, "case: {chosen}");
+        }
+        let mut fleet = led_by("B (2)", &found);
+        let shown = fleet.rows();
+        let told: Vec<_> = shown.iter().map(|row| (&*row.id, row.can_lead)).collect();
+        assert_eq!(told, [("A", true), ("B", true), ("B (2)", false)]);
+        assert!(shown[2].detail.starts_with("Moves the main cursor, marked"));
+        fleet.plugged(mice(&found[..2]));
+        assert_eq!(ids(fleet.wanted()), [16], "A stands in for the chosen one");
+        fleet.plugged(mice(&[(10, "A"), (16, "B"), (22, "B")]));
+        assert_eq!(ids(fleet.wanted()), [10, 16], "it leads again");
     }
 
     #[test]

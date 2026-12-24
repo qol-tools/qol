@@ -2,6 +2,7 @@ mod chromium;
 mod clicks;
 mod confinement;
 mod dots;
+mod drag;
 mod focus;
 mod handover;
 mod hierarchy;

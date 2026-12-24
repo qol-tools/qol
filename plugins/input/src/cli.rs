@@ -10,6 +10,7 @@ use crate::{pointers, PLUGIN_ID};
 const UNAVAILABLE: &str = "unavailable";
 const CURSORS: &str = "cursors";
 const CURSOR_FOCUS: &str = "cursor-focus";
+const MAIN_MOUSE: &str = "main-mouse";
 
 pub fn exit_code(args: impl IntoIterator<Item = String>) -> ExitCode {
     app().run(args)
@@ -25,6 +26,7 @@ struct Handlers {
     toggle_touchpad: PlainHandler,
     cursors: PlainHandler,
     cursor_focus: PlainHandler,
+    main_mouse: PlainHandler,
     settings: PlainHandler,
 }
 
@@ -37,6 +39,7 @@ impl Handlers {
             toggle_touchpad: Box::new(toggle_touchpad),
             cursors: Box::new(|context| switch_cursors(context, CURSORS)),
             cursor_focus: Box::new(|context| switch_cursors(context, CURSOR_FOCUS)),
+            main_mouse: Box::new(choose_main_mouse),
             settings: Box::new(settings),
         }
     }
@@ -59,6 +62,7 @@ fn app_with_handlers(handlers: Handlers, doctor_checks: Vec<DoctorCheck>) -> Hea
         .command(pointers_command())
         .command(cursors_command(handlers.cursors))
         .command(cursor_focus_command(handlers.cursor_focus))
+        .command(main_mouse_command(handlers.main_mouse))
         .command(multi_cursor_command())
         .command(recover_pointers_command())
         .command(set_command(handlers.set))
@@ -126,8 +130,35 @@ fn switch_cursors(context: &CommandContext, command: &str) -> Result<Execution> 
             return Ok(Execution::usage(usage_error(usage_switch(command), detail)));
         }
     };
-    crate::app::request(&format!("{}_{choice}", command.replace('-', "_")))?;
+    let action = format!("{}_{choice}", command.replace('-', "_"));
+    crate::app::request(&action, Value::Null)?;
     Ok(Execution::success(""))
+}
+
+fn usage_main_mouse() -> String {
+    format!("{PLUGIN_ID} {MAIN_MOUSE} <name>")
+}
+
+fn main_mouse_command(handler: PlainHandler) -> Command {
+    Command::new(MAIN_MOUSE)
+        .about("Choose which mouse moves the main cursor while each has its own.")
+        .usage(usage_main_mouse())
+        .detail("The main cursor is the one the desktop and your typing follow, so give it to the mouse you use outside games. Take the name from pointers and quote it; add \" (2)\" for the second of two mice with the same name. The choice is kept. Needs a running qol-tray and cursors on.")
+        .output("No stdout on success.")
+        .exit_behavior("Exits 64 on a usage error and non-zero if the mouse is unknown, cursors are off or the choice is not saved.")
+        .run_result(handler)
+}
+
+fn choose_main_mouse(context: &CommandContext) -> Result<Execution> {
+    let detail = match context.args() {
+        [name] if !name.starts_with('-') => {
+            crate::app::request("main_mouse", serde_json::json!({ "id": name }))?;
+            return Ok(Execution::success(""));
+        }
+        [] => format!("{MAIN_MOUSE} takes the name of a mouse"),
+        [extra] | [_, extra, ..] => unexpected(extra),
+    };
+    Ok(Execution::usage(usage_error(usage_main_mouse(), detail)))
 }
 
 fn multi_cursor_command() -> Command {
@@ -416,10 +447,11 @@ mod tests {
 
     type Log = Arc<Mutex<Vec<String>>>;
 
-    const COMMANDS: [&str; 9] = [
+    const COMMANDS: [&str; 10] = [
         "pointers",
         "cursors",
         "cursor-focus",
+        "main-mouse",
         "multi-cursor",
         "recover-pointers",
         "status",
@@ -456,6 +488,7 @@ mod tests {
             toggle_touchpad: sentinel(log, "toggle-touchpad"),
             cursors: sentinel(log, "cursors"),
             cursor_focus: sentinel(log, "cursor-focus"),
+            main_mouse: sentinel(log, "main-mouse"),
             settings: sentinel(log, "settings"),
         };
         app_with_handlers(handlers, vec![check])
@@ -671,6 +704,19 @@ mod tests {
             let execution = app().execute(args(&tokens));
             assert_eq!(execution.exit_code, EXIT_USAGE, "args: {tokens:?}");
             assert!(execution.stderr.contains("<on|off>"), "args: {tokens:?}");
+        }
+    }
+
+    #[test]
+    fn a_main_mouse_needs_one_name() {
+        for tokens in [
+            vec!["main-mouse"],
+            vec!["main-mouse", "--bogus"],
+            vec!["main-mouse", "Razer", "Viper"],
+        ] {
+            let execution = app().execute(args(&tokens));
+            assert_eq!(execution.exit_code, EXIT_USAGE, "args: {tokens:?}");
+            assert!(execution.stderr.contains("<name>"), "args: {tokens:?}");
         }
     }
 

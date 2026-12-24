@@ -147,7 +147,11 @@ impl Display {
                     },
                     XISelection {
                         deviceid: 1,
-                        mask: vec![XIEventMask::RAW_MOTION | XIEventMask::RAW_BUTTON_RELEASE],
+                        mask: vec![
+                            XIEventMask::RAW_MOTION
+                                | XIEventMask::RAW_BUTTON_PRESS
+                                | XIEventMask::RAW_BUTTON_RELEASE,
+                        ],
                     },
                 ],
             )?

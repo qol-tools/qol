@@ -11,6 +11,7 @@ platforms = ["linux", "macos", "windows"]
 [config.scope]
 cursor_per_mouse = "device"
 cursor_clicks_focus = "device"
+cursor_main_mouse = "device"
 
 [runtime]
 command = "qol-input"
@@ -120,6 +121,11 @@ hotkey = false
 [action.cursor_focus_off]
 label = "Keep the Keyboard From Added Cursors"
 args = ["cursor-focus", "off"]
+hotkey = false
+
+[action.main_mouse]
+label = "Choose the Main Mouse"
+args = ["main-mouse"]
 hotkey = false
 
 [action.settings]

@@ -27,6 +27,8 @@ pub(super) struct Applications {
     managed: Atom,
     kind: Atom,
     dock: Atom,
+    state: Atom,
+    fullscreen: Atom,
 }
 
 impl Applications {
@@ -38,6 +40,8 @@ impl Applications {
             managed: atom(b"WM_STATE")?,
             kind: atom(b"_NET_WM_WINDOW_TYPE")?,
             dock: atom(b"_NET_WM_WINDOW_TYPE_DOCK")?,
+            state: atom(b"_NET_WM_STATE")?,
+            fullscreen: atom(b"_NET_WM_STATE_FULLSCREEN")?,
         })
     }
 
@@ -52,6 +56,14 @@ impl Applications {
             return Ok((!docked).then_some(window));
         }
         Ok(None)
+    }
+
+    pub(super) fn fullscreen_below(&self, display: &Display, pointer: u16) -> Result<bool> {
+        let Some(window) = self.below(display, pointer)? else {
+            return Ok(false);
+        };
+        let state = self.property(display, window, self.state)?;
+        Ok(state.contains(&self.fullscreen))
     }
 
     fn property(&self, display: &Display, window: Window, name: Atom) -> Result<Vec<u32>> {

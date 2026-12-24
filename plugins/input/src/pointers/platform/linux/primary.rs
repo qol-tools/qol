@@ -15,6 +15,7 @@ pub(super) struct Primary {
     pub pointer: u16,
     pub motion: Motion,
     dot: Overlay,
+    picture: Overlay,
     bounds: Option<Area>,
     window: Option<Window>,
     shape: Option<Shape>,
@@ -28,6 +29,7 @@ impl Primary {
         Ok(Self {
             pointer,
             motion: Motion::starting(now),
+            picture: Overlay::create(display, visual)?,
             dot: Overlay::dot(display, visual, color)?,
             bounds: None,
             window: None,
@@ -103,6 +105,25 @@ impl Primary {
         };
         let point = display.position(self.pointer)?;
         self.dot.place_beside(display, point, bounds, monitors)
+    }
+
+    pub fn stay(&self, display: &Display, (x, y): (i32, i32)) -> Result<()> {
+        let shown = self.shape.as_ref().filter(|_| self.bounds.is_some());
+        let Some(shape) = shown else {
+            return Ok(());
+        };
+        self.picture.paint(display, shape)?;
+        self.picture
+            .place(display, (x - shape.hotspot.0, y - shape.hotspot.1))?;
+        self.picture.show(display, true)
+    }
+
+    pub fn leave(&self, display: &Display) -> Result<()> {
+        self.picture.show(display, false)
+    }
+
+    pub fn overlays(&self) -> [Window; 2] {
+        [self.picture.0, self.dot.0]
     }
 
     pub fn unpin(&mut self, display: &Display) -> Result<()> {

@@ -40,7 +40,9 @@ On macOS:
 
 ## Multiple cursors on Linux
 
-Open Input in the qol settings, choose Mouse and turn on "A cursor for each mouse". A mouse gets its cursor once it moves, and gets it back when you plug it in again. Mice lists which mouse moves which cursor. Turn off "Clicks take the keyboard" to click with an added cursor while your typing stays where it is. The choice is kept until you turn it off. `qol-input cursors on` and `qol-input cursor-focus off` do the same from a terminal.
+Open Input in the qol settings, choose Mouse and turn on "A cursor for each mouse". A mouse gets its cursor once it moves, and gets it back when you plug it in again. Mice lists which mouse moves which cursor. Choose the mouse you use on the desktop there to give it the main cursor, the one your typing follows, so a game can have the other. Turn off "Clicks take the keyboard" to click with an added cursor while your typing stays where it is. The choice is kept until you turn it off. `qol-input cursors on`, `qol-input main-mouse "<name>"` and `qol-input cursor-focus off` do the same from a terminal.
+
+While you drag or resize a window with one mouse, the other cursors keep their look and their moves do not reach that window. When an added mouse drags, the primary cursor waits where it was until you let go.
 
 To pick the mice by hand, or without qol-tray, use a session in a terminal. On a native X11 desktop with XInput 2.1, Shape 1.1, X-Resource 1.2, XFixes 2 and RandR 1.5, run `qol-input pointers` to see the current device IDs. Use `--json` for the same inventory with the backend name. IDs can change when devices reconnect.
 
