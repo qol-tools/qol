@@ -233,8 +233,7 @@ pub(super) struct UpdatesView {
     card: Option<Card>,
     closing: Option<Card>,
     question_closing: Option<SettingsQuestion<TrayAnswer>>,
-    step: usize,
-    motion: Option<deck::Motion>,
+    transition: deck::Transition,
     mark: Option<f32>,
     body_bounds: deck::BodyBounds,
     row_bounds: deck::RowBounds,
@@ -266,8 +265,7 @@ impl UpdatesView {
             card: None,
             closing: None,
             question_closing: None,
-            step: 0,
-            motion: None,
+            transition: deck::Transition::default(),
             mark: None,
             body_bounds: Rc::new(Cell::new(None)),
             row_bounds: Rc::new(RefCell::new(HashMap::new())),
@@ -425,8 +423,7 @@ impl UpdatesView {
         };
         builds.question = Some(pull_request_build::restart_question(number));
         self.question_closing = None;
-        self.step = self.step.wrapping_add(1);
-        self.motion = Some(deck::Motion::Push);
+        self.transition.push();
     }
 
     fn close_question(&mut self, cx: &mut Context<Self>) {
@@ -439,8 +436,7 @@ impl UpdatesView {
             return;
         };
         self.question_closing = Some(question);
-        self.step = self.step.wrapping_add(1);
-        self.motion = None;
+        self.transition.leave();
         deck::after_transition(cx, |view, cx| {
             view.question_closing = None;
             cx.notify();
@@ -559,8 +555,7 @@ impl UpdatesView {
         self.mark = deck::row_mark(&self.row_bounds, self.selected, self.body_bounds.get());
         self.closing = None;
         self.card = Some(card);
-        self.step = self.step.wrapping_add(1);
-        self.motion = Some(deck::Motion::Push);
+        self.transition.push();
     }
 
     fn open_plugins_card(&mut self) {
@@ -578,7 +573,7 @@ impl UpdatesView {
         if failed {
             self.run_action(RowAction::KeepTray, cx);
         }
-        let step = self.step;
+        let step = self.transition.step();
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut async_cx = cx.clone();
             async move {
@@ -587,7 +582,7 @@ impl UpdatesView {
                     .await
                     .map_err(|error| format!("{error:#}"));
                 let _ = this.update(&mut async_cx, |view, cx| {
-                    if view.step != step {
+                    if view.transition.step() != step {
                         return;
                     }
                     let Some(mut card) = view.card.take() else {
@@ -626,8 +621,7 @@ impl UpdatesView {
         }
         self.question_closing = None;
         self.closing = Some(card);
-        self.step = self.step.wrapping_add(1);
-        self.motion = None;
+        self.transition.leave();
         deck::after_transition(cx, |view, cx| {
             view.closing = None;
             cx.notify();
@@ -913,7 +907,7 @@ impl UpdatesView {
                 self.render_question(question, cx),
                 deck::DeckFrame {
                     depth: QUESTION_DEPTH,
-                    slide: deck::slide(self.step, self.motion, QUESTION_DEPTH, width),
+                    slide: self.transition.entrance(QUESTION_DEPTH, width),
                     closing: None,
                     animation_id: QUESTION_ANIMATION,
                     marks: vec![self.mark, None],
@@ -925,7 +919,7 @@ impl UpdatesView {
             let closing = self.question_closing.as_ref().map(|question| {
                 (
                     self.render_question(question, cx),
-                    deck::exit(self.step, QUESTION_DEPTH, width),
+                    self.transition.exit(QUESTION_DEPTH, width),
                 )
             });
             return deck::shell(deck::render(
@@ -933,7 +927,7 @@ impl UpdatesView {
                 self.render_card(card, true, cx),
                 deck::DeckFrame {
                     depth: CARD_DEPTH,
-                    slide: deck::slide(self.step, self.motion, CARD_DEPTH, width),
+                    slide: self.transition.entrance(CARD_DEPTH, width),
                     closing,
                     animation_id: CARD_ANIMATION,
                     marks: vec![self.mark],
@@ -949,7 +943,7 @@ impl UpdatesView {
             kit,
             page,
             self.render_card(leaving, false, cx),
-            deck::exit(self.step, CARD_DEPTH, width),
+            self.transition.exit(CARD_DEPTH, width),
         ))
     }
 

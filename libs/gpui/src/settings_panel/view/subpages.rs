@@ -27,7 +27,7 @@ const INLINE_ID_STRIDE: usize = 1000;
 
 pub(super) struct PendingToggle {
     pub(super) prompt: SettingsConfirmation,
-    row_index: usize,
+    pub(super) row_index: usize,
     item_id: String,
     turn_on: bool,
 }

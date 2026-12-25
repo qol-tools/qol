@@ -44,8 +44,7 @@ pub(super) struct ProfilesView {
     level: Level,
     return_to: usize,
     closing: Option<Level>,
-    step: usize,
-    motion: Option<deck::Motion>,
+    transition: deck::Transition,
     mark: Option<f32>,
     body_bounds: deck::BodyBounds,
     row_bounds: deck::RowBounds,
@@ -78,8 +77,7 @@ impl ProfilesView {
             level: Level::Main,
             return_to: 1,
             closing: None,
-            step: 0,
-            motion: None,
+            transition: deck::Transition::default(),
             mark: None,
             body_bounds: Rc::new(Cell::new(None)),
             row_bounds: Rc::new(RefCell::new(HashMap::new())),
@@ -219,8 +217,7 @@ impl ProfilesView {
         self.selected = selected;
         self.card_scroll.rewind();
         self.reveal();
-        self.step = self.step.wrapping_add(1);
-        self.motion = Some(deck::Motion::Push);
+        self.transition.push();
     }
 
     fn leave(&mut self, cx: &mut Context<Self>) {
@@ -233,8 +230,7 @@ impl ProfilesView {
         self.field.clear();
         self.selected = self.return_to;
         self.reveal();
-        self.step = self.step.wrapping_add(1);
-        self.motion = None;
+        self.transition.leave();
         deck::after_transition(cx, |view, cx| {
             view.closing = None;
             cx.notify();
@@ -792,7 +788,7 @@ impl ProfilesView {
                 settings_page().child(page),
                 deck::DeckFrame {
                     depth: CARD_DEPTH,
-                    slide: deck::slide(self.step, self.motion, CARD_DEPTH, width),
+                    slide: self.transition.entrance(CARD_DEPTH, width),
                     closing: None,
                     animation_id: CARD_ANIMATION,
                     marks: vec![self.mark],
@@ -808,7 +804,7 @@ impl ProfilesView {
             kit,
             settings_page().child(page),
             settings_page().child(card),
-            deck::exit(self.step, CARD_DEPTH, width),
+            self.transition.exit(CARD_DEPTH, width),
         ))
     }
 }

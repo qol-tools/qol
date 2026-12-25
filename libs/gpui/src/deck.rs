@@ -1,13 +1,14 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::*;
 
 use crate::kit::Kit;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Motion {
+pub(crate) enum Motion {
     Push,
     Pop,
 }
@@ -52,12 +53,54 @@ pub fn rail_opacity(depth: usize) -> f32 {
     }
 }
 
-pub fn exit(step: usize, depth: usize, width: f32) -> Slide {
+pub(crate) fn exit(step: usize, depth: usize, width: f32) -> Slide {
     Slide {
         step,
         from: resting(depth),
         to: width,
         from_depth: depth,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Transition {
+    step: usize,
+    pushed: Option<Instant>,
+}
+
+impl Transition {
+    pub fn push(&mut self) {
+        self.push_at(Instant::now());
+    }
+
+    pub fn leave(&mut self) {
+        self.step = self.step.wrapping_add(1);
+        self.pushed = None;
+    }
+
+    pub fn step(&self) -> usize {
+        self.step
+    }
+
+    pub fn entrance(&self, depth: usize, width: f32) -> Option<Slide> {
+        self.entrance_at(Instant::now(), depth, width)
+    }
+
+    pub fn exit(&self, depth: usize, width: f32) -> Slide {
+        exit(self.step, depth, width)
+    }
+
+    fn push_at(&mut self, now: Instant) {
+        self.step = self.step.wrapping_add(1);
+        self.pushed = Some(now);
+    }
+
+    fn entrance_at(&self, now: Instant, depth: usize, width: f32) -> Option<Slide> {
+        let age = now.saturating_duration_since(self.pushed?);
+        if age >= qol_theme::Motion::SETTLE.duration {
+            return None;
+        }
+        slide(self.step, Some(Motion::Push), depth, width)
     }
 }
 
@@ -78,7 +121,12 @@ pub fn after_transition<V: 'static>(
     .detach();
 }
 
-pub fn slide(step: usize, motion: Option<Motion>, depth: usize, width: f32) -> Option<Slide> {
+pub(crate) fn slide(
+    step: usize,
+    motion: Option<Motion>,
+    depth: usize,
+    width: f32,
+) -> Option<Slide> {
     let to = resting(depth);
     let (from, from_depth) = match motion {
         Some(Motion::Push) => (width, depth.saturating_sub(1)),
@@ -352,10 +400,37 @@ pub fn shell(deck: Div) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::{
         edge_alpha, exit, rail_opacity, resting, slide, sliver_start, slivers_for, Motion, Slide,
-        Sliver,
+        Sliver, Transition,
     };
+
+    #[test]
+    fn an_entrance_plays_once_and_never_again() {
+        let pushed = Instant::now();
+        let settle = qol_theme::Motion::SETTLE.duration;
+        let mut transition = Transition::default();
+        assert_eq!(transition.entrance_at(pushed, 1, 500.0), None, "at rest");
+
+        transition.push_at(pushed);
+        let cases = [
+            (Duration::ZERO, true),
+            (settle - Duration::from_millis(1), true),
+            (settle, false),
+            (settle * 100, false),
+        ];
+        for (age, playing) in cases {
+            let slide = transition.entrance_at(pushed + age, 1, 500.0);
+            assert_eq!(slide.is_some(), playing, "age: {age:?}");
+        }
+
+        transition.push_at(pushed);
+        transition.leave();
+        assert_eq!(transition.entrance_at(pushed, 1, 500.0), None, "left");
+        assert_eq!(transition.step(), 3);
+    }
 
     #[test]
     fn slivers_follow_the_card_step_geometry() {

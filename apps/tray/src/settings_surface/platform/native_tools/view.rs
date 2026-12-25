@@ -101,8 +101,7 @@ pub(super) struct NativeToolsView {
     body_focused: bool,
     body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     editor: Option<Editor>,
-    editor_step: usize,
-    editor_motion: Option<deck::Motion>,
+    editor_transition: deck::Transition,
     choose_closing: Option<ToolChoose>,
     question_closing: Option<SettingsQuestion<EditorAnswer>>,
     marks: Vec<Option<f32>>,
@@ -149,8 +148,7 @@ impl NativeToolsView {
             body_focused: false,
             body_bounds: Rc::new(Cell::new(None)),
             editor: None,
-            editor_step: 0,
-            editor_motion: None,
+            editor_transition: deck::Transition::default(),
             choose_closing: None,
             question_closing: None,
             marks: Vec::new(),
@@ -284,8 +282,7 @@ impl NativeToolsView {
         self.mode = mode;
         self.editor_text_key = None;
         self.hold.cancel();
-        self.editor_step = self.editor_step.wrapping_add(1);
-        self.editor_motion = Some(deck::Motion::Push);
+        self.editor_transition.push();
         self.marks.push(self.list_mark());
     }
 
@@ -326,7 +323,7 @@ impl NativeToolsView {
         if matches!(leaving, Mode::List) {
             return;
         }
-        self.editor_step = self.editor_step.wrapping_add(1);
+        self.editor_transition.leave();
         self.closing = Some((leaving, crumb));
         deck::after_transition(cx, |view, cx| {
             view.closing = None;
@@ -944,7 +941,7 @@ impl NativeToolsView {
                 self.page(self.render_question_page(question, cx)),
                 deck::DeckFrame {
                     depth: QUESTION_DEPTH,
-                    slide: deck::slide(self.editor_step, self.editor_motion, QUESTION_DEPTH, width),
+                    slide: self.editor_transition.entrance(QUESTION_DEPTH, width),
                     closing: None,
                     animation_id: QUESTION_ANIMATION,
                     marks: self.marks.iter().take(QUESTION_DEPTH).copied().collect(),
@@ -959,7 +956,7 @@ impl NativeToolsView {
                 self.page(self.render_choose_page(choose, cx)),
                 deck::DeckFrame {
                     depth: CHOOSE_DEPTH,
-                    slide: deck::slide(self.editor_step, self.editor_motion, CHOOSE_DEPTH, width),
+                    slide: self.editor_transition.entrance(CHOOSE_DEPTH, width),
                     closing: None,
                     animation_id: CHOOSE_ANIMATION,
                     marks: self.marks.iter().take(CHOOSE_DEPTH).copied().collect(),
@@ -972,11 +969,11 @@ impl NativeToolsView {
             let closing = match (&self.choose_closing, &self.question_closing) {
                 (Some(choose), _) => Some((
                     self.page(self.render_choose_page(*choose, cx)),
-                    deck::exit(self.editor_step, CHOOSE_DEPTH, width),
+                    self.editor_transition.exit(CHOOSE_DEPTH, width),
                 )),
                 (None, Some(question)) => Some((
                     self.page(self.render_question_page(question, cx)),
-                    deck::exit(self.editor_step, QUESTION_DEPTH, width),
+                    self.editor_transition.exit(QUESTION_DEPTH, width),
                 )),
                 (None, None) => None,
             };
@@ -985,7 +982,7 @@ impl NativeToolsView {
                 self.page(editor),
                 deck::DeckFrame {
                     depth: EDITOR_DEPTH,
-                    slide: deck::slide(self.editor_step, self.editor_motion, EDITOR_DEPTH, width),
+                    slide: self.editor_transition.entrance(EDITOR_DEPTH, width),
                     closing,
                     animation_id: EDITOR_ANIMATION,
                     marks: self.marks.iter().take(EDITOR_DEPTH).copied().collect(),
@@ -1003,7 +1000,7 @@ impl NativeToolsView {
                 kit,
                 self.page(self.render_list(cx)),
                 self.page(card),
-                deck::exit(self.editor_step, EDITOR_DEPTH, width),
+                self.editor_transition.exit(EDITOR_DEPTH, width),
             )),
             None => self.page(self.render_list(cx)).into_any_element(),
         }
@@ -1827,8 +1824,7 @@ impl NativeToolsView {
             });
         }
         self.marks.push(mark);
-        self.editor_step = self.editor_step.wrapping_add(1);
-        self.editor_motion = Some(deck::Motion::Push);
+        self.editor_transition.push();
     }
 
     fn close_choose(&mut self, cx: &mut Context<Self>) {
@@ -1837,8 +1833,7 @@ impl NativeToolsView {
         };
         self.choose_closing = Some(choose);
         self.marks.pop();
-        self.editor_motion = None;
-        self.editor_step = self.editor_step.wrapping_add(1);
+        self.editor_transition.leave();
         deck::after_transition(cx, |view, cx| {
             view.choose_closing = None;
             cx.notify();
@@ -1850,7 +1845,7 @@ impl NativeToolsView {
             editor.choose = None;
         }
         self.choose_closing = None;
-        self.editor_motion = None;
+        self.editor_transition.leave();
         self.marks.truncate(EDITOR_DEPTH);
     }
 
@@ -1980,8 +1975,7 @@ impl NativeToolsView {
         self.question_closing = None;
         self.marks.truncate(EDITOR_DEPTH);
         self.marks.push(mark);
-        self.editor_step = self.editor_step.wrapping_add(1);
-        self.editor_motion = Some(deck::Motion::Push);
+        self.editor_transition.push();
     }
 
     fn close_question(&mut self, cx: &mut Context<Self>) {
@@ -1994,8 +1988,7 @@ impl NativeToolsView {
         };
         self.question_closing = Some(question);
         self.marks.truncate(EDITOR_DEPTH);
-        self.editor_motion = None;
-        self.editor_step = self.editor_step.wrapping_add(1);
+        self.editor_transition.leave();
         deck::after_transition(cx, |view, cx| {
             view.question_closing = None;
             cx.notify();
@@ -2007,7 +2000,7 @@ impl NativeToolsView {
             editor.question = None;
         }
         self.question_closing = None;
-        self.editor_motion = None;
+        self.editor_transition.leave();
         self.marks.truncate(EDITOR_DEPTH);
     }
 

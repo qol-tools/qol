@@ -517,11 +517,7 @@ impl SettingsWindowHost {
         let visible = active.surface.is_visible();
         fit_to_page(&mut active.surface, &prepared, cx)?;
         active.surface.handle.update(cx, move |root, window, cx| {
-            let carried = root.inner.update(cx, |view, cx| {
-                view.window_left(cx);
-                view.pause_runtime_poll();
-                view.take_pages()
-            });
+            let carried = root.inner.update(cx, |view, cx| view.hand_over(cx));
             let inner = cx.new(|cx| {
                 SettingsPanelView::new_carrying(
                     prepared.panel,

@@ -79,8 +79,7 @@ pub(super) struct PagesView {
     failure: Option<String>,
     stack: Vec<Place>,
     closing: Option<(Place, usize)>,
-    step: usize,
-    motion: Option<deck::Motion>,
+    transition: deck::Transition,
     body_bounds: deck::BodyBounds,
     row_bounds: deck::RowBounds,
     sequence: u64,
@@ -127,8 +126,7 @@ impl PagesView {
             failure: None,
             stack: Vec::new(),
             closing: None,
-            step: 0,
-            motion: None,
+            transition: deck::Transition::default(),
             body_bounds: Default::default(),
             row_bounds: Default::default(),
             sequence: 0,
@@ -376,8 +374,7 @@ impl PagesView {
         let depth = self.stack.len().saturating_sub(1);
         match model::go(&mut self.stack, go, mark) {
             Moved::Pushed => {
-                self.step = self.step.wrapping_add(1);
-                self.motion = Some(deck::Motion::Push);
+                self.transition.push();
                 self.closing = None;
             }
             Moved::Popped(mut gone) => {
@@ -390,15 +387,14 @@ impl PagesView {
     }
 
     fn leave(&mut self, place: Place, depth: usize, cx: &mut Context<Self>) {
-        self.step = self.step.wrapping_add(1);
-        self.motion = None;
+        self.transition.leave();
         self.closing = Some((place, depth));
         if let Some(front) = self.stack.last() {
             front.scroll.refollow();
         }
-        let step = self.step;
+        let step = self.transition.step();
         deck::after_transition(cx, move |view, cx| {
-            if view.step == step {
+            if view.transition.step() == step {
                 view.closing = None;
                 cx.notify();
             }
@@ -861,7 +857,7 @@ impl PagesView {
         let closing = self.closing.as_ref().map(|(place, from)| {
             (
                 self.render_page(place, false, false, cx),
-                deck::exit(self.step, *from, width),
+                self.transition.exit(*from, width),
             )
         });
         if depth == 0 {
@@ -884,7 +880,7 @@ impl PagesView {
                 depth,
                 slide: closing
                     .is_none()
-                    .then(|| deck::slide(self.step, self.motion, depth, width))
+                    .then(|| self.transition.entrance(depth, width))
                     .flatten(),
                 closing,
                 animation_id: ANIMATION,
