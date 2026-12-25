@@ -786,11 +786,20 @@ fn start_page(asks_profile: bool, updated: bool) -> Option<CoreTool> {
     updated.then_some(CoreTool::Updates)
 }
 
-fn takes_settings_window(asks_profile: bool, opened: &Result<bool>) -> bool {
-    asks_profile && matches!(opened, Ok(true))
+fn report_unless_asking(asks_profile: bool, report: Sender<bool>) -> Option<Sender<bool>> {
+    if asks_profile {
+        return Some(report);
+    }
+    let _ = report.send(false);
+    None
+}
+
+fn takes_settings_window(opened: &Result<bool>) -> bool {
+    matches!(opened, Ok(true))
 }
 
 fn open_start_page(asks_profile: bool, report: Sender<bool>) {
+    let report = report_unless_asking(asks_profile, report);
     let resumed = qol_tray::updates::resume_after_restart();
     let Some(page) = start_page(asks_profile, resumed.is_some()) else {
         return;
@@ -800,7 +809,9 @@ fn open_start_page(asks_profile: bool, report: Sender<bool>) {
         announce_host_update(resumed);
     }
     let opened = qol_tray::settings_surface::request_core_tool(page);
-    let _ = report.send(takes_settings_window(asks_profile, &opened));
+    if let Some(report) = report {
+        let _ = report.send(takes_settings_window(&opened));
+    }
     if let Err(error) = opened {
         log::warn!("Failed to open {page:?} at start: {error:#}");
     }
@@ -857,10 +868,11 @@ async fn check_for_updates() -> bool {
 mod tests {
     use super::{
         asks_about_profile, finished_update_available, reconcile_after_launch_pull,
-        run_launch_profile_tasks, start_local_daemons_before_launch_pull, start_page,
-        takes_settings_window, updated_notification_body, CoreTool, ProfileChoice,
+        report_unless_asking, run_launch_profile_tasks, start_local_daemons_before_launch_pull,
+        start_page, takes_settings_window, updated_notification_body, CoreTool, ProfileChoice,
     };
     use qol_tray::plugins::PluginManager;
+    use std::sync::mpsc::TryRecvError;
     use std::sync::Arc;
     use tokio::sync::oneshot;
     use tokio::time::{timeout, Duration};
@@ -903,17 +915,33 @@ mod tests {
     #[test]
     fn only_an_opened_profile_question_takes_the_settings_window() {
         let cases = [
-            (true, Ok(true), true),
-            (true, Ok(false), false),
-            (true, Err(anyhow::anyhow!("no host")), false),
-            (false, Ok(true), false),
+            (Ok(true), true),
+            (Ok(false), false),
+            (Err(anyhow::anyhow!("no host")), false),
         ];
-        for (asks_profile, opened, expected) in cases {
+        for (opened, expected) in cases {
             assert_eq!(
-                takes_settings_window(asks_profile, &opened),
+                takes_settings_window(&opened),
                 expected,
-                "asks_profile: {asks_profile} opened: {opened:?}"
+                "opened: {opened:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_start_that_asks_nothing_reports_before_it_waits_for_settings() {
+        let cases = [(false, Ok(false)), (true, Err(TryRecvError::Empty))];
+        for (asks_profile, expected) in cases {
+            let (report, start_page_took_settings) = std::sync::mpsc::channel();
+
+            let held = report_unless_asking(asks_profile, report);
+
+            assert_eq!(
+                start_page_took_settings.try_recv(),
+                expected,
+                "asks_profile: {asks_profile}"
+            );
+            assert_eq!(held.is_some(), asks_profile);
         }
     }
 
