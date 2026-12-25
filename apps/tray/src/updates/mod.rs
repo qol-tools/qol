@@ -35,6 +35,17 @@ impl std::fmt::Display for IncompatibleUpdate {
 
 impl std::error::Error for IncompatibleUpdate {}
 
+#[derive(Debug)]
+struct InstalledButFailing;
+
+impl std::fmt::Display for InstalledButFailing {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The update was installed, but the new version did not start correctly")
+    }
+}
+
+impl std::error::Error for InstalledButFailing {}
+
 pub(super) const GITHUB_REPO: &str = "qol-tools/qol";
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const NO_CONNECTION: &str = "No connection to GitHub";
@@ -245,6 +256,9 @@ pub(crate) fn github_status_message(status: u16) -> String {
 }
 
 pub(crate) fn plain_update_failure(error: &anyhow::Error) -> String {
+    if error.is::<InstalledButFailing>() {
+        return InstalledButFailing.to_string();
+    }
     if error.is::<IncompatibleUpdate>() {
         return IncompatibleUpdate.to_string();
     }

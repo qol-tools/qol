@@ -24,9 +24,13 @@ pub(super) fn install(
         INSTALL_LIMIT,
     )
     .context("the package could not be installed")?;
-    installation::verify(target, version).context("the package did not replace the tray")?;
+    verify_installed(target, version)?;
     log::info!("[self-update] installed the verified package");
     Ok(())
+}
+
+fn verify_installed(target: &Path, version: Option<&str>) -> Result<()> {
+    installation::verify(target, version).context(crate::updates::InstalledButFailing)
 }
 
 fn unpacked_binary(package: &Path, target: &Path) -> Result<PathBuf> {
@@ -143,5 +147,24 @@ mod tests {
         let file = dir.path().join("update.deb");
         std::fs::write(&file, b"not a package").unwrap();
         assert!(unpacked_binary(&file, Path::new("/usr/bin/qol-tray")).is_err());
+    }
+
+    #[test]
+    fn a_failing_tray_after_the_install_is_not_reported_as_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let installed = dir.path().join("qol-tray");
+        std::fs::write(&installed, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = verify_installed(&installed, Some("1.2.3")).unwrap_err();
+        for error in [
+            error,
+            anyhow::Error::from(crate::updates::IncompatibleUpdate)
+                .context(crate::updates::InstalledButFailing),
+        ] {
+            assert_eq!(
+                crate::updates::plain_update_failure(&error),
+                crate::updates::InstalledButFailing.to_string()
+            );
+        }
     }
 }
