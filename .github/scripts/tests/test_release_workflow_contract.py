@@ -118,6 +118,19 @@ class OwnMachineContractTests(unittest.TestCase):
                 self.assertNotIn("id-token", section)
                 self.assertNotIn("secrets.", section)
 
+    def test_a_kept_folder_gives_an_upload_only_what_this_job_built(self):
+        for key, section in own_machine_jobs().items():
+            with self.subTest(job=key):
+                self.assertNotIn("clean:", section)
+        picking = [(workflow, job, section) for workflow, job, section in every_job() if "debian/*.deb" in section]
+        self.assertEqual(
+            {(workflow, job) for workflow, job, _ in picking},
+            {("live-test.yml", "build"), ("plugin-version.yml", "qol_tray_linux_candidate")},
+        )
+        for workflow, job, section in picking:
+            with self.subTest(workflow=workflow, job=job):
+                self.assertIn("--kind qol-tray-linux", section.split("debian/*.deb", 1)[0])
+
     def test_every_linux_release_build_shares_one_flag_set_and_target(self):
         flags = "RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=lld"
         platform_jobs = [("platform-ci.yml", job) for job in ["check", "release-build"]]

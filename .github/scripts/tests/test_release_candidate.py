@@ -45,6 +45,17 @@ def write_host(root: Path, version: str):
     )
 
 
+def write_tray_workspace(root: Path):
+    (root / "Cargo.toml").write_text('[workspace]\nmembers = ["apps/*"]\n')
+    crate = root / "apps/tray"
+    crate.mkdir(parents=True)
+    (crate / "Cargo.toml").write_text(
+        '[package]\nname = "qol-tray"\n[package.metadata.deb]\nassets = ['
+        '["target/release/qol-tray", "usr/bin/", "755"], '
+        '["target/release/qol-resident-policy", "usr/lib/qol-tray/", "755"]]\n'
+    )
+
+
 class ReleaseTagTests(unittest.TestCase):
     def test_parses_host_and_plugin_tags(self):
         tags = rc.parse_release_tags(
@@ -996,12 +1007,64 @@ class BuildNodeTests(unittest.TestCase):
     def test_compatibility_failure_cannot_attest_a_successful_build(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            write_tray_workspace(root)
             report = root / "report.json"
             results = [subprocess.CompletedProcess([], code) for code in (0, 0, 1)]
             with patch.object(rc.subprocess, "run", side_effect=results):
                 with self.assertRaisesRegex(RuntimeError, "linux_compat.py.*failed"):
                     rc.execute_build(root, "qol-tray-linux", None, None, str(report))
             self.assertEqual(json.loads(report.read_text())["status"], "failed")
+
+
+class KeptBuildFolderTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        write_tray_workspace(self.root)
+        preset = patch.dict("os.environ", {"CARGO_TARGET_DIR": str(self.root / "kept")})
+        preset.start()
+        self.addCleanup(preset.stop)
+        self.built = self.root / "kept" / "x86_64-unknown-linux-gnu"
+        self.report = self.root / "report.json"
+
+    def write(self, name: str, content: str):
+        path = self.built / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+    def build_tray(self, packages: list[str], binaries=("qol-tray", "qol-resident-policy")):
+        def run(command, **_):
+            if command[:2] == ["cargo", "deb"]:
+                for name in [*(f"release/{binary}" for binary in binaries), *(f"debian/{name}" for name in packages)]:
+                    self.write(name, "new")
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(rc.subprocess, "run", side_effect=run):
+            rc.execute_build(self.root, "qol-tray-linux", None, None, str(self.report))
+
+    def test_a_package_of_an_earlier_build_never_reaches_the_upload(self):
+        self.write("debian/qol-tray_1.0.0_amd64.deb", "old")
+
+        self.build_tray(["qol-tray_2.0.0_amd64.deb"])
+
+        uploaded = {path.name: path.read_text() for path in self.built.glob("debian/*.deb")}
+        self.assertEqual(uploaded, {"qol-tray_2.0.0_amd64.deb": "new"})
+
+    def test_the_build_is_refused_unless_it_leaves_exactly_one_package(self):
+        for packages in [[], ["qol-tray_2.0.0_amd64.deb", "qol-tray_2.0.0_arm64.deb"]]:
+            with self.subTest(packages=packages):
+                with self.assertRaisesRegex(RuntimeError, f"left {len(packages)} packages"):
+                    self.build_tray(packages)
+                self.assertEqual(json.loads(self.report.read_text())["status"], "failed")
+
+    def test_a_binary_of_an_earlier_build_is_gone_before_the_next_one(self):
+        self.write("release/qol-tray", "old")
+        self.write("release/qol-resident-policy", "old")
+
+        self.build_tray(["qol-tray_2.0.0_amd64.deb"], binaries=())
+
+        self.assertEqual(list(self.built.glob("release/*")), [])
 
 
 class TargetBuildTests(unittest.TestCase):
@@ -1016,10 +1079,8 @@ class TargetBuildTests(unittest.TestCase):
         write_plugin(self.root, "first", "plugin-first", "1.0.0", ["linux"])
         write_plugin(self.root, "second", "plugin-second", "2.0.0", ["linux"])
         write_plugin(self.root, "third", "plugin-third", "3.0.0", ["linux"])
-        release = self.root / "target" / self.target / "release"
-        release.mkdir(parents=True)
-        for name in ["first", "third"]:
-            (release / f"{name}-package").write_bytes(name.encode())
+        self.release = self.root / "target" / self.target / "release"
+        self.release.mkdir(parents=True)
         font = self.root / rc.GPUI_FONT_LICENSE
         font.parent.mkdir(parents=True)
         font.write_text("OFL")
@@ -1034,10 +1095,13 @@ class TargetBuildTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def build(self):
+    def build(self, made=("first", "third")):
         def execute_build(root, kind, package, target, report_path):
             if package == "second-package":
                 raise RuntimeError("cargo build failed")
+            name = package.removesuffix("-package")
+            if name in made:
+                (self.release / package).write_bytes(name.encode())
 
         with patch.object(rc, "execute_build", side_effect=execute_build) as build, patch.object(
             rc, "uses_gpui", side_effect=lambda root, package, target: package == "first-package"
@@ -1077,6 +1141,14 @@ class TargetBuildTests(unittest.TestCase):
             (self.dist / "plugin-third-v3.0.0" / "plugin-third-linux-x86_64").read_bytes(),
             b"third",
         )
+
+    def test_a_binary_of_an_earlier_build_is_not_staged_for_one_that_makes_none(self):
+        (self.release / "third-package").write_bytes(b"an earlier build")
+
+        self.build(made=("first",))
+
+        self.assertIn("failed=plugin-second-v2.0.0 plugin-third-v3.0.0\n", self.output.read_text())
+        self.assertFalse((self.dist / "plugin-third-v3.0.0" / "plugin-third-linux-x86_64").exists())
 
     def test_more_plugins_than_upload_slots_build_nothing(self):
         with patch.object(rc, "UPLOAD_SLOTS", 2), patch.object(rc, "execute_build") as build:

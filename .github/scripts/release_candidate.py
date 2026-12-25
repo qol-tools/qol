@@ -704,6 +704,24 @@ def attest(
     return statuses
 
 
+def tray_package_dir(root: Path) -> Path:
+    return linux_compat.target_dir(root) / LINUX_TARGET / "debian"
+
+
+def drop_kept_tray_outputs(root: Path) -> None:
+    packages = tray_package_dir(root)
+    if packages.exists():
+        shutil.rmtree(packages)
+    for binary in linux_compat.release_binaries(root, "qol-tray", LINUX_TARGET):
+        binary.unlink(missing_ok=True)
+
+
+def require_one_tray_package(root: Path) -> None:
+    found = sorted(path.name for path in tray_package_dir(root).glob("*.deb"))
+    if len(found) != 1:
+        raise RuntimeError(f"cargo deb left {len(found)} packages, not one: {', '.join(found)}")
+
+
 def execute_build(
     root: Path,
     kind: str,
@@ -728,14 +746,21 @@ def execute_build(
         "commands": commands,
         "next": [],
     }
-    for command in commands:
-        result = subprocess.run(command, cwd=root, check=False)
-        if result.returncode != 0:
-            report["finished_at"] = utc_now()
-            write_json(report_path, report)
-            raise RuntimeError(
-                f"{' '.join(command)} failed with exit code {result.returncode}"
-            )
+    try:
+        if kind == "qol-tray-linux":
+            drop_kept_tray_outputs(root)
+        for command in commands:
+            result = subprocess.run(command, cwd=root, check=False)
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"{' '.join(command)} failed with exit code {result.returncode}"
+                )
+        if kind == "qol-tray-linux":
+            require_one_tray_package(root)
+    except (OSError, RuntimeError, ValueError):
+        report["finished_at"] = utc_now()
+        write_json(report_path, report)
+        raise
     report["finished_at"] = utc_now()
     report["status"] = "pass"
     write_json(report_path, report)
@@ -766,10 +791,14 @@ def uses_gpui(root: Path, package: str, target: str) -> bool:
     return any(line.startswith("qol-gpui v") for line in result.stdout.splitlines())
 
 
+def plugin_binary(root: Path, plugin: dict, target: str) -> Path:
+    return linux_compat.target_dir(root) / target / "release" / f"{plugin['bin_name']}{plugin['ext']}"
+
+
 def stage_plugin_files(root: Path, plugin: dict, target: str, dist_dir: Path) -> Path:
     files = dist_dir / plugin["tag"]
     files.mkdir(parents=True, exist_ok=True)
-    binary = linux_compat.target_dir(root) / target / "release" / f"{plugin['bin_name']}{plugin['ext']}"
+    binary = plugin_binary(root, plugin, target)
     shutil.copy(binary, files / f"{plugin['artifact_name']}{plugin['ext']}")
     if uses_gpui(root, plugin["package"], target):
         shutil.copy(root / GPUI_FONT_LICENSE, files / "IBM-Plex-OFL.txt")
@@ -794,6 +823,7 @@ def build_plugins(
     failed = []
     for plugin in plugins:
         try:
+            plugin_binary(root, plugin, target).unlink(missing_ok=True)
             execute_build(
                 root,
                 "plugin",
