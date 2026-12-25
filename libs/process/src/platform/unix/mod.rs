@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 const WAIT_INTERVAL: Duration = Duration::from_millis(50);
 const WRITER_RELEASE_TIMEOUT: Duration = Duration::from_secs(1);
+const WRITER_RELEASE_RETRY: Duration = Duration::from_millis(10);
 const REAP_DELAY: Duration = Duration::from_millis(10);
 static CANCELLATION_SIGNAL_COUNT: AtomicUsize = AtomicUsize::new(0);
 static CANCELLATION_INSTALL: OnceLock<Result<(), i32>> = OnceLock::new();
@@ -287,7 +288,7 @@ pub(super) fn spawn_released(command: &mut Command) -> io::Result<Child> {
                 if error.kind() == io::ErrorKind::ExecutableFileBusy
                     && Instant::now() < deadline =>
             {
-                std::thread::sleep(WAIT_INTERVAL);
+                std::thread::sleep(WRITER_RELEASE_RETRY);
             }
             spawned => return spawned,
         }
