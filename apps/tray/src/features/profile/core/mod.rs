@@ -1,6 +1,7 @@
 mod bundle;
 mod held_pins;
 mod import;
+mod pin_resolver;
 mod plugins_lock;
 mod storage;
 #[cfg(test)]
