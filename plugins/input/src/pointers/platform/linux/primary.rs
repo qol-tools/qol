@@ -45,7 +45,7 @@ impl Primary {
     pub fn seat(&self) -> Seat {
         Seat {
             pointer: self.pointer,
-            motion: self.motion,
+            motion: self.motion.clone(),
         }
     }
 

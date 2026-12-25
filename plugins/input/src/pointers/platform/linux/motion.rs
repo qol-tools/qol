@@ -5,14 +5,15 @@ use x11rb::protocol::xproto::Window;
 pub(super) const REREAD: Duration = Duration::from_millis(60);
 const SETTLE: Duration = Duration::from_millis(300);
 const ANSWER: Duration = Duration::from_millis(100);
+const LATE_ANSWER: Duration = Duration::from_millis(900);
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Motion {
     since: Instant,
     pub last: Instant,
     pub held: bool,
     over: Option<Window>,
-    left: Option<(Window, Instant)>,
+    left: Vec<(Option<Window>, Instant)>,
 }
 
 impl Motion {
@@ -22,22 +23,24 @@ impl Motion {
             last: now,
             held: false,
             over: None,
-            left: None,
+            left: Vec::new(),
         }
     }
 
     pub fn over(&mut self, outermost: Option<Window>, now: Instant) {
         if self.over != outermost {
-            self.left = self.over.map(|window| (window, now));
+            self.left.retain(|&(_, at)| awaited(at, now));
+            self.left.push((self.over, now));
             self.over = outermost;
         }
     }
 
-    fn touched(&self, outermost: Option<Window>, now: Instant) -> bool {
-        self.over == outermost
-            || self.left.is_some_and(|(window, at)| {
-                Some(window) == outermost && now.duration_since(at) <= ANSWER
-            })
+    fn awaits(&self, outermost: Option<Window>, now: Instant) -> bool {
+        (self.over == outermost && (self.held || awaited(self.last, now)))
+            || self
+                .left
+                .iter()
+                .any(|&(window, at)| window == outermost && awaited(at, now))
     }
 
     pub fn note(&mut self, now: Instant) -> bool {
@@ -77,11 +80,13 @@ impl Seat {
         self.motion.held
             || self.motion.just_moved(now)
             || !seats.iter().any(|seat| {
-                seat.pointer != self.pointer
-                    && seat.motion.touched(self.motion.over, now)
-                    && (seat.motion.held || seat.motion.recent(now))
+                seat.pointer != self.pointer && seat.motion.awaits(self.motion.over, now)
             })
     }
+}
+
+fn awaited(at: Instant, now: Instant) -> bool {
+    now.duration_since(at) <= LATE_ANSWER
 }
 
 #[cfg(test)]
@@ -98,18 +103,22 @@ mod tests {
             Seat { pointer, motion }
         };
         let cases = [
-            ("the other moves here", 1, 990, false),
-            ("the other moves elsewhere", 2, 990, true),
-            ("nobody moves", 1, 500, true),
+            ("the other moves here", 1, 1990, false),
+            ("the other moves elsewhere", 2, 1990, true),
+            ("the window answers late", 1, 1100, false),
+            ("nobody moves", 1, 1099, true),
         ];
         for (case, window, moved, expected) in cases {
             let seats = [seat(2, 1, 0), seat(14, window, moved)];
-            let caused = seats[0].caused_change(&seats, at(1000));
+            let caused = seats[0].caused_change(&seats, at(2000));
             assert_eq!(caused, expected, "case: {case}");
         }
         let mut leaving = [seat(2, 1, 0), seat(14, 1, 900)];
         leaving[1].motion.over(Some(2), at(950));
-        for (now, expected) in [(1000, false), (1100, true)] {
+        leaving[1].motion.over(None, at(1000));
+        leaving[1].motion.over(Some(3), at(1050));
+        for (now, expected) in [(1100, false), (1850, false), (1851, true)] {
+            leaving[1].motion.last = at(now);
             let caused = leaving[0].caused_change(&leaving, at(now));
             assert_eq!(caused, expected, "left at 950, asked at {now}");
         }

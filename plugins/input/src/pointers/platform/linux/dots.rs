@@ -539,7 +539,7 @@ impl Marked {
     fn seat(&self) -> Seat {
         Seat {
             pointer: self.pointer,
-            motion: self.motion,
+            motion: self.motion.clone(),
         }
     }
 
@@ -737,8 +737,8 @@ fn track_all(
         if started || look {
             let mut moving: Vec<(Instant, u16)> = cursors
                 .iter()
-                .map(|cursor| (cursor.pointer, cursor.motion))
-                .chain([(primary.pointer, primary.motion)])
+                .map(|cursor| (cursor.pointer, &cursor.motion))
+                .chain([(primary.pointer, &primary.motion)])
                 .filter(|(_, motion)| motion.just_moved(now))
                 .map(|(pointer, motion)| (motion.last, pointer))
                 .collect();
