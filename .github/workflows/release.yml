@@ -1,5 +1,5 @@
 name: Release Plugin
-run-name: Release ${{ inputs.tag || github.ref_name }}
+run-name: Release ${{ inputs.tag || github.ref_name }} ${{ inputs.os }}
 
 on:
   workflow_dispatch:
@@ -8,6 +8,11 @@ on:
         description: Plugin release tag, for example qol-alt-tab-v0.14.0
         required: true
         type: string
+      os:
+        description: Platform whose files this run releases
+        required: true
+        type: choice
+        options: [linux, macos, windows]
 
 permissions:
   contents: read
@@ -15,13 +20,14 @@ permissions:
   actions: read
 
 concurrency:
-  group: plugin-release-${{ inputs.tag || github.ref_name }}
+  group: plugin-release-${{ inputs.tag || github.ref_name }}-${{ inputs.os }}
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
   RELEASE_REF: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  RELEASE_OS: ${{ inputs.os }}
 
 jobs:
   setup:
@@ -59,6 +65,7 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --sha "$(git rev-parse HEAD)" \
             --tag "${RELEASE_TAG}" \
+            --os "${RELEASE_OS}" \
             --root . \
             --report "${RUNNER_TEMP}/release-verification-report.json"
 
@@ -206,7 +213,8 @@ jobs:
           python trusted/.github/scripts/release_candidate.py require-release-files \
             --root source \
             --tag "${RELEASE_TAG}" \
-            --files release_files
+            --files release_files \
+            --os "${RELEASE_OS}"
 
       - uses: ./trusted/.github/actions/rust-setup
         with:
@@ -229,7 +237,7 @@ jobs:
           ../trusted/target/debug/qol-plugin-registry push \
             --registry "ghcr.io/${GITHUB_REPOSITORY_OWNER}/plugins" \
             --source "https://github.com/${GITHUB_REPOSITORY}" \
-            --tag "${RELEASE_TAG}" --files ../release_files | tee -a "${GITHUB_STEP_SUMMARY}"
+            --tag "${RELEASE_TAG}-${RELEASE_OS}" --files ../release_files | tee -a "${GITHUB_STEP_SUMMARY}"
 
   index:
     name: Refresh plugin index

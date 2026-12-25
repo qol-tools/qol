@@ -1001,7 +1001,14 @@ class ReleaseLaneVerifyTests(LaneCase):
         runs = {"linux": 500, "macos": 501, "windows": 502}
         return [status(self.PLUGIN, platform, runs[platform]) for platform in platforms]
 
-    def verify(self, statuses: list, records: dict | None = None, jobs: list | None = None, sha: str | None = None):
+    def verify(
+        self,
+        statuses: list,
+        records: dict | None = None,
+        jobs: list | None = None,
+        sha: str | None = None,
+        only: str | None = None,
+    ):
         records = records or {platform: self.run_record(platform) for platform in ("linux", "macos", "windows")}
         by_id = {record["id"]: record for record in records.values()}
         attest = [{"name": rc.ATTEST_JOB, "conclusion": "success"}] if jobs is None else jobs
@@ -1010,13 +1017,60 @@ class ReleaseLaneVerifyTests(LaneCase):
             patch.object(rc, "exact_ci_run", side_effect=lambda repo, run_id: by_id[run_id]),
             patch.object(rc, "gh_json", return_value={"jobs": attest}),
         ):
-            return rc.release_lanes(self.REPO, self.root, sha or self.sha, self.tags(self.PLUGIN)[0])
+            return rc.release_lanes(self.REPO, self.root, sha or self.sha, self.tags(self.PLUGIN)[0], only)
 
     def test_each_declared_platform_names_its_own_lane_run(self):
         self.assertEqual(
             self.verify(self.statuses("linux", "macos")),
             [{"os": "linux", "run": 500, "legacy": False}, {"os": "macos", "run": 501, "legacy": False}],
         )
+
+    def test_a_platform_is_verified_without_waiting_for_the_others(self):
+        for platform, run in [("linux", 500), ("macos", 501)]:
+            with self.subTest(platform=platform):
+                self.assertEqual(
+                    self.verify(self.statuses(platform), only=platform),
+                    [{"os": platform, "run": run, "legacy": False}],
+                )
+
+    def test_verify_for_one_platform_names_only_that_lane_run(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "github-output"
+            args = rc.build_parser().parse_args(
+                [
+                    "verify",
+                    "--repo", self.REPO,
+                    "--sha", self.sha,
+                    "--tag", self.PLUGIN,
+                    "--os", "macos",
+                    "--root", str(self.root),
+                    "--github-output", str(output),
+                ]
+            )
+            with (
+                patch.object(rc, "commit_statuses", return_value=self.statuses("macos")),
+                patch.object(rc, "exact_ci_run", return_value=self.run_record("macos")),
+                patch.object(rc, "gh_json", return_value={"jobs": [{"name": rc.ATTEST_JOB, "conclusion": "success"}]}),
+            ):
+                args.handler(args)
+
+            self.assertEqual(
+                output.read_text(),
+                'lanes=[{"os":"macos","run":501,"legacy":false}]\nlegacy=false\n'
+                "linux_run=\nmacos_run=501\nwindows_run=\n",
+            )
+
+    def test_a_platform_release_needs_its_own_attestation(self):
+        failed = [*self.statuses("linux", "macos"), status(self.PLUGIN, "linux", state="failure", at="2026-01-02T00:00:00Z")]
+        cases = [
+            ("no release-candidate attestation for linux", self.statuses("macos"), "linux"),
+            ("attestation for linux is failure", failed, "linux"),
+            ("does not build for windows", self.statuses("linux", "macos", "windows"), "windows"),
+        ]
+        for message, statuses, platform in cases:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(RuntimeError, message):
+                    self.verify(statuses, only=platform)
 
     def test_a_declared_platform_without_an_attestation_releases_nothing(self):
         for have, missing in [(("linux",), "macos"), (("macos", "windows"), "linux")]:
@@ -1072,24 +1126,25 @@ class ReleaseLaneVerifyTests(LaneCase):
         lanes = self.verify([status(self.PLUGIN, None, 77)], {"linux": record}, sha=self.old)
 
         self.assertEqual(lanes, [{"os": "all", "run": 77, "legacy": True}])
+        with self.assertRaisesRegex(RuntimeError, "predates the release lanes"):
+            self.verify([status(self.PLUGIN, None, 77)], {"linux": record}, sha=self.old, only="linux")
 
 
 class LaneOutcomeTests(LaneCase):
-    def test_a_tag_is_ready_once_every_declared_platform_is_attested(self):
+    def test_the_tray_waits_for_every_platforms_attestation(self):
         plugin = [status(self.PLUGIN, "linux"), status(self.PLUGIN, "macos")]
         tray = [status(self.TRAY, platform) for platform in ("linux", "macos", "windows")]
         cases = [
-            ([], ([], False)),
-            (plugin[:1] + tray[:2], ([], False)),
-            (plugin, ([self.PLUGIN], False)),
-            (plugin + tray, ([self.PLUGIN], True)),
-            ([plugin[0], {**plugin[1], "creator": {"login": "someone"}}], ([], False)),
-            (plugin + [status(self.PLUGIN, "macos", state="failure", at="2026-01-02T00:00:00Z")], ([], False)),
+            ([], False),
+            (plugin + tray[:2], False),
+            (tray, True),
+            ([*tray[:2], {**tray[2], "creator": {"login": "someone"}}], False),
+            ([*tray, status(self.TRAY, "macos", state="failure", at="2026-01-02T00:00:00Z")], False),
         ]
         for statuses, expected in cases:
             with self.subTest(statuses=len(statuses)):
                 with patch.object(rc, "commit_statuses", return_value=statuses):
-                    self.assertEqual(rc.ready_releases(self.REPO, self.root, self.sha, self.tags()), expected)
+                    self.assertEqual(rc.tray_ready(self.REPO, self.sha, self.tags()), expected)
 
     def test_a_failed_lane_marks_only_what_it_did_not_attest(self):
         url = f"https://github.com/{self.REPO}/actions/runs/9"

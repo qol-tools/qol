@@ -907,28 +907,31 @@ def fail_attestations(
     return [tag.value for tag in failed]
 
 
-def ready_releases(
-    repo: str, root: Path, sha: str, tags: list[ReleaseTag]
-) -> tuple[list[str], bool]:
+def tray_ready(repo: str, sha: str, tags: list[ReleaseTag]) -> bool:
     statuses = commit_statuses(repo, sha)
-    ready = [
-        tag
+    return any(
+        tag.unit_id == HOST_ID
+        and all(attested(tag, statuses, platform) for platform in platforms.PLATFORMS)
         for tag in tags
-        if all(attested(tag, statuses, platform) for platform in declared_platforms(root, tag))
-    ]
-    plugins = [tag.value for tag in ready if tag.unit_id != HOST_ID]
-    return plugins, any(tag.unit_id == HOST_ID for tag in ready)
+    )
 
 
-def release_lanes(repo: str, root: Path, sha: str, tag: ReleaseTag) -> list[dict]:
+def release_lanes(
+    repo: str, root: Path, sha: str, tag: ReleaseTag, only: str | None = None
+) -> list[dict]:
     statuses = commit_statuses(repo, sha)
     if plugin_version.predates_lanes(root, sha):
+        if only:
+            raise RuntimeError(f"{tag.value} predates the release lanes, so it has no {only} release of its own")
         status = require_attestation(tag, statuses, repo)
         run_id = attestation_run_id(status["target_url"], repo)
         require_candidate_run(exact_ci_run(repo, run_id), run_id, repo)
         return [{"os": "all", "run": run_id, "legacy": True}]
+    declared = declared_platforms(root, tag)
+    if only and only not in declared:
+        raise RuntimeError(f"{tag.value} does not build for {only}")
     lanes = []
-    for platform in declared_platforms(root, tag):
+    for platform in [only] if only else declared:
         status = require_attestation(tag, statuses, repo, platform)
         run_id = attestation_run_id(status["target_url"], repo)
         require_lane_run(exact_ci_run(repo, run_id), run_id, repo, platform, sha)
@@ -1219,9 +1222,9 @@ def ready_command(args: argparse.Namespace) -> None:
     repo = validate_repo(args.repo)
     sha = validate_sha(args.sha)
     tags = parse_release_tags(args.tags)
-    plugins, tray = ready_releases(repo, Path(args.root).resolve(), sha, tags)
-    emit_github_output(args.github_output, {"ready_plugins": " ".join(plugins), "tray_ready": tray})
-    print(f"ready to release: {' '.join(plugins) or 'no plugin'}; qol-tray: {json.dumps(tray)}")
+    tray = tray_ready(repo, sha, tags)
+    emit_github_output(args.github_output, {"tray_ready": tray})
+    print(f"qol-tray ready to release: {json.dumps(tray)}")
 
 
 def verify_command(args: argparse.Namespace) -> None:
@@ -1229,7 +1232,7 @@ def verify_command(args: argparse.Namespace) -> None:
     sha = validate_sha(args.sha)
     tag = parse_release_tags(args.tag)[0]
     started_at = utc_now()
-    lanes = release_lanes(repo, Path(args.root).resolve(), sha, tag)
+    lanes = release_lanes(repo, Path(args.root).resolve(), sha, tag, args.os)
     runs = {platform: lane["run"] for lane in lanes if lane["legacy"] for platform in platforms.PLATFORMS}
     runs.update({lane["os"]: lane["run"] for lane in lanes if not lane["legacy"]})
     legacy = any(lane["legacy"] for lane in lanes)
@@ -1246,7 +1249,7 @@ def verify_command(args: argparse.Namespace) -> None:
         "started_at": started_at,
         "finished_at": utc_now(),
         "status": "pass",
-        "inputs": {"repo": repo, "sha": sha, "tag": tag.value},
+        "inputs": {"repo": repo, "sha": sha, "tag": tag.value, "os": args.os},
         "artifacts": {"lanes": lanes},
         "commands": [],
         "next": ["publish"],
@@ -1353,7 +1356,6 @@ def build_parser() -> argparse.ArgumentParser:
     ready.add_argument("--repo", required=True)
     ready.add_argument("--sha", required=True)
     ready.add_argument("--tags", required=True)
-    ready.add_argument("--root", default=".")
     ready.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     ready.set_defaults(handler=ready_command)
 
@@ -1368,6 +1370,7 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--repo", required=True)
     verify.add_argument("--sha", required=True)
     verify.add_argument("--tag", required=True)
+    verify.add_argument("--os", choices=platforms.PLATFORMS)
     verify.add_argument("--root", default=".")
     verify.add_argument("--report")
     verify.add_argument(

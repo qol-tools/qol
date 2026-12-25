@@ -1584,7 +1584,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         require = named_step(registry, "Require every target", "      ")
         self.assertIn("python trusted/.github/scripts/release_candidate.py require-release-files", require)
         self.assertIn("--root source", require)
-        self.assertNotIn("--os", require)
+        self.assertIn('--os "${RELEASE_OS}"', require)
         self.assertIn("packages: write", registry)
         source = named_step(registry, "Checkout the release source", "      ")
         for contract in ["ref: ${{ env.RELEASE_REF }}", "path: source", "persist-credentials: false"]:
@@ -1608,7 +1608,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         for contract in [
             "set -euo pipefail",
             '--registry "ghcr.io/${GITHUB_REPOSITORY_OWNER}/plugins"',
-            '--tag "${RELEASE_TAG}" --files ../release_files',
+            '--tag "${RELEASE_TAG}-${RELEASE_OS}" --files ../release_files',
         ]:
             with self.subTest(contract=contract):
                 self.assertIn(contract, push)
@@ -1632,9 +1632,24 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         build = named_step(registry, "Build registry tool", "      ")
         self.assertNotIn("token", build)
         lane = workflow_text("release-lane.yml")
-        self.assertIn('gh workflow run release.yml --ref "${tag}" -f tag="${tag}"', lane)
+        self.assertIn('gh workflow run release.yml --ref "${tag}" -f tag="${tag}" -f os="${LANE_OS}"', lane)
         self.assertNotIn("gh workflow run release.yml --ref main", lane)
         self.assertNotIn("gh workflow run release.yml", workflow_text("plugin-version.yml"))
+
+    def test_a_plugin_release_waits_for_no_other_platform(self):
+        dispatch = job_section("release-lane.yml", "dispatch")
+        self.assertIn("needs: [check, attest]", dispatch)
+        self.assertIn("LANE_TAGS: ${{ needs.check.outputs.tags }}", dispatch)
+        self.assertIn('read -r -a tags <<< "${LANE_TAGS}"', dispatch)
+        self.assertNotIn("ready_plugins", workflow_text("release-lane.yml"))
+        release = workflow_text("release.yml")
+        head = release.split("\njobs:\n", 1)[0]
+        self.assertIn("      os:\n", head)
+        self.assertIn("        options: [linux, macos, windows]\n", head)
+        self.assertIn("  group: plugin-release-${{ inputs.tag || github.ref_name }}-${{ inputs.os }}\n", head)
+        self.assertIn("  RELEASE_OS: ${{ inputs.os }}\n", head)
+        verify = named_step(job_section("release.yml", "setup"), "Verify exact release candidate", "      ")
+        self.assertIn('--os "${RELEASE_OS}"', verify)
 
     def test_the_index_verifies_plugin_and_host_provenance(self):
         workflow = (ROOT / ".github/workflows/plugin-index.yml").read_text()

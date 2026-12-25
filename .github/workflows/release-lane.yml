@@ -732,7 +732,6 @@ jobs:
       statuses: write
     outputs:
       machine: ${{ steps.attest.outputs.machine }}
-      ready_plugins: ${{ steps.ready.outputs.ready_plugins }}
       tray_ready: ${{ steps.ready.outputs.tray_ready }}
     env:
       CANDIDATE_SHA: ${{ inputs.candidate_sha }}
@@ -820,14 +819,13 @@ jobs:
           echo "::error::the tags were refused ${attempt} times: ${new_tags[*]}"
           exit 1
 
-      - name: Find the releases every platform has attested
+      - name: Check whether every platform has attested qol-tray
         id: ready
         run: |
           python trusted/.github/scripts/release_candidate.py ready \
             --repo "${GITHUB_REPOSITORY}" \
             --sha "${CANDIDATE_SHA}" \
-            --tags "${RELEASE_TAGS}" \
-            --root source
+            --tags "${RELEASE_TAGS}"
 
       - name: Upload attestation report
         if: always()
@@ -840,12 +838,12 @@ jobs:
 
   dispatch:
     name: Dispatch releases
-    needs: attest
+    needs: [check, attest]
     if: >-
       ${{
         !cancelled() &&
         needs.attest.result == 'success' &&
-        (needs.attest.outputs.ready_plugins != '' || needs.attest.outputs.tray_ready == 'true')
+        (needs.check.outputs.has_plugins == 'true' || needs.attest.outputs.tray_ready == 'true')
       }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -857,14 +855,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          READY_PLUGINS: ${{ needs.attest.outputs.ready_plugins }}
+          LANE_OS: ${{ inputs.os }}
+          LANE_TAGS: ${{ needs.check.outputs.tags }}
           TRAY_READY: ${{ needs.attest.outputs.tray_ready }}
           RELEASE_TAGS: ${{ inputs.tags }}
         run: |
           set -euo pipefail
-          read -r -a tags <<< "${READY_PLUGINS}"
+          read -r -a tags <<< "${LANE_TAGS}"
           for tag in "${tags[@]}"; do
-            gh workflow run release.yml --ref "${tag}" -f tag="${tag}"
+            [[ "${tag}" == qol-tray-v* ]] && continue
+            gh workflow run release.yml --ref "${tag}" -f tag="${tag}" -f os="${LANE_OS}"
           done
           [[ "${TRAY_READY}" == "true" ]] || exit 0
           read -r -a tags <<< "${RELEASE_TAGS}"
