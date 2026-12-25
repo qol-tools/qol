@@ -286,13 +286,13 @@ mod residency {
         })
         .await;
         until(|| {
-            (nearby(&laptop)
+            let desk_listed = nearby(&laptop)
                 .iter()
-                .any(|device| device.peer_id == desk_id)
-                && nearby(&desk)
-                    .iter()
-                    .any(|device| device.peer_id == laptop_id))
-            .then_some(())
+                .any(|device| device.peer_id == desk_id);
+            let laptop_listed = nearby(&desk)
+                .iter()
+                .any(|device| device.peer_id == laptop_id);
+            (desk_listed && laptop_listed).then_some(())
         })
         .await;
         laptop.close().await;
