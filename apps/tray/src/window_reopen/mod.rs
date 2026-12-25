@@ -1,5 +1,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use qol_window_state::{Reopen, WindowStateStore};
@@ -50,7 +51,10 @@ pub(crate) fn discard_reopen_list() {
     }
 }
 
-pub fn reopen_after_restart(plugin_manager: SharedPluginManager) {
+pub fn reopen_after_restart(
+    plugin_manager: SharedPluginManager,
+    start_page_took_settings: Receiver<bool>,
+) {
     if crate::dev_generation::is_shadow() {
         return;
     }
@@ -68,9 +72,26 @@ pub fn reopen_after_restart(plugin_manager: SharedPluginManager) {
                 .as_ref()
                 .is_some_and(|store| open_by_running_owner(store, window, owner_runs))
         };
-        reopen_once_closed(windows, SURVIVOR_GRACE, still_open, |window| {
+        reopen_beside_start_page(windows, start_page_took_settings, still_open, |window| {
             reopen(&plugin_manager, window)
         });
+    });
+}
+
+fn reopen_beside_start_page(
+    windows: Vec<Reopen>,
+    start_page_took_settings: Receiver<bool>,
+    still_open: impl Fn(&Reopen) -> bool + Sync,
+    reopen: impl Fn(Reopen) + Sync,
+) {
+    let (settings, others): (Vec<Reopen>, Vec<Reopen>) = windows
+        .into_iter()
+        .partition(|window| matches!(window, Reopen::Settings { .. }));
+    std::thread::scope(|scope| {
+        scope.spawn(|| reopen_once_closed(others, SURVIVOR_GRACE, &still_open, &reopen));
+        if !start_page_took_settings.recv().unwrap_or(false) {
+            reopen_once_closed(settings, SURVIVOR_GRACE, &still_open, &reopen);
+        }
     });
 }
 

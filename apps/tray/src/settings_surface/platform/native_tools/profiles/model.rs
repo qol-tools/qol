@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 
 use qol_gpui::settings_panel::commit::words;
-use qol_gpui::settings_panel::components::Launch;
+use qol_gpui::settings_panel::components::{Launch, SettingsAnswer, SettingsQuestion};
 use qol_gpui::settings_panel::SettingsValueTone;
 use serde_json::Value as Json;
 
 use super::super::updates::model::long_age;
 use super::data::{
-    Backup, Conflict, GitHubConnect, Health, Profile, Review, Side, Snapshot, SyncStatus,
+    Backup, Conflict, GitHubConnect, Health, Profile, ProfileChoice, Review, Side, Snapshot,
+    SyncStatus,
 };
 
 const MAX_SHOWN_CHARS: usize = 40;
@@ -22,6 +23,53 @@ pub(super) enum Level {
     Profiles,
     Backups,
     Review,
+    Choice,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChoiceAnswer {
+    Existing,
+    Fresh,
+}
+
+pub(super) fn profile_question() -> SettingsQuestion<ChoiceAnswer> {
+    SettingsQuestion::new(
+        "your profile",
+        "how this computer gets its settings and plugins",
+    )
+    .answer(SettingsAnswer::new(
+        ChoiceAnswer::Existing,
+        "Use my existing profile",
+        "Sign in to GitHub, pick your profile and install its plugins",
+        "sign in",
+    ))
+    .answer(SettingsAnswer::new(
+        ChoiceAnswer::Fresh,
+        "Start fresh",
+        "Keep what this computer has. You can sign in later on this page.",
+        "start",
+    ))
+}
+
+pub(super) fn card_to_raise(sync: &SyncStatus, level: Level, raised: &[Level]) -> Option<Level> {
+    if level != Level::Main {
+        return None;
+    }
+    let card = match sync.github_connect {
+        GitHubConnect::Choosing => Level::Profiles,
+        GitHubConnect::Idle | GitHubConnect::Failed { .. }
+            if sync.profile_choice != ProfileChoice::Made =>
+        {
+            Level::Choice
+        }
+        GitHubConnect::Idle
+        | GitHubConnect::Failed { .. }
+        | GitHubConnect::Waiting { .. }
+        | GitHubConnect::Connecting
+        | GitHubConnect::Installing
+        | GitHubConnect::Incomplete { .. } => return None,
+    };
+    (!raised.contains(&card)).then_some(card)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +85,7 @@ pub(super) enum Action {
         push_on_change: bool,
     },
     Disconnect,
+    InstallPlugins,
     OpenReview,
     Pick(usize),
     Resolve,
@@ -249,10 +298,16 @@ pub(super) fn main_rows(page: &Page<'_>) -> Vec<Row> {
 pub(super) fn profile_rows(page: &Page<'_>) -> Vec<Row> {
     let profiles = &page.snapshot.profiles;
     let arts = letter_arts(profiles);
-    let mut rows = vec![Row::header("profiles", "one set of settings each")];
+    let choosing = page.snapshot.sync.github_connect == GitHubConnect::Choosing;
+    let colophon = if choosing {
+        "pick the one this computer runs with"
+    } else {
+        "one set of settings each"
+    };
+    let mut rows = vec![Row::header("profiles", colophon)];
     for (profile, art) in profiles.iter().zip(arts) {
         let plugins = plugins_text(profile.plugins);
-        let row = if profile.active {
+        let row = if profile.active && !choosing {
             Row::new(&profile.name, plugins, None)
         } else {
             Row::new(
@@ -264,13 +319,16 @@ pub(super) fn profile_rows(page: &Page<'_>) -> Vec<Row> {
             .when_selected()
         };
         rows.push(row.value(Value::Choice {
-            word: if profile.active {
+            word: if profile.active && !choosing {
                 "in use here".to_string()
             } else {
                 String::new()
             },
             art,
         }));
+    }
+    if choosing {
+        return rows;
     }
     let active = profiles
         .iter()
@@ -359,6 +417,32 @@ fn status_row(sync: &SyncStatus, syncing: bool, now: i64) -> Row {
                 None,
             )
             .spinner()
+        }
+        GitHubConnect::Choosing => {
+            return Row::new(
+                "Signed in",
+                "Pick the profile this computer runs with",
+                Some(Action::OpenProfiles),
+            )
+            .dot(Dot::Warning)
+            .chip("pick")
+        }
+        GitHubConnect::Installing => {
+            return Row::new(
+                "Installing plugins",
+                "Adding the plugins from your profile",
+                None,
+            )
+            .spinner()
+        }
+        GitHubConnect::Incomplete { message } => {
+            return Row::new(
+                "Some plugins are missing",
+                message.clone(),
+                Some(Action::InstallPlugins),
+            )
+            .dot(Dot::Danger)
+            .chip("retry")
         }
         GitHubConnect::Idle | GitHubConnect::Failed { .. } => {}
     }
@@ -728,6 +812,7 @@ mod tests {
             conflict_count: 0,
             latest_backup_file: Some("20260811-103430-conflict.json".to_string()),
             github_connect: GitHubConnect::Idle,
+            profile_choice: ProfileChoice::Made,
         }
     }
 
@@ -759,6 +844,114 @@ mod tests {
 
     fn labels(rows: &[Row]) -> Vec<&str> {
         rows.iter().map(|row| row.label.as_str()).collect()
+    }
+
+    fn unchosen(connect: GitHubConnect) -> SyncStatus {
+        SyncStatus {
+            github_connect: connect,
+            profile_choice: ProfileChoice::Unasked,
+            ..sync(false, Health::NotConfigured)
+        }
+    }
+
+    #[test]
+    fn the_profile_card_is_raised_until_a_choice_is_made() {
+        let failed = || GitHubConnect::Failed {
+            message: "no".to_string(),
+        };
+        for choice in [ProfileChoice::Unasked, ProfileChoice::Unanswered] {
+            for connect in [GitHubConnect::Idle, failed()] {
+                let sync = SyncStatus {
+                    profile_choice: choice,
+                    ..unchosen(connect.clone())
+                };
+                assert_eq!(
+                    card_to_raise(&sync, Level::Main, &[]),
+                    Some(Level::Choice),
+                    "choice: {choice:?} connect: {connect:?}"
+                );
+                assert_eq!(card_to_raise(&sync, Level::Main, &[Level::Choice]), None);
+                assert_eq!(card_to_raise(&sync, Level::Backups, &[]), None);
+            }
+        }
+        let made = SyncStatus {
+            profile_choice: ProfileChoice::Made,
+            ..unchosen(GitHubConnect::Idle)
+        };
+        assert_eq!(card_to_raise(&made, Level::Main, &[]), None);
+        let waiting = unchosen(GitHubConnect::Connecting);
+        assert_eq!(card_to_raise(&waiting, Level::Main, &[]), None);
+    }
+
+    #[test]
+    fn a_sign_in_with_several_profiles_raises_the_pick_card() {
+        let sync = SyncStatus {
+            github_connect: GitHubConnect::Choosing,
+            ..sync(true, Health::Healthy)
+        };
+
+        assert_eq!(
+            card_to_raise(&sync, Level::Main, &[Level::Choice]),
+            Some(Level::Profiles)
+        );
+        assert_eq!(card_to_raise(&sync, Level::Main, &[Level::Profiles]), None);
+    }
+
+    #[test]
+    fn a_pick_offers_every_profile_and_no_new_one() {
+        let mut snapshot = snapshot(true);
+        snapshot.sync.github_connect = GitHubConnect::Choosing;
+        let rows = profile_rows(&page(&snapshot));
+
+        assert_eq!(labels(&rows), ["profiles", "default", "work"]);
+        assert_eq!(rows[0].detail, "pick the one this computer runs with");
+        assert_eq!(rows[1].action, Some(Action::Use("default".to_string())));
+        assert_eq!(rows[2].action, Some(Action::Use("work".to_string())));
+    }
+
+    #[test]
+    fn the_sync_row_follows_the_profile_setup() {
+        let cases = [
+            (
+                GitHubConnect::Choosing,
+                "Signed in",
+                Some(Action::OpenProfiles),
+                Some("pick"),
+            ),
+            (GitHubConnect::Installing, "Installing plugins", None, None),
+            (
+                GitHubConnect::Incomplete {
+                    message: "Not installed: plugin-a".to_string(),
+                },
+                "Some plugins are missing",
+                Some(Action::InstallPlugins),
+                Some("retry"),
+            ),
+        ];
+        for (connect, label, action, verb) in cases {
+            let sync = SyncStatus {
+                github_connect: connect.clone(),
+                ..sync(true, Health::Healthy)
+            };
+            let row = status_row(&sync, false, 0);
+            assert_eq!(row.label, label, "connect: {connect:?}");
+            assert_eq!(row.action, action, "connect: {connect:?}");
+            assert_eq!(row.verb, verb, "connect: {connect:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_question_offers_the_existing_profile_first() {
+        let question = profile_question();
+
+        assert_eq!(question.title().as_ref(), "your profile");
+        assert_eq!(question.selected(), Some(ChoiceAnswer::Existing));
+        let answers: Vec<_> = question
+            .answers()
+            .iter()
+            .map(|answer| answer.label.as_ref())
+            .collect();
+        assert_eq!(answers, ["Use my existing profile", "Start fresh"]);
     }
 
     #[test]

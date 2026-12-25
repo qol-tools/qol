@@ -145,3 +145,62 @@ fn a_survivor_is_dropped_once_the_grace_runs_out() {
 
     assert!(reopened.is_empty());
 }
+
+#[test]
+fn a_settings_window_is_dropped_only_when_the_start_page_took_its_place() {
+    let windows = [
+        settings("__core-updates"),
+        cli_sessions(),
+        settings("other"),
+    ];
+    let everything = vec![
+        cli_sessions(),
+        settings("__core-updates"),
+        settings("other"),
+    ];
+    let cases = [
+        (Some(true), vec![cli_sessions()]),
+        (Some(false), everything.clone()),
+        (None, everything),
+    ];
+    for (reported, expected) in cases {
+        let (sender, start_page_took_settings) = std::sync::mpsc::channel();
+        if let Some(took) = reported {
+            sender.send(took).unwrap();
+        }
+        drop(sender);
+        let reopened = std::sync::Mutex::new(Vec::new());
+
+        reopen_beside_start_page(
+            windows.to_vec(),
+            start_page_took_settings,
+            |_| false,
+            |window| reopened.lock().unwrap().push(window),
+        );
+
+        let mut reopened = reopened.into_inner().unwrap();
+        reopened.sort_by_key(|window| matches!(window, Reopen::Settings { .. }));
+        assert_eq!(reopened, expected, "reported: {reported:?}");
+    }
+}
+
+#[test]
+fn a_settings_window_waiting_for_the_start_page_holds_back_no_other_window() {
+    let (report, start_page_took_settings) = std::sync::mpsc::channel();
+    let (reopened, order) = std::sync::mpsc::channel();
+    let windows = vec![settings("__core-updates"), cli_sessions()];
+    let reopening = std::thread::spawn(move || {
+        reopen_beside_start_page(
+            windows,
+            start_page_took_settings,
+            |_| false,
+            |window| reopened.send(window).unwrap(),
+        )
+    });
+    let next = || order.recv_timeout(Duration::from_secs(5));
+
+    assert_eq!(next(), Ok(cli_sessions()));
+    report.send(false).unwrap();
+    assert_eq!(next(), Ok(settings("__core-updates")));
+    reopening.join().unwrap();
+}

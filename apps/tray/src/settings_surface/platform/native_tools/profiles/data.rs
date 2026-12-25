@@ -7,6 +7,8 @@ use qol_runtime::local_http::Method;
 use serde::{Deserialize, Serialize};
 
 use super::super::data::{request_json, request_text, REQUEST_TIMEOUT};
+pub(super) use crate::features::profile::choice::ProfileChoice;
+pub(super) use crate::features::profile::sync::GitHubConnectState as GitHubConnect;
 
 const SYNC_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -52,20 +54,7 @@ pub(super) struct SyncStatus {
     #[serde(default)]
     pub(super) latest_backup_file: Option<String>,
     pub(super) github_connect: GitHubConnect,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub(super) enum GitHubConnect {
-    Idle,
-    Waiting {
-        user_code: String,
-        verification_uri: String,
-    },
-    Connecting,
-    Failed {
-        message: String,
-    },
+    pub(super) profile_choice: ProfileChoice,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -181,6 +170,28 @@ pub(super) fn use_profile(name: &str) -> anyhow::Result<()> {
         "/api/core/config",
         Some(&body),
         REQUEST_TIMEOUT,
+    )
+    .map(drop)
+}
+
+pub(super) fn record_choice(made: bool) -> anyhow::Result<()> {
+    let body = serde_json::json!({ "made": made }).to_string();
+    request_text(
+        Method::Post,
+        qol_conventions::api_routes::PROFILE_CHOICE,
+        Some(&body),
+        REQUEST_TIMEOUT,
+    )
+    .map(drop)
+}
+
+pub(super) fn adopt(profile: Option<&str>) -> anyhow::Result<()> {
+    let body = serde_json::json!({ "profile": profile }).to_string();
+    request_text(
+        Method::Post,
+        qol_conventions::api_routes::PROFILE_ADOPT,
+        Some(&body),
+        SYNC_TIMEOUT,
     )
     .map(drop)
 }

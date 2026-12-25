@@ -2,18 +2,30 @@ schema_version = 1
 title = "Shot"
 description = "Audio and video capture defaults for screen recordings."
 
-[section.audio]
-label = "Audio"
-description = "Audio inputs and device sources used during recording."
+[section.recording]
+label = "Recording"
+description = "What screen recordings hold and how they are saved."
 actions = ["record"]
 
 [field.audio_enabled]
 type = "boolean"
 config_key = "audio.enabled"
-label = "Enable audio"
+label = "Record audio"
 description = "Record sound along with the screen."
-section = "audio"
+section = "recording"
 default = true
+
+[field.video_page]
+type = "page"
+label = "Video"
+description = "Quality, encoding speed, frame rate and file format."
+section = "recording"
+
+[section.audio]
+label = "Sources"
+description = "Audio inputs and device sources used during recording."
+actions = ["record"]
+page = "audio_enabled"
 
 [field.audio_inputs]
 type = "string_array"
@@ -94,9 +106,10 @@ lookup_label = "apps"
 card_description = "Apps recordings always capture."
 
 [section.video]
-label = "Video"
+label = "Encoding"
 description = "Encoding defaults for the recording output."
 actions = ["record"]
+page = "video_page"
 
 [field.video_crf]
 type = "number"
@@ -213,8 +226,15 @@ copy_path = "Copy path"
 copy_image = "copy-image"
 copy_path = "copy-path"
 
-[section.editor_keys]
+[field.editor_keys_page]
+type = "page"
 label = "Editor keys"
+description = "The keys the screenshot editor answers."
+section = "shortcuts"
+
+[section.editor_keys]
+label = "Keys"
+page = "editor_keys_page"
 description = "The keys the screenshot editor answers. The key bar at the bottom of the editor shows the keys chosen here."
 actions = ["screenshot"]
 

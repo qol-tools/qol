@@ -1,3 +1,4 @@
+mod animations;
 mod app;
 mod cli;
 mod config;

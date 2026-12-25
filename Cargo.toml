@@ -18,6 +18,7 @@ qol-audio = { path = "libs/audio" }
 qol-build-identity = { path = "libs/build-identity" }
 qol-bluetooth-control = { path = "libs/bluetooth-control" }
 qol-cinnamon = { path = "libs/cinnamon" }
+qol-clipboard-owner = { path = "libs/clipboard-owner" }
 qol-color = { path = "libs/color" }
 qol-config = { path = "libs/config" }
 qol-connection-health = { path = "libs/connection-health" }

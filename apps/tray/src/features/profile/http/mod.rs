@@ -35,6 +35,8 @@ where
         .route("/config/import", post(import_export::import_config))
         .route("/profiles", get(profiles::list_profiles))
         .route("/profiles", post(profiles::create_profile))
+        .route("/profiles/choice", post(profiles::record_choice))
+        .route("/profiles/adopt", post(profiles::adopt_profile))
         .route("/sync/auto", post(sync::set_auto_sync))
         .route("/sync/providers", get(sync::get_sync_providers))
         .route("/sync/status", get(sync::get_sync_status))
@@ -64,45 +66,6 @@ fn parse_json_body<T: DeserializeOwned>(body: Bytes) -> Result<T, Box<Response>>
         return Err(Box::new(config_too_large_response()));
     }
     serde_json::from_slice(&body).map_err(|_| Box::new(invalid_json_response()))
-}
-
-fn reload_after_profile_apply(state: &ProfileHttpState) {
-    materialize_loaded_plugin_configs(state);
-    let mut manager = state.plugin_manager.lock();
-    if let Err(error) = manager.reload_plugins_if_changed() {
-        log::error!("Failed to reload plugins: {}", error);
-    }
-    drop(manager);
-    state
-        .daemon
-        .config
-        .config_changed(crate::daemon::ConfigKind::Profile);
-    state.daemon.events.send_plugins_changed();
-}
-
-fn materialize_loaded_plugin_configs(state: &ProfileHttpState) {
-    let plugins = state
-        .plugin_manager
-        .lock()
-        .plugins()
-        .map(|plugin| (plugin.id.to_string(), plugin.manifest.clone()))
-        .collect::<Vec<_>>();
-    let manager = match crate::plugins::PluginConfigManager::new() {
-        Ok(manager) => manager,
-        Err(error) => {
-            log::error!("Failed to initialize plugin config manager: {error:#}");
-            return;
-        }
-    };
-    let mut count = 0;
-    for (plugin_id, manifest) in plugins {
-        if let Err(error) = manager.materialize_runtime_config_for_manifest(&plugin_id, &manifest) {
-            log::error!("Failed to materialize runtime config for {plugin_id}: {error:#}");
-            continue;
-        }
-        count += 1;
-    }
-    log::info!("Materialized runtime config for {count} loaded plugin(s)");
 }
 
 fn invalid_json_response() -> Response {

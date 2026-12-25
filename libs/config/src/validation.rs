@@ -184,11 +184,21 @@ fn validate_page_fields(spec: &ConfigSpec, errors: &mut Vec<ValidationError>) {
             continue;
         };
         let path = format!("section.{id}.page");
-        match spec.fields.get(page).map(|field| field.kind) {
-            Some(FieldKind::Page) => {}
+        match spec
+            .fields
+            .get(page)
+            .map(|field| (field.kind, field.hidden))
+        {
+            Some((FieldKind::Page | FieldKind::Boolean, Some(true))) => {
+                errors.push(ValidationError::new(
+                    path,
+                    format!("`{page}` is hidden, so no row opens the page"),
+                ))
+            }
+            Some((FieldKind::Page | FieldKind::Boolean, _)) => {}
             Some(_) => errors.push(ValidationError::new(
                 path,
-                format!("`{page}` must be a page field"),
+                format!("`{page}` must be a page or boolean field"),
             )),
             None => errors.push(ValidationError::new(
                 path,
@@ -197,25 +207,43 @@ fn validate_page_fields(spec: &ConfigSpec, errors: &mut Vec<ValidationError>) {
         }
     }
     for (id, field) in &spec.fields {
-        if field.kind != FieldKind::Page {
-            continue;
-        }
         let named = spec
             .sections
             .values()
             .any(|section| section.page.as_deref() == Some(id.as_str()));
-        if !named {
+        if field.kind == FieldKind::Page && !named {
             errors.push(ValidationError::new(
                 format!("field.{id}"),
                 "page field is not named by any section's page",
             ));
         }
-        if page_sits_on_itself(spec, id) {
+        if named && page_sits_on_itself(spec, id) {
             errors.push(ValidationError::new(
                 format!("field.{id}.section"),
-                "a page field cannot sit in a section that is drawn on its own page",
+                "a field that opens a page cannot sit in a section drawn on its own page",
             ));
         }
+    }
+    validate_toggle_page_rows(spec, errors);
+}
+
+fn validate_toggle_page_rows(spec: &ConfigSpec, errors: &mut Vec<ValidationError>) {
+    for (id, field) in &spec.fields {
+        let Some(show_when) = field.show_when.as_ref() else {
+            continue;
+        };
+        let page = field
+            .section
+            .as_deref()
+            .and_then(|section| spec.sections.get(section))
+            .and_then(|section| section.page.as_deref());
+        if page != Some(show_when.field.as_str()) {
+            continue;
+        }
+        errors.push(ValidationError::new(
+            format!("field.{id}.show_when"),
+            "the switch that opens a page cannot hide the rows on it",
+        ));
     }
 }
 
@@ -1979,11 +2007,66 @@ section = "adapter"
         );
     }
 
+    const TOGGLE_PAGE_CONTRACT: &str = r#"
+schema_version = 1
+
+[section.main]
+label = "Cursor"
+
+[section.options]
+label = "Options"
+page = "grow"
+
+[field.grow]
+type = "boolean"
+default = true
+section = "main"
+
+[field.scale]
+type = "number"
+default = 4
+section = "options"
+"#;
+
     #[test]
-    fn a_section_page_must_name_a_page_field() {
+    fn a_boolean_opens_a_page_and_keeps_its_stored_value() {
+        assert!(validate_contract(TOGGLE_PAGE_CONTRACT).is_empty());
+        let spec = parse_spec_str(TOGGLE_PAGE_CONTRACT).unwrap();
+        assert!(spec.field("grow").unwrap().has_stored_value());
+    }
+
+    #[test]
+    fn a_toggle_page_contract_that_loses_its_rows_is_refused() {
+        for (old, new, path, message) in [
+            (
+                "section = \"options\"\n",
+                "section = \"options\"\n\n[field.scale.show_when]\nfield = \"grow\"\nequals = true\n",
+                "field.scale.show_when",
+                "cannot hide the rows",
+            ),
+            (
+                "section = \"main\"",
+                "section = \"options\"",
+                "field.grow.section",
+                "its own page",
+            ),
+            (
+                "section = \"main\"",
+                "section = \"main\"\nhidden = true",
+                "section.options.page",
+                "no row opens the page",
+            ),
+        ] {
+            let errors = validate_contract(&TOGGLE_PAGE_CONTRACT.replace(old, new));
+            assert_has_error(&errors, path, message);
+        }
+    }
+
+    #[test]
+    fn a_section_page_must_name_a_page_or_boolean_field() {
         for (page, message) in [
             ("missing", "names undeclared field `missing`"),
-            ("name", "`name` must be a page field"),
+            ("name", "`name` must be a page or boolean field"),
         ] {
             let errors = validate_contract(&PAGE_CONTRACT.replace(
                 "\"bluetooth_page\"\n\n[section.bluetooth]",

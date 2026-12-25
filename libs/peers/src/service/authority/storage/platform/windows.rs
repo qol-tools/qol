@@ -50,6 +50,17 @@ impl Store {
         Self::acquire(root, false)
     }
 
+    pub fn publish(self, root: &Path) -> Result<Self, AuthorityError> {
+        let staging = self.canonical_root.clone();
+        drop(self);
+        qol_fs::rename_noreplace(&staging, root).map_err(publish_error)?;
+        Self::open(root).inspect_err(|error| {
+            if !matches!(error, AuthorityError::WriterBusy) {
+                let _ = fs::remove_dir_all(root);
+            }
+        })
+    }
+
     fn acquire(root: &Path, create: bool) -> Result<Self, AuthorityError> {
         let root: PathBuf = root.components().collect();
         let directory = open(&root, READ_CONTROL | FILE_READ_ATTRIBUTES)?;
@@ -245,6 +256,13 @@ fn read_exact_at(
         offset += read as u64;
     }
     Ok(())
+}
+
+fn publish_error(error: io::Error) -> AuthorityError {
+    if error.kind() == io::ErrorKind::AlreadyExists {
+        return AuthorityError::AlreadyExists;
+    }
+    io_error(error)
 }
 
 fn io_error(error: io::Error) -> AuthorityError {

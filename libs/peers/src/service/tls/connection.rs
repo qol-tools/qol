@@ -2,10 +2,10 @@ use std::{
     io,
     pin::Pin,
     task::{Context, Poll},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
 use tokio_rustls::TlsStream;
 
 use crate::{
@@ -48,6 +48,20 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PeerConnection<S> {
 
     pub fn session_kind(&self) -> SessionKind {
         self.kind
+    }
+
+    pub(in crate::service) async fn refused_as_unlinked(&mut self) -> bool {
+        let mut byte = [0; 1];
+        let _ = tokio::time::timeout(Duration::from_secs(1), self.stream.read(&mut byte)).await;
+        let TlsStream::Client(stream) = &mut self.stream else {
+            return false;
+        };
+        matches!(
+            stream.get_mut().1.process_new_packets(),
+            Err(rustls::Error::AlertReceived(
+                rustls::AlertDescription::CertificateRevoked
+            ))
+        )
     }
 
     pub(super) fn from_verified_stream(

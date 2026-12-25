@@ -144,6 +144,7 @@ impl SyncService {
 
     pub async fn disconnect(&self) -> Result<SyncActionResult> {
         let _operation = self.operation_lock.lock().await;
+        crate::features::profile::choice::record_made()?;
         clear_sync_target()?;
         let repo_path = crate::paths::profile_dir()?;
         let lock_path = SyncPaths::new(repo_path.clone()).lock_path();

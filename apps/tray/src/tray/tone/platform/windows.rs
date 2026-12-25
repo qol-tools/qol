@@ -11,6 +11,7 @@ pub(crate) fn current() -> PanelLook {
                 .flatten(),
         ),
         update_accent: None,
+        margin: 0,
     }
 }
 

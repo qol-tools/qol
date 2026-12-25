@@ -139,9 +139,16 @@ from_mods = "string_array"
 to_mods = "string_array"
 global = "boolean"
 
+[field.modifier_keys_page]
+type = "page"
+label = "Modifier keys"
+description = "What Caps Lock, Control and the other modifiers do."
+section = "rules"
+
 [section.modifier_keys]
 label = "Modifier keys"
 description = "Choose what each modifier key does."
+page = "modifier_keys_page"
 
 [field.modifier_caps_lock]
 type = "select"

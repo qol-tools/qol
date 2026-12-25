@@ -63,6 +63,24 @@ async fn simultaneous_real_tls_dials_converge_and_discovery_removal_does_not_dis
 }
 
 #[tokio::test]
+async fn a_session_device_that_stops_is_unlinked_by_the_device_it_was_connected_to() {
+    let (left, right) = linked();
+    let right_id = right.local_pin().unwrap().peer_id();
+    let mut a = Fixture::start(left.clone());
+    let mut b = Fixture::start(right.clone());
+    a.port().await;
+    let port = b.port().await;
+    a.events.send(hint(right_id, port)).await.unwrap();
+    a.wait(|view| view.sessions.len() == 1).await;
+    b.wait(|view| view.sessions.len() == 1).await;
+    a.stop().await;
+    b.wait(|view| view.sessions.is_empty()).await;
+    assert!(left.projection().unwrap().peers.is_empty());
+    assert!(right.projection().unwrap().peers.is_empty());
+    b.stop().await;
+}
+
+#[tokio::test]
 async fn authority_fault_closes_real_tls_sessions_and_preserves_the_authority() {
     let (left, right) = linked();
     let right_id = right.local_pin().unwrap().peer_id();

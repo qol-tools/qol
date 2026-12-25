@@ -97,6 +97,7 @@ mod exit_restore_tests {
 
     use super::theme_session;
     use super::ENV_LOCK;
+    use crate::animations::{self, Switch};
     use crate::session::restore_exit_when;
 
     const SCHEMA: &str = "org.gnome.desktop.interface";
@@ -122,7 +123,10 @@ mod exit_restore_tests {
             let log = self.root.join("gsettings.log");
             std::fs::write(
                 &path,
-                format!("#!/bin/sh\necho \"$@\" >> \"{}\"\nexit 0\n", log.display()),
+                format!(
+                    "#!/bin/sh\necho \"$@\" >> \"{}\"\n[ \"$1\" = get ] && echo true\nexit 0\n",
+                    log.display()
+                ),
             )
             .expect("write fake gsettings");
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
@@ -186,6 +190,36 @@ mod exit_restore_tests {
                 "a portable exit marks the baseline snapshot clean"
             );
         });
+    }
+
+    #[test]
+    fn only_a_portable_exit_returns_the_animation_baseline() {
+        let switch = Switch {
+            group: SCHEMA,
+            name: "enable-animations",
+            off: "false",
+        };
+        let cases = [
+            (true, format!("set {SCHEMA} enable-animations true\n")),
+            (false, String::new()),
+        ];
+        for (restores_host, expected) in cases {
+            let sandbox = Sandbox::new(&format!("animations-{restores_host}"));
+            sandbox.fake_gsettings();
+            sandbox.with_env(|| {
+                let log = sandbox.root.join("gsettings.log");
+                animations::silence::<animations::Platform>(&animations::store(), switch).unwrap();
+                std::fs::remove_file(&log).unwrap();
+
+                restore_exit_when(restores_host);
+
+                assert_eq!(
+                    std::fs::read_to_string(&log).unwrap_or_default(),
+                    expected,
+                    "restores_host={restores_host}"
+                );
+            });
+        }
     }
 
     #[test]

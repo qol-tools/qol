@@ -16,6 +16,7 @@ pub(crate) fn current() -> PanelLook {
     PanelLook {
         tone,
         update_accent: Some(badge_red(tone)),
+        margin: 0,
     }
 }
 

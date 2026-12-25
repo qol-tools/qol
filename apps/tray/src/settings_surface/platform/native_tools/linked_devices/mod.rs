@@ -8,8 +8,7 @@ use std::rc::Rc;
 
 pub(super) fn factory() -> CustomPanelFactory {
     Rc::new(|context, cx| {
-        let view =
-            cx.new(|cx| view::LinkedDevicesView::new(context.on_back, context.dismisser, cx));
+        let view = cx.new(|cx| view::LinkedDevicesView::new(context.on_back, context.notify, cx));
         CustomPanelView::new(view, context.on_change, cx)
     })
 }

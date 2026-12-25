@@ -25,6 +25,7 @@ sha2.workspace = true
 workspace-hack.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+qol-clipboard-owner.workspace = true
 x11rb = { workspace = true, features = ["xfixes"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

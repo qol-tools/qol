@@ -1,5 +1,5 @@
 use super::import::{
-    normalize_and_validate_imported_plugin_configs, project_plugin_configs_to_dir,
+    missing_plugins, normalize_and_validate_imported_plugin_configs, project_plugin_configs_to_dir,
     remove_live_plugin_configs_missing_from_profile,
 };
 use super::plugins_lock::build_plugins_lock;
@@ -13,7 +13,7 @@ use crate::plugins::manifest::{Capabilities, MenuConfig, PluginInfo};
 use crate::plugins::{Plugin, PluginId, PluginManifest, PluginSource, PluginUid};
 use qol_platform::Os;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -141,6 +141,26 @@ fn test_lock_entry(id: &str, uid: &str) -> PluginLockEntry {
         version: "1.0.0".to_string(),
         platforms: None,
     }
+}
+
+#[test]
+fn only_plugins_this_computer_lacks_are_installed_from_the_profile() {
+    let tmp = TempDir::new().unwrap();
+    let plugins_dir = tmp.path().join("plugins");
+    fs::create_dir_all(plugins_dir.join("plugin-on-disk")).unwrap();
+    let lock = vec![
+        test_lock_entry("plugin-loaded", "u-loaded"),
+        test_lock_entry("plugin-on-disk", "u-on-disk"),
+        test_lock_entry("plugin-absent", "u-absent"),
+    ];
+    let loaded = HashSet::from(["plugin-loaded".to_string()]);
+
+    let missing: Vec<String> = missing_plugins(&plugins_dir, &lock, &loaded)
+        .into_iter()
+        .map(|entry| entry.id)
+        .collect();
+
+    assert_eq!(missing, vec!["plugin-absent".to_string()]);
 }
 
 #[test]
@@ -405,7 +425,7 @@ fn profile_export_bundle_serializes_flat_hotkeys_and_shortcuts() {
 }
 
 #[test]
-fn build_plugins_lock_preserves_unsupported_entries_and_resolves_repo_sources() {
+fn build_plugins_lock_keeps_missing_entries_and_resolves_repo_sources() {
     let existing = PluginsLock {
         version: CURRENT_PROFILE_VERSION,
         plugins: vec![
@@ -457,6 +477,7 @@ fn build_plugins_lock_preserves_unsupported_entries_and_resolves_repo_sources() 
             "plugin-default",
             "plugin-dev",
             "plugin-existing",
+            "plugin-missing",
             "plugin-unsupported",
         ]
     );
@@ -479,10 +500,53 @@ fn build_plugins_lock_preserves_unsupported_entries_and_resolves_repo_sources() 
     assert_eq!(version_for(&lock, "plugin-existing"), "1.2.3");
     assert_eq!(version_for(&lock, "plugin-dev"), "8.8.8");
     assert_eq!(version_for(&lock, "plugin-unsupported"), "9.9.9");
-    assert!(!lock
-        .plugins
-        .iter()
-        .any(|plugin| plugin.id == "plugin-missing"));
+    assert_eq!(version_for(&lock, "plugin-missing"), "4.5.6");
+}
+
+#[test]
+fn a_renamed_plugin_leaves_no_entry_under_its_old_id() {
+    let old = test_lock_entry("plugin-lights", "plugin-lights");
+    let new = test_lock_entry("qol-lights", "qol-lights");
+    let installed = || test_plugin("qol-lights", "2.0.0", PluginSource::Installed, None);
+    let cases = [
+        (vec![old.clone()], vec![installed()]),
+        (vec![old.clone()], Vec::new()),
+        (vec![old.clone(), new.clone()], Vec::new()),
+        (vec![new, old], vec![installed()]),
+    ];
+    for (stored, plugins) in cases {
+        let existing = PluginsLock {
+            version: CURRENT_PROFILE_VERSION,
+            plugins: stored.clone(),
+        };
+
+        let lock = build_plugins_lock(plugins.iter(), &existing, &HashMap::new());
+
+        let ids = lock
+            .plugins
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec!["qol-lights"], "stored: {stored:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_install_keeps_its_entry_through_the_next_rebuild() {
+    let (_guard, _root, _env, plugins_dir) = setup_profile_env().await;
+    ensure_profile_dirs().unwrap();
+    let stored = PluginsLock {
+        version: CURRENT_PROFILE_VERSION,
+        plugins: vec![test_lock_entry("qol-lights", "u-lights-0001")],
+    };
+    save_plugins_lock(&stored).unwrap();
+    let _source_guard = crate::features::plugin_store::source::test_seam::install(Vec::new());
+
+    let results = install_missing_plugins(&plugins_dir, &stored.plugins, &HashSet::new()).await;
+    sync_plugins_lock_from_plugins(std::iter::empty::<&Plugin>()).unwrap();
+
+    assert_eq!(results[0].status, "failed");
+    assert_eq!(load_plugins_lock().unwrap().plugins, stored.plugins);
 }
 
 #[test]

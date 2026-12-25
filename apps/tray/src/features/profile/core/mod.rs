@@ -8,6 +8,8 @@ mod types;
 
 pub use bundle::{build_export_bundle, build_export_bundle_json};
 pub use import::apply_import_bundle;
+pub(crate) use import::install_missing_plugins;
+pub(crate) use plugins_lock::remove_from_plugins_lock;
 pub(crate) use plugins_lock::sync_plugins_lock_from_plugins_with_generation;
 pub use plugins_lock::{import_plugins, sync_plugins_lock_from_plugins};
 pub use storage::{
