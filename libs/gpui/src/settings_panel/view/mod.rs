@@ -1,4 +1,5 @@
 mod card_slider;
+mod carried;
 mod choose_card;
 mod display_frame;
 mod display_layout_card;
@@ -11,6 +12,7 @@ mod structured_list_editor;
 mod subpages;
 
 use crate::key::Key;
+pub(super) use carried::Carried;
 use list_card::{SLIDER_DISPATCH_INTERVAL, SLIDER_HOLD_DURATION};
 use slider_flights::SliderFlights;
 use std::cell::{Cell, RefCell};
@@ -270,15 +272,6 @@ impl SampleSignal {
 
 type ParentLink = Rc<RefCell<WeakEntity<SettingsPanelView>>>;
 
-/// The custom pages of a panel that is being rebuilt, so the rebuilt panel
-/// shows the same page instances with their state intact.
-#[derive(Default)]
-pub(super) struct CarriedPages {
-    link: Option<ParentLink>,
-    views: Vec<(String, CustomPanelView)>,
-    source_menu: bool,
-}
-
 pub(super) struct SettingsPanelView {
     panel: SettingsPanel,
     parent_link: ParentLink,
@@ -409,6 +402,31 @@ enum LevelHeader {
 }
 
 impl Level {
+    fn root(rows: Vec<Row>, sections: Vec<RowSection>) -> Self {
+        let row_bounds = (0..rows.len()).map(|_| Rc::new(Cell::new(None))).collect();
+        Self {
+            rows,
+            sections,
+            selected: 0,
+            active_section: None,
+            selected_section: 0,
+            body_scroll: crate::scroll_list::SelectionScroll::new(),
+            active_control: None,
+            row_bounds,
+            header: LevelHeader::Root,
+            origin_row: None,
+            object_array: None,
+            display_layout: None,
+            list_card: false,
+            live_card: false,
+            choose: None,
+            entries: None,
+            form: None,
+            question: None,
+            list_item: None,
+        }
+    }
+
     fn is_page(&self) -> bool {
         matches!(self.header, LevelHeader::Page(_))
     }
@@ -452,7 +470,7 @@ impl SettingsPanelView {
             dismisser,
             custom_factories,
             notify,
-            CarriedPages::default(),
+            Carried::default(),
             cx,
         )
     }
@@ -463,19 +481,16 @@ impl SettingsPanelView {
         dismisser: SurfaceDismisser,
         custom_factories: Vec<(String, CustomPanelFactory)>,
         notify: CustomPanelNotifier,
-        carried: CarriedPages,
+        carried: Carried,
         cx: &mut Context<Self>,
     ) -> Self {
-        let CarriedPages {
+        let Carried {
             link,
             views: mut carried_views,
-            source_menu: carried_source_menu,
+            place,
         } = carried;
         let parent_link = link.unwrap_or_else(|| Rc::new(RefCell::new(cx.weak_entity())));
         *parent_link.borrow_mut() = cx.weak_entity();
-        let row_bounds = (0..state.rows.len())
-            .map(|_| Rc::new(Cell::new(None)))
-            .collect();
         let focused_source = panel.focused_index();
         let has_many_sources = state.sources.len() > 1;
         let runtime_queries = super::source_queries(&state.rows, focused_source, &state.sources);
@@ -492,27 +507,7 @@ impl SettingsPanelView {
                 }
             }
         }
-        let root = Level {
-            rows: state.rows,
-            sections: state.sections,
-            selected: 0,
-            active_section: None,
-            selected_section: 0,
-            body_scroll: crate::scroll_list::SelectionScroll::new(),
-            active_control: None,
-            row_bounds,
-            header: LevelHeader::Root,
-            origin_row: None,
-            object_array: None,
-            display_layout: None,
-            list_card: false,
-            live_card: false,
-            choose: None,
-            entries: None,
-            form: None,
-            question: None,
-            list_item: None,
-        };
+        let root = Level::root(state.rows, state.sections);
         let stream_token = std::env::var(qol_conventions::ENV_HTTP_TOKEN)
             .ok()
             .filter(|token| !token.is_empty());
@@ -673,14 +668,27 @@ impl SettingsPanelView {
         view.level_mut().selected_section = selected_section;
         let first_visible = view.current_visible_rows().into_iter().next().unwrap_or(0);
         view.level_mut().selected = first_visible;
-        if view.panel_names_a_source() && !carried_source_menu {
-            view.set_source_menu(false);
-            view.open_selected_section();
+        match place {
+            Some(place) => {
+                view.restore_page_scroll();
+                view.return_to(place);
+            }
+            None => {
+                view.enter_named_page();
+                view.restore_page_scroll();
+            }
         }
         view.resume_runtime_poll(cx);
         view.answer_other_pages(cx);
-        view.restore_page_scroll();
         view
+    }
+
+    fn enter_named_page(&mut self) {
+        if !self.panel_names_a_source() {
+            return;
+        }
+        self.set_source_menu(false);
+        self.open_selected_section();
     }
 
     fn restore_page_scroll(&self) {
@@ -911,24 +919,6 @@ impl SettingsPanelView {
 
     fn focus_level(&self) -> PanelFocus {
         focus_level(self.source_menu, self.sources.len())
-    }
-
-    /// Where keyboard focus belongs, decided from panel state alone: the custom body while a core
-    /// tool page is open, otherwise the panel itself (rail or contract body).
-    /// Hands the custom pages to the panel that replaces this one.
-    pub(super) fn take_pages(&mut self) -> CarriedPages {
-        let views = self
-            .panel
-            .sources
-            .iter()
-            .zip(std::mem::take(&mut self.custom_views))
-            .filter_map(|(source, view)| view.map(|view| (source.plugin_id.clone(), view)))
-            .collect();
-        CarriedPages {
-            link: Some(Rc::clone(&self.parent_link)),
-            views,
-            source_menu: self.source_menu,
-        }
     }
 
     pub(super) fn selected_source_id(&self) -> Option<&str> {

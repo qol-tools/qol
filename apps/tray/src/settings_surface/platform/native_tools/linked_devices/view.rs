@@ -62,8 +62,7 @@ pub(super) struct LinkedDevicesView {
     withheld: Vec<crate::plugins::PluginId>,
     open: Option<(PeerId, usize)>,
     closing: Option<PeerId>,
-    step: usize,
-    motion: Option<deck::Motion>,
+    transition: deck::Transition,
     mark: Option<f32>,
     body_bounds: deck::BodyBounds,
     row_bounds: deck::RowBounds,
@@ -99,8 +98,7 @@ impl LinkedDevicesView {
             withheld: Vec::new(),
             open: None,
             closing: None,
-            step: 0,
-            motion: None,
+            transition: deck::Transition::default(),
             mark: None,
             body_bounds: Rc::new(Cell::new(None)),
             row_bounds: Rc::new(RefCell::new(HashMap::new())),
@@ -305,8 +303,7 @@ impl LinkedDevicesView {
         self.open = Some((peer_id, self.selected));
         self.selected = 0;
         self.card_scroll.rewind();
-        self.step = self.step.wrapping_add(1);
-        self.motion = Some(deck::Motion::Push);
+        self.transition.push();
     }
 
     fn close_card(&mut self) {
@@ -322,8 +319,7 @@ impl LinkedDevicesView {
         };
         self.closing = Some(peer_id);
         self.close_card();
-        self.step = self.step.wrapping_add(1);
-        self.motion = None;
+        self.transition.leave();
         deck::after_transition(cx, |view, cx| {
             view.closing = None;
             cx.notify();
@@ -712,7 +708,7 @@ impl LinkedDevicesView {
                 front,
                 deck::DeckFrame {
                     depth: CARD_DEPTH,
-                    slide: deck::slide(self.step, self.motion, CARD_DEPTH, width),
+                    slide: self.transition.entrance(CARD_DEPTH, width),
                     closing: None,
                     animation_id: CARD_ANIMATION,
                     marks: vec![self.mark],
@@ -728,7 +724,7 @@ impl LinkedDevicesView {
             kit,
             front,
             card,
-            deck::exit(self.step, CARD_DEPTH, width),
+            self.transition.exit(CARD_DEPTH, width),
         ))
     }
 }

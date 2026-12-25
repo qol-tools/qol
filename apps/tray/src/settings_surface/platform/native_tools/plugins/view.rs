@@ -51,8 +51,7 @@ pub(super) struct PluginsView {
     activation: Option<Subscription>,
     body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     row_bounds: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
-    step: usize,
-    motion: Option<deck::Motion>,
+    transition: deck::Transition,
     mark: Option<f32>,
     closing: bool,
 }
@@ -82,8 +81,7 @@ impl PluginsView {
             activation: None,
             body_bounds: Rc::new(Cell::new(None)),
             row_bounds: Rc::new(RefCell::new(HashMap::new())),
-            step: 0,
-            motion: None,
+            transition: deck::Transition::default(),
             mark: None,
             closing: false,
         };
@@ -264,8 +262,7 @@ impl PluginsView {
         self.level = Level::Sources;
         self.selected = 0;
         self.closing = false;
-        self.step = self.step.wrapping_add(1);
-        self.motion = Some(deck::Motion::Push);
+        self.transition.push();
         self.sources_scroll.rewind();
         self.reveal();
     }
@@ -274,7 +271,7 @@ impl PluginsView {
         self.level = Level::Plugins;
         self.stop_naming();
         self.selected = self.return_to;
-        self.step = self.step.wrapping_add(1);
+        self.transition.leave();
         self.closing = true;
         self.reveal();
         deck::after_transition(cx, |view, cx| {
@@ -582,7 +579,7 @@ impl PluginsView {
                 list,
                 deck::DeckFrame {
                     depth: SOURCES_DEPTH,
-                    slide: deck::slide(self.step, self.motion, SOURCES_DEPTH, width),
+                    slide: self.transition.entrance(SOURCES_DEPTH, width),
                     closing: None,
                     animation_id: SOURCES_ANIMATION,
                     marks: vec![self.mark],
@@ -601,7 +598,7 @@ impl PluginsView {
                 kit,
                 list,
                 leaving,
-                deck::exit(self.step, SOURCES_DEPTH, width),
+                self.transition.exit(SOURCES_DEPTH, width),
             ));
         }
         list.into_any_element()
