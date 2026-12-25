@@ -18,7 +18,7 @@
     ]
   },
   "window chrome": {
-    "owner": ["libs/gpui/src/popup_window/platform/", "libs/gpui/src/platform/"],
+    "owner": ["libs/gpui/src/popup_window/platform/", "libs/gpui/src/platform/", "libs/platform/src/native/platform/overlay/"],
     "use": "a chrome entry point (configure_popup_window, configure_overlay_window, disable_window_shadow, ...) that the Surface calls for its SurfaceKind before the window shows",
     "calls": [
       "setHasShadow", "setStyleMask", "setCollectionBehavior", "setAnimationBehavior", "setOpaque",
@@ -153,13 +153,13 @@
     "allow": []
   },
   "window input": {
-    "owner": "libs/gpui/src/",
-    "use": "a kit part in libs/gpui that decides what a window lets through: qol_gpui::monitor_frame::MonitorFrame draws a frame every click passes through, a toast shapes its clickable area with the kit's input region; a window never sets its own input region or mouse passthrough, because a window that fails to let a click through covers what is under it",
+    "owner": ["libs/gpui/src/", "libs/platform/src/native/platform/overlay/"],
+    "use": "a kit part in libs/gpui that decides what a window lets through: qol_gpui::monitor_frame::MonitorFrame draws a frame every click passes through, a toast shapes its clickable area with the kit's input region, and a bare X11 overlay outside gpui calls qol_platform::native::overlay::pass_clicks_through; a window never sets its own input region or mouse passthrough, because a window that fails to let a click through covers what is under it",
     "scope": "production",
     "paths": [
       "set_input_region", "set_input_region_by_title", "set_input_passthrough",
       "setIgnoresMouseEvents", "ignoresMouseEvents",
-      "WS_EX_TRANSPARENT", "WS_EX_LAYERED", "SetWindowRgn"
+      "WS_EX_TRANSPARENT", "WS_EX_LAYERED", "SetWindowRgn", "SK::INPUT"
     ],
     "allow": [
       { "path": "plugins/launcher/src/ui/mod.rs", "text": "set_input_region_by_title", "why": "the launcher shapes its panel's clickable area with the kit's input region call; it moves into a kit part when the launcher panel does, and this line goes with it" }
@@ -288,7 +288,7 @@
   },
   "input presses": {
     "owner": ["libs/platform/src/presses/", "libs/platform/src/native/platform/windows/hooks.rs"],
-    "use": "qol_platform::watch_presses() for each pointer or key press as it happens, with its event time (drop the PressSubscription to stop), or InputMark::now() before the work, then presses() for when the user last pressed since the mark; one listen-only observer per process reads them from the live event stream",
+    "use": "qol_platform::watch_presses() for each pointer or key press as it happens, with its event time and, on X11, which pointer pressed which button (drop the PressSubscription to stop), or InputMark::now() before the work, then presses() for when the user last pressed since the mark; one listen-only observer per process reads them from the live event stream",
     "texts": [
       "CGEventTapCreate",
       "CGEventTapCreateForPid",
@@ -348,6 +348,55 @@
       { "path": "plugins/keyremap/src/platform/windows/hook.rs", "text": "LowLevelHooks", "why": "keyremap's hooks rewrite and drop key events before apps see them, which a listen-only observer cannot do" },
       { "path": "libs/gpui/src/popup_window/platform/macos.rs", "text": "addGlobalMonitorForEventsMatchingMask_handler", "why": "watches pointer moves only, for input regions and toast hover; moves are not presses, and the toast reads its presses from watch_presses" },
       { "path": "libs/gpui/src/popup_window/platform/macos.rs", "text": "addLocalMonitorForEventsMatchingMask_handler", "why": "watches pointer moves over qol's own windows for input regions; moves are not presses" }
+    ]
+  },
+  "cursor position": {
+    "owner": [
+      "libs/platform/src/native/platform/cursor/",
+      "plugins/input/src/pointers/platform/linux/"
+    ],
+    "use": "qol_platform::native::cursor: CursorInUse::on(&conn) once, then read(&conn, root, window) for the place and buttons of the cursor the user is using and warp(&conn, root, point) to move it, or Pointer::of(&conn, pointer, window) for the pointer a press names; with a cursor per mouse, X11's own query always answers for the main cursor, so a hand read opens windows at the wrong mouse",
+    "texts": [
+      "XQueryPointer",
+      "XIQueryPointer",
+      "XWarpPointer",
+      "XIWarpPointer",
+      "getmouselocation",
+      "mousemove",
+      "mousemove_relative"
+    ],
+    "paths": [
+      "query_pointer",
+      "xi_query_pointer",
+      "xinput_xi_query_pointer",
+      "XQueryPointer",
+      "XIQueryPointer",
+      "QueryPointerRequest",
+      "XIQueryPointerRequest",
+      "warp_pointer",
+      "xi_warp_pointer",
+      "xinput_xi_warp_pointer",
+      "XWarpPointer",
+      "XIWarpPointer"
+    ],
+    "allow": [
+      { "path": "plugins/pointz/src/input/platform/linux.rs", "text": "XQueryPointer", "why": "the phone moves the main cursor through XTEST, so it reads that same cursor" },
+      { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/connection.rs", "text": "query_pointer", "why": "the position must match the XFixes cursor picture drawn into the capture, which is always the main cursor's" },
+      { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/xlib.rs", "text": "query_pointer", "why": "the position must match the XFixes cursor picture drawn into the capture, which is always the main cursor's" },
+      { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/xlib.rs", "text": "XQueryPointer", "why": "the position must match the XFixes cursor picture drawn into the capture, which is always the main cursor's" },
+      { "path": "tools/cli/src/commands/emu/workflow/qol_shot/platform/linux.rs", "text": "mousemove", "why": "drives the one mouse of a test guest" }
+    ]
+  },
+  "screen picture": {
+    "owner": ["libs/platform/src/native/platform/drawn_cursors/", "plugins/shot/src/platform/linux/preview.rs"],
+    "use": "qol-shot's preview::grab_bgra, which holds a qol_platform::native::drawn_cursors ScreenPicture::without_drawn_cursors(&conn, root) while it reads the screen; with a cursor per mouse Input draws the added cursors and dots as windows, so a hand grab of the root window photographs them",
+    "texts": ["XGetImage", "XShmGetImage"],
+    "paths": ["get_image", "shm_get_image", "XGetImage", "XShmGetImage", "GetImageRequest"],
+    "allow": [
+      { "path": "libs/windowing/src/snapshot/platform/linux/mod.rs", "text": "get_image", "why": "reads one window's own pixmap, where no other window shows" },
+      { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/connection.rs", "text": "get_image", "why": "reads one window's own pixmap, where no other window shows" },
+      { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/xlib.rs", "text": "get_image", "why": "reads one window's own pixmap, where no other window shows" },
+      { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/xlib.rs", "text": "XGetImage", "why": "reads one window's own pixmap, where no other window shows" }
     ]
   }
 }

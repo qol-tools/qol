@@ -8,7 +8,7 @@ use x11rb::protocol::xproto::ConnectionExt as _;
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 
-use super::super::feed::{Feed, Unobservable};
+use super::super::feed::{Feed, PressedButton, Unobservable};
 use super::super::Press;
 use crate::LinuxDisplayBackend;
 
@@ -47,7 +47,11 @@ fn listen(feed: &'static Feed) {
     loop {
         match conn.wait_for_event() {
             Ok(Event::XinputRawButtonPress(event)) if !SCROLL_BUTTONS.contains(&event.detail) => {
-                feed.note(Press::Pointer, Duration::ZERO, false);
+                let button = PressedButton {
+                    pointer: event.deviceid,
+                    number: event.detail,
+                };
+                feed.record(Press::Pointer, Duration::ZERO, false, Some(button));
             }
             Ok(Event::XinputRawKeyPress(event)) => {
                 let repeat = event.flags.contains(xinput::KeyEventFlags::KEY_REPEAT);

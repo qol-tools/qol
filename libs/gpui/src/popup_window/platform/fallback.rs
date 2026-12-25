@@ -93,7 +93,10 @@ pub fn pointer_on_window_by_title(_title: &str) -> Option<crate::popup_window::P
     None
 }
 
-pub fn pointer_over_window_by_title(_title: &str) -> bool {
+pub fn pointer_over_window_by_title(
+    _title: &str,
+    _pressed: Option<qol_platform::PressedButton>,
+) -> bool {
     false
 }
 

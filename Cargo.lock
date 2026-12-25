@@ -3478,6 +3478,7 @@ dependencies = [
  "profiling",
  "qol-frame-pacing",
  "qol-image-scale",
+ "qol-platform",
  "rand 0.9.4",
  "raw-window-handle",
  "resvg",
@@ -7031,11 +7032,15 @@ dependencies = [
  "qol-plugin-api",
  "qol-plugin-daemon",
  "qol-process",
+ "qol-runtime",
+ "qol-sync",
+ "qol-windowing",
  "serde",
  "serde_json",
  "signal-hook",
  "windows-sys 0.59.0",
  "workspace-hack",
+ "x11rb",
 ]
 
 [[package]]
@@ -7369,6 +7374,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "qol-sync",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "tempfile",

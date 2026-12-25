@@ -12,7 +12,25 @@ struct Check {
     run: fn() -> DoctorCheckResult,
 }
 
-const CHECKS: [Check; 3] = [
+const CHECKS: [Check; 4] = [
+    Check {
+        id: "multi_cursor",
+        about: "Check independent cursor support and count pointing devices.",
+        run: || match crate::pointers::inventory() {
+            Ok(inventory) => DoctorCheckResult::ok(
+                "multi_cursor",
+                format!(
+                    "{} sees {} relative pointing devices",
+                    inventory.backend,
+                    inventory.devices.len()
+                ),
+            ),
+            Err(error) => DoctorCheckResult::ok(
+                "multi_cursor",
+                format!("optional multi-cursor unavailable: {error:#}"),
+            ),
+        },
+    },
     Check {
         id: PLATFORM_SUPPORTED,
         about: "Answer whether Input can change settings on this desktop.",

@@ -545,7 +545,7 @@ impl InputWatch {
     pub async fn next(&mut self) -> Option<crate::popup_window::InputEvent> {
         loop {
             let sensed = self.events.next().await?;
-            let inside = || pointer_over_window_by_title(&self.title);
+            let inside = || pointer_over_window_by_title(&self.title, None);
             if let Some(event) = input_event_for(sensed, inside) {
                 return Some(event);
             }
@@ -638,7 +638,10 @@ pub fn pointer_on_window_by_title(title: &str) -> Option<crate::popup_window::Po
     })
 }
 
-pub fn pointer_over_window_by_title(title: &str) -> bool {
+pub fn pointer_over_window_by_title(
+    title: &str,
+    _pressed: Option<qol_platform::PressedButton>,
+) -> bool {
     pointer_on_window_by_title(title).is_some_and(|pointer| pointer.inside)
 }
 
@@ -1826,7 +1829,14 @@ mod tests {
         use super::{input_event_for, sensed_press, Press, PressEvent, Sensed};
         use crate::popup_window::{InputEvent, PointerOnWindow};
         let at = std::time::Instant::now();
-        let press = |press, escape| sensed_press(PressEvent { press, at, escape });
+        let press = |press, escape| {
+            sensed_press(PressEvent {
+                press,
+                at,
+                escape,
+                button: None,
+            })
+        };
         let pointer =
             |inside, pressed| Some(InputEvent::Pointer(PointerOnWindow { inside, pressed }));
         let cases = [

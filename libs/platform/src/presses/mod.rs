@@ -3,7 +3,7 @@ mod platform;
 
 use std::time::{Duration, Instant};
 
-pub use feed::{watch_presses, PressEvent, PressSubscription, Unobservable};
+pub use feed::{watch_presses, PressEvent, PressSubscription, PressedButton, Unobservable};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Press {

@@ -26,10 +26,17 @@ enum ObserverStatus {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PressedButton {
+    pub pointer: u16,
+    pub number: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PressEvent {
     pub press: Press,
     pub at: Instant,
     pub escape: bool,
+    pub button: Option<PressedButton>,
 }
 
 pub struct PressSubscription {
@@ -114,6 +121,16 @@ impl Feed {
     }
 
     pub(super) fn note(&self, press: Press, age: Duration, escape: bool) {
+        self.record(press, age, escape, None);
+    }
+
+    pub(super) fn record(
+        &self,
+        press: Press,
+        age: Duration,
+        escape: bool,
+        button: Option<PressedButton>,
+    ) {
         let at = happened_at(Instant::now(), age);
         let mut state = self.state.lock();
         let last = match press {
@@ -123,7 +140,12 @@ impl Feed {
         if last.is_none_or(|seen| at > seen) {
             *last = Some(at);
         }
-        let event = PressEvent { press, at, escape };
+        let event = PressEvent {
+            press,
+            at,
+            escape,
+            button,
+        };
         state
             .subscribers
             .retain(|(_, sender)| sender.send(event).is_ok());

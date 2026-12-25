@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use qol_platform::native::cursor::{CursorInUse, Pointer};
+use qol_platform::PressedButton;
 use qol_sync::Mutex;
 use qol_windowing::focus::{
     self, FocusCall, FocusOps, FocusReply, FocusTarget, HandBack, HandBackEnd,
@@ -111,6 +113,7 @@ fn connect_with_atoms() -> Option<(impl Connection, usize, u32, u32, u32, u32)> 
 pub struct WindowGeometrySession {
     conn: Arc<x11rb::rust_connection::RustConnection>,
     root: u32,
+    cursor: CursorInUse,
     wid: u32,
     target: u32,
     title: Arc<str>,
@@ -125,6 +128,7 @@ pub fn window_geometry_session(title: &str) -> Option<WindowGeometrySession> {
     let wid = resolve_window(&conn, root, list_atom, name_atom, utf8_atom, title)?;
     let target = top_level_frame(&conn, root, wid).unwrap_or(wid);
     Some(WindowGeometrySession {
+        cursor: CursorInUse::on(&conn),
         conn: Arc::new(conn),
         root,
         wid,
@@ -169,9 +173,12 @@ impl WindowGeometrySession {
         self.bounds().map(|(x, y, _, _)| (x, y))
     }
 
+    fn pointer(&self) -> Option<Pointer> {
+        self.cursor.read(&*self.conn, self.root, self.root)
+    }
+
     pub fn pointer_root(&self) -> Option<(i32, i32)> {
-        let reply = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
-        Some((i32::from(reply.root_x), i32::from(reply.root_y)))
+        Some(self.pointer()?.root)
     }
 
     pub fn bounds(&self) -> Option<(i32, i32, u32, u32)> {
@@ -191,12 +198,11 @@ impl WindowGeometrySession {
     }
 
     pub fn pointer_on(&self) -> Option<crate::popup_window::PointerOnWindow> {
-        pointer_on(&*self.conn, self.root, self.wid)
+        pointer_on(&*self.conn, self.root, self.wid, self.pointer()?)
     }
 
     pub fn pressed(&self) -> Option<bool> {
-        let pointer = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
-        Some(u16::from(pointer.mask) & u16::from(KeyButMask::BUTTON1) != 0)
+        Some(self.pointer()?.pressed(1))
     }
 
     pub fn set_input_region(&self, x: i16, y: i16, width: u16, height: u16) -> bool {
@@ -370,38 +376,42 @@ pub fn window_position_by_title(title: &str) -> Option<(i32, i32)> {
     Some((geometry.x as i32, geometry.y as i32))
 }
 
-pub fn pointer_over_window_by_title(title: &str) -> bool {
-    pointer_on_window_by_title(title).is_some_and(|pointer| pointer.inside)
+pub fn pointer_over_window_by_title(title: &str, pressed: Option<PressedButton>) -> bool {
+    pointer_on_window(title, pressed).is_some_and(|pointer| pointer.inside)
 }
 
 pub fn pointer_on_window_by_title(title: &str) -> Option<crate::popup_window::PointerOnWindow> {
+    pointer_on_window(title, None)
+}
+
+fn pointer_on_window(
+    title: &str,
+    pressed: Option<PressedButton>,
+) -> Option<crate::popup_window::PointerOnWindow> {
     let (conn, _screen_num, root, list_atom, name_atom, utf8_atom) = connect_with_atoms()?;
     let wid = resolve_window(&conn, root, list_atom, name_atom, utf8_atom, title)?;
-    pointer_on(&conn, root, wid)
+    let pointer = pressed
+        .and_then(|button| Pointer::of(&conn, button.pointer, root))
+        .or_else(|| CursorInUse::on(&conn).read(&conn, root, root))?;
+    pointer_on(&conn, root, wid, pointer)
 }
 
 fn pointer_on(
     conn: &impl Connection,
     root: Window,
     wid: Window,
+    pointer: Pointer,
 ) -> Option<crate::popup_window::PointerOnWindow> {
-    let pointer = conn.query_pointer(root).ok()?.reply().ok()?;
-    let pressed = button_pressed(&pointer);
-    let inside = pointer_inside(conn, root, wid, &pointer)?;
+    let pressed = (1..=3).any(|button| pointer.pressed(button));
+    let inside = pointer_inside(conn, root, wid, pointer)?;
     Some(crate::popup_window::PointerOnWindow { inside, pressed })
-}
-
-fn button_pressed(pointer: &QueryPointerReply) -> bool {
-    u16::from(pointer.mask)
-        & u16::from(KeyButMask::BUTTON1 | KeyButMask::BUTTON2 | KeyButMask::BUTTON3)
-        != 0
 }
 
 fn pointer_inside(
     conn: &impl Connection,
     root: Window,
     wid: Window,
-    pointer: &QueryPointerReply,
+    pointer: Pointer,
 ) -> Option<bool> {
     let attributes = conn.get_window_attributes(wid).ok()?.reply().ok()?;
     if attributes.map_state != MapState::VIEWABLE {
@@ -413,8 +423,8 @@ fn pointer_inside(
         .ok()?
         .reply()
         .ok()?;
-    let x = i32::from(pointer.root_x) - i32::from(origin.dst_x);
-    let y = i32::from(pointer.root_y) - i32::from(origin.dst_y);
+    let x = pointer.root.0 - i32::from(origin.dst_x);
+    let y = pointer.root.1 - i32::from(origin.dst_y);
     if x < 0 || y < 0 || x >= i32::from(geometry.width) || y >= i32::from(geometry.height) {
         return Some(false);
     }
@@ -2475,17 +2485,7 @@ fn set_input_passthrough(conn: &impl Connection, wid: u32, passthrough: bool) ->
         )
         .is_ok();
     }
-    shape::rectangles(
-        conn,
-        shape::SO::SET,
-        shape::SK::INPUT,
-        ClipOrdering::UNSORTED,
-        wid,
-        0,
-        0,
-        &[],
-    )
-    .is_ok()
+    qol_platform::native::overlay::pass_clicks_through(conn, wid).is_ok()
 }
 
 fn set_keepalive_input_hint(conn: &impl Connection, wid: u32) -> bool {
@@ -2543,10 +2543,9 @@ mod outline {
     use anyhow::{ensure, Result};
     use qol_platform::{linux_display_backend, LinuxDisplayBackend};
     use x11rb::connection::Connection;
-    use x11rb::protocol::shape;
     use x11rb::protocol::xproto::{
-        ChangeWindowAttributesAux, ClipOrdering, ConfigureWindowAux, ConnectionExt,
-        CreateWindowAux, Rectangle, StackMode, Window, WindowClass,
+        ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt, Rectangle, StackMode, Window,
+        WindowClass,
     };
     use x11rb::rust_connection::RustConnection;
     use x11rb::wrapper::ConnectionExt as _;
@@ -2572,7 +2571,8 @@ mod outline {
         let mut pending = Vec::with_capacity(EDGES * 2);
         for (index, window) in windows.iter_mut().enumerate() {
             *window = conn.generate_id()?;
-            let attributes = configure_overlay_window(colors[index / SIDES]);
+            let attributes =
+                qol_platform::native::overlay::configure_overlay_window(colors[index / SIDES]);
             pending.push(conn.create_window(
                 0,
                 *window,
@@ -2586,15 +2586,8 @@ mod outline {
                 x11rb::COPY_FROM_PARENT,
                 &attributes,
             )?);
-            pending.push(shape::rectangles(
-                &conn,
-                shape::SO::SET,
-                shape::SK::INPUT,
-                ClipOrdering::UNSORTED,
-                *window,
-                0,
-                0,
-                &[],
+            pending.push(qol_platform::native::overlay::pass_clicks_through(
+                &conn, *window,
             )?);
         }
         conn.sync()?;
@@ -2607,12 +2600,6 @@ mod outline {
             colors,
             visible: false,
         })))
-    }
-
-    fn configure_overlay_window(color: u32) -> CreateWindowAux {
-        CreateWindowAux::new()
-            .override_redirect(1)
-            .background_pixel(color)
     }
 
     fn colors() -> [u32; 2] {

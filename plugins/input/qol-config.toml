@@ -21,6 +21,12 @@ label = "Buttons"
 description = "Which button clicks, and how quick a double-click is."
 device_kind = "mouse"
 
+[section.mouse_cursors]
+label = "Cursors"
+description = "Whether your mice share one cursor."
+device_kind = "mouse"
+platforms = ["linux"]
+
 [section.touchpad_pointer]
 label = "Pointer"
 description = "Whether a touch moves the pointer, and how far."
@@ -105,6 +111,69 @@ unit = "ms"
 action = "set_double_click"
 active_query = "mouse"
 active_value_from = "double_click"
+
+[field.cursors]
+type = "action"
+label = "A cursor for each mouse"
+active_label = "A cursor for each mouse"
+description = "Each mouse moves its own cursor, marked with a coloured dot."
+section = "mouse_cursors"
+action = "cursors_on"
+active_action = "cursors_off"
+active_query = "cursors"
+active_value_from = "on"
+variant = "toggle"
+
+[field.cursor_mice]
+type = "list"
+label = "Mice"
+description = "Which mouse moves which cursor."
+section = "mouse_cursors"
+query = "cursor_mice"
+hide_when_empty = true
+row_label = "{name}"
+row_subtitle = "{detail}"
+card_description = "One entry per mouse."
+
+[field.cursor_mice.row_action]
+action = "main_mouse"
+label = "Make main"
+description = "This mouse moves the main cursor. The others get their own."
+when = "can_lead"
+input = { id = "{id}" }
+
+[field.cursor_focus]
+type = "action"
+label = "Clicks take the keyboard"
+active_label = "Clicks take the keyboard"
+description = "A click with an added cursor also moves your typing there, except in a fullscreen game."
+section = "mouse_cursors"
+action = "cursor_focus_on"
+active_action = "cursor_focus_off"
+active_query = "cursors"
+active_value_from = "focus"
+variant = "toggle"
+
+[field.cursor_per_mouse]
+type = "boolean"
+label = "A cursor for each mouse"
+section = "mouse_cursors"
+default = false
+hidden = true
+
+[field.cursor_clicks_focus]
+type = "boolean"
+label = "Clicks take the keyboard"
+section = "mouse_cursors"
+default = true
+hidden = true
+
+[field.cursor_main_mouse]
+type = "string"
+label = "Main mouse"
+section = "mouse_cursors"
+default = ""
+hidden = true
 
 [field.touchpad]
 type = "action"
