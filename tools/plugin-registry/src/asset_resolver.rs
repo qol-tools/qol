@@ -1,8 +1,16 @@
+use crate::oci::sha256_digest;
 use qol_platform::Os;
-use qol_plugin_index::{asset_name, AssetArch};
-use std::collections::BTreeSet;
+use qol_plugin_index::{asset_name, AssetArch, Blob};
+use std::collections::{BTreeMap, BTreeSet};
 
-pub fn own_machine_assets(plugin_toml: &str) -> BTreeSet<String> {
+pub const FONT_LICENSE_ASSET: &str = "IBM-Plex-OFL.txt";
+pub const FONT_LICENSE_SOURCE: &str = "libs/gpui/assets/fonts/OFL.txt";
+
+pub fn own_machine_assets(
+    plugin_toml: &str,
+    assets: &BTreeMap<String, Blob>,
+    source_license: Option<&[u8]>,
+) -> BTreeSet<String> {
     let Ok(manifest) = toml::from_str::<toml::Table>(plugin_toml) else {
         return BTreeSet::new();
     };
@@ -39,7 +47,15 @@ pub fn own_machine_assets(plugin_toml: &str) -> BTreeSet<String> {
         .filter(|os| *os != Os::Linux)
         .flat_map(names)
         .collect();
-    names(Os::Linux).difference(&elsewhere).cloned().collect()
+    let mut own: BTreeSet<String> = names(Os::Linux).difference(&elsewhere).cloned().collect();
+    let license_is_the_source = assets
+        .get(FONT_LICENSE_ASSET)
+        .zip(source_license)
+        .is_some_and(|(blob, source)| blob.digest == sha256_digest(source));
+    if license_is_the_source {
+        own.insert(FONT_LICENSE_ASSET.to_string());
+    }
+    own
 }
 
 #[cfg(test)]
@@ -64,8 +80,31 @@ mod tests {
             ("unreadable", "not toml [".to_string(), &[]),
         ];
         for (case, plugin_toml, expected) in cases {
-            let names = own_machine_assets(plugin_toml);
+            let names = own_machine_assets(plugin_toml, &BTreeMap::new(), None);
             assert_eq!(names.iter().collect::<Vec<_>>(), *expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn the_font_license_may_come_from_the_own_machine_only_as_the_source_has_it() {
+        let linux = "[plugin]\nplatforms = [\"linux\"]\n";
+        let elsewhere = "[plugin]\nplatforms = [\"macos\"]\n";
+        let license = Blob {
+            digest: sha256_digest(b"license"),
+            size: 7,
+        };
+        let assets = BTreeMap::from([(FONT_LICENSE_ASSET.to_string(), license)]);
+        let source: &[u8] = b"license";
+        let other: &[u8] = b"edited";
+        let cases: &[(&str, &str, Option<&[u8]>, bool)] = &[
+            ("same text", linux, Some(source), true),
+            ("other text", linux, Some(other), false),
+            ("no file in the source", linux, None, false),
+            ("no linux", elsewhere, Some(source), false),
+        ];
+        for (case, plugin_toml, source_license, expected) in cases {
+            let names = own_machine_assets(plugin_toml, &assets, *source_license);
+            assert_eq!(names.contains(FONT_LICENSE_ASSET), *expected, "{case}");
         }
     }
 }

@@ -1058,6 +1058,13 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                 self.assertEqual(dict(line.split() for line in listed.splitlines()), {tag: shas[name] for tag, name in expected.items()})
                 self.assertEqual(len(attempts.read_text().splitlines()), pushes)
 
+    def test_the_registry_tool_knows_the_font_license_the_lanes_ship(self):
+        resolver = (ROOT / "tools/plugin-registry/src/asset_resolver.rs").read_text()
+
+        self.assertIn(f'const FONT_LICENSE_SOURCE: &str = "{rc.GPUI_FONT_LICENSE}";', resolver)
+        self.assertIn('const FONT_LICENSE_ASSET: &str = "IBM-Plex-OFL.txt";', resolver)
+        self.assertIn('files / "IBM-Plex-OFL.txt"', (ROOT / ".github/scripts/release_candidate.py").read_text())
+
     def test_candidate_release_set_remains_atomic(self):
         job = job_section("release-lane.yml", "attest")
         condition = job.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0]

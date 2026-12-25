@@ -1,4 +1,4 @@
-use crate::asset_resolver::own_machine_assets;
+use crate::asset_resolver::{own_machine_assets, FONT_LICENSE_SOURCE};
 use crate::git;
 use crate::host::HostConfig;
 use crate::oci::{
@@ -275,8 +275,12 @@ fn fetch_version(
         let revision = source_revision(release, &manifest)?;
         verify_source(registry, release, revision, &entry)?;
         let tag_ref = format!("refs/tags/{}", release.tag);
+        let source_license = git::file_at(revision, FONT_LICENSE_SOURCE).ok();
+        let own_machine =
+            own_machine_assets(&entry.plugin_toml, &entry.assets, source_license.as_deref());
         verify_plugin_assets(
             &entry,
+            &own_machine,
             &tag_ref,
             revision,
             |blob| registry.blob(&blob.digest, blob.size),
@@ -288,12 +292,12 @@ fn fetch_version(
 
 fn verify_plugin_assets(
     entry: &IndexedVersion,
+    own_machine: &BTreeSet<String>,
     tag_ref: &str,
     revision: &str,
     download: impl Fn(&Blob) -> Result<Vec<u8>>,
     provenance: &dyn Provenance,
 ) -> Result<()> {
-    let own_machine = own_machine_assets(&entry.plugin_toml);
     verify_assets(&entry.assets, download, provenance, |name| Source {
         reference: tag_ref,
         digest: Some(revision),
@@ -781,9 +785,11 @@ mod tests {
                 .collect(),
             ..entry("shot")
         };
+        let own_machine = own_machine_assets(&plugin.plugin_toml, &plugin.assets, None);
         for (file, accepted) in files {
             let result = verify_plugin_assets(
                 &plugin,
+                &own_machine,
                 "refs/tags/qol-shot-v1.0.0",
                 "0123456789abcdef0123456789abcdef01234567",
                 |blob| Ok(blob.digest.clone().into_bytes()),

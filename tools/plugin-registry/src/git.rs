@@ -54,6 +54,10 @@ pub fn tree_tar(commit: &str, dir: &str) -> Result<Vec<u8>> {
     )
 }
 
+pub fn file_at(revision: &str, path: &str) -> Result<Vec<u8>> {
+    git(&["cat-file", "blob", &format!("{revision}:{path}")], None)
+}
+
 pub fn is_ancestor_of_head(revision: &str) -> Result<bool> {
     let args = ["merge-base", "--is-ancestor", revision, "HEAD"];
     let output = git_status(&args, None)?;
