@@ -494,6 +494,12 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                 with self.subTest(event=event, other=result):
                     self.assertFalse(self.gate_passes(event, RESULTS=f"success {result}"))
 
+    def test_the_platform_verdict_reads_the_queued_pull_request(self):
+        verdict = job_section("ci.yml", "platforms")
+        self.assertIn("HEAD_REF: ${{ github.event.merge_group.head_ref }}", verdict)
+        self.assertIn("      pull-requests: read\n", verdict)
+        self.assertNotIn(": write", verdict)
+
     def test_only_the_queue_gate_needs_the_batch_role(self):
         for result in ["failure", "cancelled", "skipped", ""]:
             with self.subTest(batch=result):

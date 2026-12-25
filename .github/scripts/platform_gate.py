@@ -7,7 +7,8 @@ import time
 from datetime import datetime, timedelta
 
 import platforms
-from queue_verdict import gh_json
+from queue_trust import pull_head
+from queue_verdict import gh_json, queued_pull
 
 GREEN = "green"
 RED = "red"
@@ -25,19 +26,19 @@ EARLIEST_SIBLING = timedelta(minutes=5)
 POLL_SECONDS = 60
 DEADLINE_SECONDS = 200 * 60
 MAX_ERRORS = 10
+READ_ERRORS = (RuntimeError, KeyError, TypeError, ValueError, AttributeError)
 
 
 def moment(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def of_pull(run: dict, pull: int | None) -> bool:
+    return pull is None or not run.get("pull_requests") or pull in [item["number"] for item in run["pull_requests"]]
+
+
 def siblings(runs: list[dict], not_before: datetime, pull: int | None) -> dict[str, dict]:
-    matching = [
-        run
-        for run in runs
-        if moment(run["created_at"]) >= not_before
-        and (pull is None or not run.get("pull_requests") or pull in [item["number"] for item in run["pull_requests"]])
-    ]
+    matching = [run for run in runs if moment(run["created_at"]) >= not_before and of_pull(run, pull)]
     return platforms.newest_per_workflow(matching)
 
 
@@ -58,7 +59,7 @@ def finished(run: dict | None, jobs: list[dict]) -> bool:
 
 def check_state(platform: str, run: dict, jobs: list[dict]) -> str:
     named = by_name(jobs)
-    tested = (platforms.PLAN_JOB, platforms.CHECK_JOB, platforms.REGISTRY_JOB)
+    tested = (platforms.PLAN_JOB, platforms.CHECK_JOB, platforms.REGISTRY_JOB, platforms.BATCH_JOB)
     if any(named.get(platforms.job_name(platform, job), {}).get("conclusion") in BROKEN for job in tested):
         return RED
     plan = named.get(platforms.job_name(platform, platforms.PLAN_JOB))
@@ -102,11 +103,12 @@ def failed_verdict(release_failed: bool = False) -> dict:
 def judge(lanes: dict[str, tuple[str, str]], tail: bool) -> dict:
     checks = [check for check, _ in lanes.values()]
     releases = [release for _, release in lanes.values()]
-    if GREEN not in checks:
-        if PENDING in checks:
-            return {"verdict": WAIT}
-        if RED in checks:
-            return failed_verdict()
+    if RED in checks:
+        return failed_verdict()
+    if FAILED in releases:
+        return failed_verdict(release_failed=True)
+    if GREEN not in checks and PENDING in checks:
+        return {"verdict": WAIT}
     if not tail:
         return passed_verdict(BUILT in releases)
     finished_green = any(check == GREEN and release == NONE for check, release in lanes.values())
@@ -114,35 +116,66 @@ def judge(lanes: dict[str, tuple[str, str]], tail: bool) -> dict:
         return passed_verdict(True)
     if PENDING in releases:
         return {"verdict": WAIT}
-    if FAILED in releases:
-        return failed_verdict(release_failed=True)
     return passed_verdict(False)
 
 
-def observe(repo: str, sha: str, event: str, not_before: datetime, pull: int | None, seen: dict) -> dict:
+def finished_jobs(repo: str, run: dict | None, seen: dict) -> list[dict]:
+    if not run or run.get("status") != "completed":
+        return []
+    key = (run["id"], run.get("run_attempt"), run.get("updated_at"))
+    if key not in seen:
+        seen[key] = platforms.run_jobs(repo, run["id"])
+    return seen[key]
+
+
+def unknown(subject: str, error: Exception) -> None:
+    print(f"::warning::{subject} could not be read and does not count as failed: {error}", file=sys.stderr)
+
+
+def red_in_pull_request(repo: str, number: int, seen: dict) -> dict[str, dict]:
+    try:
+        head = pull_head(repo, number)
+        runs = platforms.head_runs(repo, head, "pull_request")
+        newest = platforms.newest_per_workflow([run for run in runs if of_pull(run, number)])
+    except READ_ERRORS as error:
+        unknown(f"the pull request runs of #{number}", error)
+        return {}
+    red = {}
+    for platform in platforms.PLATFORMS:
+        run = newest.get(platform)
+        try:
+            jobs = finished_jobs(repo, run, seen)
+            if finished(run, jobs) and check_state(platform, run, jobs) == RED:
+                red[platform] = run
+        except READ_ERRORS as error:
+            unknown(f"the {platform} pull request run of #{number}", error)
+    return red
+
+
+def observe(repo: str, sha: str, event: str, not_before: datetime, pull: int | None, seen: dict,
+            queued: int | None = None) -> dict:
     runs = siblings(platforms.head_runs(repo, sha, event), not_before, pull)
     lanes = {}
     for platform in platforms.PLATFORMS:
         run = runs.get(platform)
-        jobs = []
-        if run and run.get("status") == "completed":
-            key = (run["id"], run.get("run_attempt"), run.get("updated_at"))
-            if key not in seen:
-                seen[key] = platforms.run_jobs(repo, run["id"])
-            jobs = seen[key]
-        lanes[platform] = lane(platform, run, jobs)
+        lanes[platform] = lane(platform, run, finished_jobs(repo, run, seen))
+    if queued is None:
+        return lanes
+    for platform, run in red_in_pull_request(repo, queued, seen).items():
+        print(f"::error::{platform} failed in the run of #{queued} itself: {run.get('html_url')}", flush=True)
+        lanes[platform] = (RED, lanes[platform][1])
     return lanes
 
 
 def poll(repo: str, sha: str, event: str, not_before: datetime, pull: int | None, tail: bool,
-         sleep=time.sleep, clock=time.monotonic) -> dict:
+         queued: int | None = None, sleep=time.sleep, clock=time.monotonic) -> dict:
     deadline = clock() + DEADLINE_SECONDS
     seen: dict = {}
     errors = 0
     shown = None
     while True:
         try:
-            lanes = observe(repo, sha, event, not_before, pull, seen)
+            lanes = observe(repo, sha, event, not_before, pull, seen, queued)
             errors = 0
         except (RuntimeError, KeyError, TypeError, ValueError) as error:
             errors += 1
@@ -168,6 +201,10 @@ def main() -> int:
     repo = os.environ["GITHUB_REPOSITORY"]
     own = gh_json([f"repos/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"])
     pull = os.environ.get("PR_NUMBER") or None
+    head_ref = os.environ.get("HEAD_REF") or ""
+    queued = queued_pull(head_ref)
+    if head_ref and queued is None:
+        print(f"::warning::{head_ref} names no pull request, so none of its own runs is read", file=sys.stderr)
     decided = poll(
         repo,
         os.environ["HEAD_SHA"],
@@ -175,10 +212,11 @@ def main() -> int:
         moment(own["created_at"]) - EARLIEST_SIBLING,
         int(pull) if pull else None,
         os.environ.get("ROLE") == "tail",
+        queued,
     )
     platforms.write_outputs(decided)
     if decided["verdict"] != PASS:
-        print("::error::every platform with work failed, or none reached a verdict", file=sys.stderr)
+        print("::error::a platform failed, or none reached a verdict", file=sys.stderr)
         return 1
     return 0
 

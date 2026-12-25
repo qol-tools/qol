@@ -432,10 +432,10 @@ def retail(repo: str, tail: dict, run_url: str) -> str:
         return "is still running"
     states = {platform: platform_gate.release_state(platform, jobs) for platform, jobs in lanes.items()}
     nothing_left = set(states) == set(platforms.PLATFORMS) and set(states.values()) == {platform_gate.NONE}
-    if platform_gate.BUILT in states.values() or nothing_left:
-        return gate(repo, tail["oid"], True, "tail", run_url)
     if platform_gate.FAILED in states.values():
         return "already ran its release build"
+    if platform_gate.BUILT in states.values() or nothing_left:
+        return gate(repo, tail["oid"], True, "tail", run_url)
     core_jobs = platforms.run_jobs(repo, core["id"], api)
     role_job = next((job for job in core_jobs if job["name"] == BATCH_JOB), None)
     if role_job is None:

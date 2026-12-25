@@ -222,6 +222,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       verdict: ${{ steps.wait.outputs.verdict }}
       built: ${{ steps.wait.outputs.built }}
@@ -238,6 +239,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
           ROLE: ${{ needs.batch.outputs.role }}
         run: python3 .github/scripts/platform_gate.py
 

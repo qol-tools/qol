@@ -528,6 +528,14 @@ class ReconcileTests(unittest.TestCase):
                 self.assertIn((sha(2), qb.GATE, "success"), fake.posted)
                 self.assertEqual(self.reruns(fake), [])
 
+    def test_a_broken_release_build_is_not_covered_by_another_platform_s_build(self):
+        fake = self.unbuilt_tail()
+        fake.jobs[56][1]["conclusion"] = "success"
+        fake.jobs[57] = [job(30, "macos / batch", "success"), job(31, "macos / release build", "failure")]
+        self.assertIn("already ran its release build", self.reconcile(fake))
+        self.assertNotIn((sha(2), qb.BUILT, "success"), fake.posted)
+        self.assertNotIn((sha(2), qb.GATE, "success"), fake.posted)
+
     def test_a_missing_platform_run_is_not_nothing_to_release(self):
         fake = self.unbuilt_tail()
         fake.jobs[56] = [no_release(56, "linux")]
