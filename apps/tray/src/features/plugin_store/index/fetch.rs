@@ -16,6 +16,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(super) async fn load(location: &IndexLocation) -> Result<IndexDocument> {
+    Ok(load_every_platform(location)
+        .await?
+        .for_os(qol_platform::os::current_name()))
+}
+
+pub(super) async fn load_every_platform(location: &IndexLocation) -> Result<IndexDocument> {
     let served = read_verified(&http_client(), location).await?;
     let served_serial = served.document.serial;
     let document = keep_newest(

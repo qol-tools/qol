@@ -1,4 +1,5 @@
 mod bundle;
+mod held_pins;
 mod import;
 mod plugins_lock;
 mod storage;

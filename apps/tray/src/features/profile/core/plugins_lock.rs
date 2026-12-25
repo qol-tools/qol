@@ -60,13 +60,16 @@ pub(crate) fn sync_plugins_lock_from_plugins_with_generation<'a>(
         anyhow::bail!("refusing to rewrite the plugins lock after a failed pre-flight migration");
     }
     let plugins = plugins.into_iter().collect::<Vec<_>>();
+    let installed = plugins
+        .iter()
+        .map(|plugin| (plugin.id.as_str(), plugin.manifest.plugin.version.as_str()))
+        .collect::<Vec<_>>();
+    let held = super::held_pins::still_held(&installed)?;
     super::storage::update_plugins_lock(|existing| {
         let cached_urls = cached_repo_urls();
-        Ok(build_plugins_lock(
-            plugins.iter().copied(),
-            existing,
-            &cached_urls,
-        ))
+        let mut lock = build_plugins_lock(plugins.iter().copied(), existing, &cached_urls);
+        super::held_pins::keep(&mut lock.plugins, existing, &held);
+        Ok(lock)
     })
 }
 
@@ -83,6 +86,7 @@ pub(super) fn sync_plugins_lock_from_imported_state(
         version: CURRENT_PROFILE_VERSION,
         plugins: requested_plugins.to_vec(),
     };
+    let held = super::held_pins::load();
     super::storage::update_plugins_lock(|previous_lock| {
         let cached_urls = cached_repo_urls();
         let installed_plugins = load_installed_plugins_from_dir(plugins_dir);
@@ -93,6 +97,7 @@ pub(super) fn sync_plugins_lock_from_imported_state(
             &cached_urls,
             false,
         );
+        super::held_pins::keep(&mut lock.plugins, &repo_urls, &held);
         preserve_import_unsupported_entries(&mut lock, previous_lock, &requested);
         Ok(lock)
     })
@@ -191,6 +196,7 @@ impl PluginsLock {
     ) -> PluginsLock {
         let cached_urls = cached_repo_urls();
         let mut lock = build_plugins_lock(live, stored, &cached_urls);
+        super::held_pins::keep(&mut lock.plugins, stored, &super::held_pins::load());
         let live_ids = lock
             .plugins
             .iter()

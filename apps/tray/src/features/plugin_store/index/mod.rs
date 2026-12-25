@@ -7,12 +7,27 @@ mod install_tests;
 mod registry;
 mod stage;
 
+use crate::features::plugin_store::release_assets::PlatformTarget;
 pub(crate) use catalog::list_plugins;
 pub(crate) use document::IndexedRelease;
 pub(crate) use fetch::blob_client;
 pub(crate) use host::{latest_host_release, IndexedHostAsset, IndexedHostRelease};
 pub(crate) use registry::download_asset;
 pub(crate) use stage::{load_config_contract, stage_release};
+
+pub(crate) async fn substitute_version(
+    location: &IndexLocation,
+    plugin_id: &str,
+    pinned: &str,
+) -> anyhow::Result<Option<String>> {
+    Ok(catalog::substitute_version(
+        fetch::load_every_platform(location).await?,
+        plugin_id,
+        pinned,
+        qol_platform::os::current_name(),
+        PlatformTarget::current()?,
+    ))
+}
 
 const CORE_INDEX_URL: &str = "https://qol-tools.github.io/qol/plugins/index.signed.json";
 const CORE_INDEX_PUBLIC_KEY_FILE: &str = include_str!("plugin-index.pub");

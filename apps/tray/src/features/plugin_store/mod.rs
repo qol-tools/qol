@@ -3,6 +3,7 @@ mod index;
 pub mod installer;
 mod platform;
 pub(crate) use index::blob_client;
+pub(crate) use index::substitute_version;
 mod release_assets;
 pub(crate) mod release_integrity;
 pub(crate) mod server;

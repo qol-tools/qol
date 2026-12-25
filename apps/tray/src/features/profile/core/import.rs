@@ -21,7 +21,8 @@ pub async fn apply_import_bundle(
         crate::features::notifications::validate_import(notifications)?;
     }
     super::ensure_profile_dirs()?;
-    let plugins = super::import_plugins(bundle);
+    let pinned = super::import_plugins(bundle);
+    let (plugins, held_back) = pins_for_this_platform(plugins_dir, &pinned).await;
     let stored = super::load_plugins_lock().unwrap_or_else(|_| super::PluginsLock::empty());
     let uid_index = PluginUidIndex::from_plugins(plugins_dir, &plugins, &stored);
     let mut phase_one_configs = bundle
@@ -32,10 +33,13 @@ pub async fn apply_import_bundle(
         normalize_and_validate_imported_plugin_configs(plugins_dir, configs, &plugins, &uid_index)
             .await?;
     }
-    let plugin_results = reconcile_plugins(plugins_dir, &plugins).await;
+    let mut plugin_results = reconcile_plugins(plugins_dir, &plugins).await;
+    explain_held_back(&mut plugin_results, &held_back);
     write_core_settings(bundle)?;
-    super::plugins_lock::sync_plugins_lock_from_imported_state(plugins_dir, &plugins)?;
+    super::held_pins::record(&pinned, &plugins)?;
+    super::plugins_lock::sync_plugins_lock_from_imported_state(plugins_dir, &pinned)?;
     let synced_lock = super::load_plugins_lock()?;
+    let synced_plugins = super::held_pins::as_installed(plugins_dir, &synced_lock.plugins);
     let synced_index =
         PluginUidIndex::from_plugins(plugins_dir, &synced_lock.plugins, &synced_lock);
     let mut plugin_configs = phase_one_configs
@@ -45,7 +49,7 @@ pub async fn apply_import_bundle(
         normalize_and_validate_imported_plugin_configs(
             plugins_dir,
             plugin_configs,
-            &synced_lock.plugins,
+            &synced_plugins,
             &synced_index,
         )
         .await?;
@@ -66,6 +70,57 @@ pub async fn apply_import_bundle(
         success,
         plugins: plugin_results,
     })
+}
+
+async fn pins_for_this_platform(
+    plugins_dir: &Path,
+    pinned: &[PluginLockEntry],
+) -> (Vec<PluginLockEntry>, HashMap<String, String>) {
+    let mut held_back = HashMap::new();
+    let mut plugins = pinned.to_vec();
+    for plugin in &mut plugins {
+        if plugin.version.is_empty()
+            || !crate::paths::is_safe_path_component(&plugin.id)
+            || !crate::plugins::manifest::supports_current_platform(&plugin.platforms)
+        {
+            continue;
+        }
+        let plugin_dir = plugins_dir.join(&plugin.id);
+        let installed = super::plugins_lock::read_plugin_version(&plugin_dir).ok();
+        if installed.as_deref() == Some(plugin.version.as_str()) {
+            continue;
+        }
+        let Some(substitute) = substitute_for(&plugin.id, &plugin.version).await else {
+            continue;
+        };
+        let pin = std::mem::replace(&mut plugin.version, substitute);
+        held_back.insert(plugin.id.clone(), pin);
+    }
+    (plugins, held_back)
+}
+
+async fn substitute_for(plugin_id: &str, pinned: &str) -> Option<String> {
+    use crate::features::plugin_store::source::{resolve_source_for_plugin, SourceCatalog};
+    let source = resolve_source_for_plugin(plugin_id)?;
+    let SourceCatalog::SignedIndex(location) = &source.catalog else {
+        return None;
+    };
+    crate::features::plugin_store::substitute_version(location, plugin_id, pinned)
+        .await
+        .ok()
+        .flatten()
+}
+
+fn explain_held_back(results: &mut [ImportPluginResult], held_back: &HashMap<String, String>) {
+    for result in results {
+        if let Some(pinned) = held_back.get(&result.id) {
+            result.message = format!(
+                "{}; {pinned} has no {} build",
+                result.message,
+                qol_platform::os::current_label()
+            );
+        }
+    }
 }
 
 async fn reconcile_plugins(
