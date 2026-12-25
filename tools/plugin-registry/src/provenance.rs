@@ -11,6 +11,7 @@ static NEXT_FILE: AtomicUsize = AtomicUsize::new(0);
 pub struct Source<'a> {
     pub reference: &'a str,
     pub digest: Option<&'a str>,
+    pub github_hosted: bool,
 }
 
 pub trait Provenance: Sync {
@@ -27,6 +28,26 @@ pub struct GhAttestation {
     pub workflow: String,
 }
 
+impl GhAttestation {
+    fn requirements(&self, source: &Source<'_>) -> Vec<String> {
+        let mut requirements = vec![
+            "--repo".to_string(),
+            self.repo.clone(),
+            "--signer-workflow".to_string(),
+            format!("{}/{}", self.repo, self.workflow),
+            "--source-ref".to_string(),
+            source.reference.to_string(),
+        ];
+        if let Some(digest) = source.digest {
+            requirements.extend(["--source-digest".to_string(), digest.to_string()]);
+        }
+        if source.github_hosted {
+            requirements.push("--deny-self-hosted-runners".to_string());
+        }
+        requirements
+    }
+}
+
 impl Provenance for GhAttestation {
     fn verify(&self, bytes: &[u8], source: &Source<'_>) -> Result<()> {
         let file = std::env::temp_dir().join(format!(
@@ -40,19 +61,7 @@ impl Provenance for GhAttestation {
             .arg("attestation")
             .arg("verify")
             .arg(&file)
-            .args(["--repo", &self.repo])
-            .args([
-                "--signer-workflow",
-                &format!("{}/{}", self.repo, self.workflow),
-            ])
-            .args([
-                "--source-ref",
-                source.reference,
-                "--deny-self-hosted-runners",
-            ]);
-        if let Some(digest) = source.digest {
-            command.args(["--source-digest", digest]);
-        }
+            .args(self.requirements(source));
         let output = command.output();
         std::fs::remove_file(&file).ok();
         let output = output.context("could not run gh attestation verify")?;
@@ -88,6 +97,7 @@ mod tests {
     const MAIN: Source<'static> = Source {
         reference: MAIN_REF,
         digest: None,
+        github_hosted: true,
     };
     const TAG_REF: &str = "refs/tags/qol-shot-v1.0.0";
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -132,6 +142,34 @@ mod tests {
         &'static [(&'static str, &'static str)],
         Option<&'static str>,
     );
+
+    #[test]
+    fn a_build_from_another_machine_is_refused_only_when_the_source_demands_github() {
+        let verifier = GhAttestation {
+            repo: "owner/repo".to_string(),
+            workflow: ".github/workflows/release.yml".to_string(),
+        };
+        let pinned = [
+            "--repo",
+            "owner/repo",
+            "--signer-workflow",
+            "owner/repo/.github/workflows/release.yml",
+            "--source-ref",
+            MAIN_REF,
+        ];
+        let cases: &[(bool, &[&str])] = &[(true, &["--deny-self-hosted-runners"]), (false, &[])];
+        for (github_hosted, demanded) in cases {
+            let requirements = verifier.requirements(&Source {
+                github_hosted: *github_hosted,
+                ..MAIN
+            });
+            assert_eq!(
+                requirements,
+                [&pinned[..], *demanded].concat(),
+                "{github_hosted}"
+            );
+        }
+    }
 
     #[test]
     fn every_asset_must_carry_provenance() {
@@ -182,6 +220,7 @@ mod tests {
                 Source {
                     reference: TAG_REF,
                     digest: Some(COMMIT),
+                    github_hosted: true,
                 },
                 None,
             ),
@@ -190,6 +229,7 @@ mod tests {
                 Source {
                     reference: TAG_REF,
                     digest: None,
+                    github_hosted: true,
                 },
                 None,
             ),
@@ -198,6 +238,7 @@ mod tests {
                 Source {
                     reference: MAIN_REF,
                     digest: Some(COMMIT),
+                    github_hosted: true,
                 },
                 Some("built from another ref"),
             ),
@@ -206,6 +247,7 @@ mod tests {
                 Source {
                     reference: TAG_REF,
                     digest: Some(other),
+                    github_hosted: true,
                 },
                 Some("built from another commit"),
             ),

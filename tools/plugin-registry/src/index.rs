@@ -15,6 +15,7 @@ use qol_plugin_index::{
     Blob, IndexDocument, IndexedHost, IndexedHostVersion, IndexedPlugin, IndexedVersion,
     RegistryLocation, HOST_KEEP, SCHEMA,
 };
+use qol_platform::Os;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
@@ -277,13 +278,26 @@ fn fetch_version(
             &entry.assets,
             |blob| registry.blob(&blob.digest, blob.size),
             provenance,
-            &Source {
-                reference: &tag_ref,
-                digest: Some(revision),
-            },
+            &plugin_source(&tag_ref, revision),
         )?;
     }
     Ok(entry)
+}
+
+fn plugin_source<'a>(tag_ref: &'a str, revision: &'a str) -> Source<'a> {
+    Source {
+        reference: tag_ref,
+        digest: Some(revision),
+        github_hosted: true,
+    }
+}
+
+fn host_source(release: &ReleaseTag) -> Source<'static> {
+    Source {
+        reference: MAIN_REF,
+        digest: None,
+        github_hosted: release.host_system() != Some(Os::Linux.name()),
+    }
 }
 
 fn source_revision<'a>(release: &ReleaseTag, manifest: &'a Manifest) -> Result<&'a str> {
@@ -394,10 +408,7 @@ fn fetch_host_version(
             &entry.assets,
             |blob| registry.blob(&blob.digest, blob.size),
             provenance,
-            &Source {
-                reference: MAIN_REF,
-                digest: None,
-            },
+            &host_source(release),
         )?;
     }
     Ok(entry)
@@ -504,7 +515,6 @@ fn titled_assets<'a>(
 mod tests {
     use super::*;
     use crate::oci::sha256_digest;
-    use qol_platform::Os;
 
     fn sha(label: &str) -> String {
         sha256_digest(label.as_bytes())
@@ -708,6 +718,17 @@ mod tests {
             annotations: BTreeMap::new(),
             ..manifest(layers, "")
         }
+    }
+
+    #[test]
+    fn only_linux_qol_tray_files_may_come_from_the_own_machine() {
+        for os in Os::ALL {
+            let tag = qol_plugin_index::host_tag(os.name(), "1.2.3");
+            let source = host_source(&ReleaseTag::parse(&tag).unwrap());
+            assert_eq!(source.github_hosted, os != Os::Linux, "{tag}");
+            assert_eq!(source.reference, MAIN_REF, "{tag}");
+        }
+        assert!(plugin_source("refs/tags/qol-shot-v1.0.0", "0").github_hosted);
     }
 
     #[test]

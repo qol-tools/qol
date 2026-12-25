@@ -1,15 +1,8 @@
 name: release rerun
 
-# GitHub sometimes never starts a job of a Versioning run, such as a macOS
-# candidate when no hosted runner is free, and the whole release then fails
-# without a tag. After a failed Versioning run this reruns its failed jobs, at
-# most twice, only when every failed job is one GitHub cancelled before a
-# runner took it. A job that ran and failed is left for a person.
-# It runs from main's definition, so a branch cannot change what it reruns.
-
 on:
   workflow_run:
-    workflows: [Versioning]
+    workflows: [Versioning, release lane]
     types: [completed]
     branches: [main]
 

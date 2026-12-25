@@ -223,45 +223,60 @@ class CandidateBuildGateTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "plugin/fixture-package/x86_64-unknown-linux-gnu"):
             rc.require_candidate_builds(self.plan, self.root / "missing")
 
+    def attest_args(self, platform: str, tags: str) -> list[str]:
+        return [
+            "attest",
+            "--repo", "qol-tools/qol",
+            "--sha", "a" * 40,
+            "--os", platform,
+            "--root", str(self.root),
+            "--tags", tags,
+            "--target-url", "https://github.com/qol-tools/qol/actions/runs/42",
+            "--build-reports", str(self.reports),
+            "--github-output", str(self.root / "output"),
+        ]
+
     @patch.object(rc, "gh_json")
     def test_attest_posts_nothing_without_every_candidate_build(self, gh_json):
-        plan_report = self.root / "plan.json"
-        plan_report.write_text(json.dumps({"artifacts": {"plan": self.plan}}))
         self.write_every_build(skip=("qol-tray-linux", None, None))
         args = rc.build_parser().parse_args(
-            [
-                "attest",
-                "--repo", "qol-tools/qol",
-                "--sha", "a" * 40,
-                "--tags", "plugin-fixture-v1.2.3 qol-tray-v3.41.1",
-                "--target-url", "https://github.com/qol-tools/qol/actions/runs/42",
-                "--plan", str(plan_report),
-                "--build-reports", str(self.reports),
-            ]
+            self.attest_args("linux", "plugin-fixture-v1.2.3 qol-tray-v3.41.1")
         )
 
         with self.assertRaisesRegex(RuntimeError, "qol-tray-linux"):
             args.handler(args)
         gh_json.assert_not_called()
 
-    @patch.object(rc, "gh_json")
-    def test_attest_refuses_a_plan_for_other_tags(self, gh_json):
-        plan_report = self.root / "plan.json"
-        plan_report.write_text(json.dumps({"artifacts": {"plan": self.plan}}))
-        self.write_every_build()
+    @patch.object(rc, "gh_json", return_value={"id": 1})
+    def test_a_lane_attests_without_the_other_platforms_builds(self, gh_json):
+        write_build_report(self.reports / "plugin", "plugin", "fixture-package", "x86_64-unknown-linux-gnu")
+        write_build_report(self.reports / "tray", "qol-tray-linux", None, None)
         args = rc.build_parser().parse_args(
-            [
-                "attest",
-                "--repo", "qol-tools/qol",
-                "--sha", "a" * 40,
-                "--tags", "plugin-fixture-v1.2.3",
-                "--target-url", "https://github.com/qol-tools/qol/actions/runs/42",
-                "--plan", str(plan_report),
-                "--build-reports", str(self.reports),
-            ]
+            self.attest_args("linux", "plugin-fixture-v1.2.3 qol-tray-v3.41.1")
         )
 
-        with self.assertRaisesRegex(RuntimeError, "candidate plan covers"):
+        args.handler(args)
+
+        contexts = sorted(
+            field for call in gh_json.call_args_list for field in call.args[0] if field.startswith("context=")
+        )
+        self.assertEqual(
+            contexts,
+            [
+                "context=qol/release-candidate/plugin-fixture-v1.2.3/linux",
+                "context=qol/release-candidate/qol-tray-v3.41.1/linux",
+            ],
+        )
+
+    @patch.object(rc, "gh_json")
+    def test_attest_refuses_a_tag_the_lane_builds_nothing_for(self, gh_json):
+        write_plugin(self.root, "tux", "plugin-tux", "1.0.0", ["linux"])
+        self.write_every_build()
+        args = rc.build_parser().parse_args(
+            self.attest_args("macos", "plugin-fixture-v1.2.3 plugin-tux-v1.0.0")
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "the macos lane builds plugin-fixture-v1.2.3, not"):
             args.handler(args)
         gh_json.assert_not_called()
 
@@ -368,18 +383,41 @@ class SourceCiTests(unittest.TestCase):
         fake.batch_checks = [{"conclusion": "success"}]
         return fake
 
-    def test_requires_every_workflow_green_on_the_exact_commit(self):
-        for key, path in SOURCE_PATHS.items():
-            for broken in [None, "failure", "cancelled", "skipped"]:
-                with self.subTest(key=key, broken=broken):
-                    fake = self.green()
-                    fake.runs[(self.sha, "push")][key]["conclusion"] = broken
-                    with self.assertRaisesRegex(RuntimeError, re.escape(path)):
-                        self.evidence(fake)
-            with self.subTest(key=key, broken="missing"):
+    def only(self, fake: FakeActions, platform: str) -> FakeActions:
+        for other in rc.platforms.PLATFORMS:
+            if other != platform:
+                fake.runs[(self.sha, "push")][other]["conclusion"] = "failure"
+        return fake
+
+    def test_requires_the_core_workflow_green_on_the_exact_commit(self):
+        core = SOURCE_PATHS["core"]
+        for broken in [None, "failure", "cancelled", "skipped", "missing"]:
+            with self.subTest(broken=broken):
                 fake = self.green()
-                del fake.runs[(self.sha, "push")][key]
-                with self.assertRaisesRegex(RuntimeError, re.escape(path)):
+                if broken == "missing":
+                    del fake.runs[(self.sha, "push")]["core"]
+                else:
+                    fake.runs[(self.sha, "push")]["core"]["conclusion"] = broken
+                with self.assertRaisesRegex(RuntimeError, re.escape(core)):
+                    self.evidence(fake)
+
+    def test_one_green_platform_is_enough(self):
+        for platform in rc.platforms.PLATFORMS:
+            for broken in [None, "failure", "cancelled", "skipped"]:
+                with self.subTest(platform=platform, others=broken):
+                    fake = self.green()
+                    for other in rc.platforms.PLATFORMS:
+                        if other != platform:
+                            fake.runs[(self.sha, "push")][other]["conclusion"] = broken
+                    self.assertEqual(self.evidence(fake)["id"], 40)
+
+    def test_no_green_platform_releases_nothing(self):
+        for broken in [None, "failure", "cancelled", "skipped"]:
+            with self.subTest(broken=broken):
+                fake = self.green()
+                for platform in rc.platforms.PLATFORMS:
+                    fake.runs[(self.sha, "push")][platform]["conclusion"] = broken
+                with self.assertRaisesRegex(RuntimeError, "every platform"):
                     self.evidence(fake)
 
     def test_a_green_platform_run_must_have_tested_its_platform(self):
@@ -394,13 +432,19 @@ class SourceCiTests(unittest.TestCase):
         ]
         for name, jobs, accepted in cases:
             with self.subTest(name=name):
-                fake = self.green()
+                fake = self.only(self.green(), "macos")
                 fake.jobs[42] = jobs
                 if accepted:
                     self.assertEqual(self.evidence(fake)["id"], 40)
                     continue
                 with self.assertRaisesRegex(RuntimeError, "did not test macos"):
                     self.evidence(fake)
+
+    def test_a_platform_without_evidence_does_not_hide_one_with_it(self):
+        fake = self.green()
+        fake.jobs[41] = []
+
+        self.assertEqual(self.evidence(fake)["id"], 40)
 
     def test_trigger_reads_the_exact_run_first(self):
         fake = self.green()
@@ -424,6 +468,9 @@ class SourceCiTests(unittest.TestCase):
 
         self.assertEqual(self.evidence(fake)["id"], 40)
 
+    def reused_on_linux_alone(self) -> FakeActions:
+        return self.only(self.reused(), "linux")
+
     def test_landed_push_rejects_a_missing_or_incomplete_queue_run(self):
         def missing(fake):
             del fake.runs[(self.sha, "merge_group")]["linux"]
@@ -444,7 +491,7 @@ class SourceCiTests(unittest.TestCase):
         ]
         for name, change, message in cases:
             with self.subTest(name=name):
-                fake = self.reused()
+                fake = self.reused_on_linux_alone()
                 change(fake)
                 with self.assertRaisesRegex(RuntimeError, message):
                     self.evidence(fake)
@@ -452,11 +499,11 @@ class SourceCiTests(unittest.TestCase):
     def test_a_reused_verdict_needs_the_batch_release_build_check(self):
         for checks in [[], [{"conclusion": "failure"}]]:
             with self.subTest(checks=checks):
-                fake = self.reused()
+                fake = self.reused_on_linux_alone()
                 fake.batch_checks = checks
                 with self.assertRaisesRegex(RuntimeError, "no batch release build covered"):
                     self.evidence(fake)
-        fake = self.reused()
+        fake = self.reused_on_linux_alone()
         self.evidence(fake)
         self.assertIn("check_name=batch release build", fake.calls[-1])
 
@@ -529,13 +576,17 @@ class NewestSourceTests(unittest.TestCase):
             runs[key]["conclusion"] = conclusion
         return runs
 
+    @patch.object(rc, "ci_run_jobs", new=lambda repo, run_id: [])
     @patch.object(rc, "source_runs")
-    def test_a_run_releases_mains_head_once_every_platform_passed_it(self, source_runs):
+    def test_a_run_releases_mains_head_once_one_platform_passed_it(self, source_runs):
         skipped = dict.fromkeys(SOURCE_PATHS, "skipped")
+        running = dict.fromkeys(rc.platforms.PLATFORMS, None)
         missing = {key: run for key, run in self.runs().items() if key != "windows"}
         waiting = {"sha": self.SOURCE, "run_id": 5, "superseded": True}
         same = {"sha": self.SOURCE, "run_id": 5, "superseded": False}
+        head = {"sha": self.HEAD, "run_id": 9, "superseded": False}
         at_source = {key: {**run, "head_sha": self.SOURCE} for key, run in self.runs().items()}
+        still = {key: {**run, "conclusion": running.get(key, "success")} for key, run in at_source.items()}
         cases = [
             ("source is the head and green", self.SOURCE, at_source, same),
             ("source is the head and a bump commit", self.SOURCE, self.runs(**skipped), same),
@@ -544,18 +595,22 @@ class NewestSourceTests(unittest.TestCase):
                 "source is the head and macos still runs",
                 self.SOURCE,
                 {**at_source, "macos": {**at_source["macos"], "conclusion": None}},
-                waiting,
+                same,
             ),
-            ("head passed", self.HEAD, self.runs(), {"sha": self.HEAD, "run_id": 9, "superseded": False}),
-            ("head still running", self.HEAD, self.runs(linux=None), waiting),
-            ("a platform run is missing", self.HEAD, missing, waiting),
+            ("source is the head and no platform finished", self.SOURCE, still, waiting),
+            ("head passed", self.HEAD, self.runs(), head),
+            ("linux still runs", self.HEAD, self.runs(linux=None), head),
+            ("a platform run is missing", self.HEAD, missing, head),
+            ("a platform failed", self.HEAD, self.runs(macos="failure"), head),
+            ("no platform finished", self.HEAD, self.runs(**running), waiting),
+            ("the core checks still run", self.HEAD, self.runs(core=None), waiting),
+            ("the core checks failed", self.HEAD, self.runs(core="failure"), waiting),
             ("head is a bump commit", self.HEAD, self.runs(**skipped), waiting),
-            ("a platform failed", self.HEAD, self.runs(macos="failure"), waiting),
         ]
-        for name, head, runs, expected in cases:
+        for name, head_sha, runs, expected in cases:
             with self.subTest(name):
                 source_runs.return_value = runs
-                self.assertEqual(rc.newest_source("qol-tools/qol", self.SOURCE, 5, head), expected)
+                self.assertEqual(rc.newest_source("qol-tools/qol", self.SOURCE, 5, head_sha), expected)
 
     @patch.object(rc, "source_runs")
     def test_the_command_writes_the_source_for_the_later_steps(self, source_runs):
@@ -649,9 +704,10 @@ class AttestationTests(unittest.TestCase):
                         self.candidate_run(**changes), 77, "qol-tools/qol"
                     )
 
+    @patch.object(rc.plugin_version, "predates_lanes", return_value=True)
     @patch.object(rc, "exact_ci_run")
     @patch.object(rc, "commit_statuses")
-    def test_verify_hands_the_candidate_run_to_the_publish_job(self, statuses, exact_run):
+    def test_verify_hands_the_candidate_run_to_the_publish_job(self, statuses, exact_run, _):
         tag = rc.parse_release_tags("qol-tray-v3.41.1")[0]
         statuses.return_value = [
             {
@@ -676,7 +732,11 @@ class AttestationTests(unittest.TestCase):
             )
             args.handler(args)
 
-            self.assertEqual(output.read_text(), "run_id=77\n")
+            self.assertEqual(
+                output.read_text(),
+                'lanes=[{"os":"all","run":77,"legacy":true}]\nlegacy=true\n'
+                "linux_run=77\nmacos_run=77\nwindows_run=77\nrun_id=77\n",
+            )
 
     def test_rejects_missing_failed_and_untrusted_attestations(self):
         tag = rc.parse_release_tags("qol-tray-v3.41.1")[0]
@@ -722,12 +782,12 @@ class AttestationTests(unittest.TestCase):
         )
         target_url = "https://github.com/qol-tools/qol/actions/runs/42"
 
-        statuses = rc.attest("qol-tools/qol", sha, tags, target_url)
+        statuses = rc.attest("qol-tools/qol", sha, tags, target_url, "linux")
 
         self.assertEqual(statuses, [{"id": 1}, {"id": 2}])
         for call, tag in zip(gh_json.call_args_list, tags, strict=True):
             self.assertIn(
-                f"context={rc.attestation_context(tag)}", call.args[0]
+                f"context={rc.attestation_context(tag)}/linux", call.args[0]
             )
             self.assertIn(
                 f"/repos/qol-tools/qol/statuses/{sha}", call.args[0]
@@ -759,6 +819,410 @@ class AttestationTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertIn("--paginate", command)
         self.assertNotIn("--slurp", command)
+
+
+def git(root: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def status(tag: str, platform: str | None, run_id: int = 500, state: str = "success", at: str = "2026-01-01T00:00:00Z") -> dict:
+    return {
+        "context": rc.attestation_context(rc.parse_release_tags(tag)[0], platform),
+        "state": state,
+        "created_at": at,
+        "target_url": f"https://github.com/qol-tools/qol/actions/runs/{run_id}",
+        "creator": {"login": "github-actions[bot]"},
+    }
+
+
+class LaneCase(unittest.TestCase):
+    PLUGIN = "plugin-fixture-v1.2.3"
+    TRAY = "qol-tray-v3.41.1"
+    REPO = "qol-tools/qol"
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        git(self.root, "init", "--quiet", "--initial-branch=main")
+        git(self.root, "config", "user.name", "Fixture")
+        git(self.root, "config", "user.email", "fixture@example.invalid")
+        write_plugin(self.root, "fixture", "plugin-fixture", "1.2.3", ["linux", "macos"])
+        write_host(self.root, "3.41.1")
+        self.old = self.commit("feat: before the lanes")
+        (self.root / ".github" / "workflows").mkdir(parents=True)
+        (self.root / ".github" / "workflows" / "release-lane.yml").write_text("name: release lane\n")
+        self.sha = self.commit("feat: the lanes")
+        git(self.root, "update-ref", "refs/remotes/origin/main", self.sha)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def commit(self, message: str) -> str:
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "--quiet", "--allow-empty", "-m", message)
+        return git(self.root, "rev-parse", "HEAD")
+
+    def tags(self, value: str | None = None) -> list:
+        return rc.parse_release_tags(value or f"{self.PLUGIN} {self.TRAY}")
+
+
+class LaneCheckTests(LaneCase):
+    def check(self, platform: str, statuses: list | None = None, sha: str | None = None) -> dict:
+        with patch("sys.stderr"):
+            return rc.lane_check(self.root, sha or self.sha, self.tags(), platform, statuses or [])
+
+    def test_a_lane_takes_only_its_own_platform(self):
+        cases = [
+            ("linux", f"{self.PLUGIN} {self.TRAY}", ["x86_64-unknown-linux-gnu"]),
+            ("macos", f"{self.PLUGIN} {self.TRAY}", ["aarch64-apple-darwin", "x86_64-apple-darwin"]),
+            ("windows", self.TRAY, []),
+        ]
+        for platform, tags, targets in cases:
+            with self.subTest(platform=platform):
+                outputs = self.check(platform)
+                self.assertEqual(outputs["tags"], tags)
+                self.assertEqual([row["target"] for row in outputs["plugin_matrix"]["include"]], targets)
+                self.assertEqual(outputs["has_plugins"], bool(targets))
+                self.assertEqual((outputs["has_qol_tray"], outputs["qol_tray_tag"]), (True, self.TRAY))
+                self.assertEqual(outputs["source_sha"], self.sha)
+
+    def test_a_tag_elsewhere_or_already_attested_is_left_out(self):
+        git(self.root, "tag", self.TRAY, self.old)
+        self.assertEqual(self.check("linux")["tags"], self.PLUGIN)
+        self.assertFalse(self.check("linux")["has_qol_tray"])
+        self.assertEqual(self.check("linux", [status(self.PLUGIN, "linux")])["tags"], "")
+        self.assertEqual(self.check("linux", [status(self.PLUGIN, "macos")])["tags"], self.PLUGIN)
+        self.assertEqual(self.check("linux", [status(self.PLUGIN, "linux", state="failure")])["tags"], self.PLUGIN)
+
+    def test_a_tag_on_the_candidate_is_still_built(self):
+        git(self.root, "tag", self.TRAY, self.sha)
+
+        self.assertTrue(self.check("linux")["has_qol_tray"])
+
+    def test_refuses_a_commit_that_is_not_on_main_or_predates_the_lanes(self):
+        off_main = self.commit("feat: not pushed")
+        with self.assertRaisesRegex(RuntimeError, "not on main"):
+            self.check("linux", sha=off_main)
+        with self.assertRaisesRegex(RuntimeError, "not at"):
+            self.check("linux", sha=self.sha)
+        git(self.root, "checkout", "--quiet", self.old)
+        with self.assertRaisesRegex(RuntimeError, "predates the release lanes"):
+            self.check("linux", sha=self.old)
+
+    @patch.object(rc.plugin_version, "verified_version_bump_parent", return_value="f" * 40)
+    def test_a_bump_candidate_is_tested_on_its_verified_parent(self, parent):
+        self.sha = self.commit("chore(plugins): bump plugin versions")
+        git(self.root, "update-ref", "refs/remotes/origin/main", self.sha)
+
+        self.assertEqual(self.check("linux")["source_sha"], "f" * 40)
+        parent.assert_called_once_with(self.root, self.sha)
+
+
+class AwaitSourceTests(unittest.TestCase):
+    sha = "a" * 40
+
+    def wait(self, fake: FakeActions, platform: str = "linux", change=None, limit: int = 10**6) -> list:
+        waits = []
+
+        def sleep(seconds):
+            waits.append(seconds)
+            self.assertLess(len(waits), 50, "the wait never gave up")
+            if change:
+                change(len(waits))
+
+        with patch.object(rc, "gh_json", fake):
+            rc.await_source_ci("qol-tools/qol", self.sha, platform, sleep=sleep, clock=lambda: len(waits) * limit)
+        return waits
+
+    def green(self) -> FakeActions:
+        fake = FakeActions()
+        fake.green(self.sha)
+        return fake
+
+    def test_waits_for_its_own_platform_and_no_other(self):
+        fake = self.green()
+        fake.runs[(self.sha, "push")]["macos"].update(status="in_progress", conclusion=None)
+        fake.runs[(self.sha, "push")]["windows"].update(conclusion="failure")
+
+        self.assertEqual(self.wait(fake), [])
+
+    def test_waits_until_the_core_and_platform_runs_finish(self):
+        for key in ("core", "linux"):
+            with self.subTest(key=key):
+                fake = self.green()
+                run = fake.runs[(self.sha, "push")][key]
+                run.update(status="in_progress", conclusion=None)
+
+                waits = self.wait(fake, change=lambda count: run.update(status="completed", conclusion="success"), limit=1)
+
+                self.assertEqual(waits, [rc.SOURCE_POLL_SECONDS])
+
+    def test_a_cancelled_run_counts_as_not_finished(self):
+        fake = self.green()
+        fake.runs[(self.sha, "push")]["linux"].update(conclusion="cancelled")
+
+        with self.assertRaisesRegex(RuntimeError, "did not finish"):
+            self.wait(fake, limit=rc.SOURCE_WAIT_SECONDS)
+
+    def test_a_failed_run_ends_the_lane_at_once(self):
+        for key in ("core", "linux"):
+            for conclusion in ("failure", "timed_out", "skipped"):
+                with self.subTest(key=key, conclusion=conclusion):
+                    fake = self.green()
+                    fake.runs[(self.sha, "push")][key]["conclusion"] = conclusion
+                    with self.assertRaisesRegex(RuntimeError, f"ended {conclusion}"):
+                        self.wait(fake)
+
+    def test_a_green_run_that_tested_nothing_is_refused(self):
+        fake = self.green()
+        fake.jobs[41] = []
+
+        with self.assertRaisesRegex(RuntimeError, "did not test linux"):
+            self.wait(fake)
+
+
+class ReleaseLaneVerifyTests(LaneCase):
+    def run_record(self, platform: str, **changes) -> dict:
+        repository = {"full_name": self.REPO}
+        return {
+            "id": {"linux": 500, "macos": 501, "windows": 502}[platform],
+            "path": ".github/workflows/release-lane.yml",
+            "event": "workflow_dispatch",
+            "head_branch": "main",
+            "display_title": f"Release lane {platform} {self.sha}",
+            "repository": repository,
+            "head_repository": repository,
+            **changes,
+        }
+
+    def statuses(self, *platforms: str) -> list:
+        runs = {"linux": 500, "macos": 501, "windows": 502}
+        return [status(self.PLUGIN, platform, runs[platform]) for platform in platforms]
+
+    def verify(self, statuses: list, records: dict | None = None, jobs: list | None = None, sha: str | None = None):
+        records = records or {platform: self.run_record(platform) for platform in ("linux", "macos", "windows")}
+        by_id = {record["id"]: record for record in records.values()}
+        attest = [{"name": rc.ATTEST_JOB, "conclusion": "success"}] if jobs is None else jobs
+        with (
+            patch.object(rc, "commit_statuses", return_value=statuses),
+            patch.object(rc, "exact_ci_run", side_effect=lambda repo, run_id: by_id[run_id]),
+            patch.object(rc, "gh_json", return_value={"jobs": attest}),
+        ):
+            return rc.release_lanes(self.REPO, self.root, sha or self.sha, self.tags(self.PLUGIN)[0])
+
+    def test_each_declared_platform_names_its_own_lane_run(self):
+        self.assertEqual(
+            self.verify(self.statuses("linux", "macos")),
+            [{"os": "linux", "run": 500, "legacy": False}, {"os": "macos", "run": 501, "legacy": False}],
+        )
+
+    def test_a_declared_platform_without_an_attestation_releases_nothing(self):
+        for have, missing in [(("linux",), "macos"), (("macos", "windows"), "linux")]:
+            with self.subTest(missing=missing):
+                with self.assertRaisesRegex(RuntimeError, f"no release-candidate attestation for {missing}"):
+                    self.verify(self.statuses(*have))
+
+    def test_an_old_style_attestation_does_not_count_after_the_lanes(self):
+        with self.assertRaisesRegex(RuntimeError, "no release-candidate attestation for linux"):
+            self.verify([status(self.PLUGIN, None, 500)])
+
+    def test_the_lane_run_must_be_that_platforms_lane_of_that_commit(self):
+        cases = [
+            ("path", {"path": ".github/workflows/plugin-version.yml"}),
+            ("event", {"event": "workflow_run"}),
+            ("head_branch", {"head_branch": "feature"}),
+            ("head_repository", {"head_repository": {"full_name": "fork/qol"}}),
+            ("display_title", {"display_title": f"Release lane linux {'0' * 40}"}),
+            ("display_title", {"display_title": f"Release lane windows {self.sha}"}),
+        ]
+        for failed, changes in cases:
+            with self.subTest(failed=failed, changes=changes):
+                records = {
+                    "linux": self.run_record("linux", **changes),
+                    "macos": self.run_record("macos"),
+                }
+                with self.assertRaisesRegex(RuntimeError, failed):
+                    self.verify(self.statuses("linux", "macos"), records)
+
+    def test_the_lane_run_must_have_attested(self):
+        cases = [
+            [],
+            [{"name": rc.ATTEST_JOB, "conclusion": "failure"}],
+            [{"name": "Candidate qol-tray (linux)", "conclusion": "success"}],
+        ]
+        for jobs in cases:
+            with self.subTest(jobs=jobs):
+                with self.assertRaisesRegex(RuntimeError, "no successful 'Attest and tag' job"):
+                    self.verify(self.statuses("linux", "macos"), jobs=jobs)
+
+    def test_a_commit_before_the_lanes_uses_its_one_versioning_run(self):
+        git(self.root, "checkout", "--quiet", self.old)
+        repository = {"full_name": self.REPO}
+        record = {
+            "id": 77,
+            "path": ".github/workflows/plugin-version.yml",
+            "event": "workflow_run",
+            "head_branch": "main",
+            "repository": repository,
+            "head_repository": repository,
+        }
+
+        lanes = self.verify([status(self.PLUGIN, None, 77)], {"linux": record}, sha=self.old)
+
+        self.assertEqual(lanes, [{"os": "all", "run": 77, "legacy": True}])
+
+
+class LaneOutcomeTests(LaneCase):
+    def test_a_tag_is_ready_once_every_declared_platform_is_attested(self):
+        plugin = [status(self.PLUGIN, "linux"), status(self.PLUGIN, "macos")]
+        tray = [status(self.TRAY, platform) for platform in ("linux", "macos", "windows")]
+        cases = [
+            ([], ([], False)),
+            (plugin[:1] + tray[:2], ([], False)),
+            (plugin, ([self.PLUGIN], False)),
+            (plugin + tray, ([self.PLUGIN], True)),
+            ([plugin[0], {**plugin[1], "creator": {"login": "someone"}}], ([], False)),
+            (plugin + [status(self.PLUGIN, "macos", state="failure", at="2026-01-02T00:00:00Z")], ([], False)),
+        ]
+        for statuses, expected in cases:
+            with self.subTest(statuses=len(statuses)):
+                with patch.object(rc, "commit_statuses", return_value=statuses):
+                    self.assertEqual(rc.ready_releases(self.REPO, self.root, self.sha, self.tags()), expected)
+
+    def test_a_failed_lane_marks_only_what_it_did_not_attest(self):
+        url = f"https://github.com/{self.REPO}/actions/runs/9"
+        with (
+            patch.object(rc, "commit_statuses", return_value=[status(self.PLUGIN, "linux")]),
+            patch.object(rc, "gh_json", return_value={}) as gh_json,
+        ):
+            failed = rc.fail_attestations(self.REPO, self.sha, self.tags(), "linux", url)
+
+        self.assertEqual(failed, [self.TRAY])
+        self.assertEqual(gh_json.call_count, 1)
+        self.assertIn("state=failure", gh_json.call_args.args[0])
+        self.assertIn(f"context=qol/release-candidate/{self.TRAY}/linux", gh_json.call_args.args[0])
+
+    def test_attest_refuses_a_tag_that_points_elsewhere(self):
+        git(self.root, "tag", self.PLUGIN, self.old)
+
+        with self.assertRaisesRegex(RuntimeError, "already point at another commit"):
+            rc.require_tags_free(self.root, self.sha, self.tags())
+        rc.require_tags_free(self.root, self.old, self.tags())
+
+    @patch.object(rc, "gh_json")
+    def test_attest_posts_nothing_for_a_tag_that_points_elsewhere(self, gh_json):
+        git(self.root, "tag", self.PLUGIN, self.old)
+        reports = self.root / "reports"
+        write_build_report(reports / "plugin", "plugin", "fixture-package", "x86_64-unknown-linux-gnu")
+        args = rc.build_parser().parse_args(
+            [
+                "attest",
+                "--repo", self.REPO,
+                "--sha", self.sha,
+                "--os", "linux",
+                "--root", str(self.root),
+                "--tags", self.PLUGIN,
+                "--target-url", f"https://github.com/{self.REPO}/actions/runs/42",
+                "--build-reports", str(reports),
+                "--github-output", str(self.root / "output"),
+            ]
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "already point at another commit"):
+            args.handler(args)
+        gh_json.assert_not_called()
+
+    def test_a_lane_requires_only_its_own_release_files(self):
+        files = self.root / "release_files"
+        files.mkdir()
+        (files / "plugin-fixture-linux-x86_64").write_text("elf")
+        tag = self.tags(self.PLUGIN)[0]
+
+        self.assertEqual(rc.require_release_files(self.root, tag, files, "linux"), ["plugin-fixture-linux-x86_64"])
+        with self.assertRaisesRegex(RuntimeError, "macos"):
+            rc.require_release_files(self.root, tag, files, "macos")
+        with self.assertRaisesRegex(RuntimeError, "macos"):
+            rc.require_release_files(self.root, tag, files)
+
+    @patch.object(rc, "gh_json")
+    @patch.object(rc, "exact_ci_run")
+    def test_a_lane_run_is_rerun_however_far_main_moved(self, exact_run, gh_json):
+        repository = {"full_name": self.REPO}
+        exact_run.return_value = {
+            "id": 77,
+            "status": "completed",
+            "conclusion": "failure",
+            "run_attempt": 1,
+            "head_sha": "a" * 40,
+            "path": ".github/workflows/release-lane.yml",
+            "event": "workflow_dispatch",
+            "head_branch": "main",
+            "repository": repository,
+            "head_repository": repository,
+        }
+        job = {"id": 5, "name": "Candidate qol-tray (macos)", "conclusion": "cancelled", "steps": [], "runner_id": 0}
+        gh_json.side_effect = [{"jobs": [job]}, RerunUnstartedTests.NO_RUNNER, {}]
+
+        rc.rerun_unstarted(self.REPO, 77, 1)
+
+        self.assertEqual(
+            gh_json.call_args.args[0],
+            ["--method", "POST", f"/repos/{self.REPO}/actions/runs/77/rerun-failed-jobs"],
+        )
+
+        gh_json.reset_mock(side_effect=True)
+        for field, value in [("head_branch", "topic"), ("event", "push")]:
+            with self.subTest(field=field):
+                exact_run.return_value = {**exact_run.return_value, "head_branch": "main", "event": "workflow_dispatch", field: value}
+                with self.assertRaisesRegex(RuntimeError, "a release lane run"):
+                    rc.rerun_unstarted(self.REPO, 77, 1)
+                gh_json.assert_not_called()
+
+
+class BuildMachineTests(unittest.TestCase):
+    def reports(self, root: Path, *machines: str | None) -> Path:
+        for index, machine in enumerate(machines):
+            folder = root / str(index)
+            folder.mkdir()
+            inputs = {"kind": "plugin"} if machine is None else {"kind": "plugin", "machine": machine}
+            (folder / "tag.json").write_text(
+                json.dumps({"name": "release-build", "status": "pass", "inputs": inputs})
+            )
+        return root
+
+    def test_only_the_kind_of_machine_that_built_attests(self):
+        cases = [
+            (("self-hosted",), "self-hosted", None),
+            (("github-hosted", "github-hosted"), "github-hosted", None),
+            (("self-hosted",), "github-hosted", "was built on a self-hosted machine"),
+            (("github-hosted",), "self-hosted", "was built on a github-hosted machine"),
+            (("github-hosted", "self-hosted"), "self-hosted", "cannot tell"),
+            ((None,), "github-hosted", "was built on a unknown machine"),
+            ((), "github-hosted", "no passing build report"),
+        ]
+        for machines, attesting, refused in cases:
+            with self.subTest(machines=machines, attesting=attesting):
+                with tempfile.TemporaryDirectory() as temp:
+                    reports = self.reports(Path(temp), *machines)
+                    if refused is None:
+                        self.assertEqual(rc.require_build_machine(reports, "tag.json", attesting), attesting)
+                        continue
+                    with self.assertRaisesRegex(RuntimeError, refused):
+                        rc.require_build_machine(reports, "tag.json", attesting)
+
+    def test_the_build_report_records_the_kind_of_machine(self):
+        for value, expected in [("self-hosted", "self-hosted"), (None, "unknown")]:
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as temp:
+                report = Path(temp) / "report.json"
+                environment = {} if value is None else {"RUNNER_ENVIRONMENT": value}
+                with (
+                    patch.dict(rc.os.environ, environment, clear=True),
+                    patch.object(rc, "build_commands", return_value=[]),
+                ):
+                    rc.execute_build(Path(temp), "plugin", "p", "t", str(report))
+                self.assertEqual(json.loads(report.read_text())["inputs"]["machine"], expected)
 
 
 class RerunUnstartedTests(unittest.TestCase):
@@ -824,6 +1288,16 @@ class RerunUnstartedTests(unittest.TestCase):
         tagged = [self.job(rc.TAG_JOB), self.unstarted("Publish qol-tray (macos) to the plugin index / Push to the registry")]
         names, _ = self.plan(self.run_record(), tagged, main_unmoved=False)
         self.assertEqual(len(names), 1)
+
+    def test_an_unstarted_lane_dispatch_is_rerun_after_main_moved(self):
+        cases = [
+            ([self.unstarted(rc.DISPATCH_JOB)], 1),
+            ([self.unstarted("Prepare exact release candidate"), self.job(rc.DISPATCH_JOB, "skipped", 0, None)], 0),
+        ]
+        for jobs, rerun in cases:
+            with self.subTest(jobs=[job["name"] for job in jobs]):
+                names, _ = self.plan(self.run_record(), jobs, main_unmoved=False)
+                self.assertEqual(len(names), rerun)
 
     @patch.object(rc, "gh_json")
     def test_main_counts_as_unmoved_while_it_holds_only_version_bumps(self, gh_json):

@@ -6,6 +6,7 @@ import sys
 import time
 from pathlib import Path
 
+import plugin_version
 import queue_verdict
 from queue_verdict import gh_json
 
@@ -27,6 +28,7 @@ VERDICT_JOB = "platform verdict"
 PICKED = ("clippy", "build", "test", "doctest", "skip")
 QUEUE_POLL_SECONDS = 60
 QUEUE_DEADLINE_SECONDS = 190 * 60
+HISTORY_LIMIT = 500
 
 
 def job_name(platform: str, job: str) -> str:
@@ -111,13 +113,70 @@ def reused_queue_run(repo: str, sha: str, workflow: str, sleep=time.sleep, clock
         return False
 
 
+def green_push_commits(repo: str, platform: str, fetch=None) -> set[str]:
+    workflow = Path(WORKFLOWS[platform]).name
+    runs = (fetch or gh_json)(
+        [
+            "--method",
+            "GET",
+            f"repos/{repo}/actions/workflows/{workflow}/runs",
+            "-f",
+            "branch=main",
+            "-f",
+            "event=push",
+            "-f",
+            "status=success",
+            "-f",
+            "per_page=100",
+        ]
+    )["workflow_runs"]
+    return {run["head_sha"] for run in runs}
+
+
+def since_last_green(root: Path, sha: str, green: set[str]) -> tuple[str, list[str]]:
+    history = plugin_version.run_git(
+        ["log", "--first-parent", f"--max-count={HISTORY_LIMIT}", "--format=%H%x09%s", sha], root
+    )
+    since = [sha]
+    for line in history.splitlines()[1:]:
+        commit, subject = line.split("\t", 1)
+        if commit in green and subject != plugin_version.VERSION_BUMP_SUBJECT:
+            return commit, since
+        since.append(commit)
+    return "", since
+
+
+def version_bump(root: Path, sha: str) -> bool:
+    try:
+        plugin_version.verified_version_bump_parent(root, sha)
+    except (RuntimeError, ValueError):
+        return False
+    return True
+
+
+def push_reuse(repo: str, root: Path, sha: str, workflow: str, platform: str) -> tuple[bool, str]:
+    try:
+        base, since = since_last_green(root, sha, green_push_commits(repo, platform))
+        if not base or not reused_queue_run(repo, sha, workflow):
+            return False, base
+        for commit in since[1:]:
+            if not version_bump(root, commit) and not queue_verdict.landed_verdict(repo, commit, workflow):
+                print(f"{commit} has no passed merge queue run of {workflow}", file=sys.stderr)
+                return False, base
+        return True, base
+    except (RuntimeError, KeyError, ValueError, json.JSONDecodeError) as error:
+        print(f"::warning::running the full workspace: {error}", file=sys.stderr)
+        return False, ""
+
+
 def main() -> int:
     command = sys.argv[1:]
     if command == ["reuse"]:
         env = os.environ
-        write_outputs(
-            {"reused": reused_queue_run(env["GITHUB_REPOSITORY"], env["GITHUB_SHA"], env["GITHUB_WORKFLOW"])}
+        reused, base = push_reuse(
+            env["GITHUB_REPOSITORY"], Path.cwd(), env["GITHUB_SHA"], env["GITHUB_WORKFLOW"], env["PLATFORM"]
         )
+        write_outputs({"reused": reused, "base": base})
         return 0
     if len(command) != 2 or command[0] != "pick" or command[1] not in PLATFORMS:
         print(f"usage: {sys.argv[0]} reuse | pick {'|'.join(PLATFORMS)}", file=sys.stderr)

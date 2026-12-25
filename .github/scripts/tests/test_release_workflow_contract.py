@@ -12,6 +12,9 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 
 import release_candidate as rc
+PLATFORMS = ("linux", "macos", "windows")
+ATTEST_JOBS = {("release.yml", "attest"), ("qol-tray-host-publish.yml", "attest")}
+RELEASE_WORKFLOWS = {"release-lane.yml", "release.yml", "qol-tray-host-publish.yml"}
 CARGO_GATE = re.compile(r"\bcargo (?:build|test|clippy|check|nextest run)\b")
 
 
@@ -71,15 +74,27 @@ def machine(section, own_machine, runner, fallback):
     python = re.sub(r"needs\.\w+\.outputs\.own_machine", repr(own_machine), expression)
     python = python.replace("!startsWith(vars.RUNNER, 'ubuntu-')", repr(not runner.startswith("ubuntu-")))
     python = python.replace("vars.RUNNER", repr(runner)).replace("inputs.runner", repr(fallback))
-    return eval(python.replace("&&", "and").replace("||", "or"), {"__builtins__": {}})
+    python = python.replace("matrix.os", repr(fallback))
+    return evaluated(python)
+
+
+def evaluated(expression):
+    python = expression.replace("&&", "and").replace("||", "or")
+    return eval(python, {"__builtins__": {}, "format": lambda pattern, value: pattern.format(value)})
 
 
 class OwnMachineContractTests(unittest.TestCase):
     def test_every_linux_compile_job_of_a_change_picks_its_machine_the_same_way(self):
-        jobs = own_machine_jobs()
+        jobs = {key: section for key, section in own_machine_jobs().items() if key not in ATTEST_JOBS}
         self.assertEqual(
             set(jobs),
-            {("platform-ci.yml", "check"), ("platform-ci.yml", "release-build"), ("live-test.yml", "build")},
+            {
+                ("platform-ci.yml", "check"),
+                ("platform-ci.yml", "release-build"),
+                ("live-test.yml", "build"),
+                ("release-lane.yml", "plugin_candidate"),
+                ("release-lane.yml", "qol_tray_linux_candidate"),
+            },
         )
         cases = [
             ("true", "own-label", "own-label"),
@@ -90,11 +105,66 @@ class OwnMachineContractTests(unittest.TestCase):
         ]
         for key, section in jobs.items():
             for own, runner, expected in cases:
+                release = key[0] in RELEASE_WORKFLOWS and expected == "own-label"
+                wanted = f"{expected}-release" if release else expected
                 with self.subTest(job=key, own_machine=own, runner=runner):
-                    self.assertEqual(machine(section, own, runner, "ubuntu-24.04"), expected)
+                    self.assertEqual(machine(section, own, runner, "ubuntu-24.04"), wanted)
+
+    def test_release_jobs_and_change_jobs_never_share_a_runner_label(self):
+        for workflow, job, section in every_job():
+            with self.subTest(workflow=workflow, job=job):
+                labels = [line for line in section.splitlines() if re.match(r"\s*(runs-on|runner):", line)]
+                if workflow not in RELEASE_WORKFLOWS:
+                    self.assertNotIn("-release", "\n".join(labels))
+                    continue
+                for line in labels:
+                    rest = line.replace("format('{0}-release', vars.RUNNER)", "")
+                    rest = rest.replace("vars.RUNNER != ''", "").replace("startsWith(vars.RUNNER, 'ubuntu-')", "")
+                    self.assertNotIn("vars.RUNNER", rest)
+
+    def test_files_are_attested_on_the_kind_of_machine_that_built_them(self):
+        self.assertLessEqual(ATTEST_JOBS, set(own_machine_jobs()))
+        release = job_section("release.yml", "attest")
+        host = job_section("qol-tray-host-publish.yml", "attest")
+        cases = [
+            ("self-hosted", "own-label", "own-label-release"),
+            ("self-hosted", "", "ubuntu-latest"),
+            ("self-hosted", "ubuntu-24.04", "ubuntu-latest"),
+            ("github-hosted", "own-label", "ubuntu-latest"),
+            ("", "own-label", "ubuntu-latest"),
+        ]
+
+        def chosen(section, runner, values):
+            line = next(line for line in section.splitlines() if line.startswith("    runs-on: "))
+            expression = line.split("${{ ", 1)[1].removesuffix(" }}")
+            expression = expression.replace(
+                "!startsWith(vars.RUNNER, 'ubuntu-')", str(not runner.startswith("ubuntu-"))
+            ).replace("vars.RUNNER", repr(runner))
+            for variable, value in values.items():
+                expression = expression.replace(variable, repr(value))
+            return evaluated(expression)
+
+        for built_on, runner, expected in cases:
+            with self.subTest(built_on=built_on, runner=runner):
+                values = {"matrix.os": "linux", "needs.setup.outputs.linux_machine": built_on}
+                self.assertEqual(chosen(release, runner, values), expected)
+                self.assertEqual(chosen(host, runner, {"inputs.built_on": built_on}), expected)
+        for platform in ["macos", "windows"]:
+            with self.subTest(platform=platform):
+                values = {"matrix.os": platform, "needs.setup.outputs.linux_machine": "self-hosted"}
+                self.assertEqual(chosen(release, "own-label", values), "ubuntu-latest")
+        for name, section in [("release.yml", release), ("qol-tray-host-publish.yml", host)]:
+            with self.subTest(workflow=name):
+                guard = named_step(section, "Require the machine that built the files", "      ")
+                self.assertIn("release_candidate.py build-machine", guard)
+                self.assertIn("--require", guard)
+                self.assertLess(
+                    section.index("- name: Require the machine that built the files"),
+                    section.index("actions/attest-build-provenance@"),
+                )
 
     def test_the_routing_answer_comes_from_the_script_and_the_variable_is_read_in_place(self):
-        for workflow, job in own_machine_jobs():
+        for workflow, job in set(own_machine_jobs()) - ATTEST_JOBS:
             section = job_section(workflow, job)
             source = re.search(r"needs\.(\w+)\.outputs\.own_machine", section)[1]
             planner = job_section(workflow, source)
@@ -102,7 +172,7 @@ class OwnMachineContractTests(unittest.TestCase):
                 self.assertIn("own_machine: ${{ steps.machine.outputs.own_machine }}", planner)
                 step = named_step(planner, "Choose the machine that compiles", "      ")
                 self.assertIn("id: machine", step)
-                self.assertIn("run: python3 .github/scripts/own_machine.py", step)
+                self.assertRegex(step, r"run: python3 (trusted/)?\.github/scripts/own_machine\.py")
         for workflow, job, section in every_job():
             for line in section.splitlines():
                 if "vars.RUNNER" in line:
@@ -114,9 +184,15 @@ class OwnMachineContractTests(unittest.TestCase):
             with self.subTest(job=key):
                 permissions = section.split("    permissions:\n", 1)[1]
                 granted = re.match(r"(?:      [a-z-]+: [a-z]+\n)+", permissions)[0].split()
-                self.assertEqual(set(granted[1::2]), {"read"})
-                self.assertNotIn("id-token", section)
+                writes = {name.rstrip(":") for name, level in zip(granted[::2], granted[1::2]) if level != "read"}
                 self.assertNotIn("secrets.", section)
+                if key in ATTEST_JOBS:
+                    self.assertEqual(writes, {"id-token", "attestations"})
+                    self.assertNotRegex(section, r"\bcargo\b")
+                    self.assertNotIn("rust-setup", section)
+                else:
+                    self.assertEqual(writes, set())
+                    self.assertNotIn("id-token", section)
 
     def test_a_kept_folder_gives_an_upload_only_what_this_job_built(self):
         for key, section in own_machine_jobs().items():
@@ -125,11 +201,17 @@ class OwnMachineContractTests(unittest.TestCase):
         picking = [(workflow, job, section) for workflow, job, section in every_job() if "debian/*.deb" in section]
         self.assertEqual(
             {(workflow, job) for workflow, job, _ in picking},
-            {("live-test.yml", "build"), ("plugin-version.yml", "qol_tray_linux_candidate")},
+            {("live-test.yml", "build"), ("release-lane.yml", "qol_tray_linux_candidate")},
         )
         for workflow, job, section in picking:
             with self.subTest(workflow=workflow, job=job):
                 self.assertIn("--kind qol-tray-linux", section.split("debian/*.deb", 1)[0])
+        host = job_section("qol-tray-host-publish.yml", "attest")
+        paths = re.findall(r"^\s+(?:subject-)?path: (.+)$", host.split("          path: trusted\n", 1)[1], re.M)
+        self.assertEqual(len(paths), 4)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertTrue(path.startswith("${{ runner.temp }}/"), path)
 
     def test_every_linux_release_build_shares_one_flag_set_and_target(self):
         flags = "RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=lld"
@@ -138,10 +220,10 @@ class OwnMachineContractTests(unittest.TestCase):
             line = next(line for line in job_section(workflow, job).splitlines() if "RUSTFLAGS:" in line)
             with self.subTest(workflow=workflow, job=job):
                 self.assertEqual(rendered(line, "inputs.platform", "linux"), flags)
-        for workflow, job in [("live-test.yml", "build"), ("plugin-version.yml", "qol_tray_linux_candidate")]:
+        for workflow, job in [("live-test.yml", "build"), ("release-lane.yml", "qol_tray_linux_candidate")]:
             with self.subTest(workflow=workflow, job=job):
                 self.assertIn(f"{flags}\n", job_section(workflow, job))
-        for workflow, variable in [("plugin-version.yml", "matrix.os"), ("build-cache.yml", "matrix.os")]:
+        for workflow, variable in [("release-lane.yml", "matrix.os"), ("build-cache.yml", "matrix.os")]:
             lines = [line for line in workflow_text(workflow).splitlines() if line.strip().startswith("RUSTFLAGS:")]
             with self.subTest(workflow=workflow):
                 self.assertEqual(rendered(lines[0], variable, "ubuntu-24.04"), flags)
@@ -180,8 +262,8 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
         runner = plugin_matrix.RUNNERS["linux"][0][0]
         self.assertEqual(runner, "ubuntu-24.04")
-        host = job_section("plugin-version.yml", "qol_tray_linux_candidate")
-        self.assertIn(f"runs-on: {runner}\n", host)
+        host = job_section("release-lane.yml", "qol_tray_linux_candidate")
+        self.assertIn(f"|| '{runner}' }}}}\n", host)
         for name, contract in [("ci-linux.yml", f"runner: {runner}\n"), ("build-cache.yml", f"- os: {runner}\n")]:
             workflow = workflow_text(name)
             self.assertIn(contract, workflow, name)
@@ -360,7 +442,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
     def test_a_failed_versioning_run_reruns_only_jobs_github_never_started(self):
         workflow = (ROOT / ".github/workflows/release-rerun.yml").read_text()
         for contract in [
-            "workflow_run:\n    workflows: [Versioning]\n    types: [completed]\n    branches: [main]",
+            "workflow_run:\n    workflows: [Versioning, release lane]\n    types: [completed]\n    branches: [main]",
             "permissions:\n  contents: read",
             "if: github.event.workflow_run.conclusion == 'failure'",
             "actions: write",
@@ -377,7 +459,10 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("${{ github.event.workflow_run", workflow.split("    steps:", 1)[1].split("        run: |", 1)[1])
         versioning = (ROOT / ".github/workflows/plugin-version.yml").read_text()
         self.assertIn("name: Versioning\n", versioning)
-        self.assertIn(f"    name: {rc.TAG_JOB}\n", versioning)
+        self.assertIn(f"    name: {rc.DISPATCH_JOB}\n", versioning)
+        lane = workflow_text("release-lane.yml")
+        self.assertTrue(lane.startswith("name: release lane\n"))
+        self.assertIn(f"    name: {rc.ATTEST_JOB}\n", lane)
 
     def test_an_intel_mac_gets_the_openssl_it_links_into_apple_silicon_files(self):
         action = (ROOT / ".github/actions/rust-setup/action.yml").read_text()
@@ -385,7 +470,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
         self.assertIn("runner.arch == 'X64' && contains(inputs.targets, 'aarch64-apple-darwin')", step)
         self.assertIn("AARCH64_APPLE_DARWIN_OPENSSL_DIR=", step)
-        for name in ("live-test.yml", "plugin-version.yml"):
+        for name in ("live-test.yml", "release-lane.yml"):
             workflow = (ROOT / ".github/workflows" / name).read_text()
             self.assertIn("uses: ./.github/actions/rust-setup", workflow)
             self.assertNotIn("rustup target add", workflow)
@@ -399,7 +484,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             labels.update((path.name, label) for label in found)
         self.assertEqual({label for _, label in labels}, {"macos-26-intel"}, sorted(labels))
         self.assertLessEqual(
-            {"ci-macos.yml", "live-test-macos.yml", "plugin-version.yml"}, {name for name, _ in labels}
+            {"ci-macos.yml", "live-test-macos.yml", "release-lane.yml"}, {name for name, _ in labels}
         )
 
     def test_a_pull_request_run_reruns_only_jobs_github_never_started(self):
@@ -512,7 +597,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         for contract in [
             "if: github.event_name != 'merge_group'",
             "QOL_AFFECTED_OUTPUT: ${{ runner.temp }}/affected.json",
-            "BASE_SHA: ${{ github.event.before }}",
+            "BASE_SHA: ${{ steps.verdict.outputs.base }}",
             'if [ "$GITHUB_EVENT_NAME" = pull_request ]; then',
             'BASE_SHA="$(git rev-parse --verify --quiet HEAD^1 || true)"',
             "python3 .github/scripts/affected_crates.py",
@@ -520,6 +605,10 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             with self.subTest(contract=contract):
                 self.assertIn(contract, affected)
         self.assertNotIn("pull_request.base.sha", plan)
+        self.assertNotIn("github.event.before", plan)
+        verdict = named_step(plan, "Reuse a verdict this workflow already reached", "      ")
+        self.assertIn("PLATFORM: ${{ inputs.platform }}", verdict)
+        self.assertLess(plan.index("id: verdict"), plan.index("- name: Compute affected crates"))
         record = named_step(plan, "Record what this run tests", "      ")
         for contract in [
             "if: github.event_name == 'pull_request'",
@@ -878,7 +967,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
     def test_versioning_releases_mains_head_when_a_stale_run_cancelled_its_run(self):
         workflow = (ROOT / ".github/workflows/plugin-version.yml").read_text()
-        prepare = workflow.split("  prepare:\n", 1)[1].split("\n  plugin_candidate:", 1)[0]
+        prepare = workflow.split("  prepare:\n", 1)[1].split("\n  dispatch:", 1)[0]
 
         self.assertIn("      actions: read\n", prepare.split("    steps:", 1)[0])
         self.assertLess(
@@ -896,62 +985,105 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("SOURCE_SHA: ${{ steps.source.outputs.sha }}", candidate)
 
     def test_candidates_are_attested_before_tags_are_created(self):
-        workflow = (ROOT / ".github/workflows/plugin-version.yml").read_text()
+        attest = job_section("release-lane.yml", "attest")
 
-        attest = workflow.index("release_candidate.py attest")
-        tag = workflow.index('git tag "${tag}"')
-        self.assertLess(attest, tag)
+        self.assertLess(attest.index("release_candidate.py attest"), attest.index('git tag "${tag}"'))
+        self.assertNotIn("git tag", workflow_text("plugin-version.yml"))
 
     def test_candidate_release_set_remains_atomic(self):
-        workflow = (ROOT / ".github/workflows/plugin-version.yml").read_text()
-
-        required = [
-            "needs.plugin_candidate.result == 'success'",
-            "needs.qol_tray_linux_candidate.result == 'success'",
-            "needs.qol_tray_macos_candidate.result == 'success'",
-            "needs.qol_tray_windows_candidate.result == 'success'",
+        job = job_section("release-lane.yml", "attest")
+        condition = job.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0]
+        for candidate in ["plugin_candidate", *(f"qol_tray_{platform}_candidate" for platform in PLATFORMS)]:
+            with self.subTest(candidate=candidate):
+                self.assertIn(f"needs.{candidate}.result == 'success'", condition)
+                self.assertIn(f"needs.{candidate}.result == 'skipped'", condition)
+                self.assertNotIn(f"needs.{candidate}.result == 'failure'", condition)
+        self.assertIn(
             'git push --atomic "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${new_tags[@]}"',
-        ]
-        for contract in required:
-            self.assertIn(contract, workflow)
-        attest = named_step(workflow, "Attest exact release candidate", "      ")
-        self.assertIn('--plan "${RUNNER_TEMP}/candidate-plan/release-candidate-report.json"', attest)
-        self.assertIn('--build-reports "${RUNNER_TEMP}/candidate-builds"', attest)
-        reports = named_step(workflow, "Download candidate build reports", "      ")
+            job,
+        )
+        attest = named_step(job, "Attest exact release candidate", "      ")
+        for contract in [
+            '--tags "${RELEASE_TAGS}"',
+            '--os "${LANE_OS}"',
+            "--root source",
+            '--build-reports "${RUNNER_TEMP}/candidate-builds"',
+        ]:
+            with self.subTest(contract=contract):
+                self.assertIn(contract, attest)
+        reports = named_step(job, "Download candidate build reports", "      ")
         self.assertIn("pattern: candidate-*", reports)
 
+    def test_the_lane_jobs_that_can_write_run_the_scripts_from_main(self):
+        self.assertIn("if: github.ref == 'refs/heads/main'", job_section("release-lane.yml", "check"))
+        self.assertIn("github.ref == 'refs/heads/main'", job_section("release-lane.yml", "report"))
+        for job in ["check", "source", "attest", "report"]:
+            section = job_section("release-lane.yml", job)
+            with self.subTest(job=job):
+                trusted = named_step(section, "Checkout release scripts from main", "      ")
+                for contract in ["ref: main", "path: trusted", "persist-credentials: false"]:
+                    self.assertIn(contract, trusted)
+                self.assertNotRegex(section, r"python3? (?!trusted/)\S*\.github/scripts")
+                self.assertNotRegex(section, r"uses: \./")
+                self.assertNotRegex(section, r"\bcargo\b")
+        dispatch = job_section("release-lane.yml", "dispatch")
+        self.assertNotIn("actions/checkout@", dispatch)
+        for job in ["plugin_candidate", *(f"qol_tray_{platform}_candidate" for platform in PLATFORMS)]:
+            with self.subTest(job=job):
+                permissions = job_section("release-lane.yml", job).split("    permissions:\n", 1)[1]
+                granted = re.match(r"(?:      [a-z-]+: [a-z]+\n)+", permissions)[0]
+                self.assertEqual(granted, "      contents: read\n")
+
     def test_releases_publish_the_attested_candidate_files(self):
-        workflow = (ROOT / ".github/workflows/plugin-version.yml").read_text()
-        self.assertNotIn("probe", workflow)
+        self.assertNotIn("probe", workflow_text("release-lane.yml"))
         self.assertFalse((ROOT / ".github/scripts/release_probe.py").exists())
-        for platform in ["linux", "macos", "windows"]:
+        for platform in PLATFORMS:
             with self.subTest(platform=platform):
-                job = workflow.split(f"  qol_tray_{platform}_candidate:\n", 1)[1].split("\n  qol_tray_", 1)[0].split("\n  tag_and_dispatch:", 1)[0]
+                job = job_section("release-lane.yml", f"qol_tray_{platform}_candidate")
+                self.assertIn(f"if: inputs.os == '{platform}' && ", job)
                 upload = named_step(job, "Upload release files", "      ")
-                self.assertIn(f"name: dist-${{{{ needs.prepare.outputs.qol_tray_tag }}}}-{platform}", upload)
+                self.assertIn(f"name: dist-${{{{ needs.check.outputs.qol_tray_tag }}}}-{platform}", upload)
                 self.assertIn("retention-days: 90", upload)
-        for name, needs in [("release.yml", "setup"), ("qol-tray-release.yml", "gate")]:
+        for name in ["release.yml", "qol-tray-release.yml"]:
             with self.subTest(workflow=name):
-                release = (ROOT / ".github/workflows" / name).read_text()
-                self.assertNotIn("release_candidate.py build", release)
+                release = workflow_text(name)
+                self.assertNotRegex(release, r"release_candidate\.py build(-plugins)?(?![\w-])")
                 self.assertNotIn("cache-key: plugin-release-", release)
                 self.assertNotIn("cache-key: qol-tray-", release)
-                download = named_step(release, "Download candidate files", "      ")
-                self.assertIn(f"run-id: ${{{{ needs.{needs}.outputs.candidate_run }}}}", download)
-                self.assertIn("github-token: ${{ github.token }}", download)
-                self.assertIn("pattern: dist-${{ env.RELEASE_TAG }}-*", download)
-                self.assertIn("candidate_run: ${{ steps.verify.outputs.run_id }}", release)
                 self.assertIn("actions: read", release)
                 self.assertNotIn("actions: write", release.split("  index:\n", 1)[0])
+        self.assertIn("lanes: ${{ steps.verify.outputs.lanes }}", workflow_text("release.yml"))
+        attest = job_section("release.yml", "attest")
+        self.assertIn("include: ${{ fromJSON(needs.setup.outputs.lanes) }}", attest)
+        download = named_step(attest, "Download candidate files", "      ")
+        for contract in [
+            "run-id: ${{ matrix.run }}",
+            "github-token: ${{ github.token }}",
+            "pattern: dist-${{ env.RELEASE_TAG }}-*",
+        ]:
+            with self.subTest(contract=contract):
+                self.assertIn(contract, download)
+        tray = workflow_text("qol-tray-release.yml")
+        release = job_section("qol-tray-release.yml", "release")
+        for platform, label in zip(PLATFORMS, ("Linux", "macOS", "Windows")):
+            with self.subTest(platform=platform):
+                self.assertIn(f"{platform}_run: ${{{{ steps.verify.outputs.{platform}_run }}}}", tray)
+                download = named_step(release, f"Download the {label} files", "      ")
+                for contract in [
+                    f"run-id: ${{{{ needs.gate.outputs.{platform}_run }}}}",
+                    "github-token: ${{ github.token }}",
+                    f"name: dist-${{{{ env.RELEASE_TAG }}}}-{platform}\n",
+                    f"path: artifacts/dist-${{{{ env.RELEASE_TAG }}}}-{platform}",
+                ]:
+                    self.assertIn(contract, download)
 
     def test_versioning_builds_every_plugin_of_a_target_in_one_job(self):
-        workflow = (ROOT / ".github/workflows/plugin-version.yml").read_text()
-        plugin = workflow.split("  plugin_candidate:\n", 1)[1].split("  qol_tray_linux_candidate:\n", 1)[0]
+        plugin = job_section("release-lane.yml", "plugin_candidate")
         self.assertIn("name: Candidate plugins (${{ matrix.target }})", plugin)
-        self.assertIn("matrix: ${{ fromJSON(needs.prepare.outputs.plugin_matrix) }}", plugin)
+        self.assertIn("matrix: ${{ fromJSON(needs.check.outputs.plugin_matrix) }}", plugin)
         build = named_step(plugin, "Build exact plugin candidates", "      ")
         for contract in [
-            "RELEASE_TAGS: ${{ needs.prepare.outputs.tags }}",
+            "RELEASE_TAGS: ${{ needs.check.outputs.tags }}",
             "release_candidate.py build-plugins",
             '--target "${TARGET}"',
         ]:
@@ -997,7 +1129,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 workflow = (ROOT / ".github/workflows" / name).read_text()
                 verify = workflow.index("release_candidate.py verify")
-                download = workflow.index("- name: Download candidate files")
+                download = workflow.index("actions/download-artifact@")
                 self.assertLess(verify, download)
 
     def test_release_workflows_verify_with_the_scripts_from_main(self):
@@ -1014,7 +1146,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
     def test_versioning_prepare_runs_in_the_main_only_environment(self):
         workflow = (ROOT / ".github/workflows/plugin-version.yml").read_text()
-        prepare = workflow.split("  prepare:\n", 1)[1].split("\n  plugin_candidate:", 1)[0]
+        prepare = workflow.split("  prepare:\n", 1)[1].split("\n  dispatch:", 1)[0]
         self.assertIn("    environment: versioning\n", prepare.split("    steps:", 1)[0])
         mint = named_step(prepare, "Mint the versioning app token", "      ")
         for contract in [
@@ -1033,14 +1165,15 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("ssh-key:", workflow)
 
     def test_release_tags_are_pushed_by_the_versioning_app_and_start_nothing(self):
-        workflow = (ROOT / ".github/workflows/plugin-version.yml").read_text()
-        job = workflow.split("  tag_and_dispatch:\n", 1)[1].split("\n  qol_tray_linux_publish:", 1)[0]
+        lane = workflow_text("release-lane.yml")
+        job = job_section("release-lane.yml", "attest")
         head = job.split("    steps:", 1)[0]
         self.assertIn("    environment: versioning\n", head)
         self.assertIn("      contents: read\n", head)
         self.assertNotIn("contents: write", head)
-        checkout = job.split("    steps:\n", 1)[1].split("\n\n", 1)[0]
-        self.assertIn("persist-credentials: false", checkout)
+        for name in ["Checkout release scripts from main", "Checkout the candidate"]:
+            with self.subTest(checkout=name):
+                self.assertIn("persist-credentials: false", named_step(job, name, "      "))
         mint = named_step(job, "Mint the versioning app token", "      ")
         for contract in [
             "uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510",
@@ -1056,14 +1189,14 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertEqual(job.count("APP_TOKEN"), 2)
         self.assertNotIn("git remote set-url", job)
         self.assertLess(job.index("Attest exact release candidate"), job.index("Mint the versioning app token"))
-        self.assertEqual(workflow.count("secrets.VERSIONING_APP_PRIVATE_KEY"), 2)
-        self.assertEqual(workflow.count("steps.app.outputs.token"), 2)
-        for name in ["release.yml", "qol-tray-release.yml"]:
+        for workflow in [lane, workflow_text("plugin-version.yml")]:
+            self.assertEqual(workflow.count("secrets.VERSIONING_APP_PRIVATE_KEY"), 1)
+            self.assertEqual(workflow.count("steps.app.outputs.token"), 1)
+        for name in ["release-lane.yml", "release.yml", "qol-tray-release.yml"]:
             with self.subTest(workflow=name):
-                triggers = (ROOT / ".github/workflows" / name).read_text().split("\npermissions:", 1)[0]
+                triggers = workflow_text(name).split("\npermissions:", 1)[0]
                 self.assertIn("  workflow_dispatch:\n", triggers)
-                self.assertNotIn("push:", triggers)
-                self.assertNotIn("tags:", triggers)
+                self.assertNotRegex(triggers, r"(?m)^  (push|workflow_run|pull_request|schedule):")
 
     def test_ci_runs_release_profile_builds(self):
         workflow = workflow_text("platform-ci.yml")
@@ -1245,9 +1378,8 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         )
 
     def test_tray_release_ships_the_windows_executable_and_installer_bundle(self):
-        versioning = (ROOT / ".github/workflows/plugin-version.yml").read_text()
         workflow = (ROOT / ".github/workflows/qol-tray-release.yml").read_text()
-        job = versioning.split("  qol_tray_windows_candidate:\n", 1)[1].split("  tag_and_dispatch:\n", 1)[0]
+        job = job_section("release-lane.yml", "qol_tray_windows_candidate")
         for contract in [
             "runs-on: windows-latest",
             "RUSTFLAGS: -D warnings -C link-arg=/Brepro -C target-feature=+crt-static",
@@ -1285,7 +1417,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "live-test.yml",
             "build-cache.yml",
             "release.yml",
-            "plugin-version.yml",
+            "release-lane.yml",
             "qol-tray-release.yml",
         ]:
             workflow = (ROOT / ".github/workflows" / name).read_text()
@@ -1297,29 +1429,26 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
     def test_windows_release_jobs_get_a_longer_timeout(self):
         conditional = "timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 120 || 180 }}"
-        cases = [
-            ("plugin-version.yml", "  plugin_candidate:\n", "  qol_tray_linux_candidate:\n", conditional),
-            ("plugin-version.yml", "  qol_tray_windows_candidate:\n", "    steps:\n", "timeout-minutes: 75"),
-        ]
-        for name, start, end, timeout in cases:
-            with self.subTest(workflow=name, job=start.strip()):
-                workflow = (ROOT / ".github/workflows" / name).read_text()
-                job = workflow.split(start, 1)[1].split(end, 1)[0]
-                self.assertIn(timeout, job)
+        cases = [("plugin_candidate", conditional), ("qol_tray_windows_candidate", "timeout-minutes: 75")]
+        for job, timeout in cases:
+            with self.subTest(job=job):
+                self.assertIn(timeout, job_section("release-lane.yml", job))
 
     def test_tray_builds_reach_the_index_only_after_the_release_is_tagged(self):
-        versioning = (ROOT / ".github/workflows/plugin-version.yml").read_text()
         publish = (ROOT / ".github/workflows/qol-tray-host-publish.yml").read_text()
-        self.assertLess(versioning.index("  tag_and_dispatch:\n"), versioning.index("  qol_tray_linux_publish:\n"))
-        for platform in ["linux", "macos", "windows"]:
-            with self.subTest(platform=platform):
-                job = versioning.split(f"  qol_tray_{platform}_publish:\n", 1)[1].split("\n  qol_tray_", 1)[0]
-                needs = job.split("    needs:\n", 1)[1].split("    if:", 1)[0]
-                self.assertEqual(needs.split(), ["-", "prepare", "-", "tag_and_dispatch"])
-                self.assertIn("needs.tag_and_dispatch.result == 'success'", job)
-                self.assertIn("!cancelled() &&", job)
-                self.assertIn("uses: ./.github/workflows/qol-tray-host-publish.yml", job)
-                self.assertIn(f"os: {platform}", job)
+        job = job_section("release-lane.yml", "qol_tray_publish")
+        needs = job.split("    needs:\n", 1)[1].split("    if:", 1)[0]
+        self.assertEqual(needs.split(), ["-", "check", "-", "attest"])
+        for contract in [
+            "needs.attest.result == 'success'",
+            "!cancelled() &&",
+            "uses: ./.github/workflows/qol-tray-host-publish.yml",
+            "os: ${{ inputs.os }}",
+            "revision: ${{ inputs.candidate_sha }}",
+            "built_on: ${{ needs.attest.outputs.machine }}",
+        ]:
+            with self.subTest(contract=contract):
+                self.assertIn(contract, job)
         attest = publish.split("  attest:\n", 1)[1].split("\n  registry:\n", 1)[0]
         self.assertIn("actions/attest-build-provenance@", attest)
         self.assertIn("retention-days: 90", named_step(attest, "Upload host files", "      "))
@@ -1335,26 +1464,14 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("gh workflow run plugin-index.yml --ref main", index)
 
     def test_tray_release_builds_drop_checkout_credentials(self):
-        workflow = (ROOT / ".github/workflows/plugin-version.yml").read_text()
-        for job, end in [
-            ("  qol_tray_linux_candidate:\n", "  qol_tray_macos_candidate:\n"),
-            ("  qol_tray_macos_candidate:\n", "  qol_tray_windows_candidate:\n"),
-            ("  qol_tray_windows_candidate:\n", "  tag_and_dispatch:\n"),
-        ]:
-            with self.subTest(job=job.strip()):
-                body = workflow.split(job, 1)[1].split(end, 1)[0]
-                self.assertIn("persist-credentials: false", body)
+        for job in ["plugin_candidate", *(f"qol_tray_{platform}_candidate" for platform in PLATFORMS)]:
+            with self.subTest(job=job):
+                self.assertIn("persist-credentials: false", job_section("release-lane.yml", job))
 
     def test_plugin_release_builds_run_bash_on_windows(self):
-        cases = [
-            (".github/workflows/plugin-version.yml", "  plugin_candidate:\n", "  qol_tray_linux_candidate:\n"),
-            (".github/workflows/plugin-version.yml", "  qol_tray_windows_candidate:\n", "  tag_and_dispatch:\n"),
-        ]
-        for path, start, end in cases:
-            with self.subTest(path=path, job=start.strip()):
-                workflow = (ROOT / path).read_text()
-                job = workflow.split(start, 1)[1].split(end, 1)[0]
-                self.assertIn("    defaults:\n      run:\n        shell: bash\n", job)
+        for job in ["plugin_candidate", "qol_tray_windows_candidate"]:
+            with self.subTest(job=job):
+                self.assertIn("    defaults:\n      run:\n        shell: bash\n", job_section("release-lane.yml", job))
 
     def test_plugins_publish_no_github_release(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
@@ -1377,12 +1494,22 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertLess(attest.index("- name: Checkout release scripts from main"), attest.index("release_candidate.py require-release-files"))
         self.assertIn("python trusted/.github/scripts/release_candidate.py require-release-files", attest)
         self.assertNotIn("python .github/scripts/", attest)
+        self.assertIn('--os "${LANE_OS}"', named_step(attest, "Require every target", "      "))
+        self.assertIn("fail-fast: false", attest)
         registry = workflow.split("  registry:\n", 1)[1].split("  index:\n", 1)[0]
         self.assertIn("needs: attest", registry)
         self.assertLess(
             registry.index("- name: Download release files"),
+            registry.index("- name: Require every target"),
+        )
+        self.assertLess(
+            registry.index("- name: Require every target"),
             registry.index("- name: Push registry artifact"),
         )
+        require = named_step(registry, "Require every target", "      ")
+        self.assertIn("python trusted/.github/scripts/release_candidate.py require-release-files", require)
+        self.assertIn("--root source", require)
+        self.assertNotIn("--os", require)
         self.assertIn("packages: write", registry)
         source = named_step(registry, "Checkout the release source", "      ")
         for contract in ["ref: ${{ env.RELEASE_REF }}", "path: source", "persist-credentials: false"]:
@@ -1423,14 +1550,16 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         registry = workflow.split("  registry:\n", 1)[1].split("\n  index:\n", 1)[0]
         self.assertIn("needs: attest", registry)
         self.assertIn("persist-credentials: false", registry)
-        self.assertIn("name: release-${{ env.RELEASE_TAG }}", registry)
+        self.assertIn("name: release-${{ env.RELEASE_TAG }}-${{ matrix.os }}", attest)
+        self.assertIn("pattern: release-${{ env.RELEASE_TAG }}-*", registry)
         self.assertNotIn("id-token", registry)
         self.assertNotIn("run-id:", registry)
         build = named_step(registry, "Build registry tool", "      ")
         self.assertNotIn("token", build)
-        versioning = (ROOT / ".github/workflows/plugin-version.yml").read_text()
-        self.assertIn('gh workflow run release.yml --ref "${tag}" -f tag="${tag}"', versioning)
-        self.assertNotIn("gh workflow run release.yml --ref main", versioning)
+        lane = workflow_text("release-lane.yml")
+        self.assertIn('gh workflow run release.yml --ref "${tag}" -f tag="${tag}"', lane)
+        self.assertNotIn("gh workflow run release.yml --ref main", lane)
+        self.assertNotIn("gh workflow run release.yml", workflow_text("plugin-version.yml"))
 
     def test_the_index_verifies_plugin_and_host_provenance(self):
         workflow = (ROOT / ".github/workflows/plugin-index.yml").read_text()
@@ -1630,12 +1759,14 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("shell: bash", step)
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
         listed = "printf 'qol-tray-v3.116.5\\nlauncher-v1.4.0\\nqol-tray-v3.116.4\\nqol-tray-v3.9.0\\n'"
+        newer = "printf 'qol-tray-v3.117.0\\nqol-tray-v3.116.4\\nlauncher-v9.0.0\\n'"
         cases = [
-            (listed, True, "qol-tray-v3.116.4"),
-            ("printf 'launcher-v1.4.0\\n'", True, ""),
-            ("echo 'HTTP 502: Bad Gateway' >&2; exit 1", False, None),
+            (listed, True, "qol-tray-v3.116.4", "true"),
+            ("printf 'launcher-v1.4.0\\n'", True, "", "true"),
+            (newer, True, "qol-tray-v3.116.4", "false"),
+            ("echo 'HTTP 502: Bad Gateway' >&2; exit 1", False, None, None),
         ]
-        for gh, passes, previous in cases:
+        for gh, passes, previous, latest in cases:
             with self.subTest(gh=gh), tempfile.TemporaryDirectory() as temp:
                 fake_command(temp, "gh", gh)
                 output = Path(temp) / "output"
@@ -1653,7 +1784,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
                 if passes:
-                    self.assertEqual(output.read_text(), f"tag={previous}\n")
+                    self.assertEqual(output.read_text(), f"tag={previous}\nlatest={latest}\n")
 
     def test_registry_backfill_pushes_only_from_main(self):
         workflow = (ROOT / ".github/workflows/plugin-registry-backfill.yml").read_text()
@@ -1666,14 +1797,17 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("actions: write", dispatch)
         self.assertNotIn("cargo", dispatch)
 
-    def test_tray_publish_claims_latest(self):
+    def test_the_tray_release_claims_latest_only_as_the_previous_step_decided(self):
         workflow = (ROOT / ".github/workflows/qol-tray-release.yml").read_text()
 
-        self.assertIn(
-            'gh release edit "${RELEASE_TAG}" --draft=false --latest=true',
-            workflow,
-        )
-        self.assertNotIn("--latest=false", workflow)
+        for contract in [
+            'gh release edit "${RELEASE_TAG}" --draft=false --latest="${LATEST}"',
+            "LATEST: ${{ steps.previous.outputs.latest }}",
+            "make_latest: ${{ steps.previous.outputs.latest }}",
+        ]:
+            with self.subTest(contract=contract):
+                self.assertIn(contract, workflow)
+        self.assertNotIn("--latest=true", workflow)
 
     def test_tray_release_notes_list_only_the_changes_released_for_the_tray(self):
         workflow = (ROOT / ".github/workflows/qol-tray-release.yml").read_text()

@@ -1,4 +1,6 @@
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -7,6 +9,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 
 import platforms  # noqa: E402
+import plugin_version  # noqa: E402
 
 PLAN = {
     "ubuntu_clippy": "-p a",
@@ -79,6 +82,80 @@ class ReusedQueueRunTests(unittest.TestCase):
 
     def test_a_verdict_that_cannot_be_read_runs_the_full_workflow(self):
         self.assertEqual(self.reused(["completed"], RuntimeError("HTTP 500")), (False, 0))
+
+
+class LastGreenTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.git("init", "-q", "-b", "main")
+        self.commits = [self.commit(f"feat: change {number}") for number in range(4)]
+        self.bump = self.commit(plugin_version.VERSION_BUMP_SUBJECT)
+        self.head = self.commit("feat: newest")
+
+    def git(self, *args) -> str:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null"]
+        result = subprocess.run(
+            ["git", *identity, *args], cwd=self.root, check=True, capture_output=True, text=True
+        )
+        return result.stdout.strip()
+
+    def commit(self, subject: str) -> str:
+        self.git("commit", "-q", "--allow-empty", "-m", subject)
+        return self.git("rev-parse", "HEAD")
+
+    def reuse(self, green: list[str], queued: set[str], waited: bool = True, bumps=None):
+        with mock.patch.object(platforms, "green_push_commits", return_value=set(green)):
+            with mock.patch.object(platforms, "reused_queue_run", return_value=waited):
+                with mock.patch.object(
+                    platforms.queue_verdict, "landed_verdict", side_effect=lambda repo, sha, workflow: sha in queued
+                ):
+                    with mock.patch.object(platforms, "version_bump", side_effect=lambda root, sha: sha in (bumps or [self.bump])):
+                        with mock.patch("sys.stderr"):
+                            return platforms.push_reuse("o/r", self.root, self.head, "tests macos", "macos")
+
+    def test_the_base_is_the_newest_commit_whose_push_run_passed(self):
+        first, second, third, fourth = self.commits
+        self.assertEqual(self.reuse([first, third], {fourth}), (True, third))
+        self.assertEqual(self.reuse([first], set()), (False, first))
+
+    def test_no_passed_push_run_plans_the_whole_workspace(self):
+        self.assertEqual(self.reuse([], set(self.commits)), (False, ""))
+
+    def test_a_queue_verdict_counts_only_when_every_commit_since_the_base_has_one(self):
+        first, second, third, fourth = self.commits
+        self.assertEqual(self.reuse([first], {second, third, fourth}), (True, first))
+        self.assertEqual(self.reuse([first], {second, fourth}), (False, first))
+        self.assertEqual(self.reuse([first], {second, third, fourth}, waited=False), (False, first))
+
+    def test_a_version_bump_is_never_the_base_and_needs_no_queue_run(self):
+        first, second, third, fourth = self.commits
+        self.assertEqual(self.reuse([first, self.bump], {second, third, fourth}), (True, first))
+
+    def test_a_commit_that_only_reads_like_a_bump_needs_a_queue_run(self):
+        first, second, third, fourth = self.commits
+        self.assertEqual(self.reuse([first], {second, third, fourth}, bumps=["none"]), (False, first))
+        self.assertFalse(platforms.version_bump(self.root, self.bump))
+
+    def test_runs_that_cannot_be_listed_plan_the_whole_workspace(self):
+        with mock.patch.object(platforms, "green_push_commits", side_effect=RuntimeError("HTTP 502")):
+            with mock.patch("sys.stderr"):
+                self.assertEqual(
+                    platforms.push_reuse("o/r", self.root, self.head, "tests macos", "macos"), (False, "")
+                )
+
+    def test_green_push_commits_reads_this_platforms_passed_runs_on_main(self):
+        asked = []
+
+        def fetch(args):
+            asked.append(args)
+            return {"workflow_runs": [{"head_sha": "a"}]}
+
+        self.assertEqual(platforms.green_push_commits("o/r", "windows", fetch), {"a"})
+        self.assertIn("repos/o/r/actions/workflows/ci-windows.yml/runs", asked[0])
+        for field in ["branch=main", "event=push", "status=success"]:
+            self.assertIn(field, asked[0])
 
 
 if __name__ == "__main__":

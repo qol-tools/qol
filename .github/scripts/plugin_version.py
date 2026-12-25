@@ -42,6 +42,8 @@ GLOBAL_FILES_AFFECT_ALL = {
 }
 GLOBAL_PREFIXES_AFFECT_ALL = (".cargo/",)
 VERSION_BUMP_SUBJECT = "chore(plugins): bump plugin versions"
+ATTESTATION_PREFIX = "qol/release-candidate"
+LANE_WORKFLOW_PATH = ".github/workflows/release-lane.yml"
 VERSION_BUMP_BOT_NAME = "github-actions[bot]"
 VERSION_BUMP_BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 VERSION_BUMP_IDENTITY = (
@@ -575,6 +577,59 @@ def verified_version_bump_parent(root: Path, sha: str) -> str:
     return parent
 
 
+def predates_lanes(root: Path, sha: str) -> bool:
+    run_git(["cat-file", "-e", f"{sha}^{{commit}}"], root)
+    return file_at_commit(root, sha, LANE_WORKFLOW_PATH) is None
+
+
+def version_at(root: Path, sha: str, manifest: str) -> str | None:
+    data = toml_from_git(root, sha, manifest)
+    return None if data is None else str(data.get("package", {}).get("version"))
+
+
+def assigning_bump(root: Path, unit: ReleaseUnit) -> str | None:
+    manifest = unit.cargo_manifest.relative_to(root).as_posix()
+    log = run_git(["log", "--format=%H%x1f%P%x1f%s", "--", manifest], root)
+    for line in log.splitlines():
+        sha, parents, subject = line.split("\x1f", 2)
+        parent = parents.split(" ")[0]
+        if parent and version_at(root, parent, manifest) == version_at(root, sha, manifest):
+            continue
+        if subject != VERSION_BUMP_SUBJECT or predates_lanes(root, sha):
+            return None
+        return sha
+    return None
+
+
+def release_failed(sha: str, tag: str) -> bool:
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not repo:
+        return False
+    result = subprocess.run(
+        [
+            "gh",
+            "api",
+            "--paginate",
+            f"repos/{repo}/commits/{sha}/statuses?per_page=100",
+            "--jq",
+            ".[] | [.context, .state, .created_at] | @tsv",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or f"could not read the statuses of {sha}")
+    latest: dict[str, tuple[str, str]] = {}
+    for line in result.stdout.splitlines():
+        context, state, created = line.split("\t")
+        if not context.startswith(f"{ATTESTATION_PREFIX}/{tag}/"):
+            continue
+        if context not in latest or created > latest[context][0]:
+            latest[context] = (created, state)
+    return any(state == "failure" for _, state in latest.values())
+
+
 def changed_workspace_dependencies(before: dict, after: dict) -> frozenset[str]:
     before_deps = before.get("workspace", {}).get("dependencies", {})
     after_deps = after.get("workspace", {}).get("dependencies", {})
@@ -1000,7 +1055,11 @@ def check_manifest_parity(root: Path, selected: str | None) -> None:
     assert_manifest_parity(discover_release_units(root, load_packages(root), selected))
 
 
-def compute_plans(root: Path, selected: str | None) -> list[ReleasePlan]:
+def compute_plans(
+    root: Path,
+    selected: str | None,
+    failed: Callable[[str, str], bool] = lambda sha, tag: False,
+) -> list[ReleasePlan]:
     packages = load_packages(root)
     units = discover_release_units(root, packages, selected)
     assert_manifest_parity(units)
@@ -1020,7 +1079,10 @@ def compute_plans(root: Path, selected: str | None) -> list[ReleasePlan]:
             continue
 
         base_version = tag_version(prefix, tag)
-        rev_range = f"{tag}..HEAD"
+        assigned = None
+        if not (selected or "").strip() and version_greater(unit.cargo_version, base_version):
+            assigned = assigning_bump(root, unit)
+        rev_range = f"{assigned or tag}..HEAD"
         if run_git(["rev-list", rev_range, "--count"], root).strip() == "0":
             continue
 
@@ -1038,6 +1100,14 @@ def compute_plans(root: Path, selected: str | None) -> list[ReleasePlan]:
             lockfile_cache,
         )
         release_commits = [commit for commit in commits if is_releasable_commit(commit)]
+        retryable = [commit for commit in commits if commit.subject != VERSION_BUMP_SUBJECT]
+        if not release_commits and retryable:
+            if assigned:
+                attempted = assigned, f"{prefix}{unit.cargo_version}"
+            else:
+                attempted = run_git(["rev-parse", f"{tag}^{{commit}}"], root).strip(), tag
+            if failed(*attempted):
+                release_commits = retryable
         if not release_commits:
             continue
 
@@ -1047,7 +1117,11 @@ def compute_plans(root: Path, selected: str | None) -> list[ReleasePlan]:
             existing_tags(root, prefix),
             prefix,
         )
-        if version_greater(unit.cargo_version, next_version):
+        if assigned and not version_greater(next_version, unit.cargo_version):
+            next_version = next_available_version(
+                increment_semver(unit.cargo_version, "patch"), existing_tags(root, prefix), prefix
+            )
+        elif version_greater(unit.cargo_version, next_version):
             next_version = next_available_version(unit.cargo_version, existing_tags(root, prefix), prefix)
 
         plans.append(
@@ -1101,7 +1175,7 @@ def main() -> int:
         print("Plugin manifest versions agree with their Cargo manifests")
         return 0
 
-    plans = compute_plans(root, args.plugin_id)
+    plans = compute_plans(root, args.plugin_id, release_failed)
     manifest_changed = apply_plans(root, plans) if args.apply else False
 
     if args.tag_file:
