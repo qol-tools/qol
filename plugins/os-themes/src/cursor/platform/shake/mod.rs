@@ -357,6 +357,7 @@ mod tests {
             pause_in_games,
             pause_in_fullscreen: true,
             tuning_revision: 1,
+            turn_off_animations: false,
             shake_strictness: 5.0,
             regrow_strictness: 2.5,
             shake_min_extent_px: 150,
