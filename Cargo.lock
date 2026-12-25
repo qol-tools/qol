@@ -7830,7 +7830,7 @@ dependencies = [
 
 [[package]]
 name = "qol-tray"
-version = "3.173.0"
+version = "3.173.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -7926,7 +7926,7 @@ dependencies = [
 
 [[package]]
 name = "qol-update-manager"
-version = "0.45.0"
+version = "0.45.1"
 dependencies = [
  "anyhow",
  "chrono",
