@@ -5,6 +5,7 @@ pub mod test_signer;
 pub use challenge::BearerChallenge;
 
 use anyhow::{Context, Result};
+use qol_platform::Os;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -67,6 +68,41 @@ pub struct Blob {
 pub struct SignedIndex {
     pub signature: String,
     pub index: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetArch {
+    X86_64,
+    Aarch64,
+}
+
+impl AssetArch {
+    pub const ALL: [AssetArch; 2] = [AssetArch::X86_64, AssetArch::Aarch64];
+
+    pub fn from_token(token: &str) -> Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|arch| arch.token() == token)
+            .with_context(|| format!("unsupported CPU architecture for release assets: {token}"))
+    }
+
+    pub const fn token(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::Aarch64 => "aarch64",
+        }
+    }
+}
+
+pub fn asset_name(pattern: &str, os: Os, arch: AssetArch) -> String {
+    let extension = match os {
+        Os::Windows => ".exe",
+        Os::Linux | Os::Macos => "",
+    };
+    pattern
+        .replace("{os}", os.name())
+        .replace("{arch}", arch.token())
+        + extension
 }
 
 pub fn host_tag(os: &str, version: &str) -> String {

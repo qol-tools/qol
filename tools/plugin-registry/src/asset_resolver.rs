@@ -1,0 +1,69 @@
+use qol_platform::Os;
+use qol_plugin_index::{asset_name, AssetArch};
+use std::collections::BTreeSet;
+
+pub fn own_machine_assets(plugin_toml: &str) -> BTreeSet<String> {
+    let Ok(manifest) = toml::from_str::<toml::Table>(plugin_toml) else {
+        return BTreeSet::new();
+    };
+    let platforms = manifest
+        .get("plugin")
+        .and_then(|plugin| plugin.get("platforms"));
+    let declares_linux = match platforms {
+        None => true,
+        Some(platforms) => platforms.as_array().is_some_and(|platforms| {
+            platforms
+                .iter()
+                .any(|os| os.as_str() == Some(Os::Linux.name()))
+        }),
+    };
+    if !declares_linux {
+        return BTreeSet::new();
+    }
+    let patterns: Vec<&str> = manifest
+        .get("dependencies")
+        .and_then(|dependencies| dependencies.get("binaries"))
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|binary| binary.get("pattern")?.as_str())
+        .collect();
+    let names = |os: Os| -> BTreeSet<String> {
+        patterns
+            .iter()
+            .flat_map(|pattern| AssetArch::ALL.map(|arch| asset_name(pattern, os, arch)))
+            .collect()
+    };
+    let elsewhere: BTreeSet<String> = Os::ALL
+        .into_iter()
+        .filter(|os| *os != Os::Linux)
+        .flat_map(names)
+        .collect();
+    names(Os::Linux).difference(&elsewhere).cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_declared_linux_file_may_come_from_the_own_machine() {
+        let binaries = "[[dependencies.binaries]]\nname = \"qol-shot\"\npattern = \"qol-shot-{os}-{arch}\"\n";
+        let ambiguous = "[[dependencies.binaries]]\nname = \"qol-shot\"\npattern = \"qol-shot-{arch}\"\n";
+        let linux: &[&str] = &["qol-shot-linux-aarch64", "qol-shot-linux-x86_64"];
+        let every = "[plugin]\nplatforms = [\"linux\", \"macos\", \"windows\"]\n";
+        let elsewhere = "[plugin]\nplatforms = [\"macos\", \"windows\"]\n";
+        let cases: &[(&str, String, &[&str])] = &[
+            ("every platform", format!("{every}{binaries}"), linux),
+            ("no list", format!("[plugin]\n{binaries}"), linux),
+            ("no linux", format!("{elsewhere}{binaries}"), &[]),
+            ("no os in the name", format!("{every}{ambiguous}"), &[]),
+            ("no binaries", every.to_string(), &[]),
+            ("unreadable", "not toml [".to_string(), &[]),
+        ];
+        for (case, plugin_toml, expected) in cases {
+            let names = own_machine_assets(plugin_toml);
+            assert_eq!(names.iter().collect::<Vec<_>>(), *expected, "{case}");
+        }
+    }
+}

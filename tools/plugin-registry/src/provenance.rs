@@ -8,6 +8,7 @@ pub const MAIN_REF: &str = "refs/heads/main";
 
 static NEXT_FILE: AtomicUsize = AtomicUsize::new(0);
 
+#[derive(Clone, Copy)]
 pub struct Source<'a> {
     pub reference: &'a str,
     pub digest: Option<&'a str>,
@@ -75,16 +76,16 @@ impl Provenance for GhAttestation {
     }
 }
 
-pub fn verify_assets(
+pub fn verify_assets<'a>(
     assets: &BTreeMap<String, Blob>,
     download: impl Fn(&Blob) -> Result<Vec<u8>>,
     provenance: &dyn Provenance,
-    source: &Source<'_>,
+    source: impl Fn(&str) -> Source<'a>,
 ) -> Result<()> {
     for (name, blob) in assets {
         let bytes = download(blob)?;
         provenance
-            .verify(&bytes, source)
+            .verify(&bytes, &source(name))
             .with_context(|| format!("{name} has no valid build provenance"))?;
     }
     Ok(())
@@ -198,7 +199,7 @@ mod tests {
                 bytes: b"b",
                 built_from: None,
             };
-            let result = verify_assets(&assets(listed), download, &provenance, &MAIN);
+            let result = verify_assets(&assets(listed), download, &provenance, |_| MAIN);
             match failure {
                 None => assert!(result.is_ok(), "{case}: {result:?}"),
                 Some(failure) => {
@@ -257,7 +258,7 @@ mod tests {
                 bytes: b"b",
                 built_from: Some((TAG_REF, COMMIT)),
             };
-            let result = verify_assets(&listed, download, &provenance, source);
+            let result = verify_assets(&listed, download, &provenance, |_| *source);
             match failure {
                 None => assert!(result.is_ok(), "{case}: {result:?}"),
                 Some(failure) => {

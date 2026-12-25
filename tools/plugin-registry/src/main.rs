@@ -1,6 +1,7 @@
 #![allow(clippy::print_stderr)]
 
 mod artifact;
+mod asset_resolver;
 mod backfill;
 mod deployed;
 mod git;

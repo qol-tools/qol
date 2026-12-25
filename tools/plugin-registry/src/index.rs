@@ -1,3 +1,4 @@
+use crate::asset_resolver::own_machine_assets;
 use crate::git;
 use crate::host::HostConfig;
 use crate::oci::{
@@ -274,22 +275,30 @@ fn fetch_version(
         let revision = source_revision(release, &manifest)?;
         verify_source(registry, release, revision, &entry)?;
         let tag_ref = format!("refs/tags/{}", release.tag);
-        verify_assets(
-            &entry.assets,
+        verify_plugin_assets(
+            &entry,
+            &tag_ref,
+            revision,
             |blob| registry.blob(&blob.digest, blob.size),
             provenance,
-            &plugin_source(&tag_ref, revision),
         )?;
     }
     Ok(entry)
 }
 
-fn plugin_source<'a>(tag_ref: &'a str, revision: &'a str) -> Source<'a> {
-    Source {
+fn verify_plugin_assets(
+    entry: &IndexedVersion,
+    tag_ref: &str,
+    revision: &str,
+    download: impl Fn(&Blob) -> Result<Vec<u8>>,
+    provenance: &dyn Provenance,
+) -> Result<()> {
+    let own_machine = own_machine_assets(&entry.plugin_toml);
+    verify_assets(&entry.assets, download, provenance, |name| Source {
         reference: tag_ref,
         digest: Some(revision),
-        github_hosted: true,
-    }
+        github_hosted: !own_machine.contains(name),
+    })
 }
 
 fn host_source(release: &ReleaseTag) -> Source<'static> {
@@ -408,7 +417,7 @@ fn fetch_host_version(
             &entry.assets,
             |blob| registry.blob(&blob.digest, blob.size),
             provenance,
-            &host_source(release),
+            |_| host_source(release),
         )?;
     }
     Ok(entry)
@@ -728,7 +737,60 @@ mod tests {
             assert_eq!(source.github_hosted, os != Os::Linux, "{tag}");
             assert_eq!(source.reference, MAIN_REF, "{tag}");
         }
-        assert!(plugin_source("refs/tags/qol-shot-v1.0.0", "0").github_hosted);
+    }
+
+    struct BuiltOnOwnMachine(&'static str);
+
+    impl Provenance for BuiltOnOwnMachine {
+        fn verify(&self, bytes: &[u8], source: &Source<'_>) -> Result<()> {
+            if source.github_hosted && bytes == self.0.as_bytes() {
+                anyhow::bail!("built on a self-hosted runner");
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_plugins_linux_file_may_come_from_the_own_machine_and_no_other_file() {
+        let files = [
+            ("qol-shot-linux-x86_64", true),
+            ("qol-shot-macos-aarch64", false),
+            ("qol-shot-macos-x86_64", false),
+            ("qol-shot-windows-x86_64.exe", false),
+            ("notes-linux", false),
+        ];
+        let plugin_toml = r#"
+            [plugin]
+            platforms = ["linux", "macos", "windows"]
+
+            [[dependencies.binaries]]
+            name = "qol-shot"
+            pattern = "qol-shot-{os}-{arch}"
+        "#;
+        let plugin = IndexedVersion {
+            plugin_toml: plugin_toml.to_string(),
+            assets: files
+                .iter()
+                .map(|(name, _)| {
+                    let blob = Blob {
+                        digest: name.to_string(),
+                        size: 1,
+                    };
+                    (name.to_string(), blob)
+                })
+                .collect(),
+            ..entry("shot")
+        };
+        for (file, accepted) in files {
+            let result = verify_plugin_assets(
+                &plugin,
+                "refs/tags/qol-shot-v1.0.0",
+                "0123456789abcdef0123456789abcdef01234567",
+                |blob| Ok(blob.digest.clone().into_bytes()),
+                &BuiltOnOwnMachine(file),
+            );
+            assert_eq!(result.is_ok(), accepted, "{file}: {result:?}");
+        }
     }
 
     #[test]
