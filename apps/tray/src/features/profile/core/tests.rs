@@ -3,6 +3,7 @@ use super::import::{
     normalize_and_validate_imported_plugin_configs, project_plugin_configs_to_dir,
     remove_live_plugin_configs_missing_from_profile,
 };
+use super::pin_resolver::pins_from_indexes;
 use super::plugins_lock::{build_plugins_lock, sync_plugins_lock_from_imported_state};
 use super::storage::{
     read_installed_plugin_configs_from_dir, read_plugin_configs_from_dirs,
@@ -2458,5 +2459,104 @@ async fn configs_are_checked_against_the_installed_substitute_of_a_held_pin() {
         write_installed_plugin_manifest(&plugins_dir, "qol-shot", installed);
         let checked = held_pins::as_installed(&plugins_dir, &[pinned_at("1.10.0")]);
         assert_eq!(checked[0].version, expected, "{installed}");
+    }
+}
+
+fn index_holding_only_older_builds_here(ids: &[&str]) -> qol_plugin_index::IndexDocument {
+    let here = qol_platform::os::current_name();
+    let other = Os::ALL
+        .map(Os::name)
+        .into_iter()
+        .find(|os| *os != here)
+        .unwrap();
+    let blob = json!({ "digest": "sha256:b", "size": 1 });
+    let listed = |id: &str, number: &str| {
+        let assets = [
+            "linux-x86_64",
+            "linux-aarch64",
+            "macos-aarch64",
+            "macos-x86_64",
+            "windows-x86_64.exe",
+        ]
+        .map(|suffix| (format!("{id}-{suffix}"), blob.clone()));
+        let mut versions = serde_json::Map::new();
+        versions.insert(
+            number.to_string(),
+            json!({
+                "manifest_digest": "sha256:m",
+                "dir": id,
+                "plugin_toml": format!(
+                    "[plugin]\nid = \"{id}\"\nname = \"{id}\"\ndescription = \"test\"\nversion = \"{number}\"\nplatforms = [\"linux\", \"macos\", \"windows\"]\n\n[menu]\nlabel = \"{id}\"\nitems = []\n\n[runtime]\ncommand = \"{id}\"\n\n[[dependencies.binaries]]\nname = \"{id}\"\nrepo = \"qol-tools/{id}\"\npattern = \"{id}-{{os}}-{{arch}}\"\n"
+                ),
+                "tree": blob.clone(),
+                "assets": assets.into_iter().collect::<serde_json::Map<_, _>>(),
+            }),
+        );
+        json!({ "latest": number, "versions": versions })
+    };
+    let mut plugins = serde_json::Map::new();
+    let mut partial = serde_json::Map::new();
+    for id in ids {
+        plugins.insert(id.to_string(), listed(id, "1.0.0"));
+        partial.insert(id.to_string(), json!({ other: listed(id, "2.0.0") }));
+    }
+    serde_json::from_value(json!({
+        "schema": 1,
+        "serial": 1,
+        "registry": { "url": "https://registry.invalid", "repository": "qol-tools/plugins" },
+        "plugins": plugins,
+        "partial": partial,
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn pins_from_one_source_read_its_index_once() {
+    let (_guard, _root, _env, plugins_dir) = setup_profile_env().await;
+    let location = crate::features::plugin_store::IndexLocation {
+        url: "https://index.invalid/index.signed.json".to_string(),
+        public_key: String::new(),
+        registry: None,
+    };
+    let _source_guard = crate::features::plugin_store::source::test_seam::install(vec![
+        crate::features::plugin_store::source::PluginSource::new(
+            "fixture",
+            "qol-tools/qol",
+            "main",
+        )
+        .with_signed_index(location),
+    ]);
+    let ids = ["qol-one", "qol-two", "qol-three"];
+    let pinned = ids.map(|id| PluginLockEntry {
+        version: "2.0.0".to_string(),
+        ..test_lock_entry(id, id)
+    });
+
+    let cases = [
+        ("answered", true, false, 1, 3, "1.0.0"),
+        ("unreachable", false, false, 1, 0, "2.0.0"),
+        ("nothing to ask", true, true, 0, 0, "2.0.0"),
+    ];
+    for (case, reachable, installed, expected_loads, expected_held, expected) in cases {
+        if installed {
+            for id in ids {
+                write_installed_plugin_manifest(&plugins_dir, id, "2.0.0");
+            }
+        }
+        let loads = std::cell::Cell::new(0);
+        let (plugins, held_back) = pins_from_indexes(&plugins_dir, &pinned, |_| {
+            loads.set(loads.get() + 1);
+            let answer = reachable
+                .then(|| index_holding_only_older_builds_here(&ids))
+                .ok_or_else(|| anyhow::anyhow!("offline"));
+            async move { answer }
+        })
+        .await;
+        assert_eq!(loads.get(), expected_loads, "{case}");
+        assert_eq!(held_back.len(), expected_held, "{case}");
+        assert!(
+            plugins.iter().all(|plugin| plugin.version == expected),
+            "{case}: {plugins:?}"
+        );
     }
 }

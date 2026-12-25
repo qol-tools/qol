@@ -21,7 +21,7 @@ pub(super) async fn load(location: &IndexLocation) -> Result<IndexDocument> {
         .for_os(qol_platform::os::current_name()))
 }
 
-pub(super) async fn load_every_platform(location: &IndexLocation) -> Result<IndexDocument> {
+pub(crate) async fn load_every_platform(location: &IndexLocation) -> Result<IndexDocument> {
     let served = read_verified(&http_client(), location).await?;
     let served_serial = served.document.serial;
     let document = keep_newest(
