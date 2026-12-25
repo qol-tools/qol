@@ -68,6 +68,11 @@ the intended identity. Reject invalid/zero ports, invalid pins, malformed or
 duplicate fields, noncanonical encoded values, unsupported versions, and bounds
 violations before attempting a connection.
 
+A joiner dials all the hints at once, each with five seconds for TCP and five
+for TLS, and uses the first connection that proves the pinned key. A silent or
+refusing address, or one answered by another identity, is passed over, so the
+order of the hints does not matter and the pin alone decides who answered.
+
 The token has an explicit export boundary with redacted Debug and owned zeroizing
 buffers. No normal projection, trace, discovery record, argv, or automatic
 clipboard path contains it. Use the selected cryptographic provider's operating

@@ -3,27 +3,25 @@ use std::{collections::BTreeMap, net::SocketAddr, sync::Arc, time::Duration};
 use qol_conventions::operations::OperationKey;
 use qol_sync::Mutex;
 use tokio::{
-    net::TcpStream,
     sync::watch,
     time::{timeout, Instant},
 };
 
-use super::{refusal, transport::failure, validate_endpoints, Control, MAX_EXCHANGES};
+use super::{dial, refusal, transport::failure, validate_endpoints, Control, MAX_EXCHANGES};
 use crate::admin::{AttemptState, EnrollmentFailure, Error, LinkCode, NearbyLink, NearbyState};
 use crate::enrollment::{EnrollmentRejection, TransactionId};
 use crate::service::enrollment::{EnrollmentError, Invitation, NearbyOffer};
 use crate::service::{network::discovery::cancelled, PeerAuthority};
 use crate::{PeerId, StoreRevision};
 
-const IO_DEADLINE: Duration = Duration::from_secs(5);
 const OFFER_DEADLINE: Duration = Duration::from_secs(30);
 const CONFIRM_WINDOW: Duration = Duration::from_secs(110);
 const MAX_OFFERS: usize = 8;
 
 pub(super) struct OfferJob {
     pub peer: PeerId,
-    endpoints: Vec<SocketAddr>,
-    cancel: watch::Receiver<bool>,
+    pub(super) endpoints: Vec<SocketAddr>,
+    pub(super) cancel: watch::Receiver<bool>,
 }
 
 enum OfferState {
@@ -263,18 +261,12 @@ pub(super) async fn offer(
 ) -> Result<NearbyOffer, EnrollmentError> {
     let work = async {
         let config = authority.nearby_client_config(job.peer)?;
-        let mut connected = None;
-        for endpoint in &job.endpoints {
-            if let Ok(Ok(stream)) = timeout(IO_DEADLINE, TcpStream::connect(endpoint)).await {
-                connected = Some(stream);
-                break;
-            }
-        }
-        let stream = connected.ok_or(EnrollmentError::Transport)?;
-        let connection = timeout(IO_DEADLINE, config.connect(stream))
-            .await
-            .map_err(|_| EnrollmentError::Transport)?
-            .map_err(|_| EnrollmentError::Transport)?;
+        let connection = dial::first_verified(&job.endpoints, move |stream| {
+            let config = config.clone();
+            async move { config.connect(stream).await }
+        })
+        .await
+        .ok_or(EnrollmentError::Transport)?;
         authority.request_nearby(connection).await
     };
     tokio::select! {

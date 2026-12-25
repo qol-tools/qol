@@ -1,3 +1,4 @@
+mod dial;
 mod gate;
 mod transport;
 
@@ -10,6 +11,7 @@ use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
     sync::Arc,
+    time::Duration,
 };
 
 use qol_conventions::operations::OperationKey;
@@ -25,6 +27,7 @@ use nearby::{OfferJob, Offers};
 
 pub(super) const MAX_EXCHANGES: usize = 8;
 const MAX_RESULTS: usize = 256;
+const IO_DEADLINE: Duration = Duration::from_secs(5);
 
 struct Attempt {
     state: AttemptState,

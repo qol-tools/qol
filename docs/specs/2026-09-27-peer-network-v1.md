@@ -62,6 +62,16 @@ scope IDs into an incorrectly routable address. A later IPv6 adapter must use
 the same supervisor and trust owner. Restrict production advertisements to
 non-loopback interfaces; isolated tests supply loopback explicitly.
 
+With several interfaces, mdns-sd 0.21.4 keeps one IPv4 socket, joins the
+multicast group on every address of each interface that is up and not
+point-to-point, and sends through each interface in turn. A packet sent on an
+interface carries only the service addresses inside that interface's subnet,
+so a neighbor on the LAN is not told the addresses of container bridges or
+tunnels. The library reads the interfaces again every five seconds, leaves the
+group for a removed address, and on a new one joins, announces and browses
+again. A normal session dials one hint per attempt and moves to the next hint
+after any failure, a failed pin check included.
+
 Retain at most eight endpoint hints for each currently linked peer, at most 256
 peers total. Reject malformed IDs, unsupported versions, zero ports and
 unspecified, multicast, or broadcast destinations. Ignore unknown identities
