@@ -364,6 +364,8 @@ mod tests {
     };
     use crate::surface::SurfaceDismisser;
 
+    type Move = (&'static [&'static str], [Option<usize>; 2], Option<usize>);
+
     fn named(source: usize, id: &str) -> Row {
         let mut row = rows(&[false]).remove(0);
         row.id = id.into();
@@ -435,7 +437,7 @@ mod tests {
 
     #[test]
     fn rows_follow_their_plugin_when_the_list_changes() {
-        let cases: [(&[&str], [Option<usize>; 2], Option<usize>); 4] = [
+        let cases: [Move; 4] = [
             (&["beta"], [Some(0), Some(1)], Some(0)),
             (&["alpha", "beta"], [Some(2), Some(3)], Some(1)),
             (&["beta", "gamma"], [Some(0), Some(1)], Some(0)),
