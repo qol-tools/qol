@@ -2,6 +2,7 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 
+use super::unix::spawn_released;
 pub(crate) use super::unix::{
     bind_to_host_lifetime, cancellation_requested, cancellation_signal_count,
     guard_current_process_tree, hide_console_window, install_cancellation_handler, is_group_alive,
@@ -39,7 +40,7 @@ pub(crate) fn spawn_owned_session(
     mut command: Command,
 ) -> io::Result<(Child, Option<ProcessTreeGuard>)> {
     isolate_owned_session(&mut command)?;
-    Ok((command.spawn()?, None))
+    Ok((spawn_released(&mut command)?, None))
 }
 
 pub(crate) fn is_pid_zombie(_pid: u32) -> bool {

@@ -7,7 +7,6 @@ use std::process::{Child, Command};
 
 use crate::ProcessEntry;
 
-use super::unix::pid_t;
 pub(crate) use super::unix::{
     bind_to_host_lifetime, cancellation_requested, cancellation_signal_count,
     guard_current_process_tree, hide_console_window, install_cancellation_handler, is_group_alive,
@@ -16,6 +15,7 @@ pub(crate) use super::unix::{
     signal_term_pid, spawn_detached, system_program_path, terminate_group, terminate_owned,
     terminate_pid, try_wait_pid, wait_for_stop_request, wait_pid, CurrentProcessTreeGuard,
 };
+use super::unix::{pid_t, spawn_released};
 pub(crate) use super::unix_containment::{
     own_current_process_tree_with_guardian, process_tree_containment_support,
     run_process_tree_guardian_entry, PreparedSpawn, ProcessTreeGuard,
@@ -47,7 +47,7 @@ pub(crate) fn spawn_owned_session(
     mut command: Command,
 ) -> io::Result<(Child, Option<ProcessTreeGuard>)> {
     isolate_owned_session(&mut command)?;
-    Ok((command.spawn()?, None))
+    Ok((spawn_released(&mut command)?, None))
 }
 
 fn raw_preexec_error() -> io::Error {
