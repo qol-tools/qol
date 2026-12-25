@@ -853,6 +853,17 @@ fn load_panel(plugin_id: &str) -> anyhow::Result<(SettingsPanel, SettingsRuntime
     load_plugin_panel(plugin_id)
 }
 
+fn core_page_source(tool: CoreTool, heading: &str, mark: qol_theme::Mark) -> PanelSource {
+    PanelSource {
+        plugin_id: tool.wire_id().to_string(),
+        contract: String::new(),
+        heading: heading.to_string(),
+        group: PanelSourceGroup::Core,
+        custom: true,
+        mark,
+    }
+}
+
 fn load_core_panel() -> (SettingsPanel, SettingsRuntime) {
     let mut panel = SettingsPanel::single(
         qol_conventions::CORE_PANEL_ID.to_string(),
@@ -1102,6 +1113,12 @@ fn load_unified_panel_with(
         .next()
         .expect("core panel has one source")];
     let mut runtimes = vec![core_runtime];
+    sources.push(core_page_source(
+        CoreTool::Profiles,
+        "Profiles",
+        qol_theme::Mark::Profiles,
+    ));
+    runtimes.push(SettingsRuntime::empty());
     let (notifications_source, notifications_runtime) = notifications_source();
     sources.push(notifications_source);
     runtimes.push(notifications_runtime);
@@ -1114,17 +1131,9 @@ fn load_unified_panel_with(
             "Linked devices",
             qol_theme::Mark::LinkedDevices,
         ),
-        (CoreTool::Profiles, "Profiles", qol_theme::Mark::Profiles),
         (CoreTool::Plugins, "Plugins", qol_theme::Mark::Plugins),
     ] {
-        sources.push(PanelSource {
-            plugin_id: tool.wire_id().to_string(),
-            contract: String::new(),
-            heading: heading.to_string(),
-            group: PanelSourceGroup::Core,
-            custom: true,
-            mark,
-        });
+        sources.push(core_page_source(tool, heading, mark));
         runtimes.push(SettingsRuntime::empty());
     }
     let mut eligible = Vec::new();
@@ -1710,6 +1719,23 @@ default = false
             .description
             .as_deref()
             .is_some_and(|description| !description.trim().is_empty()));
+    }
+
+    #[test]
+    fn the_rail_lists_profiles_right_after_general() {
+        let root = tempfile::TempDir::new().unwrap();
+        let _paths = crate::paths::push_test_path_root(root.path());
+
+        let (unified, runtimes) = super::load_unified_panel_with(&|_| None).unwrap();
+
+        assert_eq!(runtimes.len(), unified.sources.len());
+        let headings: Vec<&str> = unified
+            .sources
+            .iter()
+            .take(2)
+            .map(|source| source.heading.as_str())
+            .collect();
+        assert_eq!(headings, ["General", "Profiles"]);
     }
 
     #[test]

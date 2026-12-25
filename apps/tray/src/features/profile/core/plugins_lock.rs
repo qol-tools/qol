@@ -70,6 +70,20 @@ pub(crate) fn sync_plugins_lock_from_plugins_with_generation<'a>(
     })
 }
 
+pub(crate) fn remove_from_plugins_lock(plugin_id: &str) -> Result<()> {
+    if crate::migrations::pre_flight_failed() {
+        anyhow::bail!("refusing to rewrite the plugins lock after a failed pre-flight migration");
+    }
+    let removed = normalized_plugin_id(plugin_id);
+    super::storage::update_plugins_lock(|existing| {
+        let mut lock = existing.clone();
+        lock.plugins
+            .retain(|entry| normalized_plugin_id(&entry.id) != removed);
+        Ok(lock)
+    })
+    .map(|_| ())
+}
+
 pub(super) fn read_plugin_version(plugin_dir: &Path) -> std::result::Result<String, ()> {
     let manifest = crate::plugins::PluginManifest::read_from_dir(plugin_dir).map_err(|_| ())?;
     Ok(manifest.plugin.version)
@@ -141,7 +155,7 @@ fn build_plugins_lock_with_options<'a>(
     plugins: impl IntoIterator<Item = &'a crate::plugins::Plugin>,
     existing: &PluginsLock,
     cached_urls: &HashMap<String, String>,
-    preserve_unsupported: bool,
+    keep_missing: bool,
 ) -> PluginsLock {
     let existing_urls = existing_repo_urls(existing);
     let mut next = plugins
@@ -158,10 +172,9 @@ fn build_plugins_lock_with_options<'a>(
             }
         })
         .collect::<Vec<_>>();
-    if preserve_unsupported {
-        next.extend(existing_urls.keys().filter_map(|uid_str| {
-            preserved_unsupported_entry(&PluginUid::new(uid_str.as_str()), existing)
-        }));
+    if keep_missing {
+        let missing = missing_entries(&next, existing);
+        next.extend(missing);
     }
     sort_and_dedup_plugins(&mut next);
 
@@ -169,6 +182,34 @@ fn build_plugins_lock_with_options<'a>(
         version: CURRENT_PROFILE_VERSION,
         plugins: next,
     }
+}
+
+fn missing_entries(installed: &[PluginLockEntry], existing: &PluginsLock) -> Vec<PluginLockEntry> {
+    let mut uids = installed
+        .iter()
+        .map(|entry| entry.uid.clone())
+        .collect::<HashSet<_>>();
+    let mut ids = installed
+        .iter()
+        .map(|entry| entry.id.clone())
+        .collect::<HashSet<_>>();
+    let mut stored = existing.plugins.iter().collect::<Vec<_>>();
+    stored.sort_by_key(|entry| qol_migrations::renamed_plugin_id(&entry.id).is_some());
+    stored
+        .into_iter()
+        .filter_map(|entry| {
+            let id = normalized_plugin_id(&entry.id);
+            if uids.contains(&entry.uid) || ids.contains(&id) {
+                return None;
+            }
+            uids.insert(entry.uid.clone());
+            ids.insert(id.clone());
+            Some(PluginLockEntry {
+                id,
+                ..entry.clone()
+            })
+        })
+        .collect()
 }
 
 fn sort_and_dedup_plugins(plugins: &mut Vec<PluginLockEntry>) {
@@ -191,18 +232,6 @@ impl PluginsLock {
     ) -> PluginsLock {
         let cached_urls = cached_repo_urls();
         let mut lock = build_plugins_lock(live, stored, &cached_urls);
-        let live_ids = lock
-            .plugins
-            .iter()
-            .map(|entry| entry.id.clone())
-            .collect::<HashSet<_>>();
-        lock.plugins.extend(
-            stored
-                .plugins
-                .iter()
-                .filter(|entry| !live_ids.contains(&entry.id))
-                .cloned(),
-        );
         refine_export_entry_uids(plugins_dir, &mut lock.plugins);
         sort_and_dedup_plugins(&mut lock.plugins);
         lock

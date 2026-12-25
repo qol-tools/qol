@@ -36,7 +36,7 @@ async fn import_bundle(
     let result = crate::features::profile::core::apply_import_bundle(&state.plugins_dir, &bundle)
         .await
         .map_err(|error| Box::new(import_server_error(error)))?;
-    super::reload_after_profile_apply(state);
+    crate::features::profile::host::apply_profile(&state.plugin_manager, &state.daemon);
     Ok(result)
 }
 
@@ -125,6 +125,11 @@ items = []
             github_connect: Arc::new(crate::features::profile::sync::GitHubConnect::new(
                 Arc::new(crate::features::github_auth::GitHubAuthService::new()),
                 sync_service.clone(),
+                Arc::new(crate::features::profile::host::TrayProfileHost {
+                    plugins_dir: plugins_dir.clone(),
+                    plugin_manager: crate::plugins::PluginManager::new().into_shared(),
+                    daemon: crate::daemon::Daemon::new(),
+                }),
             )),
             sync_service,
         };

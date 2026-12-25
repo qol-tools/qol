@@ -81,6 +81,11 @@ impl AppState {
         let github_connect = Arc::new(crate::features::profile::sync::GitHubConnect::new(
             github_auth_service.clone(),
             sync_service.clone(),
+            Arc::new(crate::features::profile::host::TrayProfileHost {
+                plugins_dir: plugins_dir.clone(),
+                plugin_manager: plugin_manager.clone(),
+                daemon: daemon.clone(),
+            }),
         ));
         let state = Self {
             plugins_dir,

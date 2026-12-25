@@ -2,7 +2,7 @@ mod github_connect;
 pub(crate) mod scope;
 mod service;
 
-pub(crate) use github_connect::{GitHubConnect, GitHubConnectState};
+pub(crate) use github_connect::{GitHubConnect, GitHubConnectState, ProfileHost};
 pub use qol_profile_sync::{
     ConflictChoice, ResolvableConflict, Side, SyncActionResult, SyncBackupEntry, SyncBackupPreview,
     SyncConnectRequest, SyncHealth, SyncIncident, SyncIncidentKind, SyncStatus,
