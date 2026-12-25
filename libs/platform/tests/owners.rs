@@ -274,3 +274,24 @@ fn the_vendored_window_layer_reads_the_cursor_through_its_owner() {
         );
     }
 }
+
+#[test]
+fn every_screen_picture_exception_still_holds() {
+    assert_guarded_exceptions_hold(&entry("screen picture"));
+}
+
+#[test]
+fn the_screen_grab_hides_the_drawn_cursors() {
+    let entry = entry("screen picture");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let owners = strings(&entry["owner"]);
+    let call = "without_drawn_cursors";
+    assert!(entry["use"].as_str().unwrap().contains(call));
+    let [hides, grabs] = owners[..] else {
+        panic!("the entry names the hiding module and the grabbing file");
+    };
+    let hides = std::fs::read_to_string(root.join(hides).join("linux.rs")).unwrap();
+    let grabs = std::fs::read_to_string(root.join(grabs)).unwrap();
+    assert!(names(&hides, &format!("pub fn {call}")));
+    assert!(names(&grabs, call), "the grab no longer hides the cursors");
+}

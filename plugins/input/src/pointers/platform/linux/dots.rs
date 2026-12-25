@@ -3,6 +3,7 @@ use std::os::fd::AsFd;
 use std::time::Instant;
 
 use anyhow::{bail, ensure, Context, Result};
+use qol_platform::native::drawn_cursors::DrawnCursors;
 use qol_windowing::platform::linux::ENLARGED_CURSOR;
 use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use rustix::io::Errno;
@@ -595,6 +596,7 @@ fn track_all(
         .flat_map(|cursor| [cursor.picture.0, cursor.dot.0])
         .chain(primary.overlays())
         .collect();
+    let drawn = DrawnCursors::on(conn, display.root, overlays.clone())?;
     conn.flush()?;
     loop {
         let mut next = match cursors
@@ -635,6 +637,7 @@ fn track_all(
                 Event::XinputEnter(event) => drags.note(&event, true),
                 Event::XinputLeave(event) => drags.note(&event, false),
                 Event::XfixesCursorNotify(event) => uncovered = !known.ours(event.name),
+                Event::XfixesSelectionNotify(event) => drawn.follow(conn, &event)?,
                 Event::XkbStateNotify(event) => {
                     modifiers.changed(display, event.device_id, event.mods)?;
                 }

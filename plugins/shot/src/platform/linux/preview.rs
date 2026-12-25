@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Context, Result};
+use qol_platform::native::drawn_cursors::ScreenPicture;
 use std::os::fd::AsRawFd;
 use x11rb::connection::Connection;
 use x11rb::protocol::shm::{self, ConnectionExt as ShmExt};
@@ -58,6 +59,8 @@ fn grab_bgra(conn: &RustConnection, root: u32, rect: &Rect) -> Result<Vec<u8>> {
     let width = u16::try_from(rect.w).context("X11 capture width is out of range")?;
     let height = u16::try_from(rect.h).context("X11 capture height is out of range")?;
     let expected = usize::from(width) * usize::from(height) * 4;
+    let picture = ScreenPicture::without_drawn_cursors(conn, root)
+        .inspect_err(|error| log::warn!("cannot hide the drawn cursors for a screenshot: {error}"));
     let (mut data, path) = match grab_bgra_shm(conn, root, x, y, width, height, expected) {
         Ok(data) => (data, "shm"),
         Err(_) => (
@@ -65,6 +68,7 @@ fn grab_bgra(conn: &RustConnection, root: u32, rect: &Rect) -> Result<Vec<u8>> {
             "wire",
         ),
     };
+    drop(picture);
     let alpha_started = std::time::Instant::now();
     force_opaque_bgra(&mut data);
     qol_runtime::probe!(

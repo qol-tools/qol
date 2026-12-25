@@ -386,5 +386,17 @@
       { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/xlib.rs", "text": "XQueryPointer", "why": "the position must match the XFixes cursor picture drawn into the capture, which is always the main cursor's" },
       { "path": "tools/cli/src/commands/emu/workflow/qol_shot/platform/linux.rs", "text": "mousemove", "why": "drives the one mouse of a test guest" }
     ]
+  },
+  "screen picture": {
+    "owner": ["libs/platform/src/native/platform/drawn_cursors/", "plugins/shot/src/platform/linux/preview.rs"],
+    "use": "qol-shot's preview::grab_bgra, which holds a qol_platform::native::drawn_cursors ScreenPicture::without_drawn_cursors(&conn, root) while it reads the screen; with a cursor per mouse Input draws the added cursors and dots as windows, so a hand grab of the root window photographs them",
+    "texts": ["XGetImage", "XShmGetImage"],
+    "paths": ["get_image", "shm_get_image", "XGetImage", "XShmGetImage", "GetImageRequest"],
+    "allow": [
+      { "path": "libs/windowing/src/snapshot/platform/linux/mod.rs", "text": "get_image", "why": "reads one window's own pixmap, where no other window shows" },
+      { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/connection.rs", "text": "get_image", "why": "reads one window's own pixmap, where no other window shows" },
+      { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/xlib.rs", "text": "get_image", "why": "reads one window's own pixmap, where no other window shows" },
+      { "path": "plugins/performance/src/capture_path/platform/linux/backends/x11_pixmap/capture/xlib.rs", "text": "XGetImage", "why": "reads one window's own pixmap, where no other window shows" }
+    ]
   }
 }
