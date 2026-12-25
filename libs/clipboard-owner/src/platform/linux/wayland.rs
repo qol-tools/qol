@@ -7,10 +7,11 @@ use crate::Content;
 
 const TOOL: &str = "wl-copy";
 
+pub(super) fn available() -> bool {
+    qol_process::locate(TOOL).is_ok()
+}
+
 pub(super) fn copy(content: Content, data: &[u8]) -> Result<()> {
-    if qol_process::locate(TOOL).is_err() {
-        bail!("Copying on Wayland needs wl-copy. Install the wl-clipboard package.");
-    }
     let mut child = qol_process::command(TOOL)
         .args(arguments(content))
         .stdin(Stdio::piped())
