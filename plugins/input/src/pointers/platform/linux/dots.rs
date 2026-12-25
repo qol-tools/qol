@@ -1,12 +1,10 @@
 use std::collections::BTreeSet;
-use std::os::fd::AsFd;
 use std::time::Instant;
 
 use anyhow::{bail, ensure, Context, Result};
 use qol_platform::native::drawn_cursors::DrawnCursors;
+use qol_platform::native::x11_events::next_event;
 use qol_windowing::platform::linux::ENLARGED_CURSOR;
-use rustix::event::{poll, PollFd, PollFlags, Timespec};
-use rustix::io::Errno;
 use x11rb::connection::Connection;
 use x11rb::errors::ReplyError;
 use x11rb::protocol::randr::{ConnectionExt as _, NotifyMask};
@@ -275,24 +273,6 @@ impl Display {
             self.conn.configure_window(overlay, &above)?;
         }
         Ok(())
-    }
-
-    fn next_event(&self, deadline: Instant) -> Result<Option<Event>> {
-        loop {
-            if let Some(event) = self.conn.poll_for_event()? {
-                return Ok(Some(event));
-            }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Ok(None);
-            }
-            let socket = self.conn.stream().as_fd();
-            let mut sockets = [PollFd::from_borrowed_fd(socket, PollFlags::IN)];
-            match poll(&mut sockets, Some(&Timespec::try_from(left)?)) {
-                Ok(_) | Err(Errno::INTR) => (),
-                Err(error) => return Err(error.into()),
-            }
-        }
     }
 }
 
@@ -605,7 +585,7 @@ fn track_all(
             .chain(primary.due())
             .min()
         {
-            Some(deadline) => display.next_event(deadline)?,
+            Some(deadline) => next_event(conn, deadline)?,
             None => Some(conn.wait_for_event()?),
         };
         let (mut uncovered, mut resized, mut left) = (false, false, 128);

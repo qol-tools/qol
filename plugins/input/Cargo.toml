@@ -24,7 +24,6 @@ workspace-hack.workspace = true
 qol-desktop-settings.workspace = true
 qol-process.workspace = true
 qol-windowing.workspace = true
-rustix = { version = "1", features = ["event"] }
 x11rb = { workspace = true, features = ["composite", "randr", "render", "res", "shape", "xfixes", "xinput", "xkb", "xtest"] }
 
 [target.'cfg(unix)'.dependencies]

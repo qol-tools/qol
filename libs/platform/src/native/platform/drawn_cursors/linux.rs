@@ -6,14 +6,16 @@ use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask, SelectionN
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ConnectionExt as _, CreateWindowAux, PropMode, Window, WindowClass,
 };
+use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, CURRENT_TIME, NONE};
+
+use crate::native::x11_events::next_event;
 
 const PICTURE_TAKEN: &[u8] = b"_QOL_SCREEN_PICTURE";
 const CURSORS_DRAWN: &[u8] = b"_QOL_CURSORS_DRAWN";
 const OPACITY: &[u8] = b"_NET_WM_WINDOW_OPACITY";
 const ANSWER_LIMIT: Duration = Duration::from_millis(150);
-const ANSWER_POLL: Duration = Duration::from_millis(2);
 const SCREEN_REDRAW: Duration = Duration::from_millis(48);
 
 fn atom(conn: &impl Connection, name: &[u8]) -> Result<Atom, ReplyOrIdError> {
@@ -22,6 +24,15 @@ fn atom(conn: &impl Connection, name: &[u8]) -> Result<Atom, ReplyOrIdError> {
 
 fn owner(conn: &impl Connection, selection: Atom) -> Result<Window, ReplyOrIdError> {
     Ok(conn.get_selection_owner(selection)?.reply()?.owner)
+}
+
+fn watch(conn: &impl Connection, window: Window, selection: Atom) -> Result<(), ReplyOrIdError> {
+    let changes = SelectionEventMask::SET_SELECTION_OWNER
+        | SelectionEventMask::SELECTION_WINDOW_DESTROY
+        | SelectionEventMask::SELECTION_CLIENT_CLOSE;
+    conn.xfixes_select_selection_input(window, selection, changes)?
+        .check()?;
+    Ok(())
 }
 
 fn holder(conn: &impl Connection, root: Window) -> Result<Window, ReplyOrIdError> {
@@ -43,37 +54,37 @@ fn holder(conn: &impl Connection, root: Window) -> Result<Window, ReplyOrIdError
     Ok(window)
 }
 
-pub struct ScreenPicture<'c, C: Connection> {
-    conn: &'c C,
+pub struct ScreenPicture<'c> {
+    conn: &'c RustConnection,
     window: Window,
 }
 
-impl<'c, C: Connection> ScreenPicture<'c, C> {
+impl<'c> ScreenPicture<'c> {
     pub fn without_drawn_cursors(
-        conn: &'c C,
+        conn: &'c RustConnection,
         root: Window,
     ) -> Result<Option<Self>, ReplyOrIdError> {
         let drawn = atom(conn, CURSORS_DRAWN)?;
         if owner(conn, drawn)? == NONE {
             return Ok(None);
         }
+        conn.xfixes_query_version(2, 0)?.reply()?;
         let taken = atom(conn, PICTURE_TAKEN)?;
         let picture = Self {
             conn,
             window: holder(conn, root)?,
         };
+        watch(conn, picture.window, drawn)?;
         conn.set_selection_owner(picture.window, taken, CURRENT_TIME)?
             .check()?;
-        let asked = Instant::now();
-        while owner(conn, drawn)? != NONE && asked.elapsed() < ANSWER_LIMIT {
-            std::thread::sleep(ANSWER_POLL);
-        }
+        let deadline = Instant::now() + ANSWER_LIMIT;
+        while owner(conn, drawn)? != NONE && next_event(conn, deadline)?.is_some() {}
         std::thread::sleep(SCREEN_REDRAW);
         Ok(Some(picture))
     }
 }
 
-impl<C: Connection> Drop for ScreenPicture<'_, C> {
+impl Drop for ScreenPicture<'_> {
     fn drop(&mut self) {
         let released = self
             .conn
@@ -106,11 +117,7 @@ impl DrawnCursors {
             opacity: atom(conn, OPACITY)?,
             overlays,
         };
-        let changes = SelectionEventMask::SET_SELECTION_OWNER
-            | SelectionEventMask::SELECTION_WINDOW_DESTROY
-            | SelectionEventMask::SELECTION_CLIENT_CLOSE;
-        conn.xfixes_select_selection_input(cursors.window, cursors.taken, changes)?
-            .check()?;
+        watch(conn, cursors.window, cursors.taken)?;
         cursors.show(conn, owner(conn, cursors.taken)? == NONE)?;
         Ok(cursors)
     }
