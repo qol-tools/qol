@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn only_the_marked_frame_of_the_marked_window_counts() {
         let cases = [
-            (7, 9, [2, 0, 0, 0, 0], true),
+            (7, 9, [2_u32, 0, 0, 0, 0], true),
             (8, 9, [2, 0, 0, 0, 0], false),
             (7, 5, [2, 0, 0, 0, 0], false),
             (7, 9, [1, 0, 0, 0, 0], false),
