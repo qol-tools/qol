@@ -6,7 +6,7 @@ name: build cache
 # evicted entry, leaves every later run compiling each third-party crate
 # (17 minutes for the macOS queue build). It runs the compilations lint + test
 # and the release build restore, once per cache key, and stays out of the tests
-# workflows so Versioning never waits for it.
+# workflow so Versioning never waits for it.
 
 on:
   push:
@@ -27,7 +27,6 @@ jobs:
   warm:
     name: warm build cache (${{ matrix.os }})
     if: github.ref == 'refs/heads/main'
-    # Must equal the platform workflows' RUSTFLAGS: they are part of the cache key.
     env:
       ON_OWN_MACHINE: ${{ matrix.os == 'ubuntu-24.04' && vars.RUNNER != '' && !startsWith(vars.RUNNER, 'ubuntu-') }}
       RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && '-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && '-C linker=rust-lld -C target-feature=+crt-static' || '' }}${{ matrix.os == 'macos-26-intel' && '-C link-arg=-Wl,-adhoc_codesign' || '' }}

@@ -1,10 +1,5 @@
 name: platform
 
-# One platform's plan, tests and release build. ci-linux.yml, ci-macos.yml and
-# ci-windows.yml each call it, so every platform has a run of its own that can
-# be cancelled and rerun without touching another. The merge gate in ci.yml
-# reads the three runs.
-
 on:
   workflow_call:
     inputs:
@@ -26,7 +21,6 @@ jobs:
     name: plan
     if: "${{ !startsWith(github.event.head_commit.message, 'chore(plugins): bump plugin versions') }}"
     runs-on: ubuntu-24.04
-    # A push waits here for the merge queue run of the same commit.
     timeout-minutes: ${{ github.event_name == 'push' && 200 || 15 }}
     permissions:
       contents: read
@@ -132,12 +126,13 @@ jobs:
   check:
     name: lint + test
     needs: plan
-    # A run that reuses a verdict has nothing left to lint or test. The version
-    # bump push skips the plan, and a skipped ancestor skips every job below it
-    # unless the job tests plan's result itself.
+    # A run that reuses a verdict has nothing left to lint or test. Release
+    # binaries build in the release build job below, beside this one. The
+    # version bump push skips the plan, and a skipped ancestor skips every
+    # job below it unless the job tests plan's result itself.
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.reused != 'true' && needs.plan.outputs.trusted != 'true' && needs.plan.outputs.skip != 'true' }}
     # RUSTFLAGS env overrides the repo's [target.*] rustflags, so the lld
-    # link-arg must be restated here (linux-only: -fuse-ld=lld is invalid on macOS).
+    # link-arg must be restated here (ubuntu-only: -fuse-ld=lld is invalid on macOS).
     # Windows links with the toolchain's rust-lld in CI only; link.exe spent
     # most of the test compile linking 161 test binaries. Release builds in
     # plugin-version.yml keep link.exe, so they are the first link.exe link.
@@ -324,10 +319,10 @@ jobs:
         run: echo "the batch reaches no release crate of this platform"
 
   # Pull requests only check the release profile. The queue's tail builds it
-  # here beside lint + test, so the build no longer waits behind clippy and the
-  # tests. A push to main never runs it: the build cache workflow already
-  # compiles the release build there, and a second job saving the same cache
-  # key would drop one job's artifacts.
+  # here in parallel with lint + test, so the build no longer waits behind
+  # clippy and the tests. A push to main never runs it: the build cache
+  # workflow already compiles the release build there, and a second job saving
+  # the same cache key would drop one job's artifacts.
   release-build:
     name: release build
     needs: [plan, batch]
@@ -359,8 +354,7 @@ jobs:
   # Every publish job builds the registry tool after merge, on a runner without
   # the Linux system libraries the jobs above install. Building it the same way
   # here fails a change that pulls a system library into the tool before it can
-  # stop every release. It stays on GitHub's machine for that reason: the own
-  # machine has the libraries.
+  # stop every release.
   registry-tool:
     name: registry tool build
     needs: plan
@@ -408,9 +402,6 @@ jobs:
           HEAD_REF: ${{ github.event.merge_group.head_ref }}
         run: python3 .github/scripts/cancel_superseded_queue_runs.py
 
-  # The other platforms go on merging when one breaks on main, so each one says
-  # so for itself in one issue. This job runs main's scripts and compiles
-  # nothing.
   red-report:
     name: Report this platform on main
     needs: [plan, check, registry-tool]

@@ -17,11 +17,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Every gate that needs no compiler runs here, on GitHub's machines. Clippy,
-  # the tests and the release build of each platform run in that platform's own
-  # workflow, ci-linux.yml, ci-macos.yml and ci-windows.yml, and no job there
-  # waits for a job here. The review runs beside all of them: the queue admits
-  # a pull request only once every required check passes.
   checks:
     name: checks
     if: "${{ !startsWith(github.event.head_commit.message, 'chore(plugins): bump plugin versions') }}"
@@ -145,7 +140,6 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
 
-  # The slowest of the gates that compile nothing, so no platform waits for it.
   qac:
     name: qac lint
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -209,10 +203,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/queue_batch.py role
 
-  # Waits for the platform runs of this commit and judges them: the first
-  # platform that passes is enough, and it fails only when every platform with
-  # work failed. It waits for none by name, because the queue lands entries in
-  # order and one slow platform would hold every later change.
   platforms:
     name: platform verdict
     needs: batch
@@ -272,12 +262,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/queue_batch.py combine
 
-  # The one check the merge queue ruleset requires. A push is exempt so a
-  # skipped run stays skipped for Versioning. In the queue this job only judges
-  # the entry's own jobs, and queue_batch.py posts the required merge gate
-  # check once a batch release build covers the entry, so the job takes
-  # another name there. It runs after the failure report, which needs the
-  # entry still queued.
   gate:
     name: ${{ github.event_name == 'merge_group' && 'queue gate' || 'merge gate' }}
     needs: [checks, qac, batch, platforms, batch-failure, queue-report]

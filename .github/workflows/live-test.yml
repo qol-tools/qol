@@ -47,10 +47,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/own_machine.py
 
-  # A change a person must see working gets a Linux x86_64 build of what it
-  # changes, made the way a release makes it, so the test downloads it instead of
-  # compiling on the tester's machine. A change the checks prove gets none.
-  # live-test-macos.yml makes the macOS arm64 build in a run of its own.
   build:
     name: Build for the live test (linux)
     needs: classify

@@ -37,9 +37,6 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python3 .github/scripts/live_test_build.py needed
 
-  # The macOS arm64 build of a change a person must see working. It runs apart
-  # from the Linux build in live-test.yml, so neither platform's run holds the
-  # other's.
   build:
     name: Build for the live test (macos)
     needs: classify
