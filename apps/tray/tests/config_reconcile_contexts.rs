@@ -491,18 +491,23 @@ mod profile_apply_reconciles_via_config_changed_signal {
     use super::read_src;
 
     #[test]
-    fn reload_after_profile_apply_emits_profile_signal_and_keeps_plugins_changed() {
-        let src = read_src("features/profile/http/mod.rs");
+    fn apply_profile_emits_profile_signal_and_keeps_plugins_changed() {
+        let src = read_src("features/profile/host.rs");
+        let apply = src
+            .split_once("fn apply_profile(")
+            .and_then(|(_, rest)| rest.split_once("\nfn "))
+            .map(|(body, _)| body)
+            .expect("features/profile/host.rs must define apply_profile");
         let expected_signals = [
-            "manager.reload_plugins_if_changed()",
-            "config_changed(crate::daemon::ConfigKind::Profile)",
-            "state.daemon.events.send_plugins_changed()",
+            "reload_plugins_if_changed()",
+            "config_changed(ConfigKind::Profile)",
+            "daemon.events.send_plugins_changed()",
         ];
         for signal in expected_signals {
             assert!(
-                src.contains(signal),
-                "reload_after_profile_apply must invoke `{signal}` so profile import / pull / \
-                 switch fans out via the ConfigChanged{{Profile}} signal + UI broadcast"
+                apply.contains(signal),
+                "apply_profile must invoke `{signal}` so profile import / pull / switch fans \
+                 out via the ConfigChanged{{Profile}} signal + UI broadcast"
             );
         }
         assert!(
