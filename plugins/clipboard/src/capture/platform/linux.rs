@@ -3,16 +3,14 @@ use std::fmt::Display;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use qol_clipboard_owner::platform::linux::{hidden_window, X11Selection};
+use qol_clipboard_owner::serving::Form;
 use qol_sync::Mutex;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xfixes::{self, ConnectionExt as _, SelectionEventMask};
-use x11rb::protocol::xproto::{
-    self, Atom, AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, PropMode, Property,
-    SelectionNotifyEvent, SelectionRequestEvent, Window, WindowClass,
-};
+use x11rb::protocol::xproto::{self, Atom, AtomEnum, ConnectionExt as _, Property, Window};
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
-use x11rb::wrapper::ConnectionExt as _;
 
 use crate::capture::{Capture, CaptureError, Clipboard, Content, Payload, Support, MAX_CLIP_BYTES};
 
@@ -28,23 +26,9 @@ const TEXT_TARGETS: [&str; 4] = ["UTF8_STRING", "text/plain;charset=utf-8", "STR
 
 pub(crate) fn open() -> Result<Arc<dyn Clipboard>, CaptureError> {
     let (conn, screen) = connect()?;
-    let root = conn.setup().roots[screen].root;
-    let window = conn.generate_id().map_err(failed)?;
-    conn.create_window(
-        x11rb::COPY_DEPTH_FROM_PARENT,
-        window,
-        root,
-        0,
-        0,
-        1,
-        1,
-        0,
-        WindowClass::INPUT_ONLY,
-        x11rb::COPY_FROM_PARENT,
-        &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
-    )
-    .map_err(failed)?;
+    let window = hidden_window(&conn, screen).map_err(failed)?;
     let atoms = Atoms::intern(&conn)?;
+    let selection = X11Selection::new(&conn, window).map_err(failed)?;
     conn.xfixes_select_selection_input(
         window,
         atoms.clipboard,
@@ -56,7 +40,7 @@ pub(crate) fn open() -> Result<Arc<dyn Clipboard>, CaptureError> {
         conn,
         window,
         atoms,
-        offer: Mutex::new(None),
+        selection: Mutex::new(selection),
         pending: Mutex::new(VecDeque::new()),
     }))
 }
@@ -100,9 +84,6 @@ struct Atoms {
     targets: Atom,
     incr: Atom,
     transfer: Atom,
-    png: Atom,
-    utf8_string: Atom,
-    text_plain: Atom,
     password_hint: Atom,
 }
 
@@ -121,9 +102,6 @@ impl Atoms {
             targets: intern(b"TARGETS")?,
             incr: intern(b"INCR")?,
             transfer: intern(TRANSFER_PROPERTY)?,
-            png: intern(PNG.as_bytes())?,
-            utf8_string: intern(b"UTF8_STRING")?,
-            text_plain: intern(b"text/plain;charset=utf-8")?,
             password_hint: intern(PASSWORD_HINT)?,
         })
     }
@@ -133,7 +111,7 @@ struct X11Clipboard {
     conn: RustConnection,
     window: Window,
     atoms: Atoms,
-    offer: Mutex<Option<Payload>>,
+    selection: Mutex<X11Selection>,
     pending: Mutex<VecDeque<Event>>,
 }
 
@@ -170,58 +148,34 @@ impl Clipboard for X11Clipboard {
     }
 
     fn write(&self, payload: Payload) -> Result<(), CaptureError> {
-        let size = match &payload {
-            Payload::Text(text) | Payload::Secret { text, .. } => text.len(),
-            Payload::Png(png) => png.len(),
+        let mut selection = self.selection.lock();
+        let (forms, until) = match payload {
+            Payload::Text(text) => (selection.text_forms(text.into_bytes().into()), None),
+            Payload::Secret { text, until } => {
+                let mut forms = selection.text_forms(text.into_bytes().into());
+                forms.push(Form {
+                    target: self.atoms.password_hint,
+                    kind: self.atoms.password_hint,
+                    data: Arc::from(PASSWORD_HINT_VALUE),
+                });
+                (forms, Some(until))
+            }
+            Payload::Png(png) => (selection.png_forms(png.into()), None),
         };
-        if !self.servable(size) {
-            log::warn!("a {size} byte clip is too large to put back on the X11 clipboard");
-            return Err(CaptureError::Failed(
-                "This clip is too large to copy again.".to_string(),
-            ));
+        if selection.claim(&self.conn, forms, until).map_err(failed)? {
+            return Ok(());
         }
-        *self.offer.lock() = Some(payload);
-        self.conn
-            .set_selection_owner(self.window, self.atoms.clipboard, x11rb::CURRENT_TIME)
-            .map_err(failed)?;
-        self.conn.flush().map_err(failed)?;
-        let owner = self
-            .conn
-            .get_selection_owner(self.atoms.clipboard)
-            .map_err(failed)?
-            .reply()
-            .map_err(failed)?
-            .owner;
-        if owner != self.window {
-            return Err(CaptureError::Failed(
-                "Another app took the clipboard. Try copying again.".to_string(),
-            ));
-        }
-        Ok(())
+        Err(CaptureError::Failed(
+            "Another app took the clipboard. Try copying again.".to_string(),
+        ))
     }
 
     fn clear_expired_secret(&self) -> Result<(), CaptureError> {
-        {
-            let mut offer = self.offer.lock();
-            if !offer.as_ref().is_some_and(Payload::is_expired_secret) {
-                return Ok(());
-            }
-            *offer = None;
+        let mut selection = self.selection.lock();
+        if !selection.expired(Instant::now()) {
+            return Ok(());
         }
-        let owner = self
-            .conn
-            .get_selection_owner(self.atoms.clipboard)
-            .map_err(failed)?
-            .reply()
-            .map_err(failed)?
-            .owner;
-        if owner == self.window {
-            self.conn
-                .set_selection_owner(x11rb::NONE, self.atoms.clipboard, x11rb::CURRENT_TIME)
-                .map_err(failed)?;
-            self.conn.flush().map_err(failed)?;
-        }
-        Ok(())
+        selection.release(&self.conn).map_err(failed)
     }
 }
 
@@ -234,14 +188,14 @@ impl X11Clipboard {
     }
 
     fn handle_background(&self, event: Event) -> Result<(), CaptureError> {
-        match event {
-            Event::SelectionRequest(request) => self.serve(request),
-            Event::SelectionClear(clear) if clear.selection == self.atoms.clipboard => {
-                *self.offer.lock() = None;
-                Ok(())
-            }
-            _ => Ok(()),
-        }
+        self.serve(&event).map(|_| ())
+    }
+
+    fn serve(&self, event: &Event) -> Result<bool, CaptureError> {
+        self.selection
+            .lock()
+            .handle(&self.conn, event, Instant::now())
+            .map_err(failed)
     }
 
     fn read_selection(&self, owner: Window, time: u32) -> Result<Option<Capture>, CaptureError> {
@@ -359,8 +313,11 @@ impl X11Clipboard {
         loop {
             match self.conn.poll_for_event().map_err(failed)? {
                 Some(event) if wanted(&event) => return Ok(Some(event)),
-                Some(Event::SelectionRequest(request)) => self.serve(request)?,
-                Some(event) => self.pending.lock().push_back(event),
+                Some(event) => {
+                    if !self.serve(&event)? {
+                        self.pending.lock().push_back(event);
+                    }
+                }
                 None if Instant::now() >= deadline => return Ok(None),
                 None => std::thread::sleep(POLL_STEP),
             }
@@ -396,105 +353,6 @@ impl X11Clipboard {
             .collect();
         let class = parts.get(1).or_else(|| parts.first())?;
         Some(String::from_utf8_lossy(class).into_owned())
-    }
-
-    fn serve(&self, request: SelectionRequestEvent) -> Result<(), CaptureError> {
-        let property = if request.property == x11rb::NONE {
-            request.target
-        } else {
-            request.property
-        };
-        let answered = {
-            let offer = self.offer.lock();
-            match offer.as_ref() {
-                Some(payload) if request.selection == self.atoms.clipboard => {
-                    self.answer(&request, property, payload)?
-                }
-                _ => false,
-            }
-        };
-        let event = SelectionNotifyEvent {
-            response_type: xproto::SELECTION_NOTIFY_EVENT,
-            sequence: 0,
-            time: request.time,
-            requestor: request.requestor,
-            selection: request.selection,
-            target: request.target,
-            property: if answered { property } else { x11rb::NONE },
-        };
-        self.conn
-            .send_event(false, request.requestor, EventMask::NO_EVENT, event)
-            .map_err(failed)?;
-        self.conn.flush().map_err(failed)
-    }
-
-    // Larger payloads need the INCR protocol, which this owner does not serve.
-    fn servable(&self, bytes: usize) -> bool {
-        bytes + 64 <= self.conn.maximum_request_bytes()
-    }
-
-    fn answer(
-        &self,
-        request: &SelectionRequestEvent,
-        property: Atom,
-        payload: &Payload,
-    ) -> Result<bool, CaptureError> {
-        if payload.is_expired_secret() {
-            return Ok(false);
-        }
-        let text_targets = [
-            self.atoms.utf8_string,
-            self.atoms.text_plain,
-            AtomEnum::STRING.into(),
-        ];
-        let (offered, bytes): (Vec<Atom>, &[u8]) = match payload {
-            Payload::Text(text) => (text_targets.to_vec(), text.as_bytes()),
-            Payload::Secret { text, .. } => {
-                let mut offered = text_targets.to_vec();
-                offered.push(self.atoms.password_hint);
-                (offered, text.as_bytes())
-            }
-            Payload::Png(png) => (vec![self.atoms.png], png.as_slice()),
-        };
-        let bytes = if request.target == self.atoms.password_hint {
-            PASSWORD_HINT_VALUE
-        } else {
-            bytes
-        };
-        if request.target == self.atoms.targets {
-            let mut targets = vec![self.atoms.targets];
-            targets.extend(&offered);
-            self.conn
-                .change_property32(
-                    PropMode::REPLACE,
-                    request.requestor,
-                    property,
-                    AtomEnum::ATOM,
-                    &targets,
-                )
-                .map_err(failed)?;
-            return Ok(true);
-        }
-        if !offered.contains(&request.target) {
-            return Ok(false);
-        }
-        if !self.servable(bytes.len()) {
-            log::debug!(
-                "clipboard payload of {} bytes needs INCR; not served",
-                bytes.len()
-            );
-            return Ok(false);
-        }
-        self.conn
-            .change_property8(
-                PropMode::REPLACE,
-                request.requestor,
-                property,
-                request.target,
-                bytes,
-            )
-            .map_err(failed)?;
-        Ok(true)
     }
 }
 

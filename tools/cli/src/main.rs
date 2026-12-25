@@ -16,11 +16,16 @@ mod setup;
 mod workspace;
 
 use std::env;
+use std::process::ExitCode;
 
-fn main() {
+fn main() -> ExitCode {
     qol_log::init_stderr();
+    if let Some(exit_code) = qol_clipboard_owner::run_holder() {
+        return exit_code;
+    }
     if let Err(error) = cli::run(env::args_os().skip(1).collect()) {
         eprintln!("{error:#}");
         std::process::exit(commands::pr::exit_code(&error));
     }
+    ExitCode::SUCCESS
 }

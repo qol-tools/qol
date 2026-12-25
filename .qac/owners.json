@@ -349,5 +349,15 @@
       { "path": "libs/gpui/src/popup_window/platform/macos.rs", "text": "addGlobalMonitorForEventsMatchingMask_handler", "why": "watches pointer moves only, for input regions and toast hover; moves are not presses, and the toast reads its presses from watch_presses" },
       { "path": "libs/gpui/src/popup_window/platform/macos.rs", "text": "addLocalMonitorForEventsMatchingMask_handler", "why": "watches pointer moves over qol's own windows for input regions; moves are not presses" }
     ]
+  },
+  "clipboard tools": {
+    "owner": "libs/clipboard-owner/src/",
+    "use": "qol_clipboard_owner::put_text or put_png, which need no installed tool; X11Selection when a long-lived process serves the selection itself",
+    "scope": "production",
+    "texts": ["wl-copy", "wl-paste", "xclip", "xsel", "/usr/bin/wl-copy", "/usr/bin/xclip", "/usr/bin/xsel"],
+    "prefixes": ["wl-copy ", "xclip ", "xsel "],
+    "calls": ["set_selection_owner"],
+    "entry_points": ["claim", "release"],
+    "allow": []
   }
 }
