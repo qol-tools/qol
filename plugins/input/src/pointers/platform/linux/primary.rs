@@ -38,8 +38,8 @@ impl Primary {
         })
     }
 
-    pub fn due(&self) -> Option<Instant> {
-        self.motion.due(self.read_at)
+    pub fn due(&self, seats: &[Seat]) -> Option<Instant> {
+        self.seat().due(seats, self.read_at)
     }
 
     pub fn seat(&self) -> Seat {

@@ -450,8 +450,8 @@ impl Marked {
         })
     }
 
-    fn due(&self) -> Option<Instant> {
-        self.motion.due(self.read_at)
+    fn due(&self, seats: &[Seat]) -> Option<Instant> {
+        self.seat().due(seats, self.read_at)
     }
 
     fn read(
@@ -611,6 +611,14 @@ pub(super) fn track(
     tracked.and(ended).and(unpinned)
 }
 
+fn seats_of(cursors: &[Marked], primary: &Primary) -> Vec<Seat> {
+    cursors
+        .iter()
+        .map(Marked::seat)
+        .chain([primary.seat()])
+        .collect()
+}
+
 fn track_all(
     display: &Display,
     plan: &Plan,
@@ -643,10 +651,11 @@ fn track_all(
     let drawn = DrawnCursors::on(conn, display.root, overlays.clone())?;
     conn.flush()?;
     loop {
+        let seats = seats_of(&cursors, primary);
         let mut next = match cursors
             .iter()
-            .filter_map(Marked::due)
-            .chain(primary.due())
+            .filter_map(|cursor| cursor.due(&seats))
+            .chain(primary.due(&seats))
             .min()
         {
             Some(deadline) => next_event(conn, deadline)?,
@@ -732,8 +741,12 @@ fn track_all(
             }
         }
         let read = |due: Option<Instant>| uncovered || due.is_some_and(|due| due <= now);
-        let reads: Vec<bool> = cursors.iter().map(|cursor| read(cursor.due())).collect();
-        let look = reads.contains(&true) || read(primary.due());
+        let seats = seats_of(&cursors, primary);
+        let reads: Vec<bool> = cursors
+            .iter()
+            .map(|cursor| read(cursor.due(&seats)))
+            .collect();
+        let look = reads.contains(&true) || read(primary.due(&seats));
         if started || look {
             let mut moving: Vec<(Instant, u16)> = cursors
                 .iter()
@@ -765,8 +778,7 @@ fn track_all(
             primary.motion.held = display.pressed(primary.pointer)?;
             let windows = display.windows_below(primary.pointer)?;
             primary.motion.over(windows.first().copied(), now);
-            let mut seats: Vec<Seat> = cursors.iter().map(Marked::seat).collect();
-            seats.push(primary.seat());
+            let seats = seats_of(&cursors, primary);
             if !staying {
                 let shaken = in_use.is(primary.pointer);
                 let window = windows.last().copied();

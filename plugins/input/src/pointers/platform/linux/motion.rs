@@ -36,11 +36,18 @@ impl Motion {
     }
 
     fn awaits(&self, outermost: Option<Window>, now: Instant) -> bool {
-        (self.over == outermost && (self.held || awaited(self.last, now)))
-            || self
-                .left
-                .iter()
-                .any(|&(window, at)| window == outermost && awaited(at, now))
+        (self.held && self.over == outermost)
+            || self.last_in(outermost).is_some_and(|at| awaited(at, now))
+    }
+
+    fn last_in(&self, outermost: Option<Window>) -> Option<Instant> {
+        self.left
+            .iter()
+            .copied()
+            .chain([(self.over, self.last)])
+            .filter(|&(window, _)| window == outermost)
+            .map(|(_, at)| at)
+            .max()
     }
 
     pub fn note(&mut self, now: Instant) -> bool {
@@ -52,7 +59,7 @@ impl Motion {
         started
     }
 
-    pub fn due(&self, read_at: Instant) -> Option<Instant> {
+    fn due(&self, read_at: Instant) -> Option<Instant> {
         let due = read_at + REREAD;
         (due <= self.last + SETTLE).then_some(due)
     }
@@ -76,6 +83,18 @@ pub(super) struct Seat {
 }
 
 impl Seat {
+    pub fn due(&self, seats: &[Seat], read_at: Instant) -> Option<Instant> {
+        let due = read_at + REREAD;
+        self.motion.due(read_at).or_else(|| {
+            seats
+                .iter()
+                .filter(|seat| seat.pointer != self.pointer)
+                .filter_map(|seat| seat.motion.last_in(self.motion.over))
+                .any(|at| awaited(at, due))
+                .then_some(due)
+        })
+    }
+
     pub fn caused_change(&self, seats: &[Seat], now: Instant) -> bool {
         self.motion.held
             || self.motion.just_moved(now)
@@ -128,6 +147,36 @@ mod tests {
         assert!(pressing[1].caused_change(&pressing, at(1000)));
         let both = [seat(2, 1, 950), seat(14, 1, 990)];
         assert!(both.iter().all(|seat| seat.caused_change(&both, at(1000))));
+    }
+
+    #[test]
+    fn a_still_mouse_is_read_while_another_may_change_its_window() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let seat = |pointer: u16, outermost: Window, moved: u64| {
+            let mut motion = Motion::starting(at(moved));
+            motion.over(Some(outermost), at(moved));
+            Seat { pointer, motion }
+        };
+        let gone = |from: Window| {
+            let mut other = seat(14, from, 1900);
+            other.motion.over(Some(9), at(2000));
+            other.motion.last = at(5000);
+            other
+        };
+        let cases = [
+            ("another moved here", seat(14, 1, 2000), 2840, true),
+            ("another settled here", seat(14, 1, 2000), 2841, false),
+            ("another moves elsewhere", seat(14, 2, 2000), 2000, false),
+            ("another just left", gone(1), 2840, true),
+            ("another left a while ago", gone(1), 2841, false),
+            ("another left elsewhere", gone(2), 2000, false),
+        ];
+        for (case, other, read, expected) in cases {
+            let seats = [seat(2, 1, 0), other];
+            let due = seats[0].due(&seats, at(read));
+            assert_eq!(due, expected.then(|| at(read + 60)), "case: {case}");
+        }
     }
 
     #[test]
