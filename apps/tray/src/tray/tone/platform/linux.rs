@@ -1,13 +1,24 @@
 use super::super::{PanelLook, PanelTone};
+use crate::tray::platform::ICON_SIZE;
 
 const ST_WARNING: (u8, u8, u8) = (0xf5, 0x79, 0x3e);
+const CINNAMON_COLOR_ICON: u32 = 24;
+const CINNAMON_SYMBOLIC_ICON: u32 = 16;
 
 pub(crate) fn current() -> PanelLook {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     PanelLook {
         tone: PanelTone::Dark,
         update_accent: update_accent(&desktop),
+        margin: margin(&desktop),
     }
+}
+
+fn margin(desktop: &str) -> u32 {
+    if !is_cinnamon(desktop) {
+        return 0;
+    }
+    (ICON_SIZE * CINNAMON_COLOR_ICON / CINNAMON_SYMBOLIC_ICON - ICON_SIZE) / 2
 }
 
 fn update_accent(desktop: &str) -> Option<(u8, u8, u8)> {
@@ -46,6 +57,18 @@ mod tests {
         ];
         for (desktop, expected) in cases {
             assert_eq!(update_accent(desktop), expected, "{desktop:?}");
+        }
+    }
+
+    #[test]
+    fn cinnamon_draws_the_art_at_the_size_of_its_symbolic_icons() {
+        let canvas = ICON_SIZE + 2 * margin("X-Cinnamon");
+        assert_eq!(
+            CINNAMON_COLOR_ICON * ICON_SIZE,
+            CINNAMON_SYMBOLIC_ICON * canvas
+        );
+        for desktop in ["ubuntu:GNOME", "KDE", ""] {
+            assert_eq!(margin(desktop), 0, "{desktop:?}");
         }
     }
 

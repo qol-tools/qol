@@ -50,19 +50,20 @@ pub fn tray_icon(update: bool, look: PanelLook) -> Icon {
     if let Some(accent) = look.update_accent.filter(|_| update) {
         recolor_accent(&mut pixels, art(false, look.tone), accent);
     }
-    let canvas = pad_sides(&pixels, ICON_SIZE, ICON_SIDE_PADDING);
-    Icon::from_rgba(canvas, ICON_SIZE + 2 * ICON_SIDE_PADDING, ICON_SIZE)
+    let sides = ICON_SIDE_PADDING + look.margin;
+    let canvas = pad(&pixels, ICON_SIZE, sides, look.margin);
+    Icon::from_rgba(canvas, ICON_SIZE + 2 * sides, ICON_SIZE + 2 * look.margin)
         .expect("embedded tray art is valid")
 }
 
-fn pad_sides(art: &[u8], size: u32, padding: u32) -> Vec<u8> {
+fn pad(art: &[u8], size: u32, sides: u32, ends: u32) -> Vec<u8> {
     let art_row = (size * 4) as usize;
-    let canvas_row = ((size + 2 * padding) * 4) as usize;
-    let left = (padding * 4) as usize;
-    let mut canvas = vec![0u8; canvas_row * size as usize];
+    let canvas_row = ((size + 2 * sides) * 4) as usize;
+    let left = (sides * 4) as usize;
+    let mut canvas = vec![0u8; canvas_row * (size + 2 * ends) as usize];
     for (src, dst) in art
         .chunks_exact(art_row)
-        .zip(canvas.chunks_exact_mut(canvas_row))
+        .zip(canvas.chunks_exact_mut(canvas_row).skip(ends as usize))
     {
         dst[left..left + art_row].copy_from_slice(src);
     }
@@ -150,18 +151,21 @@ mod tests {
     }
 
     #[test]
-    fn pad_sides_without_padding_returns_the_art_unchanged() {
+    fn pad_without_padding_returns_the_art_unchanged() {
         let art: Vec<u8> = (1..=2 * 2 * 4).collect();
-        assert_eq!(pad_sides(&art, 2, 0), art);
+        assert_eq!(pad(&art, 2, 0, 0), art);
     }
 
     #[test]
-    fn pad_sides_centres_each_row_between_transparent_margins() {
+    fn pad_centres_the_art_between_transparent_margins() {
         let art: Vec<u8> = (1..=2 * 2 * 4).collect();
-        let canvas = pad_sides(&art, 2, 3);
+        let canvas = pad(&art, 2, 3, 1);
         let canvas_row = (2 + 2 * 3) * 4;
-        assert_eq!(canvas.len(), canvas_row * 2);
-        for (y, row) in canvas.chunks_exact(canvas_row).enumerate() {
+        assert_eq!(canvas.len(), canvas_row * 4);
+        let (top, rest) = canvas.split_at(canvas_row);
+        let (middle, bottom) = rest.split_at(canvas_row * 2);
+        assert!(top.iter().chain(bottom).all(|&b| b == 0), "ends");
+        for (y, row) in middle.chunks_exact(canvas_row).enumerate() {
             assert!(row[..12].iter().all(|&b| b == 0), "left margin of row {y}");
             assert_eq!(&row[12..20], &art[y * 8..y * 8 + 8], "art row {y}");
             assert!(row[20..].iter().all(|&b| b == 0), "right margin of row {y}");
@@ -179,13 +183,16 @@ mod tests {
         for tone in [PanelTone::Dark, PanelTone::Light] {
             for update in [false, true] {
                 for update_accent in [None, Some(OTHER_ACCENT)] {
-                    let _icon = tray_icon(
-                        update,
-                        PanelLook {
-                            tone,
-                            update_accent,
-                        },
-                    );
+                    for margin in [0, 8] {
+                        let _icon = tray_icon(
+                            update,
+                            PanelLook {
+                                tone,
+                                update_accent,
+                                margin,
+                            },
+                        );
+                    }
                 }
             }
         }

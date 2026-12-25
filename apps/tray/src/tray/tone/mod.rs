@@ -10,6 +10,7 @@ pub enum PanelTone {
 pub struct PanelLook {
     pub tone: PanelTone,
     pub update_accent: Option<(u8, u8, u8)>,
+    pub margin: u32,
 }
 
 pub fn current() -> PanelLook {
