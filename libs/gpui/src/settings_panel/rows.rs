@@ -236,6 +236,7 @@ pub(super) enum RowControl {
         switch: Option<Box<PageSwitch>>,
     },
     Toggle(bool),
+    PageToggle(bool),
     Select {
         options: Vec<SelectOption>,
         index: usize,
@@ -400,6 +401,7 @@ pub(super) fn rows_from_resolved(config: &ResolvedConfig, source: usize) -> Vec<
     let context = RowContext {
         field_values: &field_values,
         stores: &stores,
+        page_links: filled_page_links(config),
     };
     let mut rows = Vec::new();
     for section in leads(&config.sections) {
@@ -523,6 +525,16 @@ fn hidden_member_stores(
 struct RowContext<'a> {
     field_values: &'a std::collections::BTreeMap<String, FieldDefault>,
     stores: &'a std::collections::BTreeMap<String, MemberStore>,
+    page_links: std::collections::BTreeSet<&'a str>,
+}
+
+fn filled_page_links(config: &ResolvedConfig) -> std::collections::BTreeSet<&str> {
+    config
+        .sections
+        .iter()
+        .filter(|section| section.fields.iter().any(|field| !field.hidden))
+        .filter_map(|section| section.page.as_deref())
+        .collect()
 }
 
 fn push_section_rows(
@@ -559,7 +571,7 @@ fn push_row(
     if field.hidden {
         return;
     }
-    let control = control_for(field, context.stores);
+    let control = control_for(field, context);
     let visibility = field.show_when.clone().and_then(|show_when| {
         context
             .field_values
@@ -636,10 +648,8 @@ pub(super) fn visible_row_indices(rows: &[Row]) -> Vec<usize> {
         .collect()
 }
 
-fn control_for(
-    field: &ResolvedField,
-    stores: &std::collections::BTreeMap<String, MemberStore>,
-) -> RowControl {
+fn control_for(field: &ResolvedField, context: &RowContext) -> RowControl {
+    let stores = context.stores;
     match field.kind {
         FieldKind::Page => RowControl::Subpage {
             status: field.query.as_ref().map(|query| {
@@ -678,6 +688,9 @@ fn control_for(
             ),
         },
         FieldKind::Boolean => match field.value {
+            FieldDefault::Boolean(value) if context.page_links.contains(field.id.as_str()) => {
+                RowControl::PageToggle(value)
+            }
             FieldDefault::Boolean(value) => RowControl::Toggle(value),
             _ => unsupported_mismatch(field),
         },
@@ -1141,7 +1154,7 @@ pub(super) fn merged_config<'a>(
 pub(super) fn row_value_json(control: &RowControl) -> Option<serde_json::Value> {
     match control {
         RowControl::Page | RowControl::Subpage { .. } => None,
-        RowControl::Toggle(value) => Some(serde_json::json!(value)),
+        RowControl::Toggle(value) | RowControl::PageToggle(value) => Some(serde_json::json!(value)),
         RowControl::Select {
             options,
             index,
@@ -1192,7 +1205,9 @@ fn object_array_value(state: &ObjectArrayState) -> FieldDefault {
 fn row_value(control: &RowControl) -> Option<FieldDefault> {
     match control {
         RowControl::Page | RowControl::Subpage { .. } => None,
-        RowControl::Toggle(value) => Some(FieldDefault::Boolean(*value)),
+        RowControl::Toggle(value) | RowControl::PageToggle(value) => {
+            Some(FieldDefault::Boolean(*value))
+        }
         RowControl::Select { options, index, .. } => {
             Some(FieldDefault::String(options[*index].value.clone()))
         }
@@ -2707,6 +2722,112 @@ default = true
                 .collect::<Vec<_>>(),
             vec!["Main"]
         );
+    }
+
+    #[test]
+    fn a_boolean_that_a_section_pages_onto_draws_as_a_page_switch_and_keeps_its_key() {
+        let elsewhere = qol_platform::Os::ALL
+            .into_iter()
+            .filter(|os| !os.is_current())
+            .map(|os| format!("{:?}", os.name()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let spec = qol_config::contract::parse_spec_str(&format!(
+            r#"
+schema_version = 1
+
+[section.main]
+label = "Recording"
+
+[section.sound]
+label = "Sources"
+page = "record_audio"
+
+[section.screen]
+label = "Screen"
+page = "record_screen"
+
+[field.record_audio]
+type = "boolean"
+config_key = "audio.enabled"
+section = "main"
+default = true
+
+[field.record_screen]
+type = "boolean"
+section = "main"
+default = true
+
+[field.device]
+type = "string"
+config_key = "audio.device"
+section = "sound"
+default = "default"
+
+[field.monitor]
+type = "string"
+section = "screen"
+default = "all"
+platforms = [{elsewhere}]
+"#
+        ))
+        .unwrap();
+        let stored = serde_json::json!({ "audio": { "enabled": false, "device": "mic" } });
+        let resolved = qol_config::normalized::resolve_config(&spec, &stored).unwrap();
+        let rows = rows_from_resolved(&resolved, 0);
+        let sections = sections_from_resolved(&resolved, &rows, 0);
+
+        assert!(matches!(rows[0].control, RowControl::PageToggle(false)));
+        assert!(
+            matches!(rows[1].control, RowControl::Toggle(true)),
+            "a page with no setting on this system leaves a plain switch"
+        );
+        assert_eq!(page_chain(&rows, &sections, 2), [0]);
+        assert_eq!(
+            merged_config(&stored, &rows),
+            serde_json::json!({
+                "audio": { "enabled": false, "device": "mic" },
+                "record_screen": true
+            })
+        );
+    }
+
+    #[test]
+    fn shake_to_grow_is_one_switch_whose_page_keeps_every_stored_option() {
+        let contract = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins/os-themes/qol-config.toml");
+        let spec = qol_config::contract::parse_spec(&contract).expect("os themes contract");
+        let stored = serde_json::json!({
+            "enabled": false,
+            "pause_in_games": false,
+            "pause_in_fullscreen": false,
+            "shake_strictness": 6.5,
+            "regrow_strictness": 3.5,
+            "regrow_min_extent_px": 70,
+            "shake_min_extent_px": 160,
+            "shake_window_ms": 650,
+            "scale_factor": 5,
+            "calm_duration_ms": 125,
+            "grow_ms": 130,
+            "shrink_ms": 105
+        });
+        let resolved = qol_config::normalized::resolve_config(&spec, &stored).unwrap();
+        let rows = rows_from_resolved(&resolved, 0);
+        let sections = sections_from_resolved(&resolved, &rows, 0);
+        let index = |id: &str| rows.iter().position(|row| row.id == id).expect(id);
+        let switch = index("enabled");
+
+        assert!(matches!(
+            rows[switch].control,
+            RowControl::PageToggle(false)
+        ));
+        for key in stored.as_object().expect("stored settings").keys() {
+            if key == "enabled" {
+                continue;
+            }
+            assert_eq!(page_chain(&rows, &sections, index(key)), [switch], "{key}");
+        }
+        assert_eq!(merged_config(&stored, &rows), stored);
     }
 
     #[test]

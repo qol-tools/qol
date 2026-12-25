@@ -7,8 +7,13 @@ label = "Display"
 description = "Brightness and layout for connected displays."
 
 [section.night]
-label = "Night mode"
+label = "Color"
 description = "Warm your display colors manually or on a daily schedule."
+
+[section.night_settings]
+label = "Warmth and schedule"
+description = "How warm the screen gets and when."
+page = "night_toggle"
 
 [section.preferences]
 label = "Preferences"
@@ -35,16 +40,14 @@ tone_map = { active = "success", capped = "warning", inactive = "neutral", unsup
 hide_values = ["active", "inactive"]
 
 [field.night_toggle]
-type = "action"
+type = "page"
 label = "Night mode"
-active_label = "Night mode"
 description = "Switch the warm color filter on or off."
 section = "night"
 action = "night_on"
 active_action = "night_off"
 active_query = "night_mode"
 active_value_from = "active"
-variant = "toggle"
 
 [field.night_temperature]
 type = "number"
@@ -52,7 +55,7 @@ variant = "slider"
 config_key = "night_temperature"
 label = "Warmth"
 description = "How warm the screen looks while night mode is on. Lower is warmer."
-section = "night"
+section = "night_settings"
 default = 3500
 min = 1500
 max = 6500
@@ -63,7 +66,7 @@ type = "select"
 config_key = "night_schedule"
 label = "Schedule"
 description = "Run night mode between the daily start and end times."
-section = "night"
+section = "night_settings"
 default = "off"
 card_description = "When night mode turns on."
 options = ["off", "daily"]
@@ -81,7 +84,7 @@ type = "string"
 config_key = "night_from"
 label = "From"
 description = "When night mode turns on each day, like 20:00."
-section = "night"
+section = "night_settings"
 default = "20:00"
 
 [field.night_from.show_when]
@@ -93,7 +96,7 @@ type = "string"
 config_key = "night_to"
 label = "To"
 description = "When night mode turns off each day, like 06:00."
-section = "night"
+section = "night_settings"
 default = "06:00"
 
 [field.night_to.show_when]
@@ -105,7 +108,7 @@ type = "select"
 config_key = "night_coordination"
 label = "Other night mode apps"
 description = "When another app already tints a display: take over its tint, or leave it alone."
-section = "night"
+section = "night_settings"
 default = "own"
 card_description = "When another app tints a display."
 options = ["own", "detect"]

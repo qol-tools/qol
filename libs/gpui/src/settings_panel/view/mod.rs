@@ -2510,13 +2510,12 @@ impl SettingsPanelView {
         }
     }
 
-    fn toggle(&mut self) {
+    fn toggle(&mut self, turn_on: Option<bool>) {
         let selected = self.level().selected;
         let Some(row) = self.level_rows_mut().get_mut(selected) else {
             return;
         };
-        if let RowControl::Toggle(value) = &mut row.control {
-            *value = !*value;
+        if flip_stored(&mut row.control, turn_on) {
             self.persist();
         }
     }
@@ -2563,9 +2562,10 @@ impl SettingsPanelView {
                 return;
             }
         } else if self.filtering()
-            && self.level_rows().get(selected).is_some_and(|row| {
-                opens_a_card(&row.control) || matches!(row.control, RowControl::Subpage { .. })
-            })
+            && self
+                .level_rows()
+                .get(selected)
+                .is_some_and(|row| opens_a_card(&row.control) || opens_a_page(&row.control))
         {
             self.land_on_search_hit(selected, cx);
         }
@@ -2574,11 +2574,11 @@ impl SettingsPanelView {
         };
         match &row.control {
             RowControl::Page => self.land_on_page(selected, cx),
-            RowControl::Subpage { .. } => {
+            RowControl::Subpage { .. } | RowControl::PageToggle(_) => {
                 self.open_page(selected, cx);
                 cx.notify();
             }
-            RowControl::Toggle(_) => self.toggle(),
+            RowControl::Toggle(_) => self.toggle(None),
             RowControl::Select { .. } | RowControl::MultiSelect { .. } => {
                 self.open_choose_card(selected);
             }
@@ -2768,6 +2768,7 @@ impl SettingsPanelView {
             RowControl::Page
             | RowControl::Subpage { .. }
             | RowControl::Toggle(_)
+            | RowControl::PageToggle(_)
             | RowControl::TextList(_)
             | RowControl::Select { .. }
             | RowControl::MultiSelect { .. }
@@ -2894,6 +2895,7 @@ impl SettingsPanelView {
             RowControl::Page
             | RowControl::Subpage { .. }
             | RowControl::Toggle(_)
+            | RowControl::PageToggle(_)
             | RowControl::TextList(_)
             | RowControl::Select { .. }
             | RowControl::MultiSelect { .. }
@@ -3571,7 +3573,9 @@ impl SettingsPanelView {
         }
         match &self.level_rows()[index].control {
             RowControl::Page | RowControl::Subpage { .. } => String::new(),
-            RowControl::Toggle(value) => binary_state_label(*value).into(),
+            RowControl::Toggle(value) | RowControl::PageToggle(value) => {
+                binary_state_label(*value).into()
+            }
             RowControl::Select { options, index, .. } => options
                 .get(*index)
                 .map(|option| option.label.clone())
@@ -3662,7 +3666,7 @@ impl SettingsPanelView {
             return SettingsValueTone::Normal;
         }
         match &self.level_rows()[index].control {
-            RowControl::Toggle(value) => binary_state_tone(*value),
+            RowControl::Toggle(value) | RowControl::PageToggle(value) => binary_state_tone(*value),
             RowControl::Select { .. }
             | RowControl::MultiSelect { .. }
             | RowControl::Number { .. }
@@ -3784,7 +3788,9 @@ impl SettingsPanelView {
             return cell;
         }
         match &self.level_rows()[index].control {
-            RowControl::Toggle(active) => return self.render_toggle_value(*active, row),
+            RowControl::Toggle(active) | RowControl::PageToggle(active) => {
+                return self.render_toggle_value(*active, row)
+            }
             RowControl::Select { .. } | RowControl::MultiSelect { .. } => {
                 return self.render_select_value(index, row);
             }
@@ -4060,7 +4066,7 @@ impl SettingsPanelView {
         if self.level().list_card {
             return container.child(self.render_list_card_item(index, cx));
         }
-        if matches!(row.control, RowControl::Subpage { .. }) {
+        if opens_a_page(&row.control) {
             return container.child(self.render_page_link(index, cx));
         }
         if matches!(row.control, RowControl::List { .. }) {
@@ -5265,7 +5271,9 @@ impl SettingsPanelView {
         }
         let row = self.level_rows().get(self.level().selected)?;
         match &row.control {
-            RowControl::Page | RowControl::Subpage { .. } => Some("open"),
+            RowControl::Page | RowControl::Subpage { .. } | RowControl::PageToggle(_) => {
+                Some("open")
+            }
             RowControl::Toggle(_) => Some("flip"),
             RowControl::Action { .. } if row.variant.as_deref() == Some("toggle") => Some("flip"),
             RowControl::Action { .. } => Some(RUN_VERB),
@@ -6305,7 +6313,26 @@ fn filtered_visible_rows(
 /// Whether enter on this row goes one level deeper, so the row ends in the
 /// open part.
 fn row_opens(control: &RowControl) -> bool {
-    matches!(control, RowControl::Page | RowControl::Subpage { .. }) || opens_a_card(control)
+    matches!(control, RowControl::Page) || opens_a_page(control) || opens_a_card(control)
+}
+
+fn opens_a_page(control: &RowControl) -> bool {
+    matches!(
+        control,
+        RowControl::Subpage { .. } | RowControl::PageToggle(_)
+    )
+}
+
+fn flip_stored(control: &mut RowControl, turn_on: Option<bool>) -> bool {
+    let (RowControl::Toggle(value) | RowControl::PageToggle(value)) = control else {
+        return false;
+    };
+    let target = turn_on.unwrap_or(!*value);
+    if target == *value {
+        return false;
+    }
+    *value = target;
+    true
 }
 
 fn opens_a_card(control: &RowControl) -> bool {
@@ -6322,6 +6349,7 @@ fn opens_a_card(control: &RowControl) -> bool {
         RowControl::Page
         | RowControl::Subpage { .. }
         | RowControl::Toggle(_)
+        | RowControl::PageToggle(_)
         | RowControl::Number { .. }
         | RowControl::Text(_)
         | RowControl::Color(_)
@@ -6387,7 +6415,7 @@ const RUN_VERB: &str = "run";
 fn value_cell_width(control: &RowControl) -> f32 {
     match control {
         RowControl::Page => 0.0,
-        RowControl::Subpage { .. } => 130.0,
+        RowControl::Subpage { .. } | RowControl::PageToggle(_) => 130.0,
         RowControl::Toggle(_) => 92.0,
         RowControl::Number { .. } => 33.0,
         RowControl::Color(_) => 76.0,
@@ -6420,17 +6448,17 @@ mod tests {
         absent_when_null, action_dispatch_plan, action_refresh_payload, action_shows_spinner,
         action_value_label, adjacent_visible_row, apply_runtime_query, binary_state_label,
         clamp_selected, closes_window, color_display, complete_action, crumb_labels, crumb_level,
-        due_query_indices, escape_step, field_id_unit, focus_level, format_number,
+        due_query_indices, escape_step, field_id_unit, flip_stored, focus_level, format_number,
         header_is_redundant, horizontal_step_direction, intent, list_fit_updates, live_card_level,
         live_card_sync, live_card_sync_back, live_number_dispatch_plan, number_drag_effect,
-        number_finish_plan, number_unit, page_min_size, parsed_color, parsed_number,
-        pending_edit_on_scrub, pointer_keys, pop_level, push_level, query_is_due, rail_child_index,
-        rail_group_breaks, refits_to_page, release_slider_dispatch, row_body_height,
-        row_description, schedule_slider_generation, slider_fraction, slider_generation_current,
-        slider_protected, source_window_height_for, text_or_placeholder, transition_in_flight,
-        transition_policy, AppliedQueryPayloads, EscapeStep, HeightCache, Intent, Level,
-        LevelHeader, LiveNumberDispatch, NumberDragEffect, NumberFinishPlan, NumberRelease,
-        NumberSpec, ObjectArrayState, PendingEdit, Row, RowControl, RowSection,
+        number_finish_plan, number_unit, opens_a_card, opens_a_page, page_min_size, parsed_color,
+        parsed_number, pending_edit_on_scrub, pointer_keys, pop_level, push_level, query_is_due,
+        rail_child_index, rail_group_breaks, refits_to_page, release_slider_dispatch,
+        row_body_height, row_description, row_opens, schedule_slider_generation, slider_fraction,
+        slider_generation_current, slider_protected, source_window_height_for, text_or_placeholder,
+        transition_in_flight, transition_policy, AppliedQueryPayloads, EscapeStep, HeightCache,
+        Intent, Level, LevelHeader, LiveNumberDispatch, NumberDragEffect, NumberFinishPlan,
+        NumberRelease, NumberSpec, ObjectArrayState, PendingEdit, Row, RowControl, RowSection,
         SettingsDestination, TransitionAction, TransitionTracker,
     };
     use crate::gamepad::GamepadMonitor;
@@ -7164,6 +7192,28 @@ default = "visible"
             assert_ne!(intent(key, None, false), Some(Intent::Close), "key: {key}");
         }
         assert_eq!(intent("escape", None, false), Some(Intent::Close));
+    }
+
+    #[test]
+    fn a_stored_page_switch_opens_like_a_page_and_flips_like_a_switch() {
+        let mut control = RowControl::PageToggle(false);
+        assert!(row_opens(&control));
+        assert!(opens_a_page(&control));
+        assert!(!opens_a_card(&control));
+        assert!(!row_opens(&RowControl::Toggle(false)));
+        let cases = [
+            (Some(false), false, false),
+            (Some(true), true, true),
+            (Some(true), false, true),
+            (None, true, false),
+        ];
+        for (turn_on, changed, after) in cases {
+            assert_eq!(flip_stored(&mut control, turn_on), changed, "{turn_on:?}");
+            assert!(
+                matches!(control, RowControl::PageToggle(value) if value == after),
+                "{turn_on:?}"
+            );
+        }
     }
 
     #[test]
