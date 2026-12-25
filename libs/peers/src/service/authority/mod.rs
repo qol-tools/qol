@@ -64,7 +64,10 @@ struct Inner {
 
 impl PeerAuthority {
     pub fn session(name: String, now: SystemTime) -> Result<Self, AuthorityError> {
-        Self::fresh(name, now, Storage::Session)
+        let state = Self::fresh(name, now)?;
+        let mut storage = Storage::Session;
+        storage.commit(&state)?;
+        Ok(Self::from_state(state, storage))
     }
 
     pub fn create_persistent(
@@ -72,8 +75,9 @@ impl PeerAuthority {
         name: String,
         now: SystemTime,
     ) -> Result<Self, AuthorityError> {
-        validate_name(&name)?;
-        Self::fresh(name, now, Storage::create(root)?)
+        let state = Self::fresh(name, now)?;
+        let storage = Storage::create(root, &state)?;
+        Ok(Self::from_state(state, storage))
     }
 
     pub fn open_persistent(root: &Path, now: SystemTime) -> Result<Self, AuthorityError> {
@@ -92,7 +96,7 @@ impl PeerAuthority {
         Ok(Self::from_state(state, storage))
     }
 
-    fn fresh(name: String, now: SystemTime, mut storage: Storage) -> Result<Self, AuthorityError> {
+    fn fresh(name: String, now: SystemTime) -> Result<State, AuthorityError> {
         validate_name(&name)?;
         let state = State {
             identity: Arc::new(Identity::generate(now).map_err(|_| AuthorityError::Identity)?),
@@ -105,8 +109,7 @@ impl PeerAuthority {
             pointz: None,
         };
         state.validate()?;
-        storage.commit(&state)?;
-        Ok(Self::from_state(state, storage))
+        Ok(state)
     }
 
     fn from_state(state: State, storage: Storage) -> Self {
@@ -140,8 +143,7 @@ impl PeerAuthority {
         candidate.receipts.clear();
         candidate.outbound.clear();
         candidate.revision = next_revision(candidate.revision)?;
-        let mut storage = Storage::create(root)?;
-        storage.commit(&candidate)?;
+        let storage = Storage::create(root, &candidate)?;
         let revision = candidate.revision;
         inner.storage = storage;
         inner.state = candidate;
@@ -253,6 +255,14 @@ impl PeerAuthority {
 
     pub(in crate::service) fn unlinked_by(&self, peer: PeerId) -> Result<(), AuthorityError> {
         self.mutate_current(|state| forget(state, peer)).map(|_| ())
+    }
+
+    pub(in crate::service) fn refused_by(
+        &self,
+        peer: PeerId,
+        dialed: StoreRevision,
+    ) -> Result<(), AuthorityError> {
+        self.mutate(dialed, |state| forget(state, peer)).map(|_| ())
     }
 
     #[cfg(test)]

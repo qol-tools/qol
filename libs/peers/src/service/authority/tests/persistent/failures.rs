@@ -4,7 +4,7 @@ use std::{
 };
 
 use super::{grant, now, persistent, pin, revision, wire, AuthorityError, PeerAuthority};
-use crate::service::authority::storage::{CommitFault, Storage};
+use crate::service::authority::storage::{fail_next_create, CommitFault, Storage};
 use crate::{
     service::{Identity, NormalClientConfig, PeerError, TrustPolicy},
     AuthorityStatus,
@@ -166,4 +166,60 @@ async fn existing_tls_configuration_denies_after_uncertain_storage_failure() {
     .await
     .unwrap();
     assert!(matches!(rejected, Err(PeerError::UntrustedPeer)));
+}
+
+#[test]
+fn a_failed_persist_leaves_no_root_and_the_session_keeps_its_links() {
+    for fault in [CommitFault::BeforeReplace, CommitFault::AfterReplace] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("authority");
+        let authority = PeerAuthority::session("local".into(), now()).unwrap();
+        authority
+            .insert_link(revision(&authority), pin(1), "remote".into())
+            .unwrap();
+        let before = authority.projection().unwrap();
+        fail_next_create(fault);
+        assert!(matches!(
+            authority.persist(&root),
+            Err(AuthorityError::Storage)
+        ));
+        assert_eq!(authority.projection().unwrap(), before);
+        assert!(authority.is_trusted(&pin(1)));
+        assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 0);
+        authority.persist(&root).unwrap();
+        let kept = authority.projection().unwrap();
+        assert_eq!(kept.peers, before.peers);
+        drop(authority);
+        let reopened = PeerAuthority::open_persistent(&root, now()).unwrap();
+        assert_eq!(reopened.projection().unwrap(), kept);
+        assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn a_failed_creation_leaves_no_root() {
+    for fault in [CommitFault::BeforeReplace, CommitFault::AfterReplace] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("authority");
+        fail_next_create(fault);
+        assert!(matches!(
+            PeerAuthority::create_persistent(&root, "local".into(), now()),
+            Err(AuthorityError::Storage)
+        ));
+        assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn persisting_never_removes_a_root_it_did_not_create() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().join("authority");
+    fs::create_dir(&root).unwrap();
+    let authority = PeerAuthority::session("local".into(), now()).unwrap();
+    assert!(matches!(
+        authority.persist(&root),
+        Err(AuthorityError::AlreadyExists)
+    ));
+    assert!(root.is_dir());
+    assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 1);
 }

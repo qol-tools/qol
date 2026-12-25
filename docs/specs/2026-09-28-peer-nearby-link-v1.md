@@ -51,7 +51,8 @@ A linked computer is not listed as nearby. Its new request to link is listed.
 The computer where the user clicks Link is the joiner. It connects to the
 other computer's enrollment listener with ALPN `qol-nearby/1`, pinning the
 discovered peer ID; the listener proves its key and learns the joiner's key
-from the same TLS handshake.
+from the same TLS handshake. It dials every address advertised for that
+computer at once and takes the first that completes TLS against the peer ID.
 
 1. Joiner sends `offer`: a SHA-256 commitment to a random 32-byte nonce, its
    name and its storage lifetime.
@@ -106,7 +107,8 @@ or have it removed.
   link drops the other open nearby offers toward the same key.
 - Dropping it: a normal session's listener answers a key it holds neither a
   link nor a pending join for with the TLS `certificate_revoked` alert. The
-  dialing computer then forgets its link.
+  dialing computer then forgets its link, unless its own store changed since
+  that dial began, in which case the next dial decides.
 - Stopping: a session authority forgets its links when networking stops, and
   each connected session sends `unlinked` before it closes.
 

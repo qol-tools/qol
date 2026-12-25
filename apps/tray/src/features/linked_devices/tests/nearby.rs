@@ -121,7 +121,7 @@ fn confirm(fixture: &Fixture, peer_id: PeerId) -> Response {
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod residency {
-    use qol_peers::admin::{Lifecycle, Request};
+    use qol_peers::admin::{Lifecycle, Request, Response};
     use qol_peers::AuthorityLifetime;
 
     use super::super::{authority, status};
@@ -199,6 +199,36 @@ mod residency {
         assert_eq!(kept.activation_id, session.activation_id);
         assert_eq!(kept.lifetime, AuthorityLifetime::Persistent);
         assert!(root.exists());
+        device.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_device_that_cannot_store_its_links_yet_keeps_the_session() {
+        let temporary = tempfile::tempdir().unwrap();
+        let parent = temporary.path().join("absent");
+        let device = device(
+            &parent.join("device"),
+            &Lan::default(),
+            Defaults {
+                resident: || false,
+                name: || "Laptop".into(),
+            },
+        )
+        .await;
+        device.shared.peer_admin(Request::Enable);
+        let session = authority(&device.shared);
+        device.owner.handle.inner.lock().defaults.resident = || true;
+        assert!(matches!(
+            device.shared.peer_admin(Request::Enable),
+            Response::Status { .. }
+        ));
+        assert_eq!(authority(&device.shared), session);
+        assert!(!parent.exists());
+        std::fs::create_dir(&parent).unwrap();
+        device.shared.peer_admin(Request::Enable);
+        let kept = authority(&device.shared);
+        assert_eq!(kept.lifetime, AuthorityLifetime::Persistent);
+        assert_eq!(kept.peer_id, session.peer_id);
         device.close().await;
     }
 

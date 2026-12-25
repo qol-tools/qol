@@ -47,7 +47,16 @@ An active session authority can also be persisted in place, for a host that
 turned Resident while linking was on. It writes identity, name, links and grants
 to a new authority directory under the same creation rules, drops enrollment
 receipts, outbound joins and open invitations, and raises the revision by one.
-A persistent authority is left unchanged.
+A persistent authority is left unchanged. A failed persist changes nothing: the
+session keeps its links, the host logs a warning and answers with its normal
+status, and the next attempt starts again.
+
+Creating a persistent authority, new or from a session, writes it under a hidden
+sibling directory of the authority root and renames that directory into place
+without replacing anything. The root therefore exists only with a complete
+snapshot. A failed creation removes only the directory it made itself. A crash
+during creation can leave that hidden sibling behind, with the same private
+permissions; it is never opened.
 
 A persistent authority holds a fixed-inode exclusive lock beneath its canonical
 root for its entire lifetime. Do not unlink or replace the lockfile. Reject

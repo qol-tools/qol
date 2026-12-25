@@ -162,7 +162,9 @@ impl Host {
     fn enable(&mut self) -> Result<Response, Error> {
         match &self.state {
             State::Active(active) => {
-                self.keep_links_on_a_resident_host(active)?;
+                if let Err(error) = self.keep_links_on_a_resident_host(active) {
+                    log::warn!("linked devices are kept for this run only: {error}");
+                }
                 return Ok(Response::Status {
                     status: self.status()?,
                 });

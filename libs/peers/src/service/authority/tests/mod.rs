@@ -269,3 +269,27 @@ fn revision_wire_rejects_noncanonical_and_numeric_representations() {
         );
     }
 }
+
+#[test]
+fn a_refusal_heard_by_an_older_dial_leaves_a_newer_link_alone() {
+    let authority = PeerAuthority::session("local".into(), now()).unwrap();
+    authority
+        .insert_link(revision(&authority), pin(1), "remote".into())
+        .unwrap();
+    let dialed = revision(&authority);
+    authority
+        .revoke(revision(&authority), pin(1).peer_id())
+        .unwrap();
+    authority
+        .insert_link(revision(&authority), pin(1), "remote".into())
+        .unwrap();
+    assert!(matches!(
+        authority.refused_by(pin(1).peer_id(), dialed),
+        Err(AuthorityError::StaleRevision { .. })
+    ));
+    assert!(authority.is_trusted(&pin(1)));
+    authority
+        .refused_by(pin(1).peer_id(), revision(&authority))
+        .unwrap();
+    assert!(!authority.is_trusted(&pin(1)));
+}
