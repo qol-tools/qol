@@ -160,12 +160,13 @@ fn run_tray_thread(
 fn follow_updates(tray_icon: TrayIcon, mut update_menu: UpdateMenu, update_available: bool) {
     use crate::tray::{icon, tone};
 
-    let mut shown = update_available;
+    let mut shown = (update_available, tone::current());
     glib::timeout_add_seconds_local(REFRESH_SECONDS, move || {
         let available = crate::updates::host_update_available();
-        if available != shown {
-            shown = available;
-            let art = icon::tray_icon(available, tone::current());
+        let wanted = (available, tone::current());
+        if wanted != shown {
+            shown = wanted;
+            let art = icon::tray_icon(available, wanted.1);
             if let Err(error) = tray_icon.set_icon(Some(art)) {
                 log::warn!("failed to swap the tray icon: {error}");
             }

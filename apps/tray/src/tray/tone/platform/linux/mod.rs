@@ -1,24 +1,26 @@
+mod cinnamon_panel;
+
 use super::super::{PanelLook, PanelTone};
 use crate::tray::platform::ICON_SIZE;
+use cinnamon_panel::SlotSizes;
 
 const ST_WARNING: (u8, u8, u8) = (0xf5, 0x79, 0x3e);
-const CINNAMON_COLOR_ICON: u32 = 24;
-const CINNAMON_SYMBOLIC_ICON: u32 = 16;
 
 pub(crate) fn current() -> PanelLook {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     PanelLook {
         tone: PanelTone::Dark,
         update_accent: update_accent(&desktop),
-        margin: margin(&desktop),
+        margin: is_cinnamon(&desktop)
+            .then(cinnamon_panel::slot_sizes)
+            .flatten()
+            .map_or(0, margin),
     }
 }
 
-fn margin(desktop: &str) -> u32 {
-    if !is_cinnamon(desktop) {
-        return 0;
-    }
-    (ICON_SIZE * CINNAMON_COLOR_ICON / CINNAMON_SYMBOLIC_ICON - ICON_SIZE) / 2
+fn margin(slot: SlotSizes) -> u32 {
+    let excess = (slot.color / slot.symbolic - 1.0).max(0.0);
+    (f64::from(ICON_SIZE) * excess / 2.0).round() as u32
 }
 
 fn update_accent(desktop: &str) -> Option<(u8, u8, u8)> {
@@ -61,14 +63,29 @@ mod tests {
     }
 
     #[test]
-    fn cinnamon_draws_the_art_at_the_size_of_its_symbolic_icons() {
-        let canvas = ICON_SIZE + 2 * margin("X-Cinnamon");
-        assert_eq!(
-            CINNAMON_COLOR_ICON * ICON_SIZE,
-            CINNAMON_SYMBOLIC_ICON * canvas
-        );
-        for desktop in ["ubuntu:GNOME", "KDE", ""] {
-            assert_eq!(margin(desktop), 0, "{desktop:?}");
+    fn the_art_is_drawn_at_the_size_of_the_symbolic_icons_beside_it() {
+        let cases = [
+            (24.0, 16.0),
+            (32.0, 28.0),
+            (32.0, 16.0),
+            (48.0, 28.0),
+            (22.0, 20.0),
+            (40.0, 40.0),
+        ];
+        for (color, symbolic) in cases {
+            let canvas = f64::from(ICON_SIZE + 2 * margin(SlotSizes { color, symbolic }));
+            let drawn = color * f64::from(ICON_SIZE) / canvas;
+            assert!(
+                (drawn - symbolic).abs() <= 0.6,
+                "{color}/{symbolic}: drawn at {drawn}"
+            );
+        }
+    }
+
+    #[test]
+    fn art_already_smaller_than_the_icons_beside_it_fills_its_slot() {
+        for (color, symbolic) in [(16.0, 28.0), (24.0, 24.0)] {
+            assert_eq!(margin(SlotSizes { color, symbolic }), 0);
         }
     }
 
