@@ -42,18 +42,25 @@ impl Primary {
         self.motion.due(self.read_at)
     }
 
+    pub fn seat(&self) -> Seat {
+        Seat {
+            pointer: self.pointer,
+            motion: self.motion,
+        }
+    }
+
     pub fn read(
         &mut self,
         display: &Display,
         known: &Known,
-        seat: &Seat,
+        window: Option<Window>,
         seats: &[Seat],
         shaken: bool,
         now: Instant,
     ) -> Result<()> {
         self.read_at = now;
-        let stayed = seat.window == self.window;
-        self.window = seat.window;
+        let stayed = window == self.window;
+        self.window = window;
         if self.pin.is_some() {
             if stayed && !self.motion.answered(now) {
                 return Ok(());
@@ -64,7 +71,7 @@ impl Primary {
         conn.xinput_xi_set_client_pointer(x11rb::NONE, self.pointer)?
             .ignore_error();
         conn.grab_server()?;
-        let shape = display.shape_or_arrow(known, self.pointer, seat.window)?;
+        let shape = display.shape_or_arrow(known, self.pointer, window)?;
         conn.ungrab_server()?;
         let Some(shape) = shape else {
             return Ok(());
@@ -80,8 +87,8 @@ impl Primary {
             .shape
             .as_ref()
             .filter(|kept| kept.serial != shape.serial && kept.bounds().is_some());
-        if let (Some(kept), Some(window)) = (kept, seat.window) {
-            if enlarged || (stayed && !seat.caused_change(seats, now)) {
+        if let (Some(kept), Some(window)) = (kept, window) {
+            if enlarged || (stayed && !self.seat().caused_change(seats, now)) {
                 let cursor = display.copied_cursor(kept)?;
                 display.set_cursor(self.pointer, window, cursor)?;
                 let bounds = kept.bounds();

@@ -277,6 +277,14 @@ impl Display {
         Ok((position.root_x >> 16, position.root_y >> 16))
     }
 
+    fn outermost(&self, pointer: u16) -> Result<Option<Window>> {
+        let position = self
+            .conn
+            .xinput_xi_query_pointer(self.root, pointer)?
+            .reply()?;
+        Ok((position.child != x11rb::NONE).then_some(position.child))
+    }
+
     pub(super) fn windows_below(&self, pointer: u16) -> Result<Vec<Window>> {
         let mut windows = Vec::new();
         let mut window = self.root;
@@ -531,7 +539,6 @@ impl Marked {
     fn seat(&self) -> Seat {
         Seat {
             pointer: self.pointer,
-            window: self.below.last().copied(),
             motion: self.motion,
         }
     }
@@ -700,11 +707,15 @@ fn track_all(
         for cursor in &mut cursors {
             if moved.contains(&cursor.pointer) {
                 started |= cursor.motion.note(now);
+                let outermost = display.outermost(cursor.pointer)?;
+                cursor.motion.over(outermost, now);
             }
         }
         let added_started = started;
         if moved.contains(&primary.pointer) {
             started |= primary.motion.note(now);
+            let outermost = display.outermost(primary.pointer)?;
+            primary.motion.over(outermost, now);
         }
         match drags.follow(display, &applications, &moved)? {
             Some(Step::Begun(Some(home))) => primary.stay(display, home)?,
@@ -747,23 +758,20 @@ fn track_all(
             let mut below = Vec::new();
             for cursor in &mut cursors {
                 cursor.motion.held = display.pressed(cursor.pointer)?;
-                below.push(display.windows_below(cursor.pointer)?);
+                let windows = display.windows_below(cursor.pointer)?;
+                cursor.motion.over(windows.first().copied(), now);
+                below.push(windows);
             }
             primary.motion.held = display.pressed(primary.pointer)?;
+            let windows = display.windows_below(primary.pointer)?;
+            primary.motion.over(windows.first().copied(), now);
             let mut seats: Vec<Seat> = cursors.iter().map(Marked::seat).collect();
-            for (seat, windows) in seats.iter_mut().zip(&below) {
-                seat.window = windows.last().copied();
-            }
-            let seat = Seat {
-                pointer: primary.pointer,
-                window: display.windows_below(primary.pointer)?.last().copied(),
-                motion: primary.motion,
-            };
+            seats.push(primary.seat());
             if !staying {
                 let shaken = in_use.is(primary.pointer);
-                primary.read(display, known, &seat, &seats, shaken, now)?;
+                let window = windows.last().copied();
+                primary.read(display, known, window, &seats, shaken, now)?;
             }
-            seats.push(seat);
             for ((cursor, windows), &read) in cursors.iter_mut().zip(below).zip(&reads) {
                 if read {
                     let held = (drags.frozen(cursor.pointer), in_use.is(cursor.pointer));
