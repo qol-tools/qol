@@ -10,7 +10,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::animations::{AnimationHost, Switch};
 
-const GROUP: &str = "windows";
+const GROUP: &str = "system-parameters";
 const CLIENT_AREA: &str = "client-area-animation";
 const MINIMIZE: &str = "minimize-animation";
 const OFF: &str = "0";

@@ -5,7 +5,7 @@ use anyhow::Result;
 
 use crate::config::Config;
 
-pub use control::{idle_until_stopped, RunControl, RunState};
+pub use control::{RunControl, RunState};
 pub use platform::{CursorPlatform, Platform};
 
 pub fn recover() {

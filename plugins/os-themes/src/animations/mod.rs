@@ -52,7 +52,7 @@ struct SwitchSnapshot {
 
 impl SessionSnapshot for SwitchSnapshot {
     const SCHEMA_VERSION: u32 = 1;
-    const SUBDIR: &'static str = "animations";
+    const SUBDIR: &'static str = "system-animations";
 
     fn id(&self) -> &str {
         &self.id
