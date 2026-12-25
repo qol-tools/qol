@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use qol_windowing::{WindowId, WindowOps, WindowRect};
 
+use super::x11::Desktop;
 use crate::restore::WindowSystem;
 use crate::PLUGIN_ID;
 
@@ -52,13 +53,10 @@ impl WindowOps for X11WindowSystem {
     }
 
     fn minimize_window(&self, window_id: &WindowId) -> Result<bool, String> {
-        let status = Command::new("xdotool")
-            .args(["windowminimize", window_id.as_str()])
-            .status()
-            .map_err(|error| format!("Failed to run xdotool: {error}"))?;
-        if !status.success() {
-            return Ok(false);
-        }
+        let window = window_id
+            .as_u32()
+            .ok_or_else(|| format!("{} is not an X11 window", window_id.as_str()))?;
+        Desktop::connect()?.minimize(window)?;
         wait_for_window_state(self, window_id, true)
     }
 
@@ -67,21 +65,7 @@ impl WindowOps for X11WindowSystem {
     }
 
     fn active_window_id(&self) -> Result<Option<WindowId>, String> {
-        let output = Command::new("xdotool")
-            .arg("getactivewindow")
-            .output()
-            .map_err(|error| format!("Failed to run xdotool: {error}"))?;
-
-        if !output.status.success() {
-            return Ok(None);
-        }
-
-        let window_id = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if window_id.is_empty() {
-            return Ok(None);
-        }
-
-        Ok(WindowId::parse(&window_id))
+        Ok(Desktop::connect()?.active_window().map(WindowId::from_u32))
     }
 }
 
@@ -176,18 +160,6 @@ pub(crate) fn run_cinnamon_eval(script: &str) -> Result<String, String> {
         result.as_deref().unwrap_or_else(|error| error)
     );
     result
-}
-
-pub(crate) fn run_status(command: &str, args: &[&str]) -> Result<(), String> {
-    let status = Command::new(command)
-        .args(args)
-        .status()
-        .map_err(|error| format!("Failed to run {command}: {error}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{command} exited with status {status}"))
-    }
 }
 
 fn run_output(command: &str, args: &[&str]) -> Result<String, String> {

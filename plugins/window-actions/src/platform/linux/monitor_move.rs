@@ -6,11 +6,13 @@ use qol_windowing::MonitorBounds;
 
 use super::fullscreen_pin;
 use super::scripts;
-use super::system::{run_cinnamon_eval, run_status};
+use super::system::run_cinnamon_eval;
+use super::x11;
 
 const SETTLE_POLL: Duration = Duration::from_millis(10);
 const SETTLE_CHECKS: u32 = 120;
 const SETTLED_AFTER: u32 = 20;
+const TASKBAR_REVEAL: Duration = Duration::from_millis(100);
 const NO_MONITOR: i32 = -1;
 
 pub fn move_monitor(script: &str, reveal_taskbar_after_move: bool) -> Result<(), String> {
@@ -133,81 +135,29 @@ fn field<'a>(output: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn reveal_taskbar() -> Result<(), String> {
-    let output = Command::new("xdotool")
-        .args(["getmouselocation", "--shell"])
-        .output()
-        .map_err(|error| format!("Failed to run xdotool: {error}"))?;
-
-    if !output.status.success() {
-        return Err("Failed to read mouse location".to_string());
-    }
-
-    let raw = String::from_utf8_lossy(&output.stdout);
-    let mut x = None;
-    let mut y = None;
-    for line in raw.lines() {
-        if let Some(value) = line.strip_prefix("X=") {
-            x = value.parse::<i32>().ok();
-        }
-        if let Some(value) = line.strip_prefix("Y=") {
-            y = value.parse::<i32>().ok();
-        }
-    }
-
-    let x = x.ok_or_else(|| "Missing mouse X coordinate".to_string())?;
-    let y = y.ok_or_else(|| "Missing mouse Y coordinate".to_string())?;
-
-    let (edge_x, edge_y) = display_edge_point(x, y)?;
-
-    run_status(
-        "xdotool",
-        &[
-            "mousemove",
-            "--sync",
-            &edge_x.to_string(),
-            &edge_y.to_string(),
-        ],
-    )?;
-    thread::sleep(Duration::from_millis(100));
-    run_status("xdotool", &["mousemove", &x.to_string(), &y.to_string()])?;
-    Ok(())
+    let desktop = x11::Desktop::connect()?;
+    let (x, y) = desktop.pointer()?;
+    let (edge_x, edge_y) = display_edge_point(&xrandr_monitor_bounds(), (x, y), desktop.size()?);
+    desktop.move_pointer(edge_x, edge_y)?;
+    thread::sleep(TASKBAR_REVEAL);
+    desktop.move_pointer(x, y)
 }
 
-fn display_edge_point(pointer_x: i32, pointer_y: i32) -> Result<(i32, i32), String> {
-    if let Some(bounds) = xrandr_monitor_bounds()
-        .into_iter()
+fn display_edge_point(
+    monitors: &[MonitorBounds],
+    (pointer_x, pointer_y): (i32, i32),
+    (width, height): (i32, i32),
+) -> (i32, i32) {
+    monitors
+        .iter()
         .find(|bounds| bounds.contains(pointer_x, pointer_y))
-    {
-        let edge_x = pointer_x.clamp(bounds.left(), bounds.right());
-        let edge_y = bounds.bottom();
-        return Ok((edge_x, edge_y));
-    }
-
-    display_edge_point_from_root_geometry()
-}
-
-fn display_edge_point_from_root_geometry() -> Result<(i32, i32), String> {
-    let output = Command::new("xdotool")
-        .arg("getdisplaygeometry")
-        .output()
-        .map_err(|error| format!("Failed to run xdotool: {error}"))?;
-
-    if !output.status.success() {
-        return Err("Failed to read display geometry".to_string());
-    }
-
-    let raw = String::from_utf8_lossy(&output.stdout);
-    let mut parts = raw.split_whitespace();
-    let width = parts
-        .next()
-        .and_then(|value| value.parse::<i32>().ok())
-        .ok_or_else(|| "Missing display width".to_string())?;
-    let height = parts
-        .next()
-        .and_then(|value| value.parse::<i32>().ok())
-        .ok_or_else(|| "Missing display height".to_string())?;
-
-    Ok((width.saturating_sub(1), height.saturating_sub(1)))
+        .map(|bounds| {
+            (
+                pointer_x.clamp(bounds.left(), bounds.right()),
+                bounds.bottom(),
+            )
+        })
+        .unwrap_or((width.saturating_sub(1), height.saturating_sub(1)))
 }
 
 trait MonitorBoundsExt {
@@ -262,7 +212,11 @@ fn xrandr_monitor_bounds() -> Vec<MonitorBounds> {
 mod tests {
     use std::cell::{Cell, RefCell};
 
-    use super::{move_window, scripts, Desktop, MoveReport, SETTLED_AFTER, SETTLE_CHECKS};
+    use qol_windowing::MonitorBounds;
+
+    use super::{
+        display_edge_point, move_window, scripts, Desktop, MoveReport, SETTLED_AFTER, SETTLE_CHECKS,
+    };
 
     const RELATIVE_MOVE: &str = "move one monitor to the right";
     const XID: u32 = 222_298_113;
@@ -375,6 +329,30 @@ mod tests {
         }
 
         fn pause(&self) {}
+    }
+
+    #[test]
+    fn the_taskbar_edge_is_the_bottom_of_the_monitor_under_the_pointer() {
+        let monitor = |x: f32, y: f32| MonitorBounds {
+            x,
+            y,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let monitors = [monitor(0.0, 0.0), monitor(1920.0, 200.0)];
+        for (pointer, expected) in [
+            ((10, 20), (10, 1079)),
+            ((1919, 1079), (1919, 1079)),
+            ((1920, 300), (1920, 1279)),
+            ((2000, 10), (3839, 1279)),
+        ] {
+            assert_eq!(
+                display_edge_point(&monitors, pointer, (3840, 1280)),
+                expected,
+                "pointer={pointer:?}"
+            );
+        }
+        assert_eq!(display_edge_point(&[], (5, 5), (800, 600)), (799, 599));
     }
 
     #[test]

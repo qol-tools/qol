@@ -3,7 +3,7 @@ use std::env;
 use qol_headless::DoctorCheckResult;
 use serde_json::json;
 
-const REQUIRED_BINARIES: [&str; 4] = ["xdotool", "xprop", "wmctrl", "xrandr"];
+const REQUIRED_BINARIES: [&str; 3] = ["xprop", "wmctrl", "xrandr"];
 
 pub(crate) fn platform_supported_check() -> DoctorCheckResult {
     DoctorCheckResult::ok(
@@ -44,7 +44,7 @@ pub(crate) fn required_binaries_check() -> DoctorCheckResult {
             "required_binaries",
             format!("Missing required Linux tools: {}", missing.join(", ")),
         )
-        .with_fix("Install xdotool, xprop, wmctrl, and xrandr")
+        .with_fix("Install xprop, wmctrl, and xrandr")
         .with_details(details);
     }
     if session
