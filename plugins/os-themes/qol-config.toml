@@ -168,3 +168,15 @@ active_query = "theme_status"
 active_value_from = "dark"
 label_map = { false = "Light", true = "Dark" }
 variant = "toggle"
+
+[section.animations]
+label = "Animations"
+description = "The motion the desktop adds to windows and workspaces."
+platforms = ["linux", "windows"]
+
+[field.turn_off_animations]
+type = "boolean"
+label = "Turn off system animations"
+description = "Windows open, minimize and maximize at once on GNOME, Cinnamon and Windows. qol follows unless its own Animations setting says otherwise."
+section = "animations"
+default = false

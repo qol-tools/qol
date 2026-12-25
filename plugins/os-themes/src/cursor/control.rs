@@ -1,9 +1,18 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use super::{CursorPlatform, Platform};
 
+const IDLE_WAKE_INTERVAL: Duration = Duration::from_millis(250);
+
 pub trait RunControl {
     fn should_stop(&self) -> bool;
+}
+
+pub fn idle_until_stopped(control: &dyn RunControl) {
+    while !control.should_stop() {
+        std::thread::sleep(IDLE_WAKE_INTERVAL);
+    }
 }
 
 pub struct RunState {

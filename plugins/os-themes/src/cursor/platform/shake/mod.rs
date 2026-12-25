@@ -10,7 +10,7 @@ use qol_runtime::protocol::{RuntimeEvent, RuntimeEventKind};
 use qol_runtime::{PlatformStateClient, Subscription};
 
 use crate::config::Config;
-use crate::cursor::{CursorEffect, RunControl};
+use crate::cursor::{idle_until_stopped, CursorEffect, RunControl};
 
 use motion::{MotionSample, ScaleEvent, ScaleUpdate, ShakeDetector};
 
@@ -67,7 +67,9 @@ struct ShakeEffect<B>(B);
 impl<B: ShakeBackend> CursorEffect for ShakeEffect<B> {
     fn run(&self, config: &Config, control: &dyn RunControl) -> Result<()> {
         if !config.enabled {
-            return idle_until_stopped(control);
+            log::info!("disabled, idling");
+            idle_until_stopped(control);
+            return Ok(());
         }
         let mut session = self.0.open_session(config)?;
         let client = PlatformStateClient::from_env();
@@ -123,14 +125,6 @@ impl<B: ShakeBackend> CursorEffect for ShakeEffect<B> {
         session.restore();
         Ok(())
     }
-}
-
-fn idle_until_stopped(control: &dyn RunControl) -> Result<()> {
-    log::info!("disabled, idling");
-    while !control.should_stop() {
-        std::thread::sleep(IDLE_WAKE_INTERVAL);
-    }
-    Ok(())
 }
 
 enum InputEvent {
