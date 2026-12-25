@@ -7240,7 +7240,7 @@ dependencies = [
 
 [[package]]
 name = "qol-monitor"
-version = "0.71.0"
+version = "0.71.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7830,7 +7830,7 @@ dependencies = [
 
 [[package]]
 name = "qol-tray"
-version = "3.173.1"
+version = "3.173.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -7994,7 +7994,7 @@ dependencies = [
 
 [[package]]
 name = "qol-window-actions"
-version = "2.92.0"
+version = "2.92.1"
 dependencies = [
  "log",
  "proptest",
