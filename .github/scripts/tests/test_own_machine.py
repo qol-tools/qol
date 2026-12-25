@@ -35,9 +35,25 @@ def entry(position: int, oid: str, base: str) -> dict:
     }
 
 
+def lock(*packages: tuple[str, str, str | None], member: str = "1.0.0") -> str:
+    entries = [f'[[package]]\nname = "qol-tray"\nversion = "{member}"\n']
+    for name, version, source in packages:
+        entries.append(
+            f'[[package]]\nname = "{name}"\nversion = "{version}"\nsource = "{source}"\nchecksum = "{name}-{version}"\n'
+        )
+    return "version = 4\n\n" + "\n".join(entries)
+
+
+REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+GIT = "git+https://github.com/x/y?tag=v1#"
+SERDE = ("serde", "1.0.0", REGISTRY)
+PATCHED = ("core-text", "21.0.0", GIT + "1" * 40)
+
+
 class DecideTests(unittest.TestCase):
     def decide(self, event: str, payload: dict, ref: str = "refs/heads/main") -> bool:
-        return own_machine.decide(event, payload, REPO, SHA, ref)
+        with mock.patch.object(own_machine, "new_packages", return_value=[]):
+            return own_machine.decide(event, payload, REPO, SHA, ref)
 
     def test_a_pull_request_runs_there_only_from_a_branch_of_this_repository(self):
         cases = [
@@ -90,6 +106,71 @@ class DecideTests(unittest.TestCase):
         for event in ["schedule", "pull_request_target", "issue_comment", ""]:
             with self.subTest(event=event):
                 self.assertFalse(self.decide(event, {}))
+
+
+class LockTests(unittest.TestCase):
+    def decide(self, head_lock: str | Exception, parents: int = 2, pulled: dict | None = None) -> bool:
+        def api(args):
+            self.assertEqual(args, [f"repos/{REPO}/commits/{SHA}"])
+            return {"parents": [{"sha": MAIN_OID}, {"sha": "b" * 40}][:parents]}
+
+        def lock_text(_repo, ref):
+            found = {MAIN_OID: lock(SERDE, PATCHED), SHA: head_lock}[ref]
+            if isinstance(found, Exception):
+                raise found
+            return found
+
+        with mock.patch.object(own_machine.queue_batch, "api", api):
+            with mock.patch.object(own_machine, "lock_text", lock_text):
+                with tempfile.TemporaryDirectory() as temp:
+                    event = Path(temp) / "event.json"
+                    event.write_text(json.dumps({"pull_request": pulled or pull(head())}))
+                    with mock.patch("sys.stderr"):
+                        return own_machine.decide_or_refuse("pull_request", str(event), REPO, SHA, "")
+
+    def test_a_pull_request_that_brings_third_party_code_stays_on_githubs_machine(self):
+        cases = [
+            ("unchanged", lock(SERDE, PATCHED), True),
+            ("only a workspace version", lock(SERDE, PATCHED, member="2.0.0"), True),
+            ("a package removed", lock(SERDE), True),
+            ("a package added", lock(SERDE, PATCHED, ("rand", "0.9.0", REGISTRY)), False),
+            ("a package updated", lock(("serde", "1.0.1", REGISTRY), PATCHED), False),
+            ("a package downgraded", lock(("serde", "0.9.0", REGISTRY), PATCHED), False),
+            ("a second version", lock(SERDE, PATCHED, ("serde", "2.0.0", REGISTRY)), False),
+            ("a moved git patch", lock(SERDE, ("core-text", "21.0.0", GIT + "2" * 40)), False),
+            ("a path package now from a registry", lock(SERDE, PATCHED, ("ravif", "0.11.0", REGISTRY)), False),
+        ]
+        for name, head_lock, expected in cases:
+            with self.subTest(name=name):
+                self.assertEqual(self.decide(head_lock), expected)
+
+    def test_a_lock_that_cannot_be_read_stays_on_githubs_machine(self):
+        cases = [
+            ("the read failed", RuntimeError("HTTP 404"), {}),
+            ("not toml", "[[package", {}),
+            ("no packages", "version = 4\n", {}),
+            ("not a merge commit", lock(SERDE, PATCHED), {"parents": 1}),
+        ]
+        for name, head_lock, changes in cases:
+            with self.subTest(name=name):
+                self.assertFalse(self.decide(head_lock, **changes))
+
+    def test_a_fork_is_refused_without_reading_its_lock(self):
+        with mock.patch.object(own_machine, "new_packages", side_effect=AssertionError("read the lock")):
+            payload = {"pull_request": pull(head("x/r"))}
+            self.assertFalse(own_machine.decide("pull_request", payload, REPO, SHA, ""))
+
+    def test_the_lock_is_read_whole_at_the_asked_commit(self):
+        done = mock.Mock(returncode=0, stdout="version = 4\n")
+        with mock.patch.object(own_machine.subprocess, "run", return_value=done) as run:
+            self.assertEqual(own_machine.lock_text(REPO, SHA), "version = 4\n")
+        self.assertEqual(
+            run.call_args.args[0],
+            ["gh", "api", "-H", "Accept: application/vnd.github.raw+json", f"repos/{REPO}/contents/Cargo.lock?ref={SHA}"],
+        )
+        with mock.patch.object(own_machine.subprocess, "run", return_value=mock.Mock(returncode=1, stderr="HTTP 404")):
+            with self.assertRaises(RuntimeError):
+                own_machine.lock_text(REPO, SHA)
 
 
 class MergeGroupTests(unittest.TestCase):
@@ -150,7 +231,8 @@ class OutputTests(unittest.TestCase):
             }
             with mock.patch.dict("os.environ", environment):
                 with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
-                    self.assertEqual(own_machine.main(), 0)
+                    with mock.patch.object(own_machine, "new_packages", return_value=[]):
+                        self.assertEqual(own_machine.main(), 0)
             return output.read_text()
 
     def test_writes_the_answer_and_refuses_what_it_cannot_read(self):

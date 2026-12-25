@@ -2,7 +2,9 @@
 
 import json
 import os
+import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import queue_batch
@@ -11,6 +13,8 @@ from platforms import write_outputs
 MAIN = "refs/heads/main"
 SHARED_BRANCHES = ("gh-readonly-queue/", queue_batch.BATCH_BRANCH)
 BOT_BRANCHES = "dependabot/"
+LOCK = "Cargo.lock"
+RAW = "Accept: application/vnd.github.raw+json"
 
 
 def own_head(repo: str, head: dict) -> bool:
@@ -23,6 +27,34 @@ def own_pull(repo: str, pull: dict) -> bool:
     if not own_head(repo, head) or head["ref"].startswith(BOT_BRANCHES):
         return False
     return (pull.get("user") or {}).get("type") == "User"
+
+
+def third_party(lock: str) -> set[tuple]:
+    return {
+        (package["name"], package["version"], package["source"], package.get("checksum"))
+        for package in tomllib.loads(lock)["package"]
+        if "source" in package
+    }
+
+
+def lock_text(repo: str, ref: str) -> str:
+    result = subprocess.run(
+        ["gh", "api", "-H", RAW, f"repos/{repo}/contents/{LOCK}?ref={ref}"],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or f"could not read {LOCK}")
+    return result.stdout
+
+
+def new_packages(repo: str, merge_sha: str) -> list[str]:
+    parents = queue_batch.api([f"repos/{repo}/commits/{merge_sha}"])["parents"]
+    if len(parents) != 2:
+        raise ValueError(f"{merge_sha} is not a pull request's merge commit")
+    landed = third_party(lock_text(repo, parents[0]["sha"]))
+    return sorted({name for name, *_ in third_party(lock_text(repo, merge_sha)) - landed})
 
 
 def own_merge_group(repo: str, sha: str) -> bool:
@@ -38,7 +70,13 @@ def own_merge_group(repo: str, sha: str) -> bool:
 
 def decide(event: str, payload: dict, repo: str, sha: str, ref: str) -> bool:
     if event == "pull_request":
-        return own_pull(repo, payload["pull_request"])
+        if not own_pull(repo, payload["pull_request"]):
+            return False
+        added = new_packages(repo, sha)
+        if added:
+            print(f"::notice::{LOCK} brings unreviewed packages, so GitHub's machine builds them: {', '.join(added)}",
+                  file=sys.stderr)
+        return not added
     if event == "merge_group":
         return own_merge_group(repo, sha)
     if event in ("push", "workflow_dispatch"):
