@@ -39,6 +39,11 @@ GLOBAL_FILES = {
     ".config/hakari.toml",
     ".config/nextest.toml",
     ".github/workflows/ci.yml",
+    ".github/workflows/platform-ci.yml",
+    ".github/workflows/ci-linux.yml",
+    ".github/workflows/ci-macos.yml",
+    ".github/workflows/ci-windows.yml",
+    ".github/scripts/platforms.py",
     ".github/scripts/affected_crates.py",
     ".github/scripts/cleanup_cgroup_journal.py",
 }

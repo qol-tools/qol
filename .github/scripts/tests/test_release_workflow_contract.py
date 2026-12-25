@@ -25,10 +25,140 @@ def push_source(registry):
     return named_step(registry, "Push registry artifact", "      ")
 
 
+def workflow_text(name):
+    return (ROOT / ".github/workflows" / name).read_text()
+
+
+def job_section(name, job):
+    document = workflow_text(name)
+    rest = document.split(f"\n  {job}:\n", 1)[1]
+    end = re.search(r"\n(?=  [a-z_][a-z_-]*:\n)", rest)
+    return rest[: end.start()] if end else rest
+
+
+def rendered(line, variable, value):
+    def evaluate(expression):
+        python = re.sub(rf"{re.escape(variable)} (==|!=) '([^']*)'", lambda m: str((value == m[2]) == (m[1] == "==")), expression[1])
+        return eval(python.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})
+
+    return re.sub(r"\$\{\{ (.*?) \}\}", evaluate, line.strip())
+
+
 def fake_command(directory, name, body):
     command = Path(directory) / name
     command.write_text(f"#!/usr/bin/env bash\n{body}\n")
     command.chmod(0o755)
+
+
+def every_job():
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        jobs = path.read_text().split("\njobs:\n", 1)[1]
+        for name in re.findall(r"^  ([A-Za-z_][\w-]*):\n", jobs, re.M):
+            yield path.name, name, job_section(path.name, name)
+
+
+def own_machine_jobs():
+    return {
+        (workflow, job): section
+        for workflow, job, section in every_job()
+        if re.search(r"^    runs-on: .*vars\.RUNNER", section, re.M)
+    }
+
+
+def machine(section, own_machine, runner, fallback):
+    line = next(line for line in section.splitlines() if line.startswith("    runs-on: "))
+    expression = line.split("${{ ", 1)[1].removesuffix(" }}")
+    python = re.sub(r"needs\.\w+\.outputs\.own_machine", repr(own_machine), expression)
+    python = python.replace("!startsWith(vars.RUNNER, 'ubuntu-')", repr(not runner.startswith("ubuntu-")))
+    python = python.replace("vars.RUNNER", repr(runner)).replace("inputs.runner", repr(fallback))
+    return eval(python.replace("&&", "and").replace("||", "or"), {"__builtins__": {}})
+
+
+class OwnMachineContractTests(unittest.TestCase):
+    def test_every_linux_compile_job_of_a_change_picks_its_machine_the_same_way(self):
+        jobs = own_machine_jobs()
+        self.assertEqual(
+            set(jobs),
+            {("platform-ci.yml", "check"), ("platform-ci.yml", "release-build"), ("live-test.yml", "build")},
+        )
+        cases = [
+            ("true", "own-label", "own-label"),
+            ("true", "", "ubuntu-24.04"),
+            ("true", "ubuntu-latest", "ubuntu-24.04"),
+            ("false", "own-label", "ubuntu-24.04"),
+            ("", "own-label", "ubuntu-24.04"),
+        ]
+        for key, section in jobs.items():
+            for own, runner, expected in cases:
+                with self.subTest(job=key, own_machine=own, runner=runner):
+                    self.assertEqual(machine(section, own, runner, "ubuntu-24.04"), expected)
+
+    def test_the_routing_answer_comes_from_the_script_and_the_variable_is_read_in_place(self):
+        for workflow, job in own_machine_jobs():
+            section = job_section(workflow, job)
+            source = re.search(r"needs\.(\w+)\.outputs\.own_machine", section)[1]
+            planner = job_section(workflow, source)
+            with self.subTest(workflow=workflow, job=job):
+                self.assertIn("own_machine: ${{ steps.machine.outputs.own_machine }}", planner)
+                step = named_step(planner, "Choose the machine that compiles", "      ")
+                self.assertIn("id: machine", step)
+                self.assertIn("run: python3 .github/scripts/own_machine.py", step)
+        for workflow, job, section in every_job():
+            for line in section.splitlines():
+                if "vars.RUNNER" in line:
+                    with self.subTest(workflow=workflow, job=job, line=line.strip()):
+                        self.assertTrue(line.startswith(("    runs-on: ", "      ON_OWN_MACHINE: ")), line)
+
+    def test_no_job_that_can_run_on_the_own_machine_can_write_or_sign(self):
+        for key, section in own_machine_jobs().items():
+            with self.subTest(job=key):
+                permissions = section.split("    permissions:\n", 1)[1]
+                granted = re.match(r"(?:      [a-z-]+: [a-z]+\n)+", permissions)[0].split()
+                self.assertEqual(set(granted[1::2]), {"read"})
+                self.assertNotIn("id-token", section)
+                self.assertNotIn("secrets.", section)
+
+    def test_every_linux_release_build_shares_one_flag_set_and_target(self):
+        flags = "RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=lld"
+        platform_jobs = [("platform-ci.yml", job) for job in ["check", "release-build"]]
+        for workflow, job in platform_jobs:
+            line = next(line for line in job_section(workflow, job).splitlines() if "RUSTFLAGS:" in line)
+            with self.subTest(workflow=workflow, job=job):
+                self.assertEqual(rendered(line, "inputs.platform", "linux"), flags)
+        for workflow, job in [("live-test.yml", "build"), ("plugin-version.yml", "qol_tray_linux_candidate")]:
+            with self.subTest(workflow=workflow, job=job):
+                self.assertIn(f"{flags}\n", job_section(workflow, job))
+        for workflow, variable in [("plugin-version.yml", "matrix.os"), ("build-cache.yml", "matrix.os")]:
+            lines = [line for line in workflow_text(workflow).splitlines() if line.strip().startswith("RUSTFLAGS:")]
+            with self.subTest(workflow=workflow):
+                self.assertEqual(rendered(lines[0], variable, "ubuntu-24.04"), flags)
+        platform_ci = workflow_text("platform-ci.yml")
+        builds = re.findall(r"cargo (?:build|check) --release .*", platform_ci)
+        self.assertEqual(len(builds), 2)
+        for build in builds:
+            self.assertIn("$TARGET_ARGS", build)
+        self.assertEqual(
+            platform_ci.count("inputs.platform == 'linux' && '--target x86_64-unknown-linux-gnu' || ''"),
+            len(builds),
+        )
+
+    def test_the_cgroup_step_needs_no_root_on_the_own_machine(self):
+        step = named_step(job_section("platform-ci.yml", "check"), "Test", "      ")
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        self.assertEqual(len(re.findall(r"\bsudo\b", script)), 1)
+        choice = script.split("cgroup_mount=", 1)[0]
+        for environment, expected in [("self-hosted", "0"), ("github-hosted", "1"), (None, "1")]:
+            with self.subTest(environment=environment):
+                env = {key: value for key, value in os.environ.items() if key != "RUNNER_ENVIRONMENT"}
+                if environment:
+                    env["RUNNER_ENVIRONMENT"] = environment
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", choice + 'echo "${#elevate[@]}"'],
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                )
+                self.assertEqual(result.stdout.strip(), expected, result.stderr)
 
 
 class ReleaseWorkflowContractTests(unittest.TestCase):
@@ -37,13 +167,12 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
         runner = plugin_matrix.RUNNERS["linux"][0][0]
         self.assertEqual(runner, "ubuntu-24.04")
-        versioning = (ROOT / ".github/workflows/plugin-version.yml").read_text()
-        host = versioning.split("  qol_tray_linux_candidate:\n", 1)[1].split("  qol_tray_macos_candidate:\n", 1)[0]
+        host = job_section("plugin-version.yml", "qol_tray_linux_candidate")
         self.assertIn(f"runs-on: {runner}\n", host)
-        for name in ["ci.yml", "build-cache.yml"]:
-            workflow = (ROOT / ".github/workflows" / name).read_text()
-            self.assertIn(f"- os: {runner}\n", workflow, name)
-            self.assertNotIn("- os: ubuntu-latest\n", workflow, name)
+        for name, contract in [("ci-linux.yml", f"runner: {runner}\n"), ("build-cache.yml", f"- os: {runner}\n")]:
+            workflow = workflow_text(name)
+            self.assertIn(contract, workflow, name)
+            self.assertNotIn("ubuntu-latest", workflow, name)
         setup = (ROOT / ".github/actions/rust-setup/action.yml").read_text()
         self.assertIn("shared-key: ${{ inputs.cache-key }}-${{ env.ImageOS }}", setup)
 
@@ -58,92 +187,92 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("value: ${{ steps.build-cache.outputs.cache-hit }}", outputs)
 
     def test_only_pull_requests_check_the_release_profile(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        check = workflow.split("  check:\n", 1)[1].split("  batch:\n", 1)[0]
+        check = job_section("platform-ci.yml", "check")
         step = named_step(check, "Release profile check", "      ")
         for contract in [
-            "if: matrix.skip != 'true' && github.event_name == 'pull_request'",
-            "cargo check --release --locked $BUILD_ARGS",
+            "if: github.event_name == 'pull_request'",
+            "cargo check --release --locked $TARGET_ARGS $BUILD_ARGS",
         ]:
             with self.subTest(contract=contract):
                 self.assertIn(contract, step)
         self.assertNotIn("cargo build --release", check)
 
     def test_checks_restore_the_cache_without_competing_with_the_warmer(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        check = workflow.split("  check:\n", 1)[1].split("  batch:\n", 1)[0]
+        check = job_section("platform-ci.yml", "check")
         setup = check.split("      - uses: ./.github/actions/rust-setup\n", 1)[1].split("\n      - ", 1)[0]
-        self.assertIn("cache-key: ci-${{ matrix.os }}", setup)
+        self.assertIn("cache-key: ci-${{ inputs.runner }}", setup)
         self.assertIn('save-cache: "false"', setup)
 
     def test_build_jobs_never_hold_a_cache_deletion_token(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        check = workflow.split("  check:\n", 1)[1].split("  batch:\n", 1)[0]
-        self.assertNotIn("actions: write", check)
-        self.assertNotIn("github.token", check)
-        self.assertNotIn("cache_prune.py", check)
+        for job in ["check", "release-build", "registry-tool"]:
+            with self.subTest(job=job):
+                section = job_section("platform-ci.yml", job)
+                head = section.split("    steps:", 1)[0]
+                self.assertIn("    permissions:\n      contents: read\n", head)
+                self.assertNotIn("write", head)
+                self.assertNotIn("github.token", section)
+                self.assertNotIn("cache_prune.py", section)
 
     def test_release_build_runs_beside_lint_and_test(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        check = workflow.split("  check:\n", 1)[1].split("  batch:\n", 1)[0]
+        check = job_section("platform-ci.yml", "check")
         self.assertIn(
-            "if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.reused != 'true' && needs.plan.outputs.trusted != 'true' }}",
+            "if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.reused != 'true' && "
+            "needs.plan.outputs.trusted != 'true' && needs.plan.outputs.skip != 'true' }}",
             check,
         )
-        build = workflow.split("  release-build:\n", 1)[1].split("  registry-tool:\n", 1)[0]
+        build = job_section("platform-ci.yml", "release-build")
         for contract in [
-            "name: release build (${{ matrix.os }})",
+            "name: release build",
             "needs: [plan, batch]",
-            "${{ !cancelled() && needs.plan.result == 'success' && needs.batch.result == 'success' && needs.batch.outputs.role == 'tail' &&\n",
-            "!(needs.plan.outputs.trusted == 'true' && needs.batch.outputs.ubuntu_skip == 'true' &&\n",
-            "needs.batch.outputs.macos_skip == 'true' && needs.batch.outputs.windows_skip == 'true') }}",
+            "if: ${{ !cancelled() && needs.plan.result == 'success' && needs.batch.result == 'success' && "
+            "needs.batch.outputs.role == 'tail' && needs.batch.outputs.skip != 'true' }}",
             "RUSTFLAGS: -D warnings",
-            "cache-key: ci-${{ matrix.os }}",
-            "cargo build --release --locked $BUILD_ARGS",
+            "cache-key: ci-${{ inputs.runner }}",
+            "BUILD_ARGS: ${{ needs.batch.outputs.build }}",
+            "cargo build --release --locked $TARGET_ARGS $BUILD_ARGS",
         ]:
             with self.subTest(contract=contract):
                 self.assertIn(contract, build)
-        self.assertNotIn("actions: write", build)
-        self.assertNotIn("github.token", build)
 
     def test_main_warms_the_build_cache_outside_the_tests_workflow(self):
-        warm = (ROOT / ".github/workflows/build-cache.yml").read_text()
-        tests = (ROOT / ".github/workflows/ci.yml").read_text()
-        rustflags = (
-            "RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && "
-            "'-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && "
-            "'-C linker=rust-lld -C target-feature=+crt-static' || '' }}"
-            "${{ matrix.os == 'macos-26-intel' && '-C link-arg=-Wl,-adhoc_codesign' || '' }}"
-        )
+        warm = workflow_text("build-cache.yml")
+        warm_flags = next(line for line in warm.splitlines() if line.strip().startswith("RUSTFLAGS:"))
+        flags = {
+            job: next(line for line in job_section("platform-ci.yml", job).splitlines() if line.strip().startswith("RUSTFLAGS:"))
+            for job in ["check", "release-build"]
+        }
         # The check job, its release check step and the release build share
         # the cache key the warm job saves, so each restates its RUSTFLAGS.
-        self.assertEqual(tests.count(rustflags), 3)
+        for platform, runner in [("linux", "ubuntu-24.04"), ("macos", "macos-26-intel"), ("windows", "windows-latest")]:
+            expected = rendered(warm_flags, "matrix.os", runner)
+            self.assertIn(f"runner: {runner}\n", workflow_text(f"ci-{platform}.yml"))
+            for job, line in flags.items():
+                with self.subTest(platform=platform, job=job):
+                    self.assertEqual(rendered(line, "inputs.platform", platform), expected)
         for contract in [
             "branches: [main]",
             "cancel-in-progress: false",
             "persist-credentials: false",
             "cache-key: ci-${{ matrix.os }}",
-            rustflags,
             "steps.rust_setup.outputs.build-cache-hit != 'true'",
             "cargo clippy --locked --keep-going $CLIPPY_ARGS -- -D warnings",
-            "cargo check --release --locked $BUILD_ARGS",
-            "cargo build --release --locked $BUILD_ARGS",
+            "cargo check --release --locked $TARGET_ARGS $BUILD_ARGS",
+            "cargo build --release --locked $TARGET_ARGS $BUILD_ARGS",
             "cargo nextest run --locked $TEST_ARGS --no-run",
         ]:
             with self.subTest(contract=contract):
                 self.assertIn(contract, warm)
         self.assertNotIn("actions: write", warm)
         self.assertNotIn("github.token", warm)
-        versioning = (ROOT / ".github/workflows/plugin-version.yml").read_text()
-        self.assertIn("workflows: [tests]", versioning)
+        versioning = workflow_text("plugin-version.yml")
+        self.assertIn("workflows: [tests, tests linux, tests macos, tests windows]", versioning)
         self.assertNotIn("linker=rust-lld", versioning)
 
     def test_only_the_queue_tail_plans_a_release_build_against_main(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        batch = workflow.split("  batch:\n", 1)[1].split("  release-build:\n", 1)[0]
-        self.assertIn("    needs: plan\n", batch)
+        batch = job_section("platform-ci.yml", "batch")
         for contract in [
-            "name: batch role",
+            "name: batch",
+            "needs: plan",
             "if: github.event_name == 'merge_group'",
             "fetch-depth: 0",
             "run: python3 .github/scripts/queue_batch.py role",
@@ -153,22 +282,24 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             'head="$GITHUB_SHA"',
             'if [[ "$TRUSTED" == true ]]; then\n            head="$AHEAD_SHA"\n          fi',
             'BASE_SHA="$(git merge-base origin/main HEAD)" HEAD_SHA="$head" python3 .github/scripts/affected_crates.py',
+            "build: ${{ steps.pick.outputs.build }}",
+            "skip: ${{ steps.pick.outputs.skip }}",
+            'run: python3 .github/scripts/platforms.py pick "$PLATFORM"',
         ]:
             with self.subTest(contract=contract):
                 self.assertIn(contract, batch)
-        for os_name in ["ubuntu", "macos", "windows"]:
-            for output in ["build", "skip"]:
-                with self.subTest(os=os_name, output=output):
-                    self.assertIn(f"{os_name}_{output}: ${{{{ steps.affected.outputs.{os_name}_{output} }}}}", batch)
         self.assertNotIn("rust-setup", batch)
         self.assertNotIn("write", batch)
+        role = job_section("ci.yml", "batch")
+        self.assertIn("name: batch role", role)
+        self.assertIn("run: python3 .github/scripts/queue_batch.py role", role)
+        self.assertNotIn("write", role)
 
     def test_a_failed_batch_release_build_combines_the_batch(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        failure = workflow.split("  batch-failure:\n", 1)[1].split("\n\n  #", 1)[0]
+        failure = job_section("ci.yml", "batch-failure").split("\n\n  #", 1)[0]
         for contract in [
-            "needs: [batch, release-build]",
-            "github.event_name == 'merge_group' && needs.batch.outputs.role == 'tail' && needs.release-build.result == 'failure'",
+            "needs: [batch, platforms]",
+            "github.event_name == 'merge_group' && needs.batch.outputs.role == 'tail' && needs.platforms.outputs.release_failed == 'true'",
             "contents: write",
             "pull-requests: write",
             "combined: ${{ steps.combine.outputs.combined }}",
@@ -181,7 +312,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
     def test_the_queue_reconciler_runs_from_main_after_every_queue_run(self):
         workflow = (ROOT / ".github/workflows/queue-batch.yml").read_text()
         for contract in [
-            "workflow_run:\n    workflows: [tests]\n    types: [completed]",
+            "workflow_run:\n    workflows: [tests, tests linux, tests macos, tests windows]\n    types: [completed]",
             "permissions:\n  contents: read",
             "group: ${{ github.event.workflow_run.event == 'merge_group' && 'queue-batch' || "
             "format('queue-batch-{0}', github.run_id) }}\n  cancel-in-progress: false",
@@ -251,17 +382,21 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
         labels = {("plugin_matrix.py", row[0]) for row in plugin_matrix.RUNNERS["macos"]}
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-            found = re.findall(r"^\s*(?:- )?(?:os|runs-on): *(macos-\S+)", path.read_text(), re.MULTILINE)
+            found = re.findall(r"^\s*(?:- )?(?:os|runs-on|runner): *(macos-\S+)", path.read_text(), re.MULTILINE)
             labels.update((path.name, label) for label in found)
         self.assertEqual({label for _, label in labels}, {"macos-26-intel"}, sorted(labels))
-        self.assertLessEqual({"ci.yml", "live-test.yml", "plugin-version.yml"}, {name for name, _ in labels})
+        self.assertLessEqual(
+            {"ci-macos.yml", "live-test-macos.yml", "plugin-version.yml"}, {name for name, _ in labels}
+        )
 
     def test_a_pull_request_run_reruns_only_jobs_github_never_started(self):
         workflow = (ROOT / ".github/workflows/pull-rerun.yml").read_text()
         for contract in [
-            "workflow_run:\n    workflows: [tests, live test]\n    types: [completed]\n",
+            "workflow_run:\n    workflows: [tests, tests linux, tests macos, tests windows, live test, live test macos]\n"
+            "    types: [completed]\n",
             "permissions:\n  contents: read",
-            "github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'failure'",
+            "github.event.workflow_run.event == 'pull_request' && "
+            "(github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')",
             "actions: write",
             "RUN_ID: ${{ github.event.workflow_run.id }}",
             "RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}",
@@ -274,35 +409,39 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("cargo", workflow)
 
     def test_one_gate_job_carries_the_merge_verdict(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        gate = workflow.split("  gate:\n", 1)[1].split("  queue-report:\n", 1)[0]
+        gate = job_section("ci.yml", "gate")
         for contract in [
             "name: ${{ github.event_name == 'merge_group' && 'queue gate' || 'merge gate' }}",
-            "needs: [plan, check, batch, release-build, registry-tool, batch-failure, queue-report]",
+            "needs: [checks, qac, batch, platforms, batch-failure, queue-report]",
             "checks: write",
             "VERDICT: ${{ steps.verdict.outcome }}",
             "run: python3 .github/scripts/queue_batch.py gate",
             "if: ${{ always() && github.event_name != 'push' }}",
-            '[ "$PLAN" = success ] || exit 1',
-            'TRUSTED: ${{ needs.plan.outputs.trusted }}',
-            '[ "$ROLE" != tail ] || [ "$BUILD" = success ] || { [ "$TRUSTED" = true ] && [ "$BUILD" = skipped ]; } || exit 1',
-            '[ "$REUSED" = true ] || [ "$TRUSTED" = true ] || [ "$CHECK" = success ] || exit 1',
+            "CHECKS: ${{ needs.checks.result }}",
+            "QAC: ${{ needs.qac.result }}",
+            "PLATFORMS: ${{ needs.platforms.result }}",
+            "VERDICT: ${{ needs.platforms.outputs.verdict }}",
+            "ROLE: ${{ needs.platforms.outputs.built == 'true' && 'tail' || 'ahead' }}",
             '*" failure "*|*" cancelled "*) exit 1 ;;',
         ]:
             with self.subTest(contract=contract):
                 self.assertIn(contract, gate)
-        report = workflow.split("  queue-report:\n", 1)[1]
-        self.assertIn("needs: [plan, check, batch, release-build, registry-tool, batch-failure]", report)
+        report = job_section("ci.yml", "queue-report")
+        self.assertIn("needs: [checks, qac, batch, platforms, batch-failure]", report)
         self.assertIn("contains(needs.*.result, 'failure') && needs.batch-failure.outputs.combined == ''", report)
+        for name in ["ci-linux.yml", "ci-macos.yml", "ci-windows.yml", "platform-ci.yml"]:
+            with self.subTest(workflow=name):
+                self.assertNotIn("merge gate\n", workflow_text(name))
+                self.assertNotIn("checks: write", workflow_text(name))
 
-    def test_repository_lint_runs_in_the_plan_before_any_runner_compiles(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    def test_repository_lint_is_a_gate_of_its_own_that_no_compile_job_waits_for(self):
+        workflow = workflow_text("ci.yml")
         self.assertNotIn("repository-lint", workflow)
-        plan = workflow.split("  plan:\n", 1)[1].split("  check:\n", 1)[0]
-        self.assertNotIn("needs:", plan.split("    steps:", 1)[0])
-        self.assertIn("fetch-depth: 0", plan)
-        lint = named_step(plan, "qac lint", "      ")
+        lint = job_section("ci.yml", "qac")
         for contract in [
+            "name: qac lint",
+            "fetch-depth: 0",
+            "runs-on: ubuntu-24.04",
             "if: github.event_name == 'pull_request' || github.event_name == 'merge_group'",
             "BASE_SHA: ${{ github.event.merge_group.base_sha }}",
             'base="${BASE_SHA:-$(git rev-parse HEAD^1)}"',
@@ -312,115 +451,44 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         ]:
             with self.subTest(contract=contract):
                 self.assertIn(contract, lint)
-        self.assertNotIn("cargo", plan)
-        for job in ["check", "registry-tool"]:
+        self.assertNotIn("needs:", lint)
+        self.assertNotIn("cargo", lint)
+        for name in ["ci-linux.yml", "ci-macos.yml", "ci-windows.yml", "platform-ci.yml"]:
+            with self.subTest(workflow=name):
+                self.assertNotIn("qac", workflow_text(name))
+        for job in ["plan", "check", "release-build", "registry-tool"]:
             with self.subTest(job=job):
-                dependencies = workflow.split(f"  {job}:\n", 1)[1].split("    runs-on:", 1)[0]
-                self.assertIn("needs: plan", dependencies)
-                self.assertIn("!cancelled() && needs.plan.result == 'success' && ", dependencies)
-        build = workflow.split("  release-build:\n", 1)[1].split("    env:", 1)[0]
-        self.assertIn("needs: [plan, batch]", build)
-        self.assertIn("!cancelled() && needs.plan.result == 'success' && ", build)
+                head = job_section("platform-ci.yml", job).split("    steps:", 1)[0]
+                needs = re.findall(r"^    needs: (.*)$", head, re.MULTILINE)
+                self.assertLessEqual(set(re.findall(r"[a-z-]+", " ".join(needs))), {"plan", "batch"})
 
-    def test_merge_gate_requires_a_successful_plan(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        gate = workflow.split("  gate:\n", 1)[1].split("  supersede:\n", 1)[0]
-        step = named_step(gate, "Every job passed or was skipped", "      ")
+    def gate_passes(self, event, **changes):
+        step = named_step(job_section("ci.yml", "gate"), "Every job passed or was skipped", "      ")
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        results = {"CHECKS": "success", "QAC": "success", "PLATFORMS": "success", "VERDICT": "success", "BATCH": "success"}
+        results.update(changes)
+        env = {**os.environ, "GITHUB_EVENT_NAME": event, "RESULTS": "success success skipped", **results}
+        return subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True, env=env).returncode == 0
+
+    def test_the_merge_gate_needs_every_compile_free_check_and_the_platform_verdict(self):
         for event in ["pull_request", "merge_group"]:
-            for plan in ["success", "failure", "cancelled", "skipped"]:
-                with self.subTest(event=event, plan=plan):
-                    result = subprocess.run(
-                        ["bash", "-e", "-c", script],
-                        capture_output=True,
-                        text=True,
-                        env={
-                            **os.environ,
-                            "GITHUB_EVENT_NAME": event,
-                            "PLAN": plan,
-                            "REUSED": "false",
-                            "CHECK": "success",
-                            "BATCH": "success",
-                            "ROLE": "tail",
-                            "BUILD": "success",
-                            "RESULTS": f"{plan} success success success skipped skipped",
-                        },
-                    )
-                    self.assertEqual(result.returncode == 0, plan == "success", result.stdout + result.stderr)
+            self.assertTrue(self.gate_passes(event))
+            for name in ["CHECKS", "QAC", "PLATFORMS", "VERDICT"]:
+                for result in ["failure", "cancelled", "skipped", ""]:
+                    with self.subTest(event=event, name=name, result=result):
+                        self.assertFalse(self.gate_passes(event, **{name: result}))
+            for result in ["failure", "cancelled"]:
+                with self.subTest(event=event, other=result):
+                    self.assertFalse(self.gate_passes(event, RESULTS=f"success {result}"))
 
-    def test_queue_gate_needs_a_release_build_only_from_the_tail(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        gate = workflow.split("  gate:\n", 1)[1].split("  supersede:\n", 1)[0]
-        step = named_step(gate, "Every job passed or was skipped", "      ")
-        script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n\n", 1)[0])
-        cases = [
-            ("success", "tail", "success", True),
-            ("success", "tail", "failure", False),
-            ("success", "tail", "skipped", False),
-            ("success", "ahead", "skipped", True),
-            ("success", "gone", "skipped", True),
-            ("failure", "", "skipped", False),
-            ("skipped", "", "skipped", False),
-        ]
-        for batch, role, build, passes in cases:
-            with self.subTest(batch=batch, role=role, build=build):
-                result = subprocess.run(
-                    ["bash", "-e", "-c", script],
-                    capture_output=True,
-                    text=True,
-                    env={
-                        **os.environ,
-                        "GITHUB_EVENT_NAME": "merge_group",
-                        "PLAN": "success",
-                        "REUSED": "false",
-                        "TRUSTED": "false",
-                        "CHECK": "success",
-                        "BATCH": batch,
-                        "ROLE": role,
-                        "BUILD": build,
-                        "RESULTS": f"success success {batch} {build} skipped success skipped skipped",
-                    },
-                )
-                self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
-
-    def test_queue_gate_treats_a_trusted_plan_like_a_reused_verdict(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        gate = workflow.split("  gate:\n", 1)[1].split("  supersede:\n", 1)[0]
-        step = named_step(gate, "Every job passed or was skipped", "      ")
-        script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n\n", 1)[0])
-        cases = [
-            ("true", "skipped", "tail", "skipped", True),
-            ("true", "skipped", "tail", "success", True),
-            ("true", "skipped", "tail", "failure", False),
-            ("true", "skipped", "ahead", "skipped", True),
-            ("false", "skipped", "tail", "success", False),
-            ("false", "success", "tail", "skipped", False),
-            ("", "skipped", "ahead", "skipped", False),
-        ]
-        for trusted, check, role, build, passes in cases:
-            with self.subTest(trusted=trusted, check=check, role=role, build=build):
-                result = subprocess.run(
-                    ["bash", "-e", "-c", script],
-                    capture_output=True,
-                    text=True,
-                    env={
-                        **os.environ,
-                        "GITHUB_EVENT_NAME": "merge_group",
-                        "PLAN": "success",
-                        "REUSED": "false",
-                        "TRUSTED": trusted,
-                        "CHECK": check,
-                        "BATCH": "success",
-                        "ROLE": role,
-                        "BUILD": build,
-                        "RESULTS": f"success {check} success {build} skipped skipped skipped skipped",
-                    },
-                )
-                self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
+    def test_only_the_queue_gate_needs_the_batch_role(self):
+        for result in ["failure", "cancelled", "skipped", ""]:
+            with self.subTest(batch=result):
+                self.assertFalse(self.gate_passes("merge_group", BATCH=result))
+                self.assertTrue(self.gate_passes("pull_request", BATCH=result))
 
     def test_pull_request_runs_record_what_they_tested(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        plan = workflow.split("  plan:\n", 1)[1].split("  check:\n", 1)[0]
+        plan = job_section("platform-ci.yml", "plan")
         affected = named_step(plan, "Compute affected crates", "      ")
         for contract in [
             "if: github.event_name != 'merge_group'",
@@ -457,18 +525,12 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("actions: read", plan.split("    steps:", 1)[0])
 
     def test_the_queue_plans_from_the_pull_request_run_it_trusts(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        plan = workflow.split("  plan:\n", 1)[1].split("  check:\n", 1)[0]
+        plan = job_section("platform-ci.yml", "plan")
         outputs = plan.split("    outputs:\n", 1)[1].split("    steps:\n", 1)[0]
         self.assertIn("trusted: ${{ steps.trust.outputs.trusted }}", outputs)
-        for system in ["ubuntu", "macos", "windows"]:
-            for key in ["clippy", "build", "test", "doctest", "skip"]:
-                name = f"{system}_{key}"
-                with self.subTest(output=name):
-                    self.assertIn(
-                        f"{name}: ${{{{ steps.trust.outputs.{name} || steps.affected.outputs.{name} }}}}",
-                        outputs,
-                    )
+        for name in ["clippy", "build", "test", "doctest", "skip", "tray_dev", "registry_tool_skip"]:
+            with self.subTest(output=name):
+                self.assertIn(f"{name}: ${{{{ steps.pick.outputs.{name} }}}}", outputs)
         trust = named_step(plan, "Trust the pull request run", "      ")
         for contract in [
             "id: trust",
@@ -477,34 +539,41 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "HEAD_REF: ${{ github.event.merge_group.head_ref }}",
             "BASE_SHA: ${{ github.event.merge_group.base_sha }}",
             "HEAD_SHA: ${{ github.sha }}",
-            "run: python3 .github/scripts/queue_trust.py\n",
+            "PLATFORM: ${{ inputs.platform }}",
+            'run: python3 .github/scripts/queue_trust.py "$PLATFORM"',
         ]:
             with self.subTest(contract=contract):
                 self.assertIn(contract, trust)
         covered = named_step(plan, "Pull request results cover this entry", "      ")
         self.assertIn("if: steps.trust.outputs.trusted == 'true'", covered)
+        work = named_step(plan, "This platform has work", "      ")
+        self.assertIn("steps.pick.outputs.has_work == 'true'", work)
         for job in ["check", "registry-tool"]:
             with self.subTest(job=job):
-                condition = workflow.split(f"  {job}:\n", 1)[1].split("    runs-on:", 1)[0]
+                condition = job_section("platform-ci.yml", job).split("    runs-on:", 1)[0]
                 self.assertIn("needs.plan.outputs.reused != 'true' && needs.plan.outputs.trusted != 'true'", condition)
 
     def test_pull_request_runs_test_what_the_queue_trusts(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        check = workflow.split("  check:\n", 1)[1].split("  batch:\n", 1)[0]
+        check = job_section("platform-ci.yml", "check")
         test_steps = re.findall(r"      - name: Test\n(.*?)(?=\n      - name:|\Z)", check, re.S)
         self.assertEqual(len(test_steps), 2)
         for step in [*test_steps, named_step(check, "Install cargo-nextest", "      ")]:
             with self.subTest(step=step.splitlines()[0]):
                 self.assertNotIn("pull_request", step)
-        self.assertIn("if: runner.os == 'Linux' && matrix.skip != 'true'\n", check)
-        self.assertIn("if: runner.os != 'Linux' && matrix.skip != 'true'\n", check)
+        self.assertIn("if: runner.os == 'Linux'\n", check)
+        self.assertIn("if: runner.os != 'Linux'\n", check)
 
     def test_no_run_waits_for_the_review_or_watches_for_failures(self):
         scripts = {path.name for path in (ROOT / ".github/scripts").glob("*.py")}
         for name in ["wait_for_review.py", "stop_on_failure.py"]:
             with self.subTest(script=name):
                 self.assertNotIn(name, scripts)
-        for name, first in [("ci.yml", "  plan:\n"), ("codeql.yml", "  analyze:\n"), ("claude-review.yml", "  review:\n")]:
+        for name, first in [
+            ("ci.yml", "  checks:\n"),
+            ("platform-ci.yml", "  plan:\n"),
+            ("codeql.yml", "  analyze:\n"),
+            ("claude-review.yml", "  review:\n"),
+        ]:
             with self.subTest(workflow=name):
                 workflow = (ROOT / ".github/workflows" / name).read_text()
                 for loose in ["Wait for the review", "wait_for_review", "stop_on_failure", "rerun-waits", "\n  follow:\n"]:
@@ -514,26 +583,34 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("group: codeql-${{ github.event_name }}-${{ github.ref }}", codeql)
         self.assertIn("cancel-in-progress: true", codeql)
 
-    def test_a_queue_run_stops_its_matrix_at_the_first_failure_and_still_reports_it(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        check = workflow.split("  check:\n", 1)[1].split("  batch:\n", 1)[0]
-        self.assertIn("fail-fast: ${{ github.event_name == 'merge_group' }}", check)
-        build = workflow.split("  release-build:\n", 1)[1].split("  registry-tool:\n", 1)[0]
-        self.assertIn("fail-fast: true", build)
-        self.assertNotIn("actions: write", workflow.split("  gate:\n", 1)[1].split("  supersede:\n", 1)[0])
+    def test_no_platform_shares_a_run_with_another_and_a_queue_failure_is_still_reported(self):
+        for name in ["ci-linux.yml", "ci-macos.yml", "ci-windows.yml"]:
+            with self.subTest(workflow=name):
+                workflow = workflow_text(name)
+                platform = name.removeprefix("ci-").removesuffix(".yml")
+                self.assertEqual(workflow.split("\njobs:\n", 1)[1].count("uses: ./.github/workflows/platform-ci.yml"), 1)
+                self.assertIn(f"platform: {platform}\n", workflow)
+                self.assertNotIn("needs:", workflow)
+        platform_ci = workflow_text("platform-ci.yml")
+        for shared in ["strategy:", "matrix.", "fail-fast:"]:
+            with self.subTest(shared=shared):
+                self.assertNotIn(shared, platform_ci)
+        self.assertIsNone(CARGO_GATE.search(workflow_text("ci.yml")))
+        self.assertNotIn("actions: write", job_section("ci.yml", "gate"))
         for job in ["gate", "queue-report", "batch-failure"]:
             with self.subTest(job=job):
-                condition = workflow.split(f"  {job}:\n", 1)[1].split("    runs-on:", 1)[0]
+                condition = job_section("ci.yml", job).split("    runs-on:", 1)[0]
                 self.assertIn("if: ${{ always() && ", condition)
-        self.assertIn("contains(needs.*.result, 'failure')", workflow.split("  queue-report:\n", 1)[1])
+        self.assertIn("contains(needs.*.result, 'failure')", job_section("ci.yml", "queue-report"))
 
     def test_only_a_queue_run_cancels_superseded_runs_and_compiles_nothing(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        supersede = workflow.split("  supersede:\n", 1)[1].split("\n\n  #", 1)[0]
-        self.assertIn("if: github.event_name == 'merge_group'", supersede)
-        self.assertIn("run: python3 .github/scripts/cancel_superseded_queue_runs.py", supersede)
-        self.assertNotIn("rust-setup", supersede)
-        self.assertNotIn("cargo", supersede)
+        for name in ["ci.yml", "platform-ci.yml"]:
+            with self.subTest(workflow=name):
+                supersede = job_section(name, "supersede").split("\n\n  #", 1)[0]
+                self.assertIn("if: github.event_name == 'merge_group'", supersede)
+                self.assertIn("run: python3 .github/scripts/cancel_superseded_queue_runs.py", supersede)
+                self.assertNotIn("rust-setup", supersede)
+                self.assertNotIn("cargo", supersede)
 
     def test_only_a_pass_verdict_or_an_owner_override_satisfies_the_review_check(self):
         workflow = (ROOT / ".github/workflows/claude-review.yml").read_text()
@@ -970,22 +1047,23 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                 self.assertNotIn("tags:", triggers)
 
     def test_ci_runs_release_profile_builds(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        workflow = workflow_text("platform-ci.yml")
 
-        self.assertIn("merge_group:", workflow)
-        self.assertIn("cargo check --release --locked $BUILD_ARGS", workflow)
-        self.assertIn("cargo build --release --locked $BUILD_ARGS", workflow)
+        self.assertIn("cargo check --release --locked $TARGET_ARGS $BUILD_ARGS", workflow)
+        self.assertIn("cargo build --release --locked $TARGET_ARGS $BUILD_ARGS", workflow)
         self.assertIn("if: github.event_name == 'merge_group'", workflow)
         self.assertIn("RUSTFLAGS: -D warnings", workflow)
         self.assertNotIn("debug-assertions", workflow)
         self.assertIn("timeout-minutes:", workflow)
+        for platform in ["linux", "macos", "windows"]:
+            with self.subTest(platform=platform):
+                self.assertIn("  merge_group:\n", workflow_text(f"ci-{platform}.yml"))
 
     def test_ci_matches_the_release_pipeline_lockfile_strictness(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-
         lenient = [
             line.strip()
-            for line in workflow.splitlines()
+            for name in ["ci.yml", "platform-ci.yml"]
+            for line in workflow_text(name).splitlines()
             if CARGO_GATE.search(line)
             and not line.strip().startswith("#")
             and "--locked" not in line
@@ -1032,23 +1110,27 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn('"vendor/ravif/**"', codeql)
 
     def test_queue_jobs_with_write_permissions_run_scripts_from_main(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        jobs = workflow.split("\njobs:\n", 1)[1]
-        sections = re.split(r"\n(?=  [a-z][a-z-]*:\n)", jobs)
-        checked = set()
-        for section in sections:
-            name = section.strip().split(":", 1)[0]
-            if "merge_group" not in section:
-                continue
-            permissions = section.split("    permissions:\n", 1)[1].split("\n    steps:", 1)[0] if "    permissions:\n" in section else ""
-            if "write" not in permissions:
-                continue
-            checked.add(name)
-            with self.subTest(job=name):
-                checkout = section.split("actions/checkout@", 1)[1].split("\n\n", 1)[0]
-                for contract in ["ref: main", "sparse-checkout: .github/scripts", "persist-credentials: false"]:
-                    self.assertIn(contract, checkout)
-        self.assertEqual(checked, {"batch-failure", "gate", "supersede", "queue-report"})
+        cases = {
+            "ci.yml": {"batch-failure", "gate", "supersede", "queue-report"},
+            "platform-ci.yml": {"supersede", "red-report"},
+        }
+        for name, expected in cases.items():
+            jobs = workflow_text(name).split("\njobs:\n", 1)[1]
+            checked = set()
+            for section in re.split(r"\n(?=  [a-z][a-z-]*:\n)", jobs):
+                job = section.strip().split(":", 1)[0]
+                if "    permissions:\n" not in section:
+                    continue
+                permissions = section.split("    permissions:\n", 1)[1].split("\n    steps:", 1)[0]
+                if "write" not in permissions:
+                    continue
+                checked.add(job)
+                with self.subTest(workflow=name, job=job):
+                    checkout = section.split("actions/checkout@", 1)[1].split("\n\n", 1)[0]
+                    for contract in ["ref: main", "sparse-checkout: .github/scripts", "persist-credentials: false"]:
+                        self.assertIn(contract, checkout)
+            with self.subTest(workflow=name):
+                self.assertEqual(checked, expected)
 
     def test_trusted_script_checkouts_carry_the_files_the_scripts_import(self):
         for name in ("release.yml", "qol-tray-release.yml"):
@@ -1071,17 +1153,14 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         )
 
     def test_nextest_preserves_affected_scope_and_documentation_on_each_platform(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        check_job = workflow.split("  check:\n", 1)[1].split("  batch:\n", 1)[0]
+        check_job = job_section("platform-ci.yml", "check")
         test_steps = re.findall(r"      - name: Test\n(.*?)(?=\n      - name:|\Z)", check_job, re.S)
         self.assertEqual(len(test_steps), 2)
         self.assertRegex(check_job, r"tool: cargo-nextest@\d+\.\d+\.\d+")
-        install = named_step(check_job, "Install cargo-nextest", "      ")
-        self.assertIn("        if: matrix.skip != 'true'\n", install)
         for step in test_steps:
             with self.subTest(step=step.splitlines()[0]):
-                self.assertIn("TEST_ARGS: ${{ matrix.test_args }}", step)
-                self.assertIn("DOCTEST: ${{ matrix.doctest }}", step)
+                self.assertIn("TEST_ARGS: ${{ needs.plan.outputs.test }}", step)
+                self.assertIn("DOCTEST: ${{ needs.plan.outputs.doctest }}", step)
                 self.assertIn('if [ "$DOCTEST" = "true" ]; then', step)
                 self.assertIn(
                     "cargo nextest run --locked $TEST_ARGS --no-fail-fast --retries 0 --no-tests=pass --ignore-default-filter",
@@ -1091,62 +1170,36 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                 self.assertLess(step.index("cargo nextest run"), step.index("cargo test"))
 
     def test_windows_tests_run_once_in_the_check_leg(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        workflow = workflow_text("ci.yml") + workflow_text("platform-ci.yml") + workflow_text("ci-windows.yml")
 
         for loose in ["process-windows", "windows_process", "windows_dev_build", "ci-windows-sandbox"]:
             with self.subTest(loose=loose):
                 self.assertNotIn(loose, workflow)
 
-    def test_workspace_gates_run_when_any_runner_has_work(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        check = workflow.split("  check:\n", 1)[1].split("  batch:\n", 1)[0]
-
-        self.assertIn(
-            "lint_skip: ${{ steps.trust.outputs.lint_skip || steps.affected.outputs.lint_skip }}", workflow
-        )
-        self.assertIn(
-            "            skip: ${{ needs.plan.outputs.ubuntu_skip }}\n"
-            "            lint_skip: ${{ needs.plan.outputs.lint_skip }}\n",
-            check,
-        )
-        self.assertEqual(check.count("lint_skip: ${{ needs.plan.outputs.lint_skip }}"), 1)
+    def test_workspace_gates_run_on_every_change_and_wait_for_no_compile_job(self):
+        checks = job_section("ci.yml", "checks")
+        self.assertNotIn("needs:", checks)
         for name in ["Install cargo-hakari", "Workspace-hack is current", "Lockfile is current", "Format"]:
             with self.subTest(step=name):
-                self.assertIn("if: runner.os == 'Linux' && matrix.lint_skip != 'true'\n", named_step(check, name, "      "))
-        self.assertIn("if: matrix.skip != 'true'\n", named_step(check, "Clippy", "      "))
-        setup = check.split("      - uses: ./.github/actions/rust-setup\n", 1)[1].split("\n      - ", 1)[0]
-        self.assertIn("if: matrix.skip != 'true' || (runner.os == 'Linux' && matrix.lint_skip != 'true')", setup)
-        self.assertIn("lookup-only: ${{ matrix.skip == 'true' }}", setup)
+                step = named_step(checks, name, "      ").split("\n        run:", 1)[0]
+                self.assertNotIn("if:", step)
+                self.assertNotIn(f"name: {name}\n", workflow_text("platform-ci.yml"))
 
     def test_the_registry_tool_builds_only_when_the_plan_reaches_it(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        job = workflow.split("  registry-tool:\n", 1)[1].split("    runs-on:", 1)[0]
+        job = job_section("platform-ci.yml", "registry-tool").split("    runs-on:", 1)[0]
 
-        self.assertIn(
-            "registry_tool_skip: ${{ steps.trust.outputs.registry_tool_skip || steps.affected.outputs.registry_tool_skip }}",
-            workflow,
-        )
+        self.assertIn("inputs.platform == 'linux'", job)
         self.assertIn("needs.plan.outputs.registry_tool_skip != 'true' }}", job)
-        self.assertNotIn("ubuntu_skip", job)
+        self.assertNotIn("outputs.skip", job)
 
     def test_windows_lints_and_tests_the_affected_plan_like_the_other_runners(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        check = workflow.split("  check:\n", 1)[1].split("  batch:\n", 1)[0]
-        for key in ["clippy", "build", "test", "doctest", "skip"]:
-            with self.subTest(key=key):
-                self.assertIn(
-                    f"windows_{key}: ${{{{ steps.trust.outputs.windows_{key} || steps.affected.outputs.windows_{key} }}}}",
-                    workflow,
-                )
+        self.assertIn("runner: windows-latest\n", workflow_text("ci-windows.yml"))
+        check = job_section("platform-ci.yml", "check")
         for contract in [
-            "          - os: windows-latest\n",
-            "clippy_args: ${{ needs.plan.outputs.windows_clippy }}",
-            "build_args: ${{ needs.plan.outputs.windows_build }}",
-            "test_args: ${{ needs.plan.outputs.windows_test }}",
-            "doctest: ${{ needs.plan.outputs.windows_doctest }}",
-            "skip: ${{ needs.plan.outputs.windows_skip }}",
+            "CLIPPY_ARGS: ${{ needs.plan.outputs.clippy }}",
+            "TEST_ARGS: ${{ needs.plan.outputs.test }}",
             "    defaults:\n      run:\n        shell: bash\n",
-            "if: runner.os != 'Linux' && matrix.skip != 'true'\n",
+            "if: runner.os != 'Linux'\n",
             "cargo clippy --locked --keep-going $CLIPPY_ARGS -- -D warnings",
         ]:
             with self.subTest(contract=contract):
@@ -1161,18 +1214,15 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "          - os: macos-26-intel\n            plan: macos\n",
             "    timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 180 || 90 }}\n",
             "    defaults:\n      run:\n        shell: bash\n",
-            "          cargo build --release --locked $BUILD_ARGS\n",
+            "          cargo build --release --locked $TARGET_ARGS $BUILD_ARGS\n",
         ]:
             with self.subTest(contract=contract):
                 self.assertIn(contract, warm)
 
     def test_the_intel_macos_test_job_has_time_to_compile_without_a_build_cache(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        check = workflow.split("  check:\n", 1)[1].split("  batch:\n", 1)[0]
         self.assertIn(
-            "timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 45 || "
-            "matrix.os == 'macos-26-intel' && 150 || 75 }}",
-            check,
+            "timeout-minutes: ${{ inputs.platform == 'linux' && 45 || inputs.platform == 'macos' && 150 || 75 }}",
+            job_section("platform-ci.yml", "check"),
         )
 
     def test_tray_release_ships_the_windows_executable_and_installer_bundle(self):
@@ -1198,15 +1248,13 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn('format!("qol-tray-windows-{}.exe", std::env::consts::ARCH)', updater)
 
     def test_merge_queue_builds_windows_release_binaries(self):
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        build = workflow.split("  release-build:\n", 1)[1].split("  registry-tool:\n", 1)[0]
+        build = job_section("platform-ci.yml", "release-build")
 
-        self.assertNotIn("windows_apps", workflow)
+        self.assertNotIn("windows_apps", workflow_text("platform-ci.yml"))
+        self.assertIn("runner: windows-latest\n", workflow_text("ci-windows.yml"))
         for contract in [
-            "          - os: windows-latest\n"
-            "            build_args: ${{ needs.batch.outputs.windows_build }}\n"
-            "            skip: ${{ needs.batch.outputs.windows_skip }}\n",
-            "timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 45 || 75 }}",
+            "BUILD_ARGS: ${{ needs.batch.outputs.build }}",
+            "timeout-minutes: ${{ inputs.platform == 'linux' && 45 || 75 }}",
             "    defaults:\n      run:\n        shell: bash\n",
         ]:
             with self.subTest(contract=contract):
@@ -1214,7 +1262,8 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
     def test_windows_builds_link_the_c_runtime_statically(self):
         for name in [
-            "ci.yml",
+            "platform-ci.yml",
+            "live-test.yml",
             "build-cache.yml",
             "release.yml",
             "plugin-version.yml",
@@ -1379,7 +1428,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "release.yml": ("  registry:\n", "  index:\n"),
             "plugin-index.yml": ("  build:\n", "  sign:\n"),
             "plugin-registry-backfill.yml": ("  backfill:\n", "  index:\n"),
-            "ci.yml": ("  registry-tool:\n", "  gate:\n"),
+            "platform-ci.yml": ("  registry-tool:\n", "  supersede:\n"),
         }
         for name, (begin, finish) in jobs.items():
             with self.subTest(workflow=name):

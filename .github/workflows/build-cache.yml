@@ -6,7 +6,7 @@ name: build cache
 # evicted entry, leaves every later run compiling each third-party crate
 # (17 minutes for the macOS queue build). It runs the compilations lint + test
 # and the release build restore, once per cache key, and stays out of the tests
-# workflow so Versioning never waits for it.
+# workflows so Versioning never waits for it.
 
 on:
   push:
@@ -27,8 +27,9 @@ jobs:
   warm:
     name: warm build cache (${{ matrix.os }})
     if: github.ref == 'refs/heads/main'
-    # Must equal the tests workflow's RUSTFLAGS: they are part of the cache key.
+    # Must equal the platform workflows' RUSTFLAGS: they are part of the cache key.
     env:
+      ON_OWN_MACHINE: ${{ matrix.os == 'ubuntu-24.04' && vars.RUNNER != '' && !startsWith(vars.RUNNER, 'ubuntu-') }}
       RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && '-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && '-C linker=rust-lld -C target-feature=+crt-static' || '' }}${{ matrix.os == 'macos-26-intel' && '-C link-arg=-Wl,-adhoc_codesign' || '' }}
     timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 180 || 90 }}
     defaults:
@@ -51,6 +52,7 @@ jobs:
           persist-credentials: false
 
       - name: Check for a complete build cache
+        if: env.ON_OWN_MACHINE != 'true'
         uses: ./.github/actions/rust-setup
         id: rust_setup
         with:
@@ -59,7 +61,7 @@ jobs:
           lookup-only: "true"
 
       - name: Restore cache and prepare the build
-        if: steps.rust_setup.outputs.build-cache-hit != 'true'
+        if: env.ON_OWN_MACHINE != 'true' && steps.rust_setup.outputs.build-cache-hit != 'true'
         uses: ./.github/actions/rust-setup
         with:
           cache-key: ci-${{ matrix.os }}
@@ -67,32 +69,33 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: python
-        if: steps.rust_setup.outputs.build-cache-hit != 'true'
+        if: env.ON_OWN_MACHINE != 'true' && steps.rust_setup.outputs.build-cache-hit != 'true'
         with:
           python-version: "3.12"
           update-environment: false
 
       - name: Workspace arguments
         id: workspace
-        if: steps.rust_setup.outputs.build-cache-hit != 'true'
+        if: env.ON_OWN_MACHINE != 'true' && steps.rust_setup.outputs.build-cache-hit != 'true'
         env:
           BASE_SHA: ""
         run: '"${{ steps.python.outputs.python-path }}" .github/scripts/affected_crates.py'
 
       - name: Install cargo-nextest
-        if: steps.rust_setup.outputs.build-cache-hit != 'true'
+        if: env.ON_OWN_MACHINE != 'true' && steps.rust_setup.outputs.build-cache-hit != 'true'
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02
         with:
           tool: cargo-nextest@0.9.143
 
       - name: Compile what lint + test and the release build restore
-        if: steps.rust_setup.outputs.build-cache-hit != 'true'
+        if: env.ON_OWN_MACHINE != 'true' && steps.rust_setup.outputs.build-cache-hit != 'true'
         env:
           CLIPPY_ARGS: ${{ steps.workspace.outputs[format('{0}_clippy', matrix.plan)] }}
           BUILD_ARGS: ${{ steps.workspace.outputs[format('{0}_build', matrix.plan)] }}
           TEST_ARGS: ${{ steps.workspace.outputs[format('{0}_test', matrix.plan)] }}
+          TARGET_ARGS: ${{ matrix.os == 'ubuntu-24.04' && '--target x86_64-unknown-linux-gnu' || '' }}
         run: |
           cargo clippy --locked --keep-going $CLIPPY_ARGS -- -D warnings
-          cargo check --release --locked $BUILD_ARGS
-          cargo build --release --locked $BUILD_ARGS
+          cargo check --release --locked $TARGET_ARGS $BUILD_ARGS
+          cargo build --release --locked $TARGET_ARGS $BUILD_ARGS
           cargo nextest run --locked $TEST_ARGS --no-run

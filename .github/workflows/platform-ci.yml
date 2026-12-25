@@ -1,0 +1,439 @@
+name: platform
+
+# One platform's plan, tests and release build. ci-linux.yml, ci-macos.yml and
+# ci-windows.yml each call it, so every platform has a run of its own that can
+# be cancelled and rerun without touching another. The merge gate in ci.yml
+# reads the three runs.
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
+      runner:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    name: plan
+    if: "${{ !startsWith(github.event.head_commit.message, 'chore(plugins): bump plugin versions') }}"
+    runs-on: ubuntu-24.04
+    # A push waits here for the merge queue run of the same commit.
+    timeout-minutes: ${{ github.event_name == 'push' && 200 || 15 }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      reused: ${{ steps.verdict.outputs.reused }}
+      trusted: ${{ steps.trust.outputs.trusted }}
+      own_machine: ${{ steps.machine.outputs.own_machine }}
+      clippy: ${{ steps.pick.outputs.clippy }}
+      build: ${{ steps.pick.outputs.build }}
+      test: ${{ steps.pick.outputs.test }}
+      doctest: ${{ steps.pick.outputs.doctest }}
+      skip: ${{ steps.pick.outputs.skip }}
+      tray_dev: ${{ steps.pick.outputs.tray_dev }}
+      registry_tool_skip: ${{ steps.pick.outputs.registry_tool_skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Choose the machine that compiles
+        id: machine
+        if: inputs.platform == 'linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/own_machine.py
+
+      - name: Reuse a verdict this workflow already reached
+        id: verdict
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/platforms.py reuse
+
+      - name: The merge queue already tested this commit
+        if: steps.verdict.outputs.reused == 'true'
+        run: echo "the merge queue run of this platform passed on this commit"
+
+      # A pull request run is a merge commit, so the diff against its first
+      # parent is the pull request's own change, on the main commit the next
+      # step records as tested. The event's base sha stays at main as it was
+      # when the pull request opened, so a diff against it also planned
+      # everything that merged since: 10 of 83 runs in five days built up to 48
+      # crates, one of them the whole workspace, where their own change reached
+      # 1 to 3. A run with no first parent to read plans the whole workspace.
+      - name: Compute affected crates
+        if: github.event_name != 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          QOL_AFFECTED_OUTPUT: ${{ runner.temp }}/affected.json
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            BASE_SHA="$(git rev-parse --verify --quiet HEAD^1 || true)"
+          fi
+          python3 .github/scripts/affected_crates.py
+
+      - name: Record what this run tests
+        if: github.event_name == 'pull_request'
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 .github/scripts/queue_trust.py record "$PR_HEAD_SHA" "$(git rev-parse HEAD^1)" \
+            "$RUNNER_TEMP/affected.json" "$RUNNER_TEMP/tested-base/tested-base.json"
+
+      - name: Upload the tested base
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-base
+          path: ${{ runner.temp }}/tested-base/tested-base.json
+          retention-days: 7
+          overwrite: true
+
+      - name: Trust the pull request run
+        id: trust
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.sha }}
+          PLATFORM: ${{ inputs.platform }}
+          QOL_AFFECTED_OUTPUT: ${{ runner.temp }}/affected.json
+        run: python3 .github/scripts/queue_trust.py "$PLATFORM"
+
+      - name: Pick this platform's part of the plan
+        id: pick
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          QOL_AFFECTED_OUTPUT: ${{ runner.temp }}/affected.json
+        run: python3 .github/scripts/platforms.py pick "$PLATFORM"
+
+      - name: Pull request results cover this entry
+        if: steps.trust.outputs.trusted == 'true'
+        run: echo "nothing that landed since the pull request run reaches its crates"
+
+      - name: This platform has work
+        if: steps.pick.outputs.has_work == 'true' || (steps.trust.outputs.trusted == 'true' && steps.trust.outputs.tested == 'true')
+        run: echo "the change reaches crates of this platform"
+
+  check:
+    name: lint + test
+    needs: plan
+    # A run that reuses a verdict has nothing left to lint or test. The version
+    # bump push skips the plan, and a skipped ancestor skips every job below it
+    # unless the job tests plan's result itself.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.reused != 'true' && needs.plan.outputs.trusted != 'true' && needs.plan.outputs.skip != 'true' }}
+    # RUSTFLAGS env overrides the repo's [target.*] rustflags, so the lld
+    # link-arg must be restated here (linux-only: -fuse-ld=lld is invalid on macOS).
+    # Windows links with the toolchain's rust-lld in CI only; link.exe spent
+    # most of the test compile linking 161 test binaries. Release builds in
+    # plugin-version.yml keep link.exe, so they are the first link.exe link.
+    env:
+      RUSTFLAGS: -D warnings ${{ inputs.platform == 'linux' && '-C link-arg=-fuse-ld=lld' || inputs.platform == 'windows' && '-C linker=rust-lld -C target-feature=+crt-static' || '' }}${{ inputs.platform == 'macos' && '-C link-arg=-Wl,-adhoc_codesign' || '' }}
+    runs-on: ${{ needs.plan.outputs.own_machine == 'true' && vars.RUNNER != '' && !startsWith(vars.RUNNER, 'ubuntu-') && vars.RUNNER || inputs.runner }}
+    timeout-minutes: ${{ inputs.platform == 'linux' && 45 || inputs.platform == 'macos' && 150 || 75 }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: ci-${{ inputs.runner }}
+          save-cache: "false"
+          components: clippy
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02
+        with:
+          tool: cargo-nextest@0.9.143
+
+      - name: Clippy
+        env:
+          CLIPPY_ARGS: ${{ needs.plan.outputs.clippy }}
+        run: cargo clippy --locked --keep-going $CLIPPY_ARGS -- -D warnings
+
+      - name: Clippy qol-tray with the dev and sandbox features
+        if: runner.os == 'Linux' && needs.plan.outputs.tray_dev == 'true'
+        run: cargo clippy --locked --keep-going -p qol-tray --all-targets --features qol-tray/dev,qol-tray/sandbox -- -D warnings
+
+      # A pull request run builds no release binaries, so this check is its
+      # proof that the release profile compiles. Only the build cache workflow
+      # saves the cache, and it runs the same check, so this one starts warm.
+      - name: Release profile check
+        if: github.event_name == 'pull_request'
+        env:
+          BUILD_ARGS: ${{ needs.plan.outputs.build }}
+          TARGET_ARGS: ${{ inputs.platform == 'linux' && '--target x86_64-unknown-linux-gnu' || '' }}
+        run: cargo check --release --locked $TARGET_ARGS $BUILD_ARGS
+
+      - name: Test
+        if: runner.os == 'Linux'
+        env:
+          TEST_ARGS: ${{ needs.plan.outputs.test }}
+          DOCTEST: ${{ needs.plan.outputs.doctest }}
+          TRAY_DEV: ${{ needs.plan.outputs.tray_dev }}
+        run: |
+          elevate=(sudo)
+          if [[ "${RUNNER_ENVIRONMENT:-}" == self-hosted ]]; then
+            elevate=()
+          fi
+          cgroup_mount=/sys/fs/cgroup
+          [[ $(stat -fc '%T' "$cgroup_mount") == cgroup2fs ]] || {
+            echo '::error::qol-process tests require unified cgroup v2'
+            exit 1
+          }
+          cgroup_path=$(awk -F: '$1 == "0" { print $3; exit }' /proc/self/cgroup)
+          [[ -n "$cgroup_path" ]] || {
+            echo '::error::current cgroup v2 path is unavailable'
+            exit 1
+          }
+          cgroup_origin="$cgroup_mount$cgroup_path"
+          cgroup_root="$cgroup_origin/qol-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}-$$"
+          journal_root="$RUNNER_TEMP/qol-process-cgroups-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_JOB}-$$"
+          mkdir -m 700 "$journal_root"
+          cleanup_cgroup() {
+            status=$?
+            trap - EXIT
+            set +e
+            printf '%s\n' "$$" | "${elevate[@]}" tee "$cgroup_origin/cgroup.procs" >/dev/null
+            restored=$?
+            killed=0
+            removed=0
+            journal_removed=0
+            if ((restored == 0)); then
+              printf '1\n' | "${elevate[@]}" tee "$cgroup_root/cgroup.kill" >/dev/null
+              killed=$?
+              if ((killed == 0)); then
+                for _ in {1..100}; do
+                  grep -q '^populated 0$' "$cgroup_root/cgroup.events" && break
+                  sleep 0.05
+                done
+              fi
+              while IFS= read -r cgroup; do
+                "${elevate[@]}" rmdir "$cgroup" || removed=1
+              done < <("${elevate[@]}" find "$cgroup_root" -depth -type d -print)
+              "${elevate[@]}" test ! -d "$cgroup_root" || removed=1
+              if ((killed == 0 && removed == 0)); then
+                python3 .github/scripts/cleanup_cgroup_journal.py "$journal_root" "$cgroup_root" || journal_removed=1
+              fi
+            fi
+            if ((status == 0 && (restored != 0 || killed != 0 || removed != 0 || journal_removed != 0))); then
+              status=1
+            fi
+            exit "$status"
+          }
+          trap cleanup_cgroup EXIT
+          "${elevate[@]}" mkdir "$cgroup_root"
+          "${elevate[@]}" chown "$(id -u):$(id -g)" \
+            "$cgroup_root" \
+            "$cgroup_root/cgroup.procs" \
+            "$cgroup_root/cgroup.subtree_control" \
+            "$cgroup_root/cgroup.threads"
+          printf '%s\n' "$$" | "${elevate[@]}" tee "$cgroup_root/cgroup.procs" >/dev/null
+          export QOL_PROCESS_CGROUP_ROOT="$cgroup_root"
+          export QOL_PROCESS_CGROUP_JOURNAL_ROOT="$journal_root"
+          cargo nextest run --locked $TEST_ARGS --no-fail-fast --retries 0 --no-tests=pass --ignore-default-filter
+          if [ "$TRAY_DEV" = "true" ]; then
+            cargo nextest run --locked -p qol-tray --features qol-tray/dev --no-fail-fast --retries 0 --no-tests=pass --ignore-default-filter
+          fi
+          if [ "$DOCTEST" = "true" ]; then
+            cargo test --locked $TEST_ARGS --doc
+          fi
+
+      - name: Test
+        if: runner.os != 'Linux'
+        env:
+          TEST_ARGS: ${{ needs.plan.outputs.test }}
+          DOCTEST: ${{ needs.plan.outputs.doctest }}
+        run: |
+          cargo nextest run --locked $TEST_ARGS --no-fail-fast --retries 0 --no-tests=pass --ignore-default-filter
+          if [ "$DOCTEST" = "true" ]; then
+            cargo test --locked $TEST_ARGS --doc
+          fi
+
+  # Only the tail of the merge queue, the last entry GitHub is building, runs
+  # the release build. Its queue commit holds every entry ahead of it, so the
+  # build plans against main rather than the entry ahead, whose commit is this
+  # run's merge_group base. queue_batch.py explains the rest of the batch.
+  batch:
+    name: batch
+    needs: plan
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      role: ${{ steps.role.outputs.role }}
+      build: ${{ steps.pick.outputs.build }}
+      skip: ${{ steps.pick.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Find this entry in the merge queue
+        id: role
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/queue_batch.py role
+
+      - name: Plan the batch release build against main
+        if: steps.role.outputs.role == 'tail'
+        env:
+          TRUSTED: ${{ needs.plan.outputs.trusted }}
+          AHEAD_SHA: ${{ github.event.merge_group.base_sha }}
+          QOL_AFFECTED_OUTPUT: ${{ runner.temp }}/affected.json
+        run: |
+          head="$GITHUB_SHA"
+          if [[ "$TRUSTED" == true ]]; then
+            head="$AHEAD_SHA"
+          fi
+          BASE_SHA="$(git merge-base origin/main HEAD)" HEAD_SHA="$head" python3 .github/scripts/affected_crates.py
+
+      - name: Pick this platform's part of the batch plan
+        id: pick
+        if: steps.role.outputs.role == 'tail'
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          QOL_AFFECTED_OUTPUT: ${{ runner.temp }}/affected.json
+        run: python3 .github/scripts/platforms.py pick "$PLATFORM"
+
+      - name: This platform has nothing to release
+        if: steps.role.outputs.role == 'tail' && steps.pick.outputs.skip == 'true'
+        run: echo "the batch reaches no release crate of this platform"
+
+  # Pull requests only check the release profile. The queue's tail builds it
+  # here beside lint + test, so the build no longer waits behind clippy and the
+  # tests. A push to main never runs it: the build cache workflow already
+  # compiles the release build there, and a second job saving the same cache
+  # key would drop one job's artifacts.
+  release-build:
+    name: release build
+    needs: [plan, batch]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.batch.result == 'success' && needs.batch.outputs.role == 'tail' && needs.batch.outputs.skip != 'true' }}
+    env:
+      RUSTFLAGS: -D warnings ${{ inputs.platform == 'linux' && '-C link-arg=-fuse-ld=lld' || inputs.platform == 'windows' && '-C linker=rust-lld -C target-feature=+crt-static' || '' }}${{ inputs.platform == 'macos' && '-C link-arg=-Wl,-adhoc_codesign' || '' }}
+    runs-on: ${{ needs.plan.outputs.own_machine == 'true' && vars.RUNNER != '' && !startsWith(vars.RUNNER, 'ubuntu-') && vars.RUNNER || inputs.runner }}
+    timeout-minutes: ${{ inputs.platform == 'linux' && 45 || 75 }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: ci-${{ inputs.runner }}
+
+      - name: Release profile build
+        env:
+          BUILD_ARGS: ${{ needs.batch.outputs.build }}
+          TARGET_ARGS: ${{ inputs.platform == 'linux' && '--target x86_64-unknown-linux-gnu' || '' }}
+        run: cargo build --release --locked $TARGET_ARGS $BUILD_ARGS
+
+  # Every publish job builds the registry tool after merge, on a runner without
+  # the Linux system libraries the jobs above install. Building it the same way
+  # here fails a change that pulls a system library into the tool before it can
+  # stop every release. It stays on GitHub's machine for that reason: the own
+  # machine has the libraries.
+  registry-tool:
+    name: registry tool build
+    needs: plan
+    if: ${{ !cancelled() && inputs.platform == 'linux' && needs.plan.result == 'success' && needs.plan.outputs.reused != 'true' && needs.plan.outputs.trusted != 'true' && needs.plan.outputs.registry_tool_skip != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=lld
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: plugin-registry
+          system-dependencies: "false"
+
+      - name: Build registry tool
+        run: cargo build --locked -p qol-plugin-registry
+
+  # A push to main rebuilds every waiting queue group on a new ref, and the
+  # concurrency group, keyed on the run id, never cancels the run on the old ref.
+  # The run that replaces it cancels it, so its runners go to the run that counts.
+  supersede:
+    name: Cancel superseded queue runs
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Cancel older runs for this pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        run: python3 .github/scripts/cancel_superseded_queue_runs.py
+
+  # The other platforms go on merging when one breaks on main, so each one says
+  # so for itself in one issue. This job runs main's scripts and compiles
+  # nothing.
+  red-report:
+    name: Report this platform on main
+    needs: [plan, check, registry-tool]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.plan.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Open or close the report of this platform
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ inputs.platform }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          REGISTRY_RESULT: ${{ needs.registry-tool.result }}
+          REUSED: ${{ needs.plan.outputs.reused }}
+        run: python3 .github/scripts/red_report.py

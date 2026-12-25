@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import linux_compat
+import platforms
 import plugin_matrix
 import plugin_version
 from unstarted_jobs import failed_and_ran
@@ -27,36 +29,17 @@ PACKAGE_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 TARGET_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 ATTESTATION_PREFIX = "qol/release-candidate"
 HOST_ID = "qol-tray"
-CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 CANDIDATE_WORKFLOW_PATH = ".github/workflows/plugin-version.yml"
 CANDIDATE_EVENTS = {"workflow_run", "workflow_dispatch"}
 ATTESTATION_CREATOR = "github-actions[bot]"
-PLAN_CI_JOB = "Plan affected crates"
-CHECK_CI_JOB_PREFIX = "lint + test ("
-REQUIRED_CI_JOBS = {
-    PLAN_CI_JOB,
-    "lint + test (ubuntu-24.04)",
-    "lint + test (macos-26-intel)",
-    "lint + test (windows-latest)",
-}
 HOST_BUILD_KINDS = ("qol-tray-linux", "qol-tray-macos", "qol-tray-windows")
-QUEUE_BUILD_CI_JOBS = {
-    PLAN_CI_JOB,
-    "release build (ubuntu-24.04)",
-    "release build (macos-26-intel)",
-    "release build (windows-latest)",
-}
-JOBS_BEFORE_THE_INTEL_MACOS_RUNNER = {
-    "lint + test (macos-latest)": "lint + test (macos-26-intel)",
-    "release build (macos-latest)": "release build (macos-26-intel)",
-}
-BATCH_CI_JOB = "batch role"
-TRUSTED_PLAN_STEP = "Pull request results cover this entry"
+SOURCE_WORKFLOWS = (platforms.CORE_WORKFLOW, *platforms.WORKFLOWS.values())
 BATCH_BUILD_CHECK = "batch release build"
 TAG_JOB = "Attest, tag, and dispatch"
 MAX_RERUNS = 2
 GPUI_FONT_LICENSE = "libs/gpui/assets/fonts/OFL.txt"
 UPLOAD_SLOTS = 32
+LINUX_TARGET = "x86_64-unknown-linux-gnu"
 
 
 @dataclass(frozen=True)
@@ -217,47 +200,38 @@ def successful_ci_run(runs: list[dict], sha: str) -> dict:
     return max(matches, key=lambda run: run.get("run_started_at", ""))
 
 
-def require_source_ci(
-    sha: str,
-    runs: list[dict],
-    jobs: list[dict],
-    required: set[str] = REQUIRED_CI_JOBS,
-) -> dict:
-    run = successful_ci_run(runs, sha)
-    conclusions = {
-        JOBS_BEFORE_THE_INTEL_MACOS_RUNNER.get(job.get("name"), job.get("name")): job.get("conclusion")
-        for job in jobs
-    }
-    missing = sorted(
-        name for name in required if conclusions.get(name) != "success"
-    )
-    if missing:
-        raise RuntimeError(
-            f"CI run {run.get('id')} lacks successful jobs: {', '.join(missing)}"
-        )
-    return run
-
-
-def reused_queue_verdict(jobs: list[dict]) -> bool:
-    conclusions = {job.get("name"): job.get("conclusion") for job in jobs}
-    checks = [
-        conclusion
-        for name, conclusion in conclusions.items()
-        if str(name).startswith(CHECK_CI_JOB_PREFIX)
+def require_green_runs(runs: dict[str, dict], sha: str) -> None:
+    keys = ("core", *platforms.PLATFORMS)
+    missing = [
+        path
+        for key, path in zip(keys, SOURCE_WORKFLOWS)
+        if (runs.get(key) or {}).get("head_sha") != sha or runs[key].get("conclusion") != "success"
     ]
-    return (
-        conclusions.get(PLAN_CI_JOB) == "success"
-        and bool(checks)
-        and all(conclusion == "skipped" for conclusion in checks)
-    )
+    if missing:
+        raise RuntimeError(f"CI has not succeeded for {sha} in: {', '.join(missing)}")
 
 
-def trusted_queue_plan(jobs: list[dict]) -> bool:
-    plan = next((job for job in jobs if job.get("name") == PLAN_CI_JOB), {})
-    return any(
-        step.get("name") == TRUSTED_PLAN_STEP and step.get("conclusion") == "success"
-        for step in plan.get("steps") or []
-    )
+def job_facts(jobs: list[dict], platform: str) -> tuple[dict | None, bool, dict[str, str]]:
+    named = {job.get("name"): job for job in jobs}
+    plan = named.get(platforms.job_name(platform, platforms.PLAN_JOB)) or {}
+    check = named.get(platforms.job_name(platform, platforms.CHECK_JOB)) or {}
+    steps = {step.get("name"): step.get("conclusion") for step in plan.get("steps") or []}
+    planned = plan.get("conclusion") == "success" and platforms.WORK_STEP in steps
+    return (plan if planned else None), check.get("conclusion") == "success", steps
+
+
+def tested_or_without_work(jobs: list[dict], platform: str) -> bool:
+    plan, checked, steps = job_facts(jobs, platform)
+    if checked:
+        return True
+    if plan is None:
+        return False
+    return steps[platforms.WORK_STEP] != "success" or steps.get(platforms.TRUSTED_STEP) == "success"
+
+
+def reused_queue_verdict(jobs: list[dict], platform: str) -> bool:
+    plan, checked, steps = job_facts(jobs, platform)
+    return plan is not None and not checked and steps.get(platforms.REUSED_STEP) == "success"
 
 
 def latest_attestation(tag: ReleaseTag, statuses: list[dict]) -> dict | None:
@@ -343,9 +317,9 @@ def build_commands(
     ]
     if kind == "qol-tray-linux":
         return [
-            ["cargo", "deb", "-p", "qol-tray", "--locked"],
+            ["cargo", "deb", "-p", "qol-tray", "--locked", "--target", LINUX_TARGET],
             verify,
-            [sys.executable, ".github/scripts/linux_compat.py", "--package", "qol-tray"],
+            [sys.executable, ".github/scripts/linux_compat.py", "--package", "qol-tray", "--target", LINUX_TARGET],
         ]
     if kind == "qol-tray-macos":
         return [
@@ -478,23 +452,8 @@ def gh_paginated_list(args: list[str]) -> list[dict]:
     return [item for page in pages for item in page]
 
 
-def completed_ci_runs(repo: str, sha: str, event: str = "push") -> list[dict]:
-    payload = gh_json(
-        [
-            "--method",
-            "GET",
-            f"/repos/{repo}/actions/workflows/ci.yml/runs",
-            "-f",
-            f"head_sha={sha}",
-            "-f",
-            f"event={event}",
-            "-f",
-            "status=completed",
-            "-f",
-            "per_page=20",
-        ]
-    )
-    return list(payload.get("workflow_runs", []))
+def source_runs(repo: str, sha: str, event: str = "push") -> dict[str, dict]:
+    return platforms.newest_per_workflow(platforms.head_runs(repo, sha, event, gh_json))
 
 
 def ci_run_jobs(repo: str, run_id: int) -> list[dict]:
@@ -524,7 +483,6 @@ def exact_ci_run(repo: str, run_id: int) -> dict:
 def require_triggered_provenance(run: dict, run_id: int, sha: str) -> None:
     expected = {
         "id": run_id,
-        "path": CI_WORKFLOW_PATH,
         "event": "push",
         "status": "completed",
         "head_sha": sha,
@@ -535,6 +493,8 @@ def require_triggered_provenance(run: dict, run_id: int, sha: str) -> None:
         for name, value in expected.items()
         if run.get(name) != value
     ]
+    if platforms.run_path(run) not in SOURCE_WORKFLOWS:
+        mismatches.append(f"path={run.get('path')!r}")
     if mismatches:
         raise RuntimeError(
             f"triggering CI run {run_id} has invalid provenance: "
@@ -542,36 +502,16 @@ def require_triggered_provenance(run: dict, run_id: int, sha: str) -> None:
         )
 
 
-def queue_ci_evidence(repo: str, sha: str, landed_run: dict) -> dict:
-    runs = completed_ci_runs(repo, sha, "merge_group")
+def queue_ci_evidence(repo: str, sha: str, platform: str) -> None:
+    runs = [run for key, run in source_runs(repo, sha, "merge_group").items() if key == platform]
     try:
         run = successful_ci_run(runs, sha)
     except RuntimeError as error:
         raise RuntimeError(
-            f"CI run {landed_run.get('id')} reused a merge queue verdict, "
-            f"but the merge queue {error}"
+            f"the {platform} push run reused a merge queue verdict, but the merge queue {error}"
         ) from error
-    jobs = ci_run_jobs(repo, run["id"])
-    reused = reused_queue_verdict(jobs)
-    batched = any(job.get("name") == BATCH_CI_JOB for job in jobs)
-    if reused and batched and not trusted_queue_plan(jobs):
-        raise RuntimeError(
-            f"merge queue run {run.get('id')} skipped its checks without "
-            f"trusting a pull request run"
-        )
-    if not reused:
-        required = REQUIRED_CI_JOBS
-    elif batched:
-        required = {PLAN_CI_JOB, BATCH_CI_JOB}
-    else:
-        required = QUEUE_BUILD_CI_JOBS
-    evidence = require_source_ci(sha, runs, jobs, required)
-    if batched and not batch_release_built(repo, sha):
-        raise RuntimeError(
-            f"merge queue run {run.get('id')} passed, but no batch release "
-            f"build covered {sha}"
-        )
-    return evidence
+    if not tested_or_without_work(ci_run_jobs(repo, run["id"]), platform):
+        raise RuntimeError(f"merge queue run {run.get('id')} did not test {platform}")
 
 
 def batch_release_built(repo: str, sha: str) -> bool:
@@ -592,10 +532,23 @@ def batch_release_built(repo: str, sha: str) -> bool:
     )
 
 
-def settled_ci(repo: str, sha: str, runs: list[dict], jobs: list[dict]) -> dict:
-    if reused_queue_verdict(jobs):
-        return queue_ci_evidence(repo, sha, successful_ci_run(runs, sha))
-    return require_source_ci(sha, runs, jobs)
+def settled_ci(repo: str, sha: str, runs: dict[str, dict]) -> dict:
+    require_green_runs(runs, sha)
+    reused = []
+    for platform in platforms.PLATFORMS:
+        jobs = ci_run_jobs(repo, runs[platform]["id"])
+        if reused_queue_verdict(jobs, platform):
+            queue_ci_evidence(repo, sha, platform)
+            reused.append(platform)
+        elif not tested_or_without_work(jobs, platform):
+            raise RuntimeError(f"CI run {runs[platform].get('id')} did not test {platform}")
+    if reused and not batch_release_built(repo, sha):
+        raise RuntimeError(f"the merge queue passed, but no batch release build covered {sha}")
+    return runs["core"]
+
+
+def every_run_skipped(runs: dict[str, dict]) -> bool:
+    return all(run.get("conclusion") == "skipped" for run in runs.values())
 
 
 def source_ci_evidence(
@@ -604,27 +557,19 @@ def source_ci_evidence(
     if run_id is not None:
         run = exact_ci_run(repo, run_id)
         require_triggered_provenance(run, run_id, sha)
-        evidence = settled_ci(repo, sha, [run], ci_run_jobs(repo, run_id))
+        evidence = settled_ci(repo, sha, source_runs(repo, sha))
         return {**evidence, "source_sha": sha, "ci_sha": sha}
     ci_sha = sha
-    # A version bump commit's own push run skips every job, so it is no evidence.
-    runs = [
-        run for run in completed_ci_runs(repo, ci_sha) if run.get("conclusion") != "skipped"
-    ]
-    try:
-        run = successful_ci_run(runs, ci_sha)
-    except RuntimeError as exact_error:
-        if runs:
-            raise
+    runs = source_runs(repo, ci_sha)
+    if every_run_skipped(runs):
         try:
             ci_sha = plugin_version.verified_version_bump_parent(root, sha)
         except RuntimeError as bump_error:
             raise RuntimeError(
-                f"{exact_error}; parent CI fallback refused: {bump_error}"
-            ) from exact_error
-        runs = completed_ci_runs(repo, ci_sha)
-        run = successful_ci_run(runs, ci_sha)
-    evidence = settled_ci(repo, ci_sha, runs, ci_run_jobs(repo, run["id"]))
+                f"CI has not succeeded for {sha}; parent CI fallback refused: {bump_error}"
+            ) from bump_error
+        runs = source_runs(repo, ci_sha)
+    evidence = settled_ci(repo, ci_sha, runs)
     return {**evidence, "source_sha": sha, "ci_sha": ci_sha}
 
 
@@ -635,13 +580,16 @@ def source_ci_evidence(
 # a version bump commit, or it failed CI, and the Versioning run of the next
 # commit that passes CI releases what is left.
 def newest_source(repo: str, sha: str, run_id: int | None, head: str) -> dict:
-    if head == sha:
+    runs = source_runs(repo, head)
+    if head == sha and every_run_skipped(runs):
         return {"sha": sha, "run_id": run_id, "superseded": False}
     try:
-        run = successful_ci_run(completed_ci_runs(repo, head), head)
+        require_green_runs(runs, head)
     except RuntimeError:
         return {"sha": sha, "run_id": run_id, "superseded": True}
-    return {"sha": head, "run_id": run["id"], "superseded": False}
+    if head == sha:
+        return {"sha": sha, "run_id": run_id, "superseded": False}
+    return {"sha": head, "run_id": runs["core"]["id"], "superseded": False}
 
 
 def commit_statuses(repo: str, sha: str) -> list[dict]:
@@ -821,7 +769,7 @@ def uses_gpui(root: Path, package: str, target: str) -> bool:
 def stage_plugin_files(root: Path, plugin: dict, target: str, dist_dir: Path) -> Path:
     files = dist_dir / plugin["tag"]
     files.mkdir(parents=True, exist_ok=True)
-    binary = root / "target" / target / "release" / f"{plugin['bin_name']}{plugin['ext']}"
+    binary = linux_compat.target_dir(root) / target / "release" / f"{plugin['bin_name']}{plugin['ext']}"
     shutil.copy(binary, files / f"{plugin['artifact_name']}{plugin['ext']}")
     if uses_gpui(root, plugin["package"], target):
         shutil.copy(root / GPUI_FONT_LICENSE, files / "IBM-Plex-OFL.txt")
@@ -930,7 +878,12 @@ def newest_source_command(args: argparse.Namespace) -> None:
             "superseded": source["superseded"],
         },
     )
-    if source["superseded"]:
+    if source["superseded"] and sha == head:
+        print(
+            f"::notice::{sha} has not passed CI on every platform yet, or failed it; "
+            "the run that finishes last releases it"
+        )
+    elif source["superseded"]:
         print(
             f"::notice::main moved past {sha} to {head}, which has no successful CI run; "
             "the Versioning run of the next commit that passes CI releases what is left"

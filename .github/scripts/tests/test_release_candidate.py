@@ -280,484 +280,231 @@ class ReleaseFilesTests(unittest.TestCase):
         )
 
 
+SOURCE_PATHS = dict(zip(("core", *rc.platforms.PLATFORMS), rc.SOURCE_WORKFLOWS))
+
+
+def source_run(key: str, sha: str, run_id: int, conclusion: str | None = "success", **changes) -> dict:
+    return {
+        "id": run_id,
+        "path": SOURCE_PATHS[key],
+        "event": "push",
+        "status": "completed",
+        "head_sha": sha,
+        "conclusion": conclusion,
+        "html_url": f"https://example.invalid/{run_id}",
+        **changes,
+    }
+
+
+def platform_jobs(platform: str, check="success", work="success", trusted="skipped", reused="skipped", plan="success") -> list[dict]:
+    steps = [
+        {"name": rc.platforms.WORK_STEP, "conclusion": work},
+        {"name": rc.platforms.TRUSTED_STEP, "conclusion": trusted},
+        {"name": rc.platforms.REUSED_STEP, "conclusion": reused},
+    ]
+    return [
+        {"name": f"{platform} / plan", "conclusion": plan, "steps": steps},
+        {"name": f"{platform} / lint + test", "conclusion": check},
+    ]
+
+
+class FakeActions:
+    def __init__(self):
+        self.runs: dict[tuple[str, str], dict[str, dict]] = {}
+        self.jobs: dict[int, list[dict]] = {}
+        self.batch_checks: list[dict] = []
+        self.calls: list[list[str]] = []
+
+    def add(self, sha: str, key: str, run_id: int, jobs=None, event="push", **changes) -> None:
+        self.runs.setdefault((sha, event), {})[key] = source_run(key, sha, run_id, event=event, **changes)
+        self.jobs[run_id] = jobs if jobs is not None else (platform_jobs(key) if key != "core" else [])
+
+    def green(self, sha: str, event="push", first=40) -> None:
+        for offset, key in enumerate(SOURCE_PATHS):
+            self.add(sha, key, first + offset, event=event)
+
+    def __call__(self, args: list[str]) -> object:
+        self.calls.append(args)
+        path = next(arg for arg in args if arg.lstrip("/").startswith("repos/")).lstrip("/")
+        fields = dict(arg.split("=", 1) for arg in args if "=" in arg)
+        if path.endswith("/actions/runs"):
+            return {"workflow_runs": list(self.runs.get((fields["head_sha"], fields["event"]), {}).values())}
+        if path.endswith("/jobs"):
+            return {"jobs": self.jobs[int(path.split("/")[-2])]}
+        if path.endswith("/check-runs"):
+            return {"check_runs": self.batch_checks}
+        run_id = int(path.rsplit("/", 1)[1])
+        return next(run for runs in self.runs.values() for run in runs.values() if run["id"] == run_id)
+
+
 class SourceCiTests(unittest.TestCase):
-    def test_requires_successful_exact_sha_run_and_platform_jobs(self):
-        sha = "a" * 40
-        runs = [
-            {
-                "id": 12,
-                "head_sha": "b" * 40,
-                "conclusion": "success",
-                "html_url": "https://example.invalid/12",
-                "run_started_at": "2026-07-30T10:00:00Z",
-            },
-            {
-                "id": 13,
-                "head_sha": sha,
-                "conclusion": "success",
-                "html_url": "https://example.invalid/13",
-                "run_started_at": "2026-07-30T11:00:00Z",
-            },
-        ]
-        jobs = [
-            {"name": "Plan affected crates", "conclusion": "success"},
-            {"name": "lint + test (ubuntu-24.04)", "conclusion": "success"},
-            {"name": "lint + test (macos-26-intel)", "conclusion": "success"},
-            {"name": "lint + test (windows-latest)", "conclusion": "success"},
-            {"name": "sandbox lifecycle (windows)", "conclusion": "skipped"},
-        ]
+    sha = "a" * 40
+    parent = "b" * 40
 
-        evidence = rc.require_source_ci(sha, runs, jobs)
+    def evidence(self, fake: FakeActions, run_id: int | None = None) -> dict:
+        with patch.object(rc, "gh_json", fake):
+            return rc.source_ci_evidence("qol-tools/qol", self.sha, Path("/repo"), run_id=run_id)
 
-        self.assertEqual(evidence["id"], 13)
-        self.assertEqual(evidence["html_url"], "https://example.invalid/13")
+    def green(self) -> FakeActions:
+        fake = FakeActions()
+        fake.green(self.sha)
+        return fake
 
-    def test_a_run_from_before_the_macos_jobs_moved_to_intel_still_counts(self):
-        sha = "a" * 40
-        runs = [{"id": 13, "head_sha": sha, "conclusion": "success"}]
-        plan = {"name": "Plan affected crates", "conclusion": "success"}
+    def reused(self) -> FakeActions:
+        fake = self.green()
+        fake.jobs[41] = platform_jobs("linux", check="skipped", reused="success")
+        fake.green(self.sha, event="merge_group", first=30)
+        fake.batch_checks = [{"conclusion": "success"}]
+        return fake
+
+    def test_requires_every_workflow_green_on_the_exact_commit(self):
+        for key, path in SOURCE_PATHS.items():
+            for broken in [None, "failure", "cancelled", "skipped"]:
+                with self.subTest(key=key, broken=broken):
+                    fake = self.green()
+                    fake.runs[(self.sha, "push")][key]["conclusion"] = broken
+                    with self.assertRaisesRegex(RuntimeError, re.escape(path)):
+                        self.evidence(fake)
+            with self.subTest(key=key, broken="missing"):
+                fake = self.green()
+                del fake.runs[(self.sha, "push")][key]
+                with self.assertRaisesRegex(RuntimeError, re.escape(path)):
+                    self.evidence(fake)
+
+    def test_a_green_platform_run_must_have_tested_its_platform(self):
         cases = [
-            ("lint + test", rc.REQUIRED_CI_JOBS),
-            ("release build", rc.QUEUE_BUILD_CI_JOBS),
+            ("lint and test passed", platform_jobs("macos"), True),
+            ("the platform had no work", platform_jobs("macos", check="skipped", work="skipped"), True),
+            ("lint and test skipped with work", platform_jobs("macos", check="skipped"), False),
+            ("no jobs", [], False),
+            ("another platform's jobs", platform_jobs("linux"), False),
+            ("no plan", platform_jobs("macos", check="skipped", work="skipped")[1:], False),
+            ("the plan failed", platform_jobs("macos", check="skipped", work="skipped", plan="failure"), False),
         ]
-        for job, required in cases:
-            with self.subTest(job=job):
-                others = [
-                    {"name": f"{job} ({runner})", "conclusion": "success"}
-                    for runner in ["ubuntu-24.04", "windows-latest"]
-                ]
-                arm = {"name": f"{job} (macos-latest)", "conclusion": "success"}
-                self.assertEqual(rc.require_source_ci(sha, runs, [plan, *others, arm], required)["id"], 13)
-                with self.assertRaisesRegex(RuntimeError, re.escape(f"{job} (macos-26-intel)")):
-                    rc.require_source_ci(sha, runs, [plan, *others, {**arm, "conclusion": "failure"}], required)
-                with self.assertRaisesRegex(RuntimeError, re.escape(f"{job} (macos-26-intel)")):
-                    rc.require_source_ci(sha, runs, [plan, *others], required)
-
-    def test_rejects_missing_or_incomplete_ci(self):
-        sha = "a" * 40
-        cases = [
-            (
-                [{"id": 1, "head_sha": sha, "conclusion": "failure"}],
-                [],
-            ),
-            (
-                [{"id": 2, "head_sha": sha, "conclusion": "success"}],
-                [
-                    {"name": "Plan affected crates", "conclusion": "success"},
-                    {
-                        "name": "lint + test (ubuntu-24.04)",
-                        "conclusion": "success",
-                    },
-                ],
-            ),
-        ]
-        for runs, jobs in cases:
-            with self.subTest(runs=runs, jobs=jobs):
-                with self.assertRaises(RuntimeError):
-                    rc.require_source_ci(sha, runs, jobs)
-
-    @patch.object(rc, "gh_json")
-    def test_trigger_uses_exact_run_without_workflow_list_lookup(self, gh_json):
-        sha = "a" * 40
-        run = {
-            "id": 42,
-            "path": ".github/workflows/ci.yml",
-            "event": "push",
-            "status": "completed",
-            "head_sha": sha,
-            "conclusion": "success",
-            "html_url": "https://example.invalid/42",
-            "run_started_at": "2026-07-30T11:00:00Z",
-        }
-        jobs = [
-            {"name": name, "conclusion": "success"}
-            for name in rc.REQUIRED_CI_JOBS
-        ]
-        gh_json.side_effect = [run, {"jobs": jobs}]
-
-        evidence = rc.source_ci_evidence(
-            "qol-tools/qol", sha, Path("/repo"), run_id=42
-        )
-
-        self.assertEqual(evidence["id"], 42)
-        self.assertEqual(evidence["ci_sha"], sha)
-        self.assertEqual(
-            gh_json.call_args_list[0].args[0],
-            [
-                "--method",
-                "GET",
-                "/repos/qol-tools/qol/actions/runs/42",
-            ],
-        )
-
-    @patch.object(rc, "gh_json")
-    def test_landed_push_uses_the_merge_queue_run_it_reused(self, gh_json):
-        sha = "a" * 40
-        landed = {
-            "id": 42,
-            "path": ".github/workflows/ci.yml",
-            "event": "push",
-            "status": "completed",
-            "head_sha": sha,
-            "conclusion": "success",
-            "html_url": "https://example.invalid/42",
-        }
-        queued = {
-            "id": 41,
-            "head_sha": sha,
-            "conclusion": "success",
-            "html_url": "https://example.invalid/41",
-        }
-        landed_jobs = [
-            {"name": "Plan affected crates", "conclusion": "success"},
-            {"name": "lint + test (${{ matrix.os }})", "conclusion": "skipped"},
-        ]
-        queued_jobs = [
-            {"name": name, "conclusion": "success"}
-            for name in rc.REQUIRED_CI_JOBS
-        ]
-        gh_json.side_effect = [
-            landed,
-            {"jobs": landed_jobs},
-            {"workflow_runs": [queued]},
-            {"jobs": queued_jobs},
-        ]
-
-        evidence = rc.source_ci_evidence(
-            "qol-tools/qol", sha, Path("/repo"), run_id=42
-        )
-
-        self.assertEqual(evidence["id"], 41)
-        self.assertEqual(evidence["ci_sha"], sha)
-        self.assertIn("event=merge_group", gh_json.call_args_list[2].args[0])
-        self.assertIn(f"head_sha={sha}", gh_json.call_args_list[2].args[0])
-
-    @patch.object(rc, "gh_json")
-    def test_queue_run_that_reused_the_pull_request_needs_its_release_builds(
-        self, gh_json
-    ):
-        sha = "a" * 40
-        landed = {
-            "id": 42,
-            "path": ".github/workflows/ci.yml",
-            "event": "push",
-            "status": "completed",
-            "head_sha": sha,
-            "conclusion": "success",
-        }
-        queued = {"id": 41, "head_sha": sha, "conclusion": "success"}
-        plan = {"name": "Plan affected crates", "conclusion": "success"}
-        skipped = {"name": "lint + test (${{ matrix.os }})", "conclusion": "skipped"}
-        ubuntu = {"name": "release build (ubuntu-24.04)", "conclusion": "success"}
-        macos = {"name": "release build (macos-26-intel)", "conclusion": "success"}
-        windows = {"name": "release build (windows-latest)", "conclusion": "success"}
-        cases = [
-            ([plan, skipped, ubuntu, macos, windows], None),
-            ([plan, skipped, ubuntu, windows], "release build \\(macos-26-intel\\)"),
-            ([plan, skipped, ubuntu, macos], "release build \\(windows-latest\\)"),
-            (
-                [plan, skipped, ubuntu, {**macos, "conclusion": "failure"}, windows],
-                "release build \\(macos-26-intel\\)",
-            ),
-            ([plan, skipped], "lacks successful jobs"),
-        ]
-        for queue_jobs, message in cases:
-            with self.subTest(queue_jobs=queue_jobs):
-                gh_json.side_effect = [
-                    landed,
-                    {"jobs": [plan, skipped]},
-                    {"workflow_runs": [queued]},
-                    {"jobs": queue_jobs},
-                ]
-                if message is None:
-                    evidence = rc.source_ci_evidence(
-                        "qol-tools/qol", sha, Path("/repo"), run_id=42
-                    )
-                    self.assertEqual(evidence["id"], 41)
+        for name, jobs, accepted in cases:
+            with self.subTest(name=name):
+                fake = self.green()
+                fake.jobs[42] = jobs
+                if accepted:
+                    self.assertEqual(self.evidence(fake)["id"], 40)
                     continue
-                with self.assertRaisesRegex(RuntimeError, message):
-                    rc.source_ci_evidence(
-                        "qol-tools/qol", sha, Path("/repo"), run_id=42
-                    )
+                with self.assertRaisesRegex(RuntimeError, "did not test macos"):
+                    self.evidence(fake)
 
-    @patch.object(rc, "gh_json")
-    def test_landed_push_rejects_a_missing_or_incomplete_queue_run(self, gh_json):
-        sha = "a" * 40
-        landed = {
-            "id": 42,
-            "path": ".github/workflows/ci.yml",
-            "event": "push",
-            "status": "completed",
-            "head_sha": sha,
-            "conclusion": "success",
-        }
-        landed_jobs = [
-            {"name": "Plan affected crates", "conclusion": "success"},
-            {"name": "lint + test (${{ matrix.os }})", "conclusion": "skipped"},
-        ]
-        queued = {"id": 41, "head_sha": sha, "conclusion": "success"}
+    def test_trigger_reads_the_exact_run_first(self):
+        fake = self.green()
+
+        evidence = self.evidence(fake, run_id=42)
+
+        self.assertEqual((evidence["id"], evidence["ci_sha"]), (40, self.sha))
+        self.assertEqual(fake.calls[0], ["--method", "GET", "/repos/qol-tools/qol/actions/runs/42"])
+
+    def test_landed_push_uses_the_merge_queue_run_it_reused(self):
+        fake = self.reused()
+
+        self.assertEqual(self.evidence(fake, run_id=40)["ci_sha"], self.sha)
+        asked = [call for call in fake.calls if "event=merge_group" in call]
+        self.assertEqual(len(asked), 1)
+        self.assertIn(f"head_sha={self.sha}", asked[0])
+
+    def test_a_queue_run_that_trusted_the_pull_request_counts(self):
+        fake = self.reused()
+        fake.jobs[31] = platform_jobs("linux", check="skipped", trusted="success")
+
+        self.assertEqual(self.evidence(fake)["id"], 40)
+
+    def test_landed_push_rejects_a_missing_or_incomplete_queue_run(self):
+        def missing(fake):
+            del fake.runs[(self.sha, "merge_group")]["linux"]
+
         cases = [
-            ([], [], "reused a merge queue verdict"),
+            ("no linux run", missing, "reused a merge queue verdict"),
             (
-                [{**queued, "conclusion": "failure"}],
-                [],
+                "a failed linux run",
+                lambda f: f.runs[(self.sha, "merge_group")]["linux"].__setitem__("conclusion", "failure"),
                 "reused a merge queue verdict",
             ),
             (
-                [queued],
-                [{"name": "Plan affected crates", "conclusion": "success"}],
-                "lacks successful jobs",
+                "a run that skipped its checks without trust",
+                lambda f: f.jobs.__setitem__(31, platform_jobs("linux", check="skipped")),
+                "did not test linux",
             ),
+            ("a run with no jobs", lambda f: f.jobs.__setitem__(31, []), "did not test linux"),
         ]
-        for queue_runs, queue_jobs, message in cases:
-            with self.subTest(queue_runs=queue_runs, queue_jobs=queue_jobs):
-                gh_json.side_effect = [
-                    landed,
-                    {"jobs": landed_jobs},
-                    {"workflow_runs": queue_runs},
-                    {"jobs": queue_jobs},
-                ]
+        for name, change, message in cases:
+            with self.subTest(name=name):
+                fake = self.reused()
+                change(fake)
                 with self.assertRaisesRegex(RuntimeError, message):
-                    rc.source_ci_evidence(
-                        "qol-tools/qol", sha, Path("/repo"), run_id=42
-                    )
+                    self.evidence(fake)
 
-    @patch.object(rc, "gh_json")
-    def test_batched_queue_run_needs_the_batch_release_build_check(self, gh_json):
-        sha = "a" * 40
-        landed = {
-            "id": 42,
-            "path": ".github/workflows/ci.yml",
-            "event": "push",
-            "status": "completed",
-            "head_sha": sha,
-            "conclusion": "success",
-        }
-        landed_jobs = [
-            {"name": "Plan affected crates", "conclusion": "success"},
-            {"name": "lint + test (${{ matrix.os }})", "conclusion": "skipped"},
-        ]
-        queued = {"id": 41, "head_sha": sha, "conclusion": "success"}
-        queue_jobs = [
-            {"name": "Plan affected crates", "conclusion": "success"},
-            {"name": "lint + test (ubuntu-24.04)", "conclusion": "success"},
-            {"name": "lint + test (macos-26-intel)", "conclusion": "success"},
-            {"name": "lint + test (windows-latest)", "conclusion": "success"},
-            {"name": "batch role", "conclusion": "success"},
-            {"name": "release build (${{ matrix.os }})", "conclusion": "skipped"},
-        ]
-        trusted_plan = {
-            "name": "Plan affected crates",
-            "conclusion": "success",
-            "steps": [{"name": rc.TRUSTED_PLAN_STEP, "conclusion": "success"}],
-        }
-        reused_jobs = [
-            trusted_plan,
-            {"name": "lint + test (${{ matrix.os }})", "conclusion": "skipped"},
-            {"name": "batch role", "conclusion": "success"},
-            {"name": "release build (${{ matrix.os }})", "conclusion": "skipped"},
-        ]
-        untrusted_jobs = [
-            {"name": "Plan affected crates", "conclusion": "success"},
-            *reused_jobs[1:],
-        ]
-        skipped_trust_jobs = [
-            {
-                **trusted_plan,
-                "steps": [{"name": rc.TRUSTED_PLAN_STEP, "conclusion": "skipped"}],
-            },
-            *reused_jobs[1:],
-        ]
-        cases = [
-            (queue_jobs, [{"conclusion": "success"}], None),
-            (reused_jobs, [{"conclusion": "success"}], None),
-            (queue_jobs, [{"conclusion": "failure"}], "no batch release build covered"),
-            (queue_jobs, [], "no batch release build covered"),
-            (reused_jobs, [], "no batch release build covered"),
-            (untrusted_jobs, [{"conclusion": "success"}], "without trusting a pull request run"),
-            (skipped_trust_jobs, [{"conclusion": "success"}], "without trusting a pull request run"),
-        ]
-        for jobs, checks, message in cases:
-            with self.subTest(jobs=len(jobs), checks=checks):
-                gh_json.reset_mock()
-                gh_json.side_effect = [
-                    landed,
-                    {"jobs": landed_jobs},
-                    {"workflow_runs": [queued]},
-                    {"jobs": jobs},
-                    {"check_runs": checks},
-                ]
-                if message is None:
-                    evidence = rc.source_ci_evidence(
-                        "qol-tools/qol", sha, Path("/repo"), run_id=42
-                    )
-                    self.assertEqual(evidence["id"], 41)
-                    self.assertIn(
-                        "check_name=batch release build",
-                        gh_json.call_args_list[4].args[0],
-                    )
-                    continue
-                with self.assertRaisesRegex(RuntimeError, message):
-                    rc.source_ci_evidence(
-                        "qol-tools/qol", sha, Path("/repo"), run_id=42
-                    )
+    def test_a_reused_verdict_needs_the_batch_release_build_check(self):
+        for checks in [[], [{"conclusion": "failure"}]]:
+            with self.subTest(checks=checks):
+                fake = self.reused()
+                fake.batch_checks = checks
+                with self.assertRaisesRegex(RuntimeError, "no batch release build covered"):
+                    self.evidence(fake)
+        fake = self.reused()
+        self.evidence(fake)
+        self.assertIn("check_name=batch release build", fake.calls[-1])
 
-    def test_skipped_checks_count_as_reuse_only_beside_a_passed_plan(self):
-        plan = {"name": "Plan affected crates", "conclusion": "success"}
-        skipped = {"name": "lint + test (${{ matrix.os }})", "conclusion": "skipped"}
+    def test_skipped_checks_count_as_reuse_only_beside_the_reuse_step(self):
+        reused = platform_jobs("linux", check="skipped", reused="success")
         cases = [
-            ([plan, skipped], True),
-            ([skipped], False),
-            ([plan], False),
-            ([{**plan, "conclusion": "failure"}, skipped], False),
-            (
-                [
-                    plan,
-                    skipped,
-                    {"name": "lint + test (macos-26-intel)", "conclusion": "failure"},
-                ],
-                False,
-            ),
+            (reused, True),
+            (reused[1:], False),
+            (platform_jobs("linux", check="skipped"), False),
+            (platform_jobs("linux", check="skipped", reused="success", plan="failure"), False),
+            (platform_jobs("linux", reused="success"), False),
         ]
         for jobs, expected in cases:
             with self.subTest(jobs=jobs):
-                self.assertEqual(rc.reused_queue_verdict(jobs), expected)
+                self.assertEqual(rc.reused_queue_verdict(jobs, "linux"), expected)
 
-    def test_trigger_rejects_wrong_run_provenance(self):
-        sha = "a" * 40
-        fields = {
-            "id": 42,
-            "path": ".github/workflows/ci.yml",
-            "event": "push",
-            "status": "completed",
-            "head_sha": sha,
-            "conclusion": "success",
-        }
+    def test_trigger_accepts_each_source_workflow_and_nothing_else(self):
+        for key in SOURCE_PATHS:
+            with self.subTest(key=key):
+                rc.require_triggered_provenance(source_run(key, self.sha, 42), 42, self.sha)
         cases = [
             ("id", 41),
             ("path", ".github/workflows/release.yml"),
+            ("path", ".github/workflows/platform-ci.yml"),
             ("event", "workflow_dispatch"),
             ("status", "in_progress"),
             ("head_sha", "b" * 40),
             ("conclusion", "failure"),
         ]
         for name, value in cases:
-            with self.subTest(name=name):
-                run = {**fields, name: value}
+            with self.subTest(name=name, value=value):
+                run = {**source_run("linux", self.sha, 42), name: value}
                 with self.assertRaisesRegex(RuntimeError, "invalid provenance"):
-                    rc.require_triggered_provenance(run, 42, sha)
+                    rc.require_triggered_provenance(run, 42, self.sha)
 
     @patch.object(rc.plugin_version, "verified_version_bump_parent")
-    @patch.object(rc, "gh_json")
-    def test_a_bump_commits_skipped_run_falls_back_to_its_parent(self, gh_json, verified_parent):
-        source_sha = "a" * 40
-        parent_sha = "b" * 40
-        verified_parent.return_value = parent_sha
-        skipped = {"id": 41, "head_sha": source_sha, "conclusion": "skipped"}
-        run = {
-            "id": 42,
-            "head_sha": parent_sha,
-            "conclusion": "success",
-            "html_url": "https://example.invalid/42",
-            "run_started_at": "2026-07-30T11:00:00Z",
-        }
-        jobs = [{"name": name, "conclusion": "success"} for name in rc.REQUIRED_CI_JOBS]
-        gh_json.side_effect = [{"workflow_runs": [skipped]}, {"workflow_runs": [run]}, {"jobs": jobs}]
+    def test_a_bump_commit_uses_its_verified_parent(self, verified_parent):
+        verified_parent.return_value = self.parent
+        for skipped_keys in [tuple(SOURCE_PATHS), ()]:
+            with self.subTest(skipped_runs=len(skipped_keys)):
+                fake = FakeActions()
+                for offset, key in enumerate(skipped_keys):
+                    fake.add(self.sha, key, 50 + offset, conclusion="skipped")
+                fake.green(self.parent)
 
-        evidence = rc.source_ci_evidence("qol-tools/qol", source_sha, Path("/repo"))
+                evidence = self.evidence(fake)
 
-        self.assertEqual((evidence["ci_sha"], evidence["id"]), (parent_sha, 42))
-        verified_parent.assert_called_once_with(Path("/repo"), source_sha)
+                self.assertEqual((evidence["source_sha"], evidence["ci_sha"], evidence["id"]), (self.sha, self.parent, 40))
+        verified_parent.assert_called_with(Path("/repo"), self.sha)
 
     @patch.object(rc.plugin_version, "verified_version_bump_parent")
-    @patch.object(rc, "gh_json")
-    def test_bot_bump_uses_its_verified_parent_ci(
-        self,
-        gh_json,
-        verified_parent,
-    ):
-        source_sha = "a" * 40
-        parent_sha = "b" * 40
-        verified_parent.return_value = parent_sha
-        run = {
-            "id": 42,
-            "head_sha": parent_sha,
-            "conclusion": "success",
-            "html_url": "https://example.invalid/42",
-            "run_started_at": "2026-07-30T11:00:00Z",
-        }
-        jobs = [
-            {"name": name, "conclusion": "success"}
-            for name in rc.REQUIRED_CI_JOBS
-        ]
-        gh_json.side_effect = [
-            {"workflow_runs": []},
-            {"workflow_runs": [run]},
-            {"jobs": jobs},
-        ]
-
-        evidence = rc.source_ci_evidence(
-            "qol-tools/qol",
-            source_sha,
-            Path("/repo"),
-        )
-
-        self.assertEqual(evidence["source_sha"], source_sha)
-        self.assertEqual(evidence["ci_sha"], parent_sha)
-        self.assertEqual(evidence["id"], 42)
-        verified_parent.assert_called_once_with(Path("/repo"), source_sha)
-
-    @patch.object(rc.plugin_version, "verified_version_bump_parent")
-    @patch.object(rc, "gh_json")
-    def test_incomplete_exact_ci_never_falls_back(
-        self,
-        gh_json,
-        verified_parent,
-    ):
-        source_sha = "a" * 40
-        run = {
-            "id": 42,
-            "head_sha": source_sha,
-            "conclusion": "success",
-            "run_started_at": "2026-07-30T11:00:00Z",
-        }
-        gh_json.side_effect = [
-            {"workflow_runs": [run]},
-            {"jobs": []},
-        ]
-
-        with self.assertRaisesRegex(RuntimeError, "lacks successful jobs"):
-            rc.source_ci_evidence(
-                "qol-tools/qol",
-                source_sha,
-                Path("/repo"),
-            )
-
-        verified_parent.assert_not_called()
-
-    @patch.object(rc.plugin_version, "verified_version_bump_parent")
-    @patch.object(rc, "gh_json")
-    def test_failed_exact_ci_never_falls_back(
-        self,
-        gh_json,
-        verified_parent,
-    ):
-        source_sha = "a" * 40
-        run = {
-            "id": 42,
-            "head_sha": source_sha,
-            "conclusion": "failure",
-            "run_started_at": "2026-07-30T11:00:00Z",
-        }
-        gh_json.return_value = {"workflow_runs": [run]}
-
-        with self.assertRaisesRegex(RuntimeError, "CI has not succeeded"):
-            rc.source_ci_evidence(
-                "qol-tools/qol",
-                source_sha,
-                Path("/repo"),
-            )
-
+    def test_unfinished_or_failed_exact_ci_never_falls_back(self, verified_parent):
+        for conclusion in [None, "failure", "success"]:
+            with self.subTest(conclusion=conclusion):
+                fake = FakeActions()
+                fake.add(self.sha, "linux", 50, conclusion=conclusion)
+                fake.green(self.parent)
+                with self.assertRaisesRegex(RuntimeError, "CI has not succeeded"):
+                    self.evidence(fake)
         verified_parent.assert_not_called()
 
 
@@ -765,34 +512,43 @@ class NewestSourceTests(unittest.TestCase):
     SOURCE = "a" * 40
     HEAD = "b" * 40
 
-    @patch.object(rc, "completed_ci_runs")
-    def test_a_run_releases_mains_head_once_the_head_passed_ci(self, completed):
-        passed = {"id": 9, "head_sha": self.HEAD, "conclusion": "success"}
+    def runs(self, **changes: str | None) -> dict[str, dict]:
+        runs = {key: source_run(key, self.HEAD, 9 + offset) for offset, key in enumerate(SOURCE_PATHS)}
+        for key, conclusion in changes.items():
+            runs[key]["conclusion"] = conclusion
+        return runs
+
+    @patch.object(rc, "source_runs")
+    def test_a_run_releases_mains_head_once_every_platform_passed_it(self, source_runs):
+        skipped = dict.fromkeys(SOURCE_PATHS, "skipped")
+        missing = {key: run for key, run in self.runs().items() if key != "windows"}
+        waiting = {"sha": self.SOURCE, "run_id": 5, "superseded": True}
+        same = {"sha": self.SOURCE, "run_id": 5, "superseded": False}
+        at_source = {key: {**run, "head_sha": self.SOURCE} for key, run in self.runs().items()}
         cases = [
-            ("source is the head", self.SOURCE, [], {"sha": self.SOURCE, "run_id": 5, "superseded": False}),
-            ("head passed", self.HEAD, [passed], {"sha": self.HEAD, "run_id": 9, "superseded": False}),
-            ("head still running", self.HEAD, [], {"sha": self.SOURCE, "run_id": 5, "superseded": True}),
+            ("source is the head and green", self.SOURCE, at_source, same),
+            ("source is the head and a bump commit", self.SOURCE, self.runs(**skipped), same),
+            ("source is the head and has no run", self.SOURCE, {}, same),
             (
-                "head is a bump commit",
-                self.HEAD,
-                [{**passed, "conclusion": "skipped"}],
-                {"sha": self.SOURCE, "run_id": 5, "superseded": True},
+                "source is the head and macos still runs",
+                self.SOURCE,
+                {**at_source, "macos": {**at_source["macos"], "conclusion": None}},
+                waiting,
             ),
-            (
-                "head failed",
-                self.HEAD,
-                [{**passed, "conclusion": "failure"}],
-                {"sha": self.SOURCE, "run_id": 5, "superseded": True},
-            ),
+            ("head passed", self.HEAD, self.runs(), {"sha": self.HEAD, "run_id": 9, "superseded": False}),
+            ("head still running", self.HEAD, self.runs(linux=None), waiting),
+            ("a platform run is missing", self.HEAD, missing, waiting),
+            ("head is a bump commit", self.HEAD, self.runs(**skipped), waiting),
+            ("a platform failed", self.HEAD, self.runs(macos="failure"), waiting),
         ]
         for name, head, runs, expected in cases:
             with self.subTest(name):
-                completed.return_value = runs
+                source_runs.return_value = runs
                 self.assertEqual(rc.newest_source("qol-tools/qol", self.SOURCE, 5, head), expected)
 
-    @patch.object(rc, "completed_ci_runs")
-    def test_the_command_writes_the_source_for_the_later_steps(self, completed):
-        completed.return_value = [{"id": 9, "head_sha": self.HEAD, "conclusion": "success"}]
+    @patch.object(rc, "source_runs")
+    def test_the_command_writes_the_source_for_the_later_steps(self, source_runs):
+        source_runs.return_value = self.runs()
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "output"
             args = rc.build_parser().parse_args(
@@ -1171,7 +927,7 @@ class BuildNodeTests(unittest.TestCase):
                 None,
                 None,
                 [
-                    ["cargo", "deb", "-p", "qol-tray", "--locked"],
+                    ["cargo", "deb", "-p", "qol-tray", "--locked", "--target", "x86_64-unknown-linux-gnu"],
                     verify,
                 ],
             ),
@@ -1228,7 +984,9 @@ class BuildNodeTests(unittest.TestCase):
         for kind, package, target, expected in cases:
             with self.subTest(kind=kind, package=package):
                 if kind == "qol-tray-linux":
-                    expected.append([sys.executable, ".github/scripts/linux_compat.py", "--package", "qol-tray"])
+                    expected.append(
+                        [sys.executable, ".github/scripts/linux_compat.py", "--package", "qol-tray", "--target", "x86_64-unknown-linux-gnu"]
+                    )
                 if kind == "plugin" and target.endswith("-linux-gnu"):
                     expected.append([sys.executable, ".github/scripts/linux_compat.py", "--package", package, "--target", target])
                 self.assertEqual(
@@ -1250,6 +1008,9 @@ class TargetBuildTests(unittest.TestCase):
     target = "x86_64-unknown-linux-gnu"
 
     def setUp(self):
+        preset = patch.dict("os.environ", {"CARGO_TARGET_DIR": ""})
+        preset.start()
+        self.addCleanup(preset.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         write_plugin(self.root, "first", "plugin-first", "1.0.0", ["linux"])

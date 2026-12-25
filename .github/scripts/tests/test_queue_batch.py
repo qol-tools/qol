@@ -45,7 +45,7 @@ def chain(*states: str) -> list[dict]:
     return entries
 
 
-MACOS_BUILD = "release build (macos-latest)"
+MACOS_BUILD = "macos / release build"
 NO_RUNNER = [{"message": "The job was not acquired by Runner of type hosted even after multiple attempts"}]
 
 
@@ -60,6 +60,11 @@ def job(job_id: int, name: str, conclusion: str | None, steps: int = 3, runner_i
     }
 
 
+def no_release(job_id: int, platform: str) -> dict:
+    step = {"name": "This platform has nothing to release", "conclusion": "success"}
+    return {**job(job_id, f"{platform} / batch", "success"), "steps": [step]}
+
+
 class FakeGitHub:
     def __init__(self, entries: list[dict]):
         self.entries = entries
@@ -68,14 +73,32 @@ class FakeGitHub:
         self.calls: list[list[str]] = []
         self.refs: dict[str, str] = {}
         self.pulls: list[dict] = []
-        self.runs: dict[str, dict] = {}
-        self.jobs: list[dict] = []
+        self.runs: dict[str, list[dict]] = {}
+        self.jobs: dict[int, list[dict]] = {}
+        self.foreign: set[int] = set()
         self.annotations: dict[str, list[dict]] = {}
         self.compare = "diverged"
         self.refused: set[str] = set()
 
+    def add_run(self, commit: str, run_id: int, platform: str | None, jobs: list[dict], conclusion: str = "success") -> None:
+        workflow = f"ci-{platform}.yml" if platform else "ci.yml"
+        self.runs.setdefault(commit, []).append(
+            {
+                "id": run_id,
+                "path": f".github/workflows/{workflow}",
+                "status": "completed",
+                "conclusion": conclusion,
+                "run_attempt": 1,
+            }
+        )
+        self.jobs[run_id] = jobs
+
     def __call__(self, args: list[str]) -> object:
         self.calls.append(args)
+        reading_a_pull = "--method" not in args and "/pulls/" in args[0]
+        if reading_a_pull:
+            number = int(args[0].rsplit("/", 1)[1])
+            return {"head": {"repo": {"full_name": "x/r" if number in self.foreign else "o/r"}}}
         if any(arg in self.refused for arg in args):
             raise RuntimeError("HTTP 422: pull request already merged")
         fields = dict(arg.split("=", 1) for arg in args if "=" in arg and not arg.startswith("repos/"))
@@ -107,11 +130,10 @@ class FakeGitHub:
             pull = {"number": 900, "head": fields["head"], "title": fields["title"], "body": fields["body"]}
             self.pulls.append(pull)
             return pull
-        if path.endswith("/actions/workflows/ci.yml/runs"):
-            run = self.runs.get(fields["head_sha"])
-            return {"workflow_runs": [run] if run else []}
+        if path == "repos/o/r/actions/runs":
+            return {"workflow_runs": list(self.runs.get(fields["head_sha"], []))}
         if "/actions/runs/" in path and "/jobs" in path:
-            return {"jobs": self.jobs}
+            return {"jobs": self.jobs.get(int(path.split("/actions/runs/")[1].split("/")[0]), [])}
         if "/annotations" in path:
             return self.annotations.get(path.split("/check-runs/")[1].split("/")[0], [])
         return {}
@@ -139,13 +161,12 @@ def patched(fake: FakeGitHub):
 
 def unstarted_run() -> FakeGitHub:
     fake = FakeGitHub(chain("AWAITING_CHECKS", "AWAITING_CHECKS"))
-    fake.runs[sha(2)] = {"id": 55, "status": "completed", "conclusion": "failure", "run_attempt": 1}
-    fake.jobs = [
-        job(1, "lint + test (ubuntu-24.04)", "success"),
+    fake.add_run(sha(2), 55, "macos", [
+        job(1, "macos / lint + test", "success"),
         job(2, MACOS_BUILD, "cancelled", steps=0, runner_id=0),
         job(3, qb.GATE_JOB, "failure"),
         job(5, "Combine the failed batch", "skipped", steps=0, runner_id=0),
-    ]
+    ], conclusion="cancelled")
     fake.annotations["2"] = NO_RUNNER
     return fake
 
@@ -342,13 +363,13 @@ class NeverStartedTests(unittest.TestCase):
 
     def test_names_nothing_when_the_failure_is_the_entry_s_own(self):
         cases = [
-            ("a job ran and failed", lambda f: f.jobs.append(job(4, "lint + test (ubuntu-24.04)", "failure"))),
-            ("a job was cancelled mid-run", lambda f: f.jobs.append(job(4, "lint + test (windows-latest)", "cancelled"))),
-            ("a job timed out", lambda f: f.jobs.append(job(4, "registry tool build", "timed_out"))),
-            ("the cancelled job had a runner", lambda f: f.jobs[1].__setitem__("runner_id", 7)),
-            ("the cancelled job ran a step", lambda f: f.jobs[1].__setitem__("steps", [{}])),
+            ("a job ran and failed", lambda f: f.jobs[55].append(job(4, "macos / lint + test", "failure"))),
+            ("a job was cancelled mid-run", lambda f: f.jobs[55].append(job(4, "macos / plan", "cancelled"))),
+            ("a job timed out", lambda f: f.jobs[55].append(job(4, "linux / registry tool build", "timed_out"))),
+            ("the cancelled job had a runner", lambda f: f.jobs[55][1].__setitem__("runner_id", 7)),
+            ("the cancelled job ran a step", lambda f: f.jobs[55][1].__setitem__("steps", [{}])),
             ("the annotation is missing", lambda f: f.annotations.clear()),
-            ("every job passed", lambda f: f.jobs.pop(1)),
+            ("every job passed", lambda f: f.jobs[55].pop(1)),
         ]
         for name, change in cases:
             with self.subTest(name=name):
@@ -358,7 +379,7 @@ class NeverStartedTests(unittest.TestCase):
 
     def test_a_job_still_running_is_not_judged(self):
         fake = unstarted_run()
-        fake.jobs.append({**job(4, "Cancel superseded queue runs", None), "status": "in_progress"})
+        fake.jobs[55].append({**job(4, "macos / Cancel superseded queue runs", None), "status": "in_progress"})
         self.assertEqual(self.never_started(fake), [MACOS_BUILD])
 
     def test_a_rerun_attempt_is_never_held_again(self):
@@ -405,6 +426,21 @@ class CombineTests(unittest.TestCase):
         self.assertIsNone(self.combine(fake, 2))
         self.assertEqual(fake.writes("POST"), [])
 
+    def test_a_batch_holding_another_repository_s_pull_request_is_never_combined(self):
+        for number in (101, 102):
+            with self.subTest(number=number):
+                fake = FakeGitHub(chain("AWAITING_CHECKS", "AWAITING_CHECKS"))
+                fake.foreign.add(number)
+                self.assertIsNone(self.combine(fake, 2))
+                self.assertEqual(fake.writes("POST"), [])
+                self.assertEqual(fake.refs, {})
+
+    def test_the_combined_body_names_the_failed_job_of_a_platform_run(self):
+        fake = FakeGitHub(chain("AWAITING_CHECKS", "AWAITING_CHECKS"))
+        fake.add_run(sha(2), 56, "linux", [{**job(21, "linux / release build", "failure"), "html_url": RUN_URL}])
+        self.assertEqual(self.combine(fake, 2), 900)
+        self.assertIn("linux / release build", fake.pulls[0]["body"])
+
     def test_a_refused_close_leaves_the_other_originals_closing(self):
         fake = FakeGitHub(chain("AWAITING_CHECKS", "AWAITING_CHECKS", "AWAITING_CHECKS"))
         fake.refused.add("repos/o/r/pulls/102")
@@ -448,29 +484,64 @@ class ReconcileTests(unittest.TestCase):
     def unbuilt_tail(self) -> FakeGitHub:
         fake = FakeGitHub(chain("AWAITING_CHECKS", "AWAITING_CHECKS", "UNMERGEABLE"))
         fake.checks[(sha(2), qb.CHECKED)] = "success"
-        fake.runs[sha(2)] = {"id": 55, "status": "completed", "run_attempt": 1}
-        fake.jobs = [
-            {"id": 7, "name": qb.BATCH_JOB, "conclusion": "success"},
-            {"id": 8, "name": "release build (ubuntu-latest)", "conclusion": "skipped"},
-        ]
+        fake.add_run(sha(2), 55, None, [{"id": 7, "name": qb.BATCH_JOB, "conclusion": "success"}])
+        fake.add_run(sha(2), 56, "linux", [
+            job(20, "linux / batch", "success"),
+            job(21, "linux / release build", "skipped"),
+        ])
+        for run_id, platform in [(57, "macos"), (58, "windows")]:
+            fake.add_run(sha(2), run_id, platform, [no_release(run_id, platform), job(31, f"{platform} / release build", "skipped")])
         return fake
 
-    def test_reruns_the_batch_role_of_a_tail_that_never_built(self):
+    def reruns(self, fake: FakeGitHub) -> list[str]:
+        return [call[2] for call in fake.writes("/rerun")]
+
+    def test_reruns_the_batch_of_each_platform_that_never_built_and_the_batch_role(self):
         fake = self.unbuilt_tail()
         self.assertIn("#102 is the tail now: reran its batch role", self.reconcile(fake))
-        self.assertEqual(fake.writes("/rerun")[0][2], "repos/o/r/actions/jobs/7/rerun")
+        self.assertEqual(self.reruns(fake), ["repos/o/r/actions/jobs/20/rerun", "repos/o/r/actions/jobs/7/rerun"])
 
-    def test_a_cancelled_release_build_counts_as_never_built(self):
+    def test_a_cancelled_platform_run_is_neither_counted_nor_rerun(self):
         fake = self.unbuilt_tail()
-        fake.jobs[1]["conclusion"] = "cancelled"
+        fake.runs[sha(2)][1]["conclusion"] = "cancelled"
+        fake.jobs[56][1]["conclusion"] = "cancelled"
         self.assertIn("reran its batch role", self.reconcile(fake))
+        self.assertEqual(self.reruns(fake), ["repos/o/r/actions/jobs/7/rerun"])
+        self.assertNotIn((sha(2), qb.GATE, "success"), fake.posted)
+
+    def test_a_platform_still_running_holds_no_other_platform_back(self):
+        fake = self.unbuilt_tail()
+        fake.runs[sha(2)][2]["status"] = "in_progress"
+        self.assertIn("reran its batch role", self.reconcile(fake))
+        self.assertEqual(self.reruns(fake), ["repos/o/r/actions/jobs/20/rerun", "repos/o/r/actions/jobs/7/rerun"])
+
+    def test_passes_the_batch_when_one_platform_built_it_or_none_has_release_work(self):
+        cases = [
+            ("one platform built it", lambda f: f.jobs[56][1].__setitem__("conclusion", "success")),
+            ("no platform has release work", lambda f: f.jobs.__setitem__(56, [no_release(56, "linux")])),
+        ]
+        for name, change in cases:
+            with self.subTest(name=name):
+                fake = self.unbuilt_tail()
+                change(fake)
+                self.assertIn("built #101 and #102", self.reconcile(fake))
+                self.assertIn((sha(2), qb.GATE, "success"), fake.posted)
+                self.assertEqual(self.reruns(fake), [])
+
+    def test_a_missing_platform_run_is_not_nothing_to_release(self):
+        fake = self.unbuilt_tail()
+        fake.jobs[56] = [no_release(56, "linux")]
+        del fake.runs[sha(2)][3]
+        self.assertNotIn("built", self.reconcile(fake).split("#102", 1)[1].split("reran", 1)[0])
+        self.assertNotIn((sha(2), qb.BUILT, "success"), fake.posted)
 
     def test_leaves_a_tail_that_needs_nothing(self):
         cases = [
             ("is built", lambda f: f.checks.__setitem__((sha(2), qb.BUILT), "success")),
-            ("is still running", lambda f: f.runs[sha(2)].__setitem__("status", "in_progress")),
-            ("left to the check timeout", lambda f: f.runs[sha(2)].__setitem__("run_attempt", qb.MAX_ATTEMPTS)),
-            ("already ran its release build", lambda f: f.jobs[1].__setitem__("conclusion", "failure")),
+            ("is still running", lambda f: f.runs[sha(2)][0].__setitem__("status", "in_progress")),
+            ("is still running", lambda f: [run.__setitem__("status", "queued") for run in f.runs[sha(2)][1:]]),
+            ("left to the check timeout", lambda f: f.runs[sha(2)][0].__setitem__("run_attempt", qb.MAX_ATTEMPTS)),
+            ("already ran its release build", lambda f: f.jobs[56][1].__setitem__("conclusion", "failure")),
             ("did not pass its own jobs", lambda f: f.checks.pop((sha(2), qb.CHECKED))),
         ]
         for expected, change in cases:
@@ -478,7 +549,7 @@ class ReconcileTests(unittest.TestCase):
                 fake = self.unbuilt_tail()
                 change(fake)
                 self.assertIn(expected, self.reconcile(fake))
-                self.assertEqual(fake.writes("/rerun"), [])
+                self.assertEqual(self.reruns(fake), [])
 
     def test_a_tail_whose_gate_failed_hands_over_to_the_entry_ahead(self):
         fake = self.unbuilt_tail()
@@ -493,19 +564,28 @@ class ReconcileTests(unittest.TestCase):
         self.assertIn("passed the merge gate of #101", self.reconcile(fake))
         self.assertIn((sha(1), qb.GATE, "success"), fake.posted)
 
-
-    def test_reruns_the_failed_jobs_of_an_entry_github_never_started(self):
+    def test_reruns_the_platform_run_github_never_started(self):
         fake = unstarted_run()
         self.assertIn(f"reran #102: GitHub never started {MACOS_BUILD}", self.reconcile(fake))
-        self.assertEqual([call[2] for call in fake.writes("/rerun")], ["repos/o/r/actions/runs/55/rerun-failed-jobs"])
+        self.assertEqual(self.reruns(fake), ["repos/o/r/actions/runs/55/rerun-failed-jobs"])
+
+    def test_reruns_every_run_of_an_entry_github_never_started(self):
+        fake = unstarted_run()
+        fake.add_run(sha(2), 54, None, [job(8, "checks", "cancelled", steps=0, runner_id=0)], conclusion="failure")
+        fake.annotations["8"] = NO_RUNNER
+        self.assertIn("never started", self.reconcile(fake))
+        self.assertEqual(
+            sorted(self.reruns(fake)),
+            ["repos/o/r/actions/runs/54/rerun-failed-jobs", "repos/o/r/actions/runs/55/rerun-failed-jobs"],
+        )
 
     def test_leaves_a_failed_entry_that_is_not_waiting_for_a_rerun(self):
         cases = [
             ("its gate failed", lambda f: f.checks.__setitem__((sha(2), qb.GATE), "failure")),
-            ("it was rerun already", lambda f: f.runs[sha(2)].__setitem__("run_attempt", qb.UNSTARTED_RERUNS + 1)),
-            ("the rerun is running", lambda f: f.runs[sha(2)].__setitem__("status", "in_progress")),
-            ("the run was cancelled", lambda f: f.runs[sha(2)].__setitem__("conclusion", "cancelled")),
-            ("a job ran and failed", lambda f: f.jobs.append(job(4, "lint + test (ubuntu-24.04)", "failure"))),
+            ("it was rerun already", lambda f: f.runs[sha(2)][0].__setitem__("run_attempt", qb.UNSTARTED_RERUNS + 1)),
+            ("the rerun is running", lambda f: f.runs[sha(2)][0].__setitem__("status", "in_progress")),
+            ("the run passed", lambda f: f.runs[sha(2)][0].__setitem__("conclusion", "success")),
+            ("a job ran and failed", lambda f: f.jobs[55].append(job(4, "macos / lint + test", "failure"))),
         ]
         for name, change in cases:
             with self.subTest(name=name):

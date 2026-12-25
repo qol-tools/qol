@@ -29,13 +29,14 @@ import sys
 from functools import partial
 import time
 
+import platform_gate
+import platforms
 from queue_report import comment, errors, failed_jobs
 from queue_verdict import gh_json
 from unstarted_jobs import failed_and_ran
 
 BATCH_JOB = "batch role"
 GATE_JOB = "queue gate"
-RELEASE_JOB_PREFIX = "release build ("
 UNSTARTED_RERUNS = 1
 GATE = "merge gate"
 CHECKED = "queue entry checks"
@@ -233,7 +234,11 @@ def never_started(repo: str, run_id: str, attempt: int) -> list[str]:
     if attempt > UNSTARTED_RERUNS:
         return []
     jobs = api([f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"])["jobs"]
-    judged = [job for job in jobs if job.get("status") == "completed" and job["name"] != GATE_JOB]
+    judged = [
+        job
+        for job in jobs
+        if job.get("status") == "completed" and job["name"] not in (GATE_JOB, platforms.VERDICT_JOB)
+    ]
     failed, ran = failed_and_ran(judged, lambda job: api([f"repos/{repo}/check-runs/{job['id']}/annotations"]))
     return [] if ran else [job["name"] for job in failed]
 
@@ -306,10 +311,16 @@ def open_pull(repo: str, branch: str, title: str, body: str) -> int:
     return created["number"]
 
 
-def failure_report(repo: str, run_id: str, run_url: str) -> str:
-    jobs = failed_jobs(api([f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"])["jobs"])
+def failure_report(repo: str, sha: str, run_id: str, run_url: str) -> str:
+    own = api([f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"])["jobs"]
+    jobs = failed_jobs(platforms.queue_lane_jobs(repo, sha, api) + own)
     failed = [(job, errors(api([f"repos/{repo}/check-runs/{job['id']}/annotations"]))) for job in jobs]
     return comment(failed, run_url)
+
+
+def from_another_repository(repo: str, entry: dict) -> bool:
+    head = api([f"repos/{repo}/pulls/{entry['number']}"])["head"]
+    return (head.get("repo") or {}).get("full_name") != repo
 
 
 def combine(repo: str, sha: str, run_id: str, run_url: str) -> int | None:
@@ -325,9 +336,13 @@ def combine(repo: str, sha: str, run_id: str, run_url: str) -> int | None:
     if own["branch"].startswith(BATCH_BRANCH):
         print(f"#{own['number']} already combines a batch: it goes back on its own")
         return None
+    foreign = [entry for entry in held if from_another_repository(repo, entry)]
+    if foreign:
+        print(f"the batch holds {numbers(foreign)} from another repository: nothing is combined")
+        return None
     branch = f"{BATCH_BRANCH}{sha[:7]}"
     create_branch(repo, branch, sha)
-    number = open_pull(repo, branch, combined_title(held), combined_body(held, failure_report(repo, run_id, run_url)))
+    number = open_pull(repo, branch, combined_title(held), combined_body(held, failure_report(repo, sha, run_id, run_url)))
     note = "\n".join(
         [
             "> [!NOTE]",
@@ -345,19 +360,8 @@ def combine(repo: str, sha: str, run_id: str, run_url: str) -> int | None:
     return number
 
 
-def queue_run(repo: str, sha: str) -> dict | None:
-    runs = api(
-        [
-            "--method",
-            "GET",
-            f"repos/{repo}/actions/workflows/ci.yml/runs",
-            "-f",
-            f"head_sha={sha}",
-            "-f",
-            "event=merge_group",
-        ]
-    )["workflow_runs"]
-    return max(runs, key=lambda run: run["id"]) if runs else None
+def queue_runs(repo: str, sha: str) -> dict[str, dict]:
+    return platforms.newest_per_workflow(platforms.head_runs(repo, sha, "merge_group", api))
 
 
 def reconcile(repo: str, run_url: str) -> str:
@@ -378,7 +382,7 @@ def reconcile(repo: str, run_url: str) -> str:
         return "; ".join(notes + ["no entry is building"])
     tail = tails[-1]
     if tail["oid"] not in rerunning:
-        notes.append(f"#{tail['number']} {retail(repo, tail)}")
+        notes.append(f"#{tail['number']} {retail(repo, tail, run_url)}")
     return "; ".join(notes)
 
 
@@ -391,34 +395,57 @@ def rerun_unstarted_or_none(repo: str, entry: dict) -> list[str]:
 
 
 def rerun_unstarted(repo: str, entry: dict) -> list[str]:
-    if latest_check(repo, entry["oid"], GATE) is not None:
+    if latest_check(repo, entry["oid"], GATE) == "failure":
         return []
-    run = queue_run(repo, entry["oid"])
-    if run is None or run.get("status") != "completed" or run.get("conclusion") != "failure":
-        return []
-    names = never_started(repo, str(run["id"]), run.get("run_attempt", 1))
-    if names:
-        api(["--method", "POST", f"repos/{repo}/actions/runs/{run['id']}/rerun-failed-jobs"])
+    names = []
+    for run in queue_runs(repo, entry["oid"]).values():
+        if run.get("status") != "completed" or run.get("conclusion") not in ("failure", "cancelled"):
+            continue
+        unstarted = never_started(repo, str(run["id"]), run.get("run_attempt", 1))
+        if unstarted:
+            api(["--method", "POST", f"repos/{repo}/actions/runs/{run['id']}/rerun-failed-jobs"])
+            names += unstarted
     return names
 
 
-def retail(repo: str, tail: dict) -> str:
+def rerun_job(repo: str, job: dict) -> None:
+    api(["--method", "POST", f"repos/{repo}/actions/jobs/{job['id']}/rerun"])
+
+
+def retail(repo: str, tail: dict, run_url: str) -> str:
     if passed(repo, tail["oid"], BUILT):
         return "is built"
-    run = queue_run(repo, tail["oid"])
-    if run is None or run.get("status") != "completed":
+    runs = queue_runs(repo, tail["oid"])
+    core = runs.pop("core", None)
+    if core is None or core.get("status") != "completed":
         return "is still running"
-    if run.get("run_attempt", 1) >= MAX_ATTEMPTS:
-        return f"ran {run['run_attempt']} times: left to the check timeout"
-    jobs = api([f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100"])["jobs"]
-    if any(job["name"].startswith(RELEASE_JOB_PREFIX) and job.get("conclusion") in ("success", "failure") for job in jobs):
-        return "already ran its release build"
+    if core.get("run_attempt", 1) >= MAX_ATTEMPTS:
+        return f"ran {core['run_attempt']} times: left to the check timeout"
     if not passed(repo, tail["oid"], CHECKED):
         return "did not pass its own jobs"
-    role_job = next((job for job in jobs if job["name"] == BATCH_JOB), None)
+    lanes = {}
+    for platform, run in runs.items():
+        jobs = platforms.run_jobs(repo, run["id"], api) if run.get("status") == "completed" else []
+        if platform_gate.finished(run, jobs):
+            lanes[platform] = jobs
+    if not lanes:
+        return "is still running"
+    states = {platform: platform_gate.release_state(platform, jobs) for platform, jobs in lanes.items()}
+    nothing_left = set(states) == set(platforms.PLATFORMS) and set(states.values()) == {platform_gate.NONE}
+    if platform_gate.BUILT in states.values() or nothing_left:
+        return gate(repo, tail["oid"], True, "tail", run_url)
+    if platform_gate.FAILED in states.values():
+        return "already ran its release build"
+    core_jobs = platforms.run_jobs(repo, core["id"], api)
+    role_job = next((job for job in core_jobs if job["name"] == BATCH_JOB), None)
     if role_job is None:
         return "has no batch role job"
-    api(["--method", "POST", f"repos/{repo}/actions/jobs/{role_job['id']}/rerun"])
+    for platform, jobs in lanes.items():
+        wanted = platforms.job_name(platform, platforms.BATCH_JOB)
+        for job in jobs:
+            if job["name"] == wanted and states[platform] == platform_gate.ABSENT:
+                rerun_job(repo, job)
+    rerun_job(repo, role_job)
     return "is the tail now: reran its batch role to build the batch"
 
 

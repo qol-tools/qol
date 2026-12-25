@@ -9,7 +9,7 @@ on:
         required: false
         type: string
   workflow_run:
-    workflows: [tests]
+    workflows: [tests, tests linux, tests macos, tests windows]
     types: [completed]
     branches: [main]
 
@@ -615,11 +615,12 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          cp target/debian/*.deb dist/
+          built="${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-gnu"
+          cp "${built}"/debian/*.deb dist/
           ARCH=$(uname -m)
           BUNDLE="qol-tray-linux-${ARCH}"
           mkdir -p "${BUNDLE}"
-          cp target/release/qol-tray "${BUNDLE}/"
+          cp "${built}/release/qol-tray" "${BUNDLE}/"
           cp libs/gpui/assets/fonts/OFL.txt "${BUNDLE}/IBM-Plex-OFL.txt"
           tar czf "${BUNDLE}.tar.gz" "${BUNDLE}"
           cp "${BUNDLE}.tar.gz" dist/

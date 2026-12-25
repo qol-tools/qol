@@ -5,6 +5,7 @@ import os
 import sys
 from urllib.parse import quote
 
+from platforms import VERDICT_JOB
 from queue_batch import api
 from unstarted_jobs import failed_and_ran
 
@@ -17,7 +18,7 @@ def refusal(repo: str, run: dict, attempt: int) -> str | None:
         return f"a {run.get('event')} run is not a pull request run"
     if (run.get("head_repository") or {}).get("full_name") != repo:
         return "the branch lives in another repository"
-    if run.get("status") != "completed" or run.get("conclusion") != "failure":
+    if run.get("status") != "completed" or run.get("conclusion") not in ("failure", "cancelled"):
         return f"the run ended {run.get('conclusion')}, not failure"
     if run.get("run_attempt") != attempt:
         return f"attempt {attempt} is not the run's latest, {run.get('run_attempt')}"
@@ -32,7 +33,7 @@ def rerun(repo: str, run_id: int, attempt: int) -> str:
     if refused:
         return f"left alone: {refused}"
     jobs = api([f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"])["jobs"]
-    judged = [job for job in jobs if job["name"] != GATE_JOB]
+    judged = [job for job in jobs if job["name"] not in (GATE_JOB, VERDICT_JOB)]
     failed, ran = failed_and_ran(judged, lambda job: api([f"repos/{repo}/check-runs/{job['id']}/annotations"]))
     if ran:
         return f"left alone: {', '.join(job['name'] for job in ran)} ran and failed"
