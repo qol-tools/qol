@@ -120,7 +120,7 @@ fn recovery_uses_the_original_transaction_and_only_its_matching_invitation_endpo
                 endpoints: endpoints.clone(),
             },
         );
-        let requests: Vec<_> = rows(Some(&snapshot), Some(&source), None, None, &[])
+        let requests: Vec<_> = rows(Some(&snapshot), Some(&source), None)
             .into_iter()
             .filter_map(|row| match row.action {
                 Some(Action::Send(Request::Enrollment { request })) => Some(request),
@@ -152,7 +152,7 @@ fn unavailable_views_have_no_mutating_controls_and_connection_labels_require_ses
         name: "remote".into(),
         grant_count: 0,
     });
-    assert!(rows(Some(&snapshot), None, None, None, &[])
+    assert!(rows(Some(&snapshot), None, None)
         .iter()
         .any(|row| row.detail.contains("Not connected at last refresh")));
     let nonce = "AAAAAAAAAAAAAAAAAAAAAA".parse().unwrap();
@@ -164,12 +164,12 @@ fn unavailable_views_have_no_mutating_controls_and_connection_labels_require_ses
             remote: nonce,
         },
     });
-    assert!(rows(Some(&snapshot), None, None, None, &[])
+    assert!(rows(Some(&snapshot), None, None)
         .iter()
         .any(|row| row.detail.contains("Connected at last refresh")));
     for lifecycle in [Lifecycle::Stopping, Lifecycle::Standby] {
         snapshot.status.lifecycle = lifecycle;
-        assert!(!rows(Some(&snapshot), None, None, None, &[])
+        assert!(!rows(Some(&snapshot), None, None)
             .iter()
             .any(|row| matches!(row.action, Some(Action::Send(_)))));
         assert!(card(Some(&snapshot), None, &[], peer_id).is_none());
@@ -289,7 +289,7 @@ fn phone_removal_uses_the_displayed_stamp_and_legacy_pointz_offers_no_controls()
         paired_at_ms: 1,
     });
 
-    let shown = rows(Some(&snapshot), None, None, None, &[]);
+    let shown = rows(Some(&snapshot), None, None);
 
     assert!(shown
         .iter()
@@ -314,7 +314,7 @@ fn phone_removal_uses_the_displayed_stamp_and_legacy_pointz_offers_no_controls()
     );
 
     snapshot.pointz.as_mut().unwrap().plugin = PointzPlugin::Legacy;
-    let legacy = rows(Some(&snapshot), None, None, None, &[]);
+    let legacy = rows(Some(&snapshot), None, None);
     assert!(!legacy.iter().any(|row| row.label == "Remove phone"));
     assert!(legacy.iter().any(|row| row.label == "PointZerver"));
 }
@@ -324,7 +324,7 @@ fn linking_that_is_off_offers_to_turn_it_on() {
     let mut snapshot = snapshot();
     snapshot.status.authority = None;
     snapshot.status.lifecycle = Lifecycle::Inactive;
-    let shown = rows(Some(&snapshot), None, None, None, &[]);
+    let shown = rows(Some(&snapshot), None, None);
     let row = shown.iter().find(|row| row.label == "Linking").unwrap();
     assert!(matches!(row.action, Some(Action::Send(Request::Enable))));
     assert_eq!(row.control, Control::Toggle(false));
@@ -358,7 +358,7 @@ fn a_nearby_code_confirms_with_every_plugin_the_user_left_allowed() {
         name: "Desk".into(),
         link: None,
     });
-    let shown = rows(Some(&snapshot), None, None, Some(&catalog), &[]);
+    let shown = rows(Some(&snapshot), None, None);
     let desk = shown.iter().find(|row| row.label == "Desk").unwrap();
     let Some(Action::Send(request)) = &desk.action else {
         panic!("a nearby device must be linkable");
@@ -382,7 +382,7 @@ fn a_nearby_code_confirms_with_every_plugin_the_user_left_allowed() {
         state: NearbyState::Confirm {},
     });
     let withheld = [PluginId::new("qol-media")];
-    let shown = rows(Some(&snapshot), None, None, None, &[]);
+    let shown = rows(Some(&snapshot), None, None);
     let desk = shown
         .iter()
         .find(|row| row.label == "Desk \u{b7} 042 917")
@@ -447,7 +447,7 @@ fn a_nearby_code_confirms_with_every_plugin_the_user_left_allowed() {
 
 #[test]
 fn every_group_opens_with_a_header_and_headers_carry_no_action() {
-    let shown = rows(Some(&snapshot()), None, None, None, &[]);
+    let shown = rows(Some(&snapshot()), None, None);
     assert!(shown[0].header);
     assert!(shown
         .iter()
@@ -490,7 +490,7 @@ fn a_linked_device_is_one_row_whose_card_holds_its_permissions() {
         plugin_id: crate::plugins::PluginId::new("qol-bluetooth"),
         description: "Moves devices".into(),
     }];
-    let shown = rows(Some(&snapshot), None, None, None, &[]);
+    let shown = rows(Some(&snapshot), None, None);
     assert!(!shown
         .iter()
         .any(|row| matches!(row.control, Control::Toggle(_)) && row.label != "Linking"));
@@ -524,7 +524,7 @@ fn a_device_that_keeps_no_links_says_so_on_every_way_of_linking() {
             name: "Desk".into(),
             link: None,
         });
-        let shown = rows(Some(&snapshot), None, None, None, &[]);
+        let shown = rows(Some(&snapshot), None, None);
         for label in ["Desk", "Create invitation", "Paste invitation"] {
             let row = shown.iter().find(|row| row.label == label).unwrap();
             assert_eq!(
@@ -563,7 +563,7 @@ fn a_device_waiting_for_the_other_one_shows_the_code_to_compare() {
             state: NearbyState::WaitingForPeer {},
         }),
     });
-    let shown = rows(Some(&snapshot), None, None, None, &[]);
+    let shown = rows(Some(&snapshot), None, None);
     assert!(shown
         .iter()
         .any(|row| row.detail == "Choose Link on Desk if it shows 042 917"));

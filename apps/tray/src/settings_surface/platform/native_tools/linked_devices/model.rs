@@ -124,8 +124,6 @@ pub(super) fn rows(
     snapshot: Option<&Snapshot>,
     source: Option<&(ExportedInvitation, InvitationInfo)>,
     invitation: Option<&qol_peers::admin::Response>,
-    catalog: Option<&[CatalogOperation]>,
-    withheld: &[PluginId],
 ) -> Vec<Row> {
     let mut rows = vec![Row::header(
         "this computer",

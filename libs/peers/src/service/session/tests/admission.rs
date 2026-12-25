@@ -16,8 +16,8 @@ use crate::{
 };
 
 use super::{
-    link, revoke, wire::fixtures, Fixture, Message, NormalSession, SessionError, SessionOutcome,
-    Version,
+    link, open, revoke, wire::fixtures, Fixture, Message, NormalSession, SessionError,
+    SessionOutcome, Version,
 };
 
 #[tokio::test(start_paused = true)]
@@ -117,11 +117,7 @@ async fn admission_rechecks_revocation_fault_and_authority_after_tls() {
         } else {
             SessionError::Untrusted
         };
-        assert_eq!(
-            NormalSession::open(left, authority).await.err(),
-            Some(expected),
-            "{mode}"
-        );
+        assert_eq!(open(left, authority).await.err(), Some(expected), "{mode}");
         drop(right);
         assert_eq!(fixture.drops.load(Ordering::SeqCst), 2, "{mode}");
     }
@@ -138,15 +134,13 @@ async fn enrollment_mode_and_local_peer_are_rejected() {
     let (left, right) = duplex(4096);
     let (left, right) = tokio::join!(client.connect(left), server.accept(right));
     assert_eq!(
-        NormalSession::open(left.unwrap(), fixture.left.clone())
-            .await
-            .err(),
+        open(left.unwrap(), fixture.left.clone()).await.err(),
         Some(SessionError::WrongMode)
     );
     drop(right);
     let (left, right) = fixture.connections(4096).await;
     assert_eq!(
-        NormalSession::open(left, fixture.right.clone()).await.err(),
+        open(left, fixture.right.clone()).await.err(),
         Some(SessionError::Untrusted)
     );
     drop(right);
@@ -158,7 +152,7 @@ async fn hello_requires_both_tls_bound_ids_and_hello_tag() {
         let fixture = Fixture::new();
         let (left, mut right) = fixture.connections(4096).await;
         let (_, hello) = fixtures();
-        let (result, ()) = tokio::join!(NormalSession::open(left, fixture.left.clone()), async {
+        let (result, ()) = tokio::join!(open(left, fixture.left.clone()), async {
             let incoming: Message = read_json(&mut right, FrameLimit::Normal).await.unwrap();
             let Message::Hello {
                 sender, recipient, ..
@@ -195,7 +189,7 @@ async fn hello_watch_closes_on_revoke_or_fault_without_waiting_for_deadline() {
     for fault in [false, true] {
         let fixture = Fixture::new();
         let (left, right) = fixture.connections(4096).await;
-        let (result, ()) = tokio::join!(NormalSession::open(left, fixture.left.clone()), async {
+        let (result, ()) = tokio::join!(open(left, fixture.left.clone()), async {
             sleep(Duration::from_secs(1)).await;
             if fault {
                 fixture.left.fault_for_session_test();
@@ -225,9 +219,7 @@ async fn old_client_config_cannot_make_revoked_tls_into_a_session() {
     let (left, right) = duplex(4096);
     let (left, right) = tokio::join!(config.connect(left), server.accept(right));
     assert_eq!(
-        NormalSession::open(left.unwrap(), fixture.left.clone())
-            .await
-            .err(),
+        open(left.unwrap(), fixture.left.clone()).await.err(),
         Some(SessionError::Untrusted)
     );
     drop(right);
@@ -239,10 +231,7 @@ async fn foreign_authority_with_same_remote_link_fails_reciprocal_hello_identity
     let other = PeerAuthority::session("other".into(), SystemTime::now()).unwrap();
     link(&other, &fixture.right);
     let (left, right) = fixture.connections(4096).await;
-    let (left, right) = tokio::join!(
-        NormalSession::open(left, other),
-        NormalSession::open(right, fixture.right.clone())
-    );
+    let (left, right) = tokio::join!(open(left, other), open(right, fixture.right.clone()));
     assert_eq!(right.err(), Some(SessionError::Protocol));
     assert_eq!(left.err(), Some(SessionError::Protocol));
 }
