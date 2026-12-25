@@ -50,14 +50,14 @@ pub(crate) fn discard_reopen_list() {
     }
 }
 
-pub fn reopen_after_restart(plugin_manager: SharedPluginManager) {
+pub fn reopen_after_restart(plugin_manager: SharedPluginManager, settings_taken: bool) {
     if crate::dev_generation::is_shadow() {
         return;
     }
     let Ok(dir) = crate::paths::shared_config_dir() else {
         return;
     };
-    let windows = take_list(&dir, now_ms());
+    let windows = beside_start_page(take_list(&dir, now_ms()), settings_taken);
     if windows.is_empty() {
         return;
     }
@@ -72,6 +72,11 @@ pub fn reopen_after_restart(plugin_manager: SharedPluginManager) {
             reopen(&plugin_manager, window)
         });
     });
+}
+
+fn beside_start_page(mut windows: Vec<Reopen>, settings_taken: bool) -> Vec<Reopen> {
+    windows.retain(|window| !(settings_taken && matches!(window, Reopen::Settings { .. })));
+    windows
 }
 
 fn owner_runs(pid: u32) -> bool {

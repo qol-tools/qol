@@ -1,5 +1,5 @@
 use super::import::{
-    normalize_and_validate_imported_plugin_configs, project_plugin_configs_to_dir,
+    missing_plugins, normalize_and_validate_imported_plugin_configs, project_plugin_configs_to_dir,
     remove_live_plugin_configs_missing_from_profile,
 };
 use super::plugins_lock::build_plugins_lock;
@@ -13,7 +13,7 @@ use crate::plugins::manifest::{Capabilities, MenuConfig, PluginInfo};
 use crate::plugins::{Plugin, PluginId, PluginManifest, PluginSource, PluginUid};
 use qol_platform::Os;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -141,6 +141,26 @@ fn test_lock_entry(id: &str, uid: &str) -> PluginLockEntry {
         version: "1.0.0".to_string(),
         platforms: None,
     }
+}
+
+#[test]
+fn only_plugins_this_computer_lacks_are_installed_from_the_profile() {
+    let tmp = TempDir::new().unwrap();
+    let plugins_dir = tmp.path().join("plugins");
+    fs::create_dir_all(plugins_dir.join("plugin-on-disk")).unwrap();
+    let lock = vec![
+        test_lock_entry("plugin-loaded", "u-loaded"),
+        test_lock_entry("plugin-on-disk", "u-on-disk"),
+        test_lock_entry("plugin-absent", "u-absent"),
+    ];
+    let loaded = HashSet::from(["plugin-loaded".to_string()]);
+
+    let missing: Vec<String> = missing_plugins(&plugins_dir, &lock, &loaded)
+        .into_iter()
+        .map(|entry| entry.id)
+        .collect();
+
+    assert_eq!(missing, vec!["plugin-absent".to_string()]);
 }
 
 #[test]

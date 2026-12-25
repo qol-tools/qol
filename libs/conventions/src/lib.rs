@@ -131,6 +131,8 @@ pub mod api_routes {
     pub const AUTH_HEALTH: &str = "/api/auth/health";
     pub const CONFIG: &str = "/api/config";
     pub const EVENTS: &str = "/api/events";
+    pub const PROFILE_CHOICE: &str = "/api/profiles/choice";
+    pub const PROFILE_ADOPT: &str = "/api/profiles/adopt";
 
     pub fn shortcut(id: &str) -> String {
         format!("{SHORTCUTS}/{id}")

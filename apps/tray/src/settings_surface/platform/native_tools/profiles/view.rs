@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, AnyElement, App, AsyncApp, ClipboardItem, Context, Div, FocusHandle, Focusable,
-    KeyDownEvent, PathPromptOptions, Render, WeakEntity, Window,
+    div, px, AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, FocusHandle,
+    Focusable, KeyDownEvent, PathPromptOptions, Render, WeakEntity, Window,
 };
 use qol_gpui::deck;
 use qol_gpui::key::Key;
@@ -14,8 +14,9 @@ use qol_gpui::kit::{kit, Kit};
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
     settings_label, settings_launch_description, settings_page, settings_tag,
-    settings_tagged_label_group, settings_value_group, ChoiceArt, Launch, RowGround, SettingsHint,
-    SettingsTextField, SettingsToggle, SettingsValueTone, SettingsWell,
+    settings_tagged_label_group, settings_value_group, ChoiceArt, Launch, QuestionKey, RowGround,
+    SettingsHint, SettingsQuestion, SettingsTextField, SettingsToggle, SettingsValueTone,
+    SettingsWell,
 };
 use qol_gpui::settings_panel::{
     adjacent_visible_row, escape_step, intent, settings_action_spinner, settings_action_word,
@@ -26,7 +27,7 @@ use qol_gpui::settings_panel::{
 use qol_gpui::text_edit::{self, TextField};
 
 use super::data::{self, Backup, GitHubConnect, Review, Side, Snapshot};
-use super::model::{self, Action, Dot, Level, Page, Row, Value};
+use super::model::{self, Action, ChoiceAnswer, Dot, Level, Page, Row, Value};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_NAME_BYTES: usize = 64;
@@ -59,6 +60,8 @@ pub(super) struct ProfilesView {
     card_scroll: SelectionScroll,
     polling: bool,
     poller: bool,
+    question: SettingsQuestion<ChoiceAnswer>,
+    raised: Vec<Level>,
 }
 
 impl ProfilesView {
@@ -93,6 +96,8 @@ impl ProfilesView {
             card_scroll: SelectionScroll::new(),
             polling: false,
             poller: false,
+            question: model::profile_question(),
+            raised: Vec::new(),
         }
     }
 
@@ -116,7 +121,62 @@ impl ProfilesView {
             Level::Profiles => model::profile_rows(&page),
             Level::Backups => model::backup_rows(self.backups.as_deref()),
             Level::Review => model::review_rows(self.review.as_ref(), &self.picks),
+            Level::Choice => Vec::new(),
         }
+    }
+
+    fn accept(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+        let card = model::card_to_raise(&snapshot.sync, self.level, &self.raised);
+        self.snapshot = Some(snapshot);
+        let Some(card) = card else {
+            return;
+        };
+        self.raised.push(card);
+        match card {
+            Level::Choice => {
+                self.question = model::profile_question();
+                self.enter(Level::Choice, 0);
+                Self::record_choice(false, cx);
+            }
+            Level::Profiles => self.open_profiles(),
+            Level::Main | Level::Backups | Level::Review => {}
+        }
+    }
+
+    fn record_choice(made: bool, cx: &mut Context<Self>) {
+        cx.background_spawn(async move {
+            if let Err(error) = data::record_choice(made) {
+                log::warn!("Failed to record the profile choice: {error:#}");
+            }
+        })
+        .detach();
+    }
+
+    fn open_profiles(&mut self) {
+        let active = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.profiles.iter().position(|profile| profile.active))
+            .unwrap_or(0);
+        self.enter(Level::Profiles, active + 1);
+    }
+
+    fn back(&mut self, cx: &mut Context<Self>) {
+        if self.level == Level::Choice {
+            Self::record_choice(true, cx);
+        }
+        self.leave(cx);
+    }
+
+    fn answer(&mut self, answer: ChoiceAnswer, window: &mut Window, cx: &mut Context<Self>) {
+        match answer {
+            ChoiceAnswer::Existing => {
+                self.leave(cx);
+                self.activate(Action::Connect, window, cx);
+            }
+            ChoiceAnswer::Fresh => self.back(cx),
+        }
+        cx.notify();
     }
 
     fn start_polling(&mut self, cx: &mut Context<Self>) {
@@ -152,7 +212,7 @@ impl ProfilesView {
                 let _ = this.update(&mut cx, |view, cx| {
                     view.polling = false;
                     if let Ok(snapshot) = result {
-                        view.snapshot = Some(snapshot);
+                        view.accept(snapshot, cx);
                     }
                     cx.notify();
                 });
@@ -180,7 +240,7 @@ impl ProfilesView {
                     view.pending = false;
                     view.syncing = false;
                     if let Ok(snapshot) = snapshot {
-                        view.snapshot = Some(snapshot);
+                        view.accept(snapshot, cx);
                     }
                     match result {
                         Ok(value) => done(view, value, cx),
@@ -245,7 +305,7 @@ impl ProfilesView {
         let view = cx.weak_entity();
         Rc::new(move |_, _, cx| {
             let _ = view.update(cx, |view, cx| {
-                view.leave(cx);
+                view.back(cx);
                 cx.notify();
             });
         })
@@ -256,16 +316,17 @@ impl ProfilesView {
             return;
         }
         match action {
-            Action::OpenProfiles => {
-                let active = self
-                    .snapshot
-                    .as_ref()
-                    .and_then(|snapshot| {
-                        snapshot.profiles.iter().position(|profile| profile.active)
-                    })
-                    .unwrap_or(0);
-                self.enter(Level::Profiles, active + 1);
-            }
+            Action::OpenProfiles => self.open_profiles(),
+            Action::Use(name) if self.choosing() => self.run(
+                move || data::adopt(Some(&name)),
+                |view, (), cx| {
+                    view.leave(cx);
+                    view.selected = 1;
+                    view.reveal();
+                },
+                cx,
+            ),
+            Action::InstallPlugins => self.run(|| data::adopt(None), |_, (), _| {}, cx),
             Action::Use(name) => {
                 let was = self.active_name().unwrap_or_default();
                 let target = name.clone();
@@ -285,15 +346,18 @@ impl ProfilesView {
                 self.syncing = true;
                 self.run(data::sync_now, |_, (), _| {}, cx);
             }
-            Action::Connect => self.run(
-                data::connect_github,
-                |_, connect, cx| {
-                    if let GitHubConnect::Waiting { user_code, .. } = connect {
-                        cx.write_to_clipboard(ClipboardItem::new_string(user_code));
-                    }
-                },
-                cx,
-            ),
+            Action::Connect => {
+                self.raised.retain(|level| *level != Level::Profiles);
+                self.run(
+                    data::connect_github,
+                    |_, connect, cx| {
+                        if let GitHubConnect::Waiting { user_code, .. } = connect {
+                            cx.write_to_clipboard(ClipboardItem::new_string(user_code));
+                        }
+                    },
+                    cx,
+                )
+            }
             Action::VisitGitHub => {
                 if let Some(GitHubConnect::Waiting {
                     user_code,
@@ -367,6 +431,12 @@ impl ProfilesView {
             Action::Import => self.import(cx),
         }
         cx.notify();
+    }
+
+    fn choosing(&self) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.sync.github_connect == GitHubConnect::Choosing)
     }
 
     fn resolve(&mut self, cx: &mut Context<Self>) {
@@ -520,7 +590,7 @@ impl ProfilesView {
     fn scroll(&self, level: Level) -> &SelectionScroll {
         match level {
             Level::Main => &self.main_scroll,
-            Level::Profiles | Level::Backups | Level::Review => &self.card_scroll,
+            Level::Profiles | Level::Backups | Level::Review | Level::Choice => &self.card_scroll,
         }
     }
 
@@ -541,7 +611,7 @@ impl ProfilesView {
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match escape_step(usize::from(self.level != Level::Main), false, true) {
             EscapeStep::CloseFilter => {}
-            EscapeStep::PopCard => self.leave(cx),
+            EscapeStep::PopCard => self.back(cx),
             EscapeStep::AscendRail | EscapeStep::Dismiss => (self.on_back)(window, cx),
         }
         cx.notify();
@@ -550,6 +620,18 @@ impl ProfilesView {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         let key = event.keystroke.key.as_str();
+        if self.level == Level::Choice {
+            match self
+                .question
+                .on_key(key, event.keystroke.key_char.as_deref())
+            {
+                QuestionKey::Answer(answer) => self.answer(answer, window, cx),
+                QuestionKey::Back => self.back(cx),
+                QuestionKey::Moved | QuestionKey::Held => {}
+            }
+            cx.notify();
+            return;
+        }
         match intent(key, event.keystroke.key_char.as_deref(), self.naming) {
             Some(Intent::CancelEdit) => {
                 self.naming = false;
@@ -782,10 +864,31 @@ impl ProfilesView {
             .into_any_element()
     }
 
+    fn render_level(
+        &self,
+        level: Level,
+        rows: &[Row],
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if level != Level::Choice {
+            return self.render_list(level, rows, focused, cx);
+        }
+        let view = cx.weak_entity();
+        self.question
+            .render("profiles-choice-answer", focused, kit(), |answer| {
+                let view = view.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    let _ = view.update(cx, |view, cx| view.answer(answer, window, cx));
+                }
+            })
+            .into_any_element()
+    }
+
     fn render_deck(&self, rows: &[Row], focused: bool, cx: &mut Context<Self>) -> AnyElement {
         let kit = kit();
         let width = deck::body_width(self.body_bounds.get());
-        let page = self.render_list(self.level, rows, focused, cx);
+        let page = self.render_level(self.level, rows, focused, cx);
         if self.level != Level::Main {
             return deck::shell(deck::render(
                 kit,
@@ -803,7 +906,7 @@ impl ProfilesView {
         let Some(leaving) = self.closing else {
             return settings_page().child(page).into_any_element();
         };
-        let card = self.render_list(leaving, &self.rows_for(leaving), false, cx);
+        let card = self.render_level(leaving, &self.rows_for(leaving), false, cx);
         deck::shell(deck::reveal(
             kit,
             settings_page().child(page),
@@ -820,11 +923,15 @@ impl CustomSettingsBreadcrumbs for ProfilesView {
             Level::Profiles => "profile",
             Level::Backups => "backups",
             Level::Review => "review",
+            Level::Choice => "your profile",
         };
         SettingsDestination::new(title).ok().into_iter().collect()
     }
 
     fn settings_hints(&self) -> Option<CustomHints> {
+        if self.level == Level::Choice {
+            return Some(self.question.hints());
+        }
         if self.naming {
             return Some(CustomHints {
                 left: vec![
@@ -905,6 +1012,7 @@ fn list_id(level: Level) -> &'static str {
         Level::Profiles => "profiles-card-list",
         Level::Backups => "backups-card-list",
         Level::Review => "review-card-list",
+        Level::Choice => "profiles-choice-list",
     }
 }
 
@@ -914,6 +1022,7 @@ fn row_id(level: Level) -> &'static str {
         Level::Profiles => "profiles-card-row",
         Level::Backups => "backups-card-row",
         Level::Review => "review-card-row",
+        Level::Choice => "profiles-choice-row",
     }
 }
 

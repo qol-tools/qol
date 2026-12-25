@@ -12,12 +12,14 @@ struct SyncStatusResponse {
     #[serde(flatten)]
     status: crate::features::profile::sync::SyncStatus,
     github_connect: crate::features::profile::sync::GitHubConnectState,
+    profile_choice: crate::features::profile::choice::ProfileChoice,
 }
 
 pub(crate) async fn get_sync_status(State(state): State<super::ProfileHttpState>) -> Response {
     match tokio::task::spawn_blocking(move || SyncStatusResponse {
         status: state.sync_service.status(),
         github_connect: state.github_connect.state(),
+        profile_choice: crate::features::profile::choice::current(),
     })
     .await
     {
@@ -218,7 +220,7 @@ fn sync_result_response(
     result: crate::features::profile::sync::SyncActionResult,
 ) -> Response {
     if result.applied_remote {
-        super::reload_after_profile_apply(state);
+        crate::features::profile::host::apply_profile(&state.plugin_manager, &state.daemon);
     }
     Json(result).into_response()
 }

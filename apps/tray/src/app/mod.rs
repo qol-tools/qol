@@ -15,7 +15,9 @@ use qol_tray::features::{self, FeatureRegistry};
 use qol_tray::hotkeys;
 
 use qol_sync::Mutex;
+use qol_tray::features::profile::choice::ProfileChoice;
 use qol_tray::plugins::{PluginManager, SharedPluginManager};
+use qol_tray::settings_surface::CoreTool;
 use qol_tray::tray::{self, TrayManager};
 use qol_tray::updates;
 use std::sync::Arc;
@@ -300,9 +302,14 @@ fn app_init_inner(
     if !headless && is_first_run() {
         std::thread::spawn(show_first_run_welcome);
     }
-    std::thread::spawn(confirm_host_update);
+    let asks_profile = asks_about_profile(
+        features::profile::choice::current(),
+        headless,
+        qol_tray::dev_generation::is_shadow(),
+    );
+    std::thread::spawn(move || open_start_page(asks_profile));
     if !headless {
-        qol_tray::window_reopen::reopen_after_restart(init.plugin_manager.clone());
+        qol_tray::window_reopen::reopen_after_restart(init.plugin_manager.clone(), asks_profile);
     }
     Ok((tray, init.plugin_manager))
 }
@@ -763,20 +770,44 @@ fn record_first_run(marker: &std::path::Path) {
     }
 }
 
-fn confirm_host_update() {
-    let Some(resumed) = qol_tray::updates::resume_after_restart() else {
+fn asks_about_profile(choice: ProfileChoice, headless: bool, shadow: bool) -> bool {
+    !headless && !shadow && choice == ProfileChoice::Unasked
+}
+
+fn start_page(asks_profile: bool, updated: bool) -> Option<CoreTool> {
+    if asks_profile {
+        return Some(CoreTool::Profiles);
+    }
+    updated.then_some(CoreTool::Updates)
+}
+
+fn open_start_page(asks_profile: bool) {
+    let resumed = qol_tray::updates::resume_after_restart();
+    let Some(page) = start_page(asks_profile, resumed.is_some()) else {
         return;
     };
+    let _ = qol_tray::settings_surface::wait_until_ready(Duration::from_secs(30));
+    if let Some(resumed) = &resumed {
+        announce_host_update(resumed);
+    }
+    if let Err(error) = qol_tray::settings_surface::request_core_tool(page) {
+        log::warn!("Failed to open {page:?} at start: {error:#}");
+    }
+    if resumed.is_some() {
+        qol_tray::updates::finish_restart_resume();
+    }
+}
+
+fn announce_host_update(resumed: &qol_tray::updates::ResumedUpdate) {
     log::info!(
         "qol-tray updated from v{}, resumed {} plugin updates",
         resumed.from_version,
         resumed.queued_plugins
     );
-    let _ = qol_tray::settings_surface::wait_until_ready(Duration::from_secs(30));
     qol_tray::surfaces::show_plugin_notification(
         None,
         "qol-tray updated",
-        &updated_notification_body(&resumed, qol_tray::updates::current_version()),
+        &updated_notification_body(resumed, qol_tray::updates::current_version()),
         qol_runtime::protocol::NotificationLevel::Info,
         None,
         None,
@@ -784,10 +815,6 @@ fn confirm_host_update() {
         None,
         qol_runtime::protocol::NotificationMeta::default(),
     );
-    if let Err(error) = qol_tray::settings_surface::open_updates() {
-        log::warn!("Failed to reopen the Updates page after the update: {error:#}");
-    }
-    qol_tray::updates::finish_restart_resume();
 }
 
 fn updated_notification_body(resumed: &qol_tray::updates::ResumedUpdate, current: &str) -> String {
@@ -818,13 +845,49 @@ async fn check_for_updates() -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        finished_update_available, reconcile_after_launch_pull, run_launch_profile_tasks,
-        start_local_daemons_before_launch_pull, updated_notification_body,
+        asks_about_profile, finished_update_available, reconcile_after_launch_pull,
+        run_launch_profile_tasks, start_local_daemons_before_launch_pull, start_page,
+        updated_notification_body, CoreTool, ProfileChoice,
     };
     use qol_tray::plugins::PluginManager;
     use std::sync::Arc;
     use tokio::sync::oneshot;
     use tokio::time::{timeout, Duration};
+
+    #[test]
+    fn a_start_asks_about_the_profile_once_and_never_headless() {
+        let cases = [
+            (ProfileChoice::Unasked, false, false, true),
+            (ProfileChoice::Unasked, true, false, false),
+            (ProfileChoice::Unasked, false, true, false),
+            (ProfileChoice::Unanswered, false, false, false),
+            (ProfileChoice::Made, false, false, false),
+        ];
+        for (choice, headless, shadow, expected) in cases {
+            assert_eq!(
+                asks_about_profile(choice, headless, shadow),
+                expected,
+                "choice: {choice:?} headless: {headless} shadow: {shadow}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_profile_question_comes_before_the_updates_page() {
+        let cases = [
+            (true, true, Some(CoreTool::Profiles)),
+            (true, false, Some(CoreTool::Profiles)),
+            (false, true, Some(CoreTool::Updates)),
+            (false, false, None),
+        ];
+        for (asks_profile, updated, expected) in cases {
+            assert_eq!(
+                start_page(asks_profile, updated),
+                expected,
+                "asks_profile: {asks_profile} updated: {updated}"
+            );
+        }
+    }
 
     #[test]
     fn updated_notification_says_what_continues_after_the_restart() {

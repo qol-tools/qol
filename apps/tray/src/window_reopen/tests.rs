@@ -145,3 +145,14 @@ fn a_survivor_is_dropped_once_the_grace_runs_out() {
 
     assert!(reopened.is_empty());
 }
+
+#[test]
+fn a_reopened_settings_window_never_replaces_the_start_page() {
+    let windows = vec![cli_sessions(), settings("__core-updates")];
+
+    assert_eq!(
+        beside_start_page(windows.clone(), true),
+        vec![cli_sessions()]
+    );
+    assert_eq!(beside_start_page(windows.clone(), false), windows);
+}
