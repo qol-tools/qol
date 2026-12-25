@@ -1,7 +1,5 @@
 use anyhow::{bail, Context, Result};
-use qol_pr_try::{
-    MissingArtifact, OpenPull, PullRequest, Run, Source, LIST_LIMIT, RUN_LIMIT, WORKFLOW,
-};
+use qol_pr_try::{MissingArtifact, OpenPull, PullRequest, Run, Source, LIST_LIMIT, RUN_LIMIT};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::io::Write;
@@ -132,9 +130,9 @@ impl Source for Actions {
         Ok(pull_request(pull, self.repo))
     }
 
-    fn live_test_runs(&self, pull: &PullRequest) -> Result<Vec<Run>> {
+    fn live_test_runs(&self, pull: &PullRequest, workflow: &str) -> Result<Vec<Run>> {
         let runs: WorkflowRuns = self.get(
-            &format!("actions/workflows/{WORKFLOW}/runs"),
+            &format!("actions/workflows/{workflow}/runs"),
             &[
                 ("head_sha", pull.head_sha.clone()),
                 ("branch", pull.head_branch.clone()),
