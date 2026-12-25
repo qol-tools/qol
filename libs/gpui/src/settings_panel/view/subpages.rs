@@ -18,8 +18,8 @@ use super::super::rows::{
 use super::super::SettingsDestination;
 use super::list_card::{item_card_rows, item_card_sync, value_tone};
 use super::{
-    action_refresh_payload, horizontal_step_direction, opens_a_card, parsed_color, row_description,
-    Level, LevelHeader, SettingsPanelView,
+    action_refresh_payload, horizontal_step_direction, opens_a_card, opens_a_page, parsed_color,
+    row_description, Level, LevelHeader, SettingsPanelView,
 };
 use crate::phantom_nav::NavAxis;
 
@@ -250,9 +250,7 @@ impl SettingsPanelView {
 
     pub(super) fn opens_after_landing(&self, row: usize) -> bool {
         self.level_rows().get(row).is_some_and(|row| {
-            opens_a_card(&row.control)
-                || matches!(row.control, RowControl::Subpage { .. })
-                || is_inline_list(&row.control)
+            opens_a_card(&row.control) || opens_a_page(&row.control) || is_inline_list(&row.control)
         })
     }
 
@@ -264,6 +262,11 @@ impl SettingsPanelView {
         let (status, switch) = match &row.control {
             RowControl::Subpage { status, switch } => (status.as_deref(), switch.as_deref()),
             _ => (None, None),
+        };
+        let stored = if let RowControl::PageToggle(on) = row.control {
+            Some(on)
+        } else {
+            None
         };
         let text = match status {
             Some(status) if status.error.is_some() => "unavailable".to_string(),
@@ -307,19 +310,31 @@ impl SettingsPanelView {
                     self.kit,
                 ));
             }
-            line = line.child(SettingsFeature::new(on, None, ground, self.kit).on_toggle(
-                ("settings-page-switch", index),
-                cx.listener(move |this, _, _, cx| {
-                    this.level_mut().selected = index;
-                    this.take_pointer_keys();
-                    this.dispatch_page_switch(index, None, cx);
-                    cx.notify();
-                }),
-            ));
+            line = line.child(self.page_feature(index, on, ground, cx));
+        } else if let Some(on) = stored {
+            line = line.child(self.page_feature(index, on, ground, cx));
         } else {
             line = line.opens(true);
         }
         line
+    }
+
+    fn page_feature(
+        &self,
+        index: usize,
+        on: bool,
+        ground: RowGround,
+        cx: &mut Context<Self>,
+    ) -> SettingsFeature {
+        SettingsFeature::new(on, None, ground, self.kit).on_toggle(
+            ("settings-page-switch", index),
+            cx.listener(move |this, _, _, cx| {
+                this.level_mut().selected = index;
+                this.take_pointer_keys();
+                this.dispatch_page_switch(index, None, cx);
+                cx.notify();
+            }),
+        )
     }
 
     pub(super) fn dispatch_page_switch(
@@ -328,6 +343,14 @@ impl SettingsPanelView {
         turn_on: Option<bool>,
         cx: &mut Context<Self>,
     ) {
+        if matches!(
+            self.level_rows().get(row_index).map(|row| &row.control),
+            Some(RowControl::PageToggle(_))
+        ) {
+            self.level_mut().selected = row_index;
+            self.toggle(turn_on);
+            return;
+        }
         let ready = matches!(self.row_query_state(row_index), RowQueryState::Ready);
         let Some(row) = self.level_rows().get(row_index) else {
             return;
@@ -808,7 +831,8 @@ impl SettingsPanelView {
         let selected = level.selected;
         let row = self.level_rows().get(selected)?;
         match &row.control {
-            RowControl::Subpage {
+            RowControl::PageToggle(_)
+            | RowControl::Subpage {
                 switch: Some(_), ..
             } => Some(SwitchTarget::Page(selected)),
             RowControl::List { actions, .. } if actions.inline && actions.row_toggle.is_some() => {
@@ -820,7 +844,24 @@ impl SettingsPanelView {
                     item_id: item.id.clone(),
                 })
             }
-            _ => None,
+            RowControl::Page
+            | RowControl::Subpage { .. }
+            | RowControl::Toggle(_)
+            | RowControl::Select { .. }
+            | RowControl::MultiSelect { .. }
+            | RowControl::Number { .. }
+            | RowControl::Text(_)
+            | RowControl::TextList(_)
+            | RowControl::Color(_)
+            | RowControl::Placement(_)
+            | RowControl::Action { .. }
+            | RowControl::Status { .. }
+            | RowControl::QrCode { .. }
+            | RowControl::List { .. }
+            | RowControl::Gamepad { .. }
+            | RowControl::DisplayLayout(_)
+            | RowControl::ObjectArray(_)
+            | RowControl::Unsupported { .. } => None,
         }
     }
 

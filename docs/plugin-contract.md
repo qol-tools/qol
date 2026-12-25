@@ -251,7 +251,8 @@ Schema in `libs/config/src/contract/v1.rs` (`ConfigSpecV1`, `SectionSpec`,
 
 - Top level: `schema_version` (must be `1`), optional `title`, `description`.
 - `[section.<id>]`: `label`, `description`, optional `actions` (section-level
-  buttons referencing runtime action names). Order preserved.
+  buttons referencing runtime action names), optional `page` (see "Pages"
+  below). Order preserved.
 - `[devices]`: `query` (a declared runtime query) and `kinds`, an ordered table
   of kind id to group label (`kinds = { mouse = "Mouse", keyboard = "Keyboard" }`).
   The panel draws a device list beside the body, grouped under those labels, and
@@ -265,7 +266,7 @@ Schema in `libs/config/src/contract/v1.rs` (`ConfigSpecV1`, `SectionSpec`,
   `[pages]`.
 - `[field.<id>]`: required `type` (`FieldKind`, snake_case: `boolean`, `string`,
   `number`, `select`, `string_array`, `object_array`, `object_map`, `color`,
-  `placement`, `action`, `list`, `status`, `qr_code`, `display_layout`), plus
+  `placement`, `action`, `list`, `status`, `qr_code`, `display_layout`, `page`), plus
   `config_key`, `label`,
   `description`, `placeholder`, `section`, `default`, `lookup_label`, `show_when`, `align`,
   `span`.
@@ -340,6 +341,33 @@ Per-kind rules (validated, not ignored):
   (1 to 12 chars); every other name takes no argument. A looked-up option object
   may carry `"picture": "<spec>"` next to `value`, `label` and `accent`; without
   one the panel draws a letter tile.
+
+#### Pages
+
+A section with `page = "<field id>"` is not drawn on the first page.
+The named field's row opens a page that holds every section naming it.
+The named field is a `page` field or a stored `boolean`.
+
+- A `page` field holds no stored value and takes no `default`.
+  Its row can state a status (`query`, `value_from`).
+  It can also carry a switch that runs runtime actions (`action`, `active_action`, `active_query`, `active_value_from`).
+  Every `page` field must be named by a section.
+- A `boolean` makes a toggle page: one row with the switch and the open part.
+  Left, Right or a click on the switch flip the stored value, and Enter, Space or a click on the row open the page.
+  The field keeps its kind, `config_key` and default, so moving existing settings onto its page migrates nothing.
+  Where no section on the page has a field for the current system, the row is a plain switch.
+- A field that opens a page cannot be `hidden` and cannot sit in a section drawn on its own page.
+  A field on a toggle page must not `show_when` the switch that opens the page, because the page stays reachable while the switch is off.
+- The settings filter finds rows on a page and lands on them.
+
+A qol-tray release older than the toggle page refuses a contract whose section names a boolean.
+
+Two rules hold every contract in this repository (`libs/config/tests/contract_cards.rs`):
+
+- A first page shows at most 8 rows at once, on every system and for every combination of `show_when` values.
+  A `[devices]` page is counted per device kind.
+  Rows that only show while something needs the user (a `status` with `hide_values`, a `list` with `hide_when_empty`), `detached` fields, `item_card` fields and `dev_only` sections do not count.
+- A switch that hides two or more rows through `show_when` with `equals = true` opens them as a toggle page instead.
 
 ```toml
 schema_version = 1
