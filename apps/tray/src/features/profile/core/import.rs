@@ -5,7 +5,7 @@ use super::storage::{
 use super::{ApplyProfileResult, ImportPluginResult, PluginLockEntry, ProfileImportBundle};
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 pub async fn apply_import_bundle(
@@ -71,6 +71,28 @@ pub async fn apply_import_bundle(
         success,
         plugins: plugin_results,
     })
+}
+
+pub(crate) async fn install_missing_plugins(
+    plugins_dir: &Path,
+    lock: &[PluginLockEntry],
+    loaded: &HashSet<String>,
+) -> Vec<ImportPluginResult> {
+    reconcile_plugins(plugins_dir, &missing_plugins(plugins_dir, lock, loaded)).await
+}
+
+pub(super) fn missing_plugins(
+    plugins_dir: &Path,
+    lock: &[PluginLockEntry],
+    loaded: &HashSet<String>,
+) -> Vec<PluginLockEntry> {
+    lock.iter()
+        .filter(|entry| {
+            let id = super::plugins_lock::normalized_plugin_id(&entry.id);
+            !loaded.contains(&id) && !plugins_dir.join(&id).exists()
+        })
+        .cloned()
+        .collect()
 }
 
 async fn reconcile_plugins(

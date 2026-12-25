@@ -349,6 +349,7 @@ mod tests {
             grow_ms: 120,
             shrink_ms: 225,
             tuning_revision: 1,
+            turn_off_animations: false,
         }
     }
 

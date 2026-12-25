@@ -34,6 +34,7 @@ pub(crate) fn restore_exit_when(restores_host: bool) {
 fn restore_exit() {
     let mut report = RestoreReport::default();
     crate::theme::restore(RestoreMode::Exit, &mut report);
+    crate::animations::release_on_exit();
     if report.restored > 0 || report.failed > 0 {
         log::info!(
             "exit restore: restored={} nothing={} failed={}",

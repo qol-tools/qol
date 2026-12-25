@@ -152,29 +152,25 @@ fn run_tray_thread(
         return;
     };
     setup_event_loop(router, shutdown_tx);
-    follow_panel_tone_and_updates(tray_icon, update_menu, update_available);
+    follow_updates(tray_icon, update_menu, update_available);
     let _ = startup_tx.send(Ok(()));
     gtk::main();
 }
 
-fn follow_panel_tone_and_updates(
-    tray_icon: TrayIcon,
-    mut update_menu: UpdateMenu,
-    update_available: bool,
-) {
+fn follow_updates(tray_icon: TrayIcon, mut update_menu: UpdateMenu, update_available: bool) {
     use crate::tray::{icon, tone};
 
-    let mut shown = (tone::current(), update_available);
+    let mut shown = update_available;
     glib::timeout_add_seconds_local(REFRESH_SECONDS, move || {
-        let current = (tone::current(), crate::updates::host_update_available());
-        if current != shown {
-            shown = current;
-            let art = icon::tray_icon(current.1, current.0);
+        let available = crate::updates::host_update_available();
+        if available != shown {
+            shown = available;
+            let art = icon::tray_icon(available, tone::current());
             if let Err(error) = tray_icon.set_icon(Some(art)) {
                 log::warn!("failed to swap the tray icon: {error}");
             }
         }
-        update_menu.sync(current.1);
+        update_menu.sync(available);
         glib::ControlFlow::Continue
     });
 }

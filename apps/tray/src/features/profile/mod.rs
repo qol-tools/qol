@@ -1,4 +1,6 @@
+pub mod choice;
 pub mod core;
+pub(crate) mod host;
 pub(crate) mod http;
 pub(crate) mod pull_request_builds;
 pub mod registry;

@@ -105,22 +105,33 @@ submit = "insert-submit"
 
 [section.recognition]
 label = "Speech recognition"
-description = "Which engine turns speech into text."
+description = "How your speech is picked up and turned into text."
 
 [field.stt_enabled]
 type = "boolean"
 config_key = "recognition.enabled"
-label = "Enable speech recognition"
+label = "Speech to text"
 description = "Turn what you say into text."
 section = "recognition"
 default = true
+
+[field.speech_detection_page]
+type = "page"
+label = "Speech detection"
+description = "How loud and how long counts as talking."
+section = "recognition"
+
+[section.engine]
+label = "Engine"
+description = "Which engine turns speech into text."
+page = "stt_enabled"
 
 [field.stt_provider]
 type = "select"
 config_key = "recognition.provider"
 label = "Provider"
 description = "Automatic uses a recognizer on this computer when one is available."
-section = "recognition"
+section = "engine"
 default = "auto"
 query = "stt_providers"
 lookup_label = "providers"
@@ -137,7 +148,7 @@ type = "select"
 config_key = "recognition.model_dir"
 label = "Model"
 description = "Speech models found on this computer."
-section = "recognition"
+section = "engine"
 default = ""
 query = "stt_models"
 lookup_label = "models"
@@ -158,7 +169,7 @@ type = "select"
 config_key = "recognition.model_kind"
 label = "Model family"
 description = "Automatic detects the model type from its files."
-section = "recognition"
+section = "engine"
 default = "auto"
 card_description = "The kind of model in the folder."
 options = [
@@ -201,7 +212,7 @@ type = "string"
 config_key = "recognition.websocket_endpoint"
 label = "Server address"
 description = "Address of the speech server to send your audio to."
-section = "recognition"
+section = "engine"
 default = ""
 
 [field.websocket_endpoint.show_when]
@@ -213,7 +224,7 @@ type = "string"
 config_key = "recognition.websocket_engine"
 label = "Server engine"
 description = "Name of the recognizer the server should use."
-section = "recognition"
+section = "engine"
 default = ""
 
 [field.websocket_engine.show_when]
@@ -221,8 +232,9 @@ field = "stt_provider"
 equals = "websocket"
 
 [section.segmentation]
-label = "Speech detection"
+label = "Timing"
 description = "When qol decides you have started and stopped talking."
+page = "speech_detection_page"
 
 [field.threshold]
 type = "number"

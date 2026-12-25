@@ -87,15 +87,9 @@ impl PeerAuthority {
         }
         if let Some(binding) = &nearby {
             check_remote(&inner, &binding.pin)?;
-            if inner.state.peer(binding.pin.peer_id()).is_some() {
-                return Err(EnrollmentError::Rejected(EnrollmentRejection::Conflict));
-            }
-            inner.invitations.retain(|entry| {
-                entry
-                    .nearby
-                    .as_ref()
-                    .is_none_or(|bound| bound.pin != binding.pin)
-            });
+            inner
+                .invitations
+                .retain(|entry| !entry.offers_to(&binding.pin));
         }
         let invitation = Invitation::create(
             inner.state.identity.pin().clone(),

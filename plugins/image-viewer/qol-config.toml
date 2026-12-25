@@ -5,10 +5,11 @@ description = "Look through pictures, one folder at a time."
 [section.keys]
 label = "Keys"
 description = "The keys the viewer window answers."
+page = "keys_page"
 
 [section.wheel]
-label = "Mouse wheel"
-description = "What turning the wheel over a picture does."
+label = "Controls"
+description = "What the keys and the mouse wheel do."
 
 [field.keys_previous]
 type = "string_array"
@@ -75,6 +76,12 @@ card_description = "Keys that close the window."
 item_label = "key"
 placeholder = "e.g. Escape"
 default = ["Escape"]
+
+[field.keys_page]
+type = "page"
+label = "Keys"
+description = "Which keys step, zoom, fit and close."
+section = "wheel"
 
 [field.wheel_plain]
 type = "select"

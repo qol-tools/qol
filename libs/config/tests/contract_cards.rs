@@ -1,5 +1,9 @@
-use qol_config::contract::{parse_spec_str, ConfigSpec, FieldKind, FieldSpec};
+use qol_config::contract::{
+    parse_spec_str, ConfigSpec, FieldDefault, FieldKind, FieldSpec, SectionSpec,
+};
 use qol_config::validation::validate_spec;
+use qol_platform::Os;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn repository_root() -> PathBuf {
@@ -267,4 +271,192 @@ fn a_status_row_shows_only_while_it_needs_the_user() {
         always_shown.is_empty(),
         "a status field lists its normal values in hide_values, so its row shows only while something needs the user: {always_shown:#?}"
     );
+}
+
+const FIRST_PAGE_ROW_BUDGET: usize = 8;
+
+fn shows_on(platforms: Option<&Vec<String>>, os: Os) -> bool {
+    platforms.is_none_or(|platforms| platforms.iter().any(|name| Os::from_name(name) == Some(os)))
+}
+
+fn section_of<'a>(spec: &'a ConfigSpec, field: &FieldSpec) -> Option<&'a SectionSpec> {
+    field.section.as_deref().and_then(|id| spec.section(id))
+}
+
+fn has_a_row_on(spec: &ConfigSpec, field: &FieldSpec, os: Os) -> bool {
+    let section = section_of(spec, field);
+    field.hidden != Some(true)
+        && shows_on(field.platforms.as_ref(), os)
+        && section.is_none_or(|section| shows_on(section.platforms.as_ref(), os))
+}
+
+fn on_the_first_page(
+    spec: &ConfigSpec,
+    id: &str,
+    field: &FieldSpec,
+    device_kind: Option<&str>,
+) -> bool {
+    let section = section_of(spec, field);
+    let elsewhere = section.is_some_and(|section| {
+        section.page.is_some()
+            || section.dev_only
+            || section
+                .device_kind
+                .as_deref()
+                .is_some_and(|kind| Some(kind) != device_kind)
+    });
+    let in_a_card = spec
+        .fields
+        .values()
+        .any(|other| other.item_card_field.as_deref() == Some(id));
+    let quiet = field.detached == Some(true)
+        || field.hide_when_empty == Some(true)
+        || (field.kind == FieldKind::Status && field.hide_values.is_some());
+    !elsewhere && !in_a_card && !quiet
+}
+
+fn most_rows_at_once(fields: &[&FieldSpec]) -> usize {
+    let always = fields
+        .iter()
+        .filter(|field| field.show_when.is_none())
+        .count();
+    let mut branches: Vec<(&str, &FieldDefault, usize)> = Vec::new();
+    for condition in fields.iter().filter_map(|field| field.show_when.as_ref()) {
+        let branch = branches.iter_mut().find(|(controller, value, _)| {
+            *controller == condition.field && **value == condition.equals
+        });
+        match branch {
+            Some((_, _, rows)) => *rows += 1,
+            None => branches.push((&condition.field, &condition.equals, 1)),
+        }
+    }
+    let mut widest: BTreeMap<&str, usize> = BTreeMap::new();
+    for (controller, _, rows) in branches {
+        let best = widest.entry(controller).or_default();
+        *best = (*best).max(rows);
+    }
+    always + widest.values().sum::<usize>()
+}
+
+fn crowded_first_pages(spec: &ConfigSpec) -> Vec<String> {
+    let device_kinds = match &spec.devices {
+        Some(devices) => devices
+            .kinds
+            .keys()
+            .map(|kind| Some(kind.as_str()))
+            .collect(),
+        None => vec![None],
+    };
+    let mut crowded = Vec::new();
+    for os in Os::ALL {
+        for device_kind in &device_kinds {
+            let fields = spec
+                .fields
+                .iter()
+                .filter(|(id, field)| {
+                    has_a_row_on(spec, field, os)
+                        && on_the_first_page(spec, id, field, *device_kind)
+                })
+                .map(|(_, field)| field)
+                .collect::<Vec<_>>();
+            let rows = most_rows_at_once(&fields);
+            if rows > FIRST_PAGE_ROW_BUDGET {
+                crowded.push(format!("{rows} rows on {os}"));
+            }
+        }
+    }
+    crowded
+}
+
+fn switches_that_hide_rows(spec: &ConfigSpec) -> Vec<String> {
+    spec.fields
+        .iter()
+        .filter(|(_, field)| field.kind == FieldKind::Boolean)
+        .filter(|(id, _)| {
+            let hidden_behind_it = spec
+                .fields
+                .values()
+                .filter(|other| other.hidden != Some(true))
+                .filter_map(|other| other.show_when.as_ref())
+                .filter(|condition| {
+                    condition.field == **id && condition.equals == FieldDefault::Boolean(true)
+                })
+                .count();
+            hidden_behind_it > 1
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+#[test]
+fn every_first_page_stays_within_its_row_budget() {
+    for (path, spec) in configs() {
+        let crowded = crowded_first_pages(&spec);
+        assert!(
+            crowded.is_empty(),
+            "{}: the first page holds {crowded:?}, more than {FIRST_PAGE_ROW_BUDGET}; move a group onto a page",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn a_switch_with_several_options_opens_them_as_a_page() {
+    for (path, spec) in configs() {
+        let switches = switches_that_hide_rows(&spec);
+        assert!(
+            switches.is_empty(),
+            "{}: {switches:?} hide rows with show_when; give those rows a section with page = the switch",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn both_density_rules_refuse_the_flat_shake_to_grow_contract() {
+    let spec = parse_spec_str(include_str!("fixtures/flat-shake-to-grow.toml")).unwrap();
+    assert_eq!(switches_that_hide_rows(&spec), ["enabled"]);
+    assert_eq!(
+        crowded_first_pages(&spec),
+        Os::ALL.map(|os| format!("13 rows on {os}"))
+    );
+}
+
+#[test]
+fn every_page_is_opened_by_a_row_wherever_its_settings_show() {
+    for (path, spec) in configs() {
+        for os in Os::ALL {
+            for (id, section) in &spec.sections {
+                let Some(page) = section.page.as_deref() else {
+                    continue;
+                };
+                let filled = spec.fields.values().any(|field| {
+                    field.section.as_deref() == Some(id.as_str()) && has_a_row_on(&spec, field, os)
+                });
+                let opened = spec
+                    .field(page)
+                    .is_some_and(|field| has_a_row_on(&spec, field, os));
+                assert!(
+                    !filled || opened,
+                    "{}: no row opens section {id} on {os}",
+                    path.display()
+                );
+            }
+            for (id, field) in &spec.fields {
+                if field.kind != FieldKind::Page || !has_a_row_on(&spec, field, os) {
+                    continue;
+                }
+                let holds_rows = spec.fields.values().any(|other| {
+                    has_a_row_on(&spec, other, os)
+                        && section_of(&spec, other)
+                            .is_some_and(|section| section.page.as_deref() == Some(id.as_str()))
+                });
+                assert!(
+                    holds_rows,
+                    "{}: page row {id} opens nothing on {os}",
+                    path.display()
+                );
+            }
+        }
+    }
 }

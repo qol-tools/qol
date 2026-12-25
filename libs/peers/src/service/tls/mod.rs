@@ -4,13 +4,16 @@ mod verify;
 #[cfg(test)]
 mod tests;
 
-use std::{sync::Arc, time::SystemTime};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 use rustls::{
     client::Resumption, crypto::ring, pki_types::ServerName, server::NoServerSessionStorage,
     sign::SingleCertAndKey, ClientConfig, ServerConfig,
 };
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_rustls::{TlsAcceptor, TlsConnector, TlsStream};
 
 use super::{
@@ -25,8 +28,14 @@ pub const NORMAL_ALPN: &[u8] = b"qol-peers/1";
 pub const ENROLLMENT_ALPN: &[u8] = b"qol-link/1";
 pub const NEARBY_ALPN: &[u8] = b"qol-nearby/1";
 
+const REFUSAL_DEADLINE: Duration = Duration::from_secs(1);
+
 pub trait TrustPolicy: Send + Sync {
     fn is_trusted(&self, pin: &PeerPin) -> bool;
+
+    fn is_unlinked(&self, _pin: &PeerPin) -> bool {
+        false
+    }
 }
 
 #[derive(Clone)]
@@ -186,9 +195,28 @@ async fn accept<S: AsyncRead + AsyncWrite + Unpin>(
     io: S,
     kind: SessionKind,
 ) -> Result<PeerConnection<S>, PeerError> {
-    let stream = TlsAcceptor::from(config)
-        .accept(io)
-        .await
-        .map_err(PeerError::from_handshake)?;
+    let stream = match TlsAcceptor::from(config).accept(io).into_fallible().await {
+        Ok(stream) => stream,
+        Err((error, io)) => {
+            let error = PeerError::from_handshake(error);
+            if matches!(error, PeerError::UntrustedPeer) {
+                await_peer_close_so_no_reset_discards_the_refusal(io).await;
+            }
+            return Err(error);
+        }
+    };
     PeerConnection::from_verified_stream(TlsStream::Server(stream), kind)
+}
+
+async fn await_peer_close_so_no_reset_discards_the_refusal<S: AsyncRead + AsyncWrite + Unpin>(
+    mut io: S,
+) {
+    let _ = tokio::time::timeout(REFUSAL_DEADLINE, async {
+        if io.shutdown().await.is_err() {
+            return;
+        }
+        let mut unread = [0; 1024];
+        while matches!(io.read(&mut unread).await, Ok(1..)) {}
+    })
+    .await;
 }

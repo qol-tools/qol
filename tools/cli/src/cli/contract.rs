@@ -218,7 +218,7 @@ fn app() -> HeadlessApp {
                 crate::commands::pr::USAGE,
                 "approve [number] reads the head commit of pull request <number> of qol-tools/qol, or of the pull request of the branch checked out in the current folder when no number is given, puts `/gate-approve <commit id>` on the clipboard and opens the pull request's comment box in the browser with `gh pr comment --web`, where you paste it and post it. That comment is what the main gate check asks the repository owner for when a pull request changes a file on .github/main-gate-paths; it counts only when the owner's GitHub account posts it and only for that commit, so a later push needs approve again. approve posts nothing itself, so the account gh signs in with does not matter. It runs only with a terminal on stdin.",
                 "One line naming the pull request and the commit on stdout; diagnostics on stderr.",
-                "Exits non-zero without a terminal on stdin, when gh fails or cannot open the browser, when no pull request is found, when it belongs to another repository, or when no clipboard tool works.",
+                "Exits non-zero without a terminal on stdin, when gh fails or cannot open the browser, when no pull request is found, when it belongs to another repository, or when the clipboard cannot be set.",
             )),
         )
         .command(

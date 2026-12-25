@@ -3,12 +3,15 @@ mod platform;
 use qol_headless::{DoctorCheck, DoctorCheckResult};
 use serde_json::json;
 
-const CHECK_IDS: [&str; 5] = [
+use crate::animations::State;
+
+const CHECK_IDS: [&str; 6] = [
     "platform_supported",
     "config_readable",
     "gsettings_metadata",
     "session_metadata",
     "current_theme_metadata",
+    "system_animations",
 ];
 
 pub(crate) fn checks() -> Vec<DoctorCheck> {
@@ -37,6 +40,11 @@ pub(crate) fn checks() -> Vec<DoctorCheck> {
             CHECK_IDS[4],
             "Report current-theme process metadata only when available without contacting settings services.",
             || Ok(current_theme_metadata_result(&platform::inspect())),
+        ),
+        DoctorCheck::new(
+            CHECK_IDS[5],
+            "Compare the desktop's animation settings with the plugin setting.",
+            || Ok(system_animations_result()),
         ),
     ]
 }
@@ -269,6 +277,51 @@ fn current_theme_details(
     })
 }
 
+fn system_animations_result() -> DoctorCheckResult {
+    let turn_off = match crate::config::inspect() {
+        Ok(inspection) => inspection.config.turn_off_animations,
+        Err(error) => {
+            return DoctorCheckResult::warn(
+                CHECK_IDS[5],
+                format!("Animations were not checked because the config is unreadable: {error}"),
+            );
+        }
+    };
+    animation_state_result(crate::animations::inspect(turn_off))
+}
+
+fn animation_state_result(state: anyhow::Result<State>) -> DoctorCheckResult {
+    match state {
+        Ok(State::Untouched) => DoctorCheckResult::ok(
+            CHECK_IDS[5],
+            "The setting is off and the desktop's animations are left alone",
+        ),
+        Ok(State::Off) => DoctorCheckResult::ok(CHECK_IDS[5], "System animations are off"),
+        Ok(State::Animating(keys)) => DoctorCheckResult::warn(
+            CHECK_IDS[5],
+            format!(
+                "The setting is on but these still animate: {}",
+                keys.join(", ")
+            ),
+        )
+        .with_fix("Restart OS Themes so it turns them off again")
+        .with_details(json!({ "animating": keys })),
+        Ok(State::Unrestored(keys)) => DoctorCheckResult::warn(
+            CHECK_IDS[5],
+            format!(
+                "The setting is off but these still await restore: {}",
+                keys.join(", ")
+            ),
+        )
+        .with_fix("Restart OS Themes so it restores them")
+        .with_details(json!({ "unrestored": keys })),
+        Err(error) => DoctorCheckResult::warn(
+            CHECK_IDS[5],
+            format!("System animations could not be checked: {error:#}"),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -393,6 +446,22 @@ mod tests {
                 session,
                 "case={label}"
             );
+        }
+    }
+
+    #[test]
+    fn animation_drift_warns_in_both_directions() {
+        let keys = || vec!["a@b".to_string()];
+        let cases = [
+            (Ok(State::Untouched), DoctorStatus::Ok),
+            (Ok(State::Off), DoctorStatus::Ok),
+            (Ok(State::Animating(keys())), DoctorStatus::Warn),
+            (Ok(State::Unrestored(keys())), DoctorStatus::Warn),
+            (Err(anyhow::anyhow!("unsupported")), DoctorStatus::Warn),
+        ];
+        for (state, expected) in cases {
+            let label = format!("{state:?}");
+            assert_eq!(animation_state_result(state).status, expected, "{label}");
         }
     }
 

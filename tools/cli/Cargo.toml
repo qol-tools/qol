@@ -21,6 +21,7 @@ qol-agent-launch.workspace = true
 qol-apps.workspace = true
 qol-artifact.workspace = true
 qol-build-identity.workspace = true
+qol-clipboard-owner.workspace = true
 qol-conventions.workspace = true
 qol-dev-build.workspace = true
 qol-dev-env.workspace = true

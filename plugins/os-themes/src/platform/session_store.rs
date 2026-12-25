@@ -19,3 +19,7 @@ pub(crate) fn session_subdir(subdir: &str) -> PathBuf {
     }
     fallback
 }
+
+pub(crate) fn session_path(subdir: &str) -> Option<PathBuf> {
+    qol_config::data_subdir("os-themes-session").map(|base| base.join(subdir))
+}

@@ -6308,6 +6308,7 @@ dependencies = [
  "qol-apps",
  "qol-artifact",
  "qol-build-identity",
+ "qol-clipboard-owner",
  "qol-config",
  "qol-conventions",
  "qol-dev-build",
@@ -6603,6 +6604,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "qol-apps",
+ "qol-clipboard-owner",
  "qol-config",
  "qol-conventions",
  "qol-fs",
@@ -6618,6 +6620,20 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml 0.9.12+spec-1.1.0",
+ "workspace-hack",
+ "x11rb",
+]
+
+[[package]]
+name = "qol-clipboard-owner"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "log",
+ "qol-platform",
+ "qol-process",
+ "serde_json",
  "workspace-hack",
  "x11rb",
 ]
@@ -7691,6 +7707,7 @@ dependencies = [
  "qol-apps",
  "qol-audio",
  "qol-cinnamon",
+ "qol-clipboard-owner",
  "qol-color",
  "qol-config",
  "qol-conventions",

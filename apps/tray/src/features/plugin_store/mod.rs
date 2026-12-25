@@ -13,10 +13,12 @@ mod validation;
 use crate::daemon::Daemon;
 use crate::features::MenuProvider;
 use crate::plugins::{MenuItem as PluginMenuItem, SharedPluginManager};
+use crate::settings_surface::CoreTool;
 use anyhow::Result;
 use std::sync::Arc;
 
 const SETTINGS_MENU_ITEM_ID: &str = "settings";
+const PROFILES_MENU_ITEM_ID: &str = "profiles";
 
 pub struct Plugins;
 
@@ -73,23 +75,29 @@ impl MenuProvider for Plugins {
 }
 
 fn menu_items_with(native_settings: bool) -> Vec<PluginMenuItem> {
-    let mut items = Vec::new();
-    if native_settings {
-        items.push(PluginMenuItem::Action {
-            id: SETTINGS_MENU_ITEM_ID.to_string(),
-            label: "⚙️ Settings".to_string(),
-            action: crate::plugins::ActionType::Run,
-            config_key: None,
-        });
+    if !native_settings {
+        return Vec::new();
     }
-    items
+    vec![
+        menu_action(PROFILES_MENU_ITEM_ID, "Profiles"),
+        menu_action(SETTINGS_MENU_ITEM_ID, "⚙️ Settings"),
+    ]
+}
+
+fn menu_action(id: &str, label: &str) -> PluginMenuItem {
+    PluginMenuItem::Action {
+        id: id.to_string(),
+        label: label.to_string(),
+        action: crate::plugins::ActionType::Run,
+        config_key: None,
+    }
 }
 
 fn settings_event_target(event_id: &str) -> Option<&'static str> {
-    if event_id.ends_with(&format!("::{}", SETTINGS_MENU_ITEM_ID)) {
-        Some(qol_conventions::CORE_PANEL_ID)
-    } else {
-        None
+    match event_id.rsplit_once("::")?.1 {
+        SETTINGS_MENU_ITEM_ID => Some(qol_conventions::CORE_PANEL_ID),
+        PROFILES_MENU_ITEM_ID => Some(CoreTool::Profiles.wire_id()),
+        _ => None,
     }
 }
 
@@ -98,10 +106,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_item_appears_only_with_native_surface() {
+    fn the_menu_lists_profiles_above_settings_only_with_native_surface() {
         let with_native = menu_items_with(true);
-        assert_eq!(with_native.len(), 1);
-        assert_eq!(menu_item_id(&with_native[0]), SETTINGS_MENU_ITEM_ID);
+        let ids: Vec<&str> = with_native.iter().map(menu_item_id).collect();
+        assert_eq!(ids, [PROFILES_MENU_ITEM_ID, SETTINGS_MENU_ITEM_ID]);
 
         assert!(menu_items_with(false).is_empty());
     }
@@ -120,6 +128,10 @@ mod tests {
         assert_eq!(
             settings_event_target("feature_0::settings"),
             Some(qol_conventions::CORE_PANEL_ID)
+        );
+        assert_eq!(
+            settings_event_target("feature_0::profiles"),
+            Some("__core-profiles")
         );
         assert_eq!(settings_event_target("feature_0::plugins"), None);
         assert_eq!(settings_event_target("settings"), None);

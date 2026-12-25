@@ -13,6 +13,40 @@ fn persistent(name: &str) -> (tempfile::TempDir, std::path::PathBuf, PeerAuthori
     (temporary, root, authority)
 }
 
+#[tokio::test]
+async fn persisting_a_linked_session_device_in_place_survives_a_reopen() {
+    let inviter = session("inviter");
+    let joiner = session("joiner");
+    let invitation = inviter.create_invitation(vec![]).unwrap();
+    let transaction = joiner.prepare_join(revision(&joiner), &invitation).unwrap();
+    let (client, server) = connections(&inviter, &joiner).await;
+    let (joined, served, _) = tokio::join!(
+        joiner.redeem_enrollment(client, &invitation, transaction),
+        inviter.serve_enrollment(server),
+        approve(&inviter)
+    );
+    joined.unwrap();
+    served.unwrap();
+    for (name, authority) in [("inviter", inviter), ("joiner", joiner)] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("authority");
+        let held = authority.projection().unwrap();
+        let pin = authority.local_pin().unwrap();
+        authority.persist(&root).unwrap();
+        let kept = authority.projection().unwrap();
+        assert_eq!(kept.peers, held.peers, "{name}");
+        assert_eq!(kept.lifetime, AuthorityLifetime::Persistent, "{name}");
+        authority.persist(&root).unwrap();
+        assert_eq!(authority.projection().unwrap(), kept, "{name}");
+        authority.end_session();
+        assert_eq!(authority.projection().unwrap(), kept, "{name}");
+        drop(authority);
+        let reopened = PeerAuthority::open_persistent(&root, now()).unwrap();
+        assert_eq!(reopened.local_pin().unwrap(), pin, "{name}");
+        assert_eq!(reopened.projection().unwrap(), kept, "{name}");
+    }
+}
+
 #[test]
 fn abandon_and_resume_writer_faults_require_reopen_and_preserve_original_evidence() {
     for abandon in [true, false] {
