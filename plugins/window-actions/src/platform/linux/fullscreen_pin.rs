@@ -1,38 +1,15 @@
-use std::fmt::Display;
+use x11rb::protocol::xproto::ClientMessageEvent;
 
-use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask};
+use super::x11::Desktop;
 
 const FULLSCREEN_MONITORS: &[u8] = b"_NET_WM_FULLSCREEN_MONITORS";
 const NO_MONITOR: u32 = u32::MAX;
 const FROM_USER_ACTION: u32 = 2;
 
 pub(super) fn release(window: u32) -> Result<(), String> {
-    let (conn, screen) =
-        x11rb::connect(None).map_err(|error| failed("connect to the X server", error))?;
-    let root = conn
-        .setup()
-        .roots
-        .get(screen)
-        .ok_or_else(|| failed("find the X screen", screen))?
-        .root;
-    let atom = conn
-        .intern_atom(false, FULLSCREEN_MONITORS)
-        .map_err(|error| failed("ask for the fullscreen monitors atom", error))?
-        .reply()
-        .map_err(|error| failed("read the fullscreen monitors atom", error))?
-        .atom;
-    let to_window_manager = EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT;
-    conn.send_event(
-        false,
-        root,
-        to_window_manager,
-        release_message(window, atom),
-    )
-    .map_err(|error| failed("send the fullscreen monitors release", error))?
-    .check()
-    .map_err(|error| failed("deliver the fullscreen monitors release", error))?;
-    Ok(())
+    let desktop = Desktop::connect()?;
+    let atom = desktop.atom(FULLSCREEN_MONITORS)?;
+    desktop.ask_window_manager(release_message(window, atom))
 }
 
 fn release_message(window: u32, atom: u32) -> ClientMessageEvent {
@@ -48,10 +25,6 @@ fn release_message(window: u32, atom: u32) -> ClientMessageEvent {
             FROM_USER_ACTION,
         ],
     )
-}
-
-fn failed(step: &str, error: impl Display) -> String {
-    format!("Failed to {step}: {error}")
 }
 
 #[cfg(test)]

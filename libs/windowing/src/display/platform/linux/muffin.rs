@@ -4,14 +4,13 @@ use zbus::zvariant::{OwnedValue, Value};
 
 use super::{
     check_x11_range, crtc_for, exact_refresh, not_found, output_for, set_layout_from,
-    set_mode_from, verify_placements, Persistence, RandrBus, RandrMode, RandrState,
+    set_mode_from, verify_placements, RandrBus, RandrMode, RandrState,
 };
 use crate::display::{validate_layout, DisplayError, DisplayHandle, DisplayMode, DisplayPlacement};
 
 const DESTINATION: &str = "org.cinnamon.Muffin.DisplayConfig";
 const PATH: &str = "/org/cinnamon/Muffin/DisplayConfig";
 const INTERFACE: &str = "org.cinnamon.Muffin.DisplayConfig";
-const TEMPORARY_METHOD: u32 = 1;
 const PERSISTENT_METHOD: u32 = 2;
 const LOGICAL_LAYOUT_MODE: u32 = 1;
 const REFRESH_TOLERANCE_HZ: f64 = 0.01;
@@ -185,7 +184,6 @@ pub(super) fn set_mode_with<M: MuffinBus, B: RandrBus>(
     randr: &mut B,
     handle: &DisplayHandle,
     mode: &DisplayMode,
-    persistence: Persistence,
 ) -> Result<(), DisplayError> {
     if !muffin.has_owner()? {
         return set_mode_from(randr, handle, mode);
@@ -193,7 +191,7 @@ pub(super) fn set_mode_with<M: MuffinBus, B: RandrBus>(
     let spec = requested_spec(&randr.read_state()?, handle, mode.token)?;
     let state = muffin.current_state()?;
     let logical_monitors = plan_mode(&state, handle.connector(), &spec)?;
-    muffin.apply(state.serial, apply_method(persistence), &logical_monitors)?;
+    muffin.apply(state.serial, PERSISTENT_METHOD, &logical_monitors)?;
     verify_mode(randr, handle, &spec)
 }
 
@@ -201,7 +199,6 @@ pub(super) fn set_layout_with<M: MuffinBus, B: RandrBus>(
     muffin: &mut M,
     randr: &mut B,
     placements: &[DisplayPlacement],
-    persistence: Persistence,
 ) -> Result<(), DisplayError> {
     if !muffin.has_owner()? {
         return set_layout_from(randr, placements);
@@ -213,15 +210,8 @@ pub(super) fn set_layout_with<M: MuffinBus, B: RandrBus>(
         return set_layout_from(randr, placements);
     }
     let logical_monitors = plan_layout(&state, placements)?;
-    muffin.apply(state.serial, apply_method(persistence), &logical_monitors)?;
+    muffin.apply(state.serial, PERSISTENT_METHOD, &logical_monitors)?;
     verify_placements(randr, placements)
-}
-
-fn apply_method(persistence: Persistence) -> u32 {
-    match persistence {
-        Persistence::Session => TEMPORARY_METHOD,
-        Persistence::Saved => PERSISTENT_METHOD,
-    }
 }
 
 fn requested_spec(
@@ -1019,12 +1009,6 @@ mod tests {
                 ..
             })
         ));
-    }
-
-    #[test]
-    fn persistence_picks_the_apply_method() {
-        assert_eq!(apply_method(Persistence::Session), 1);
-        assert_eq!(apply_method(Persistence::Saved), 2);
     }
 
     #[test]

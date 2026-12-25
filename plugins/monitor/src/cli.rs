@@ -636,7 +636,6 @@ fn doctor_checks(
     let control_for_probe = Arc::clone(&control);
     let control_for_modes = Arc::clone(&control);
     let config_root_for_config = config_root.clone();
-    let config_root_for_layout = config_root.clone();
     let config_root_for_hotkeys = config_root;
     vec![
         DoctorCheck::new(
@@ -685,11 +684,6 @@ fn doctor_checks(
             "config_readable",
             "Verify the monitor config is readable from the host store.",
             move || Ok(config_readable_result(config_root_for_config.as_deref())),
-        ),
-        DoctorCheck::new(
-            "layout_restore",
-            "Verify no display layout snapshot is pending restore.",
-            move || Ok(layout_restore_result(config_root_for_layout.as_deref())),
         ),
         DoctorCheck::new(
             "hotkey_bindings",
@@ -784,65 +778,6 @@ fn mode_control_result(
             "mode control ok: {with_modes} of {} displays report selectable modes",
             snapshots.len()
         ),
-    )
-}
-
-fn layout_restore_result(config_root: Option<&std::path::Path>) -> DoctorCheckResult {
-    let Some(root) = config_root else {
-        return DoctorCheckResult::fail("layout_restore", "cannot locate the qol config directory");
-    };
-    let dir = match crate::config::session_dir(root) {
-        Ok(dir) => dir,
-        Err(error) => {
-            return DoctorCheckResult::fail(
-                "layout_restore",
-                format!("cannot locate the monitor session directory: {error:#}"),
-            )
-        }
-    };
-    let store = crate::session::SessionStore::new(dir);
-    let snapshot = match store.load_layout() {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            return DoctorCheckResult::fail(
-                "layout_restore",
-                format!("display layout snapshot is unreadable: {error:#}"),
-            )
-        }
-    };
-    match snapshot {
-        Some(snapshot) if snapshot.mutations > 0 => {
-            layout_restore_pending(&pending_layout_displays(&snapshot))
-        }
-        _ => layout_restore_pending(&[]),
-    }
-}
-
-fn pending_layout_displays(snapshot: &crate::session::LayoutSnapshot) -> Vec<String> {
-    snapshot
-        .placements
-        .iter()
-        .map(|record| record.connector.clone())
-        .collect()
-}
-
-fn layout_restore_pending(pending: &[String]) -> DoctorCheckResult {
-    if pending.is_empty() {
-        return DoctorCheckResult::ok(
-            "layout_restore",
-            "no display layout snapshot is pending restore",
-        );
-    }
-    DoctorCheckResult::warn(
-        "layout_restore",
-        format!(
-            "display layout restore is pending for: {}",
-            pending.join(", ")
-        ),
-    )
-    .with_fix(
-        "Restart the monitor daemon on a portable host to restore the captured layout; a resident \
-         host keeps the change and leaves the snapshot in place.",
     )
 }
 
@@ -1550,7 +1485,7 @@ mod tests {
         let report: DoctorReport =
             serde_json::from_str(&before.stdout).expect("doctor output must be valid JSON");
         assert_eq!(report.plugin_id, PLUGIN_ID);
-        assert_eq!(report.checks.len(), 10);
+        assert_eq!(report.checks.len(), 9);
         let ids = report
             .checks
             .iter()
@@ -1565,7 +1500,6 @@ mod tests {
             "display_server",
             "mode_control",
             "config_readable",
-            "layout_restore",
             "hotkey_bindings",
         ] {
             assert!(ids.contains(&expected), "missing check: {expected}");
@@ -1677,7 +1611,6 @@ mod tests {
             "display_server",
             "mode_control",
             "config_readable",
-            "layout_restore",
             "hotkey_bindings",
         ] {
             assert!(first.stdout.contains(id), "help must name {id}");
@@ -2575,67 +2508,5 @@ mod tests {
         );
         assert_eq!(result.status, DoctorStatus::Fail);
         assert!(result.message.contains("the display layout is unavailable"));
-    }
-
-    #[test]
-    fn layout_restore_check_warns_only_for_recorded_mutations() {
-        let dir = tempfile::tempdir().unwrap();
-        let config_root = dir.path().join("config").join("qol-tray");
-
-        let clean = layout_restore_result(Some(&config_root));
-        assert_eq!(clean.status, DoctorStatus::Ok);
-        assert!(clean.message.contains("no display layout snapshot"));
-
-        let session_dir = crate::config::session_dir(&config_root).unwrap();
-        let store = crate::session::SessionStore::new(session_dir);
-        let snapshot = crate::session::LayoutSnapshot {
-            schema_version: 1,
-            layout_id: crate::session::LAYOUT_SNAPSHOT_ID.to_string(),
-            placements: vec![
-                crate::session::PlacementRecord {
-                    id: "id-alpha".to_string(),
-                    connector: "card0-DP-1".to_string(),
-                    x: 0,
-                    y: 0,
-                    primary: true,
-                },
-                crate::session::PlacementRecord {
-                    id: "id-beta".to_string(),
-                    connector: "card1-HDMI-A-1".to_string(),
-                    x: 1920,
-                    y: 0,
-                    primary: false,
-                },
-            ],
-            modes: Vec::new(),
-            mutations: 0,
-            handoff: false,
-            adopt_generation: None,
-        };
-        store.claim_layout(&snapshot).unwrap();
-
-        let claimed = layout_restore_result(Some(&config_root));
-        assert_eq!(
-            claimed.status,
-            DoctorStatus::Ok,
-            "a snapshot that never recorded a mutation is not pending restore"
-        );
-        assert!(claimed.message.contains("no display layout snapshot"));
-
-        store.touch_layout().unwrap();
-        let pending = layout_restore_result(Some(&config_root));
-        assert_eq!(pending.status, DoctorStatus::Warn);
-        assert!(
-            pending.message.contains("card0-DP-1"),
-            "{}",
-            pending.message
-        );
-        assert!(
-            pending.message.contains("card1-HDMI-A-1"),
-            "{}",
-            pending.message
-        );
-
-        assert_eq!(layout_restore_result(None).status, DoctorStatus::Fail);
     }
 }

@@ -17,13 +17,15 @@ Acceptance criteria:
    it atomically.
 2. Every read is served by one shared display capability owner; plugin-monitor
    never opens xrandr or CoreGraphics itself.
-3. Every write is captured before the first change and restored on daemon exit
-   and on unclean recovery when the host is portable; a resident host keeps the
-   change, exactly like the existing brightness and gamma mutations.
+3. A display change the user makes through qol is the user's own setting: it goes
+   through the desktop's own saving mechanism, qol keeps no copy of the previous
+   state, and nothing puts it back on exit, crash, update or recovery. This holds
+   on portable and resident hosts alike, unlike brightness and gamma.
 4. The settings page exposes the capability through the config contract: a
    Layout list, a Modes list, per-display position fields, and an Apply action.
 5. Gate: `qol check` green in the worktree; guest verified on
-   linux/mint-cinnamon for layout/modes reads, mode set and restore, primary,
+   linux/mint-cinnamon for layout/modes reads, a mode that stays after the
+   daemon stops, primary,
    and write refusals. macOS compiles in CI; it cannot be verified locally.
 
 ## 2. Layering (single source of truth)
@@ -35,7 +37,7 @@ Acceptance criteria:
   module and the same per-OS platform split, matching the existing in-lib
   enumeration precedent.
 - plugin-monitor is the policy layer: daemon commands and queries, CLI, config,
-  session capture and restore, residency, notifications, doctor.
+  brightness and gamma session restore, residency, notifications, doctor.
 - Existing private readers (host `desktop_state`, `window-actions` macOS screen
   cache, `shot`, `pointz`, `qol-cli trace_rs`) are not migrated here; section 11
   lists them as follow-ups so the new read model is their migration target.
@@ -203,9 +205,8 @@ Commands: `Command::SetMode { display, width, height, refresh: Option<u32> }`,
 `Command::Arrange { placements: Vec<ArrangeRequest>, primary: Option<String> }`,
 `Command::ApplyLayout`. Each command resolves the display set from
 `control.snapshot()`, refines errors (`unknown display`, `resolution is
-ambiguous without a refresh rate, candidates: ...`, `no primary`), claims the
-layout snapshot when none exists, applies, then touches the snapshot and
-re-asserts gamma (section 6). A refusal claims nothing and mutates nothing.
+ambiguous without a refresh rate, candidates: ...`, `no primary`), applies, then
+re-asserts gamma (section 6). A refusal mutates nothing.
 Success notifications follow the existing `notify_on_change` rule.
 
 Queries:
@@ -217,45 +218,21 @@ Queries:
 - `displays` rows extend their detail as already specified in section 4.
 
 Required tests: input parsing per action (missing, wrong type, out-of-range,
-unknown id), ambiguity refusal, claim-before-first-write, no claim on refusal,
+unknown id), ambiguity refusal, no write on refusal,
 gamma re-assert invoked after both writes (spy), payload shapes.
 
-## 6. Session, capture, restore, gamma (lane C)
+## 6. Lifetime of a display change, gamma (lane C)
 
-New snapshot in `plugins/monitor/src/session.rs`:
+A mode, primary, arrange or apply-layout write carries no lifetime in qol: no
+snapshot is taken before it and no exit, crash, handoff or recovery path writes a
+mode or a layout. On Cinnamon the write uses Muffin's persistent apply method, so
+the desktop asks the user to keep the change and saves it for the next login. A
+desktop without that service gets a plain RandR write.
 
-```rust
-pub struct LayoutSnapshot {
-    pub schema_version: u32,
-    pub layout_id: String,
-    pub placements: Vec<PlacementRecord>,   // id, connector, x, y, primary
-    pub modes: Vec<ModeRecord>,             // id, connector, token, width, height, refresh_hz
-    pub mutations: u32,
-}
-```
-
-`SessionSnapshot` with `SCHEMA_VERSION = 1`; stored through
-`inner.owner_store("layout")` (its own directory, never the per-display session
-dir, so the existing `load_all` never sees it). Store calls: `claim_layout`,
-`touch_layout`, `load_layout`, `delete_layout`, `restore_layout(RestoreMode)`.
-
-Restore order: modes first (exact token, fall back to width, height and refresh;
-a gone display is skipped and keeps the snapshot), then the whole placement set
-in one `set_layout`; a failed layout keeps the snapshot and reports `Failed`,
-a fully restored snapshot is deleted.
-
-Call sites: portable recovery in `Runtime::start` restores layout before the
-per-display brightness and gamma restore; `Command::Kill` does the same on
-portable hosts; resident hosts skip both, matching the existing
-`is_resident()` branches.
-
-Handoff: a reload or update handoff is not the end of the session, so the
-layout snapshot carries the same handoff handling as the per-display snapshot
-(`handoff` plus `adopt_generation`, `Session::mark_handoff_all`, and the daemon
-`Command::Handoff` / `HandoffSuccessor` call sites). A handed-off snapshot is
-kept by the successor instead of restored when its start runs; an unclean
-recovery still restores it, and the final exit still restores it. New fields
-are serde-defaulted so existing snapshots load.
+Earlier versions kept a layout record in `owner_store("layout")` and put it back
+when a portable daemon stopped, which returned a display the user had set to
+144 Hz to 60 Hz on every tray restart. `Runtime::start` deletes a leftover record
+without applying it.
 
 Gamma re-assert: `SetCrtcConfig` and the macOS mode change reset the CRTC gamma
 ramp. After any successful `set_mode` or `set_layout`, rewrite the current gamma
@@ -263,9 +240,9 @@ LUT for every changed display through the existing guarded write path, and
 surface `ForeignLutPreserved` or a write failure with the existing gamma warning.
 Never trust the cached gamma state after a mode write.
 
-Required tests: snapshot envelope and checksum round-trip, modes-before-placements
-restore order, skipped-gone-display retention, failed-layout retention, resident
-skip, gamma re-assert invoked on mode set.
+Required tests: a chosen mode and primary survive every stop command and the next
+start on portable and resident hosts, a leftover record is deleted without a
+display write, gamma re-assert invoked on mode set.
 
 ## 7. CLI (lane D)
 
@@ -281,8 +258,7 @@ exit-code, and `--json` conventions:
 
 Doctor: `mode_control` (X11 ok when RandR supports primary and a connected
 output reports modes; Wayland warn with the X11-only reason; macOS warn that mode
-writing is gated while arrangement is available; unsupported fail) and
-`layout_restore` (ok with no snapshot, warn naming the displays still pending).
+writing is gated while arrangement is available; unsupported fail).
 
 Required tests: parsing and exit codes, `--json` only where declared, refusal
 messages, help equivalence.
@@ -357,7 +333,7 @@ A lane that believes it needs another file stops and reports instead.
 2. Guest `qol env up linux/mint-cinnamon --dev-worktree <worktree>`:
    `plugin-monitor layout|modes`, a real `set-mode` verified with `xrandr`
    before and after, `primary` on the single display, an `arrange` refusal
-   (unknown id and overlap), daemon stop and layout restore, and
+   (unknown id and overlap), the mode still set after a daemon stop, and
    `plugin-monitor doctor`.
 3. Multi-output arrangement, rollback, and refresh math are covered by the
    lane-A seam tests; the guest has one output.
@@ -416,32 +392,19 @@ regression test named in the review finding.
 
 ### 13.3 Daemon and session (lane B1)
 
-- The layout mutation is recorded before the hardware write: the baseline is
-  captured and written with `mutations = 1` (or touched) before `set_layout` or
-  `set_mode`, so a crash mid-write still restores. A capture or touch failure
-  aborts before any display write and notifies with the operation name
-  ("Mode not set", "Layout not applied", "Primary not set").
-- `restore_layout`: the mode loop is per-display and non-fatal, so a failed
-  display's mode is skipped and the placements still restore; placements restore
-  the present subset; the gone check runs again immediately before the write;
-  records match the stable id first and fall back to the connector only when the
-  handle is `identity_unstable`; after the write the placements are read back
-  and the snapshot is deleted only when the layout matches; a failed restore is
-  notified, not stderr-only.
+- A failed display write notifies with the operation name ("Mode not set",
+  "Layout not applied", "Primary not set").
 - `reassert_gamma`: with `lut.is_some() && mutations > 0`, write the current
-  adjustment unconditionally, identity included, so a ramp reset is repaired;
-  `restore_layout` re-asserts gamma for every display it moved before returning.
-- Display state is restored after every successful display write, not only on
-  restore: a mode, primary, arrange, or apply-layout write re-asserts gamma for
+  adjustment unconditionally, identity included, so a ramp reset is repaired.
+- Gamma is re-asserted after every successful display write: a mode, primary,
+  arrange, or apply-layout write re-asserts gamma for
   every connected display (a mode write resets the whole screen's ramps, not
   only the target output) and immediately re-evaluates night mode with force,
   so the gamma tint or the host night light comes back at once instead of at
   the next tick. One `MONITOR_SESSION event=display_reassert op=... displays=...
   restored=... failed=... night_active=...` trace names the operation. A refused
   write restores nothing and writes nothing extra.
-- `apply_layout` with an empty configured map claims nothing and writes nothing.
-- `claim_layout` may replace a snapshot whose recorded displays are all absent
-  from the current topology.
+- `apply_layout` with an empty configured map writes nothing.
 - `live_query` never holds the runtime mutex across display I/O: snapshot the
   control state, drop the guard, then build the payload, so `Command::Kill`
   cannot starve behind a poll.
@@ -465,16 +428,14 @@ regression test named in the review finding.
   headless command.
 - CLI selector resolution uses the shared `snapshot_for` (exact id or connector,
   ambiguous id refused, no prefix matching) and the shared `resolve_mode`.
-- The `layout_restore` doctor check warns only when `mutations > 0`.
-- CLI write verbs stay inline and are documented as uncaptured diagnostics;
-  daemon-dispatched writes are the captured path.
+- CLI write verbs stay inline and write the same way as the daemon.
 
 ### 13.5 Tests
 
 Each lane adds the regression tests named above in its own files: the seam
 boundary tables (`i16` edges, retry rollback, stale-target refusal, primary
-rollback, read-back mismatch) in lane A; the daemon and session tables (failure
-after claim, claim failure, restore ordering, ordered gamma re-assert, stale
+rollback, read-back mismatch) in lane A; the daemon and session tables (failed
+write notice, a chosen mode after every stop, ordered gamma re-assert, stale
 handoff, store isolation, notify on and off, kill during a query) in lane B1;
 resolver, capability, config-default, and delegation-argument tables in lane B2;
 contract round-trip, mode-row identity, ambiguous selector, and doctor-state
@@ -487,5 +448,5 @@ trait split inside `DisplaySnapshot`/`DisplayOps` (interface redesign), batching
 and connection reuse across display reads (performance), carrying the native
 macOS display id on the identity type (interface addition), sharing the gamma
 X11 transport with the shared owner (section 11 follow-up), and the tray's 2s
-stop grace acknowledging a completed restore (host-side follow-up). CLI-dispatched
-writes are uncaptured by design, matching the existing brightness CLI precedent.
+stop grace acknowledging a completed brightness restore (host-side follow-up).
+CLI brightness writes are uncaptured by design.
