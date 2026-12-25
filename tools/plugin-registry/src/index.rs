@@ -12,11 +12,11 @@ use crate::release::{declared_id, declared_version};
 use crate::release::{newest_per_plugin, ReleaseTag};
 use anyhow::{Context, Result};
 use flate2::read::GzDecoder;
+use qol_platform::Os;
 use qol_plugin_index::{
     Blob, IndexDocument, IndexedHost, IndexedHostVersion, IndexedPlugin, IndexedVersion,
     RegistryLocation, HOST_KEEP, SCHEMA,
 };
-use qol_platform::Os;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 

@@ -48,8 +48,10 @@ mod tests {
 
     #[test]
     fn only_a_declared_linux_file_may_come_from_the_own_machine() {
-        let binaries = "[[dependencies.binaries]]\nname = \"qol-shot\"\npattern = \"qol-shot-{os}-{arch}\"\n";
-        let ambiguous = "[[dependencies.binaries]]\nname = \"qol-shot\"\npattern = \"qol-shot-{arch}\"\n";
+        let binaries =
+            "[[dependencies.binaries]]\nname = \"qol-shot\"\npattern = \"qol-shot-{os}-{arch}\"\n";
+        let ambiguous =
+            "[[dependencies.binaries]]\nname = \"qol-shot\"\npattern = \"qol-shot-{arch}\"\n";
         let linux: &[&str] = &["qol-shot-linux-aarch64", "qol-shot-linux-x86_64"];
         let every = "[plugin]\nplatforms = [\"linux\", \"macos\", \"windows\"]\n";
         let elsewhere = "[plugin]\nplatforms = [\"macos\", \"windows\"]\n";
