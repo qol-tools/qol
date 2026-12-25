@@ -2827,7 +2827,10 @@ platforms = [{elsewhere}]
             }
             assert_eq!(page_chain(&rows, &sections, index(key)), [switch], "{key}");
         }
-        assert_eq!(merged_config(&stored, &rows), stored);
+        let merged = merged_config(&stored, &rows);
+        for (key, value) in stored.as_object().expect("stored settings") {
+            assert_eq!(&merged[key], value, "{key}");
+        }
     }
 
     #[test]

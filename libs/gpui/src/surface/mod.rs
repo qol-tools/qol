@@ -326,22 +326,6 @@ pub struct SurfaceDismisser {
 }
 
 impl SurfaceDismisser {
-    #[cfg(test)]
-    pub(crate) fn detached() -> Self {
-        Self::new(
-            WindowChrome {
-                retained: true,
-                os_frame: true,
-            },
-            "Detached".into(),
-            gpui::size(gpui::px(800.0), gpui::px(600.0)),
-            None,
-            Rc::new(Cell::new(true)),
-            Rc::new(Cell::new(false)),
-            None,
-        )
-    }
-
     fn new(
         chrome: WindowChrome,
         title: String,
@@ -1967,6 +1951,24 @@ fn dismiss_on_close_request(window: &Window, dismisser: SurfaceDismisser, cx: &A
         dismisser.dismiss(cx);
         false
     });
+}
+
+#[cfg(test)]
+impl SurfaceDismisser {
+    pub(crate) fn detached() -> Self {
+        Self::new(
+            WindowChrome {
+                retained: true,
+                os_frame: true,
+            },
+            "Detached".into(),
+            gpui::size(gpui::px(800.0), gpui::px(600.0)),
+            None,
+            Rc::new(Cell::new(true)),
+            Rc::new(Cell::new(false)),
+            None,
+        )
+    }
 }
 
 #[cfg(test)]
