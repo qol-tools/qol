@@ -6,6 +6,24 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const FONT_LICENSE_ASSET: &str = "IBM-Plex-OFL.txt";
 pub const FONT_LICENSE_SOURCE: &str = "libs/gpui/assets/fonts/OFL.txt";
 
+pub fn declared_platforms(plugin_toml: &str) -> BTreeSet<Os> {
+    let Ok(manifest) = toml::from_str::<toml::Table>(plugin_toml) else {
+        return BTreeSet::new();
+    };
+    let platforms = manifest
+        .get("plugin")
+        .and_then(|plugin| plugin.get("platforms"));
+    match platforms {
+        None => BTreeSet::from([Os::Linux]),
+        Some(platforms) => platforms
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|os| os.as_str().and_then(Os::from_name))
+            .collect(),
+    }
+}
+
 pub fn own_machine_assets(
     plugin_toml: &str,
     assets: &BTreeMap<String, Blob>,
@@ -14,18 +32,7 @@ pub fn own_machine_assets(
     let Ok(manifest) = toml::from_str::<toml::Table>(plugin_toml) else {
         return BTreeSet::new();
     };
-    let platforms = manifest
-        .get("plugin")
-        .and_then(|plugin| plugin.get("platforms"));
-    let declares_linux = match platforms {
-        None => true,
-        Some(platforms) => platforms.as_array().is_some_and(|platforms| {
-            platforms
-                .iter()
-                .any(|os| os.as_str() == Some(Os::Linux.name()))
-        }),
-    };
-    if !declares_linux {
+    if !declared_platforms(plugin_toml).contains(&Os::Linux) {
         return BTreeSet::new();
     }
     let patterns: Vec<&str> = manifest

@@ -1,15 +1,17 @@
-use crate::asset_resolver::{own_machine_assets, FONT_LICENSE_SOURCE};
+use crate::asset_resolver::{declared_platforms, own_machine_assets, FONT_LICENSE_SOURCE};
 use crate::git;
 use crate::host::HostConfig;
 use crate::oci::{
-    is_lower_hex, is_sha256_digest, Descriptor, Manifest, ASSET_MEDIA_TYPE, CONFIG_MEDIA_TYPE,
-    DIR_ANNOTATION, HOST_CONFIG_MEDIA_TYPE, REVISION_ANNOTATION, TREE_MEDIA_TYPE,
+    is_lower_hex, is_sha256_digest, sha256_digest, Descriptor, Manifest, ASSET_MEDIA_TYPE,
+    CONFIG_MEDIA_TYPE, DIR_ANNOTATION, HOST_CONFIG_MEDIA_TYPE, REVISION_ANNOTATION,
+    TREE_MEDIA_TYPE,
 };
 use crate::parallel::parallel_map;
 use crate::provenance::{verify_assets, Provenance, Provenances, Source, MAIN_REF};
 use crate::registry::Registry;
 use crate::release::{declared_id, declared_version};
 use crate::release::{newest_per_plugin, ReleaseTag};
+use crate::version_resolver::{version_tags, walk, Releases, Upload, VersionTags};
 use anyhow::{Context, Result};
 use flate2::read::GzDecoder;
 use qol_platform::Os;
@@ -46,25 +48,15 @@ pub fn build(
     provenance: Option<&Provenances<'_>>,
 ) -> Result<Built> {
     let tags = registry.tags()?;
-    let (plugin_tags, host_tags) = split_tags(&tags, keep);
+    let (plugin_tags, host_tags) = split_tags(&tags);
     let reusable = previous.filter(|previous| previous.registry == *registry.location());
-    let plugins = gather(
-        plugin_tags,
-        |release| {
-            let entry = reusable?
-                .plugins
-                .get(&release.plugin_id)?
-                .versions
-                .get(&release.version)?;
-            Some(Ok(entry.clone()))
-        },
-        |release| {
-            Ok(
-                fetch_version(registry, release, provenance.map(|p| p.plugin))
-                    .map_err(|error| left_out(release, &error)),
-            )
-        },
-    )?;
+    let published = Published {
+        registry,
+        provenance: provenance.map(|p| p.plugin),
+    };
+    let walked = parallel_map(&plugin_tags, FETCH_WORKERS, |versions| {
+        Ok(walk(versions, keep, reusable, &published))
+    })?;
     let hosts = gather(
         host_tags,
         |release| {
@@ -82,11 +74,23 @@ pub fn build(
             )
         },
     )?;
-    let (plugin_versions, mut warnings) = split_outcomes(plugins.versions);
+    let mut plugin_versions = Vec::new();
+    let mut partial_versions = Vec::new();
+    let mut warnings = Vec::new();
+    let mut reused = hosts.reused;
+    let mut fetched = hosts.fetched;
+    for plugin in walked {
+        plugin_versions.extend(plugin.complete);
+        partial_versions.extend(plugin.partial);
+        warnings.extend(plugin.warnings);
+        reused += plugin.reused;
+        fetched += plugin.fetched;
+    }
     let (host, host_warnings) = assemble_host(hosts.versions);
     warnings.extend(host_warnings);
     let document = IndexDocument {
         host,
+        partial: assemble_partial(partial_versions),
         ..assemble(
             plugin_versions.into_iter(),
             registry.location().clone(),
@@ -95,8 +99,8 @@ pub fn build(
     };
     Ok(Built {
         document,
-        reused: plugins.reused + hosts.reused,
-        fetched: plugins.fetched + hosts.fetched,
+        reused,
+        fetched,
         warnings,
     })
 }
@@ -109,12 +113,20 @@ pub fn changes(previous: Option<&IndexDocument>, index: &IndexDocument) -> Vec<S
                 .keys()
                 .map(|version| (plugin_id.clone(), version.clone()))
         });
+        let partial = document.partial.iter().flat_map(|(plugin_id, systems)| {
+            systems.iter().flat_map(move |(os, plugin)| {
+                plugin
+                    .versions
+                    .keys()
+                    .map(move |version| (format!("{plugin_id} for {os}"), version.clone()))
+            })
+        });
         let hosts = document.host.iter().flat_map(|(os, host)| {
             host.versions
                 .keys()
                 .map(move |version| (format!("host {os}"), version.clone()))
         });
-        plugins.chain(hosts).collect()
+        plugins.chain(partial).chain(hosts).collect()
     };
     let before = previous.map(listed).unwrap_or_default();
     let after = listed(index);
@@ -127,7 +139,7 @@ pub fn changes(previous: Option<&IndexDocument>, index: &IndexDocument) -> Vec<S
     added.chain(removed).collect()
 }
 
-fn split_tags(tags: &[String], keep: usize) -> (Vec<ReleaseTag>, Vec<ReleaseTag>) {
+fn split_tags(tags: &[String]) -> (Vec<Vec<VersionTags>>, Vec<ReleaseTag>) {
     let (host_tags, plugin_tags): (Vec<&str>, Vec<&str>) = tags
         .iter()
         .map(String::as_str)
@@ -136,7 +148,8 @@ fn split_tags(tags: &[String], keep: usize) -> (Vec<ReleaseTag>, Vec<ReleaseTag>
         .into_iter()
         .filter(|release| release.host_system().is_some())
         .collect();
-    (newest_per_plugin(plugin_tags, keep), hosts)
+    let plugins = version_tags(plugin_tags.into_iter().filter_map(ReleaseTag::parse));
+    (plugins, hosts)
 }
 
 fn gather<T: Send>(
@@ -202,10 +215,31 @@ fn assemble(
             .map(|(plugin_id, (latest, versions))| (plugin_id, IndexedPlugin { latest, versions }))
             .collect(),
         host: BTreeMap::new(),
+        partial: BTreeMap::new(),
     }
 }
 
-fn left_out(release: &ReleaseTag, error: &anyhow::Error) -> String {
+fn assemble_partial(
+    versions: Vec<(Os, ReleaseTag, IndexedVersion)>,
+) -> BTreeMap<String, BTreeMap<String, IndexedPlugin>> {
+    let mut partial: BTreeMap<String, BTreeMap<String, IndexedPlugin>> = BTreeMap::new();
+    for os in Os::ALL {
+        let listed = versions
+            .iter()
+            .filter(|(system, _, _)| *system == os)
+            .map(|(_, release, entry)| (release.clone(), entry.clone()));
+        for (plugin_id, (latest, versions)) in grouped(listed, |release| release.plugin_id.clone())
+        {
+            partial
+                .entry(plugin_id)
+                .or_default()
+                .insert(os.name().to_string(), IndexedPlugin { latest, versions });
+        }
+    }
+    partial
+}
+
+pub(crate) fn left_out(release: &ReleaseTag, error: &anyhow::Error) -> String {
     format!("{} is left out of the index: {error:#}", release.tag)
 }
 
@@ -257,11 +291,37 @@ fn fetch_manifest(
     Ok((fetched.digest, manifest, config))
 }
 
+struct Published<'a> {
+    registry: &'a Registry,
+    provenance: Option<&'a dyn Provenance>,
+}
+
+impl Releases for Published<'_> {
+    fn whole(&self, release: &ReleaseTag) -> Result<IndexedVersion> {
+        fetch_version(self.registry, release, self.provenance).map(|(_, entry, _)| entry)
+    }
+
+    fn upload(&self, release: &ReleaseTag) -> Result<Upload> {
+        let (manifest, entry, tree) = fetch_version(self.registry, release, self.provenance)?;
+        let revision = source_revision(release, &manifest)?.to_string();
+        Ok(Upload {
+            entry,
+            revision,
+            tree,
+        })
+    }
+
+    fn declared(&self, release: &ReleaseTag) -> Result<BTreeSet<Os>> {
+        let (_, _, config) = fetch_manifest(self.registry, release, CONFIG_MEDIA_TYPE)?;
+        Ok(declared_platforms(&String::from_utf8_lossy(&config)))
+    }
+}
+
 fn fetch_version(
     registry: &Registry,
     release: &ReleaseTag,
     provenance: Option<&dyn Provenance>,
-) -> Result<IndexedVersion> {
+) -> Result<(Manifest, IndexedVersion, String)> {
     let (manifest_digest, manifest, config) = fetch_manifest(registry, release, CONFIG_MEDIA_TYPE)?;
     let plugin_toml = String::from_utf8(config)
         .with_context(|| format!("{}: plugin.toml is not UTF-8", release.tag))?;
@@ -271,35 +331,35 @@ fn fetch_version(
         anyhow::bail!("{}: plugin.toml names another release", release.tag);
     }
     let entry = version_entry(&manifest_digest, &manifest, plugin_toml)?;
+    let mut tree = entry.tree.digest.clone();
     if let Some(provenance) = provenance {
         let revision = source_revision(release, &manifest)?;
-        verify_source(registry, release, revision, &entry)?;
-        let tag_ref = format!("refs/tags/{}", release.tag);
+        tree = verify_source(registry, release, revision, &entry)?;
         let source_license = git::file_at(revision, FONT_LICENSE_SOURCE).ok();
-        let own_machine =
-            own_machine_assets(&entry.plugin_toml, &entry.assets, source_license.as_deref());
-        verify_plugin_assets(
-            &entry,
-            &own_machine,
-            &tag_ref,
+        verify_release(
+            release,
             revision,
+            &entry,
+            source_license.as_deref(),
             |blob| registry.blob(&blob.digest, blob.size),
             provenance,
         )?;
     }
-    Ok(entry)
+    Ok((manifest, entry, tree))
 }
 
-fn verify_plugin_assets(
-    entry: &IndexedVersion,
-    own_machine: &BTreeSet<String>,
-    tag_ref: &str,
+fn verify_release(
+    release: &ReleaseTag,
     revision: &str,
+    entry: &IndexedVersion,
+    source_license: Option<&[u8]>,
     download: impl Fn(&Blob) -> Result<Vec<u8>>,
     provenance: &dyn Provenance,
 ) -> Result<()> {
+    let own_machine = own_machine_assets(&entry.plugin_toml, &entry.assets, source_license);
+    let tag_ref = format!("refs/tags/{}", release.git_tag());
     verify_assets(&entry.assets, download, provenance, |name| Source {
-        reference: tag_ref,
+        reference: &tag_ref,
         digest: Some(revision),
         github_hosted: !own_machine.contains(name),
     })
@@ -327,7 +387,7 @@ fn verify_source(
     release: &ReleaseTag,
     revision: &str,
     entry: &IndexedVersion,
-) -> Result<()> {
+) -> Result<String> {
     if !git::is_ancestor_of_head(revision)? {
         anyhow::bail!("{}: revision {revision} is not on main", release.tag);
     }
@@ -336,13 +396,15 @@ fn verify_source(
     let compressed = registry.blob(&entry.tree.digest, entry.tree.size)?;
     let tree_tar = gunzip_up_to(&compressed, expected.len())
         .with_context(|| format!("{}: the tree layer is not a gzip file", release.tag))?;
+    let expected = without_mtimes(&expected);
     check_source(
         release,
         entry,
         &source,
-        &without_mtimes(&expected),
+        &expected,
         &without_mtimes(&tree_tar),
-    )
+    )?;
+    Ok(sha256_digest(&expected))
 }
 
 fn without_mtimes(tar: &[u8]) -> Vec<u8> {
@@ -527,7 +589,12 @@ fn titled_assets<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::oci::sha256_digest;
+    use crate::artifact;
+    use crate::registry::Access;
+    use qol_sync::Mutex;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::Arc;
 
     fn sha(label: &str) -> String {
         sha256_digest(label.as_bytes())
@@ -747,6 +814,9 @@ mod tests {
 
     impl Provenance for BuiltOnOwnMachine {
         fn verify(&self, bytes: &[u8], source: &Source<'_>) -> Result<()> {
+            if source.reference.starts_with("refs/tags/") {
+                assert_eq!(source.reference, "refs/tags/qol-shot-v1.0.0");
+            }
             if source.github_hosted && bytes == self.0.as_bytes() {
                 anyhow::bail!("built on a self-hosted runner");
             }
@@ -785,17 +855,24 @@ mod tests {
                 .collect(),
             ..entry("shot")
         };
-        let own_machine = own_machine_assets(&plugin.plugin_toml, &plugin.assets, None);
-        for (file, accepted) in files {
-            let result = verify_plugin_assets(
-                &plugin,
-                &own_machine,
-                "refs/tags/qol-shot-v1.0.0",
-                "0123456789abcdef0123456789abcdef01234567",
-                |blob| Ok(blob.digest.clone().into_bytes()),
-                &BuiltOnOwnMachine(file),
-            );
-            assert_eq!(result.is_ok(), accepted, "{file}: {result:?}");
+        let tags = [
+            "qol-shot-v1.0.0",
+            "qol-shot-v1.0.0-linux",
+            "qol-shot-v1.0.0-macos",
+            "qol-shot-v1.0.0-windows",
+        ];
+        for tag in tags {
+            for (file, accepted) in files {
+                let result = verify_release(
+                    &ReleaseTag::parse(tag).unwrap(),
+                    "0123456789abcdef0123456789abcdef01234567",
+                    &plugin,
+                    None,
+                    |blob| Ok(blob.digest.clone().into_bytes()),
+                    &BuiltOnOwnMachine(file),
+                );
+                assert_eq!(result.is_ok(), accepted, "{tag} {file}: {result:?}");
+            }
         }
     }
 
@@ -814,11 +891,16 @@ mod tests {
         ]
         .map(str::to_string)
         .into();
-        let (plugins, hosts) = split_tags(&tags, 1);
+        let (plugins, hosts) = split_tags(&tags);
         let tags_of = |releases: Vec<ReleaseTag>| -> Vec<String> {
             releases.into_iter().map(|release| release.tag).collect()
         };
-        assert_eq!(tags_of(plugins), ["qol-shot-v1.0.0"]);
+        let plugins: Vec<ReleaseTag> = plugins
+            .into_iter()
+            .flatten()
+            .map(|version| version.release)
+            .collect();
+        assert_eq!(tags_of(plugins), ["qol-shot-v1.0.0", "qol-shot-v0.9.0"]);
         assert_eq!(
             tags_of(hosts),
             [
@@ -1160,5 +1242,378 @@ mod tests {
             assert_eq!(bytes.len(), *read, "limit {limit}");
         }
         assert!(gunzip_up_to(b"not gzip", 10).is_err());
+    }
+
+    #[derive(Default)]
+    struct Contents {
+        manifests: BTreeMap<String, Vec<u8>>,
+        blobs: BTreeMap<String, Vec<u8>>,
+        unreadable: BTreeSet<String>,
+    }
+
+    struct FakeRegistry {
+        published: Arc<Mutex<Contents>>,
+        registry: Registry,
+    }
+
+    struct Push<'a> {
+        tag: &'a str,
+        platforms: &'a [Os],
+        revision: &'a str,
+        tree: &'a str,
+        license: &'a str,
+    }
+
+    const EVERY: &[Os] = &Os::ALL;
+
+    fn push(tag: &str) -> Push<'_> {
+        Push {
+            tag,
+            platforms: EVERY,
+            revision: COMMIT,
+            tree: "tree",
+            license: "license",
+        }
+    }
+
+    impl FakeRegistry {
+        fn start() -> Self {
+            let published: Arc<Mutex<Contents>> = Arc::default();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let served = published.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    answer(stream.unwrap(), &served);
+                }
+            });
+            let reference = format!("http://127.0.0.1:{port}/qol-tools/plugins");
+            let registry = Registry::new(&reference, Access::Pull, None).unwrap();
+            Self {
+                published,
+                registry,
+            }
+        }
+
+        fn publish(&self, item: Push<'_>) {
+            let release = ReleaseTag::parse(item.tag).unwrap();
+            let platforms: Vec<String> = item
+                .platforms
+                .iter()
+                .map(|os| format!("\"{os}\""))
+                .collect();
+            let plugin_toml = format!(
+                "[plugin]\nid = \"{}\"\nversion = \"{}\"\nplatforms = [{}]\n",
+                release.plugin_id,
+                release.version,
+                platforms.join(", ")
+            );
+            let systems = release
+                .system
+                .map_or_else(|| item.platforms.to_vec(), |system| vec![system]);
+            let mut assets: BTreeMap<String, Vec<u8>> = systems
+                .iter()
+                .map(|os| {
+                    (
+                        format!("qol-shot-{os}"),
+                        format!("{os} binary").into_bytes(),
+                    )
+                })
+                .collect();
+            assets.insert("LICENSE".to_string(), item.license.as_bytes().to_vec());
+            let built = artifact::Release {
+                tag: item.tag.to_string(),
+                dir: "shot".to_string(),
+                commit: item.revision.to_string(),
+                config: plugin_toml.into_bytes(),
+                tree: item.tree.as_bytes().to_vec(),
+                assets,
+            };
+            let manifest = serde_json::to_vec(&artifact::manifest(&built, "source")).unwrap();
+            let mut published = self.published.lock();
+            for blob in [&built.config, &built.tree]
+                .into_iter()
+                .chain(built.assets.values())
+            {
+                published.blobs.insert(sha256_digest(blob), blob.clone());
+            }
+            published.manifests.insert(built.tag, manifest);
+        }
+
+        fn set_readable(&self, tag: &str, readable: bool) {
+            let mut published = self.published.lock();
+            if readable {
+                published.unreadable.remove(tag);
+            } else {
+                published.unreadable.insert(tag.to_string());
+            }
+        }
+
+        fn index(&self, previous: Option<&IndexDocument>, keep: usize) -> Built {
+            build(&self.registry, previous, keep, 1, None).unwrap()
+        }
+    }
+
+    fn answer(mut stream: TcpStream, published: &Mutex<Contents>) {
+        let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+        let request = lines.next().unwrap().unwrap();
+        while !lines.next().unwrap().unwrap().is_empty() {}
+        let path = request.split(' ').nth(1).unwrap();
+        let path = path.trim_start_matches("/v2/qol-tools/plugins/");
+        let published = published.lock();
+        let body = if path.starts_with("tags/list") {
+            let tags: Vec<&String> = published.manifests.keys().collect();
+            Some(serde_json::to_vec(&serde_json::json!({ "tags": tags })).unwrap())
+        } else if let Some(tag) = path.strip_prefix("manifests/") {
+            let readable = !published.unreadable.contains(tag);
+            published.manifests.get(tag).filter(|_| readable).cloned()
+        } else {
+            let digest = path.trim_start_matches("blobs/");
+            published.blobs.get(digest).cloned()
+        };
+        let status = if body.is_some() {
+            "200 OK"
+        } else {
+            "404 Not Found"
+        };
+        let body = body.unwrap_or_default();
+        write!(
+            stream,
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .unwrap();
+        stream.write_all(&body).unwrap();
+    }
+
+    fn complete(document: &IndexDocument) -> Vec<&str> {
+        let plugin = document.plugins.get("qol-shot");
+        plugin
+            .into_iter()
+            .flat_map(|plugin| plugin.versions.keys().map(String::as_str))
+            .collect()
+    }
+
+    fn only_for(document: &IndexDocument, os: Os) -> Vec<&str> {
+        let systems = document.partial.get("qol-shot");
+        systems
+            .and_then(|systems| systems.get(os.name()))
+            .into_iter()
+            .flat_map(|plugin| plugin.versions.keys().map(String::as_str))
+            .collect()
+    }
+
+    fn latest_on(document: &IndexDocument, os: Os) -> String {
+        document.clone().for_os(os.name()).plugins["qol-shot"]
+            .latest
+            .clone()
+    }
+
+    #[test]
+    fn a_platform_is_listed_when_it_is_done_and_the_version_completes_later() {
+        let fake = FakeRegistry::start();
+        fake.publish(push("qol-shot-v1.0.0"));
+        fake.publish(push("qol-shot-v1.1.0-linux"));
+        let first = fake.index(None, 3).document;
+        assert_eq!(complete(&first), ["1.0.0"]);
+        assert_eq!(only_for(&first, Os::Linux), ["1.1.0"]);
+        assert!(only_for(&first, Os::Macos).is_empty());
+        assert_eq!(latest_on(&first, Os::Linux), "1.1.0");
+        assert_eq!(latest_on(&first, Os::Macos), "1.0.0");
+
+        fake.publish(push("qol-shot-v1.1.0-windows"));
+        let second = fake.index(Some(&first), 3).document;
+        assert_eq!(only_for(&second, Os::Linux), ["1.1.0"]);
+        assert_eq!(only_for(&second, Os::Windows), ["1.1.0"]);
+        assert_eq!(complete(&second), ["1.0.0"]);
+
+        let unchanged = fake.index(Some(&second), 3);
+        assert_eq!((unchanged.reused, unchanged.fetched), (2, 0));
+        assert_eq!(unchanged.document.partial, second.partial);
+
+        fake.publish(push("qol-shot-v1.1.0-macos"));
+        for previous in [None, Some(&first), Some(&second)] {
+            let full = fake.index(previous, 3).document;
+            assert_eq!(complete(&full), ["1.0.0", "1.1.0"]);
+            assert!(full.partial.is_empty());
+            let assets = &full.plugins["qol-shot"].versions["1.1.0"].assets;
+            assert_eq!(
+                assets.keys().collect::<Vec<_>>(),
+                [
+                    "LICENSE",
+                    "qol-shot-linux",
+                    "qol-shot-macos",
+                    "qol-shot-windows"
+                ]
+            );
+        }
+        let full = fake.index(Some(&second), 3).document;
+        assert_eq!(
+            changes(Some(&second), &full),
+            [
+                "+ qol-shot 1.1.0",
+                "- qol-shot for linux 1.1.0",
+                "- qol-shot for windows 1.1.0"
+            ]
+        );
+        let again = fake.index(Some(&full), 3);
+        assert_eq!((again.reused, again.fetched), (2, 0));
+    }
+
+    #[test]
+    fn one_platforms_releases_do_not_push_anothers_last_version_out() {
+        let fake = FakeRegistry::start();
+        for tag in [
+            "qol-shot-v0.8.0",
+            "qol-shot-v0.9.0",
+            "qol-shot-v1.0.0-macos",
+            "qol-shot-v1.1.0-linux",
+            "qol-shot-v1.2.0-linux",
+            "qol-shot-v1.3.0-linux",
+        ] {
+            fake.publish(push(tag));
+        }
+        let index = fake.index(None, 2).document;
+        assert_eq!(complete(&index), ["0.8.0", "0.9.0"]);
+        assert_eq!(only_for(&index, Os::Linux), ["1.2.0", "1.3.0"]);
+        assert_eq!(only_for(&index, Os::Macos), ["1.0.0"]);
+        assert!(only_for(&index, Os::Windows).is_empty());
+        assert_eq!(latest_on(&index, Os::Windows), "0.9.0");
+    }
+
+    #[test]
+    fn an_older_complete_version_stays_listed_behind_newer_platform_releases() {
+        let fake = FakeRegistry::start();
+        let both = [Os::Linux, Os::Macos];
+        for tag in [
+            "qol-shot-v1.0.0-linux",
+            "qol-shot-v1.0.0-macos",
+            "qol-shot-v1.1.0-linux",
+            "qol-shot-v1.1.0-macos",
+            "qol-shot-v1.2.0-linux",
+            "qol-shot-v1.3.0-macos",
+        ] {
+            fake.publish(Push {
+                platforms: &both,
+                ..push(tag)
+            });
+        }
+        let index = fake.index(None, 1).document;
+        assert_eq!(complete(&index), ["1.1.0"]);
+        assert_eq!(only_for(&index, Os::Linux), ["1.2.0"]);
+        assert_eq!(only_for(&index, Os::Macos), ["1.3.0"]);
+    }
+
+    #[test]
+    fn a_plugin_for_one_platform_is_complete_with_that_platforms_upload() {
+        let fake = FakeRegistry::start();
+        for tag in [
+            "qol-shot-v1.0.0-linux",
+            "qol-shot-v1.1.0-linux",
+            "qol-shot-v1.2.0-linux",
+        ] {
+            fake.publish(Push {
+                platforms: &[Os::Linux],
+                ..push(tag)
+            });
+        }
+        let built = fake.index(None, 2);
+        assert_eq!(complete(&built.document), ["1.1.0", "1.2.0"]);
+        assert!(built.document.partial.is_empty());
+        assert_eq!(built.fetched, 2);
+    }
+
+    #[test]
+    fn uploads_of_one_version_must_come_from_the_same_source() {
+        let other_commit = "f".repeat(40);
+        let mac = || push("qol-shot-v1.0.0-macos");
+        let cases: Vec<(Push<'_>, &str)> = vec![
+            (
+                Push {
+                    revision: &other_commit,
+                    ..mac()
+                },
+                "were built from a different source revision",
+            ),
+            (
+                Push {
+                    platforms: &[Os::Linux, Os::Macos],
+                    ..mac()
+                },
+                "were built from a different plugin.toml",
+            ),
+            (
+                Push {
+                    tree: "other tree",
+                    ..mac()
+                },
+                "were built from a different plugin tree",
+            ),
+            (
+                Push {
+                    license: "other license",
+                    ..mac()
+                },
+                "hold different files named LICENSE",
+            ),
+        ];
+        for (second, cause) in cases {
+            let fake = FakeRegistry::start();
+            fake.publish(push("qol-shot-v1.0.0-linux"));
+            fake.publish(second);
+            let built = fake.index(None, 3);
+            assert!(built.document.plugins.is_empty(), "{cause}");
+            assert!(built.document.partial.is_empty(), "{cause}");
+            assert_eq!(
+                built.warnings,
+                [format!(
+                    "qol-shot 1.0.0 is left out of the index: linux and macos {cause}"
+                )]
+            );
+        }
+    }
+
+    #[test]
+    fn an_upload_that_fails_leaves_the_other_platforms_listed() {
+        let fake = FakeRegistry::start();
+        fake.publish(push("qol-shot-v1.0.0-linux"));
+        let first = fake.index(None, 1).document;
+
+        fake.publish(push("qol-shot-v1.0.0-macos"));
+        fake.set_readable("qol-shot-v1.0.0-linux", false);
+        let second = fake.index(Some(&first), 1);
+        assert_eq!(only_for(&second.document, Os::Linux), ["1.0.0"]);
+        assert_eq!(only_for(&second.document, Os::Macos), ["1.0.0"]);
+        assert_eq!(second.warnings.len(), 1, "{:?}", second.warnings);
+        assert!(second.warnings[0].starts_with("qol-shot-v1.0.0-linux keeps its earlier"));
+
+        fake.set_readable("qol-shot-v1.0.0-linux", true);
+        let third = fake.index(Some(&second.document), 1).document;
+        let joined = &third.partial["qol-shot"][Os::Linux.name()].versions["1.0.0"];
+        assert!(joined.assets.contains_key("qol-shot-macos"));
+
+        fake.publish(push("qol-shot-v1.1.0-linux"));
+        fake.set_readable("qol-shot-v1.1.0-linux", false);
+        let fourth = fake.index(Some(&third), 1).document;
+        assert_eq!(only_for(&fourth, Os::Linux), ["1.0.0"]);
+        assert_eq!(only_for(&fourth, Os::Macos), ["1.0.0"]);
+    }
+
+    #[test]
+    fn a_platform_the_plugin_does_not_declare_is_refused() {
+        let fake = FakeRegistry::start();
+        for tag in ["qol-shot-v1.0.0-linux", "qol-shot-v1.0.0-macos"] {
+            fake.publish(Push {
+                platforms: &[Os::Linux],
+                ..push(tag)
+            });
+        }
+        let built = fake.index(None, 3);
+        assert_eq!(complete(&built.document), ["1.0.0"]);
+        assert!(built.document.partial.is_empty());
+        assert_eq!(
+            built.warnings,
+            ["qol-shot-v1.0.0-macos is left out of the index: qol-shot-v1.0.0-macos: plugin.toml does not declare macos"]
+        );
     }
 }

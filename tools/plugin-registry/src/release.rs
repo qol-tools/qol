@@ -9,18 +9,24 @@ pub struct ReleaseTag {
     pub plugin_id: String,
     pub version: String,
     pub number: (u64, u64, u64),
+    pub system: Option<Os>,
 }
 
 impl ReleaseTag {
     pub fn parse(tag: &str) -> Option<Self> {
-        let (plugin_id, version) = tag.rsplit_once("-v")?;
+        let (plugin_id, rest) = tag.rsplit_once("-v")?;
+        let (version, system) = match rest.split_once('-') {
+            Some((version, os)) => (version, Some(Os::from_name(os)?)),
+            None => (rest, None),
+        };
         let mut parts = version.split('.').map(|part| {
             (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
                 .then(|| part.parse::<u64>().ok())
                 .flatten()
         });
         let number = (parts.next()??, parts.next()??, parts.next()??);
-        if parts.next().is_some() || plugin_id.is_empty() {
+        let platform_host = system.is_some() && plugin_id.starts_with(HOST_ID_PREFIX);
+        if parts.next().is_some() || plugin_id.is_empty() || platform_host {
             return None;
         }
         Some(Self {
@@ -28,7 +34,12 @@ impl ReleaseTag {
             plugin_id: plugin_id.to_string(),
             version: version.to_string(),
             number,
+            system,
         })
+    }
+
+    pub fn git_tag(&self) -> String {
+        format!("{}-v{}", self.plugin_id, self.version)
     }
 
     pub fn is_host(&self) -> bool {
@@ -114,6 +125,28 @@ mod tests {
             let expected =
                 expected.map(|(id, version, number)| (id.to_string(), version.to_string(), number));
             assert_eq!(parsed, expected, "{tag}");
+        }
+    }
+
+    #[test]
+    fn a_plugin_tag_may_name_the_one_platform_it_holds() {
+        let cases: &[(&str, Option<Option<Os>>)] = &[
+            ("qol-shot-v1.2.3", Some(None)),
+            ("qol-shot-v1.2.3-linux", Some(Some(Os::Linux))),
+            ("qol-shot-v1.2.3-macos", Some(Some(Os::Macos))),
+            ("qol-shot-v1.2.3-windows", Some(Some(Os::Windows))),
+            ("qol-shot-v1.2.3-freebsd", None),
+            ("qol-shot-v1.2.3-", None),
+            ("qol-shot-v1.2.3-linux-x86_64", None),
+            ("qol-tray-linux-v3.101.4-linux", None),
+        ];
+        for (tag, expected) in cases {
+            let release = ReleaseTag::parse(tag);
+            assert_eq!(release.as_ref().map(|r| r.system), *expected, "{tag}");
+            if let Some(release) = release {
+                assert_eq!(release.git_tag(), "qol-shot-v1.2.3", "{tag}");
+                assert_eq!(release.tag, *tag);
+            }
         }
     }
 

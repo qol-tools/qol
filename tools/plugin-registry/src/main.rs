@@ -13,6 +13,7 @@ mod provenance;
 mod prune;
 mod registry;
 mod release;
+mod version_resolver;
 
 use anyhow::{Context, Result};
 use artifact::Pushed;
@@ -171,6 +172,15 @@ fn index(args: &mut pico_args::Arguments) -> Result<()> {
             plugin.latest,
             plugin.versions.len()
         ))?;
+    }
+    for (plugin_id, systems) in &built.document.partial {
+        for (os, plugin) in systems {
+            say(&format!(
+                "{plugin_id} {} for {os} only ({} versions)",
+                plugin.latest,
+                plugin.versions.len()
+            ))?;
+        }
     }
     for (os, host) in &built.document.host {
         say(&format!(
