@@ -990,6 +990,74 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertLess(attest.index("release_candidate.py attest"), attest.index('git tag "${tag}"'))
         self.assertNotIn("git tag", workflow_text("plugin-version.yml"))
 
+    def test_a_tag_another_lane_creates_at_the_same_moment_does_not_fail_this_one(self):
+        step = named_step(job_section("release-lane.yml", "attest"), "Create immutable tags", "      ")
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        both = {"a-v1.0.0": "candidate", "b-v1.0.0": "candidate"}
+        cases = [
+            ("no other lane", "", 0, both, 1),
+            ("same commit", "candidate", 0, both, 2),
+            ("another commit", "other", 1, {"a-v1.0.0": "other"}, 1),
+            ("always refused", "refuse", 1, {}, 5),
+        ]
+        for label, race, code, expected, pushes in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                env = {
+                    **os.environ,
+                    "HOME": tmp,
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                    **{f"GIT_{role}_{field}": "t@t" for role in ("AUTHOR", "COMMITTER") for field in ("NAME", "EMAIL")},
+                }
+
+                def git(*args, cwd=root / "source"):
+                    return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+                git("init", "--quiet", "--bare", "remote.git", cwd=root)
+                git("clone", "--quiet", "remote.git", "source", cwd=root)
+                shas = {}
+                for name in ("other", "candidate"):
+                    git("commit", "--quiet", "--allow-empty", "-m", name)
+                    shas[name] = git("rev-parse", "HEAD")
+                git("push", "--quiet", "origin", "HEAD:refs/heads/main")
+                attempts = root / "attempts"
+                raced = root / "raced"
+                action = {
+                    "": "",
+                    "refuse": "exit 1",
+                }.get(race, f'[ -e "{raced}" ] || {{ : > "{raced}"; env -u GIT_QUARANTINE_PATH git update-ref refs/tags/a-v1.0.0 {shas.get(race)}; }}')
+                hook = root / "remote.git/hooks/pre-receive"
+                hook.write_text(f'#!/bin/sh\necho push >> "{attempts}"\n{action}\n')
+                hook.chmod(0o755)
+                tools = root / "tools"
+                tools.mkdir()
+                fake_command(tools, "sleep", ":")
+
+                result = subprocess.run(
+                    ["bash", "-c", script],
+                    cwd=root / "source",
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    env={
+                        **env,
+                        "PATH": f"{tools}{os.pathsep}{env['PATH']}",
+                        "RELEASE_TAGS": "a-v1.0.0 b-v1.0.0",
+                        "CANDIDATE_SHA": shas["candidate"],
+                        "APP_TOKEN": "token",
+                        "GITHUB_REPOSITORY": "o/r",
+                        "GIT_CONFIG_COUNT": "1",
+                        "GIT_CONFIG_KEY_0": f"url.{root / 'remote.git'}.insteadOf",
+                        "GIT_CONFIG_VALUE_0": "https://x-access-token:token@github.com/o/r.git",
+                    },
+                )
+
+                listed = git("for-each-ref", "--format=%(refname:short) %(objectname)", "refs/tags", cwd=root / "remote.git")
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertEqual(dict(line.split() for line in listed.splitlines()), {tag: shas[name] for tag, name in expected.items()})
+                self.assertEqual(len(attempts.read_text().splitlines()), pushes)
+
     def test_candidate_release_set_remains_atomic(self):
         job = job_section("release-lane.yml", "attest")
         condition = job.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0]

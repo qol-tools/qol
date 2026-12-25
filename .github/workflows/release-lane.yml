@@ -796,23 +796,29 @@ jobs:
           APP_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           set -euo pipefail
-          git fetch --tags --force
           read -r -a tags <<< "${RELEASE_TAGS}"
-          new_tags=()
-          for tag in "${tags[@]}"; do
-            existing=$(git rev-parse -q --verify "refs/tags/${tag}^{commit}" || true)
-            if [[ -n "${existing}" ]]; then
-              [[ "${existing}" == "${CANDIDATE_SHA}" ]] || {
-                echo "::error::tag ${tag} already points to ${existing}"
-                exit 1
-              }
-              continue
-            fi
-            git tag "${tag}" "${CANDIDATE_SHA}"
-            new_tags+=("${tag}")
+          for attempt in 1 2 3 4 5; do
+            git fetch --tags --force
+            new_tags=()
+            for tag in "${tags[@]}"; do
+              existing=$(git rev-parse -q --verify "refs/tags/${tag}^{commit}" || true)
+              if [[ -n "${existing}" ]]; then
+                [[ "${existing}" == "${CANDIDATE_SHA}" ]] || {
+                  echo "::error::tag ${tag} already points to ${existing}"
+                  exit 1
+                }
+                continue
+              fi
+              git tag "${tag}" "${CANDIDATE_SHA}"
+              new_tags+=("${tag}")
+            done
+            ((${#new_tags[@]})) || exit 0
+            git push --atomic "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${new_tags[@]}" && exit 0
+            git tag -d "${new_tags[@]}"
+            sleep "${attempt}"
           done
-          ((${#new_tags[@]})) || exit 0
-          git push --atomic "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${new_tags[@]}"
+          echo "::error::the tags were refused ${attempt} times: ${new_tags[*]}"
+          exit 1
 
       - name: Find the releases every platform has attested
         id: ready
