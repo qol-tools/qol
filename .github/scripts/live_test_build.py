@@ -232,6 +232,16 @@ def plan_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def needed_command(args: argparse.Namespace) -> int:
+    files = live_test.changed_files(os.environ["REPO"], os.environ["PR_NUMBER"])
+    found = live_test.needing(files, live_test.patterns(live_test.PATHS_FILE.read_text(encoding="utf-8")))
+    if args.github_output:
+        with open(args.github_output, "a", encoding="utf-8") as handle:
+            handle.write(f"needed={'true' if found else 'false'}\n")
+    print(f"{len(found)} of {len(files)} changed files need a live test")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(description=__doc__)
     commands = root.add_subparsers(dest="command", required=True)
@@ -240,6 +250,9 @@ def parser() -> argparse.ArgumentParser:
     planned.add_argument("--manifest")
     planned.add_argument("--platform", choices=sorted(PLATFORMS), default=LINUX)
     planned.set_defaults(handler=plan_command)
+    needed = commands.add_parser("needed")
+    needed.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
+    needed.set_defaults(handler=needed_command)
     return root
 
 

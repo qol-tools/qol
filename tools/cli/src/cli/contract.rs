@@ -192,7 +192,7 @@ fn app() -> HeadlessApp {
                 "pr",
                 "Run a pull request's CI build in place of the installed tray and plugins, or approve its protected paths.",
                 crate::commands::pr::USAGE,
-                "Downloads the Linux x86_64 or macOS arm64 build the live test workflow uploaded for the pull request's head commit, so a live test needs no local build. Other platforms are refused.",
+                "Downloads the Linux x86_64 or macOS arm64 build the live test workflow of this platform uploaded for the pull request's head commit, so a live test needs no local build. Other platforms are refused.",
                 "Progress on stdout; diagnostics on stderr.",
                 "Exits non-zero when the build is missing, still running, or for another commit, or when a swap fails.",
             )

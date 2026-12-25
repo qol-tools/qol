@@ -67,6 +67,11 @@ class PullRerunTests(unittest.TestCase):
                 self.assertEqual(self.posts(), [f"repos/{REPO}/actions/runs/9/rerun-failed-jobs"])
         self.assertIn([f"repos/{REPO}/git/matching-refs/heads/shot%20editor%23keys"], self.calls)
 
+    def test_reruns_a_platform_run_that_ended_cancelled_with_no_gate_of_its_own(self):
+        jobs = [job("macos / plan"), unstarted("macos / lint + test")]
+        self.assertIn("never started", self.rerun(jobs, conclusion="cancelled"))
+        self.assertEqual(self.posts(), [f"repos/{REPO}/actions/runs/9/rerun-failed-jobs"])
+
     def test_leaves_every_other_run_alone(self):
         cases = [
             ("a build failed too", {"jobs": [unstarted(), job("Build for the live test (linux)", "failure")]}),
@@ -76,7 +81,8 @@ class PullRerunTests(unittest.TestCase):
             ("the branch was deleted", {"jobs": [unstarted()], "branch_sha": None}),
             ("a fork's branch", {"jobs": [unstarted()], "head_repository": {"full_name": "x/r"}}),
             ("a merge queue run", {"jobs": [unstarted()], "event": "merge_group"}),
-            ("a cancelled run", {"jobs": [unstarted()], "conclusion": "cancelled"}),
+            ("a person cancelled a running job", {"jobs": [job("macos / lint + test", "cancelled")], "conclusion": "cancelled"}),
+            ("a skipped run", {"jobs": [unstarted()], "conclusion": "skipped"}),
             ("a newer attempt exists", {"jobs": [unstarted()], "run_attempt": 2}),
             ("two reruns were not enough", {"jobs": [unstarted()], "run_attempt": 3, "attempt": 3}),
         ]

@@ -44,14 +44,24 @@ pub fn plugin_at(revision: &str, plugin_id: &str) -> Result<PluginAtRevision> {
 }
 
 pub fn tree_tar(commit: &str, dir: &str) -> Result<Vec<u8>> {
+    tree_tar_in(".", commit, dir)
+}
+
+fn tree_tar_in(repository: &str, commit: &str, dir: &str) -> Result<Vec<u8>> {
+    let time = git(
+        &["-C", repository, "show", "-s", "--format=%ct", commit],
+        None,
+    )?;
+    let mtime = format!("--mtime=@{}", text(&time)?.trim());
+    let tree = format!("{commit}:plugins/{dir}");
     git(
-        &[
-            "archive",
-            "--format=tar",
-            &format!("{commit}:plugins/{dir}"),
-        ],
+        &["-C", repository, "archive", "--format=tar", &mtime, &tree],
         None,
     )
+}
+
+pub fn file_at(revision: &str, path: &str) -> Result<Vec<u8>> {
+    git(&["cat-file", "blob", &format!("{revision}:{path}")], None)
 }
 
 pub fn is_ancestor_of_head(revision: &str) -> Result<bool> {
@@ -132,6 +142,35 @@ fn cat_file_batch(mut output: &[u8]) -> Result<Vec<Option<String>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tree_archive_carries_the_commit_time_so_a_second_push_matches() {
+        let repository = tempfile::tempdir().unwrap();
+        let plugin = repository.path().join("plugins/shot");
+        std::fs::create_dir_all(&plugin).unwrap();
+        std::fs::write(plugin.join("plugin.toml"), "[plugin]\n").unwrap();
+        let run = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(repository.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .env("GIT_COMMITTER_DATE", "@1000000000 +0000")
+                .status()
+                .unwrap();
+            assert!(status.success(), "{args:?}");
+        };
+        run(&["init", "--quiet"]);
+        run(&["add", "."]);
+        run(&["commit", "--quiet", "--no-verify", "-m", "one"]);
+
+        let root = repository.path().to_str().unwrap();
+        let tar = tree_tar_in(root, "HEAD", "shot").unwrap();
+
+        let stamp = std::str::from_utf8(&tar[136..147]).unwrap();
+        assert_eq!(u64::from_str_radix(stamp, 8).unwrap(), 1_000_000_000);
+    }
 
     #[test]
     fn cat_file_batch_reads_objects_and_missing_entries_in_order() {

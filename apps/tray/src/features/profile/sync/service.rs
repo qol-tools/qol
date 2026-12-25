@@ -1330,6 +1330,7 @@ mod tests {
 
     #[test]
     fn promotion_advances_profile_generation() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let staging = tmp.path().join("staging");
         let profile = tmp.path().join("profile");
@@ -1349,6 +1350,7 @@ mod tests {
 
     #[test]
     fn promotion_waits_for_autostart_profile_read() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let staging = tmp.path().join("staging");
         let profile = tmp.path().join("profile");
@@ -1435,6 +1437,7 @@ mod tests {
 
     #[test]
     fn fast_forward_profile_apply_invalidates_generation_for_remote_state() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let url = init_bare_origin(&tmp.path().join("origin.git"));
         let remote_path = tmp.path().join("remote/profile");
@@ -1578,6 +1581,7 @@ options = ["top-left", "top-right"]
 
     #[test]
     fn fetch_waits_for_scoped_write_before_checkout_apply() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let url = init_bare_origin(&tmp.path().join("origin.git"));
         let remote_path = tmp.path().join("remote/profile");

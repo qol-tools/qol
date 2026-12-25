@@ -2,7 +2,7 @@ pub(crate) mod github;
 mod index;
 pub mod installer;
 mod platform;
-pub(crate) use index::blob_client;
+pub(crate) use index::{blob_client, load_every_platform, substitute_version, IndexLocation};
 mod release_assets;
 pub(crate) mod release_integrity;
 pub(crate) mod server;

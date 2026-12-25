@@ -1,4 +1,4 @@
-use super::document::{IndexedPlugin, IndexedVersion};
+use super::document::{IndexDocument, IndexedPlugin, IndexedVersion};
 use super::{fetch, IndexLocation};
 use crate::features::plugin_store::github::{build_plugin_metadata, PluginMetadata};
 use crate::features::plugin_store::release_assets::PlatformTarget;
@@ -44,6 +44,32 @@ fn plugin_metadata(
     build_plugin_metadata(&version.dir, source, manifest, plugin.latest.clone())
 }
 
+pub(super) fn substitute_version(
+    document: IndexDocument,
+    plugin_id: &str,
+    pinned: &str,
+    os: &str,
+    target: PlatformTarget,
+) -> Option<String> {
+    if !document.lists(plugin_id, pinned) {
+        return None;
+    }
+    let here = document.for_os(os);
+    let plugin = here.plugins.get(plugin_id)?;
+    if builds_here(plugin, pinned, target) || !builds_here(plugin, &plugin.latest, target) {
+        return None;
+    }
+    Some(plugin.latest.clone())
+}
+
+fn builds_here(plugin: &IndexedPlugin, version: &str, target: PlatformTarget) -> bool {
+    plugin.versions.get(version).is_some_and(|entry| {
+        PluginManifest::parse_and_validate(&entry.plugin_toml)
+            .and_then(|manifest| require_platform_assets(&manifest, entry, target))
+            .is_ok()
+    })
+}
+
 fn require_platform_assets(
     manifest: &PluginManifest,
     version: &IndexedVersion,
@@ -68,7 +94,6 @@ fn require_platform_assets(
 #[cfg(test)]
 mod tests {
     use super::super::document::fixtures::{blob, document, version};
-    use super::super::document::IndexDocument;
     use super::*;
     use serde_json::json;
 
@@ -140,5 +165,57 @@ mod tests {
         let mut missing_latest = plugin("qol-shot", all_platform_assets("qol-shot"));
         missing_latest.latest = "2.0.0".to_string();
         assert!(plugin_metadata(&source, "qol-shot", &missing_latest, target).is_err());
+    }
+
+    #[test]
+    fn a_pin_with_no_build_here_gets_this_platforms_newest() {
+        let here = qol_platform::os::current_name();
+        let other = qol_platform::Os::ALL
+            .map(qol_platform::Os::name)
+            .into_iter()
+            .find(|os| *os != here)
+            .unwrap();
+        let entry = |number: &str, assets: serde_json::Value| {
+            version("qol-shot", number, blob("sha256:t", 1), assets)
+        };
+        let built = || all_platform_assets("qol-shot");
+        let listed = |latest: &str, versions: serde_json::Value| json!({ "latest": latest, "versions": versions });
+        let mut value = document(
+            1,
+            "https://ghcr.io",
+            json!({
+                "qol-shot": listed("1.5.0", json!({
+                    "1.0.0": entry("1.0.0", json!({})),
+                    "1.5.0": entry("1.5.0", built()),
+                }))
+            }),
+        );
+        value["partial"] = json!({
+            "qol-shot": {
+                here: listed("1.4.0", json!({ "1.4.0": entry("1.4.0", built()) })),
+                other: listed("1.9.0", json!({
+                    "1.2.0": entry("1.2.0", built()),
+                    "1.9.0": entry("1.9.0", built()),
+                })),
+            },
+            "qol-elsewhere": {
+                other: listed("1.0.0", json!({ "1.0.0": entry("1.0.0", built()) })),
+            },
+        });
+        let index: IndexDocument = serde_json::from_value(value).unwrap();
+        let target = PlatformTarget::current().unwrap();
+        let cases: &[(&str, &str, Option<&str>)] = &[
+            ("qol-shot", "1.2.0", Some("1.5.0")),
+            ("qol-shot", "1.9.0", Some("1.5.0")),
+            ("qol-shot", "1.0.0", Some("1.5.0")),
+            ("qol-shot", "1.4.0", None),
+            ("qol-shot", "1.5.0", None),
+            ("qol-shot", "0.1.0", None),
+            ("qol-elsewhere", "1.0.0", None),
+        ];
+        for (plugin_id, pinned, expected) in cases {
+            let substitute = substitute_version(index.clone(), plugin_id, pinned, here, target);
+            assert_eq!(substitute.as_deref(), *expected, "{plugin_id} {pinned}");
+        }
     }
 }

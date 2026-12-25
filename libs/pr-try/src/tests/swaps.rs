@@ -20,7 +20,7 @@ impl Source for Fake {
         })
     }
 
-    fn live_test_runs(&self, _pull: &PullRequest) -> Result<Vec<Run>> {
+    fn live_test_runs(&self, _pull: &PullRequest, _workflow: &str) -> Result<Vec<Run>> {
         Ok(vec![Run {
             id: 7,
             status: "completed".into(),
@@ -500,7 +500,7 @@ impl Source for Building {
         .pull_request(number)
     }
 
-    fn live_test_runs(&self, _pull: &PullRequest) -> Result<Vec<Run>> {
+    fn live_test_runs(&self, _pull: &PullRequest, _workflow: &str) -> Result<Vec<Run>> {
         Ok(vec![Run {
             id: 8,
             status: "in_progress".into(),
@@ -563,12 +563,12 @@ impl Source for Adds {
         .pull_request(number)
     }
 
-    fn live_test_runs(&self, pull: &PullRequest) -> Result<Vec<Run>> {
+    fn live_test_runs(&self, pull: &PullRequest, workflow: &str) -> Result<Vec<Run>> {
         Fake {
             number: 412,
             tray: self.tray,
         }
-        .live_test_runs(pull)
+        .live_test_runs(pull, workflow)
     }
 
     fn job_succeeded(&self, _run: &Run, _job: &str) -> Result<bool> {

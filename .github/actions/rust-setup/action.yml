@@ -53,7 +53,7 @@ runs:
     # and deleting the preinstalled SDKs took one to two minutes per job, so
     # it only runs on a runner that starts short of room.
     - name: Make room for the build
-      if: runner.os == 'Linux' && inputs.lookup-only != 'true'
+      if: runner.environment != 'self-hosted' && runner.os == 'Linux' && inputs.lookup-only != 'true'
       shell: bash
       run: |
         available=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
@@ -62,6 +62,47 @@ runs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           sudo docker image prune --all --force || true
           df -h /
+        fi
+
+    - name: Use the warm build folder of the own machine
+      if: runner.environment == 'self-hosted' && runner.os == 'Linux'
+      shell: bash
+      run: |
+        named="${QOL_CARGO_TARGET_DIR:-$HOME/.cache/cargo-target/${RUNNER_NAME//[^A-Za-z0-9_.-]/-}}"
+        folder="${CARGO_TARGET_DIR:-$named}"
+        cap="${QOL_CARGO_TARGET_CAP_GB:-60}"
+        case "$folder" in
+          /*) ;;
+          *)
+            echo "::error::the build folder must be an absolute path"
+            exit 1
+            ;;
+        esac
+        if [ -f "$folder/CACHEDIR.TAG" ] || [ -f "$folder/.rustc_info.json" ]; then
+          used=$(du -s --block-size=1G "$folder" | cut -f1)
+          echo "${used}G in the build folder, cap ${cap}G"
+          if ((used > cap)); then
+            find "$folder" -mindepth 1 -delete
+          fi
+        fi
+        mkdir -p "$(dirname "$folder")"
+        if [ -z "${CARGO_TARGET_DIR:-}" ]; then
+          echo "CARGO_TARGET_DIR=$folder" >> "$GITHUB_ENV"
+        fi
+
+    - name: Check the system libraries of the own machine
+      if: runner.environment == 'self-hosted' && runner.os == 'Linux' && inputs.system-dependencies == 'true'
+      shell: bash
+      run: |
+        missing=()
+        for package in pkg-config libx11-dev libxi-dev libxtst-dev libxcb1-dev \
+          libxkbcommon-dev libxkbcommon-x11-dev libxdo-dev libvulkan-dev \
+          libwayland-dev libglib2.0-dev libgtk-3-dev libayatana-appindicator3-dev; do
+          dpkg -s "$package" >/dev/null 2>&1 || missing+=("$package")
+        done
+        if ((${#missing[@]})); then
+          echo "::error::the image of the own machine lacks: ${missing[*]}"
+          exit 1
         fi
 
     - name: Install Rust toolchain
@@ -101,6 +142,7 @@ runs:
     # third-party crates where it had recompiled 43.
     - name: Restore or save build cache
       id: build-cache
+      if: runner.environment != 'self-hosted'
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ${{ inputs.workspace }}
@@ -117,7 +159,7 @@ runs:
     # reuses the compiled crate never reads the folder, and one that reruns
     # the script downloads a whole copy again.
     - name: Drop the restored sherpa-onnx download folder
-      if: inputs.lookup-only != 'true'
+      if: runner.environment != 'self-hosted' && inputs.lookup-only != 'true'
       shell: bash
       working-directory: ${{ inputs.workspace }}
       run: |
@@ -137,13 +179,13 @@ runs:
     # it reads as empty, so a shell step names the sets of this image.
     - name: Name the saved Linux system packages
       id: package-sets
-      if: runner.os == 'Linux' && inputs.system-dependencies == 'true' && (inputs.lookup-only != 'true' || github.ref == 'refs/heads/main')
+      if: runner.environment != 'self-hosted' && runner.os == 'Linux' && inputs.system-dependencies == 'true' && (inputs.lookup-only != 'true' || github.ref == 'refs/heads/main')
       shell: bash
       run: echo "prefix=apt-archives-$ImageOS-" >> "$GITHUB_OUTPUT"
 
     - name: Restore downloaded Linux system packages
       id: saved-packages
-      if: runner.os == 'Linux' && inputs.system-dependencies == 'true' && (inputs.lookup-only != 'true' || github.ref == 'refs/heads/main')
+      if: runner.environment != 'self-hosted' && runner.os == 'Linux' && inputs.system-dependencies == 'true' && (inputs.lookup-only != 'true' || github.ref == 'refs/heads/main')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/apt-archives
@@ -152,7 +194,7 @@ runs:
 
     - name: Install Linux system dependencies
       id: packages
-      if: runner.os == 'Linux' && inputs.system-dependencies == 'true' && (inputs.lookup-only != 'true' || github.ref == 'refs/heads/main')
+      if: runner.environment != 'self-hosted' && runner.os == 'Linux' && inputs.system-dependencies == 'true' && (inputs.lookup-only != 'true' || github.ref == 'refs/heads/main')
       shell: bash
       env:
         KEY_PREFIX: ${{ steps.package-sets.outputs.prefix }}

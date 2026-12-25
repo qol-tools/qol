@@ -19,7 +19,6 @@ pub use install::{Places, RecordFile, State};
 pub use platform::{host_build, Build};
 pub use source::{
     ready, succeeded, MissingArtifact, OpenPull, PullRequest, Run, Source, LIST_LIMIT, RUN_LIMIT,
-    WORKFLOW,
 };
 pub use unpack::unpack_zip;
 

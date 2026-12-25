@@ -4,7 +4,6 @@ use std::path::Path;
 
 use crate::platform::Build;
 
-pub const WORKFLOW: &str = "live-test.yml";
 pub const BUILD_JOB: &str = "Build for the live test";
 pub const RUN_LIMIT: u32 = 20;
 pub const LIST_LIMIT: u32 = 100;
@@ -50,7 +49,7 @@ impl std::error::Error for MissingArtifact {}
 
 pub trait Source {
     fn pull_request(&self, number: u64) -> Result<PullRequest>;
-    fn live_test_runs(&self, pull: &PullRequest) -> Result<Vec<Run>>;
+    fn live_test_runs(&self, pull: &PullRequest, workflow: &str) -> Result<Vec<Run>>;
     fn job_succeeded(&self, run: &Run, job: &str) -> Result<bool>;
     fn download(&self, run: &Run, artifact: &str, dir: &Path) -> Result<()>;
     fn open_pulls(&self, job: &str) -> Result<Vec<OpenPull>>;
@@ -69,7 +68,7 @@ pub(crate) fn trusted(pull: PullRequest, repo: &str, number: u64) -> Result<Pull
 }
 
 pub(crate) fn live_test_run(source: &dyn Source, pull: &PullRequest, build: &Build) -> Result<Run> {
-    let runs = source.live_test_runs(pull)?;
+    let runs = source.live_test_runs(pull, build.workflow)?;
     latest_run(runs, &pull.head_sha, &pull.head_branch, |run| {
         source.job_succeeded(run, build.job)
     })
@@ -215,7 +214,7 @@ mod tests {
             Ok(pull(false))
         }
 
-        fn live_test_runs(&self, _pull: &PullRequest) -> Result<Vec<Run>> {
+        fn live_test_runs(&self, _pull: &PullRequest, _workflow: &str) -> Result<Vec<Run>> {
             Ok(Vec::new())
         }
 

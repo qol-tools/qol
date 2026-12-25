@@ -101,23 +101,28 @@ class BuildCacheSetupTests(unittest.TestCase):
         room = next(step for step in self.steps if step.startswith("name: Make room"))
         dependencies = next(step for step in self.steps if step.startswith("name: Install Linux"))
         main = "refs/heads/main"
-        for runner, lookup, install, ref in itertools.product(
+        for environment, runner, lookup, install, ref in itertools.product(
+            ["github-hosted", "self-hosted"],
             ["Linux", "macOS", "Windows"],
             ["true", "false"],
             ["true", "false"],
             [main, "refs/pull/1/merge", "refs/heads/gh-readonly-queue/main/pr-1"],
         ):
             values = {
+                "runner.environment": environment,
                 "runner.os": runner,
                 "inputs.lookup-only": lookup,
                 "inputs.system-dependencies": install,
                 "github.ref": ref,
             }
             with self.subTest(**values):
-                self.assertEqual(condition(field(room, "if"), values), runner == "Linux" and lookup == "false")
+                hosted = environment == "github-hosted"
+                self.assertEqual(
+                    condition(field(room, "if"), values), hosted and runner == "Linux" and lookup == "false"
+                )
                 self.assertEqual(
                     condition(field(dependencies, "if"), values),
-                    runner == "Linux" and install == "true" and (lookup == "false" or ref == main),
+                    hosted and runner == "Linux" and install == "true" and (lookup == "false" or ref == main),
                 )
 
     def test_probe_and_restore_share_the_exact_setup_and_namespace(self):
@@ -142,12 +147,128 @@ class BuildCacheSetupTests(unittest.TestCase):
         probe_index = next(i for i, step in enumerate(self.warm_steps) if "id: rust_setup\n" in step)
         following = self.warm_steps[probe_index + 1:]
         self.assertGreaterEqual(len(following), 5)
-        for step, hit in itertools.product(following, ["true", "false", ""]):
-            with self.subTest(step=step.splitlines()[0], hit=hit):
-                self.assertEqual(
-                    condition(field(step, "if"), {"steps.rust_setup.outputs.build-cache-hit": hit}),
-                    hit != "true",
+        for step, hit, own in itertools.product(following, ["true", "false", ""], ["true", "false"]):
+            with self.subTest(step=step.splitlines()[0], hit=hit, own=own):
+                values = {"steps.rust_setup.outputs.build-cache-hit": hit, "env.ON_OWN_MACHINE": own}
+                self.assertEqual(condition(field(step, "if"), values), hit != "true" and own != "true")
+        for own in ["true", "false"]:
+            probe = self.warm_steps[probe_index]
+            self.assertEqual(condition(field(probe, "if"), {"env.ON_OWN_MACHINE": own}), own != "true")
+
+    def test_the_own_machine_skips_every_github_cache_and_disk_step(self):
+        hosted_only = [
+            step for step in self.steps
+            if step.startswith((
+                "name: Make room", "name: Name the saved Linux", "name: Restore downloaded Linux",
+                "name: Install Linux system", "name: Restore or save build cache",
+                "name: Drop the restored sherpa",
+            ))
+        ]
+        self.assertEqual(len(hosted_only), 6)
+        for step in hosted_only:
+            with self.subTest(step=step.splitlines()[0]):
+                self.assertIn("runner.environment != 'self-hosted'", field(step, "if"))
+
+    def hosted_packages(self):
+        hosted = next(step for step in self.steps if step.startswith("name: Install Linux system dependencies"))
+        return hosted.split("packages=(\n", 1)[1].split("\n        )", 1)[0].split()
+
+    def own_machine_check(self):
+        return next(step for step in self.steps if step.startswith("name: Check the system libraries of the own"))
+
+    def test_the_own_machine_checks_every_package_a_hosted_runner_installs(self):
+        looped = self.own_machine_check().split("for package in ", 1)[1].split("; do", 1)[0]
+        self.assertEqual(looped.replace("\\", " ").split(), self.hosted_packages())
+
+    def test_every_package_step_runs_on_exactly_one_kind_of_runner(self):
+        for step in self.steps:
+            with self.subTest(step=step.splitlines()[0]):
+                if "apt-get" in step:
+                    self.assertIn("runner.environment != 'self-hosted'", field(step, "if"))
+                if "if: runner.environment == 'self-hosted'" in step:
+                    self.assertNotIn("apt-get", step)
+                    self.assertNotIn("sudo", step)
+
+    def test_the_own_machine_fails_with_the_names_of_the_missing_packages(self):
+        script = textwrap.dedent(self.own_machine_check().split("      run: |\n", 1)[1])
+        for absent in [[], ["libx11-dev", "libgtk-3-dev"]]:
+            with self.subTest(absent=absent), tempfile.TemporaryDirectory() as folder:
+                dpkg = Path(folder, "dpkg")
+                dpkg.write_text('#!/usr/bin/env bash\n[[ " $ABSENT " != *" $2 "* ]]\n')
+                dpkg.chmod(0o755)
+                env = {**os.environ, "PATH": f"{folder}{os.pathsep}{os.environ['PATH']}", "ABSENT": " ".join(absent)}
+                result = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True, env=env)
+                self.assertEqual(result.returncode, 1 if absent else 0, result.stdout)
+                for package in self.hosted_packages():
+                    self.assertEqual(package in result.stdout.split(), package in absent, package)
+
+    def test_a_preset_build_folder_is_kept_and_no_second_one_is_made(self):
+        for cap, survives in [("60", True), ("0", False)]:
+            with self.subTest(cap=cap), tempfile.TemporaryDirectory() as home:
+                folder = Path(home, "volume")
+                folder.mkdir()
+                folder.joinpath("artifact").write_bytes(b"x" * 4096)
+                folder.joinpath("CACHEDIR.TAG").write_text("Signature")
+                result, exported = self.warm_folder(home, CARGO_TARGET_DIR=str(folder), QOL_CARGO_TARGET_CAP_GB=cap)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(exported, "")
+                self.assertEqual(folder.joinpath("artifact").exists(), survives)
+                self.assertTrue(folder.is_dir(), "the volume itself stays")
+                self.assertFalse(Path(home, ".cache").exists())
+
+    def warm_folder(self, home, name="runner 1", **extra):
+        step = next(step for step in self.steps if step.startswith("name: Use the warm build folder"))
+        script = textwrap.dedent(step.split("      run: |\n", 1)[1])
+        environment = Path(home, "github-env")
+        environment.write_text("")
+        env = {key: value for key, value in os.environ.items() if not key.startswith(("QOL_CARGO_", "CARGO_TARGET_"))}
+        env.update(HOME=str(home), RUNNER_NAME=name, GITHUB_ENV=str(environment), **extra)
+        result = subprocess.run(["bash", "-e", "-c", script], capture_output=True, text=True, env=env)
+        return result, environment.read_text()
+
+    def test_a_preset_folder_that_cargo_did_not_create_is_still_capped(self):
+        with tempfile.TemporaryDirectory() as home:
+            folder = Path(home, "volume")
+            folder.mkdir()
+            folder.joinpath("artifact").write_bytes(b"x" * 4096)
+            folder.joinpath(".rustc_info.json").write_text("{}")
+            result, _ = self.warm_folder(home, CARGO_TARGET_DIR=str(folder), QOL_CARGO_TARGET_CAP_GB="0")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(folder.joinpath("artifact").exists())
+
+    def test_the_warm_build_folder_lies_outside_the_checkout_and_is_named_by_the_runner(self):
+        with tempfile.TemporaryDirectory() as home:
+            result, exported = self.warm_folder(home, name="ci runner/1")
+            folder = Path(home, ".cache", "cargo-target", "ci-runner-1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(exported, f"CARGO_TARGET_DIR={folder}\n")
+            self.assertTrue(folder.parent.is_dir())
+            self.assertFalse(folder.exists(), "cargo creates the folder, so it also writes CACHEDIR.TAG")
+
+    def test_the_warm_build_folder_is_emptied_only_over_its_cap_and_only_when_cargo_made_it(self):
+        for tagged, cap, survives in [
+            (True, "60", True),
+            (True, "0", False),
+            (False, "0", True),
+        ]:
+            with self.subTest(tagged=tagged, cap=cap), tempfile.TemporaryDirectory() as home:
+                folder = Path(home, "target")
+                folder.mkdir()
+                folder.joinpath("artifact").write_bytes(b"x" * 4096)
+                if tagged:
+                    folder.joinpath("CACHEDIR.TAG").write_text("Signature")
+                result, exported = self.warm_folder(
+                    home, QOL_CARGO_TARGET_DIR=str(folder), QOL_CARGO_TARGET_CAP_GB=cap
                 )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(folder.joinpath("artifact").exists(), survives)
+                self.assertEqual(exported, f"CARGO_TARGET_DIR={folder}\n")
+
+    def test_a_relative_build_folder_is_refused(self):
+        with tempfile.TemporaryDirectory() as home:
+            result, exported = self.warm_folder(home, QOL_CARGO_TARGET_DIR="target")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertEqual(exported, "")
 
     def test_a_failed_package_update_moves_to_a_mirror_outside_ubuntu_com(self):
         install = next(step for step in self.steps if step.startswith("name: Install Linux system dependencies"))

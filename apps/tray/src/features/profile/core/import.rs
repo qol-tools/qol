@@ -1,3 +1,4 @@
+use super::pin_resolver::{explain_held_back, pins_for_this_platform};
 use super::storage::{
     canonicalize_plugin_configs, validate_plugin_config_keys, write_core_settings, PluginUidIndex,
 };
@@ -21,7 +22,8 @@ pub async fn apply_import_bundle(
         crate::features::notifications::validate_import(notifications)?;
     }
     super::ensure_profile_dirs()?;
-    let plugins = super::import_plugins(bundle);
+    let pinned = super::import_plugins(bundle);
+    let (plugins, held_back) = pins_for_this_platform(plugins_dir, &pinned).await;
     let stored = super::load_plugins_lock().unwrap_or_else(|_| super::PluginsLock::empty());
     let uid_index = PluginUidIndex::from_plugins(plugins_dir, &plugins, &stored);
     let mut phase_one_configs = bundle
@@ -32,10 +34,13 @@ pub async fn apply_import_bundle(
         normalize_and_validate_imported_plugin_configs(plugins_dir, configs, &plugins, &uid_index)
             .await?;
     }
-    let plugin_results = reconcile_plugins(plugins_dir, &plugins).await;
+    let mut plugin_results = reconcile_plugins(plugins_dir, &plugins).await;
+    explain_held_back(&mut plugin_results, &held_back);
     write_core_settings(bundle)?;
-    super::plugins_lock::sync_plugins_lock_from_imported_state(plugins_dir, &plugins)?;
+    super::held_pins::record(&pinned, &plugins)?;
+    super::plugins_lock::sync_plugins_lock_from_imported_state(plugins_dir, &pinned)?;
     let synced_lock = super::load_plugins_lock()?;
+    let synced_plugins = super::held_pins::as_installed(plugins_dir, &synced_lock.plugins);
     let synced_index =
         PluginUidIndex::from_plugins(plugins_dir, &synced_lock.plugins, &synced_lock);
     let mut plugin_configs = phase_one_configs
@@ -45,7 +50,7 @@ pub async fn apply_import_bundle(
         normalize_and_validate_imported_plugin_configs(
             plugins_dir,
             plugin_configs,
-            &synced_lock.plugins,
+            &synced_plugins,
             &synced_index,
         )
         .await?;

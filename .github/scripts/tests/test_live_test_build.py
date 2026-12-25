@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
@@ -229,6 +230,22 @@ class PlanTests(unittest.TestCase):
         for name, unit in units.items():
             with self.subTest(package=name):
                 self.assertRegex(f"{unit['id']}-v{unit['version']}", r"^[a-z0-9][a-z0-9-]*-v[0-9]+\.[0-9]+\.[0-9]+$")
+
+
+class NeededTests(unittest.TestCase):
+    def needed(self, files: list[str]) -> str:
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "output"
+            args = build.parser().parse_args(["needed", "--github-output", str(output)])
+            with mock.patch.dict("os.environ", {"REPO": "o/r", "PR_NUMBER": "7"}):
+                with mock.patch.object(build.live_test, "changed_files", return_value=files):
+                    with mock.patch("sys.stdout"):
+                        self.assertEqual(args.handler(args), 0)
+            return output.read_text()
+
+    def test_a_change_needs_the_build_only_when_a_listed_file_changed(self):
+        self.assertEqual(self.needed(["docs/a.md"]), "needed=false\n")
+        self.assertEqual(self.needed(["docs/a.md", "plugins/shot/src/ui/panel.rs"]), "needed=true\n")
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ pub struct Build {
     pub target: &'static str,
     pub artifact: &'static str,
     pub job: &'static str,
+    pub workflow: &'static str,
 }
 
 const BUILDS: [Build; 2] = [
@@ -31,6 +32,7 @@ const BUILDS: [Build; 2] = [
         target: "x86_64-unknown-linux-gnu",
         artifact: "live-test-build-linux-x86_64",
         job: "Build for the live test (linux)",
+        workflow: "live-test.yml",
     },
     Build {
         os: Os::Macos,
@@ -38,6 +40,7 @@ const BUILDS: [Build; 2] = [
         target: "aarch64-apple-darwin",
         artifact: "live-test-build-macos-aarch64",
         job: "Build for the live test (macos)",
+        workflow: "live-test-macos.yml",
     },
 ];
 
@@ -85,11 +88,13 @@ mod tests {
         assert_eq!(linux.target, "x86_64-unknown-linux-gnu");
         assert_eq!(linux.artifact, "live-test-build-linux-x86_64");
         assert_eq!(linux.label(), "Linux x86_64");
+        assert_eq!(linux.workflow, "live-test.yml");
         let mac = build_for(Some(Os::Macos), "aarch64").unwrap();
         assert_eq!(mac.target, "aarch64-apple-darwin");
         assert_eq!(mac.artifact, "live-test-build-macos-aarch64");
         assert_eq!(mac.label(), "macOS aarch64");
         assert!(mac.job.ends_with("(macos)"), "{}", mac.job);
+        assert_eq!(mac.workflow, "live-test-macos.yml");
     }
 
     #[test]

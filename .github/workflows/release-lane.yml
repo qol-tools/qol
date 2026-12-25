@@ -1,0 +1,949 @@
+name: release lane
+run-name: Release lane ${{ inputs.os }} ${{ inputs.candidate_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Platform this lane releases
+        required: true
+        type: choice
+        options: [linux, macos, windows]
+      candidate_sha:
+        description: Commit on main whose versions this lane releases
+        required: true
+        type: string
+      tags:
+        description: Space-separated release tags
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-lane-${{ inputs.os }}-${{ inputs.candidate_sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check the lane
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      tags: ${{ steps.lane.outputs.tags }}
+      plugin_matrix: ${{ steps.lane.outputs.plugin_matrix }}
+      has_plugins: ${{ steps.lane.outputs.has_plugins }}
+      has_qol_tray: ${{ steps.lane.outputs.has_qol_tray }}
+      qol_tray_tag: ${{ steps.lane.outputs.qol_tray_tag }}
+      source_sha: ${{ steps.lane.outputs.source_sha }}
+      own_machine: ${{ steps.machine.outputs.own_machine }}
+    steps:
+      - name: Checkout release scripts from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: trusted
+          sparse-checkout: |
+            .github/scripts
+            libs/conventions/src
+          persist-credentials: false
+
+      - name: Checkout the candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Choose the machine that compiles
+        id: machine
+        if: inputs.os == 'linux'
+        run: python3 trusted/.github/scripts/own_machine.py
+
+      - name: Plan this platform's builds
+        id: lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANE_OS: ${{ inputs.os }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          RELEASE_TAGS: ${{ inputs.tags }}
+        run: |
+          python trusted/.github/scripts/release_candidate.py lane-check \
+            --repo "${GITHUB_REPOSITORY}" \
+            --sha "${CANDIDATE_SHA}" \
+            --tags "${RELEASE_TAGS}" \
+            --os "${LANE_OS}" \
+            --root source
+
+  source:
+    name: Wait for this platform's tests
+    needs: check
+    if: needs.check.outputs.tags != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - name: Checkout release scripts from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: trusted
+          sparse-checkout: |
+            .github/scripts
+            libs/conventions/src
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Require this platform's tests on the source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANE_OS: ${{ inputs.os }}
+          SOURCE_SHA: ${{ needs.check.outputs.source_sha }}
+        run: |
+          python trusted/.github/scripts/release_candidate.py await-source-ci \
+            --repo "${GITHUB_REPOSITORY}" \
+            --sha "${SOURCE_SHA}" \
+            --os "${LANE_OS}"
+
+  plugin_candidate:
+    name: Candidate plugins (${{ matrix.target }})
+    needs: [check, source]
+    if: needs.check.outputs.has_plugins == 'true'
+    runs-on: ${{ needs.check.outputs.own_machine == 'true' && vars.RUNNER != '' && !startsWith(vars.RUNNER, 'ubuntu-') && format('{0}-release', vars.RUNNER) || matrix.os }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04' && 120 || 180 }}
+    permissions:
+      contents: read
+    # RUSTFLAGS env overrides the repo's [target.*] rustflags, so the lld
+    # link-arg must be restated here (ubuntu-only: -fuse-ld=lld is invalid on macOS).
+    # Warning parity with CI; a new lint failure blocks pre-tag.
+    env:
+      RUSTFLAGS: -D warnings ${{ matrix.os == 'ubuntu-24.04' && '-C link-arg=-fuse-ld=lld' || matrix.os == 'windows-latest' && '-C link-arg=/Brepro -C target-feature=+crt-static' || '' }}
+    # /Brepro drops the link timestamp from Windows binaries, so a rebuild of
+    # the same commit gives the same bytes. The steps are bash, and a Windows
+    # runner defaults to PowerShell.
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.check.outputs.plugin_matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: plugin-release-${{ matrix.target }}
+          targets: ${{ matrix.target }}
+
+      - name: Export production artifact identity
+        run: cargo run --locked --quiet -p qol-build-identity --bin qol-build-identity -- emit production >> "${GITHUB_ENV}"
+
+      - name: Build exact plugin candidates
+        id: candidates
+        env:
+          RELEASE_TAGS: ${{ needs.check.outputs.tags }}
+          TARGET: ${{ matrix.target }}
+        run: >
+          python .github/scripts/release_candidate.py build-plugins
+          --tags "${RELEASE_TAGS}"
+          --target "${TARGET}"
+          --report-dir "${RUNNER_TEMP}/release-build-reports"
+          --dist-dir "${RUNNER_TEMP}/release-files"
+
+      - name: Upload release files 0
+        if: steps.candidates.outputs.dist_name_0 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_0 }}
+          path: ${{ steps.candidates.outputs.dist_path_0 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 1
+        if: steps.candidates.outputs.dist_name_1 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_1 }}
+          path: ${{ steps.candidates.outputs.dist_path_1 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 2
+        if: steps.candidates.outputs.dist_name_2 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_2 }}
+          path: ${{ steps.candidates.outputs.dist_path_2 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 3
+        if: steps.candidates.outputs.dist_name_3 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_3 }}
+          path: ${{ steps.candidates.outputs.dist_path_3 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 4
+        if: steps.candidates.outputs.dist_name_4 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_4 }}
+          path: ${{ steps.candidates.outputs.dist_path_4 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 5
+        if: steps.candidates.outputs.dist_name_5 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_5 }}
+          path: ${{ steps.candidates.outputs.dist_path_5 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 6
+        if: steps.candidates.outputs.dist_name_6 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_6 }}
+          path: ${{ steps.candidates.outputs.dist_path_6 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 7
+        if: steps.candidates.outputs.dist_name_7 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_7 }}
+          path: ${{ steps.candidates.outputs.dist_path_7 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 8
+        if: steps.candidates.outputs.dist_name_8 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_8 }}
+          path: ${{ steps.candidates.outputs.dist_path_8 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 9
+        if: steps.candidates.outputs.dist_name_9 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_9 }}
+          path: ${{ steps.candidates.outputs.dist_path_9 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 10
+        if: steps.candidates.outputs.dist_name_10 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_10 }}
+          path: ${{ steps.candidates.outputs.dist_path_10 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 11
+        if: steps.candidates.outputs.dist_name_11 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_11 }}
+          path: ${{ steps.candidates.outputs.dist_path_11 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 12
+        if: steps.candidates.outputs.dist_name_12 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_12 }}
+          path: ${{ steps.candidates.outputs.dist_path_12 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 13
+        if: steps.candidates.outputs.dist_name_13 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_13 }}
+          path: ${{ steps.candidates.outputs.dist_path_13 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 14
+        if: steps.candidates.outputs.dist_name_14 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_14 }}
+          path: ${{ steps.candidates.outputs.dist_path_14 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 15
+        if: steps.candidates.outputs.dist_name_15 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_15 }}
+          path: ${{ steps.candidates.outputs.dist_path_15 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 16
+        if: steps.candidates.outputs.dist_name_16 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_16 }}
+          path: ${{ steps.candidates.outputs.dist_path_16 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 17
+        if: steps.candidates.outputs.dist_name_17 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_17 }}
+          path: ${{ steps.candidates.outputs.dist_path_17 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 18
+        if: steps.candidates.outputs.dist_name_18 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_18 }}
+          path: ${{ steps.candidates.outputs.dist_path_18 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 19
+        if: steps.candidates.outputs.dist_name_19 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_19 }}
+          path: ${{ steps.candidates.outputs.dist_path_19 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 20
+        if: steps.candidates.outputs.dist_name_20 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_20 }}
+          path: ${{ steps.candidates.outputs.dist_path_20 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 21
+        if: steps.candidates.outputs.dist_name_21 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_21 }}
+          path: ${{ steps.candidates.outputs.dist_path_21 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 22
+        if: steps.candidates.outputs.dist_name_22 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_22 }}
+          path: ${{ steps.candidates.outputs.dist_path_22 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 23
+        if: steps.candidates.outputs.dist_name_23 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_23 }}
+          path: ${{ steps.candidates.outputs.dist_path_23 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 24
+        if: steps.candidates.outputs.dist_name_24 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_24 }}
+          path: ${{ steps.candidates.outputs.dist_path_24 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 25
+        if: steps.candidates.outputs.dist_name_25 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_25 }}
+          path: ${{ steps.candidates.outputs.dist_path_25 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 26
+        if: steps.candidates.outputs.dist_name_26 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_26 }}
+          path: ${{ steps.candidates.outputs.dist_path_26 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 27
+        if: steps.candidates.outputs.dist_name_27 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_27 }}
+          path: ${{ steps.candidates.outputs.dist_path_27 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 28
+        if: steps.candidates.outputs.dist_name_28 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_28 }}
+          path: ${{ steps.candidates.outputs.dist_path_28 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 29
+        if: steps.candidates.outputs.dist_name_29 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_29 }}
+          path: ${{ steps.candidates.outputs.dist_path_29 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 30
+        if: steps.candidates.outputs.dist_name_30 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_30 }}
+          path: ${{ steps.candidates.outputs.dist_path_30 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload release files 31
+        if: steps.candidates.outputs.dist_name_31 != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidates.outputs.dist_name_31 }}
+          path: ${{ steps.candidates.outputs.dist_path_31 }}
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Require every plugin candidate
+        if: steps.candidates.outputs.failed != ''
+        env:
+          FAILED: ${{ steps.candidates.outputs.failed }}
+        run: |
+          echo "::error::candidate builds failed: ${FAILED}"
+          exit 1
+
+      - name: Upload build reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-plugins-${{ matrix.target }}
+          path: ${{ runner.temp }}/release-build-reports
+          retention-days: 90
+          if-no-files-found: error
+
+  qol_tray_linux_candidate:
+    name: Candidate qol-tray (linux)
+    needs: [check, source]
+    if: inputs.os == 'linux' && needs.check.outputs.has_qol_tray == 'true'
+    runs-on: ${{ needs.check.outputs.own_machine == 'true' && vars.RUNNER != '' && !startsWith(vars.RUNNER, 'ubuntu-') && format('{0}-release', vars.RUNNER) || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=lld
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: qol-tray-linux
+
+      - name: Export production artifact identity
+        run: cargo run --locked --quiet -p qol-build-identity --bin qol-build-identity -- emit production >> "${GITHUB_ENV}"
+
+      - name: Install cargo-deb
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: cargo-deb
+
+      - name: Build exact qol-tray candidate
+        run: >
+          python .github/scripts/release_candidate.py build
+          --kind qol-tray-linux
+          --report "${RUNNER_TEMP}/release-build-report.json"
+
+      - name: Prepare artifacts
+        shell: bash
+        run: |
+          mkdir -p dist
+          built="${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-gnu"
+          cp "${built}"/debian/*.deb dist/
+          ARCH=$(uname -m)
+          BUNDLE="qol-tray-linux-${ARCH}"
+          mkdir -p "${BUNDLE}"
+          cp "${built}/release/qol-tray" "${BUNDLE}/"
+          cp libs/gpui/assets/fonts/OFL.txt "${BUNDLE}/IBM-Plex-OFL.txt"
+          tar czf "${BUNDLE}.tar.gz" "${BUNDLE}"
+          cp "${BUNDLE}.tar.gz" dist/
+          ls -lh dist/
+
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ needs.check.outputs.qol_tray_tag }}-linux
+          path: dist/*
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload build report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ needs.check.outputs.qol_tray_tag }}-linux
+          path: ${{ runner.temp }}/release-build-report.json
+          retention-days: 90
+          if-no-files-found: error
+
+  qol_tray_macos_candidate:
+    name: Candidate qol-tray (macos)
+    needs: [check, source]
+    if: inputs.os == 'macos' && needs.check.outputs.has_qol_tray == 'true'
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: -D warnings
+      RELEASE_TAG: ${{ needs.check.outputs.qol_tray_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: qol-tray-macos
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Export production artifact identity
+        run: cargo run --locked --quiet -p qol-build-identity --bin qol-build-identity -- emit production >> "${GITHUB_ENV}"
+
+      - name: Build exact qol-tray candidate
+        run: >
+          python .github/scripts/release_candidate.py build
+          --kind qol-tray-macos
+          --report "${RUNNER_TEMP}/release-build-report.json"
+
+      - name: Assemble universal app bundle
+        shell: bash
+        run: |
+          lipo -create \
+            target/aarch64-apple-darwin/release/qol-tray \
+            target/x86_64-apple-darwin/release/qol-tray \
+            -output "${RUNNER_TEMP}/qol-tray-universal"
+          python .github/scripts/macos_app_bundle.py \
+            --binary "${RUNNER_TEMP}/qol-tray-universal" \
+            --version "${RELEASE_TAG#qol-tray-v}" \
+            --app "${RUNNER_TEMP}/QoL Tray.app"
+
+      - name: Ad-hoc codesign bundle
+        shell: bash
+        run: |
+          APP_DIR="${RUNNER_TEMP}/QoL Tray.app"
+          codesign --force --deep --sign - "${APP_DIR}"
+          codesign --verify --deep --strict "${APP_DIR}"
+
+      - name: Build updater archive
+        shell: bash
+        run: |
+          APP_DIR="${RUNNER_TEMP}/QoL Tray.app"
+          DIST_DIR="${RUNNER_TEMP}/dist"
+
+          rm -rf "${DIST_DIR}"
+          mkdir -p "${DIST_DIR}"
+
+          tar -C "${RUNNER_TEMP}" -czf "${DIST_DIR}/qol-tray-macos-universal.tar.gz" "QoL Tray.app"
+
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ needs.check.outputs.qol_tray_tag }}-macos
+          path: ${{ runner.temp }}/dist/*
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload build report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ needs.check.outputs.qol_tray_tag }}-macos
+          path: ${{ runner.temp }}/release-build-report.json
+          retention-days: 90
+          if-no-files-found: error
+
+  qol_tray_windows_candidate:
+    name: Candidate qol-tray (windows)
+    needs: [check, source]
+    if: inputs.os == 'windows' && needs.check.outputs.has_qol_tray == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: -D warnings -C link-arg=/Brepro -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: qol-tray-windows
+          targets: x86_64-pc-windows-msvc
+
+      - name: Export production artifact identity
+        run: cargo run --locked --quiet -p qol-build-identity --bin qol-build-identity -- emit production >> "${GITHUB_ENV}"
+
+      - name: Build exact qol-tray candidate
+        run: >
+          python .github/scripts/release_candidate.py build
+          --kind qol-tray-windows
+          --report "${RUNNER_TEMP}/release-build-report.json"
+
+      - name: Prepare artifacts
+        run: |
+          BUILT=target/x86_64-pc-windows-msvc/release
+          BUNDLE=qol-tray-windows-x86_64
+          mkdir -p dist "${BUNDLE}"
+          cp "${BUILT}/qol-tray.exe" "dist/${BUNDLE}.exe"
+          cp "${BUILT}/qol-tray.exe" "${BUILT}/qol-tray-install.exe" "${BUNDLE}/"
+          cp libs/gpui/assets/fonts/OFL.txt "${BUNDLE}/IBM-Plex-OFL.txt"
+          7z a -tzip "dist/${BUNDLE}.zip" "${BUNDLE}"
+          ls -l dist/
+
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ needs.check.outputs.qol_tray_tag }}-windows
+          path: dist/*
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload build report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ needs.check.outputs.qol_tray_tag }}-windows
+          path: ${{ runner.temp }}/release-build-report.json
+          retention-days: 90
+          if-no-files-found: error
+
+  attest:
+    name: Attest and tag
+    needs:
+      - check
+      - source
+      - plugin_candidate
+      - qol_tray_linux_candidate
+      - qol_tray_macos_candidate
+      - qol_tray_windows_candidate
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.check.result == 'success' &&
+        needs.source.result == 'success' &&
+        (needs.plugin_candidate.result == 'success' ||
+         needs.plugin_candidate.result == 'skipped') &&
+        (needs.qol_tray_linux_candidate.result == 'success' ||
+         needs.qol_tray_linux_candidate.result == 'skipped') &&
+        (needs.qol_tray_macos_candidate.result == 'success' ||
+         needs.qol_tray_macos_candidate.result == 'skipped') &&
+        (needs.qol_tray_windows_candidate.result == 'success' ||
+         needs.qol_tray_windows_candidate.result == 'skipped')
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: versioning
+    permissions:
+      contents: read
+      statuses: write
+    outputs:
+      machine: ${{ steps.attest.outputs.machine }}
+      tray_ready: ${{ steps.ready.outputs.tray_ready }}
+    env:
+      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      LANE_OS: ${{ inputs.os }}
+      RELEASE_TAGS: ${{ needs.check.outputs.tags }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout release scripts from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: trusted
+          sparse-checkout: |
+            .github/scripts
+            libs/conventions/src
+          persist-credentials: false
+
+      - name: Checkout the candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Download candidate build reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: candidate-*
+          path: ${{ runner.temp }}/candidate-builds
+
+      - name: Attest exact release candidate
+        id: attest
+        run: |
+          python trusted/.github/scripts/release_candidate.py attest \
+            --repo "${GITHUB_REPOSITORY}" \
+            --sha "${CANDIDATE_SHA}" \
+            --os "${LANE_OS}" \
+            --tags "${RELEASE_TAGS}" \
+            --root source \
+            --target-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --build-reports "${RUNNER_TEMP}/candidate-builds" \
+            --report "${RUNNER_TEMP}/release-attestation-report.json"
+
+      - name: Mint the versioning app token
+        id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.VERSIONING_APP_CLIENT_ID }}
+          private-key: ${{ secrets.VERSIONING_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Create immutable tags
+        shell: bash
+        working-directory: source
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          read -r -a tags <<< "${RELEASE_TAGS}"
+          for attempt in 1 2 3 4 5; do
+            git fetch --tags --force
+            new_tags=()
+            for tag in "${tags[@]}"; do
+              existing=$(git rev-parse -q --verify "refs/tags/${tag}^{commit}" || true)
+              if [[ -n "${existing}" ]]; then
+                [[ "${existing}" == "${CANDIDATE_SHA}" ]] || {
+                  echo "::error::tag ${tag} already points to ${existing}"
+                  exit 1
+                }
+                continue
+              fi
+              git tag "${tag}" "${CANDIDATE_SHA}"
+              new_tags+=("${tag}")
+            done
+            ((${#new_tags[@]})) || exit 0
+            git push --atomic "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${new_tags[@]}" && exit 0
+            git tag -d "${new_tags[@]}"
+            sleep "${attempt}"
+          done
+          echo "::error::the tags were refused ${attempt} times: ${new_tags[*]}"
+          exit 1
+
+      - name: Check whether every platform has attested qol-tray
+        id: ready
+        run: |
+          python trusted/.github/scripts/release_candidate.py ready \
+            --repo "${GITHUB_REPOSITORY}" \
+            --sha "${CANDIDATE_SHA}" \
+            --tags "${RELEASE_TAGS}"
+
+      - name: Upload attestation report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-attestation-${{ inputs.candidate_sha }}-${{ inputs.os }}
+          path: ${{ runner.temp }}/release-attestation-report.json
+          retention-days: 90
+          if-no-files-found: error
+
+  dispatch:
+    name: Dispatch releases
+    needs: [check, attest]
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.attest.result == 'success' &&
+        (needs.check.outputs.has_plugins == 'true' || needs.attest.outputs.tray_ready == 'true')
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LANE_OS: ${{ inputs.os }}
+          LANE_TAGS: ${{ needs.check.outputs.tags }}
+          TRAY_READY: ${{ needs.attest.outputs.tray_ready }}
+          RELEASE_TAGS: ${{ inputs.tags }}
+        run: |
+          set -euo pipefail
+          read -r -a tags <<< "${LANE_TAGS}"
+          for tag in "${tags[@]}"; do
+            [[ "${tag}" == qol-tray-v* ]] && continue
+            gh workflow run release.yml --ref "${tag}" -f tag="${tag}" -f os="${LANE_OS}"
+          done
+          [[ "${TRAY_READY}" == "true" ]] || exit 0
+          read -r -a tags <<< "${RELEASE_TAGS}"
+          for tag in "${tags[@]}"; do
+            [[ "${tag}" == qol-tray-v* ]] || continue
+            gh workflow run qol-tray-release.yml --ref main -f tag="${tag}"
+          done
+
+  qol_tray_publish:
+    name: Publish qol-tray (${{ inputs.os }}) to the plugin index
+    needs:
+      - check
+      - attest
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.attest.result == 'success' &&
+        needs.check.outputs.has_qol_tray == 'true'
+      }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      packages: write
+      actions: write
+    uses: ./.github/workflows/qol-tray-host-publish.yml
+    with:
+      os: ${{ inputs.os }}
+      tag: ${{ needs.check.outputs.qol_tray_tag }}
+      revision: ${{ inputs.candidate_sha }}
+      files: >-
+        ${{ inputs.os == 'linux' && 'qol-tray-linux-x86_64.tar.gz' ||
+        inputs.os == 'macos' && 'qol-tray-macos-universal.tar.gz' ||
+        'qol-tray-windows-x86_64.exe' }}
+      built_on: ${{ needs.attest.outputs.machine }}
+
+  report:
+    name: Report a failed release lane
+    needs:
+      - check
+      - source
+      - plugin_candidate
+      - qol_tray_linux_candidate
+      - qol_tray_macos_candidate
+      - qol_tray_windows_candidate
+      - attest
+      - dispatch
+      - qol_tray_publish
+    if: >-
+      ${{
+        !cancelled() &&
+        github.ref == 'refs/heads/main' &&
+        (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: write
+      issues: write
+    steps:
+      - name: Checkout release scripts from main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: trusted
+          sparse-checkout: |
+            .github/scripts
+            libs/conventions/src
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Report the failed lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANE_OS: ${{ inputs.os }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          RELEASE_TAGS: ${{ needs.check.outputs.tags || inputs.tags }}
+        run: python3 trusted/.github/scripts/red_report.py release

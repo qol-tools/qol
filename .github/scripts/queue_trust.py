@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 import affected_crates
+import platforms
 from queue_verdict import gh_json, queued_pull
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -54,12 +55,12 @@ def pull_head(repo: str, number: int) -> str:
     return gh_json([f"repos/{repo}/pulls/{number}"])["head"]["sha"]
 
 
-def passed_pull_run(repo: str, head: str) -> dict | None:
+def passed_pull_runs(repo: str, head: str, workflow: str) -> list[dict]:
     runs = gh_json(
         [
             "--method",
             "GET",
-            f"repos/{repo}/actions/workflows/ci.yml/runs",
+            f"repos/{repo}/actions/workflows/{Path(workflow).name}/runs",
             "-f",
             f"head_sha={head}",
             "-f",
@@ -70,11 +71,21 @@ def passed_pull_run(repo: str, head: str) -> dict | None:
             "per_page=20",
         ]
     )["workflow_runs"]
-    for run in sorted(runs, key=lambda run: run["id"], reverse=True):
-        jobs = gh_json([f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100"])["jobs"]
-        if any(job.get("name") == GATE_JOB and job.get("conclusion") == "success" for job in jobs):
-            return run
-    return None
+    return sorted(runs, key=lambda run: run["id"], reverse=True)
+
+
+def gated(repo: str, run: dict) -> bool:
+    jobs = gh_json([f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100"])["jobs"]
+    return any(job.get("name") == GATE_JOB and job.get("conclusion") == "success" for job in jobs)
+
+
+def passed_pull_run(repo: str, head: str, platform: str) -> dict:
+    if not any(gated(repo, run) for run in passed_pull_runs(repo, head, platforms.CORE_WORKFLOW)):
+        raise Untrusted(f"no pull request run passed the merge gate for {head}")
+    own = passed_pull_runs(repo, head, platforms.WORKFLOWS[platform])
+    if not own:
+        raise Untrusted(f"no {platform} pull request run passed for {head}")
+    return own[0]
 
 
 def tested_record(repo: str, run_id: int) -> dict | None:
@@ -96,14 +107,12 @@ def fallback(reason: str, base: str, head: str) -> dict:
     return {**affected_plan(base, head), "trusted": False}
 
 
-def covered_plan(repo: str, head_ref: str, queue_base: str) -> dict:
+def covered_plan(repo: str, platform: str, head_ref: str, queue_base: str) -> dict:
     number = queued_pull(head_ref)
     if number is None:
         raise Untrusted(f"{head_ref} names no pull request")
     head = pull_head(repo, number)
-    run = passed_pull_run(repo, head)
-    if run is None:
-        raise Untrusted(f"no pull request run passed the merge gate for {head}")
+    run = passed_pull_run(repo, head, platform)
     record = tested_record(repo, run["id"])
     if (
         not record
@@ -132,12 +141,16 @@ def covered_plan(repo: str, head_ref: str, queue_base: str) -> dict:
         f"landed since reaches {sorted(landed)}; overlap {sorted(overlap)}",
         file=sys.stderr,
     )
-    return {**affected_crates.affected_outputs(overlap, pkgs), "trusted": not overlap}
+    return {
+        **affected_crates.affected_outputs(overlap, pkgs),
+        "trusted": not overlap,
+        "tested": platforms.pick(platform, record["plan"])["has_work"],
+    }
 
 
-def decide(repo: str, head_ref: str, queue_base: str, queue_head: str) -> dict:
+def decide(repo: str, platform: str, head_ref: str, queue_base: str, queue_head: str) -> dict:
     try:
-        return covered_plan(repo, head_ref, queue_base)
+        return covered_plan(repo, platform, head_ref, queue_base)
     except Untrusted as reason:
         return fallback(str(reason), queue_base, queue_head)
     except (RuntimeError, KeyError, TypeError, ValueError, AttributeError) as error:
@@ -158,9 +171,13 @@ def main() -> int:
             return 2
         record(*sys.argv[2:6])
         return 0
+    if len(sys.argv) != 2 or sys.argv[1] not in platforms.PLATFORMS:
+        print(f"usage: {sys.argv[0]} {'|'.join(platforms.PLATFORMS)} | record ...", file=sys.stderr)
+        return 2
     affected_crates.emit(
         decide(
             os.environ["GITHUB_REPOSITORY"],
+            sys.argv[1],
             os.environ["HEAD_REF"],
             os.environ["BASE_SHA"],
             os.environ["HEAD_SHA"],

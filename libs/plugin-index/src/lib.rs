@@ -5,6 +5,7 @@ pub mod test_signer;
 pub use challenge::BearerChallenge;
 
 use anyhow::{Context, Result};
+use qol_platform::Os;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -21,6 +22,33 @@ pub struct IndexDocument {
     pub plugins: BTreeMap<String, IndexedPlugin>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub host: BTreeMap<String, IndexedHost>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub partial: BTreeMap<String, BTreeMap<String, IndexedPlugin>>,
+}
+
+impl IndexDocument {
+    pub fn for_os(mut self, os: &str) -> Self {
+        for (plugin_id, mut systems) in std::mem::take(&mut self.partial) {
+            let Some(partial) = systems.remove(os) else {
+                continue;
+            };
+            let plugin = match self.plugins.remove(&plugin_id) {
+                Some(complete) => complete.with(partial),
+                None => partial,
+            };
+            self.plugins.insert(plugin_id, plugin);
+        }
+        self
+    }
+
+    pub fn lists(&self, plugin_id: &str, version: &str) -> bool {
+        let partial = self.partial.get(plugin_id);
+        self.plugins
+            .get(plugin_id)
+            .into_iter()
+            .chain(partial.into_iter().flat_map(BTreeMap::values))
+            .any(|plugin| plugin.versions.contains_key(version))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +61,24 @@ pub struct RegistryLocation {
 pub struct IndexedPlugin {
     pub latest: String,
     pub versions: BTreeMap<String, IndexedVersion>,
+}
+
+impl IndexedPlugin {
+    fn with(mut self, other: IndexedPlugin) -> Self {
+        if version_number(&other.latest) > version_number(&self.latest) {
+            self.latest = other.latest;
+        }
+        for (version, entry) in other.versions {
+            self.versions.entry(version).or_insert(entry);
+        }
+        self
+    }
+}
+
+fn version_number(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.split('.').map(|part| part.parse::<u64>().ok());
+    let number = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(number)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +113,41 @@ pub struct Blob {
 pub struct SignedIndex {
     pub signature: String,
     pub index: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetArch {
+    X86_64,
+    Aarch64,
+}
+
+impl AssetArch {
+    pub const ALL: [AssetArch; 2] = [AssetArch::X86_64, AssetArch::Aarch64];
+
+    pub fn from_token(token: &str) -> Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|arch| arch.token() == token)
+            .with_context(|| format!("unsupported CPU architecture for release assets: {token}"))
+    }
+
+    pub const fn token(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::Aarch64 => "aarch64",
+        }
+    }
+}
+
+pub fn asset_name(pattern: &str, os: Os, arch: AssetArch) -> String {
+    let extension = match os {
+        Os::Windows => ".exe",
+        Os::Linux | Os::Macos => "",
+    };
+    pattern
+        .replace("{os}", os.name())
+        .replace("{arch}", arch.token())
+        + extension
 }
 
 pub fn host_tag(os: &str, version: &str) -> String {
@@ -131,7 +212,80 @@ mod tests {
                 },
             )]),
             host: BTreeMap::new(),
+            partial: BTreeMap::new(),
         }
+    }
+
+    fn listed(latest: &str, versions: &[&str]) -> IndexedPlugin {
+        let entry = index(1).plugins["qol-shot"].versions["1.0.0"].clone();
+        IndexedPlugin {
+            latest: latest.to_string(),
+            versions: versions
+                .iter()
+                .map(|version| (version.to_string(), entry.clone()))
+                .collect(),
+        }
+    }
+
+    fn with_partial(mut document: IndexDocument) -> IndexDocument {
+        let linux = Os::Linux.name().to_string();
+        document.partial.insert(
+            "qol-shot".to_string(),
+            BTreeMap::from([(linux.clone(), listed("1.10.0", &["1.9.0", "1.10.0"]))]),
+        );
+        document.partial.insert(
+            "qol-new".to_string(),
+            BTreeMap::from([(linux, listed("0.1.0", &["0.1.0"]))]),
+        );
+        document
+    }
+
+    #[test]
+    fn for_os_adds_only_that_systems_partial_releases() {
+        let cases: &[(Os, &str, &[&str], bool)] = &[
+            (Os::Linux, "1.10.0", &["1.0.0", "1.10.0", "1.9.0"], true),
+            (Os::Macos, "1.0.0", &["1.0.0"], false),
+            (Os::Windows, "1.0.0", &["1.0.0"], false),
+        ];
+        for (os, latest, versions, has_new) in cases {
+            let seen = with_partial(index(1)).for_os(os.name());
+            let shot = &seen.plugins["qol-shot"];
+            assert_eq!(shot.latest, *latest, "{os}");
+            assert_eq!(shot.versions.keys().collect::<Vec<_>>(), *versions, "{os}");
+            assert_eq!(seen.plugins.contains_key("qol-new"), *has_new, "{os}");
+            assert!(seen.partial.is_empty(), "{os}");
+        }
+    }
+
+    #[test]
+    fn lists_finds_a_version_under_any_platform() {
+        let document = with_partial(index(1));
+        let cases: &[(&str, &str, bool)] = &[
+            ("qol-shot", "1.0.0", true),
+            ("qol-shot", "1.9.0", true),
+            ("qol-new", "0.1.0", true),
+            ("qol-shot", "2.0.0", false),
+            ("qol-missing", "1.0.0", false),
+        ];
+        for (plugin_id, version, expected) in cases {
+            assert_eq!(
+                document.lists(plugin_id, version),
+                *expected,
+                "{plugin_id} {version}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reader_without_partial_entries_sees_only_complete_versions() {
+        #[derive(Deserialize)]
+        struct Older {
+            plugins: BTreeMap<String, IndexedPlugin>,
+        }
+        let bytes = serde_json::to_vec(&with_partial(index(1))).unwrap();
+        let older: Older = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(older.plugins.keys().collect::<Vec<_>>(), ["qol-shot"]);
+        assert_eq!(older.plugins["qol-shot"].latest, "1.0.0");
     }
 
     fn with_host(mut document: IndexDocument) -> IndexDocument {

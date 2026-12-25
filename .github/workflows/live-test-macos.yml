@@ -1,0 +1,124 @@
+name: live test macos
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+# A new push replaces the build a person would download, so an older run of the
+# same pull request stops.
+concurrency:
+  group: live-test-macos-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  classify:
+    name: Classify the live test
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      needed: ${{ steps.classify.outputs.needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Decide whether the change needs a live test
+        id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/live_test_build.py needed
+
+  build:
+    name: Build for the live test (macos)
+    needs: classify
+    if: needs.classify.outputs.needed == 'true'
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      RUSTFLAGS: -D warnings
+      TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: plugin-release-aarch64-apple-darwin
+          targets: aarch64-apple-darwin
+          save-cache: "false"
+
+      - name: Plan what the live test needs built
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PLATFORM: macos
+        run: >
+          python .github/scripts/live_test_build.py plan
+          --platform "${PLATFORM}"
+          --manifest "${RUNNER_TEMP}/live-test-build/manifest.json"
+
+      - name: Export production artifact identity
+        if: steps.plan.outputs.build == 'true'
+        run: cargo run --locked --quiet -p qol-build-identity --bin qol-build-identity -- emit production >> "${GITHUB_ENV}"
+
+      - name: Build the plugins
+        if: steps.plan.outputs.plugin_tags != ''
+        env:
+          TAGS: ${{ steps.plan.outputs.plugin_tags }}
+        run: |
+          python .github/scripts/release_candidate.py build-plugins \
+            --tags "${TAGS}" \
+            --target "${TARGET}" \
+            --report-dir "${RUNNER_TEMP}/live-test-reports" \
+            --dist-dir "${RUNNER_TEMP}/live-test-build/plugins" \
+            --github-output "${RUNNER_TEMP}/plugin-builds"
+          failed=$(sed -n 's/^failed=//p' "${RUNNER_TEMP}/plugin-builds")
+          if [ -n "${failed}" ]; then
+            echo "::error::plugin builds failed: ${failed}"
+            exit 1
+          fi
+
+      - name: Build the tray app
+        if: steps.plan.outputs.tray_tag != ''
+        env:
+          TRAY_TAG: ${{ steps.plan.outputs.tray_tag }}
+        run: |
+          cargo build --release --locked --target "${TARGET}" --bin qol-tray
+          cargo run --quiet --locked -p qol-build-identity --bin qol-build-identity -- verify production
+          python .github/scripts/macos_app_bundle.py \
+            --binary "target/${TARGET}/release/qol-tray" \
+            --version "${TRAY_TAG#qol-tray-v}" \
+            --app "${RUNNER_TEMP}/QoL Tray.app"
+          codesign --force --deep --sign - "${RUNNER_TEMP}/QoL Tray.app"
+          codesign --verify --deep --strict "${RUNNER_TEMP}/QoL Tray.app"
+          mkdir -p "${RUNNER_TEMP}/live-test-build/tray"
+          tar -C "${RUNNER_TEMP}" -czf "${RUNNER_TEMP}/live-test-build/tray/qol-tray-macos-aarch64.tar.gz" "QoL Tray.app"
+
+      - name: Upload the build
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-test-build-macos-aarch64
+          path: ${{ runner.temp }}/live-test-build
+          retention-days: 3
+          if-no-files-found: error

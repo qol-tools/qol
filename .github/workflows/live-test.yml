@@ -24,6 +24,7 @@ jobs:
       pull-requests: read
     outputs:
       needed: ${{ steps.classify.outputs.needed }}
+      own_machine: ${{ steps.machine.outputs.own_machine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,34 +41,24 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 .github/scripts/live_test.py
 
-  # A change a person must see working gets a Linux x86_64 and a macOS arm64
-  # build of what it changes, made the way a release makes it, so the test
-  # downloads it instead of compiling on the tester's machine. A change the
-  # checks prove gets none.
+      - name: Choose the machine that compiles
+        id: machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/own_machine.py
+
   build:
-    name: Build for the live test (${{ matrix.platform }})
+    name: Build for the live test (linux)
     needs: classify
     if: needs.classify.outputs.needed == 'true'
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ needs.classify.outputs.own_machine == 'true' && vars.RUNNER != '' && !startsWith(vars.RUNNER, 'ubuntu-') && vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     permissions:
       contents: read
       pull-requests: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux
-            os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            artifact: live-test-build-linux-x86_64
-          - platform: macos
-            os: macos-26-intel
-            target: aarch64-apple-darwin
-            artifact: live-test-build-macos-aarch64
     env:
-      RUSTFLAGS: -D warnings ${{ matrix.platform == 'linux' && '-C link-arg=-fuse-ld=lld' || '' }}
-      TARGET: ${{ matrix.target }}
+      RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=lld
+      TARGET: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,8 +70,8 @@ jobs:
 
       - uses: ./.github/actions/rust-setup
         with:
-          cache-key: plugin-release-${{ matrix.target }}
-          targets: ${{ matrix.target }}
+          cache-key: plugin-release-x86_64-unknown-linux-gnu
+          targets: x86_64-unknown-linux-gnu
           save-cache: "false"
 
       - name: Plan what the live test needs built
@@ -90,7 +81,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PLATFORM: ${{ matrix.platform }}
+          PLATFORM: linux
         run: >
           python .github/scripts/live_test_build.py plan
           --platform "${PLATFORM}"
@@ -118,41 +109,26 @@ jobs:
           fi
 
       - name: Install cargo-deb
-        if: matrix.platform == 'linux' && steps.plan.outputs.tray_tag != ''
+        if: steps.plan.outputs.tray_tag != ''
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cargo-deb
 
       - name: Build the tray
-        if: matrix.platform == 'linux' && steps.plan.outputs.tray_tag != ''
+        if: steps.plan.outputs.tray_tag != ''
         run: |
           python .github/scripts/release_candidate.py build \
             --kind qol-tray-linux \
             --report "${RUNNER_TEMP}/live-test-reports/qol-tray.json"
           mkdir -p "${RUNNER_TEMP}/live-test-build/tray"
-          cp target/release/qol-tray target/debian/*.deb "${RUNNER_TEMP}/live-test-build/tray/"
-
-      - name: Build the tray app
-        if: matrix.platform == 'macos' && steps.plan.outputs.tray_tag != ''
-        env:
-          TRAY_TAG: ${{ steps.plan.outputs.tray_tag }}
-        run: |
-          cargo build --release --locked --target "${TARGET}" --bin qol-tray
-          cargo run --quiet --locked -p qol-build-identity --bin qol-build-identity -- verify production
-          python .github/scripts/macos_app_bundle.py \
-            --binary "target/${TARGET}/release/qol-tray" \
-            --version "${TRAY_TAG#qol-tray-v}" \
-            --app "${RUNNER_TEMP}/QoL Tray.app"
-          codesign --force --deep --sign - "${RUNNER_TEMP}/QoL Tray.app"
-          codesign --verify --deep --strict "${RUNNER_TEMP}/QoL Tray.app"
-          mkdir -p "${RUNNER_TEMP}/live-test-build/tray"
-          tar -C "${RUNNER_TEMP}" -czf "${RUNNER_TEMP}/live-test-build/tray/qol-tray-macos-aarch64.tar.gz" "QoL Tray.app"
+          built="${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-gnu"
+          cp "${built}/release/qol-tray" "${built}"/debian/*.deb "${RUNNER_TEMP}/live-test-build/tray/"
 
       - name: Upload the build
         if: steps.plan.outputs.build == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.artifact }}
+          name: live-test-build-linux-x86_64
           path: ${{ runner.temp }}/live-test-build
           retention-days: 3
           if-no-files-found: error

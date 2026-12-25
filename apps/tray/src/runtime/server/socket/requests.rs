@@ -512,6 +512,7 @@ mod tests {
 
     #[test]
     fn plugin_config_set_then_get_round_trips_over_socket() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().expect("tempdir");
         let _guard = crate::paths::push_test_path_root(tmp.path());
         let shared = SharedState::new(vec![mon(0.0)]);

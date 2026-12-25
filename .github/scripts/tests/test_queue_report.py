@@ -66,6 +66,31 @@ class CommentTests(unittest.TestCase):
         self.assertNotIn("- e10", body)
 
 
+class EntryFailuresTests(unittest.TestCase):
+    def failures(self, own: list[dict], lane: list[dict], sha: str = SHA) -> list[str]:
+        def gh(args):
+            if args[-1] == "per_page=100" and "repos/o/r/actions/runs" in args:
+                return {"workflow_runs": [{"id": 56, "path": ".github/workflows/ci-macos.yml"}]}
+            if args[0].startswith("repos/o/r/actions/runs/56/jobs"):
+                return {"jobs": lane}
+            return {"jobs": own}
+
+        with mock.patch.object(qr, "gh_json", gh):
+            return [found["name"] for found in qr.entry_failures("o/r", sha, "9")]
+
+    def test_names_the_failed_job_of_a_platform_run_instead_of_the_verdict_that_waited_for_it(self):
+        own = [job("platform verdict", "failure"), job("checks", "success")]
+        self.assertEqual(self.failures(own, [job("macos / lint + test", "failure")]), ["macos / lint + test"])
+
+    def test_keeps_the_verdict_when_it_is_the_only_failure(self):
+        own = [job("platform verdict", "failure")]
+        self.assertEqual(self.failures(own, [job("macos / lint + test", "success")]), ["platform verdict"])
+
+    def test_reads_only_its_own_run_without_a_commit(self):
+        own = [job("checks", "failure")]
+        self.assertEqual(self.failures(own, [job("macos / lint + test", "failure")], sha=""), ["checks"])
+
+
 class ReportTests(unittest.TestCase):
     def test_fails_the_pull_request_head_then_comments(self):
         calls = []
