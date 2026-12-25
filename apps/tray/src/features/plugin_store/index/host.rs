@@ -64,6 +64,10 @@ impl IndexedHostRelease {
 }
 
 impl IndexedHostAsset {
+    pub(crate) fn digest(&self) -> &str {
+        &self.blob.digest
+    }
+
     pub(crate) fn location(&self) -> String {
         registry::blob_url(&self.registry, &self.blob.digest)
     }

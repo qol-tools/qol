@@ -2,12 +2,17 @@ use anyhow::Result;
 use std::sync::Arc;
 
 use crate::daemon::EventBus;
+use crate::features::plugin_store::release_integrity::IndexedHostRelease;
 use crate::plugins::SharedPluginManager;
 
 use super::super::FoundUpdate;
 use super::InstallKind;
 
 pub(super) fn recover_interrupted_update() {}
+
+pub(super) fn can_install(_release: &IndexedHostRelease) -> bool {
+    true
+}
 
 pub(super) fn detect_install_kind() -> InstallKind {
     let executable = std::env::current_exe()

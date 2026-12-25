@@ -1509,6 +1509,15 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertIn(timeout, job_section("release-lane.yml", job))
 
+    def test_every_linux_install_kind_finds_its_update_file_in_the_index(self):
+        prepare = named_step(job_section("release-lane.yml", "qol_tray_linux_candidate"), "Prepare artifacts", "      ")
+        self.assertIn('debian/*.deb "dist/qol-tray-linux-${ARCH}.deb"', prepare)
+        self.assertIn('BUNDLE="qol-tray-linux-${ARCH}"', prepare)
+        published = job_section("release-lane.yml", "qol_tray_publish")
+        self.assertIn("'qol-tray-linux-x86_64.tar.gz qol-tray-linux-x86_64.deb'", published)
+        updater = (ROOT / "apps/tray/src/updates/platform/linux/mod.rs").read_text()
+        self.assertIn('format!("qol-tray-linux-{}.{extension}", std::env::consts::ARCH)', updater)
+
     def test_tray_builds_reach_the_index_only_after_the_release_is_tagged(self):
         publish = (ROOT / ".github/workflows/qol-tray-host-publish.yml").read_text()
         job = job_section("release-lane.yml", "qol_tray_publish")
