@@ -147,12 +147,32 @@ fn a_survivor_is_dropped_once_the_grace_runs_out() {
 }
 
 #[test]
-fn a_reopened_settings_window_never_replaces_the_start_page() {
-    let windows = vec![cli_sessions(), settings("__core-updates")];
+fn a_settings_window_is_dropped_only_when_the_start_page_took_its_place() {
+    let windows = [
+        settings("__core-updates"),
+        cli_sessions(),
+        settings("other"),
+    ];
+    let cases = [
+        (Some(true), vec![cli_sessions()]),
+        (Some(false), windows.to_vec()),
+        (None, windows.to_vec()),
+    ];
+    for (reported, expected) in cases {
+        let (sender, start_page_took_settings) = std::sync::mpsc::channel();
+        if let Some(took) = reported {
+            sender.send(took).unwrap();
+        }
+        drop(sender);
+        let mut reopened = Vec::new();
 
-    assert_eq!(
-        beside_start_page(windows.clone(), true),
-        vec![cli_sessions()]
-    );
-    assert_eq!(beside_start_page(windows.clone(), false), windows);
+        windows
+            .clone()
+            .into_iter()
+            .for_each(beside_start_page(start_page_took_settings, |window| {
+                reopened.push(window)
+            }));
+
+        assert_eq!(reopened, expected, "reported: {reported:?}");
+    }
 }

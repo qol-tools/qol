@@ -1,5 +1,7 @@
+use std::cell::OnceCell;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use qol_window_state::{Reopen, WindowStateStore};
@@ -50,14 +52,17 @@ pub(crate) fn discard_reopen_list() {
     }
 }
 
-pub fn reopen_after_restart(plugin_manager: SharedPluginManager, settings_taken: bool) {
+pub fn reopen_after_restart(
+    plugin_manager: SharedPluginManager,
+    start_page_took_settings: Receiver<bool>,
+) {
     if crate::dev_generation::is_shadow() {
         return;
     }
     let Ok(dir) = crate::paths::shared_config_dir() else {
         return;
     };
-    let windows = beside_start_page(take_list(&dir, now_ms()), settings_taken);
+    let windows = take_list(&dir, now_ms());
     if windows.is_empty() {
         return;
     }
@@ -68,15 +73,25 @@ pub fn reopen_after_restart(plugin_manager: SharedPluginManager, settings_taken:
                 .as_ref()
                 .is_some_and(|store| open_by_running_owner(store, window, owner_runs))
         };
-        reopen_once_closed(windows, SURVIVOR_GRACE, still_open, |window| {
+        let reopen_window = beside_start_page(start_page_took_settings, |window| {
             reopen(&plugin_manager, window)
         });
+        reopen_once_closed(windows, SURVIVOR_GRACE, still_open, reopen_window);
     });
 }
 
-fn beside_start_page(mut windows: Vec<Reopen>, settings_taken: bool) -> Vec<Reopen> {
-    windows.retain(|window| !(settings_taken && matches!(window, Reopen::Settings { .. })));
-    windows
+fn beside_start_page(
+    start_page_took_settings: Receiver<bool>,
+    mut reopen: impl FnMut(Reopen),
+) -> impl FnMut(Reopen) {
+    let taken = OnceCell::new();
+    move |window| {
+        let would_replace_start_page = matches!(window, Reopen::Settings { .. })
+            && *taken.get_or_init(|| start_page_took_settings.recv().unwrap_or(false));
+        if !would_replace_start_page {
+            reopen(window);
+        }
+    }
 }
 
 fn owner_runs(pid: u32) -> bool {

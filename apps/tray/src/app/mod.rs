@@ -20,6 +20,7 @@ use qol_tray::plugins::{PluginManager, SharedPluginManager};
 use qol_tray::settings_surface::CoreTool;
 use qol_tray::tray::{self, TrayManager};
 use qol_tray::updates;
+use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast;
@@ -307,9 +308,13 @@ fn app_init_inner(
         headless,
         qol_tray::dev_generation::is_shadow(),
     );
-    std::thread::spawn(move || open_start_page(asks_profile));
+    let (report, start_page_took_settings) = std::sync::mpsc::channel();
+    std::thread::spawn(move || open_start_page(asks_profile, report));
     if !headless {
-        qol_tray::window_reopen::reopen_after_restart(init.plugin_manager.clone(), asks_profile);
+        qol_tray::window_reopen::reopen_after_restart(
+            init.plugin_manager.clone(),
+            start_page_took_settings,
+        );
     }
     Ok((tray, init.plugin_manager))
 }
@@ -781,7 +786,11 @@ fn start_page(asks_profile: bool, updated: bool) -> Option<CoreTool> {
     updated.then_some(CoreTool::Updates)
 }
 
-fn open_start_page(asks_profile: bool) {
+fn takes_settings_window(asks_profile: bool, opened: &Result<bool>) -> bool {
+    asks_profile && matches!(opened, Ok(true))
+}
+
+fn open_start_page(asks_profile: bool, report: Sender<bool>) {
     let resumed = qol_tray::updates::resume_after_restart();
     let Some(page) = start_page(asks_profile, resumed.is_some()) else {
         return;
@@ -790,7 +799,9 @@ fn open_start_page(asks_profile: bool) {
     if let Some(resumed) = &resumed {
         announce_host_update(resumed);
     }
-    if let Err(error) = qol_tray::settings_surface::request_core_tool(page) {
+    let opened = qol_tray::settings_surface::request_core_tool(page);
+    let _ = report.send(takes_settings_window(asks_profile, &opened));
+    if let Err(error) = opened {
         log::warn!("Failed to open {page:?} at start: {error:#}");
     }
     if resumed.is_some() {
@@ -847,7 +858,7 @@ mod tests {
     use super::{
         asks_about_profile, finished_update_available, reconcile_after_launch_pull,
         run_launch_profile_tasks, start_local_daemons_before_launch_pull, start_page,
-        updated_notification_body, CoreTool, ProfileChoice,
+        takes_settings_window, updated_notification_body, CoreTool, ProfileChoice,
     };
     use qol_tray::plugins::PluginManager;
     use std::sync::Arc;
@@ -885,6 +896,23 @@ mod tests {
                 start_page(asks_profile, updated),
                 expected,
                 "asks_profile: {asks_profile} updated: {updated}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_an_opened_profile_question_takes_the_settings_window() {
+        let cases = [
+            (true, Ok(true), true),
+            (true, Ok(false), false),
+            (true, Err(anyhow::anyhow!("no host")), false),
+            (false, Ok(true), false),
+        ];
+        for (asks_profile, opened, expected) in cases {
+            assert_eq!(
+                takes_settings_window(asks_profile, &opened),
+                expected,
+                "asks_profile: {asks_profile} opened: {opened:?}"
             );
         }
     }

@@ -1,3 +1,4 @@
+use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -24,10 +25,14 @@ pub fn current() -> ProfileChoice {
 }
 
 pub fn record_asked() -> Result<()> {
-    if current() != ProfileChoice::Unasked {
-        return Ok(());
+    let path = path()?;
+    crate::file_io::ensure_parent_dir(&path)?;
+    let unanswered = serde_json::to_vec(&Record { made: false })?;
+    match std::fs::File::create_new(&path) {
+        Ok(mut file) => Ok(file.write_all(&unanswered)?),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error.into()),
     }
-    write(Record { made: false })
 }
 
 pub fn record_made() -> Result<()> {
@@ -127,6 +132,27 @@ mod tests {
 
         record_asked().unwrap();
         assert_eq!(current(), ProfileChoice::Made);
+    }
+
+    #[test]
+    fn an_answer_given_at_once_is_never_overwritten_by_the_shown_report() {
+        for round in 0..64 {
+            let tmp = TempDir::new().unwrap();
+            let together = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                for record in [record_asked, record_made] {
+                    let (together, root) = (&together, tmp.path());
+                    scope.spawn(move || {
+                        let _guard = crate::paths::push_test_path_root(root);
+                        together.wait();
+                        record().unwrap();
+                    });
+                }
+            });
+            let _guard = crate::paths::push_test_path_root(tmp.path());
+
+            assert_eq!(current(), ProfileChoice::Made, "round: {round}");
+        }
     }
 
     #[test]
