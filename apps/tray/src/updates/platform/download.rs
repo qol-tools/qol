@@ -58,11 +58,12 @@ impl HostAsset {
         }
     }
 
-    pub(super) async fn download(&self, dest: &Path, on_percent: impl FnMut(u8)) -> Result<()> {
+    pub(super) async fn download(&self, dest: &Path, on_percent: impl FnMut(u8)) -> Result<String> {
         match self {
             Self::PluginIndex(asset) => {
                 write_response(asset.open().await?, dest, on_percent).await?;
-                asset.verify_file(dest)
+                asset.verify_file(dest)?;
+                Ok(asset.digest().to_string())
             }
         }
     }
@@ -74,19 +75,20 @@ pub(super) async fn download_update_asset(
     asset_name: &str,
     dest: &Path,
     events: &EventBus,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let on_percent = |percent| {
         events.send(DaemonEvent::UpdateProgress { percent });
         super::super::record_update_progress(percent);
     };
     if let Some(url) = dev_url {
         log::info!("Downloading update from {}", url);
-        return download_to(&url, dest, on_percent).await;
+        download_to(&url, dest, on_percent).await?;
+        return Ok(None);
     }
     let update = update.ok_or_else(|| anyhow::anyhow!("No verified update asset available"))?;
     let asset = update.asset(asset_name)?;
     log::info!("Downloading update from {}", asset.location());
-    asset.download(dest, on_percent).await
+    asset.download(dest, on_percent).await.map(Some)
 }
 
 async fn download_to(url: &str, dest: &Path, on_percent: impl FnMut(u8)) -> Result<()> {

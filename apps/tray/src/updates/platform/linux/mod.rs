@@ -2,14 +2,16 @@ use anyhow::{Context, Result};
 use std::sync::Arc;
 
 use crate::daemon::{DaemonEvent, EventBus};
+use crate::features::plugin_store::release_integrity::IndexedHostRelease;
 use crate::plugins::SharedPluginManager;
 
 use super::super::FoundUpdate;
-use super::download::HostUpdate;
 use super::InstallKind;
 use super::{download, unix};
+use qol_host_fixes::policy::managed::{CarrierError, DpkgOwnership};
 
 mod installation;
+mod package;
 
 pub(super) fn recover_interrupted_update() {}
 
@@ -27,37 +29,55 @@ pub(super) fn detect_install_kind() -> InstallKind {
     InstallKind::for_path(executable, home.as_deref(), false)
 }
 
-fn asset_name() -> String {
-    format!("qol-tray-linux-{}.tar.gz", arch_suffix())
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UpdateFile {
+    Archive,
+    Package,
 }
 
-fn arch_suffix() -> &'static str {
-    std::env::consts::ARCH
+impl UpdateFile {
+    fn asset_name(self) -> String {
+        let extension = match self {
+            Self::Archive => "tar.gz",
+            Self::Package => "deb",
+        };
+        format!("qol-tray-linux-{}.{extension}", std::env::consts::ARCH)
+    }
 }
 
-fn tar_update_blocked(
-    kind: InstallKind,
-    ownership: Result<
-        qol_host_fixes::policy::managed::DpkgOwnership,
-        qol_host_fixes::policy::managed::CarrierError,
-    >,
-) -> Result<bool> {
-    Ok(match kind {
-        InstallKind::Development => true,
-        InstallKind::UserLocal => false,
-        InstallKind::SystemWide => match ownership {
-            Ok(qol_host_fixes::policy::managed::DpkgOwnership::PackageOwnsPath) => true,
-            Ok(
-                qol_host_fixes::policy::managed::DpkgOwnership::PathNotPackageOwned
-                | qol_host_fixes::policy::managed::DpkgOwnership::NoDpkg,
-            ) => false,
-            Err(error) => {
-                return Err(anyhow::anyhow!(
-                    "cannot determine the qol-tray install ownership: {error}"
-                ));
-            }
-        },
-    })
+pub(super) fn can_install(release: &IndexedHostRelease) -> bool {
+    installable(release, installed_update_file(InstallKind::detect()))
+}
+
+fn installable(release: &IndexedHostRelease, file: Result<UpdateFile>) -> bool {
+    match file {
+        Ok(file) => release.asset(&file.asset_name()).is_ok(),
+        Err(error) => {
+            log::warn!("Could not tell which update file this install takes: {error:#}");
+            true
+        }
+    }
+}
+
+fn installed_update_file(kind: InstallKind) -> Result<UpdateFile> {
+    if kind != InstallKind::SystemWide {
+        return Ok(UpdateFile::Archive);
+    }
+    let current = std::env::current_exe().context("current executable")?;
+    update_file(qol_host_fixes::policy::managed::dpkg_ownership(
+        &current.to_string_lossy(),
+        qol_conventions::artifact::TRAY_PACKAGE_NAME,
+    ))
+}
+
+fn update_file(ownership: Result<DpkgOwnership, CarrierError>) -> Result<UpdateFile> {
+    match ownership {
+        Ok(DpkgOwnership::PackageOwnsPath) => Ok(UpdateFile::Package),
+        Ok(DpkgOwnership::PathNotPackageOwned | DpkgOwnership::NoDpkg) => Ok(UpdateFile::Archive),
+        Err(error) => Err(anyhow::anyhow!(
+            "cannot determine the qol-tray install ownership: {error}"
+        )),
+    }
 }
 
 pub(super) async fn download_and_install(
@@ -70,50 +90,50 @@ pub(super) async fn download_and_install(
     let dev_url = download::dev_update_url();
     let dev_override = dev_url.is_some();
 
-    if !dev_override {
-        match install_kind {
-            InstallKind::SystemWide => {
-                let current = std::env::current_exe().context("current executable")?;
-                let ownership = qol_host_fixes::policy::managed::dpkg_ownership(
-                    &current.to_string_lossy(),
-                    qol_conventions::artifact::TRAY_PACKAGE_NAME,
-                );
-                if tar_update_blocked(install_kind, ownership)? {
-                    anyhow::bail!(
-                        "qol-tray is installed system-wide from a Debian package; the host-only \
-                         tarball cannot update it (the package's maintainer scripts own the update \
-                         path). Update with the package manager: apt-get update && apt-get install \
-                         --only-upgrade qol-tray, or reinstall the new package with: apt-get install \
-                         ./qol-tray_<version>_<arch>.deb"
-                    )
-                }
-            }
-            InstallKind::Development => {
-                anyhow::bail!("Self-update is disabled in development builds")
-            }
-            InstallKind::UserLocal => {}
-        }
+    if !dev_override && install_kind == InstallKind::Development {
+        anyhow::bail!("Self-update is disabled in development builds")
     }
+    let file = if dev_override {
+        UpdateFile::Archive
+    } else {
+        tokio::task::spawn_blocking(move || installed_update_file(install_kind))
+            .await
+            .context("Install ownership check failed")??
+    };
 
     let work_dir = tempfile::Builder::new()
         .prefix("qol-tray-update-")
         .tempdir()?;
-    let dest = work_dir.path().join("update.tar.gz");
+    let dest = work_dir.path().join(match file {
+        UpdateFile::Archive => "update.tar.gz",
+        UpdateFile::Package => "update.deb",
+    });
     let update = if dev_override {
         None
     } else {
         Some(download::resolve_update(update)?)
     };
-    let expected_version = update.as_ref().map(HostUpdate::version);
-    download::download_update_asset(update.as_ref(), dev_url, &asset_name(), &dest, &events)
-        .await?;
+    let expected_version = update.as_ref().map(|update| update.version().to_owned());
+    let digest = download::download_update_asset(
+        update.as_ref(),
+        dev_url,
+        &file.asset_name(),
+        &dest,
+        &events,
+    )
+    .await?;
 
     let current_exe = std::env::current_exe()?;
-    let binary = unix::extract_tar_gz_entry(&dest, "qol-tray", false)?;
     let target = current_exe.clone();
-    let expected_version = expected_version.map(str::to_owned);
-    tokio::task::spawn_blocking(move || {
-        installation::install(&binary, &target, expected_version.as_deref())
+    tokio::task::spawn_blocking(move || match file {
+        UpdateFile::Archive => {
+            let binary = unix::extract_tar_gz_entry(&dest, "qol-tray", false)?;
+            installation::install(&binary, &target, expected_version.as_deref())
+        }
+        UpdateFile::Package => {
+            let digest = digest.context("the package has no verified digest")?;
+            package::install(&dest, &digest, &target, expected_version.as_deref())
+        }
     })
     .await
     .context("Update installation task failed")??;
@@ -129,55 +149,44 @@ pub(super) async fn download_and_install(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::updates::platform::install_kind::InstallKind;
 
-    fn deb_owned() -> Result<
-        qol_host_fixes::policy::managed::DpkgOwnership,
-        qol_host_fixes::policy::managed::CarrierError,
-    > {
-        Ok(qol_host_fixes::policy::managed::DpkgOwnership::PackageOwnsPath)
-    }
-
-    fn foreign_owned() -> Result<
-        qol_host_fixes::policy::managed::DpkgOwnership,
-        qol_host_fixes::policy::managed::CarrierError,
-    > {
-        Ok(qol_host_fixes::policy::managed::DpkgOwnership::PathNotPackageOwned)
-    }
-
-    fn no_dpkg() -> Result<
-        qol_host_fixes::policy::managed::DpkgOwnership,
-        qol_host_fixes::policy::managed::CarrierError,
-    > {
-        Ok(qol_host_fixes::policy::managed::DpkgOwnership::NoDpkg)
-    }
-
-    fn indeterminate() -> Result<
-        qol_host_fixes::policy::managed::DpkgOwnership,
-        qol_host_fixes::policy::managed::CarrierError,
-    > {
-        Err(
-            qol_host_fixes::policy::managed::CarrierError::PackageQueryFailed {
-                detail: "injected".to_string(),
-            },
-        )
+    #[test]
+    fn a_debian_install_takes_the_package_and_every_other_the_archive() {
+        let cases = [
+            (Ok(DpkgOwnership::PackageOwnsPath), Some("deb")),
+            (Ok(DpkgOwnership::PathNotPackageOwned), Some("tar.gz")),
+            (Ok(DpkgOwnership::NoDpkg), Some("tar.gz")),
+            (
+                Err(CarrierError::PackageQueryFailed {
+                    detail: "injected".to_string(),
+                }),
+                None,
+            ),
+        ];
+        for (ownership, extension) in cases {
+            let case = format!("{ownership:?}");
+            let name = update_file(ownership).ok().map(UpdateFile::asset_name);
+            let expected = extension
+                .map(|extension| format!("qol-tray-linux-{}.{extension}", std::env::consts::ARCH));
+            assert_eq!(name, expected, "{case}");
+        }
+        for kind in [InstallKind::UserLocal, InstallKind::Development] {
+            assert_eq!(installed_update_file(kind).unwrap(), UpdateFile::Archive);
+        }
     }
 
     #[test]
-    fn tar_update_blocking_is_a_pure_decision_matrix() {
-        assert!(tar_update_blocked(InstallKind::Development, deb_owned()).unwrap());
-        assert!(tar_update_blocked(InstallKind::Development, no_dpkg()).unwrap());
-        assert!(!tar_update_blocked(InstallKind::UserLocal, deb_owned()).unwrap());
-        assert!(!tar_update_blocked(InstallKind::UserLocal, indeterminate()).unwrap());
-        assert!(tar_update_blocked(InstallKind::SystemWide, deb_owned()).unwrap());
-        assert!(!tar_update_blocked(InstallKind::SystemWide, foreign_owned()).unwrap());
-        assert!(!tar_update_blocked(InstallKind::SystemWide, no_dpkg()).unwrap());
-        assert!(tar_update_blocked(InstallKind::SystemWide, indeterminate()).is_err());
-    }
-
-    #[test]
-    fn linux_release_asset_name_is_stable() {
-        let arch = arch_suffix();
-        assert_eq!(asset_name(), format!("qol-tray-linux-{arch}.tar.gz"));
+    fn an_update_is_offered_only_when_this_install_can_take_it() {
+        let archive = UpdateFile::Archive.asset_name();
+        let package = UpdateFile::Package.asset_name();
+        let archive_only = IndexedHostRelease::test_fixture("3.2.0", &[(&archive, b"a")]);
+        let both = IndexedHostRelease::test_fixture("3.2.0", &[(&archive, b"a"), (&package, b"p")]);
+        assert!(installable(&archive_only, Ok(UpdateFile::Archive)));
+        assert!(!installable(&archive_only, Ok(UpdateFile::Package)));
+        assert!(installable(&both, Ok(UpdateFile::Package)));
+        assert!(installable(
+            &archive_only,
+            Err(anyhow::anyhow!("dpkg broke"))
+        ));
     }
 }

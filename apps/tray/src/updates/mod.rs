@@ -1,5 +1,6 @@
 use crate::features::plugin_store::release_integrity::{self, IndexedHostRelease};
 use anyhow::Result;
+use qol_host_fixes::elevation::{PrivilegedExit, PromptTimedOut};
 use qol_sync::{Mutex, MutexGuard};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -192,6 +193,13 @@ async fn fetch_host_update() -> Result<FetchedRelease, String> {
         log::info!("No updates available (current: {})", CURRENT_VERSION);
         return Ok(no_update());
     }
+    if !platform::can_install(&release).await {
+        log::warn!(
+            "qol-tray {} is out, but without the file this install updates from",
+            release.version
+        );
+        return Ok(no_update());
+    }
     log::info!(
         "Update available: {} -> {} (plugin index)",
         CURRENT_VERSION,
@@ -240,6 +248,9 @@ pub(crate) fn plain_update_failure(error: &anyhow::Error) -> String {
     if error.is::<IncompatibleUpdate>() {
         return IncompatibleUpdate.to_string();
     }
+    if let Some(message) = password_window_failure(error) {
+        return message.to_string();
+    }
     let text = format!("{error:#}");
     if text.contains("already running") || text.contains("already in progress") {
         return UPDATE_ALREADY_RUNNING.to_string();
@@ -257,6 +268,18 @@ pub(crate) fn plain_update_failure(error: &anyhow::Error) -> String {
         return github_status_message(status);
     }
     UPDATE_FAILED.to_string()
+}
+
+fn password_window_failure(error: &anyhow::Error) -> Option<&'static str> {
+    if error.downcast_ref::<PromptTimedOut>().is_some() {
+        return Some("The password window was not answered, so your current version was kept");
+    }
+    let exit = error.downcast_ref::<PrivilegedExit>()?;
+    if exit.dismissed() {
+        return Some("The password window was closed, so your current version was kept");
+    }
+    exit.not_authorized()
+        .then_some("This computer did not allow the update; your current version was kept")
 }
 
 fn has_connection_failure(error: &anyhow::Error) -> bool {
@@ -541,6 +564,15 @@ mod tests {
                 .map_err(String::as_str);
             assert_eq!(picked, expected, "case: {case}");
         }
+    }
+
+    #[test]
+    fn an_unanswered_password_window_says_so() {
+        let error = anyhow::Error::from(PromptTimedOut).context("the package was not installed");
+        assert_eq!(
+            plain_update_failure(&error),
+            "The password window was not answered, so your current version was kept"
+        );
     }
 
     #[test]

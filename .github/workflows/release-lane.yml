@@ -525,8 +525,8 @@ jobs:
         run: |
           mkdir -p dist
           built="${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-gnu"
-          cp "${built}"/debian/*.deb dist/
           ARCH=$(uname -m)
+          cp "${built}"/debian/*.deb "dist/qol-tray-linux-${ARCH}.deb"
           BUNDLE="qol-tray-linux-${ARCH}"
           mkdir -p "${BUNDLE}"
           cp "${built}/release/qol-tray" "${BUNDLE}/"
@@ -896,7 +896,7 @@ jobs:
       tag: ${{ needs.check.outputs.qol_tray_tag }}
       revision: ${{ inputs.candidate_sha }}
       files: >-
-        ${{ inputs.os == 'linux' && 'qol-tray-linux-x86_64.tar.gz' ||
+        ${{ inputs.os == 'linux' && 'qol-tray-linux-x86_64.tar.gz qol-tray-linux-x86_64.deb' ||
         inputs.os == 'macos' && 'qol-tray-macos-universal.tar.gz' ||
         'qol-tray-windows-x86_64.exe' }}
       built_on: ${{ needs.attest.outputs.machine }}

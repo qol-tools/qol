@@ -8,7 +8,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+mod long_run;
 mod platform;
+
+pub use long_run::run_privileged_long;
 
 const DISMISSED: i32 = 126;
 const NOT_AUTHORIZED: i32 = 127;
