@@ -126,6 +126,30 @@ mod tests {
     }
 
     #[test]
+    fn dark_panel_art_is_white_and_light_panel_art_is_black() {
+        let cases = [(PanelTone::Dark, 200..=255), (PanelTone::Light, 0..=55)];
+        for (tone, ink) in cases {
+            for update in [false, true] {
+                let opaque = art(update, tone)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|pixel| pixel[3] == 255)
+                    .collect::<Vec<_>>();
+                let inked = opaque
+                    .iter()
+                    .filter(|pixel| pixel[..3].iter().all(|channel| ink.contains(channel)))
+                    .count();
+                assert!(
+                    inked * 2 > opaque.len(),
+                    "{tone:?} update={update}: {inked} of {}",
+                    opaque.len()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn pad_sides_without_padding_returns_the_art_unchanged() {
         let art: Vec<u8> = (1..=2 * 2 * 4).collect();
         assert_eq!(pad_sides(&art, 2, 0), art);
