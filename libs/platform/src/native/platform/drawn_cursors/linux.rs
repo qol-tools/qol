@@ -10,17 +10,13 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, CURRENT_TIME, NONE};
 
+use crate::native::drawn_frame::{atom, wait_for_frame};
 use crate::native::x11_events::next_event;
 
 const PICTURE_TAKEN: &[u8] = b"_QOL_SCREEN_PICTURE";
 const CURSORS_DRAWN: &[u8] = b"_QOL_CURSORS_DRAWN";
 const OPACITY: &[u8] = b"_NET_WM_WINDOW_OPACITY";
 const ANSWER_LIMIT: Duration = Duration::from_millis(150);
-const SCREEN_REDRAW: Duration = Duration::from_millis(48);
-
-fn atom(conn: &impl Connection, name: &[u8]) -> Result<Atom, ReplyOrIdError> {
-    Ok(conn.intern_atom(false, name)?.reply()?.atom)
-}
 
 fn owner(conn: &impl Connection, selection: Atom) -> Result<Window, ReplyOrIdError> {
     Ok(conn.get_selection_owner(selection)?.reply()?.owner)
@@ -79,7 +75,7 @@ impl<'c> ScreenPicture<'c> {
             .check()?;
         let deadline = Instant::now() + ANSWER_LIMIT;
         while owner(conn, drawn)? != NONE && next_event(conn, deadline)?.is_some() {}
-        std::thread::sleep(SCREEN_REDRAW);
+        wait_for_frame(conn, root)?;
         Ok(Some(picture))
     }
 }

@@ -15,8 +15,7 @@ use x11rb::protocol::xfixes::{ConnectionExt as _, CursorNotifyMask};
 use x11rb::protocol::xinput::ConnectionExt as _;
 use x11rb::protocol::xproto::{
     Atom, ChangeWindowAttributesAux, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _,
-    CreateGCAux, Cursor, ImageFormat, Pixmap, Rectangle, StackMode, VisualClass, Visualid, Window,
-    WindowClass,
+    CreateGCAux, Cursor, ImageFormat, Pixmap, Rectangle, StackMode, Visualid, Window, WindowClass,
 };
 use x11rb::protocol::Event;
 use x11rb::resource_manager::new_from_default;
@@ -91,16 +90,7 @@ pub(super) fn existing<T>(reply: Result<T, ReplyError>) -> Result<Option<T>> {
 
 impl Display {
     pub(super) fn transparent_visual(&self) -> Result<Visualid> {
-        self.conn
-            .setup()
-            .roots
-            .iter()
-            .filter(|screen| screen.root == self.root)
-            .flat_map(|screen| &screen.allowed_depths)
-            .filter(|depth| depth.depth == 32)
-            .flat_map(|depth| &depth.visuals)
-            .find(|visual| visual.class == VisualClass::TRUE_COLOR)
-            .map(|visual| visual.visual_id)
+        qol_platform::native::overlay::transparent_visual(&self.conn, self.root)
             .context("cursor dots need a 32-bit X11 visual")
     }
 
