@@ -20,13 +20,12 @@ pub(super) async fn uninstall_plugin(state: &AppState, id: &str) -> Result<(), S
 
 async fn remove_plugin(plugins_dir: &Path, id: &str, unlinked_dev: bool) -> Result<(), String> {
     let installer = PluginInstaller::new(plugins_dir.to_path_buf());
-    match installer.uninstall(id).await {
-        Ok(()) => {}
-        Err(error) if can_ignore_uninstall_error(&error.to_string(), unlinked_dev) => {}
-        Err(error) => {
-            log::error!("Failed to uninstall plugin {}: {}", id, error);
-            return Err("Uninstall failed".to_string());
+    if let Err(error) = installer.uninstall(id).await {
+        if can_ignore_uninstall_error(&error.to_string(), unlinked_dev) {
+            return Ok(());
         }
+        log::error!("Failed to uninstall plugin {}: {}", id, error);
+        return Err("Uninstall failed".to_string());
     }
     if let Err(error) = crate::features::profile::core::remove_from_plugins_lock(id) {
         log::error!(
@@ -103,5 +102,36 @@ mod tests {
             load_plugins_lock().unwrap().plugins,
             vec![entry("qol-elsewhere")]
         );
+    }
+
+    #[tokio::test]
+    async fn only_removing_an_installed_copy_takes_the_entry_off_the_profile_list() {
+        let _env = crate::test_support::env_lock().lock().await;
+        let cases = [
+            ("dev link only", false, true, vec![entry("qol-lights")]),
+            ("dev link and installed copy", true, true, vec![]),
+            ("installed only", true, false, vec![]),
+        ];
+        for (name, installed, unlinked_dev, expected) in cases {
+            let root = tempfile::TempDir::new().unwrap();
+            let _path_root = crate::paths::push_test_path_root(root.path());
+            ensure_profile_dirs().unwrap();
+            let plugins_dir = crate::paths::plugins_dir().unwrap();
+            std::fs::create_dir_all(&plugins_dir).unwrap();
+            if installed {
+                std::fs::create_dir_all(plugins_dir.join("qol-lights")).unwrap();
+            }
+            save_plugins_lock(&PluginsLock {
+                version: CURRENT_PROFILE_VERSION,
+                plugins: vec![entry("qol-lights")],
+            })
+            .unwrap();
+
+            remove_plugin(&plugins_dir, "qol-lights", unlinked_dev)
+                .await
+                .unwrap();
+
+            assert_eq!(load_plugins_lock().unwrap().plugins, expected, "{name}");
+        }
     }
 }
