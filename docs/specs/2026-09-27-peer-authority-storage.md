@@ -43,6 +43,21 @@ identity. Errors leave recovery decisions with the local user. Session mode
 never writes credential or trust material. Persistent selection cannot arrive
 through the remote operation parser.
 
+An active session authority can also be persisted in place, for a host that
+turned Resident while linking was on. It writes identity, name, links and grants
+to a new authority directory under the same creation rules, drops enrollment
+receipts, outbound joins and open invitations, and raises the revision by one.
+A persistent authority is left unchanged. A failed persist changes nothing: the
+session keeps its links, the host logs a warning and answers with its normal
+status, and the next attempt starts again.
+
+Creating a persistent authority, new or from a session, writes it under a hidden
+sibling directory of the authority root and renames that directory into place
+without replacing anything. The root therefore exists only with a complete
+snapshot. A failed creation removes only the directory it made itself. A crash
+during creation can leave that hidden sibling behind, with the same private
+permissions; it is never opened.
+
 A persistent authority holds a fixed-inode exclusive lock beneath its canonical
 root for its entire lifetime. Do not unlink or replace the lockfile. Reject
 symlink endpoints, nonregular files, unsafe ownership/permissions, and hardlinked
@@ -101,8 +116,8 @@ Revocation immediately closes the authority's trust/admission gate for that
 principal, commits its tombstone and removal of grants, then acknowledges.
 Commit failure leaves the entire authority faulted. Existing sessions are
 closed by the later session manager using this same mutation result. Automatic
-reimport or ordinary link insertion cannot remove a tombstone. Explicit relinking
-needs a new locally approved enrollment and a dedicated transition.
+reimport or ordinary link insertion cannot remove a tombstone. Linking again
+goes through a new locally approved enrollment.
 
 ## Foundation round and evidence
 

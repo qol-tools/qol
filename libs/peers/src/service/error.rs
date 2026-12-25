@@ -71,6 +71,7 @@ impl PeerError {
             tls,
             Some(rustls::Error::InvalidCertificate(
                 rustls::CertificateError::ApplicationVerificationFailure
+                    | rustls::CertificateError::Revoked
             ))
         ) {
             return Self::UntrustedPeer;

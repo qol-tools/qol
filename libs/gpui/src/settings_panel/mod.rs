@@ -2,6 +2,7 @@ pub mod commit;
 mod devices;
 mod display_layout;
 mod entry_form;
+pub mod failure;
 mod form_nav;
 mod navigation;
 pub mod number_slider;

@@ -154,7 +154,7 @@ async fn declining_cancels_the_request_before_the_joiner_confirms() {
 }
 
 #[tokio::test]
-async fn a_linked_device_is_refused_and_a_new_nearby_join_replaces_a_stale_one() {
+async fn a_linked_device_may_ask_again_and_nothing_changes_until_the_holder_confirms() {
     let inviter = session("Laptop");
     let joiner = session("Desk");
     let stale = nearby(&inviter, &joiner).await.0.unwrap();
@@ -184,12 +184,40 @@ async fn a_linked_device_is_refused_and_a_new_nearby_join_replaces_a_stale_one()
         .confirm_nearby(revision(&inviter), peer, Vec::new())
         .unwrap();
     redeem(&inviter, &joiner, &offer, transaction).await;
+    let linked = inviter.projection().unwrap();
     let (again, served) = nearby(&inviter, &joiner).await;
-    assert_eq!(
-        served,
-        Err(EnrollmentError::Rejected(EnrollmentRejection::Conflict))
-    );
-    assert!(again.is_err());
+    served.unwrap();
+    again.unwrap();
+    assert_eq!(inviter.projection().unwrap(), linked);
+    assert!(!inviter.inbound_nearby().unwrap()[0].confirmed);
+}
+
+#[tokio::test]
+async fn a_device_that_lost_the_link_links_again_with_one_confirmation() {
+    let inviter = session("Laptop");
+    let joiner = session("Desk");
+    let peer = joiner.local_pin().unwrap().peer_id();
+    let holder = inviter.local_pin().unwrap().peer_id();
+    for round in 0..2 {
+        let offer = nearby(&inviter, &joiner).await.0.unwrap();
+        let grants = vec![grant(if round == 0 { "release" } else { "resume" })];
+        inviter
+            .confirm_nearby(revision(&inviter), peer, grants.clone())
+            .unwrap();
+        let transaction = joiner
+            .prepare_nearby_join(revision(&joiner), &offer.invitation)
+            .unwrap();
+        let outcome = redeem(&inviter, &joiner, &offer, transaction).await;
+        assert!(
+            matches!(outcome, EnrollmentOutcome::Completed(_)),
+            "round {round}: {outcome:?}"
+        );
+        let held = inviter.projection().unwrap().peers;
+        assert_eq!(held.len(), 1, "round {round}");
+        assert_eq!(held[0].grants, grants, "round {round}");
+        assert_eq!(joiner.projection().unwrap().peers.len(), 1, "round {round}");
+        joiner.revoke(revision(&joiner), holder).unwrap();
+    }
 }
 
 #[tokio::test]
@@ -211,6 +239,8 @@ async fn a_stale_join_toward_the_joiner_does_not_block_linking_nearby() {
     let outcome = redeem(&inviter, &joiner, &offer, transaction).await;
     assert!(matches!(outcome, EnrollmentOutcome::Completed(_)));
     assert_eq!(inviter.projection().unwrap().peers[0].peer_id, peer);
+    assert!(inviter.inbound_nearby().unwrap().is_empty());
+    assert!(joiner.inbound_nearby().unwrap().is_empty());
     let states: Vec<_> = inviter
         .outbound_enrollments()
         .unwrap()

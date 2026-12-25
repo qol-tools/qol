@@ -5,6 +5,8 @@ use std::time::Duration;
 use qol_conventions::api_routes;
 use qol_runtime::local_http::{Client, Method, Session};
 
+use super::failure::{ACTION_FAILED, LOAD_FAILED};
+
 #[derive(serde::Deserialize)]
 struct ActionResult {
     #[serde(default)]
@@ -63,7 +65,7 @@ pub(super) fn query_with_input(
 fn query_answer(query: &str, status: u16, body: &str) -> Result<serde_json::Value, String> {
     if status != 200 {
         log::debug!("query `{query}` failed with HTTP {status}: {body}");
-        return Err("Could not load this page. Try again.".to_string());
+        return Err(LOAD_FAILED.to_string());
     }
     serde_json::from_str(body)
         .map_err(|error| format!("query `{query}` returned invalid JSON: {error}"))
@@ -90,7 +92,7 @@ pub(super) fn run_action(
             return Err(message);
         }
     }
-    Err("That did not work. Try again.".to_string())
+    Err(ACTION_FAILED.to_string())
 }
 
 fn action_result_data(response: &str) -> Result<Option<serde_json::Value>, String> {
