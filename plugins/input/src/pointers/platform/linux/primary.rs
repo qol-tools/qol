@@ -2,11 +2,10 @@ use std::time::Instant;
 
 use anyhow::Result;
 use x11rb::connection::Connection;
-use x11rb::protocol::xfixes::ConnectionExt as _;
 use x11rb::protocol::xinput::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, Cursor, Visualid, Window};
 
-use super::dots::{existing, Known, Overlay};
+use super::dots::{Known, Overlay};
 use super::motion::{Motion, Seat};
 use super::shape::{Area, Shape};
 use super::Display;
@@ -64,8 +63,10 @@ impl Primary {
         let conn = &display.conn;
         conn.xinput_xi_set_client_pointer(x11rb::NONE, self.pointer)?
             .ignore_error();
-        let shape = conn.xfixes_get_cursor_image_and_name()?.reply();
-        let Some(shape) = existing(shape)?.map(Shape::from) else {
+        conn.grab_server()?;
+        let shape = display.shape_or_arrow(known, self.pointer, seat.window)?;
+        conn.ungrab_server()?;
+        let Some(shape) = shape else {
             return Ok(());
         };
         if known.ours(shape.name) {

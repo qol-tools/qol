@@ -29,6 +29,7 @@ impl Area {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Shape {
     pub serial: u32,
     pub name: Atom,

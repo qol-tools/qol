@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
@@ -6,6 +7,7 @@ use qol_platform::native::drawn_cursors::DrawnCursors;
 use qol_platform::native::x11_events::next_event;
 use qol_windowing::platform::linux::ENLARGED_CURSOR;
 use x11rb::connection::Connection;
+use x11rb::cursor::Handle;
 use x11rb::errors::ReplyError;
 use x11rb::protocol::randr::{ConnectionExt as _, NotifyMask};
 use x11rb::protocol::render::{ConnectionExt as _, CreatePictureAux, PictType};
@@ -17,6 +19,7 @@ use x11rb::protocol::xproto::{
     WindowClass,
 };
 use x11rb::protocol::Event;
+use x11rb::resource_manager::new_from_default;
 
 use super::clicks::Applications;
 use super::drag::{Drags, Step};
@@ -42,6 +45,7 @@ pub(crate) fn color_name(cursor: usize) -> &'static str {
 }
 
 const COPIED: &[u8] = b"qol-input-copied";
+const ARROW: &[u8] = b"qol-input-arrow";
 
 #[derive(Clone, Copy)]
 struct Blank {
@@ -49,7 +53,14 @@ struct Blank {
     name: Atom,
 }
 
+struct Arrow {
+    cursor: Cursor,
+    name: Atom,
+    shape: OnceCell<Shape>,
+}
+
 pub(super) struct Known {
+    arrow: Arrow,
     current: Blank,
     others: Blank,
     copied: Atom,
@@ -117,6 +128,52 @@ impl Display {
         conn.xfixes_set_cursor_name(cursor, name)?.check()?;
         let name = conn.intern_atom(false, name)?.reply()?.atom;
         Ok(Blank { cursor, name })
+    }
+
+    fn arrow(&self) -> Result<Arrow> {
+        let conn = &self.conn;
+        let screen = conn
+            .setup()
+            .roots
+            .iter()
+            .position(|screen| screen.root == self.root)
+            .context("the X server has no screen for its root window")?;
+        let theme = new_from_default(conn)?;
+        let cursor = Handle::new(conn, screen, &theme)?
+            .reply()?
+            .load_cursor(conn, "left_ptr")?;
+        conn.xfixes_set_cursor_name(cursor, ARROW)?.ignore_error();
+        Ok(Arrow {
+            cursor,
+            name: conn.intern_atom(false, ARROW)?.reply()?.atom,
+            shape: OnceCell::new(),
+        })
+    }
+
+    fn readable_shape(&self) -> Result<Option<Shape>> {
+        let shape = self.conn.xfixes_get_cursor_image_and_name()?.reply();
+        Ok(existing(shape)?.map(Shape::from))
+    }
+
+    pub(super) fn shape_or_arrow(
+        &self,
+        known: &Known,
+        pointer: u16,
+        window: Option<Window>,
+    ) -> Result<Option<Shape>> {
+        if let Some(shape) = self.readable_shape()? {
+            return Ok(Some(shape));
+        }
+        let arrow = &known.arrow;
+        if let (None, Some(window)) = (arrow.shape.get(), window) {
+            self.set_cursor(pointer, window, arrow.cursor)?;
+            let shape = self.readable_shape()?;
+            self.set_cursor(pointer, window, x11rb::NONE)?;
+            return Ok(shape
+                .filter(|shape| shape.name == arrow.name)
+                .map(|shape| arrow.shape.get_or_init(|| shape).clone()));
+        }
+        Ok(arrow.shape.get().cloned())
     }
 
     fn pixmap(
@@ -194,13 +251,11 @@ impl Display {
         for &window in &windows {
             self.set_cursor(pointer, window, x11rb::NONE)?;
         }
-        let shape = self.conn.xfixes_get_cursor_image_and_name()?.reply();
+        let shape = self.shape_or_arrow(known, pointer, None)?;
         for &window in &windows {
             self.set_cursor(pointer, window, known.others.cursor)?;
         }
-        Ok(existing(shape)?
-            .map(Shape::from)
-            .filter(|shape| !known.blank(shape.name)))
+        Ok(shape.filter(|shape| !known.blank(shape.name)))
     }
 
     pub(super) fn set_cursor_everywhere(&self, pointer: u16, cursor: Cursor) -> Result<()> {
@@ -419,8 +474,7 @@ impl Marked {
         for &window in &windows {
             display.set_cursor(self.pointer, window, x11rb::NONE)?;
         }
-        let inherited = conn.xfixes_get_cursor_image_and_name()?.reply();
-        let mut inherited = existing(inherited)?.map(Shape::from);
+        let mut inherited = display.shape_or_arrow(known, self.pointer, windows.last().copied())?;
         if inherited
             .as_ref()
             .is_some_and(|shape| known.blank(shape.name))
@@ -439,24 +493,34 @@ impl Marked {
         }
         conn.ungrab_server()?;
         let seen = existing(seen.reply())?.map(Shape::from);
-        let (Some(seen), Some(inherited)) = (seen, inherited) else {
-            return Ok(());
-        };
-        if !known.blank(seen.name) {
-            self.own = (seen.serial != inherited.serial).then_some(seen);
-        } else if seen.name == known.others.name || windows.last() != self.below.last() {
-            self.own = None;
-        }
         let stayed = windows.last() == self.below.last();
         self.below = windows;
-        if self.own.is_none() && !shaken && known.enlarged(inherited.name) {
+        self.own = match seen {
+            Some(seen) if known.blank(seen.name) => self
+                .own
+                .take()
+                .filter(|_| stayed && seen.name == known.current.name),
+            seen => seen.filter(|seen| {
+                inherited
+                    .as_ref()
+                    .is_none_or(|inherited| inherited.serial != seen.serial)
+            }),
+        };
+        let Some(shape) = self.own.as_ref().or(inherited.as_ref()) else {
+            if self.below.is_empty() {
+                self.drawn = None;
+                self.picture.show(display, false)?;
+            }
+            return Ok(());
+        };
+        if self.own.is_none() && !shaken && known.enlarged(shape.name) {
             return self.picture.redraw(display);
         }
-        let serial = self.own.as_ref().unwrap_or(&inherited).serial;
+        let serial = shape.serial;
         if frozen || (stayed && self.refuses(serial, seats, now)) {
             return self.picture.redraw(display);
         }
-        self.draw(display, &inherited)
+        self.draw(display, inherited.as_ref())
     }
 
     fn refuses(&mut self, serial: u32, seats: &[Seat], now: Instant) -> bool {
@@ -482,8 +546,10 @@ impl Marked {
         }
     }
 
-    fn draw(&mut self, display: &Display, inherited: &Shape) -> Result<()> {
-        let shape = self.own.as_ref().unwrap_or(inherited);
+    fn draw(&mut self, display: &Display, inherited: Option<&Shape>) -> Result<()> {
+        let Some(shape) = self.own.as_ref().or(inherited) else {
+            return Ok(());
+        };
         let covered = !self.below.is_empty();
         if self.drawn == Some((shape.serial, covered)) {
             return self.picture.redraw(display);
@@ -519,6 +585,7 @@ pub(super) fn track(
     let conn = &display.conn;
     let visual = display.transparent_visual()?;
     let known = Known {
+        arrow: display.arrow()?,
         current: display.blank_cursor(b"qol-input-blank-current")?,
         others: display.blank_cursor(b"qol-input-blank")?,
         copied: conn.intern_atom(false, COPIED)?.reply()?.atom,
