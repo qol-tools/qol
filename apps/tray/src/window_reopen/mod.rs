@@ -1,4 +1,3 @@
-use std::cell::OnceCell;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
@@ -73,25 +72,27 @@ pub fn reopen_after_restart(
                 .as_ref()
                 .is_some_and(|store| open_by_running_owner(store, window, owner_runs))
         };
-        let reopen_window = beside_start_page(start_page_took_settings, |window| {
+        reopen_beside_start_page(windows, start_page_took_settings, still_open, |window| {
             reopen(&plugin_manager, window)
         });
-        reopen_once_closed(windows, SURVIVOR_GRACE, still_open, reopen_window);
     });
 }
 
-fn beside_start_page(
+fn reopen_beside_start_page(
+    windows: Vec<Reopen>,
     start_page_took_settings: Receiver<bool>,
-    mut reopen: impl FnMut(Reopen),
-) -> impl FnMut(Reopen) {
-    let taken = OnceCell::new();
-    move |window| {
-        let would_replace_start_page = matches!(window, Reopen::Settings { .. })
-            && *taken.get_or_init(|| start_page_took_settings.recv().unwrap_or(false));
-        if !would_replace_start_page {
-            reopen(window);
+    still_open: impl Fn(&Reopen) -> bool + Sync,
+    reopen: impl Fn(Reopen) + Sync,
+) {
+    let (settings, others): (Vec<Reopen>, Vec<Reopen>) = windows
+        .into_iter()
+        .partition(|window| matches!(window, Reopen::Settings { .. }));
+    std::thread::scope(|scope| {
+        scope.spawn(|| reopen_once_closed(others, SURVIVOR_GRACE, &still_open, &reopen));
+        if !start_page_took_settings.recv().unwrap_or(false) {
+            reopen_once_closed(settings, SURVIVOR_GRACE, &still_open, &reopen);
         }
-    }
+    });
 }
 
 fn owner_runs(pid: u32) -> bool {
