@@ -20,8 +20,16 @@ Bluetooth pairing works.
 authority is already active. Otherwise it creates the authority the user would
 have chosen: a persistent store on a Resident host and a session authority on a
 Portable host, named after the computer. The settings page sends it when it
-opens, so opening Linked devices is the local request the enrollment contract
-requires. Residency itself is never changed.
+opens and linking is off or the links would end with qol, so opening Linked
+devices is the local request the enrollment contract requires. Residency itself
+is never changed.
+
+An active session authority on a Resident host is the one case `Enable` changes:
+it is persisted in place, keeping its identity, links and grants. This covers
+residency that arrived after linking was turned on, for example through profile
+sync. It is skipped when a store directory already exists.
+
+A computer that keeps no links says so before linking, on every way of linking.
 
 ## Discovery
 
@@ -35,6 +43,8 @@ The supervisor keeps at most 16 nearby computers: discovered peers that are not
 linked, not revoked and not this computer, with at most eight endpoints each.
 Service removal and discovery failure drop them. The network snapshot exposes
 them as `nearby`. A rename is advertised the next time networking starts.
+
+A linked computer is not listed as nearby. Its new request to link is listed.
 
 ## The exchange
 
@@ -59,13 +69,17 @@ connections into showing the same code.
 
 ## Confirming
 
-Both computers show the code and a Link button; the user checks that the codes
-match and confirms on both, in either order.
+Linking is one click on the joiner and one confirmation on the inviter. Both
+computers show the code. Only the inviter shows a confirming Link button; the
+user checks there that its code matches the joiner's.
 
-- The joiner's confirmation prepares an ordinary outbound join from the
-  received invitation and redeems it over `qol-link/1`. A stale pending join
-  for the same computer is abandoned first, because clicking Link again is an
-  explicit local decision.
+- The click on the joiner is its consent. Once the code arrives, the joiner's
+  host prepares an ordinary outbound join from the received invitation and
+  redeems it over `qol-link/1` while its page keeps listing. A stale pending
+  join for the same computer is abandoned first, because clicking Link again is
+  an explicit local decision.
+- When both users click Link at once, the computer with the smaller peer ID is
+  the joiner and the other one confirms.
 - The inviter's confirmation approves at once if the redemption has arrived.
   Otherwise it is remembered on the invitation and the redemption is approved
   the moment it arrives.
@@ -74,11 +88,31 @@ match and confirms on both, in either order.
 - Declining cancels the invitation on the inviter, or drops the offer on the
   joiner. The invitation's 120-second expiry bounds the whole exchange.
 
-Each confirmation carries the grants the user left ticked: the operations this
-computer exposes to peers, offered per plugin. The inviter stores them with the
-new link in the same commit. The joiner applies them to the new link once its
-own commit lands. Nothing is granted that the user did not see ticked, and the
-grant checks against the installed catalog are unchanged.
+The inviter's confirmation carries the grants the user left ticked: the
+operations that computer exposes to peers, offered per plugin. The inviter
+stores them with the new link in the same commit. The settings page grants
+nothing on the joiner's click; either computer can allow operations afterwards
+from the linked device. Nothing is granted that the user did not see ticked, and
+the grant checks against the installed catalog are unchanged.
+
+## A link only one side holds
+
+A computer that lost the link, by a lost reply, an abandoned join, an unlink
+while the other was away or a new session identity, must be able to get it back
+or have it removed.
+
+- Linking again: a request from a key the inviter already holds is offered like
+  any other, and confirming it replaces that link's name and grants. A completed
+  link drops the other open nearby offers toward the same key.
+- Dropping it: a normal session's listener answers a key it holds neither a
+  link nor a pending join for with the TLS `certificate_revoked` alert. The
+  dialing computer then forgets its link.
+- Stopping: a session authority forgets its links when networking stops, and
+  each connected session sends `unlinked` before it closes.
+
+A session computer that crashes, or is not connected when it stops, leaves the
+other side's record behind, because it returns with a new identity that nothing
+connects to the old one. The user unlinks that record by hand.
 
 ## Bounds
 

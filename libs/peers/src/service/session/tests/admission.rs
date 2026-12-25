@@ -299,3 +299,46 @@ async fn normal_tls_rejects_unknown_client_wrong_server_and_revoked_client() {
         );
     }
 }
+
+async fn dial(
+    from: &PeerAuthority,
+    to: &PeerAuthority,
+) -> (Option<SessionError>, Option<SessionError>) {
+    let (near, far) = duplex(4096);
+    let (dialed, answered) = tokio::join!(
+        NormalSession::connect(near, from.clone(), to.local_pin().unwrap().peer_id()),
+        NormalSession::accept(far, to.clone()),
+    );
+    (dialed.err(), answered.err())
+}
+
+#[tokio::test]
+async fn a_dial_to_a_device_that_no_longer_holds_the_link_drops_it_here() {
+    let holder = PeerAuthority::session("holder".into(), SystemTime::now()).unwrap();
+    let other = PeerAuthority::session("other".into(), SystemTime::now()).unwrap();
+    link(&holder, &other);
+    let (dialed, answered) = dial(&holder, &other).await;
+    assert_eq!(dialed, Some(SessionError::Untrusted));
+    assert!(answered.is_some());
+    assert!(holder.projection().unwrap().peers.is_empty());
+}
+
+#[tokio::test]
+async fn a_one_sided_link_waits_for_a_pending_join_and_goes_once_it_is_abandoned() {
+    let holder = PeerAuthority::session("holder".into(), SystemTime::now()).unwrap();
+    let other = PeerAuthority::session("other".into(), SystemTime::now()).unwrap();
+    let invitation = holder.create_invitation(vec![]).unwrap();
+    link(&holder, &other);
+    let transaction = other
+        .prepare_join(other.projection().unwrap().revision, &invitation)
+        .unwrap();
+    let (dialed, _) = dial(&holder, &other).await;
+    assert_eq!(dialed, Some(SessionError::Transport));
+    assert_eq!(holder.projection().unwrap().peers.len(), 1);
+    other
+        .abandon_join(other.projection().unwrap().revision, transaction)
+        .unwrap();
+    let (dialed, _) = dial(&holder, &other).await;
+    assert_eq!(dialed, Some(SessionError::Untrusted));
+    assert!(holder.projection().unwrap().peers.is_empty());
+}

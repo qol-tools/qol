@@ -13,16 +13,16 @@ use qol_gpui::kit::kit;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::{
-    settings_label_group, settings_page, settings_value_group, RowGround, SettingsFeedback,
-    SettingsHint, SettingsToggle,
+    settings_label_group, settings_page, settings_value_group, RowGround, SettingsHint,
+    SettingsToggle,
 };
+use qol_gpui::settings_panel::failure::{ACTION_FAILED, LOAD_FAILED};
 use qol_gpui::settings_panel::{
     adjacent_visible_row, escape_step, intent, settings_action_spinner, settings_action_word,
     settings_busy_message, settings_list, settings_rows, settings_tag, CustomHints,
-    CustomPanelCallback, CustomSettingsBreadcrumbs, EscapeStep, Intent, SettingsDestination,
-    SettingsGroupHeader, SettingsRow, SettingsValueTone,
+    CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
+    EscapeStep, Intent, SettingsDestination, SettingsGroupHeader, SettingsRow, SettingsValueTone,
 };
-use qol_gpui::surface::SurfaceDismisser;
 use qol_gpui::text_edit::{self, TextField};
 use qol_peers::admin::{Request, Response};
 use qol_peers::enrollment::ExportedInvitation;
@@ -36,6 +36,10 @@ use std::rc::Rc;
 const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
 const CARD_DEPTH: usize = 1;
 const CARD_ANIMATION: &str = "linked-devices-card-slide";
+const COPIED: &str =
+    "Invitation copied. Paste it on the other device, then approve its request here.";
+const NOTHING_COPIED: &str = "Copy the invitation on the other device first, then paste it here.";
+const NOT_AN_INVITATION: &str = "The clipboard does not hold an invitation. Nothing was sent.";
 const PAGE_IDS: [&str; 4] = [
     "linked-devices-list",
     "linked-devices-row",
@@ -57,6 +61,7 @@ enum Editing {
 pub(super) struct LinkedDevicesView {
     focus: FocusHandle,
     on_back: CustomPanelCallback,
+    notify: CustomPanelNotifier,
     snapshot: Option<Snapshot>,
     catalog: Option<Vec<CatalogOperation>>,
     withheld: Vec<crate::plugins::PluginId>,
@@ -78,7 +83,6 @@ pub(super) struct LinkedDevicesView {
     page_scroll: SelectionScroll,
     card_scroll: SelectionScroll,
     sequence: u64,
-    notice: Option<(String, bool)>,
     editing: Editing,
     field: TextField,
     subscriptions: Vec<gpui::Subscription>,
@@ -88,12 +92,13 @@ pub(super) struct LinkedDevicesView {
 impl LinkedDevicesView {
     pub(super) fn new(
         on_back: CustomPanelCallback,
-        _dismisser: SurfaceDismisser,
+        notify: CustomPanelNotifier,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
             focus: cx.focus_handle(),
             on_back,
+            notify,
             snapshot: None,
             catalog: None,
             withheld: Vec::new(),
@@ -115,12 +120,15 @@ impl LinkedDevicesView {
             page_scroll: SelectionScroll::new(),
             card_scroll: SelectionScroll::new(),
             sequence: 0,
-            notice: None,
             editing: Editing::None,
             field: TextField::new(),
             subscriptions: Vec::new(),
             refresh_on_focus: true,
         }
+    }
+
+    fn fail(&self, message: &str, cx: &mut Context<Self>) {
+        (self.notify)(CustomPanelNoticeTone::Failure, message.to_owned(), cx);
     }
 
     fn work(&mut self, request: Option<Request>, cx: &mut Context<Self>) {
@@ -142,7 +150,10 @@ impl LinkedDevicesView {
         self.pending = true;
         self.sequence = self.sequence.wrapping_add(1);
         let sequence = self.sequence;
-        self.notice = None;
+        let failed = match request {
+            Some(_) => ACTION_FAILED,
+            None => LOAD_FAILED,
+        };
         let receiver = load(request);
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut cx = cx.clone();
@@ -157,16 +168,11 @@ impl LinkedDevicesView {
                     match result {
                         Ok((response, snapshot, catalog)) => {
                             view.catalog = catalog;
-                            if let Some(next) = view.apply(response, snapshot) {
+                            if let Some(next) = view.apply(response, snapshot, cx) {
                                 view.work(Some(next), cx);
                             }
                         }
-                        Err(_) => {
-                            view.notice = Some((
-                                "Not sure it worked. Refresh before trying again.".into(),
-                                true,
-                            ))
-                        }
+                        Err(_) => view.fail(failed, cx),
                     }
                     cx.notify();
                 });
@@ -191,7 +197,7 @@ impl LinkedDevicesView {
                     }
                     if let Ok((_, Ok(snapshot), catalog)) = result {
                         view.catalog = catalog.or(view.catalog.take());
-                        if let Some(next) = view.apply(Ok(None), Ok(snapshot)) {
+                        if let Some(next) = view.apply(Ok(None), Ok(snapshot), cx) {
                             view.work(Some(next), cx);
                         }
                         cx.notify();
@@ -230,6 +236,7 @@ impl LinkedDevicesView {
         &mut self,
         response: Result<Option<Response>, Failure>,
         snapshot: Result<Snapshot, Failure>,
+        cx: &mut Context<Self>,
     ) -> Option<Request> {
         let mut next = None;
         if let Ok(Some(response @ Response::Invitation { .. })) = &response {
@@ -252,9 +259,10 @@ impl LinkedDevicesView {
         }
         match snapshot {
             Ok(snapshot) => {
-                if snapshot.status.lifecycle == qol_peers::admin::Lifecycle::Inactive
+                if next.is_none()
                     && !self.stopped
                     && !self.enabling
+                    && model::wants_enable(&snapshot)
                 {
                     self.enabling = true;
                     next = Some(Request::Enable);
@@ -262,24 +270,12 @@ impl LinkedDevicesView {
                 self.snapshot = Some(snapshot);
             }
             Err(error) => {
-                self.notice = Some((
-                    match error {
-                        Failure::OutcomeUnknown => {
-                            "Not sure it worked. Refresh, then finish the earlier link request."
-                                .into()
-                        }
-                        Failure::Authority(qol_peers::admin::Error::Authority {
-                            error: qol_peers::AuthorityError::InvalidName,
-                        }) => NAME_RULE.into(),
-                        Failure::Authority(error) => {
-                            format!("That change was not accepted: {error}. Refresh and try again.")
-                        }
-                        Failure::Transport(_) | Failure::Inconsistent => {
-                            "Linked devices could not be loaded. Refresh to try again.".into()
-                        }
-                    },
-                    true,
-                ))
+                log::warn!("Linked devices request failed: {error:?}");
+                let failed = match response {
+                    Ok(_) => LOAD_FAILED,
+                    Err(_) => ACTION_FAILED,
+                };
+                self.fail(failure_message(&error, failed), cx);
             }
         }
         next
@@ -356,6 +352,7 @@ impl LinkedDevicesView {
     fn suspend(&mut self, cx: &mut Context<Self>) {
         self.sequence = self.sequence.wrapping_add(1);
         self.refresh_on_focus = true;
+        self.enabling = false;
         self.source = None;
         self.invitation = None;
         self.editing = Editing::None;
@@ -396,10 +393,7 @@ impl LinkedDevicesView {
             Action::Copy => {
                 if let Some(Response::Invitation { document, .. }) = &self.invitation {
                     cx.write_to_clipboard(ClipboardItem::new_string(document.expose().to_owned()));
-                    self.notice = Some((
-                        "Invitation copied. Paste it on the other device.".into(),
-                        false,
-                    ));
+                    (self.notify)(CustomPanelNoticeTone::Success, COPIED.to_owned(), cx);
                 }
             }
             Action::Send(request) => {
@@ -414,28 +408,14 @@ impl LinkedDevicesView {
 
     fn paste(&mut self, cx: &mut Context<Self>) {
         self.source = None;
-        let Some(item) = cx.read_from_clipboard() else {
-            self.notice = Some((
-                "The clipboard is empty. Copy the invitation on the other device first.".into(),
-                true,
-            ));
+        let text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .filter(|text| !text.trim().is_empty());
+        let Some(text) = text else {
+            self.fail(NOTHING_COPIED, cx);
             return;
         };
-        let Some(text) = item.text() else {
-            self.notice = Some((
-                "The clipboard holds something other than text, so there is no invitation to read."
-                    .into(),
-                true,
-            ));
-            return;
-        };
-        if text.trim().is_empty() {
-            self.notice = Some((
-                "The clipboard is empty. Copy the invitation on the other device first.".into(),
-                true,
-            ));
-            return;
-        }
         let document = ExportedInvitation::from_owned(zeroize::Zeroizing::new(text));
         let result = document.ok().and_then(|document| {
             settings::invitation_info(&document)
@@ -443,10 +423,7 @@ impl LinkedDevicesView {
                 .map(|info| (document, info))
         });
         let Some(source) = result else {
-            self.notice = Some((
-                "The clipboard text is not a linked devices invitation. Nothing was sent.".into(),
-                true,
-            ));
+            self.fail(NOT_AN_INVITATION, cx);
             return;
         };
         let expected = self
@@ -471,7 +448,7 @@ impl LinkedDevicesView {
             Editing::Name => {
                 let name = self.field.text().trim().to_owned();
                 if !qol_peers::is_valid_name(&name) {
-                    self.notice = Some((NAME_RULE.into(), true));
+                    self.fail(NAME_RULE, cx);
                     return;
                 }
                 let expected = self
@@ -695,11 +672,7 @@ impl LinkedDevicesView {
     }
 
     fn render_page(&self, rows: &[Row], focused: bool, cx: &mut Context<Self>) -> Div {
-        let mut page = settings_page();
-        if let Some((message, danger)) = &self.notice {
-            page = page.child(SettingsFeedback::new(message.clone(), *danger));
-        }
-        page.child(self.render_list(self.open.is_some(), rows, focused, cx))
+        settings_page().child(self.render_list(self.open.is_some(), rows, focused, cx))
     }
 
     fn render_deck(&self, rows: &[Row], focused: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -801,16 +774,13 @@ impl Render for LinkedDevicesView {
         self.sync_selection(&rows);
         let loading = self.snapshot.is_none() && (self.pending || self.polling);
         let body = if loading {
-            let mut page = settings_page();
-            if let Some((message, danger)) = &self.notice {
-                page = page.child(SettingsFeedback::new(message.clone(), *danger));
-            }
-            page.child(settings_busy_message(
-                "linked-devices-loading",
-                "Loading linked devices",
-                kit(),
-            ))
-            .into_any_element()
+            settings_page()
+                .child(settings_busy_message(
+                    "linked-devices-loading",
+                    "Loading linked devices",
+                    kit(),
+                ))
+                .into_any_element()
         } else {
             self.render_deck(&rows, focused, cx)
         };
@@ -825,6 +795,18 @@ impl Render for LinkedDevicesView {
             .overflow_hidden()
             .child(deck::body_recorder(Rc::clone(&self.body_bounds)))
             .child(body)
+    }
+}
+
+fn failure_message(error: &Failure, failed: &'static str) -> &'static str {
+    match error {
+        Failure::Authority(qol_peers::admin::Error::Authority {
+            error: qol_peers::AuthorityError::InvalidName,
+        }) => NAME_RULE,
+        Failure::Authority(_)
+        | Failure::Transport(_)
+        | Failure::OutcomeUnknown
+        | Failure::Inconsistent => failed,
     }
 }
 

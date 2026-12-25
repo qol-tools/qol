@@ -43,6 +43,12 @@ identity. Errors leave recovery decisions with the local user. Session mode
 never writes credential or trust material. Persistent selection cannot arrive
 through the remote operation parser.
 
+An active session authority can also be persisted in place, for a host that
+turned Resident while linking was on. It writes identity, name, links and grants
+to a new authority directory under the same creation rules, drops enrollment
+receipts, outbound joins and open invitations, and raises the revision by one.
+A persistent authority is left unchanged.
+
 A persistent authority holds a fixed-inode exclusive lock beneath its canonical
 root for its entire lifetime. Do not unlink or replace the lockfile. Reject
 symlink endpoints, nonregular files, unsafe ownership/permissions, and hardlinked
@@ -101,8 +107,8 @@ Revocation immediately closes the authority's trust/admission gate for that
 principal, commits its tombstone and removal of grants, then acknowledges.
 Commit failure leaves the entire authority faulted. Existing sessions are
 closed by the later session manager using this same mutation result. Automatic
-reimport or ordinary link insertion cannot remove a tombstone. Explicit relinking
-needs a new locally approved enrollment and a dedicated transition.
+reimport or ordinary link insertion cannot remove a tombstone. Linking again
+goes through a new locally approved enrollment.
 
 ## Foundation round and evidence
 

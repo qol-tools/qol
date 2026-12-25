@@ -16,7 +16,10 @@ use qol_conventions::operations::OperationKey;
 use qol_sync::{Mutex, MutexGuard};
 
 use super::{Identity, NormalServerConfig, PeerPin, TrustPolicy};
-use crate::{AuthorityProjection, AuthorityStatus, PeerId, PeerProjection, StoreRevision};
+use crate::enrollment::OutboundEnrollmentState;
+use crate::{
+    AuthorityLifetime, AuthorityProjection, AuthorityStatus, PeerId, PeerProjection, StoreRevision,
+};
 use state::{validate_grant, validate_grants, validate_name, State};
 use storage::Storage;
 
@@ -125,6 +128,43 @@ impl PeerAuthority {
             inner: Arc::downgrade(&self.inner),
             changes: self.changes.clone(),
         }
+    }
+
+    pub fn persist(&self, root: &Path) -> Result<StoreRevision, AuthorityError> {
+        let mut inner = self.lock();
+        inner.ensure_ready()?;
+        if inner.storage.lifetime() == AuthorityLifetime::Persistent {
+            return Ok(inner.state.revision);
+        }
+        let mut candidate = inner.state.clone();
+        candidate.receipts.clear();
+        candidate.outbound.clear();
+        candidate.revision = next_revision(candidate.revision)?;
+        let mut storage = Storage::create(root)?;
+        storage.commit(&candidate)?;
+        let revision = candidate.revision;
+        inner.storage = storage;
+        inner.state = candidate;
+        inner.invitations.clear();
+        self.changes.send_replace(());
+        Ok(revision)
+    }
+
+    pub(in crate::service) fn end_session(&self) {
+        {
+            let inner = self.lock();
+            if inner.storage.lifetime() != AuthorityLifetime::Session
+                || inner.state.peers.is_empty()
+            {
+                return;
+            }
+        }
+        let _ = self.mutate_current(|state| {
+            state.peers.clear();
+            state.receipts.clear();
+            state.outbound.clear();
+            Ok(())
+        });
     }
 
     pub fn projection(&self) -> Result<AuthorityProjection, AuthorityError> {
@@ -323,6 +363,15 @@ impl TrustPolicy for PeerAuthority {
                 .state
                 .peer(pin.peer_id())
                 .is_some_and(|peer| peer.pin == *pin)
+    }
+
+    fn is_unlinked(&self, pin: &PeerPin) -> bool {
+        let inner = self.lock();
+        inner.status == AuthorityStatus::Ready
+            && inner.state.peer(pin.peer_id()).is_none()
+            && !inner.state.outbound.iter().any(|join| {
+                join.pin == *pin && matches!(join.state, OutboundEnrollmentState::Pending {})
+            })
     }
 }
 

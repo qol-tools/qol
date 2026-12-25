@@ -125,7 +125,9 @@ mod residency {
     use qol_peers::AuthorityLifetime;
 
     use super::super::{authority, status};
-    use super::{device, until, Lan};
+    use super::{
+        code, confirm, device, link, linked, nearby, peer_id, revoke, until, waiting, Lan,
+    };
     use crate::features::linked_devices::Defaults;
 
     #[tokio::test]
@@ -173,6 +175,99 @@ mod residency {
         resident.close().await;
         portable.close().await;
     }
+
+    #[tokio::test]
+    async fn a_device_that_turns_resident_keeps_its_identity_and_stores_it() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("device");
+        let device = device(
+            &root,
+            &Lan::default(),
+            Defaults {
+                resident: || false,
+                name: || "Laptop".into(),
+            },
+        )
+        .await;
+        device.shared.peer_admin(Request::Enable);
+        let session = authority(&device.shared);
+        assert!(!root.exists());
+        device.owner.handle.inner.lock().defaults.resident = || true;
+        device.shared.peer_admin(Request::Enable);
+        let kept = authority(&device.shared);
+        assert_eq!(kept.peer_id, session.peer_id);
+        assert_eq!(kept.activation_id, session.activation_id);
+        assert_eq!(kept.lifetime, AuthorityLifetime::Persistent);
+        assert!(root.exists());
+        device.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_link_only_one_device_still_holds_is_dropped_when_it_returns() {
+        let temporary = tempfile::tempdir().unwrap();
+        let lan = Lan::default();
+        let desk = device(
+            &temporary.path().join("desk"),
+            &lan,
+            Defaults {
+                resident: || true,
+                name: || "Desk".into(),
+            },
+        )
+        .await;
+        let laptop = device(
+            &temporary.path().join("laptop"),
+            &lan,
+            Defaults {
+                resident: || false,
+                name: || "Laptop".into(),
+            },
+        )
+        .await;
+        desk.shared.peer_admin(Request::Enable);
+        laptop.shared.peer_admin(Request::Enable);
+        let desk_id = peer_id(&desk);
+        let laptop_id = peer_id(&laptop);
+        until(|| {
+            nearby(&laptop);
+            nearby(&desk)
+                .iter()
+                .any(|device| device.peer_id == laptop_id)
+                .then_some(())
+        })
+        .await;
+        link(&desk, laptop_id);
+        until(|| waiting(&desk, laptop_id)).await;
+        until(|| code(&laptop, desk_id)).await;
+        confirm(&laptop, desk_id);
+        until(|| (linked(&laptop, desk_id) && linked(&desk, laptop_id)).then_some(())).await;
+        desk.shared.peer_admin(Request::Stop {
+            expected: authority(&desk.shared).expected(),
+        });
+        until(|| (status(&desk.shared).lifecycle == Lifecycle::Inactive).then_some(())).await;
+        revoke(&laptop, desk_id);
+        assert!(!linked(&laptop, desk_id));
+        desk.shared.peer_admin(Request::Enable);
+        assert_eq!(peer_id(&desk), desk_id);
+        assert!(linked(&desk, laptop_id));
+        until(|| {
+            nearby(&laptop);
+            (!linked(&desk, laptop_id)).then_some(())
+        })
+        .await;
+        until(|| {
+            (nearby(&laptop)
+                .iter()
+                .any(|device| device.peer_id == desk_id)
+                && nearby(&desk)
+                    .iter()
+                    .any(|device| device.peer_id == laptop_id))
+            .then_some(())
+        })
+        .await;
+        laptop.close().await;
+        desk.close().await;
+    }
 }
 
 async fn pair(temporary: &std::path::Path) -> (Fixture, Fixture) {
@@ -219,6 +314,22 @@ fn code(fixture: &Fixture, peer: PeerId) -> Option<qol_peers::admin::LinkCode> {
         .and_then(|device| device.link)
         .filter(|link| link.state == NearbyState::Confirm {})
         .and_then(|link| link.code)
+}
+
+fn waiting(fixture: &Fixture, peer: PeerId) -> Option<qol_peers::admin::LinkCode> {
+    nearby(fixture)
+        .into_iter()
+        .find(|device| device.peer_id == peer)
+        .and_then(|device| device.link)
+        .filter(|link| link.state == NearbyState::WaitingForPeer {})
+        .and_then(|link| link.code)
+}
+
+fn revoke(fixture: &Fixture, peer_id: PeerId) -> Response {
+    fixture.shared.peer_admin(Request::Revoke {
+        expected: fixture.expected(),
+        peer_id,
+    })
 }
 
 fn connected(fixture: &Fixture, peer: PeerId) -> bool {
@@ -288,23 +399,11 @@ async fn a_device_links_once_the_other_accepts_its_request() {
 
     let linking = link(&desk, laptop_id);
     assert!(matches!(linking, Response::Nearby { .. }), "{linking:?}");
-    let desk_code = until(|| code(&desk, laptop_id)).await;
-    assert!(!linked(&desk, laptop_id));
-    assert!(matches!(
-        confirm(&desk, laptop_id),
-        Response::Changed { .. }
-    ));
+    let desk_code = until(|| waiting(&desk, laptop_id)).await;
     let laptop_code = until(|| code(&laptop, desk_id)).await;
     assert_eq!(desk_code, laptop_code);
-    let desk_link = until(|| {
-        nearby(&desk)
-            .into_iter()
-            .find(|device| device.peer_id == laptop_id)
-            .and_then(|device| device.link)
-            .filter(|link| link.state == NearbyState::WaitingForPeer {})
-    })
-    .await;
-    assert_eq!(desk_link.code, Some(laptop_code));
+    assert!(!linked(&desk, laptop_id));
+    assert!(!linked(&laptop, desk_id));
     assert_eq!(nearby(&laptop)[0].name, "Desk");
 
     assert!(matches!(
@@ -332,15 +431,11 @@ async fn unlinking_forgets_the_link_on_both_devices_and_they_can_link_again() {
     })
     .await;
     link(&desk, laptop_id);
-    until(|| code(&desk, laptop_id)).await;
-    confirm(&desk, laptop_id);
+    until(|| waiting(&desk, laptop_id)).await;
     until(|| code(&laptop, desk_id)).await;
     confirm(&laptop, desk_id);
     until(|| (connected(&laptop, desk_id) && connected(&desk, laptop_id)).then_some(())).await;
-    let unlinked = laptop.shared.peer_admin(Request::Revoke {
-        expected: laptop.expected(),
-        peer_id: desk_id,
-    });
+    let unlinked = revoke(&laptop, desk_id);
     assert!(matches!(unlinked, Response::Changed { .. }), "{unlinked:?}");
     until(|| (!linked(&desk, laptop_id)).then_some(())).await;
     until(|| {
@@ -380,11 +475,7 @@ async fn two_devices_that_both_click_link_need_one_accept() {
     } else {
         ((&laptop, desk_id), (&desk, laptop_id))
     };
-    until(|| code(requester.0, requester.1)).await;
-    assert!(matches!(
-        confirm(requester.0, requester.1),
-        Response::Changed { .. }
-    ));
+    until(|| waiting(requester.0, requester.1)).await;
     until(|| redeemed(accepter.0, accepter.1).then_some(())).await;
     assert_eq!(code(requester.0, requester.1), None);
     assert!(matches!(
@@ -427,11 +518,8 @@ async fn a_cancelled_request_disappears_from_the_other_device() {
     })
     .await;
     link(&desk, laptop_id);
-    until(|| code(&desk, laptop_id)).await;
-    confirm(&desk, laptop_id);
+    until(|| waiting(&desk, laptop_id)).await;
     until(|| code(&laptop, desk_id)).await;
-    until(|| (link_state(&desk, laptop_id) == Some(NearbyState::WaitingForPeer {})).then_some(()))
-        .await;
     assert!(matches!(
         decline(&desk, laptop_id),
         Response::Changed { .. }
@@ -460,11 +548,8 @@ async fn a_declined_request_tells_the_requester() {
     })
     .await;
     link(&desk, laptop_id);
-    until(|| code(&desk, laptop_id)).await;
-    confirm(&desk, laptop_id);
+    until(|| waiting(&desk, laptop_id)).await;
     until(|| code(&laptop, desk_id)).await;
-    until(|| (link_state(&desk, laptop_id) == Some(NearbyState::WaitingForPeer {})).then_some(()))
-        .await;
     assert!(matches!(
         decline(&laptop, desk_id),
         Response::Changed { .. }

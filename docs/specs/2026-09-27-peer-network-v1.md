@@ -94,6 +94,11 @@ operation is replayed by a connection retry. Dormant/inactive owners have no
 periodic retry loop. Revocation or an authority fault cancels matching work and
 removes its live projection promptly through the existing authority watch.
 
+A session authority's links end with its networking: stopping forgets them
+before sessions are cancelled, so each connected session sends `unlinked`. A
+dial the listener refuses with `certificate_revoked` removes the dialing side's
+link, so a link only one side holds does not stay.
+
 ## Readiness and local projections
 
 Expose listener, discovery, stopping, and failure state through the existing

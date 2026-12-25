@@ -542,3 +542,22 @@ fn the_popup_reaches_the_foreground_owner_only_through_its_listed_exceptions() {
         )
     );
 }
+
+#[test]
+fn page_failure_rules_follow_what_the_settings_panel_declares() {
+    let prefixes = strings(&entry("failure words")["prefixes"]);
+    for text in [
+        qol_gpui::settings_panel::failure::LOAD_FAILED,
+        qol_gpui::settings_panel::failure::ACTION_FAILED,
+    ] {
+        assert!(
+            prefixes.iter().any(|prefix| text.starts_with(prefix)),
+            "{text}"
+        );
+    }
+    let notice = std::any::type_name::<qol_gpui::settings_panel::components::SettingsFeedback>();
+    assert_eq!(
+        strings(&entry("page notices")["paths"]),
+        [notice.rsplit("::").next().unwrap()]
+    );
+}

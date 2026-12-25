@@ -13,8 +13,7 @@ use qol_gpui::kit::Kit;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
     settings_action_spinner, settings_label, settings_label_group, settings_page,
-    settings_value_group, QuestionKey, RowGround, SettingsFeedback, SettingsHint, SettingsQuestion,
-    DIMMED_OPACITY,
+    settings_value_group, QuestionKey, RowGround, SettingsHint, SettingsQuestion, DIMMED_OPACITY,
 };
 use qol_gpui::settings_panel::{
     adjacent_visible_row, escape_step, intent, settings_action_word, settings_busy_message,
@@ -593,6 +592,9 @@ impl UpdatesView {
                     let Some(mut card) = view.card.take() else {
                         return;
                     };
+                    if let Err(message) = &builds {
+                        view.fail(message, cx);
+                    }
                     if let Some(loaded) = card.builds_mut() {
                         loaded.builds = Some(builds);
                     }
@@ -983,14 +985,7 @@ impl UpdatesView {
                 "Getting pull requests",
                 kit,
             )),
-            Some(builds) => page
-                .children(
-                    builds
-                        .as_ref()
-                        .err()
-                        .map(|message| SettingsFeedback::new(message.clone(), true)),
-                )
-                .child(self.render_card_list(card, live, cx)),
+            Some(_) => page.child(self.render_card_list(card, live, cx)),
         }
     }
 

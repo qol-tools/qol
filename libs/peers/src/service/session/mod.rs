@@ -128,7 +128,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NormalSession<S> {
             tokio::select! {
                 biased;
                 error = watch_authority(&authority, &pin, changes) => return Err(error),
-                result = timeout(Duration::from_secs(5), exchange) => result.map_err(|_| SessionError::HelloTimeout)??,
+                result = timeout(Duration::from_secs(5), exchange) => result.unwrap_or(Err(SessionError::HelloTimeout)),
+            }
+        };
+        let received = match received {
+            Ok(received) => received,
+            Err(error) => {
+                if error == SessionError::Transport && connection.refused_as_unlinked().await {
+                    let _ = authority.unlinked_by(pin.peer_id());
+                    return Err(SessionError::Untrusted);
+                }
+                return Err(error);
             }
         };
         authority

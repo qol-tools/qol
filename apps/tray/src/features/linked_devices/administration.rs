@@ -1,8 +1,8 @@
 use std::time::SystemTime;
 
-use qol_peers::admin::{Error, ExpectedAuthority, Request, Response};
+use qol_peers::admin::{Error, ExpectedAuthority, NearbyRequest, Request, Response};
 use qol_peers::service::PeerAuthority;
-use qol_peers::{AuthorityError, PeerId, StoreRevision};
+use qol_peers::{AuthorityError, AuthorityLifetime, PeerId, StoreRevision};
 use qol_plugin_api::operations::{OperationIdentity, OperationKey};
 
 use super::{projection, ActiveAuthority, Host, PeerHostHandle, State};
@@ -17,7 +17,7 @@ impl PeerHostHandle {
             &request,
             Request::SetGrants { grants, .. }
                 | Request::Nearby {
-                    request: qol_peers::admin::NearbyRequest::Confirm { grants, .. },
+                    request: NearbyRequest::Confirm { grants, .. } | NearbyRequest::Link { grants, .. },
                 } if !grants.is_empty()
         ) {
             let capture =
@@ -36,7 +36,9 @@ impl PeerHostHandle {
                 super::enrollment::dispatch(host.authority()?, request)
             }
             Request::Nearby { request } => {
-                if let qol_peers::admin::NearbyRequest::Confirm { grants, .. } = &request {
+                if let NearbyRequest::Confirm { grants, .. } | NearbyRequest::Link { grants, .. } =
+                    &request
+                {
                     self.check_grants(grants, &[], catalog.as_ref())?;
                 }
                 super::nearby::dispatch(host.authority()?, request)
@@ -159,10 +161,11 @@ impl PeerHostHandle {
 impl Host {
     fn enable(&mut self) -> Result<Response, Error> {
         match &self.state {
-            State::Active(_) => {
+            State::Active(active) => {
+                self.keep_links_on_a_resident_host(active)?;
                 return Ok(Response::Status {
                     status: self.status()?,
-                })
+                });
             }
             State::Unavailable(error) => return Err(*error),
             State::Inactive | State::Standby | State::Stopping(_) | State::Shutdown => {}
@@ -183,6 +186,27 @@ impl Host {
         } else {
             self.start(|_| PeerAuthority::session(name, SystemTime::now()).map_err(Error::from))
         }
+    }
+
+    fn keep_links_on_a_resident_host(&self, active: &ActiveAuthority) -> Result<(), Error> {
+        if active.authority.projection()?.lifetime != AuthorityLifetime::Session
+            || !(self.defaults.resident)()
+        {
+            return Ok(());
+        }
+        let root = self.root.as_ref().map_err(|error| *error)?;
+        if !std::fs::symlink_metadata(root)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Ok(());
+        }
+        active.authority.persist(root)?;
+        qol_runtime::probe!(
+            "TRAY_PEERS",
+            "event=authority_kept activation={}",
+            active.activation_id
+        );
+        Ok(())
     }
 
     fn start(

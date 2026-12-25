@@ -358,12 +358,21 @@ fn a_nearby_code_confirms_with_every_plugin_the_user_left_allowed() {
         name: "Desk".into(),
         link: None,
     });
-    let shown = rows(Some(&snapshot), None, None, None, &[]);
+    let shown = rows(Some(&snapshot), None, None, Some(&catalog), &[]);
     let desk = shown.iter().find(|row| row.label == "Desk").unwrap();
-    assert!(matches!(
-        &desk.action,
-        Some(Action::Send(Request::Nearby { request: NearbyRequest::Link { peer_id: id, .. } })) if *id == peer_id
-    ));
+    let Some(Action::Send(request)) = &desk.action else {
+        panic!("a nearby device must be linkable");
+    };
+    assert_eq!(
+        *request,
+        Request::Nearby {
+            request: NearbyRequest::Link {
+                expected,
+                peer_id,
+                grants: Vec::new(),
+            },
+        }
+    );
     assert!(!shown
         .iter()
         .any(|row| matches!(row.action, Some(Action::Toggle(_)))));
@@ -495,4 +504,90 @@ fn a_linked_device_is_one_row_whose_card_holds_its_permissions() {
     assert_eq!(title, "remote");
     let labels: Vec<_> = opened.iter().map(|row| row.label.as_str()).collect();
     assert_eq!(labels, ["Can use Bluetooth", "Unlink"]);
+}
+
+#[test]
+fn a_device_that_keeps_no_links_says_so_on_every_way_of_linking() {
+    use qol_peers::admin::{LinkCode, NearbyDevice, NearbyLink, NearbyState};
+
+    let peer_id = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"
+        .parse()
+        .unwrap();
+    for (lifetime, warned) in [
+        (AuthorityLifetime::Session, true),
+        (AuthorityLifetime::Persistent, false),
+    ] {
+        let mut snapshot = snapshot();
+        snapshot.status.authority.as_mut().unwrap().lifetime = lifetime;
+        snapshot.nearby.push(NearbyDevice {
+            peer_id,
+            name: "Desk".into(),
+            link: None,
+        });
+        let shown = rows(Some(&snapshot), None, None, None, &[]);
+        for label in ["Desk", "Create invitation", "Paste invitation"] {
+            let row = shown.iter().find(|row| row.label == label).unwrap();
+            assert_eq!(
+                row.detail.ends_with("The link ends when qol stops"),
+                warned,
+                "{lifetime:?} {label}: {}",
+                row.detail
+            );
+        }
+        snapshot.nearby[0].link = Some(NearbyLink {
+            code: LinkCode::new(42_917),
+            state: NearbyState::Confirm {},
+        });
+        let (_, opened) = card(Some(&snapshot), None, &[], peer_id).unwrap();
+        assert_eq!(
+            opened[0].detail.ends_with("The link ends when qol stops"),
+            warned,
+            "{lifetime:?}: {}",
+            opened[0].detail
+        );
+    }
+}
+
+#[test]
+fn a_device_waiting_for_the_other_one_shows_the_code_to_compare() {
+    use qol_peers::admin::{LinkCode, NearbyDevice, NearbyLink, NearbyState};
+
+    let mut snapshot = snapshot();
+    snapshot.nearby.push(NearbyDevice {
+        peer_id: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"
+            .parse()
+            .unwrap(),
+        name: "Desk".into(),
+        link: Some(NearbyLink {
+            code: LinkCode::new(42_917),
+            state: NearbyState::WaitingForPeer {},
+        }),
+    });
+    let shown = rows(Some(&snapshot), None, None, None, &[]);
+    assert!(shown
+        .iter()
+        .any(|row| row.detail == "Choose Link on Desk if it shows 042 917"));
+}
+
+#[test]
+fn the_page_enables_linking_when_it_is_off_or_its_links_would_end_with_qol() {
+    let cases = [
+        (Lifecycle::Inactive, AuthorityLifetime::Session, true),
+        (Lifecycle::Inactive, AuthorityLifetime::Persistent, true),
+        (Lifecycle::Active, AuthorityLifetime::Session, true),
+        (Lifecycle::Active, AuthorityLifetime::Persistent, false),
+        (Lifecycle::Standby, AuthorityLifetime::Session, false),
+        (Lifecycle::Stopping, AuthorityLifetime::Session, false),
+        (Lifecycle::Shutdown, AuthorityLifetime::Session, false),
+    ];
+    for (lifecycle, lifetime, wanted) in cases {
+        let mut snapshot = snapshot();
+        snapshot.status.lifecycle = lifecycle;
+        snapshot.status.authority.as_mut().unwrap().lifetime = lifetime;
+        assert_eq!(
+            super::wants_enable(&snapshot),
+            wanted,
+            "{lifecycle:?} {lifetime:?}"
+        );
+    }
 }
