@@ -6380,7 +6380,7 @@ dependencies = [
 
 [[package]]
 name = "qol-alt-tab"
-version = "0.150.0"
+version = "0.150.1"
 dependencies = [
  "block2",
  "core-foundation 0.10.0",
@@ -6563,7 +6563,7 @@ dependencies = [
 
 [[package]]
 name = "qol-cli-sessions"
-version = "0.207.0"
+version = "0.207.1"
 dependencies = [
  "anyhow",
  "gpui",
@@ -7240,7 +7240,7 @@ dependencies = [
 
 [[package]]
 name = "qol-monitor"
-version = "0.71.1"
+version = "0.71.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7830,7 +7830,7 @@ dependencies = [
 
 [[package]]
 name = "qol-tray"
-version = "3.173.2"
+version = "3.173.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -7994,7 +7994,7 @@ dependencies = [
 
 [[package]]
 name = "qol-window-actions"
-version = "2.92.1"
+version = "2.92.2"
 dependencies = [
  "log",
  "proptest",
