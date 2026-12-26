@@ -10,7 +10,7 @@ use crate::display::{
 use crate::geometry::MonitorBounds;
 
 const MAX_DISPLAYS: u32 = 16;
-const CONFIGURE_FOR_SESSION: u32 = 1;
+const CONFIGURE_PERMANENTLY: u32 = 2;
 
 #[repr(C)]
 struct CgPoint {
@@ -211,7 +211,7 @@ impl CgDisplaySeam for CoreGraphicsSeam {
                 "no CoreGraphics display configuration is open",
             )));
         };
-        let error = unsafe { CGCompleteDisplayConfiguration(config, CONFIGURE_FOR_SESSION) };
+        let error = unsafe { CGCompleteDisplayConfiguration(config, CONFIGURE_PERMANENTLY) };
         if error != 0 {
             return Err(core_graphics_failed(
                 "CGCompleteDisplayConfiguration",

@@ -11,11 +11,15 @@ pub(crate) fn current() -> PanelLook {
     PanelLook {
         tone: PanelTone::Dark,
         update_accent: update_accent(&desktop),
-        margin: is_cinnamon(&desktop)
-            .then(cinnamon_panel::slot_sizes)
-            .flatten()
-            .map_or(0, margin),
+        margin: margin_on(&desktop, cinnamon_panel::slot_sizes),
     }
+}
+
+fn margin_on(desktop: &str, slot_sizes: impl FnOnce() -> Option<SlotSizes>) -> u32 {
+    is_cinnamon(desktop)
+        .then(slot_sizes)
+        .flatten()
+        .map_or(0, margin)
 }
 
 fn margin(slot: SlotSizes) -> u32 {
@@ -86,6 +90,19 @@ mod tests {
     fn art_already_smaller_than_the_icons_beside_it_fills_its_slot() {
         for (color, symbolic) in [(16.0, 28.0), (24.0, 24.0)] {
             assert_eq!(margin(SlotSizes { color, symbolic }), 0);
+        }
+    }
+
+    #[test]
+    fn the_art_fills_its_slot_on_other_desktops_and_without_panel_sizes() {
+        let sizes = Some(SlotSizes {
+            color: 24.0,
+            symbolic: 16.0,
+        });
+        assert!(margin_on("X-Cinnamon", || sizes) > 0);
+        assert_eq!(margin_on("X-Cinnamon", || None), 0);
+        for desktop in ["ubuntu:GNOME", "KDE", ""] {
+            assert_eq!(margin_on(desktop, || sizes), 0, "{desktop:?}");
         }
     }
 

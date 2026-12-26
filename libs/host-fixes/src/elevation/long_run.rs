@@ -1,5 +1,6 @@
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use std::ffi::OsString;
+use std::fmt;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::Child;
@@ -13,6 +14,23 @@ const SHELL: &str = "/bin/sh";
 const READY: &str = "ready";
 const POLL: Duration = Duration::from_millis(200);
 const DRAIN_WAIT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StillRunning {
+    pub limit: Duration,
+}
+
+impl fmt::Display for StillRunning {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "it did not finish within {} minutes and may still be running",
+            self.limit.as_secs() / 60
+        )
+    }
+}
+
+impl std::error::Error for StillRunning {}
 
 pub fn run_privileged_long(
     label: &str,
@@ -53,10 +71,7 @@ fn follow(mut child: Child, limit: Duration) -> Result<()> {
                 if child.kill().is_ok() {
                     let _ = child.wait();
                 }
-                bail!(
-                    "it did not finish within {} minutes and may still be running",
-                    limit.as_secs() / 60
-                );
+                return Err(StillRunning { limit }.into());
             }
             None => thread::sleep(POLL),
         }
@@ -116,12 +131,9 @@ mod tests {
             assert_eq!(format!("{error:#}"), reason, "{why}");
         }
         let started = Instant::now();
-        let stopped = follow(
-            authorized("echo ready; exec sleep 30"),
-            Duration::from_millis(300),
-        )
-        .unwrap_err();
-        assert!(format!("{stopped:#}").contains("did not finish"));
+        let limit = Duration::from_millis(300);
+        let stopped = follow(authorized("echo ready; exec sleep 30"), limit).unwrap_err();
+        assert_eq!(stopped.downcast_ref(), Some(&StillRunning { limit }));
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

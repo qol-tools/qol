@@ -62,9 +62,23 @@ impl<T: Clone + Send + 'static> WorkQueue<T> {
     }
 
     pub fn push(&self, key: &str, task: T, run: Run) -> Result<(), Busy> {
+        self.insert(key, task, run, Inner::refuses)
+    }
+
+    pub fn push_behind(&self, key: &str, task: T, run: Run) -> Result<(), Busy> {
+        self.insert(key, task, run, Inner::holds)
+    }
+
+    fn insert(
+        &self,
+        key: &str,
+        task: T,
+        run: Run,
+        refused: fn(&Inner<T>, &str) -> bool,
+    ) -> Result<(), Busy> {
         {
             let mut inner = self.inner.lock();
-            if inner.refuses(key) {
+            if refused(&inner, key) {
                 return Err(Busy);
             }
             let order = inner.next_order;
@@ -167,8 +181,12 @@ impl<T> Slot<T> {
 }
 
 impl<T> Inner<T> {
-    fn refuses(&self, key: &str) -> bool {
+    fn holds(&self, key: &str) -> bool {
         self.slots.get(key).is_some_and(Slot::active)
+    }
+
+    fn refuses(&self, key: &str) -> bool {
+        self.holds(key)
             || self
                 .slots
                 .values()
@@ -254,7 +272,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_accepted_while_an_alone_task_runs() {
+    fn an_alone_task_accepts_only_work_that_waits_behind_it() {
         let queue = WorkQueue::new();
         queue.push("host", "restart", Run::Alone).unwrap();
         queue.push("a", "update", Run::InOrder).unwrap();
@@ -263,9 +281,13 @@ mod tests {
 
         assert_eq!(queue.start_next(), Some(("host".to_string(), "restart")));
         assert_eq!(queue.push("b", "update", Run::InOrder), Err(Busy));
+        assert_eq!(queue.push_behind("c", "update", Run::InOrder), Ok(()));
+        assert_eq!(queue.push_behind("host", "update", Run::Alone), Err(Busy));
+        assert_eq!(queue.start_next(), None);
 
         queue.settle("host", Err("download failed".to_string()));
         assert_eq!(queue.push("b", "update", Run::InOrder), Ok(()));
+        assert_eq!(queue.start_next(), Some(("c".to_string(), "update")));
     }
 
     #[test]

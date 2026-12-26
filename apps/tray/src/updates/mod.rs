@@ -1,6 +1,6 @@
 use crate::features::plugin_store::release_integrity::{self, IndexedHostRelease};
 use anyhow::Result;
-use qol_host_fixes::elevation::{PrivilegedExit, PromptTimedOut};
+use qol_host_fixes::elevation::{PrivilegedExit, PromptTimedOut, StillRunning};
 use qol_sync::{Mutex, MutexGuard};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -23,6 +23,8 @@ pub(crate) const CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60 * 60);
 const OFFLINE_RETRY: Duration = Duration::from_secs(60);
 pub(crate) const UPDATE_ALREADY_RUNNING: &str = "An update is already running";
 pub(crate) const UPDATE_FAILED: &str = "The update could not be installed";
+const UPDATE_UNFINISHED: &str =
+    "The update takes unusually long and may still finish; your current version keeps running";
 
 #[derive(Debug)]
 struct IncompatibleUpdate;
@@ -261,6 +263,9 @@ pub(crate) fn plain_update_failure(error: &anyhow::Error) -> String {
     }
     if error.is::<IncompatibleUpdate>() {
         return IncompatibleUpdate.to_string();
+    }
+    if error.is::<StillRunning>() {
+        return UPDATE_UNFINISHED.to_string();
     }
     if let Some(message) = password_window_failure(error) {
         return message.to_string();
@@ -587,6 +592,30 @@ mod tests {
             plain_update_failure(&error),
             "The password window was not answered, so your current version was kept"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_password_window_and_a_refused_one_say_so() {
+        use std::os::unix::process::ExitStatusExt;
+        let cases = [
+            (
+                126,
+                "The password window was closed, so your current version was kept",
+            ),
+            (
+                127,
+                "This computer did not allow the update; your current version was kept",
+            ),
+            (1, UPDATE_FAILED),
+        ];
+        for (code, message) in cases {
+            let status = std::process::ExitStatus::from_raw(code << 8);
+            let error = PrivilegedExit::check(status)
+                .unwrap_err()
+                .context("the package could not be installed");
+            assert_eq!(plain_update_failure(&error), message, "exit code {code}");
+        }
     }
 
     #[test]

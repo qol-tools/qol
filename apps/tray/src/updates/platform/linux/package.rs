@@ -1,4 +1,5 @@
 use anyhow::{bail, Context, Result};
+use qol_host_fixes::elevation::{run_privileged_long, StillRunning};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -14,23 +15,36 @@ pub(super) fn install(
     target: &Path,
     version: Option<&str>,
 ) -> Result<()> {
-    let binary = unpacked_binary(package, target)?;
-    installation::verify(&binary, version)?;
-    let args = script_args(package, digest)?;
-    qol_host_fixes::elevation::run_privileged_long(
-        qol_conventions::artifact::TRAY_PACKAGE_NAME,
-        INSTALL_SCRIPT,
-        &args,
-        INSTALL_LIMIT,
-    )
-    .context("the package could not be installed")?;
-    verify_installed(target, version)?;
-    log::info!("[self-update] installed the verified package");
-    Ok(())
+    let verify = |binary: &Path| installation::verify(binary, version);
+    install_with(package, digest, target, verify, |args| {
+        run_privileged_long(
+            qol_conventions::artifact::TRAY_PACKAGE_NAME,
+            INSTALL_SCRIPT,
+            args,
+            INSTALL_LIMIT,
+        )
+    })
 }
 
-fn verify_installed(target: &Path, version: Option<&str>) -> Result<()> {
-    installation::verify(target, version).context(crate::updates::InstalledButFailing)
+fn install_with(
+    package: &Path,
+    digest: &str,
+    target: &Path,
+    verify: impl Fn(&Path) -> Result<()>,
+    run_as_root: impl FnOnce(&[String]) -> Result<()>,
+) -> Result<()> {
+    verify(&unpacked_binary(package, target)?)?;
+    let args = script_args(package, digest)?;
+    let Err(error) = run_as_root(&args) else {
+        verify(target).context(crate::updates::InstalledButFailing)?;
+        log::info!("[self-update] installed the verified package");
+        return Ok(());
+    };
+    if error.is::<StillRunning>() || verify(target).is_err() {
+        return Err(error.context("the package could not be installed"));
+    }
+    log::warn!("[self-update] the package is installed, though its installer failed: {error:#}");
+    Ok(())
 }
 
 fn unpacked_binary(package: &Path, target: &Path) -> Result<PathBuf> {
@@ -67,12 +81,15 @@ fn script_args(package: &Path, digest: &str) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::updates::{IncompatibleUpdate, InstalledButFailing};
+    use qol_host_fixes::elevation::PromptTimedOut;
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::PermissionsExt;
 
     struct Run {
         succeeded: bool,
         output: String,
+        temp: PathBuf,
         installed: Option<String>,
         left_behind: usize,
     }
@@ -88,7 +105,7 @@ mod tests {
         std::fs::write(
             &apt,
             format!(
-                "#!/bin/sh\nfor last; do :; done\necho \"$*\" > '{0}'\ncat \"$last\" >> '{0}'\nexit {apt_exit}\n",
+                "#!/bin/sh\nfor last; do :; done\necho \"$*\" > '{0}'\ncat \"$last\" >> '{0}'\necho working\necho 'E: apt is locked' >&2\nexit {apt_exit}\n",
                 record.display()
             ),
         )
@@ -108,6 +125,7 @@ mod tests {
             output: String::from_utf8_lossy(&output.stdout).into_owned(),
             installed: std::fs::read_to_string(&record).ok(),
             left_behind: std::fs::read_dir(&temp).unwrap().count(),
+            temp,
         }
     }
 
@@ -122,7 +140,12 @@ mod tests {
         let installed = good.installed.unwrap();
         assert!(installed.starts_with("install "), "{installed}");
         assert!(installed.contains("--no-remove"), "{installed}");
-        assert!(installed.ends_with("package"), "{installed}");
+        let (command, content) = installed.split_once('\n').unwrap();
+        assert_eq!(content, "package");
+        let file = Path::new(command.rsplit(' ').next().unwrap());
+        assert!(file.starts_with(&good.temp), "{command}");
+        assert_eq!(file.file_name().unwrap(), "qol-tray.deb", "{command}");
+        assert_eq!(good.output, "", "a closed output must not stop apt");
         assert_eq!(good.left_behind, 0);
 
         let swapped = run(b"something else", &digest(b"package"), 0);
@@ -133,6 +156,11 @@ mod tests {
 
         let refused = run(b"package", &digest(b"package"), 100);
         assert!(!refused.succeeded);
+        assert!(
+            refused.output.ends_with("E: apt is locked\n"),
+            "{}",
+            refused.output
+        );
         assert_eq!(refused.left_behind, 0);
     }
 
@@ -141,30 +169,93 @@ mod tests {
         assert!(script_args(Path::new("/tmp/update.deb"), "md5:00").is_err());
     }
 
-    #[test]
-    fn a_broken_package_is_refused_before_the_password_window() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("update.deb");
-        std::fs::write(&file, b"not a package").unwrap();
-        assert!(unpacked_binary(&file, Path::new("/usr/bin/qol-tray")).is_err());
+    fn package(dir: &Path) -> PathBuf {
+        let root = dir.join("root");
+        std::fs::create_dir_all(root.join("DEBIAN")).unwrap();
+        std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+        std::fs::write(root.join("usr/bin/qol-tray"), "new").unwrap();
+        std::fs::write(
+            root.join("DEBIAN/control"),
+            "Package: qol-tray\nVersion: 1.2.3\nArchitecture: all\nMaintainer: qol\nDescription: test\n",
+        )
+        .unwrap();
+        let file = dir.join("update.deb");
+        let built = Command::new("dpkg-deb")
+            .args(["--root-owner-group", "--build"])
+            .args([&root, &file])
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{built:?}");
+        file
     }
 
     #[test]
-    fn a_failing_tray_after_the_install_is_not_reported_as_kept() {
+    fn a_refused_download_never_opens_the_password_window() {
         let dir = tempfile::tempdir().unwrap();
-        let installed = dir.path().join("qol-tray");
-        std::fs::write(&installed, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let error = verify_installed(&installed, Some("1.2.3")).unwrap_err();
-        for error in [
-            error,
-            anyhow::Error::from(crate::updates::IncompatibleUpdate)
-                .context(crate::updates::InstalledButFailing),
-        ] {
-            assert_eq!(
-                crate::updates::plain_update_failure(&error),
-                crate::updates::InstalledButFailing.to_string()
+        let broken = dir.path().join("broken.deb");
+        std::fs::write(&broken, b"not a package").unwrap();
+        for file in [broken, package(dir.path())] {
+            let refused = install_with(
+                &file,
+                &digest(b"package"),
+                Path::new("/usr/bin/qol-tray"),
+                |binary| {
+                    assert_eq!(std::fs::read(binary).unwrap(), b"new");
+                    Err(IncompatibleUpdate.into())
+                },
+                |_| panic!("the password window opened for {}", file.display()),
             );
+            assert!(refused.is_err(), "{}", file.display());
+        }
+    }
+
+    #[test]
+    fn what_is_installed_decides_the_outcome_once_root_was_asked() {
+        let kept = "The password window was not answered, so your current version was kept";
+        let failing = InstalledButFailing.to_string();
+        type Outcome = fn() -> Result<()>;
+        let cases: [(Outcome, Outcome, Option<&str>); 6] = [
+            (|| Ok(()), || Ok(()), None),
+            (|| Ok(()), || Err(IncompatibleUpdate.into()), Some(&failing)),
+            (|| Ok(()), || bail!("another version"), Some(&failing)),
+            (|| bail!("a later step failed"), || Ok(()), None),
+            (
+                || Err(PromptTimedOut.into()),
+                || bail!("another version"),
+                Some(kept),
+            ),
+            (
+                || {
+                    Err(StillRunning {
+                        limit: INSTALL_LIMIT,
+                    }
+                    .into())
+                },
+                || Ok(()),
+                Some(crate::updates::UPDATE_UNFINISHED),
+            ),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let file = package(dir.path());
+        let target = Path::new("/usr/bin/qol-tray");
+        for (index, (as_root, installed, message)) in cases.into_iter().enumerate() {
+            let result = install_with(
+                &file,
+                &digest(b"package"),
+                target,
+                |binary| {
+                    if binary == target {
+                        installed()
+                    } else {
+                        Ok(())
+                    }
+                },
+                |_| as_root(),
+            );
+            let said = result
+                .err()
+                .map(|error| crate::updates::plain_update_failure(&error));
+            assert_eq!(said.as_deref(), message, "case {index}");
         }
     }
 }

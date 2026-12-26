@@ -1,13 +1,11 @@
 use std::fmt::Display;
 
 use qol_windowing::platform::linux::active_window::ActiveWindow;
+use qol_windowing::platform::linux::change_state::ChangeState;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask};
 use x11rb::rust_connection::RustConnection;
 use x11rb::NONE;
-
-const CHANGE_STATE: &[u8] = b"WM_CHANGE_STATE";
-const ICONIC_STATE: u32 = 3;
 
 pub(super) struct Desktop {
     conn: RustConnection,
@@ -51,8 +49,9 @@ impl Desktop {
     }
 
     pub(super) fn minimize(&self, window: u32) -> Result<(), String> {
-        let atom = self.atom(CHANGE_STATE)?;
-        self.ask_window_manager(minimize_message(window, atom))
+        ChangeState::Iconic
+            .request(&self.conn, self.root, window)
+            .map_err(|error| failed("minimize the window", error))
     }
 
     pub(super) fn pointer(&self) -> Result<(i32, i32), String> {
@@ -84,10 +83,6 @@ impl Desktop {
     }
 }
 
-fn minimize_message(window: u32, atom: u32) -> ClientMessageEvent {
-    ClientMessageEvent::new(32, window, atom, [ICONIC_STATE, 0, 0, 0, 0])
-}
-
 fn coordinate(value: i32) -> i16 {
     value.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
 }
@@ -98,17 +93,7 @@ fn failed(step: &str, error: impl Display) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{coordinate, minimize_message};
-
-    #[test]
-    fn a_minimize_request_names_the_window_and_the_iconic_state() {
-        let message = minimize_message(0x0d40_0001, 77);
-
-        assert_eq!(message.format, 32);
-        assert_eq!(message.window, 0x0d40_0001);
-        assert_eq!(message.type_, 77);
-        assert_eq!(message.data.as_data32(), [3, 0, 0, 0, 0]);
-    }
+    use super::coordinate;
 
     #[test]
     fn a_pointer_coordinate_stays_in_the_range_of_the_protocol() {

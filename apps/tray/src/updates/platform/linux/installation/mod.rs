@@ -15,7 +15,15 @@ pub(super) fn install(source: &Path, target: &Path, version: Option<&str>) -> Re
 }
 
 pub(super) fn verify(binary: &Path, version: Option<&str>) -> Result<()> {
-    verify_identity(binary, version)?;
+    verify_with(binary, version, verify_identity)
+}
+
+fn verify_with(
+    binary: &Path,
+    version: Option<&str>,
+    identity: impl FnOnce(&Path, Option<&str>) -> Result<()>,
+) -> Result<()> {
+    identity(binary, version)?;
     probe(binary, version, PROBE_TIMEOUT)
 }
 
