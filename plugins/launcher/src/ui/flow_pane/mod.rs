@@ -11,7 +11,7 @@ use gpui::*;
 use qol_gpui::kit::Chip;
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::{
-    Ground, StatusTone, TextStyle, LINE, RADIUS_CARD, SHADE_PICTURE, SPACE_CELL, SPACE_INSET,
+    lift, Ground, StatusTone, TextStyle, LINE, RADIUS_CARD, SHADE_PICTURE, SPACE_CELL, SPACE_INSET,
     SPACE_PAD, SPACE_STACK, SPACE_TIGHT,
 };
 use qol_gpui::HintLabel;
@@ -151,6 +151,7 @@ fn card(
     let pane = kit.grounds.pane;
     let ground = if lit { kit.grounds.band } else { pane };
     let glow = if lit { 1.0 } else { 0.0 };
+    let fill = kit.palette.lit_card(glow);
     let spec = &row.spec;
     let title = if spec.masked {
         clip::masked_text()
@@ -167,8 +168,9 @@ fn card(
         .items_center()
         .gap(px(SPACE_CELL))
         .rounded(px(RADIUS_CARD))
-        .bg(rgb(kit.palette.lit_card(glow)))
+        .bg(rgb(fill))
         .map(|frame| kit.raised(frame, 1.0 - glow))
+        .map(|frame| kit.pointable(frame, rgb(lift(fill, pane.ink))))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.state.scroll_list.selected = index;

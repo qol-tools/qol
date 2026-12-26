@@ -10,7 +10,9 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::TextStyle;
-use qol_gpui::theme::{runtime_theme, PickerSurfacePalette, SystemPalette, SPACE_GUTTER};
+use qol_gpui::theme::{
+    lift_rgba, runtime_theme, solid, PickerSurfacePalette, SystemPalette, SPACE_GUTTER,
+};
 #[cfg(debug_assertions)]
 use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
@@ -385,25 +387,21 @@ fn render_card(i: usize, win: &WindowInfo, context: &CardRenderContext<'_>) -> D
 }
 
 fn card_bg(el: Stateful<Div>, selected: bool, snap: &RenderSnap) -> Stateful<Div> {
-    let system = &snap.system;
-    if selected {
-        return if snap.transparent_bg {
-            el.bg(rgba(snap.palette.card_selected_rgba))
-        } else {
-            el.bg(rgb(snap.palette.card_selected_bg))
-        };
-    }
-    let base = el.border_1().border_color(rgb(system.border_subtle));
-    if snap.transparent_bg {
-        return base.bg(rgba(snap.palette.card_bg_rgba));
-    }
+    let palette = &snap.palette;
+    let fill = match (selected, snap.transparent_bg) {
+        (true, true) => palette.card_selected_rgba,
+        (true, false) => solid(palette.card_selected_bg),
+        (false, true) => palette.card_bg_rgba,
+        (false, false) => solid(palette.card_bg),
+    };
+    let el = el.bg(rgba(fill)).when(!selected, |el| {
+        el.border_1().border_color(rgb(snap.system.border_subtle))
+    });
     if !snap.visible {
-        return base.bg(rgb(snap.palette.card_bg));
+        return el;
     }
-    qol_gpui::kit::kit().pointable(
-        base.bg(rgb(snap.palette.card_bg)),
-        rgb(snap.palette.card_hover_bg),
-    )
+    let lifted = rgba(lift_rgba(fill, snap.system.text_primary));
+    qol_gpui::kit::kit().pointable(el, lifted)
 }
 
 fn render_preview(win: &WindowInfo, context: &CardRenderContext<'_>, metrics: &CardMetrics) -> Div {

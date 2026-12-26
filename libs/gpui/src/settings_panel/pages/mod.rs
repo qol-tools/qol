@@ -22,8 +22,9 @@ use crate::surface::SurfaceDismisser;
 
 use super::components::{
     qr_block, qr_heights, settings_busy_message, settings_destroy_label_group, settings_message,
-    settings_page, settings_tag, settings_tagged_label_group, settings_value_group, QrBlock,
-    RowGround, SettingsFeature, SettingsFeedback, SettingsTick, SettingsToggle,
+    settings_page, settings_row_pointable, settings_tag, settings_tagged_label_group,
+    settings_value_group, QrBlock, RowGround, SettingsFeature, SettingsFeedback, SettingsTick,
+    SettingsToggle,
 };
 use super::form_nav::plain_stroke;
 use super::{
@@ -800,7 +801,8 @@ impl PagesView {
         );
         let block = block.relative();
         if front {
-            block
+            let ground = RowGround::of(highlighted, true).rest(kit());
+            settings_row_pointable(block, ground, kit())
                 .id(("settings-pages-qr", index))
                 .on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)))
                 .child(deck::bounds_recorder(Rc::clone(&self.row_bounds), index))

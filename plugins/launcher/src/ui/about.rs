@@ -317,35 +317,40 @@ fn path_well(
     home: Option<&Path>,
     copied: bool,
     cx: &mut Context<LauncherView>,
-) -> Stateful<Div> {
-    let ground = qol_gpui::kit::kit().grounds.menu;
+) -> Div {
+    let kit = qol_gpui::kit::kit();
+    let ground = kit.grounds.menu;
     let label = spaced_path(&binary, home, WELL_CHARS);
-    well_block()
-        .id("launcher-app-path")
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.reveal_path(&binary, cx);
-        }))
-        .child(
-            well_frame(copied)
-                .when(copied, |well| {
-                    well.child(icon(Icon::Tick, TextStyle::Detail.spec().size, ground.ink))
-                        .child(
-                            div()
-                                .flex_grow()
-                                .text_color(rgb(ground.ink))
-                                .child("Copied path"),
-                        )
-                })
-                .when(!copied, |well| {
-                    well.child(div().flex_grow().min_w_0().line_clamp(1).child(label))
-                })
-                .child(icon(
-                    Icon::Reveal,
-                    TextStyle::Detail.spec().size,
-                    ground.soft,
-                )),
-        )
+    let lifted = if copied {
+        rgba(translucent(ground.ink, Alpha::Veil))
+    } else {
+        rgb(ground.lift)
+    };
+    well_block().child(
+        kit.pointable(well_frame(copied), lifted)
+            .id("launcher-app-path")
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.reveal_path(&binary, cx);
+            }))
+            .when(copied, |well| {
+                well.child(icon(Icon::Tick, TextStyle::Detail.spec().size, ground.ink))
+                    .child(
+                        div()
+                            .flex_grow()
+                            .text_color(rgb(ground.ink))
+                            .child("Copied path"),
+                    )
+            })
+            .when(!copied, |well| {
+                well.child(div().flex_grow().min_w_0().line_clamp(1).child(label))
+            })
+            .child(icon(
+                Icon::Reveal,
+                TextStyle::Detail.spec().size,
+                ground.soft,
+            )),
+    )
 }
 
 fn command_well(command: &str) -> Div {
@@ -374,7 +379,8 @@ fn line_block() -> Div {
 fn link(url: String, cx: &mut Context<LauncherView>) -> Stateful<Div> {
     let kit = qol_gpui::kit::kit();
     let ink = kit.grounds.menu.soft;
-    line_block()
+    kit.pointable(line_block(), rgb(kit.grounds.menu.lift))
+        .rounded(px(RADIUS_TIGHT))
         .id("launcher-app-website")
         .text_color(rgb(ink))
         .cursor_pointer()

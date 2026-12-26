@@ -37,10 +37,11 @@ use super::components::{
     one_line, paint_settings_selection, qr_code_display, rail_caption, rail_caption_height,
     rail_item_label, settings_accent_dot, settings_action_spinner, settings_action_word,
     settings_block_header, settings_destroy_label_group, settings_error_line,
-    settings_finder_empty, settings_page, settings_query_spinner, settings_selected_text,
-    settings_swatch, settings_tag, settings_tagged_label_group, settings_value_text, ChoiceArt,
-    RowGround, SettingsFeedback, SettingsGroupHeader, SettingsHintBar, SettingsQuestion,
-    SettingsRow, SettingsToggle, SettingsValueTone, SettingsWell, SliderFlavor,
+    settings_finder_empty, settings_page, settings_query_spinner, settings_rail_item,
+    settings_row_pointable, settings_selected_text, settings_swatch, settings_tag,
+    settings_tagged_label_group, settings_value_text, ChoiceArt, RowGround, SettingsFeedback,
+    SettingsGroupHeader, SettingsHintBar, SettingsQuestion, SettingsRow, SettingsToggle,
+    SettingsValueTone, SettingsWell, SliderFlavor,
 };
 use super::components::{
     settings_device_kind, settings_device_list, DeviceLight, SettingsDeviceEntry,
@@ -3671,10 +3672,6 @@ impl SettingsPanelView {
         self.paint_body_selection(row)
     }
 
-    fn paint_selection<E: Styled>(&self, row: E) -> E {
-        super::components::paint_rail_selection(row, self.kit, self.rail_source_level())
-    }
-
     fn paint_body_selection<E: Styled + ParentElement>(&self, row: E) -> E {
         paint_settings_selection(row, self.kit)
     }
@@ -4100,6 +4097,7 @@ impl SettingsPanelView {
             .id(("settings-gamepad", index))
             .h(px(super::PANEL_GAMEPAD_HEIGHT))
             .map(|card| settings_card(card, selected, self.kit))
+            .map(|card| settings_row_pointable(card, self.kit.grounds.pane, self.kit))
             .cursor(CursorStyle::PointingHand)
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if !event.standard_click() {
@@ -4138,7 +4136,7 @@ impl SettingsPanelView {
         } else {
             &self.kit.grounds.rail
         });
-        let mut item = div()
+        let item = div()
             .id(("settings-source", index))
             .when(quiet, |item| item.opacity(RAIL_SECTION_OPACITY))
             .relative()
@@ -4153,23 +4151,23 @@ impl SettingsPanelView {
             .child(crate::icon::mark(mark, super::PANEL_RAIL_MARK_SIZE, line))
             .child(rail_item_label(label, active, self.kit))
             .cursor(CursorStyle::PointingHand);
-        if active {
-            item = self.paint_selection(item);
-        }
-        item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            if !event.standard_click() {
-                return;
-            }
-            if this.raise_top_form_question(cx) {
+        let focused = self.rail_source_level();
+        settings_rail_item(item, active, focused, self.kit).on_click(cx.listener(
+            move |this, event: &ClickEvent, window, cx| {
+                if !event.standard_click() {
+                    return;
+                }
+                if this.raise_top_form_question(cx) {
+                    cx.notify();
+                    return;
+                }
+                this.forget_last_visit(cx);
+                this.select_source(index, cx);
+                this.move_rail(false, true);
+                this.descend_source_menu(window, cx);
                 cx.notify();
-                return;
-            }
-            this.forget_last_visit(cx);
-            this.select_source(index, cx);
-            this.move_rail(false, true);
-            this.descend_source_menu(window, cx);
-            cx.notify();
-        }))
+            },
+        ))
     }
 
     fn render_rail_plugin_caption(&self, live: bool, quiet: bool) -> impl IntoElement {
@@ -4280,7 +4278,8 @@ impl SettingsPanelView {
             .overflow_hidden()
             .px(px(qol_theme::SPACE_INSET))
             .py(px(qol_theme::SPACE_TIGHT))
-            .map(|card| settings_card(card, false, self.kit));
+            .map(|card| settings_card(card, false, self.kit))
+            .map(|card| settings_row_pointable(card, ground.rest(self.kit), self.kit));
         if index == self.level().selected {
             container = self.mark_selected(container, true);
         }
@@ -4320,10 +4319,10 @@ impl SettingsPanelView {
         )
     }
 
-    fn render_object_array(&self, index: usize, cx: &mut Context<Self>) -> Div {
+    fn render_object_array(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let row = &self.level_rows()[index];
         let RowControl::ObjectArray(_) = &row.control else {
-            return div();
+            return div().id(("settings-block", index));
         };
         self.render_block_frame(index, row, self.display_value(index), cx)
     }
@@ -4334,9 +4333,19 @@ impl SettingsPanelView {
         row: &Row,
         value: String,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let ground = RowGround::of(index == self.level().selected, self.body_has_focus());
         let mut container = div()
+            .id(("settings-block", index))
+            .cursor(CursorStyle::PointingHand)
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if !event.standard_click() {
+                    return;
+                }
+                this.level_mut().selected = index;
+                this.activate(window, cx);
+                cx.notify();
+            }))
             .flex()
             .flex_col()
             .flex_none()
@@ -4347,37 +4356,26 @@ impl SettingsPanelView {
             .overflow_hidden()
             .px(px(qol_theme::SPACE_INSET))
             .py(px(qol_theme::SPACE_TIGHT))
-            .map(|card| settings_card(card, false, self.kit));
+            .map(|card| settings_card(card, false, self.kit))
+            .map(|card| settings_row_pointable(card, ground.rest(self.kit), self.kit));
         if index == self.level().selected {
             container = self.mark_selected(container, true);
         }
-        container = container.child(
-            settings_block_header(
-                list_header_height(row),
-                settings_tagged_label_group(
-                    row.label.clone(),
-                    (!value.is_empty())
-                        .then(|| settings_tag(value, self.value_tone(index), ground, self.kit)),
-                    row.description.clone().map(Into::into),
-                    ground,
-                    self.kit,
-                ),
-                div(),
-                row_opens(&row.control),
+        container = container.child(settings_block_header(
+            list_header_height(row),
+            settings_tagged_label_group(
+                row.label.clone(),
+                (!value.is_empty())
+                    .then(|| settings_tag(value, self.value_tone(index), ground, self.kit)),
+                row.description.clone().map(Into::into),
                 ground,
                 self.kit,
-            )
-            .id(("settings-block-header", index))
-            .cursor(CursorStyle::PointingHand)
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if !event.standard_click() {
-                    return;
-                }
-                this.level_mut().selected = index;
-                this.activate(window, cx);
-                cx.notify();
-            })),
-        );
+            ),
+            div(),
+            row_opens(&row.control),
+            ground,
+            self.kit,
+        ));
         container.child(self.row_bounds_canvas(index))
     }
 }

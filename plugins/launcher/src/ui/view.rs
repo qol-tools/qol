@@ -10,7 +10,7 @@ use qol_gpui::text::shaped_width;
 use qol_gpui::text::{cased, TextStyled};
 use qol_gpui::text_edit::{self, TextField, TextFieldElement, CARET_WIDTH};
 use qol_gpui::theme::{
-    translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_THUMB,
+    lift, translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_THUMB,
     RADIUS_TIGHT, SPACE_CELL, SPACE_GUTTER, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_TIGHT,
     TEXT_BODY, TEXT_MICRO,
 };
@@ -251,7 +251,9 @@ fn mode_chip(
     cx: &mut Context<LauncherView>,
 ) -> Stateful<Div> {
     let (ink, key_ink) = chip_inks();
-    chip_frame(ink)
+    let kit = qol_gpui::kit::kit();
+    let lifted = rgba(translucent(kit.palette.accent, Alpha::Edge));
+    kit.pointable(chip_frame(ink), lifted)
         .id("launcher-search-mode")
         .cursor_pointer()
         .child(icon(
@@ -283,6 +285,7 @@ pub struct AppCard<'a> {
     pub summary: Option<&'a str>,
     pub art: Option<&'a Path>,
     pub chosen: bool,
+    pub clickable: bool,
     pub lit: f32,
     pub cue: f32,
     pub size: AppCardSize,
@@ -292,6 +295,7 @@ pub struct AppCard<'a> {
 pub fn app_card(card: AppCard<'_>) -> Div {
     let kit = qol_gpui::kit::kit();
     let pane = kit.grounds.pane;
+    let fill = kit.palette.lit_card(card.lit);
     let mine = card
         .feedback
         .filter(|feedback| feedback.is_about(card.name));
@@ -309,8 +313,11 @@ pub fn app_card(card: AppCard<'_>) -> Div {
         .items_center()
         .gap(px(SPACE_CELL))
         .rounded(px(RADIUS_CARD))
-        .bg(rgb(kit.palette.lit_card(card.lit)))
+        .bg(rgb(fill))
         .map(|frame| kit.raised(frame, 1.0 - card.lit))
+        .when(card.clickable, |frame| {
+            kit.pointable(frame, rgb(lift(fill, pane.ink)))
+        })
         .child(tile(
             card.name,
             card.art,

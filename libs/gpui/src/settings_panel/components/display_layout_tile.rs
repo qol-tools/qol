@@ -47,13 +47,17 @@ fn tile_ground(tile: &DisplayLayoutTile, kit: Kit) -> Ground {
 }
 
 pub fn display_layout_stage(kit: Kit, height: f32) -> gpui::Div {
-    div()
-        .relative()
-        .w_full()
-        .h(px(height))
-        .overflow_hidden()
-        .rounded(px(qol_theme::RADIUS_CARD))
-        .bg(rgb(kit.grounds.menu.bg))
+    let ground = kit.grounds.menu;
+    kit.pointable(
+        div()
+            .relative()
+            .w_full()
+            .h(px(height))
+            .overflow_hidden()
+            .rounded(px(qol_theme::RADIUS_CARD))
+            .bg(rgb(ground.bg)),
+        rgb(ground.lift),
+    )
 }
 
 pub fn display_layout_ghost(left: f32, top: f32, width: f32, height: f32, kit: Kit) -> gpui::Div {

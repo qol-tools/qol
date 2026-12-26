@@ -99,7 +99,7 @@ fn header(
                 .cursor(CursorStyle::OpenHand)
                 .when(!collapsed, |title| title.panel_drag_area())
                 .when(collapsed, |title| {
-                    title
+                    kit.pointable(title, rgb(kit.grounds.rail.lift))
                         .panel_drag_after(&view.drag_gesture)
                         .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                             if strip_click_activates(event, &this.drag_gesture.borrow()) {
@@ -272,10 +272,14 @@ fn agent_chip(
     cx: &mut Context<SessionsView>,
 ) -> impl IntoElement {
     let kit = qol_gpui::kit::kit();
+    let pane = kit.grounds.pane;
     let driver = session.id.clone();
-    kit.chip(
-        Chip::Count(session.driving.len(), SharedString::default()),
-        kit.grounds.pane,
+    kit.pointable(
+        kit.chip(
+            Chip::Count(session.driving.len(), SharedString::default()),
+            pane,
+        ),
+        rgba(pane.well_lift.packed()),
     )
     .id(("cycle-agents", index))
     .cursor(CursorStyle::PointingHand)

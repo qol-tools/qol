@@ -6,7 +6,7 @@ use qol_gpui::icon::{icon, Icon};
 use qol_gpui::keymap::Offer;
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::{
-    hues, translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_TIGHT, SHADE_RECESS,
+    hues, lift, translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_TIGHT, SHADE_RECESS,
     SPACE_CELL, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_STACK, SPACE_TIGHT,
 };
 use qol_gpui::Key;
@@ -97,6 +97,7 @@ pub fn file_card(
     let kit = qol_gpui::kit::kit();
     let pane = kit.grounds.pane;
     let index = card.index;
+    let fill = kit.palette.lit_card(card.lit);
     let label = path_label(
         card.path,
         home,
@@ -117,8 +118,11 @@ pub fn file_card(
         .justify_center()
         .gap(px(SPACE_SNUG))
         .rounded(px(RADIUS_CARD))
-        .bg(rgb(kit.palette.lit_card(card.lit)))
+        .bg(rgb(fill))
         .map(|frame| kit.raised(frame, 1.0 - card.lit))
+        .when(index.is_some(), |frame| {
+            kit.pointable(frame, rgb(lift(fill, pane.ink)))
+        })
         .child(
             div()
                 .flex()

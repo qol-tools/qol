@@ -154,12 +154,30 @@ pub fn paint_settings_selection<E: Styled>(row: E, kit: Kit) -> E {
         .bg(rgb(kit.grounds.band.bg))
 }
 
-pub fn paint_rail_selection<E: Styled>(row: E, kit: Kit, focused: bool) -> E {
-    row.bg(rgb(if focused {
-        kit.grounds.band.bg
-    } else {
-        qol_theme::band_rest_fill(kit.palette)
-    }))
+pub fn settings_row_pointable<E: InteractiveElement + Styled>(
+    row: E,
+    ground: Ground,
+    kit: Kit,
+) -> E {
+    kit.pointable(row.group(SETTINGS_ROW_GROUP), rgb(ground.lift))
+}
+
+pub fn settings_rail_item<E: InteractiveElement + Styled>(
+    item: E,
+    chosen: bool,
+    focused: bool,
+    kit: Kit,
+) -> E {
+    let rail = kit.grounds.rail;
+    let band = kit.grounds.band;
+    if !chosen {
+        return kit.pointable(item, rgb(rail.lift));
+    }
+    if focused {
+        return kit.pointable(item.bg(rgb(band.bg)), rgb(band.lift));
+    }
+    let rest = qol_theme::band_rest_fill(kit.palette);
+    kit.pointable(item.bg(rgb(rest)), rgb(qol_theme::lift(rest, rail.ink)))
 }
 
 fn paint_settings_attention<E: Styled + ParentElement>(row: E, kit: Kit) -> E {

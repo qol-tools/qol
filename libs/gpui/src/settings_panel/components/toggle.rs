@@ -13,11 +13,22 @@ pub struct SettingsToggle {
     active: bool,
     row: RowGround,
     kit: Kit,
+    pointable: bool,
 }
 
 impl SettingsToggle {
     pub fn new(active: bool, row: RowGround, kit: Kit) -> Self {
-        Self { active, row, kit }
+        Self {
+            active,
+            row,
+            kit,
+            pointable: false,
+        }
+    }
+
+    pub fn pointable(mut self) -> Self {
+        self.pointable = true;
+        self
     }
 }
 
@@ -32,6 +43,12 @@ impl RenderOnce for SettingsToggle {
                 rgba(ground.well.packed()),
                 hover.map(|hover| rgba(hover.well.packed())),
             )
+        };
+        let on = hover.unwrap_or(ground);
+        let lift = if self.active {
+            rgb(qol_theme::lift(on.mark, on.on_mark))
+        } else {
+            rgba(on.well_lift.packed())
         };
         let (knob, knob_hover) = if self.active {
             (rgb(ground.on_mark), hover.map(|hover| rgb(hover.on_mark)))
@@ -52,6 +69,7 @@ impl RenderOnce for SettingsToggle {
                 track,
                 track_hover,
             )
+            .when(self.pointable, |track| self.kit.pointable(track, lift))
             .child(ground_bg(
                 div()
                     .w(px(TOGGLE_TRACK_HEIGHT - 2.0 * qol_theme::SPACE_STACK))

@@ -1286,6 +1286,10 @@ pub const fn lift(bg: u32, ink: u32) -> u32 {
     mix_const(bg, ink, GROUND_LIFT_MIX)
 }
 
+pub const fn lift_rgba(bg: u32, ink: u32) -> u32 {
+    (lift(bg >> 8, ink) << 8) | (bg & 0xff)
+}
+
 fn mixed_ground(bg: u32, ink: u32, system: SystemPalette) -> Ground {
     let well = css_rgba_milli(ink, GROUND_WELL_ALPHA);
     Ground {
@@ -1435,7 +1439,6 @@ pub struct PickerSurfacePalette {
     pub header_bg: u32,
     pub header_border: u32,
     pub card_bg: u32,
-    pub card_hover_bg: u32,
     pub card_selected_bg: u32,
     pub card_selected_border: u32,
     pub card_bg_rgba: u32,
@@ -1458,24 +1461,18 @@ impl PickerSurfacePalette {
     pub fn themed(system: SystemPalette, card_override: Option<u32>, opacity: f32) -> Self {
         let card_bg = card_override.unwrap_or(system.surface_raised);
         let opacity = clamp_unit(opacity);
-        let (card_hover_bg, card_selected_bg, card_selected_border) = match card_override {
+        let (card_selected_bg, card_selected_border) = match card_override {
             Some(_) => (
-                lift(card_bg, system.text_primary),
                 mix_rgb(card_bg, system.text_primary, 0.13),
                 mix_rgb(card_bg, system.text_primary, 0.36),
             ),
-            None => (
-                lift(card_bg, system.text_primary),
-                band_fill(system),
-                band_fill(system),
-            ),
+            None => (band_fill(system), band_fill(system)),
         };
         Self {
             panel_bg: mix_rgb(card_bg, system.surface_canvas, 0.56),
             header_bg: mix_rgb(card_bg, system.surface_canvas, 0.35),
             header_border: mix_rgb(card_bg, system.text_primary, 0.08),
             card_bg,
-            card_hover_bg,
             card_selected_bg,
             card_selected_border,
             card_bg_rgba: rgba_from_rgb(card_bg, opacity),

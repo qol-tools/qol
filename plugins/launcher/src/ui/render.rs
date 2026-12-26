@@ -981,6 +981,7 @@ impl LauncherView {
                     summary,
                     art,
                     chosen: look.chosen,
+                    clickable: look.index.is_some(),
                     lit: look.lit,
                     cue: look.cue,
                     size,

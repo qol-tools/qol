@@ -248,7 +248,7 @@ fn read_only(
         };
         let crumb = crumb.child(label);
         children.push(match &on_crumb {
-            Some(on_crumb) => clickable_crumb(crumb, index, on_crumb.clone()),
+            Some(on_crumb) => clickable_crumb(crumb, index, on_crumb.clone(), kit),
             None => crumb.into_any_element(),
         });
     }
@@ -313,7 +313,8 @@ fn fold_mark(
             kit,
         )
     });
-    mark.id("folds")
+    pointable_crumb(mark, kit)
+        .id("folds")
         .cursor_pointer()
         .child(
             canvas(
@@ -383,8 +384,18 @@ fn fold_menu(
         })
 }
 
-fn clickable_crumb(crumb: Div, index: usize, on_crumb: CrumbClick) -> AnyElement {
-    crumb
+fn pointable_crumb(crumb: Div, kit: Kit) -> Div {
+    kit.pointable(
+        crumb
+            .mx(px(-qol_theme::SPACE_STACK))
+            .px(px(qol_theme::SPACE_STACK))
+            .rounded(px(qol_theme::RADIUS_TIGHT)),
+        rgb(kit.grounds.pane.lift),
+    )
+}
+
+fn clickable_crumb(crumb: Div, index: usize, on_crumb: CrumbClick, kit: Kit) -> AnyElement {
+    pointable_crumb(crumb, kit)
         .id(index)
         .cursor_pointer()
         .on_click(move |_, window, cx| {
