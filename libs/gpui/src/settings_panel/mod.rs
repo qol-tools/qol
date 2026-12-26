@@ -12,6 +12,7 @@ mod persistence;
 mod query_events;
 mod rows;
 mod scroll_memory;
+mod section_pointer;
 mod stream;
 mod view;
 

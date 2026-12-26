@@ -1,0 +1,128 @@
+use std::rc::Rc;
+
+use gpui::{
+    point, px, Modifiers, MouseExitEvent, Pixels, Point, SharedString, TestAppContext,
+    VisualTestContext,
+};
+
+use super::tests::{rows, source_section};
+use super::{SettingsPanelState, SettingsPanelView};
+use crate::settings_panel::{section_pointer, SettingsPanel, SettingsRuntime, SourceState};
+use crate::surface::SurfaceDismisser;
+
+const FIRST: &str = "section appearance";
+const SECOND: &str = "section testing";
+
+fn state() -> SettingsPanelState {
+    SettingsPanelState {
+        rows: rows(&[false, false, false, false]),
+        sections: vec![
+            source_section("Appearance", 0, vec![0]),
+            source_section("Testing", 0, vec![1, 2, 3]),
+        ],
+        sources: vec![SourceState {
+            plugin_id: "beta".to_string(),
+            values: serde_json::json!({}),
+            path: None,
+            runtime: SettingsRuntime::empty(),
+            daemon_port: None,
+            copy: Default::default(),
+            pages: None,
+            devices: None,
+        }],
+        query_states: Default::default(),
+        opening_answers: Default::default(),
+        height_cap: 800.0,
+        screen_aspect: 1.6,
+        min_size: gpui::size(px(400.0), px(300.0)),
+        width_room: 1200.0,
+    }
+}
+
+fn opened(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        SettingsPanelView::new(
+            SettingsPanel::single("beta".to_string(), String::new(), "beta".to_string()),
+            state(),
+            SurfaceDismisser::detached(),
+            Vec::new(),
+            Rc::new(|_, _, _| {}),
+            cx,
+        )
+    });
+    cx.update(|window, cx| view.read(cx).take_focus(window));
+    cx.run_until_parked();
+    cx
+}
+
+fn lit(cx: &mut VisualTestContext) -> Vec<SharedString> {
+    cx.update(|_, cx| section_pointer::lit_sections(cx))
+}
+
+fn header(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
+    cx.debug_bounds(selector)
+        .expect("the header is drawn")
+        .center()
+}
+
+fn below(at: Point<Pixels>) -> Point<Pixels> {
+    at + point(px(0.0), px(qol_theme::HEIGHT_BAND))
+}
+
+fn use_mouse_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    for at in [at + point(px(3.0), px(0.0)), at] {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+    }
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_section_under_the_mouse_is_lit_while_the_mouse_is_used(cx: &mut TestAppContext) {
+    let cx = opened(cx);
+    assert_eq!(lit(cx), ["appearance"], "the selected row's section");
+
+    let (first, second) = (header(cx, FIRST), header(cx, SECOND));
+    for (at, expected) in [
+        (second, ["testing"]),
+        (first, ["appearance"]),
+        (below(second), ["testing"]),
+        (below(first), ["appearance"]),
+    ] {
+        use_mouse_at(cx, at);
+        assert_eq!(lit(cx), expected, "{at:?}");
+    }
+}
+
+#[gpui::test]
+fn a_key_lights_the_selected_rows_section_again(cx: &mut TestAppContext) {
+    let cx = opened(cx);
+    let first = header(cx, FIRST);
+    use_mouse_at(cx, first);
+    assert_eq!(lit(cx), ["appearance"]);
+
+    cx.simulate_keystrokes("down");
+    assert_eq!(lit(cx), ["testing"], "the second row is selected");
+
+    cx.simulate_mouse_move(first, None, Modifiers::default());
+    assert_eq!(lit(cx), ["testing"], "one report is not a movement");
+    use_mouse_at(cx, first);
+    assert_eq!(lit(cx), ["appearance"]);
+}
+
+#[gpui::test]
+fn the_selected_rows_section_is_lit_once_the_mouse_is_over_none(cx: &mut TestAppContext) {
+    let cx = opened(cx);
+    let second = header(cx, SECOND);
+    use_mouse_at(cx, second);
+    use_mouse_at(cx, point(second.x, px(1.0)));
+    assert_eq!(lit(cx), ["appearance"], "over the window's top");
+
+    use_mouse_at(cx, second);
+    assert_eq!(lit(cx), ["testing"]);
+    cx.simulate_event(MouseExitEvent {
+        position: second,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
+    assert_eq!(lit(cx), ["appearance"], "out of the window");
+}

@@ -6,6 +6,8 @@ mod display_layout_card;
 mod entries_carry;
 mod list_card;
 mod placement_card;
+#[cfg(test)]
+mod section_tests;
 mod slider_flights;
 mod stored_values;
 mod structured_list_editor;
@@ -60,6 +62,7 @@ use super::rows::{
     ITEM_ROW_DANGER, ITEM_ROW_MEMBER,
 };
 use super::scroll_memory::ScrollMemory;
+use super::section_pointer;
 use super::{
     AttentionFeed, CustomPanelCallback, CustomPanelContext, CustomPanelFactory,
     CustomPanelInvalidator, CustomPanelNotifier, CustomPanelView, PanelSourceGroup,
@@ -2116,6 +2119,9 @@ impl SettingsPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if section_pointer::key_pressed(cx) {
+            cx.notify();
+        }
         if closes_window(&event.keystroke) {
             cx.stop_propagation();
             self.pending_toggle = None;
@@ -4218,7 +4224,7 @@ impl SettingsPanelView {
         }))
     }
 
-    fn render_rail_plugin_caption(&self, quiet: bool) -> impl IntoElement {
+    fn render_rail_plugin_caption(&self, live: bool, quiet: bool) -> impl IntoElement {
         let plugins = self.panel.installed_plugins.unwrap_or_else(|| {
             self.panel
                 .sources
@@ -4230,13 +4236,9 @@ impl SettingsPanelView {
             1 => "1 installed".to_string(),
             count => format!("{count} installed"),
         };
-        rail_caption(
-            "Plugins",
-            Some(SharedString::from(detail)),
-            self.rail_source_level() && !quiet,
-        )
-        .when(quiet, |caption| caption.opacity(RAIL_SECTION_OPACITY))
-        .id("settings-rail-plugin-caption")
+        rail_caption("Plugins", Some(SharedString::from(detail)), live && !quiet)
+            .when(quiet, |caption| caption.opacity(RAIL_SECTION_OPACITY))
+            .id("settings-rail-plugin-caption")
     }
 
     fn rail_item_dot_spacer(&self, dot: Option<Div>) -> AnyElement {
@@ -4454,6 +4456,7 @@ impl Render for SettingsPanelView {
         #[cfg(debug_assertions)]
         let build_started = std::time::Instant::now();
         self.kit = crate::kit::kit();
+        section_pointer::begin_frame(cx);
         let active = window.is_window_active();
         let was_active = self
             .poll_visible
@@ -4497,20 +4500,20 @@ impl Render for SettingsPanelView {
                 (Some(active), Some(group)) => *group != active,
                 _ => false,
             };
-            let mut rail = vec![rail_caption(
-                "Core",
-                self.panel.version.clone(),
-                self.rail_source_level() && !quiet(0),
-            )
-            .when(quiet(0), |caption| caption.opacity(RAIL_SECTION_OPACITY))
-            .id("settings-rail-core-caption")
-            .into_any_element()];
+            let live = self.rail_source_level() && !section_pointer::points_at_a_section(cx);
+            let mut rail =
+                vec![
+                    rail_caption("Core", self.panel.version.clone(), live && !quiet(0))
+                        .when(quiet(0), |caption| caption.opacity(RAIL_SECTION_OPACITY))
+                        .id("settings-rail-core-caption")
+                        .into_any_element(),
+                ];
             let mut rail_dots = vec![self.rail_caption_dot_spacer()];
             let separators = rail_group_breaks(&groups);
             for index in 0..self.sources.len() {
                 if separators.contains(&index) {
                     rail.push(
-                        self.render_rail_plugin_caption(quiet(index))
+                        self.render_rail_plugin_caption(live, quiet(index))
                             .into_any_element(),
                     );
                     rail_dots.push(self.rail_caption_dot_spacer());
@@ -4587,6 +4590,7 @@ impl Render for SettingsPanelView {
             })
             .child(self.render_hint_bar(cx))
             .child(self.resize_canvas())
+            .child(section_pointer::watch(cx.entity_id()))
             .when_some(self.pending_toggle.as_ref(), |root, pending| {
                 root.child(pending.prompt.render(self.kit, |answer| {
                     cx.listener(move |this, event: &ClickEvent, _, cx| {
