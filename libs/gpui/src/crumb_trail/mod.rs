@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     anchored, canvas, deferred, div, font, px, relative, rgb, rgba, AnyElement, App, Bounds, Div,
-    ElementId, MouseButton, Pixels, Rgba, SharedString, Window,
+    ElementId, MouseButton, Pixels, Rgba, SharedString, Stateful, Window,
 };
 use qol_theme::{translucent, Alpha, TextStyle};
 
@@ -246,11 +246,13 @@ fn read_only(
                 .max_w(px(CRUMB_MAX_WIDTH))
                 .text_color(faint)
         };
-        let crumb = crumb.child(label);
-        children.push(match &on_crumb {
-            Some(on_crumb) => clickable_crumb(crumb, index, on_crumb.clone(), kit),
-            None => crumb.into_any_element(),
-        });
+        let crumb = match &on_crumb {
+            Some(on_crumb) => crumb
+                .relative()
+                .child(crumb_target(index, on_crumb.clone(), kit)),
+            None => crumb,
+        };
+        children.push(crumb.child(label).into_any_element());
     }
     let trail = kit.crumb_row().children(children);
     if on_crumb.is_none() && on_edit.is_none() {
@@ -279,16 +281,15 @@ fn fold_mark(
     let mark = div()
         .relative()
         .flex_none()
-        .text_color(rgb(kit.grounds.pane.faint))
-        .child("…");
+        .text_color(rgb(kit.grounds.pane.faint));
     let (Some(Folds { open, on_toggle }), Some(on_crumb)) = (folds, on_crumb) else {
-        return mark.into_any_element();
+        return mark.child("…").into_any_element();
     };
     if hidden.is_empty() {
         if open {
             window.defer(cx, move |window, cx| on_toggle(false, window, cx));
         }
-        return mark.into_any_element();
+        return mark.child("…").into_any_element();
     }
     let scroll = window.use_keyed_state(
         ElementId::NamedChild(Box::new(id.clone()), "folds".into()),
@@ -313,9 +314,15 @@ fn fold_mark(
             kit,
         )
     });
-    pointable_crumb(mark, kit)
-        .id("folds")
-        .cursor_pointer()
+    let press = crumb_ground("folds", kit).on_click(move |_, window, cx| {
+        cx.stop_propagation();
+        if !open {
+            reset.read(cx).rewind();
+        }
+        toggle(!open, window, cx);
+    });
+    mark.child(press)
+        .child("…")
         .child(
             canvas(
                 move |bounds, _, _| measured.set(Some(bounds)),
@@ -324,13 +331,6 @@ fn fold_mark(
             .absolute()
             .inset_0(),
         )
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            if !open {
-                reset.read(cx).rewind();
-            }
-            toggle(!open, window, cx);
-        })
         .when_some(menu, |mark, menu| {
             mark.child(
                 div()
@@ -384,25 +384,26 @@ fn fold_menu(
         })
 }
 
-fn pointable_crumb(crumb: Div, kit: Kit) -> Div {
+fn crumb_ground(id: impl Into<ElementId>, kit: Kit) -> Stateful<Div> {
     kit.pointable(
-        crumb
-            .mx(px(-qol_theme::SPACE_STACK))
-            .px(px(qol_theme::SPACE_STACK))
-            .rounded(px(qol_theme::RADIUS_TIGHT)),
+        div()
+            .id(id)
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-qol_theme::SPACE_STACK))
+            .right(px(-qol_theme::SPACE_STACK))
+            .rounded(px(qol_theme::RADIUS_TIGHT))
+            .cursor_pointer(),
         rgb(kit.grounds.pane.lift),
     )
 }
 
-fn clickable_crumb(crumb: Div, index: usize, on_crumb: CrumbClick, kit: Kit) -> AnyElement {
-    pointable_crumb(crumb, kit)
-        .id(index)
-        .cursor_pointer()
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            on_crumb(index, window, cx);
-        })
-        .into_any_element()
+fn crumb_target(index: usize, on_crumb: CrumbClick, kit: Kit) -> Stateful<Div> {
+    crumb_ground(index, kit).on_click(move |_, window, cx| {
+        cx.stop_propagation();
+        on_crumb(index, window, cx);
+    })
 }
 
 fn menu_list() -> Div {
@@ -569,11 +570,12 @@ mod tests {
     use std::rc::Rc;
 
     use gpui::prelude::*;
-    use gpui::{div, Context, TestAppContext, Window};
-    use qol_theme::{ThemeMode, LIGHT_SYSTEM};
+    use gpui::{div, point, px, Context, Modifiers, TestAppContext, Window};
+    use qol_theme::{TextStyle, ThemeMode, LIGHT_SYSTEM};
 
     use super::{fold, CrumbTrail};
     use crate::kit::Kit;
+    use crate::text::laid_out_width;
 
     struct OpenFolds {
         fit: f32,
@@ -604,6 +606,43 @@ mod tests {
             cx.add_window_view(|_, _| OpenFolds { fit, closed: seen });
             assert_eq!(closed.get(), closes, "fit {fit}");
         }
+    }
+
+    struct Band {
+        picked: Rc<Cell<Option<usize>>>,
+    }
+
+    impl Render for Band {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let picked = self.picked.clone();
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .w(px(600.0))
+                .child(
+                    CrumbTrail::new("trail", LABELS, Kit::new(ThemeMode::Light, LIGHT_SYSTEM))
+                        .on_crumb(move |index, _, _| picked.set(Some(index))),
+                )
+        }
+    }
+
+    const LABELS: [&str; 2] = ["qol settings", "notifications"];
+
+    #[gpui::test]
+    fn the_last_crumb_keeps_its_whole_word(cx: &mut TestAppContext) {
+        let picked = Rc::new(Cell::new(None));
+        let seen = picked.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Band { picked: seen });
+        let width = cx.update(|window, _| {
+            LABELS
+                .iter()
+                .map(|label| laid_out_width(window, label, TextStyle::Heading))
+                .sum::<f32>()
+        });
+        cx.simulate_click(point(px(width), px(10.0)), Modifiers::none());
+        assert_eq!(picked.get(), Some(1));
     }
 
     #[test]
