@@ -1,14 +1,12 @@
 use crate::text::TextStyled;
 use gpui::prelude::*;
-use gpui::{div, px, rgb, rgba, AnyElement, App, Hsla, RenderOnce, SharedString, Window};
+use gpui::{div, px, rgb, rgba, AnyElement, App, RenderOnce, SharedString, Window};
 use qol_theme::TextStyle;
 
 use crate::kit::Kit;
-use crate::text_edit::{CaretStyle, TextField, TextFieldElement};
+use crate::text_edit::{TextField, TextFieldElement};
 
-use super::{
-    ground_bg, ground_text, selection_colors, RowGround, FIELD_MAX_WIDTH, TEXT_FIELD_MIN_WIDTH,
-};
+use super::{ground_bg, ground_text, RowGround, FIELD_MAX_WIDTH, TEXT_FIELD_MIN_WIDTH};
 
 fn editable_element(
     field: &TextField,
@@ -19,26 +17,12 @@ fn editable_element(
     hint: Option<SharedString>,
 ) -> AnyElement {
     let ground = row.rest(kit);
-    let (selection, selected_ink) = selection_colors(kit);
-    let element = TextFieldElement::new(field, visible, advance);
+    let element = TextFieldElement::new(field, visible, advance).on(ground);
     let element = match hint {
-        Some(hint) => element.placeholder(
-            hint,
-            Hsla::from(rgb(ground.faint)).opacity(qol_theme::OPACITY_REST),
-        ),
+        Some(hint) => element.placeholder(hint),
         None => element,
     };
-    element
-        .selection(rgb(selection).into(), Some(rgb(selected_ink).into()))
-        .caret(CaretStyle {
-            color: rgb(ground.ink).into(),
-            width: 2.0,
-            height: 16.0,
-            top: 1.0,
-            radius: 1.0,
-        })
-        .render()
-        .into_any_element()
+    element.render().into_any_element()
 }
 
 #[derive(IntoElement)]

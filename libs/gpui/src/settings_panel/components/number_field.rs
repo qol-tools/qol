@@ -49,8 +49,6 @@ impl NumberCue {
     };
 }
 
-const CARET_WIDTH: f32 = 2.0;
-const CARET_HEIGHT: f32 = 18.0;
 const LEVEL_LOUD_FROM: f32 = 0.7;
 const LEVEL_PEAK_FROM: f32 = 0.9;
 const BOLT: f32 = 18.0;
@@ -185,9 +183,9 @@ fn number_value(
         )
         .when(caret, |digits| {
             digits.child(ground_bg(
-                div().flex_none().w(px(CARET_WIDTH)).h(px(CARET_HEIGHT)),
-                rgb(ground.ink),
-                hover.map(|hover| rgb(hover.ink)),
+                crate::text_edit::caret_bar().flex_none(),
+                rgb(ground.cursor()),
+                hover.map(|hover| rgb(hover.cursor())),
             ))
         });
     let faint = |style: TextStyle| {

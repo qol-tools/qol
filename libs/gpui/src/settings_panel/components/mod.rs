@@ -120,12 +120,8 @@ fn ground_text<E: InteractiveElement + Styled>(element: E, rest: Rgba, hover: Op
     }
 }
 
-fn selection_colors(kit: Kit) -> (u32, u32) {
-    (kit.grounds.band.bg, kit.grounds.pane.ink)
-}
-
 pub fn settings_selected_text(text: gpui::Div, kit: Kit) -> gpui::Div {
-    let (bg, ink) = selection_colors(kit);
+    let (bg, ink) = kit.grounds.selected_text(kit.grounds.pane);
     text.bg(rgb(bg)).text_color(rgb(ink))
 }
 
@@ -514,7 +510,7 @@ pub fn settings_card<E: Styled + ParentElement>(card: E, selected: bool, kit: Ki
 }
 
 pub fn floating_card<E: Styled>(card: E, kit: Kit) -> E {
-    card.shadow(crate::kit::float_shadow(kit.grounds.pane.ink))
+    kit.lifted(card)
 }
 
 pub fn rail_scrim_layer(kit: Kit) -> gpui::Div {

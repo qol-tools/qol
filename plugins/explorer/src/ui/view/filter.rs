@@ -1,11 +1,10 @@
 use gpui::{div, px, rgb, rgba, AnyElement, IntoElement, ParentElement, Styled, Window};
 use qol_gpui::kit::kit;
 use qol_gpui::text::{laid_out_width, TextStyled};
-use qol_gpui::text_edit::{visible_char_count, CaretStyle, TextField, TextFieldElement};
+use qol_gpui::text_edit::{visible_char_count, TextField, TextFieldElement, CARET_WIDTH};
 use qol_gpui::theme::{TextStyle, HEIGHT_CONTROL, RADIUS_CONTROL, SPACE_CELL};
 
 pub(super) const WIDTH: f32 = 200.0;
-const CARET_WIDTH: f32 = 2.0;
 const STYLE: TextStyle = TextStyle::ListName;
 
 pub(super) fn render(
@@ -20,15 +19,8 @@ pub(super) fn render(
     let text = TextFieldElement::new(field, visible, advance)
         .with_marks()
         .measure(|shown| laid_out_width(window, shown, STYLE))
-        .selection(rgb(kit.grounds.band.bg).into(), Some(rgb(pane.ink).into()))
-        .caret(CaretStyle {
-            color: rgb(pane.ink).into(),
-            width: CARET_WIDTH,
-            height: 16.0,
-            top: 1.0,
-            radius: 1.0,
-        })
-        .placeholder(placeholder, rgb(pane.faint).into())
+        .on(pane)
+        .placeholder(placeholder)
         .render();
     let shell = div()
         .flex_none()

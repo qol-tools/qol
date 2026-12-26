@@ -1,7 +1,8 @@
 use std::ops::Range;
 
 use gpui::prelude::*;
-use gpui::{div, px, Div, HighlightStyle, Hsla, SharedString, StyledText};
+use gpui::{div, px, rgb, rgba, Div, HighlightStyle, Hsla, SharedString, StyledText};
+use qol_theme::{translucent, Alpha, Ground};
 
 use super::{word_end_after, word_start_before, Span};
 
@@ -28,14 +29,15 @@ pub(super) struct Snapshot {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CaretStyle {
-    pub color: Hsla,
-    pub width: f32,
-    pub height: f32,
-    pub top: f32,
-    pub radius: f32,
+struct Caret {
+    color: Hsla,
+    height: f32,
+    top: f32,
 }
 
+pub const CARET_WIDTH: f32 = 2.0;
+const CARET_HEIGHT: f32 = 16.0;
+const CARET_TOP: f32 = 1.0;
 const FIT_SLACK: f32 = 0.5;
 
 type Measure<'a> = Box<dyn FnMut(&str) -> f32 + 'a>;
@@ -48,8 +50,10 @@ pub struct TextFieldElement<'a> {
     marks: bool,
     measure: Option<Measure<'a>>,
     selection: Option<(Hsla, Option<Hsla>)>,
-    caret: Option<CaretStyle>,
-    placeholder: Option<(SharedString, Hsla)>,
+    caret: Option<Caret>,
+    focused: bool,
+    placeholder: Option<SharedString>,
+    hint: Option<Hsla>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -106,14 +110,19 @@ fn char_to_byte(text: &str, char_idx: usize) -> usize {
         .unwrap_or(text.len())
 }
 
-fn caret_element(caret: CaretStyle, x: f32) -> Div {
+pub(crate) fn caret_bar() -> Div {
     div()
+        .w(px(CARET_WIDTH))
+        .h(px(CARET_HEIGHT))
+        .rounded(px(CARET_WIDTH / 2.0))
+}
+
+fn caret_element(caret: Caret, x: f32) -> Div {
+    caret_bar()
         .absolute()
-        .left(px((x - caret.width / 2.0).max(0.0)))
+        .left(px((x - CARET_WIDTH / 2.0).max(0.0)))
         .top(px(caret.top))
-        .w(px(caret.width))
         .h(px(caret.height))
-        .rounded(px(caret.radius))
         .bg(caret.color)
 }
 
@@ -460,7 +469,9 @@ impl<'a> TextFieldElement<'a> {
             measure: None,
             selection: None,
             caret: None,
+            focused: true,
             placeholder: None,
+            hint: None,
         }
     }
 
@@ -481,18 +492,39 @@ impl<'a> TextFieldElement<'a> {
         self
     }
 
-    pub fn selection(mut self, background: Hsla, foreground: Option<Hsla>) -> Self {
-        self.selection = Some((background, foreground));
+    pub fn on(mut self, ground: Ground) -> Self {
+        let (fill, ink) = crate::kit::kit().grounds.selected_text(ground);
+        self.selection = Some((rgb(fill).into(), Some(rgb(ink).into())));
+        self.caret = Some(Caret {
+            color: rgb(ground.cursor()).into(),
+            height: CARET_HEIGHT,
+            top: CARET_TOP,
+        });
+        self.hint = Some(rgb(ground.faint).into());
         self
     }
 
-    pub fn caret(mut self, caret: CaretStyle) -> Self {
-        self.caret = Some(caret);
+    pub fn on_picture(mut self, ink: u32, line_height: f32) -> Self {
+        let accent = crate::kit::kit().palette.accent;
+        self.selection = Some((
+            rgba(translucent(accent, Alpha::Wash)).into(),
+            Some(rgb(ink).into()),
+        ));
+        self.caret = Some(Caret {
+            color: rgb(accent).into(),
+            height: line_height,
+            top: 0.0,
+        });
         self
     }
 
-    pub fn placeholder(mut self, text: impl Into<SharedString>, color: Hsla) -> Self {
-        self.placeholder = Some((text.into(), color));
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
+
+    pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
+        self.placeholder = Some(text.into());
         self
     }
 
@@ -528,11 +560,16 @@ impl<'a> TextFieldElement<'a> {
     }
 
     pub fn render(mut self) -> Div {
-        let caret = self.caret.filter(|_| self.field.selected_range().is_none());
+        let caret = self
+            .caret
+            .filter(|_| self.focused && self.field.selected_range().is_none());
         if self.field.is_empty() {
             let mut row = div().relative();
-            if let Some((placeholder, color)) = self.placeholder {
-                row = row.text_color(color).child(placeholder);
+            if let Some(hint) = self.hint {
+                row = row.text_color(hint);
+            }
+            if let Some(placeholder) = self.placeholder {
+                row = row.child(placeholder);
             }
             if let Some(caret) = caret {
                 row = row.child(caret_element(caret, 0.0));

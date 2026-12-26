@@ -14,13 +14,13 @@ pub use model::TrailItem;
 const PAD_X: f32 = 14.0;
 const DOT_SIZE: f32 = 11.0;
 const DOT_LIT_SIZE: f32 = 14.0;
-const GLOW_PAD: f32 = 4.0;
+const GLOW_PAD: f32 = qol_theme::SPACE_TIGHT;
 const HEAD_SIZE: f32 = 7.0;
 const LINE_WIDTH: f32 = 1.5;
 const LINE_CX: f32 = PAD_X + 6.0;
 const TEXT_LEFT: f32 = PAD_X + 24.0;
-const META_GAP: f32 = 8.0;
-const META_BODY_GAP: f32 = 2.0;
+const META_GAP: f32 = qol_theme::SPACE_INSET;
+const META_BODY_GAP: f32 = qol_theme::SPACE_STACK;
 
 #[derive(IntoElement)]
 pub struct Trail {

@@ -4,12 +4,6 @@ use qol_gpui::theme::{translucent, Alpha, TextStyle, RADIUS_TIGHT, SPACE_SNUG};
 
 pub const HEIGHT: f32 = 20.0;
 pub const PAD: f32 = SPACE_SNUG;
-pub const WHAT: u32 = 0xd4a57c;
-pub const FACT: u32 = 0x86b0de;
-pub const LAW: u32 = 0xa9c48a;
-pub const USE: u32 = 0x7cc4b8;
-pub const DIM: u32 = 0x9a978f;
-pub const NEG: u32 = 0xe0897d;
 
 pub fn tag(text: impl Into<SharedString>, hue: u32, alpha: Alpha, ink: u32) -> Div {
     div()

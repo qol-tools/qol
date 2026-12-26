@@ -1,5 +1,7 @@
+mod blends;
 pub mod css;
 pub mod depth;
+pub mod hues;
 pub mod marks;
 pub mod motion;
 pub mod quiet;
@@ -10,7 +12,8 @@ pub mod toast;
 pub use depth::{
     clear, solid, translucent, Alpha, Shadow, ShadowLayer, FOCUS_RING_EDGE, FOCUS_RING_HALO,
     LEVEL_LIT_MILLI, LINE, OPACITY_DISABLED, OPACITY_FILL, OPACITY_FILL_HELD, OPACITY_REST,
-    SHADE_PICTURE, SHADE_WELL, SHADOW_FLOAT, SHADOW_RAISED, STATUS_DOT, STATUS_DOT_HALO,
+    SHADE_PICTURE, SHADE_RECESS, SHADE_WELL, SHADOW_FLOAT, SHADOW_RAISED, STATUS_DOT,
+    STATUS_DOT_HALO,
 };
 pub use marks::Mark;
 pub use motion::{message_stay, stored_message_stay};

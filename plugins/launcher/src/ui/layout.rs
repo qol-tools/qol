@@ -1,20 +1,21 @@
 use crate::discovery::search::SearchMode;
+use qol_gpui::theme::{SPACE_INSET, SPACE_PAD, SPACE_SNUG};
 
 pub const MAX_VISIBLE: usize = 8;
 pub const FILES_VISIBLE: usize = 5;
 pub const HEADER_HEIGHT: f32 = 52.0;
 pub const FLOW_ROW_HEIGHT: f32 = 44.0;
-pub const LIST_PAD_Y: f32 = 6.0;
+pub const LIST_PAD_Y: f32 = SPACE_SNUG;
 pub const APP_CARD_MIN: f32 = 60.0;
 pub const APP_CARD_MAX: f32 = 70.0;
-pub const APP_GAP: f32 = 8.0;
+pub const APP_GAP: f32 = SPACE_INSET;
 pub const APP_PANEL_WIDTH: f32 = 320.0;
 pub const FILE_CARD_MAX: f32 = 105.0;
-pub const FILE_GAP: f32 = 6.0;
-pub const FILE_INSET: f32 = 8.0;
+pub const FILE_GAP: f32 = SPACE_SNUG;
+pub const FILE_INSET: f32 = SPACE_INSET;
 pub const PANEL_WIDTH: f32 = 212.0;
 pub const FILES_PANEL_MIN: f32 = 212.0;
-pub const PANEL_GAP: f32 = 16.0;
+pub const PANEL_GAP: f32 = SPACE_PAD;
 pub const FLOW_WIDTH: f32 = 580.0;
 pub const WINDOW_WIDTH: f32 = 840.0;
 pub const DETAIL_HEIGHT: f32 = 380.0;

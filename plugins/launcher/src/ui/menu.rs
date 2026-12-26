@@ -1,4 +1,3 @@
-use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use super::layout::HEADER_HEIGHT;
@@ -11,6 +10,7 @@ use qol_gpui::theme::TextStyle;
 use qol_gpui::Key;
 
 const HELP_ROW_HEIGHT: f32 = 17.0;
+const OPTIONS_WIDTH: f32 = 280.0;
 type HelpRows = &'static [(&'static str, &'static [Key])];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,16 +258,15 @@ impl LauncherView {
     pub(super) fn menu_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let kit = qol_gpui::kit::kit();
         let kind = self.menu_kind.expect("menu overlay requires an open menu");
-        let frame = div()
-            .id("launcher-menu")
-            .absolute()
-            .h(px(self.menu_height()));
         let (frame, ground) = if kind == MenuKind::Help {
             (
-                frame
+                div()
+                    .absolute()
                     .top(px(HEADER_HEIGHT))
                     .left_0()
                     .right_0()
+                    .py(px(qol_gpui::theme::SPACE_TIGHT))
+                    .px(px(qol_gpui::theme::SPACE_PAD))
                     .border_b(px(qol_gpui::theme::LINE))
                     .border_color(rgba(kit.washes.hairline.packed()))
                     .bg(super::view::bg_color()),
@@ -275,26 +274,19 @@ impl LauncherView {
             )
         } else {
             (
-                frame
-                    .top(px(HEADER_HEIGHT + 4.0))
-                    .right(px(8.0))
-                    .w(px(280.0))
-                    .border(px(qol_gpui::theme::LINE))
-                    .border_color(rgba(kit.washes.hairline_strong.packed()))
-                    .bg(rgb(kit.palette.surface_raised))
-                    .shadow(qol_gpui::kit::float_shadow(kit.washes.cast.rgb)),
+                kit.menu(OPTIONS_WIDTH)
+                    .absolute()
+                    .top(px(HEADER_HEIGHT + qol_gpui::theme::SPACE_TIGHT))
+                    .right(px(qol_gpui::theme::SPACE_INSET)),
                 kit.grounds.menu,
             )
         };
+        let frame = frame.id("launcher-menu").h(px(self.menu_height()));
         let items = self.menu_items(kind, cx);
         let children = items.len();
         let panel = div()
             .id("launcher-menu-scroll")
             .size_full()
-            .p(px(qol_gpui::theme::SPACE_TIGHT))
-            .when(kind == MenuKind::Help, |panel| {
-                panel.px(px(qol_gpui::theme::SPACE_PAD))
-            })
             .track_scroll(&self.menu_scroll)
             .overflow_y_scroll()
             .flex()
@@ -434,23 +426,17 @@ fn option_row(
     } else {
         kit.key_name(action.shortcut(), ink).into_any_element()
     };
-    let row = div()
-        .id(SharedString::from(format!("launcher-option-{action:?}")))
-        .h(px(qol_gpui::theme::HEIGHT_INLINE))
-        .px(px(qol_gpui::theme::SPACE_INSET))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(qol_gpui::theme::SPACE_SNUG))
-        .cursor_pointer()
-        .text_color(rgb(kit.palette.text_primary))
-        .text(TextStyle::ListName)
-        .child(div().flex_1().min_w_0().child(action.label()))
-        .child(mark)
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.activate_option(action, cx);
-        }));
-    kit.highlight(row, selected)
+    kit.menu_row(
+        SharedString::from(format!("launcher-option-{action:?}")),
+        action.label(),
+        None,
+        selected,
+    )
+    .cursor_pointer()
+    .child(mark)
+    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        this.activate_option(action, cx);
+    }))
 }
 
 #[cfg(test)]

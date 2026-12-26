@@ -2,7 +2,7 @@ use qol_gpui::theme::{TextStyle, RADIUS_CONTROL, RADIUS_TIGHT, TEXT_BODY};
 
 const DISPLAY_FROM: f32 = 18.0;
 const NAME_LINE: f32 = 1.2;
-const SUMMARY_GAP: f32 = 6.0;
+const SUMMARY_GAP: f32 = qol_gpui::theme::SPACE_SNUG;
 const SUMMARY_LINE: f32 = 16.0;
 const CARD_AIR: f32 = 22.0;
 

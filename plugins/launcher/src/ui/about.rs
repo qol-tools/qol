@@ -5,8 +5,8 @@ use gpui::*;
 use qol_gpui::icon::{icon, Icon};
 use qol_gpui::text::{shaped_width, wrapped_line_count, TextStyled};
 use qol_gpui::theme::{
-    translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_TIGHT,
-    SPACE_INSET, SPACE_SNUG, SPACE_STACK, SPACE_TIGHT, TEXT_MICRO,
+    hues, translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_TIGHT,
+    SHADE_PICTURE, SHADE_WELL, SPACE_INSET, SPACE_SNUG, SPACE_STACK, SPACE_TIGHT, TEXT_MICRO,
 };
 
 use super::files::spaced_path;
@@ -16,25 +16,23 @@ use super::view::{tile, TileInk};
 use super::LauncherView;
 use crate::discovery::details::{date_label, AppAbout};
 
-pub(super) const BAND_SHADE_ALPHA: Alpha = Alpha::Halo;
-const WELL_SHADE_ALPHA: Alpha = Alpha::Wash;
 const WELL_LINE_ALPHA: Alpha = Alpha::Wash;
 const DONE_ALPHA: Alpha = Alpha::Edge;
 const TAG_ALPHA: Alpha = Alpha::Edge;
 pub(super) const HEAD_HEIGHT: f32 = 60.0;
 pub(super) const HEAD_TILE: f32 = 44.0;
 const HEAD_ICON: f32 = 36.0;
-const BAND_AIR: f32 = 6.0;
+const BAND_AIR: f32 = SPACE_SNUG;
 pub(super) const BAND_INSET: f32 = SPACE_SNUG + SPACE_INSET;
 const WELL_BLOCK: f32 = 24.0;
 const WELL_HEIGHT: f32 = 22.0;
 const WELL_CHARS: usize = 42;
 const TAGS_TOP: f32 = 2.0;
 const TAGS_BOTTOM: f32 = 4.0;
-const SECTION_AIR: f32 = 8.0;
+const SECTION_AIR: f32 = SPACE_INSET;
 const DESCRIPTION_LINE: f32 = TextStyle::Detail.spec().size * TextStyle::Detail.spec().line_height;
 const DESCRIPTION_LINES: usize = 8;
-const DESCRIPTION_AIR: f32 = 4.0;
+const DESCRIPTION_AIR: f32 = SPACE_TIGHT;
 const RULE_BLOCK: f32 = 9.0;
 pub(super) const LINE_BLOCK: f32 = 22.0;
 const INNER_WIDTH: f32 = APP_PANEL_WIDTH - 2.0 * SPACE_SNUG - 2.0 * SPACE_INSET;
@@ -223,7 +221,7 @@ fn head(about: &About<'_>) -> (Div, f32) {
         .flex()
         .flex_col()
         .gap(px(SPACE_STACK))
-        .bg(rgba(translucent(0x000000, BAND_SHADE_ALPHA)))
+        .bg(rgba(SHADE_PICTURE))
         .child(
             div()
                 .flex_none()
@@ -297,7 +295,7 @@ fn well_frame(done: bool) -> Div {
         .bg(rgba(if done {
             translucent(ground.ink, DONE_ALPHA)
         } else {
-            translucent(0x000000, WELL_SHADE_ALPHA)
+            SHADE_WELL
         }))
         .border_b(px(LINE))
         .border_color(rgba(translucent(ground.ink, WELL_LINE_ALPHA)))
@@ -390,21 +388,29 @@ fn link(url: String, cx: &mut Context<LauncherView>) -> Stateful<Div> {
 fn tag_list(facts: &AppAbout) -> Vec<(String, u32)> {
     let package = facts.package.as_ref();
     [
-        facts.kind.clone().map(|kind| (kind, tags::WHAT)),
-        package.map(|package| (package.name.clone(), tags::WHAT)),
+        facts.kind.clone().map(|kind| (kind, hues::FACT_NAME)),
+        package.map(|package| (package.name.clone(), hues::FACT_NAME)),
         facts
             .source
-            .map(|source| (format!("from {source}"), tags::WHAT)),
+            .map(|source| (format!("from {source}"), hues::FACT_NAME)),
         package
             .and_then(|package| package.version.as_ref())
-            .map(|version| (format!("version {version}"), tags::FACT)),
+            .map(|version| (format!("version {version}"), hues::FACT_MEASURE)),
         package
             .and_then(|package| package.size)
-            .map(|size| (qol_gpui::format_bytes(size), tags::FACT)),
-        facts.licence.clone().map(|licence| (licence, tags::LAW)),
+            .map(|size| (qol_gpui::format_bytes(size), hues::FACT_MEASURE)),
+        facts
+            .licence
+            .clone()
+            .map(|licence| (licence, hues::FACT_CONTENT)),
         package
             .and_then(|package| package.installed)
-            .map(|installed| (format!("installed {}", date_label(installed)), tags::USE)),
+            .map(|installed| {
+                (
+                    format!("installed {}", date_label(installed)),
+                    hues::FACT_TIME,
+                )
+            }),
     ]
     .into_iter()
     .flatten()
@@ -441,7 +447,7 @@ pub fn website_label(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{tag_list, tags, website_label};
+    use super::{hues, tag_list, website_label};
     use crate::discovery::details::{AppAbout, Package};
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -475,13 +481,13 @@ mod tests {
         assert_eq!(
             tag_list(&facts),
             vec![
-                ("Text editor".to_owned(), tags::WHAT),
-                ("xed".to_owned(), tags::WHAT),
-                ("from apt".to_owned(), tags::WHAT),
-                ("version 3.8.9".to_owned(), tags::FACT),
-                ("1.2 MB".to_owned(), tags::FACT),
-                ("GPL-2.0+".to_owned(), tags::LAW),
-                ("installed 16 Feb 2026".to_owned(), tags::USE),
+                ("Text editor".to_owned(), hues::FACT_NAME),
+                ("xed".to_owned(), hues::FACT_NAME),
+                ("from apt".to_owned(), hues::FACT_NAME),
+                ("version 3.8.9".to_owned(), hues::FACT_MEASURE),
+                ("1.2 MB".to_owned(), hues::FACT_MEASURE),
+                ("GPL-2.0+".to_owned(), hues::FACT_CONTENT),
+                ("installed 16 Feb 2026".to_owned(), hues::FACT_TIME),
             ]
         );
         assert!(tag_list(&AppAbout::default()).is_empty());

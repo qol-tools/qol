@@ -96,6 +96,7 @@ pub const SHADOW_RAISED: Shadow = [
     },
 ];
 
+pub const SHADE_RECESS: u32 = translucent(0x000000, Alpha::Trace);
 pub const SHADE_WELL: u32 = translucent(0x000000, Alpha::Wash);
 pub const SHADE_PICTURE: u32 = translucent(0x000000, Alpha::Halo);
 

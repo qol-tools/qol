@@ -7,11 +7,11 @@ use qol_gpui::icon::{icon, mark, Icon};
 use qol_gpui::kit::Chip;
 use qol_gpui::text::shaped_width;
 use qol_gpui::text::{cased, TextStyled};
-use qol_gpui::text_edit::{self, CaretStyle, TextField, TextFieldElement};
+use qol_gpui::text_edit::{self, TextField, TextFieldElement, CARET_WIDTH};
 use qol_gpui::theme::{
-    translucent, Alpha, Mark, TextStyle, FOCUS_RING_EDGE, FOCUS_RING_HALO, LINE, RADIUS_CARD,
-    RADIUS_CONTROL, RADIUS_THUMB, RADIUS_TIGHT, SPACE_CELL, SPACE_INSET, SPACE_PAD, SPACE_SNUG,
-    SPACE_TIGHT, TEXT_BODY, TEXT_MICRO,
+    translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_THUMB,
+    RADIUS_TIGHT, SPACE_CELL, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_TIGHT, TEXT_BODY,
+    TEXT_MICRO,
 };
 use qol_gpui::trail::{Trail, TrailItem};
 use qol_gpui::Key;
@@ -32,15 +32,9 @@ const CARD_GAP: f32 = qol_gpui::trail::motion::PAD_TOP;
 const CARD_DOT_CY: f32 = 36.0;
 const FIELD_FILL_ALPHA: Alpha = Alpha::Trace;
 const MODE_FILL_ALPHA: Alpha = Alpha::Halo;
-const MODE_INK_MIX: f32 = 0.6;
-const MODE_KEY_MIX: f32 = 0.3;
 const MODE_KEY_EDGE_ALPHA: Alpha = Alpha::Veil;
 const MODE_CHIP_HEIGHT: f32 = 24.0;
 const MODE_TRAILING: f32 = 120.0;
-const CHOSEN_CARD_MIX: f32 = 0.31;
-const PANEL_TINT_TYPING: f32 = 0.06;
-const PANEL_TINT_RESULTS: f32 = 0.14;
-const LINE_INK_MIX: f32 = 0.86;
 const BADGE_HEIGHT: f32 = 22.0;
 const BADGE_ALPHA: Alpha = Alpha::Halo;
 
@@ -119,7 +113,9 @@ pub fn search_bar(
                 .bg(rgba(translucent(pane.ink, FIELD_FILL_ALPHA)))
                 .border(px(LINE))
                 .border_color(rgba(kit.washes.hairline_strong.packed()))
-                .when(!status.list_focused, |field| field.children(focus_ring()))
+                .when(!status.list_focused, |field| {
+                    field.children(kit.focus_ring(pane, RADIUS_CARD, LINE))
+                })
                 .child(icon(Icon::Prompt, TEXT_BODY, kit.palette.accent_ink))
                 .child(
                     div()
@@ -137,28 +133,13 @@ pub fn search_bar(
                                 .text_color(rgb(pane.ink))
                                 .flex()
                                 .items_center()
-                                .child({
-                                    let element =
-                                        TextFieldElement::new(field, visible, mono_advance)
-                                            .selection(
-                                                rgb(kit.grounds.band.bg).into(),
-                                                Some(rgb(pane.soft).into()),
-                                            );
-                                    let element = if status.list_focused {
-                                        element
-                                    } else {
-                                        element.caret(CaretStyle {
-                                            color: rgb(kit.palette.accent_ink).into(),
-                                            width: CARET_WIDTH,
-                                            height: 16.0,
-                                            top: 1.0,
-                                            radius: 1.0,
-                                        })
-                                    };
-                                    element
-                                        .placeholder(placeholder.to_owned(), rgb(pane.faint).into())
-                                        .render()
-                                }),
+                                .child(
+                                    TextFieldElement::new(field, visible, mono_advance)
+                                        .on(pane)
+                                        .focused(!status.list_focused)
+                                        .placeholder(placeholder.to_owned())
+                                        .render(),
+                                ),
                         )
                         .when_some(launch_error, |field, error| {
                             field.child(
@@ -202,7 +183,7 @@ pub fn search_bar(
                             .flex()
                             .items_center()
                             .text(TextStyle::Detail)
-                            .text_color(rgb(qol_color::mix_rgb(pane.bg, pane.ink, LINE_INK_MIX)))
+                            .text_color(rgb(pane.spoken()))
                             .child(text)
                             .with_animation(
                                 id,
@@ -220,12 +201,8 @@ pub fn search_bar(
 }
 
 fn chip_inks() -> (u32, u32) {
-    let kit = qol_gpui::kit::kit();
-    let accent = kit.palette.accent;
-    (
-        qol_color::mix_rgb(accent, kit.grounds.pane.ink, MODE_INK_MIX),
-        qol_color::mix_rgb(accent, kit.grounds.pane.ink, MODE_KEY_MIX),
-    )
+    let pane = qol_gpui::kit::kit().grounds.pane;
+    (pane.mark_text(), pane.mark_key())
 }
 
 fn chip_frame(ink: u32) -> Div {
@@ -292,8 +269,6 @@ fn mode_chip(
         }))
 }
 
-const CARET_WIDTH: f32 = 2.0;
-
 pub fn search_placeholder(mode: SearchMode) -> &'static str {
     match mode {
         SearchMode::Apps => "Search \u{b7} alt+h for shortcuts",
@@ -332,8 +307,8 @@ pub fn app_card(card: AppCard<'_>) -> Div {
         .items_center()
         .gap(px(SPACE_CELL))
         .rounded(px(RADIUS_CARD))
-        .bg(rgb(card_ground(card.lit)))
-        .shadow(card_cast(card.lit))
+        .bg(rgb(kit.palette.lit_card(card.lit)))
+        .map(|frame| kit.raised(frame, 1.0 - card.lit))
         .child(tile(
             card.name,
             card.art,
@@ -412,62 +387,6 @@ pub fn enter_cue(opacity: f32) -> Div {
         .flex_none()
         .opacity(opacity)
         .child(kit.keycap_inked(Key::ENTER, kit.grounds.pane.faint))
-}
-
-pub fn card_ground(lit: f32) -> u32 {
-    let kit = qol_gpui::kit::kit();
-    qol_color::mix_rgb(
-        kit.grounds.menu.bg,
-        qol_color::mix_rgb(
-            kit.palette.accent_fill_base,
-            kit.palette.accent,
-            CHOSEN_CARD_MIX,
-        ),
-        lit,
-    )
-}
-
-fn focus_ring() -> [Div; 2] {
-    let pane = qol_gpui::kit::kit().grounds.pane;
-    let band = |reach: f32, width: f32, color: Rgba| {
-        div()
-            .absolute()
-            .top(px(-reach))
-            .bottom(px(-reach))
-            .left(px(-reach))
-            .right(px(-reach))
-            .rounded(px(RADIUS_CARD + reach - LINE))
-            .border(px(width))
-            .border_color(color)
-    };
-    [
-        band(
-            LINE + FOCUS_RING_HALO,
-            FOCUS_RING_HALO - FOCUS_RING_EDGE,
-            rgba(pane.halo.packed()),
-        ),
-        band(LINE + FOCUS_RING_EDGE, FOCUS_RING_EDGE, rgb(pane.mark)),
-    ]
-}
-
-pub fn panel_fill(lit: f32) -> u32 {
-    let kit = qol_gpui::kit::kit();
-    qol_color::mix_rgb(
-        kit.grounds.menu.bg,
-        kit.palette.accent,
-        PANEL_TINT_TYPING + (PANEL_TINT_RESULTS - PANEL_TINT_TYPING) * lit,
-    )
-}
-
-pub fn card_cast(lit: f32) -> Vec<BoxShadow> {
-    let dark = 1.0 - lit.clamp(0.0, 1.0);
-    qol_gpui::kit::raised_shadow(qol_gpui::kit::kit().washes.cast.rgb)
-        .into_iter()
-        .map(|mut layer| {
-            layer.color.a *= dark;
-            layer
-        })
-        .collect()
 }
 
 pub struct TileInk {
@@ -615,12 +534,12 @@ fn answer_card(kit: &qol_gpui::kit::Kit, row: &FlowRow, nodes: &[crate::flow::Tr
         .border_color(rgba(kit.washes.hairline.packed()))
         .bg(rgb(kit.palette.surface_raised))
         .py(px(qol_gpui::theme::SPACE_INSET))
-        .px(px(12.0))
+        .px(px(SPACE_CELL))
         .flex()
         .flex_col()
-        .gap(px(4.0));
+        .gap(px(SPACE_TIGHT));
     if let Some(lead) = &lead {
-        let mut head = div().flex().items_start().gap(px(8.0)).child(
+        let mut head = div().flex().items_start().gap(px(SPACE_INSET)).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -655,7 +574,11 @@ fn answer_card(kit: &qol_gpui::kit::Kit, row: &FlowRow, nodes: &[crate::flow::Tr
                 .child(copy),
         );
     }
-    let mut meta = div().mt(px(4.0)).flex().items_center().gap(px(8.0));
+    let mut meta = div()
+        .mt(px(SPACE_TIGHT))
+        .flex()
+        .items_center()
+        .gap(px(SPACE_INSET));
     meta = meta.child(kit.chip(Chip::Tag("Current".into()), kit.grounds.pane));
     if let Some(sources) = sources_of(&row.raw).filter(|count| *count >= 2) {
         meta = meta.child(
@@ -772,7 +695,7 @@ pub fn detail_body(
                 .flex()
                 .flex_col()
                 .p(px(qol_gpui::theme::SPACE_CELL))
-                .pt(px(16.0))
+                .pt(px(SPACE_PAD))
                 .gap(px(qol_gpui::theme::SPACE_CELL))
                 .child(
                     div()

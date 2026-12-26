@@ -37,11 +37,10 @@ static RENDER_COUNT: AtomicU64 = AtomicU64::new(0);
 
 static REGISTER_NATIVE_DISPLAY: std::sync::Once = std::sync::Once::new();
 const FEEDBACK_LIFE: std::time::Duration = std::time::Duration::from_secs(2);
-const GHOST_INK_MIX: f32 = 0.6;
 const GHOST_EDGE: f32 = 1.5;
 const GHOST_EDGE_ALPHA: qol_gpui::theme::Alpha = qol_gpui::theme::Alpha::Veil;
 const GHOST_FILL_ALPHA: qol_gpui::theme::Alpha = qol_gpui::theme::Alpha::Halo;
-const GHOST_OUTSET: f32 = 2.0;
+const GHOST_OUTSET: f32 = qol_gpui::theme::SPACE_STACK;
 const WINDOW_KEY: &str = "launcher:window";
 const PANEL_KEY: &str = "launcher:panel";
 const LIST_KEY: &str = "launcher:list";
@@ -851,7 +850,7 @@ impl LauncherView {
                     Motion::QUICK,
                     now,
                 );
-                let fill = view::panel_fill(tint);
+                let fill = qol_gpui::kit::kit().palette.tinted_panel(tint);
                 let (panel, height) = self.panel(plan, fill, feedback, home.as_deref(), window, cx);
                 out.panel = Some(panel);
                 out.panel_height = height;
@@ -1091,7 +1090,7 @@ fn ghost(feedback: &Feedback, placed: &[Placed]) -> Option<AnyElement> {
         return None;
     }
     let kit = qol_gpui::kit::kit();
-    let edge = qol_color::mix_rgb(kit.palette.accent, kit.grounds.pane.ink, GHOST_INK_MIX);
+    let edge = kit.grounds.pane.mark_text();
     Some(
         div()
             .absolute()

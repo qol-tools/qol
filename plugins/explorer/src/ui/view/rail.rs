@@ -5,7 +5,7 @@ use gpui::{
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
     StatefulInteractiveElement, Styled,
 };
-use qol_gpui::kit::{float_shadow, kit, Kit};
+use qol_gpui::kit::{kit, Kit};
 use qol_gpui::motion;
 use qol_gpui::scrollbar::ScrollSource;
 use qol_gpui::settings_panel::components::rail_caption;
@@ -163,7 +163,8 @@ fn header(label: &'static str, colophon: &'static str, live: bool) -> AnyElement
 
 fn pin_slot(slot: usize, name: String, kit: Kit) -> AnyElement {
     let pane = kit.grounds.pane;
-    let row = div()
+    let row = kit
+        .lifted(div())
         .absolute()
         .top(px(-SPACE_INSET))
         .left(px(SPACE_CELL))
@@ -175,7 +176,6 @@ fn pin_slot(slot: usize, name: String, kit: Kit) -> AnyElement {
         .gap(px(SPACE_INSET))
         .px(px(SPACE_GUTTER))
         .bg(rgb(pane.bg))
-        .shadow(float_shadow(pane.ink))
         .child(rail_pictogram(RailGlyph::Folder, false))
         .child(
             div()

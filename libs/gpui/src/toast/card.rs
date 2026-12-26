@@ -325,7 +325,7 @@ pub(super) fn message(row: &SlabSnapshotRow, banner: Banner, kit: Kit, host: Opt
 
 fn banner_title(row: &SlabSnapshotRow, banner: &Banner, ground: Ground) -> Div {
     let title = row.toast.title.as_ref();
-    let lit = rgb(qol_color::mix_rgb(ground.mark, ground.ink, banner.cool));
+    let lit = rgb(ground.mark_toward_ink(banner.cool));
     let (before, value, after) =
         split_value(title, row.toast.value.as_ref().map(|value| value.as_ref()));
     if value.is_empty() {
