@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use gpui::App;
+use gpui::{App, SharedString};
 
 use super::components::SettingsHint;
 
@@ -38,6 +38,15 @@ impl SettingsDestination {
 pub struct CustomHints {
     pub left: Vec<SettingsHint>,
     pub right: Vec<SettingsHint>,
+}
+
+impl CustomHints {
+    pub fn busy(label: impl Into<SharedString>) -> Self {
+        Self {
+            left: vec![SettingsHint::busy(label)],
+            right: Vec::new(),
+        }
+    }
 }
 
 pub trait CustomSettingsBreadcrumbs {

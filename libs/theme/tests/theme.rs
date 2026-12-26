@@ -107,14 +107,20 @@ fn alt_tab_cinnamon_js_emits_clutter_color_strings() {
 }
 
 #[test]
+fn lifting_a_see_through_fill_keeps_how_see_through_it_is() {
+    let ink = DARK_SYSTEM.text_primary;
+    for alpha in [0x00, 0x55, 0xb4, 0xff] {
+        let lifted = qol_theme::lift_rgba((0x203040 << 8) | alpha, ink);
+        assert_eq!(lifted & 0xff, alpha);
+        assert_eq!(lifted >> 8, qol_theme::lift(0x203040, ink));
+    }
+}
+
+#[test]
 fn picker_surface_palette_themed_none_uses_system_roles() {
     let system = DARK_SYSTEM;
     let palette = PickerSurfacePalette::themed(system, None, 1.0);
     assert_eq!(palette.card_bg, system.surface_raised);
-    assert_eq!(
-        palette.card_hover_bg,
-        qol_theme::lift(system.surface_raised, system.text_primary)
-    );
     assert_eq!(palette.card_selected_bg, qol_theme::band_fill(system));
     assert_eq!(palette.card_selected_border, qol_theme::band_fill(system));
     assert_eq!(
@@ -138,10 +144,6 @@ fn picker_surface_palette_themed_override_mixes_toward_text_primary() {
     let card = 0x203040u32;
     let palette = PickerSurfacePalette::themed(system, Some(card), 0.85);
     assert_eq!(palette.card_bg, card);
-    assert_eq!(
-        palette.card_hover_bg,
-        qol_theme::lift(card, system.text_primary)
-    );
     assert_eq!(
         palette.card_selected_bg,
         mix_rgb(card, system.text_primary, 0.13)

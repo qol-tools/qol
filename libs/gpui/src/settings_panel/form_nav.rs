@@ -1,3 +1,34 @@
+use gpui::{Keystroke, Modifiers};
+
+const NAMED_KEYS: [&str; 12] = [
+    "up",
+    "down",
+    "left",
+    "right",
+    "enter",
+    "space",
+    "escape",
+    "tab",
+    "home",
+    "end",
+    "backspace",
+    "delete",
+];
+
+pub(crate) fn plain_stroke(keystroke: &Keystroke) -> Keystroke {
+    let mut stroke = keystroke.clone();
+    if stroke.key == "return" {
+        stroke.key = "enter".to_owned();
+    }
+    if NAMED_KEYS.contains(&stroke.key.as_str()) {
+        stroke.modifiers = Modifiers {
+            shift: stroke.key == "tab" && keystroke.modifiers.shift,
+            ..Modifiers::default()
+        };
+    }
+    stroke
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Intent {
     Up,
@@ -77,7 +108,28 @@ pub fn escape_step(depth: usize, filter_open: bool, rail_can_ascend: bool) -> Es
 
 #[cfg(test)]
 mod tests {
-    use super::{adjacent_visible_row, wrapping_visible_row};
+    use gpui::Keystroke;
+
+    use super::{adjacent_visible_row, plain_stroke, wrapping_visible_row};
+
+    #[test]
+    fn a_held_modifier_never_hides_a_named_key() {
+        let cases = [
+            ("ctrl-up", "up"),
+            ("shift-left", "left"),
+            ("alt-enter", "enter"),
+            ("shift-tab", "shift-tab"),
+            ("ctrl-shift-tab", "shift-tab"),
+            ("ctrl-a", "ctrl-a"),
+        ];
+        for (pressed, plain) in cases {
+            let pressed = Keystroke::parse(pressed).unwrap();
+            let plain = Keystroke::parse(plain).unwrap();
+            let stroke = plain_stroke(&pressed);
+            assert_eq!(stroke.key, plain.key);
+            assert_eq!(stroke.modifiers, plain.modifiers, "{}", pressed.key);
+        }
+    }
 
     #[test]
     fn wrapping_steps_cycle_through_every_visible_row() {

@@ -1,3 +1,4 @@
+use crate::word::HintLabel;
 use gpui::prelude::*;
 use gpui::{
     div, linear_color_stop, linear_gradient, point, px, rgb, rgba, Background, BoxShadow, Div,
@@ -594,17 +595,21 @@ impl Kit {
             .text_color(rgb(self.grounds.pane.faint))
     }
 
-    pub fn hint(&self, key: Key, label: impl Into<SharedString>) -> Div {
+    pub fn hint(&self, key: Key, label: impl Into<HintLabel>) -> Div {
+        self.hint_labelled(key, label.into().into())
+    }
+
+    pub(crate) fn hint_labelled(&self, key: Key, label: SharedString) -> Div {
         div()
             .flex_none()
             .flex()
             .items_center()
             .gap(px(qol_theme::SPACE_SNUG))
             .child(self.chip(Chip::Key(key), self.grounds.pane))
-            .child(label.into())
+            .child(label)
     }
 
-    pub fn hint_keys(&self, keys: &[Key], label: impl Into<SharedString>) -> Div {
+    pub fn hint_keys(&self, keys: &[Key], label: impl Into<HintLabel>) -> Div {
         div()
             .flex_none()
             .flex()
@@ -614,7 +619,7 @@ impl Kit {
                 keys.iter()
                     .map(|key| self.chip(Chip::Key(*key), self.grounds.pane)),
             )
-            .child(label.into())
+            .child(SharedString::from(label.into()))
     }
 
     pub fn hint_readout(&self) -> Div {
@@ -648,7 +653,7 @@ impl Kit {
         &self,
         id: impl Into<gpui::ElementId>,
         key: Key,
-        label: impl Into<SharedString>,
+        label: impl Into<HintLabel>,
         on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
         self.hint_press(

@@ -73,64 +73,6 @@ impl LauncherState {
             Some(_) => InputEffect::FlowActivate,
         }
     }
-
-    pub(in crate::ui) fn apply_preview_key(
-        &mut self,
-        key: &str,
-        modifiers: &Modifiers,
-        result_count: usize,
-    ) -> InputEffect {
-        let secondary = modifiers.secondary();
-        if self.flow_sheet_open() {
-            return match key {
-                "escape" | "esc" | "space" => InputEffect::FlowSheet,
-                "enter" => InputEffect::FlowActivate,
-                "up" if !secondary => {
-                    self.move_up();
-                    InputEffect::Navigate
-                }
-                "down" if !secondary => {
-                    self.move_down(result_count);
-                    InputEffect::Navigate
-                }
-                _ => InputEffect::Ignore,
-            };
-        }
-        if let Some(index) = self.keyed_row_action(key, modifiers, result_count) {
-            return InputEffect::FlowRowAction(index);
-        }
-        match key {
-            "space"
-                if self.list_focused && result_count > 0 && !secondary && !modifiers.control =>
-            {
-                InputEffect::FlowSheet
-            }
-            "up" if !secondary => {
-                if self.list_focused && self.scroll_list.selected == 0 {
-                    self.list_focused = false;
-                    return InputEffect::Navigate;
-                }
-                self.move_up();
-                InputEffect::Navigate
-            }
-            "down" if !secondary => {
-                if !self.list_focused {
-                    self.list_focused = result_count > 0;
-                    self.reveal_flow_selection();
-                    return InputEffect::Navigate;
-                }
-                self.move_down(result_count);
-                InputEffect::Navigate
-            }
-            _ => {
-                let effect = self.apply_flow_key(key, modifiers, result_count);
-                if effect == InputEffect::FlowQueryChanged {
-                    self.list_focused = false;
-                }
-                effect
-            }
-        }
-    }
 }
 
 #[cfg(test)]

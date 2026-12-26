@@ -60,7 +60,7 @@ impl RenderOnce for SettingsFeature {
                         handler(event, window, cx);
                     }
                 })
-                .child(switch)
+                .child(switch.pointable())
                 .into_any_element(),
             None => switch.into_any_element(),
         };

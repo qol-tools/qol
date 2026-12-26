@@ -1,3 +1,4 @@
+use crate::word::HintLabel;
 use gpui::prelude::*;
 use gpui::{
     div, px, rgb, rgba, AnyElement, App, ClickEvent, Div, ElementId, Keystroke, RenderOnce,
@@ -25,10 +26,10 @@ pub struct SettingsHint {
 }
 
 impl SettingsHint {
-    pub fn new(key: Key, label: impl Into<SharedString>) -> Self {
+    pub(crate) fn new(key: Key, label: impl Into<HintLabel>) -> Self {
         Self {
             key: Some(key),
-            label: label.into(),
+            label: label.into().into(),
             tone: HintTone::Plain,
             busy: false,
         }
@@ -153,7 +154,7 @@ const CAPS_PER_HINT: usize = 16;
 
 fn plain_hint(key: Key, label: SharedString, tone: HintTone, kit: Kit) -> Div {
     match hint_tone_color(tone, kit) {
-        None => kit.hint(key, label),
+        None => kit.hint_labelled(key, label),
         Some(color) => div()
             .flex_none()
             .flex()

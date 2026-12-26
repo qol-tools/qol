@@ -1081,6 +1081,14 @@ impl EditorView {
         cx.notify();
     }
 
+    fn break_text_line(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.active_text.as_mut() else {
+            return;
+        };
+        active.break_line();
+        cx.notify();
+    }
+
     fn on_text_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
         let key = keystroke.key.as_str();
         let Some(active) = self.active_text.as_mut() else {
@@ -1494,6 +1502,7 @@ impl EditorView {
         if self.active_text.is_some() {
             match command {
                 Some(EditorCommand::CommitText) => self.end_text(TextEnd::Commit, cx),
+                Some(EditorCommand::NewLine) => self.break_text_line(cx),
                 Some(EditorCommand::CancelText) => self.end_text(TextEnd::Cancel, cx),
                 _ => self.on_text_key(&event.keystroke, cx),
             }
@@ -1507,7 +1516,7 @@ impl EditorView {
 
     fn run(&mut self, command: EditorCommand, window: &mut Window, cx: &mut Context<Self>) {
         match command {
-            EditorCommand::CommitText | EditorCommand::CancelText => {}
+            EditorCommand::CommitText | EditorCommand::NewLine | EditorCommand::CancelText => {}
             EditorCommand::Activate => {
                 self.activate_control(self.controls[self.selected], window, cx)
             }

@@ -8,7 +8,7 @@ use gpui::{
 use qol_gpui::kit::{kit, Chip, Kit};
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::{
-    TextStyle, HEIGHT_CONTROL, HEIGHT_INLINE, LINE, SPACE_CELL, SPACE_GUTTER, SPACE_INSET,
+    lift, TextStyle, HEIGHT_CONTROL, HEIGHT_INLINE, LINE, SPACE_CELL, SPACE_GUTTER, SPACE_INSET,
     SPACE_PAD, SPACE_TIGHT,
 };
 use qol_gpui::Key;
@@ -323,8 +323,12 @@ pub(super) fn buttons(
         .button_inked(kit.grounds.pane)
         .id("explorer-clash-apply")
         .when(!blocked, |go| {
-            go.cursor_pointer()
-                .on_click(cx.listener(move |view, _, _window, cx| on_apply(view, cx)))
+            kit.pointable(
+                go,
+                rgb(lift(kit.grounds.pane.mark, kit.grounds.pane.on_mark)),
+            )
+            .cursor_pointer()
+            .on_click(cx.listener(move |view, _, _window, cx| on_apply(view, cx)))
         })
         .when(blocked, |go| go.opacity(qol_gpui::theme::OPACITY_DISABLED))
         .child(apply);

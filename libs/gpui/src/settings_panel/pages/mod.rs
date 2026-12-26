@@ -1,3 +1,4 @@
+mod keys;
 mod model;
 
 use std::collections::HashMap;
@@ -15,23 +16,24 @@ use qol_config::pages::{
 };
 
 use crate::deck;
-use crate::key::Key;
 use crate::kit::kit;
 use crate::scrollbar::{ScrollSource, OVERFLOW_FADE_HEIGHT};
 use crate::surface::SurfaceDismisser;
 
 use super::components::{
     qr_block, qr_heights, settings_busy_message, settings_destroy_label_group, settings_message,
-    settings_page, settings_tag, settings_tagged_label_group, settings_value_group, HintTone,
-    QrBlock, RowGround, SettingsFeature, SettingsFeedback, SettingsHint, SettingsTick,
+    settings_page, settings_row_pointable, settings_tag, settings_tagged_label_group,
+    settings_value_group, QrBlock, RowGround, SettingsFeature, SettingsFeedback, SettingsTick,
     SettingsToggle,
 };
+use super::form_nav::plain_stroke;
 use super::{
-    escape_step, intent, settings_action_spinner, settings_action_word, CustomHints,
-    CustomPanelCallback, CustomPanelContext, CustomPanelFactory, CustomPanelNoticeTone,
-    CustomPanelNotifier, CustomPanelView, CustomSettingsBreadcrumbs, EscapeStep, Intent,
-    SettingsDestination, SettingsGroupHeader, SettingsRow, SettingsRuntime, SettingsValueTone,
+    escape_step, settings_action_spinner, settings_action_word, CustomHints, CustomPanelCallback,
+    CustomPanelContext, CustomPanelFactory, CustomPanelNoticeTone, CustomPanelNotifier,
+    CustomPanelView, CustomSettingsBreadcrumbs, EscapeStep, SettingsDestination,
+    SettingsGroupHeader, SettingsRow, SettingsRuntime, SettingsValueTone,
 };
+use keys::{Command, Leaving, Moment};
 use model::{Item, Moved, Place};
 
 const ANIMATION: &str = "settings-pages-card";
@@ -424,12 +426,8 @@ impl PagesView {
         })
     }
 
-    fn front_leave_label(&self) -> Option<String> {
-        if self.stack.len() < 2 {
-            return None;
-        }
-        let (_, page) = self.front()?;
-        page.leave.as_ref().map(|leave| leave.label.clone())
+    fn front_page_leaves(&self) -> bool {
+        self.front().is_some_and(|(_, page)| page.leave.is_some())
     }
 
     fn front(&self) -> Option<(&Place, &Page)> {
@@ -522,17 +520,16 @@ impl PagesView {
         }
     }
 
-    fn switch(&mut self, on: bool, cx: &mut Context<Self>) -> bool {
+    fn switch(&mut self, on: bool, cx: &mut Context<Self>) {
         let Some((page, row)) = self.selected_row() else {
-            return false;
+            return;
         };
         let Some(Control::Feature { on: now, .. }) = row.control else {
-            return false;
+            return;
         };
         if now != on {
             self.press(page, row.id, Some(on), cx);
         }
-        true
     }
 
     fn click(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -569,35 +566,102 @@ impl PagesView {
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let key = event.keystroke.key.as_str();
-        if matches!(key, "left" | "right") && !event.keystroke.modifiers.modified() {
-            self.asking = None;
-            if self.switch(key == "right", cx) {
-                cx.notify();
-            }
-            return;
-        }
-        let wanted = intent(key, event.keystroke.key_char.as_deref(), false);
-        if !matches!(wanted, Some(Intent::Activate | Intent::Close)) && self.asking.take().is_some()
+        let stroke = plain_stroke(&event.keystroke);
+        let modified = event.keystroke.modifiers.modified();
+        let command = keys::KEYS
+            .action(&stroke, &self.moment())
+            .filter(|command| !modified || !matches!(command, Command::Off | Command::On));
+        if !matches!(command, Some(Command::Enter | Command::Escape))
+            && self.asking.take().is_some()
         {
             cx.notify();
         }
-        match wanted {
-            Some(Intent::Close) => {
+        match command {
+            Some(Command::Off) => self.switch(false, cx),
+            Some(Command::On) => self.switch(true, cx),
+            Some(Command::Enter) => self.activate(cx),
+            Some(Command::Up) => self.move_selection(-1),
+            Some(Command::Down) => self.move_selection(1),
+            Some(Command::Escape) => {
                 self.escape(window, cx);
                 return;
             }
-            Some(Intent::Up) => self.move_selection(-1),
-            Some(Intent::Down) => self.move_selection(1),
-            Some(Intent::Tab) => self.move_selection(if event.keystroke.modifiers.shift {
-                -1
-            } else {
-                1
-            }),
-            Some(Intent::Activate) => self.activate(cx),
-            _ => return,
+            None => return,
         }
         cx.notify();
+    }
+
+    fn moment(&self) -> Moment {
+        let selected = self.selected_row();
+        let asking = selected
+            .as_ref()
+            .is_some_and(|(page, row)| self.asks_about(page, row));
+        let row = selected.as_ref().map(|(_, row)| row);
+        let control = row.and_then(|row| row.control.as_ref());
+        let feature = match control {
+            Some(Control::Feature { on, .. }) => Some(*on),
+            Some(
+                Control::Toggle(_)
+                | Control::Button(_)
+                | Control::Check
+                | Control::Destroy { .. }
+                | Control::Qr(_),
+            )
+            | None => None,
+        };
+        Moment {
+            page: self.front().is_some(),
+            feature,
+            pressing: self.pressing.is_some(),
+            enter: row.and_then(|row| model::enter_label(row, asking, self.enter_waits(row))),
+            asking,
+            moves: !matches!(control, Some(Control::Qr(_))) && self.selection_moves(),
+            leaving: self.leaving(),
+        }
+    }
+
+    fn asks_about(&self, page: &str, row: &Row) -> bool {
+        matches!(row.control, Some(Control::Destroy { .. }))
+            && self
+                .asking
+                .as_ref()
+                .is_some_and(|(asked_page, asked_row)| asked_page == page && *asked_row == row.id)
+    }
+
+    fn enter_waits(&self, row: &Row) -> bool {
+        match &row.enter {
+            Some(Enter::Press) => self.pressing.is_some(),
+            Some(Enter::Open(page) | Enter::Replace(page)) => {
+                let loaded = self
+                    .pages
+                    .as_ref()
+                    .is_some_and(|pages| pages.page(page).is_some());
+                !loaded && (self.visiting || self.pressing.is_some())
+            }
+            Some(Enter::Back) => self.stack.len() < 2,
+            None => true,
+        }
+    }
+
+    fn selection_moves(&self) -> bool {
+        self.front().is_some_and(|(place, page)| {
+            [-1, 1].into_iter().any(|direction| {
+                model::step(page, place.index, direction).is_some_and(|next| next != place.index)
+            })
+        })
+    }
+
+    fn leaving(&self) -> Leaving {
+        if self.asking.is_some() {
+            return Leaving::Cancel;
+        }
+        if self.stack.len() < 2 {
+            return Leaving::Close;
+        }
+        if self.front_page_leaves() {
+            return Leaving::Cancel;
+        }
+        Leaving::Back
     }
 
     fn render_row(
@@ -737,7 +801,8 @@ impl PagesView {
         );
         let block = block.relative();
         if front {
-            block
+            let ground = RowGround::of(highlighted, true).rest(kit());
+            settings_row_pointable(block, ground, kit())
                 .id(("settings-pages-qr", index))
                 .on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)))
                 .child(deck::bounds_recorder(Rc::clone(&self.row_bounds), index))
@@ -927,45 +992,7 @@ impl CustomSettingsBreadcrumbs for PagesView {
     }
 
     fn settings_hints(&self) -> Option<CustomHints> {
-        let selected = self.selected_row();
-        let mut left = Vec::new();
-        if let Some((page, row)) = selected.as_ref() {
-            if let Some(Control::Destroy { ask, .. }) = &row.control {
-                let asked = (page.clone(), row.id.clone());
-                if self.asking.as_ref() == Some(&asked) {
-                    return Some(CustomHints {
-                        left: vec![
-                            SettingsHint::new(Key::ENTER, ask.clone()).tone(HintTone::Discard),
-                            SettingsHint::new(Key::UP_DOWN, "move"),
-                        ],
-                        right: vec![SettingsHint::new(Key::ESC, "keep it")],
-                    });
-                }
-            }
-        }
-        let row = selected.map(|(_, row)| row);
-        if let Some(Control::Feature { .. }) = row.as_ref().and_then(|row| row.control.as_ref()) {
-            left.push(SettingsHint::new(Key::LEFT, "off"));
-            left.push(SettingsHint::new(Key::RIGHT, "on"));
-        }
-        if let Some(verb) = row.as_ref().and_then(model::enter_verb) {
-            left.push(SettingsHint::new(Key::ENTER, verb));
-        }
-        if !matches!(
-            row.as_ref().and_then(|row| row.control.as_ref()),
-            Some(Control::Qr(_))
-        ) {
-            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
-        }
-        let escape = match self.front_leave_label() {
-            Some(label) => label,
-            None if self.stack.len() > 1 => "back".to_string(),
-            None => "close".to_string(),
-        };
-        Some(CustomHints {
-            left,
-            right: vec![SettingsHint::new(Key::ESC, escape)],
-        })
+        Some(keys::KEYS.settings_hints(&self.moment()))
     }
 }
 

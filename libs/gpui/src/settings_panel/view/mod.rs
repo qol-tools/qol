@@ -2,9 +2,13 @@ mod card_slider;
 mod carried;
 mod choose_card;
 mod display_frame;
+mod display_keys;
 mod display_layout_card;
 mod entries_carry;
+mod entries_keys;
+mod keys;
 mod list_card;
+mod moment;
 mod placement_card;
 #[cfg(test)]
 mod section_tests;
@@ -13,8 +17,9 @@ mod stored_values;
 mod structured_list_editor;
 mod subpages;
 
-use crate::key::Key;
+use crate::word::Word;
 pub(super) use carried::Carried;
+use keys::{PanelCommand, Scene, PANEL_KEYS};
 use list_card::{SLIDER_DISPATCH_INTERVAL, SLIDER_HOLD_DURATION};
 use slider_flights::SliderFlights;
 use std::cell::{Cell, RefCell};
@@ -32,24 +37,24 @@ use super::components::{
     one_line, paint_settings_selection, qr_code_display, rail_caption, rail_caption_height,
     rail_item_label, settings_accent_dot, settings_action_spinner, settings_action_word,
     settings_block_header, settings_destroy_label_group, settings_error_line,
-    settings_finder_empty, settings_page, settings_query_spinner, settings_selected_text,
-    settings_swatch, settings_tag, settings_tagged_label_group, settings_value_text, ChoiceArt,
-    RowGround, SettingsFeedback, SettingsGroupHeader, SettingsHint, SettingsHintBar,
-    SettingsQuestion, SettingsRow, SettingsToggle, SettingsValueTone, SettingsWell, SliderFlavor,
+    settings_finder_empty, settings_page, settings_query_spinner, settings_rail_item,
+    settings_row_pointable, settings_selected_text, settings_swatch, settings_tag,
+    settings_tagged_label_group, settings_value_text, ChoiceArt, RowGround, SettingsFeedback,
+    SettingsGroupHeader, SettingsHintBar, SettingsQuestion, SettingsRow, SettingsToggle,
+    SettingsValueTone, SettingsWell, SliderFlavor,
 };
 use super::components::{
     settings_device_kind, settings_device_list, DeviceLight, SettingsDeviceEntry,
 };
 use super::devices::Presence;
 use super::display_layout::DisplayLayoutState;
-use super::form_nav::{adjacent_visible_row, escape_step, intent, EscapeStep, Intent};
-use super::number_slider::edit::horizontal_step_direction;
+use super::form_nav::{adjacent_visible_row, escape_step, plain_stroke, EscapeStep};
 use super::number_slider::numbers::{
     format_number, parsed_number, pending_edit_on_scrub, slider_fraction, PendingEdit,
 };
 use super::number_slider::{
-    compact_track, number_key, FieldLook, NumberEdit, NumberKey, NumberRelease, NumberSlider,
-    NumberSpec, Scrub, SliderField,
+    compact_track, FieldLook, NumberEdit, NumberKey, NumberRelease, NumberSlider, NumberSpec,
+    Scrub, SliderField,
 };
 use super::object_array_row::ObjectArrayState;
 use super::persistence::{panel_base, save_values};
@@ -446,8 +451,6 @@ struct WheelControl {
     value: String,
     popup: WindowHandle<ColorWheelPopup>,
 }
-
-const FILTER_KEY: Key = Key::symbol('/');
 
 fn closes_window(keystroke: &gpui::Keystroke) -> bool {
     let modifiers = &keystroke.modifiers;
@@ -857,37 +860,30 @@ impl SettingsPanelView {
         self.resync_scroll();
     }
 
-    fn handle_panel_filter_key(&mut self, key: &str, key_char: Option<&str>) -> bool {
-        match key {
-            "escape" => {
-                self.filter_open = false;
-                self.set_panel_filter(String::new());
-                if self.sources.len() > 1 && self.finder().is_none() {
-                    self.set_source_menu(true);
-                }
-                true
-            }
-            "enter" | "return" | "tab" => {
-                self.filter_open = false;
-                self.resync_scroll();
-                !filter_close_activates(key)
-            }
-            "backspace" => {
-                let mut next = self.filter.clone();
-                next.pop();
-                self.set_panel_filter(next);
-                true
-            }
-            "up" | "down" => false,
-            _ => match key_char.filter(|text| !text.chars().any(char::is_control)) {
-                Some(text) => {
-                    let next = format!("{}{text}", self.filter);
-                    self.set_panel_filter(next);
-                    true
-                }
-                None => false,
-            },
+    fn close_filter(&mut self) {
+        self.filter_open = false;
+        self.set_panel_filter(String::new());
+        if self.sources.len() > 1 && self.finder().is_none() {
+            self.set_source_menu(true);
         }
+    }
+
+    fn settle_filter(&mut self) {
+        self.filter_open = false;
+        self.resync_scroll();
+    }
+
+    fn type_in_filter(&mut self, key: &str, key_char: Option<&str>) {
+        if key == "backspace" {
+            let mut next = self.filter.clone();
+            next.pop();
+            self.set_panel_filter(next);
+            return;
+        }
+        let Some(text) = key_char.filter(|text| !text.chars().any(char::is_control)) else {
+            return;
+        };
+        self.set_panel_filter(format!("{}{text}", self.filter));
     }
 
     fn fit_lists(&mut self) {
@@ -1422,22 +1418,6 @@ impl SettingsPanelView {
         }
     }
 
-    fn on_rail_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match key {
-            "up" => self.step_selected_source(-1, cx),
-            "down" => self.step_selected_source(1, cx),
-            "enter" | "return" => self.descend_source_menu(window, cx),
-            "escape" => {
-                self.drop_slider_press();
-                self.pause_runtime_poll();
-                self.dismisser.dismiss(cx);
-                return;
-            }
-            _ => return,
-        }
-        cx.notify();
-    }
-
     pub(super) fn resume_runtime_poll(&mut self, cx: &mut Context<Self>) {
         let initial_delay = self
             .level_rows()
@@ -1933,16 +1913,6 @@ impl SettingsPanelView {
         }
     }
 
-    fn on_device_list_key(&mut self, key: &str) -> bool {
-        match key {
-            "up" => self.step_device(-1),
-            "down" => self.step_device(1),
-            "right" | "enter" | "return" | "space" => self.enter_device(),
-            _ => return false,
-        }
-        true
-    }
-
     fn sync_live_card(&mut self, query: &str) {
         if self.stack.len() <= 1 || !self.level().live_card {
             return;
@@ -2146,201 +2116,214 @@ impl SettingsPanelView {
             self.closing = false;
             self.finish_pop(cx);
         }
-        let key = event.keystroke.key.as_str();
-        let key_char = event.keystroke.key_char.as_deref();
         if self.custom_page_shown() && self.body_has_focus() {
             return;
         }
-        if !self.filter_open && self.stack.len() > 1 && !self.rail_has_key_focus() {
-            if self.level().question.is_some() && self.on_question_card_key(event, walking, cx) {
-                cx.notify();
-                return;
-            }
-            if self.level().form.is_some() && self.on_form_card_key(event, cx) {
-                cx.notify();
-                return;
-            }
-            if self.level().entries.is_some() && self.on_entries_card_key(event, cx) {
-                cx.notify();
-                return;
-            }
-        }
-        if !event.keystroke.modifiers.modified() && !self.filter_open {
-            let editing = matches!(self.level().active_control, Some(ActiveControl::Edit(..)));
-            if !editing && self.level().active_control.is_none() {
-                if key == "/" || key_char == Some("/") {
-                    self.open_filter(None);
-                    cx.notify();
-                    return;
-                }
-                if let Some(text) = bare_filter_seed(key, key_char) {
-                    self.open_filter(Some(text));
-                    cx.notify();
-                    return;
-                }
-            }
-        }
-        if self.rail_has_key_focus() {
-            self.on_rail_key(key, window, cx);
-            return;
-        }
-        if !self.filter_open && self.device_list_has_focus() && self.on_device_list_key(key) {
+        if self.on_own_card_key(event, walking, cx) {
             cx.notify();
             return;
         }
-        if let Some(ActiveControl::Wheel(wheel)) = &self.level().active_control {
-            let popup = wheel.popup;
-            let _ = popup.update(cx, |popup, popup_window, popup_cx| {
-                popup.handle_key(key, event.keystroke.modifiers.shift, popup_window, popup_cx);
-            });
+        let now = self.panel_moment();
+        let bare = !event.keystroke.modifiers.modified();
+        let stroke = panel_stroke(&event.keystroke);
+        let command = PANEL_KEYS
+            .action(&stroke, &now)
+            .filter(|command| bare || *command != PanelCommand::OpenFilter);
+        if let Some(command) = command {
+            self.run_panel_command(command, event, window, cx);
             return;
         }
-        if !self.filter_open
-            && self.stack.len() > 1
-            && self.level().choose.is_some()
-            && self.on_choose_card_key(event, cx)
-        {
+        if now.scene == Scene::Wheel {
+            self.press_wheel(event, cx);
             return;
         }
-        if !self.filter_open
-            && self.stack.len() > 1
-            && self.level().display_layout.is_some()
-            && self.on_display_layout_card_key(key, event.keystroke.modifiers.shift, cx)
-        {
-            return;
+        self.type_key(event, cx);
+    }
+
+    fn on_own_card_key(
+        &mut self,
+        event: &KeyDownEvent,
+        walking: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.filter_open || self.rail_has_key_focus() || !self.card_has_own_keys() {
+            return false;
         }
-        if !self.filter_open
-            && self.stack.len() > 1
-            && self.level().list_card
-            && self.on_list_card_key(key, key_char, cx)
-        {
-            return;
+        let level = self.level();
+        if level.question.is_some() {
+            return self.on_question_card_key(event, walking, cx);
         }
-        if !self.filter_open
-            && self.stack.len() > 1
-            && self.level().live_card
-            && self.on_live_card_key(key, key_char, cx)
-        {
-            return;
+        if level.form.is_some() {
+            return self.on_form_card_key(event, cx);
         }
-        let editing = matches!(self.level().active_control, Some(ActiveControl::Edit(..)));
-        if self.filter_open && self.handle_panel_filter_key(key, key_char) {
-            cx.notify();
-            return;
+        if level.entries.is_some() {
+            return self.on_entries_card_key(event, cx);
         }
-        if editing {
-            if let Some(direction) = horizontal_step_direction(key) {
-                if self.nav_guard.swallow(NavAxis::Horizontal, direction) {
-                    return;
-                }
-                let step = NumberKey::Step {
-                    direction,
-                    coarse: event.keystroke.modifiers.shift,
-                };
-                if self.press_number_edit(step, cx) {
-                    cx.notify();
-                    return;
-                }
+        if level.choose.is_some() {
+            return self.on_choose_card_key(event, cx);
+        }
+        if level.display_layout.is_some() {
+            return self.on_display_layout_card_key(event, cx);
+        }
+        self.on_placement_card_key(event, cx)
+    }
+
+    fn run_panel_command(
+        &mut self,
+        command: PanelCommand,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let coarse = event.keystroke.modifiers.shift;
+        match command {
+            PanelCommand::OpenPlugin => self.descend_source_menu(window, cx),
+            PanelCommand::PreviousPlugin => self.step_selected_source(-1, cx),
+            PanelCommand::NextPlugin => self.step_selected_source(1, cx),
+            PanelCommand::OpenDevice => self.enter_device(),
+            PanelCommand::PreviousDevice => self.step_device(-1),
+            PanelCommand::NextDevice => self.step_device(1),
+            PanelCommand::LeaveDevice => self.leave_device(),
+            PanelCommand::PickColor | PanelCommand::MoveOnWheel | PanelCommand::LeaveWheel => {
+                self.press_wheel(event, cx);
             }
-            if let Some(bound @ (NumberKey::Lowest | NumberKey::Highest)) =
-                number_key(key, None, false)
-            {
-                if self.press_number_edit(bound, cx) {
-                    cx.notify();
-                    return;
-                }
-            }
-            if matches!(key, "up" | "down") {
-                self.commit_edit(cx);
-            }
+            PanelCommand::CommitEdit => self.commit_edit(cx),
+            PanelCommand::DropEdit => self.drop_edit(),
+            PanelCommand::Lower => self.step_number_edit(-1.0, coarse, cx),
+            PanelCommand::Higher => self.step_number_edit(1.0, coarse, cx),
+            PanelCommand::Lowest => self.press_number_edit(NumberKey::Lowest, cx),
+            PanelCommand::Highest => self.press_number_edit(NumberKey::Highest, cx),
+            PanelCommand::Enter => self.enter_row(window, cx),
+            PanelCommand::EnterFromFilter => self.enter_from_filter(window, cx),
+            PanelCommand::TurnOff => self.turn_switch(false, cx),
+            PanelCommand::TurnOn => self.turn_switch(true, cx),
+            PanelCommand::SlideDown => self.slide_list_card(-1.0, cx),
+            PanelCommand::SlideUp => self.slide_list_card(1.0, cx),
+            PanelCommand::Previous => self.leave_row(-1, cx),
+            PanelCommand::Next => self.leave_row(1, cx),
+            PanelCommand::OpenFilter => self.open_filter(None),
+            PanelCommand::SettleFilter => self.settle_filter(),
+            PanelCommand::Leave => self.leave(cx),
+            PanelCommand::Close => self.dismiss_panel(cx),
         }
-        if key == "left"
-            && !editing
-            && !self.filter_open
-            && self.stack.len() == 1
-            && self.device_list_shows()
-        {
-            self.leave_device();
-            cx.notify();
-            return;
-        }
-        if !editing
-            && !self.filter_open
-            && matches!(key, "left" | "right")
-            && self.on_switch_key(key, cx)
-        {
-            cx.notify();
-            return;
-        }
-        let Some(intent) = intent(key, key_char, editing) else {
+        cx.notify();
+    }
+
+    fn press_wheel(&self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(ActiveControl::Wheel(wheel)) = &self.level().active_control else {
             return;
         };
-        let edit_number_before = self.selected_number_preview();
-        let text_change = matches!(intent, Intent::Backspace | Intent::Insert(_));
-        match intent {
-            Intent::Up => {
-                if self.nav_guard.swallow(NavAxis::Vertical, -1.0) {
-                    return;
-                }
-                self.step_selection(-1);
-            }
-            Intent::Down => {
-                if self.nav_guard.swallow(NavAxis::Vertical, 1.0) {
-                    return;
-                }
-                self.step_selection(1);
-            }
-            Intent::Activate => self.activate(window, cx),
-            Intent::Tab => return,
-            Intent::CommitEdit => self.commit_edit(cx),
-            Intent::Backspace => {
-                if let Some(ActiveControl::Edit(edit)) = self.level_mut().active_control.as_mut() {
-                    edit.erase();
-                    self.stream_edit();
-                }
-            }
-            Intent::Insert(ch) => {
-                let number = self.selected_number_spec();
-                if let Some(ActiveControl::Edit(edit)) = self.level_mut().active_control.as_mut() {
-                    match number {
-                        Some(number) => {
-                            edit.press(&NumberKey::Type(ch), &number);
-                        }
-                        None => edit.insert(&ch),
-                    }
-                    self.stream_edit();
-                }
-            }
-            Intent::CancelEdit => self.drop_edit(),
-            Intent::Close if self.inside_a_device() => self.leave_device(),
-            Intent::Close if !self.filter_open && self.filtering() && self.finder().is_some() => {
-                self.set_panel_filter(String::new());
-            }
-            Intent::Close => {
-                match escape_step(self.stack.len() - 1, self.filter_open, self.can_ascend()) {
-                    EscapeStep::CloseFilter => {
-                        self.handle_panel_filter_key("escape", None);
-                    }
-                    EscapeStep::PopCard => self.pop_card(cx),
-                    EscapeStep::AscendRail => {
-                        if self.ascend() {
-                            cx.notify();
-                            return;
-                        }
-                    }
-                    EscapeStep::Dismiss => {
-                        self.drop_slider_press();
-                        self.pause_runtime_poll();
-                        self.dismisser.dismiss(cx);
-                        return;
-                    }
-                }
-            }
+        let popup = wheel.popup;
+        let key = event.keystroke.key.as_str();
+        let coarse = event.keystroke.modifiers.shift;
+        let _ = popup.update(cx, |popup, popup_window, popup_cx| {
+            popup.handle_key(key, coarse, popup_window, popup_cx);
+        });
+    }
+
+    fn step_number_edit(&mut self, direction: f64, coarse: bool, cx: &mut Context<Self>) {
+        if self.nav_guard.swallow(NavAxis::Horizontal, direction) {
+            return;
         }
-        if text_change
-            && edit_number_before.is_some()
-            && edit_number_before != self.selected_number_preview()
-        {
+        self.press_number_edit(NumberKey::Step { direction, coarse }, cx);
+    }
+
+    fn enter_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.level().live_card {
+            self.select_next_gamepad();
+            return;
+        }
+        if self.level().list_card {
+            self.open_list_card_item(cx);
+            return;
+        }
+        self.activate(window, cx);
+    }
+
+    fn enter_from_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settle_filter();
+        if self.level().active_control.is_some() {
+            self.commit_edit(cx);
+            return;
+        }
+        if self.card_has_own_keys() {
+            return;
+        }
+        if self.level().live_card {
+            self.select_next_gamepad();
+            return;
+        }
+        self.activate(window, cx);
+    }
+
+    fn leave_row(&mut self, step: isize, cx: &mut Context<Self>) {
+        self.commit_edit(cx);
+        self.walk_selection(step);
+    }
+
+    pub(super) fn walk_selection(&mut self, step: isize) {
+        if self.nav_guard.swallow(NavAxis::Vertical, step as f64) {
+            return;
+        }
+        self.step_selection(step);
+    }
+
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        if self.inside_a_device() {
+            self.leave_device();
+            return;
+        }
+        if !self.filter_open && self.filtering() && self.finder().is_some() {
+            self.set_panel_filter(String::new());
+            return;
+        }
+        match escape_step(self.stack.len() - 1, self.filter_open, self.can_ascend()) {
+            EscapeStep::CloseFilter => self.close_filter(),
+            EscapeStep::PopCard => self.pop_card(cx),
+            EscapeStep::AscendRail => {
+                self.ascend();
+            }
+            EscapeStep::Dismiss => self.dismiss_panel(cx),
+        }
+    }
+
+    fn dismiss_panel(&mut self, cx: &mut Context<Self>) {
+        self.drop_slider_press();
+        self.pause_runtime_poll();
+        self.dismisser.dismiss(cx);
+    }
+
+    fn type_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let key_char = event.keystroke.key_char.as_deref();
+        if self.filter_open {
+            self.type_in_filter(key, key_char);
+            cx.notify();
+            return;
+        }
+        if self.level().active_control.is_some() {
+            self.type_in_edit(key, key_char, cx);
+            return;
+        }
+        let seed = bare_filter_seed(key, key_char);
+        if seed.is_none() || event.keystroke.modifiers.modified() {
+            return;
+        }
+        self.open_filter(seed);
+        cx.notify();
+    }
+
+    fn type_in_edit(&mut self, key: &str, key_char: Option<&str>, cx: &mut Context<Self>) {
+        let before = self.selected_number_preview();
+        let number = self.selected_number_spec();
+        let Some(ActiveControl::Edit(edit)) = self.level_mut().active_control.as_mut() else {
+            return;
+        };
+        if !type_into(edit, key, key_char, number.as_ref()) {
+            return;
+        }
+        self.stream_edit();
+        if before.is_some() && before != self.selected_number_preview() {
             self.glow_number_key(cx);
         }
         cx.notify();
@@ -2474,36 +2457,6 @@ impl SettingsPanelView {
         let _ = wheel
             .popup
             .update(cx, |_, window, _| window.remove_window());
-    }
-
-    fn on_live_card_key(
-        &mut self,
-        key: &str,
-        _key_char: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.on_placement_card_key(key, cx) {
-            return true;
-        }
-        match key {
-            "escape" => {
-                self.pop_card(cx);
-                true
-            }
-            "enter" | "return" | "space" => {
-                if matches!(
-                    self.level_rows()
-                        .get(self.level().selected)
-                        .map(|row| &row.control),
-                    Some(RowControl::Gamepad { .. })
-                ) {
-                    self.select_next_gamepad();
-                }
-                cx.notify();
-                true
-            }
-            _ => false,
-        }
     }
 
     fn toggle(&mut self, turn_on: Option<bool>) {
@@ -2749,10 +2702,7 @@ impl SettingsPanelView {
             return;
         }
         let selected = self.level().selected;
-        if matches!(
-            self.row_query_state(selected),
-            RowQueryState::Unavailable(_) | RowQueryState::Absent
-        ) {
+        if !self.takes_edit(selected) {
             return;
         }
         let Some(row) = self.level_rows().get(selected) else {
@@ -2818,19 +2768,18 @@ impl SettingsPanelView {
         }
     }
 
-    fn press_number_edit(&mut self, key: NumberKey, cx: &mut Context<Self>) -> bool {
+    fn press_number_edit(&mut self, key: NumberKey, cx: &mut Context<Self>) {
         let Some(number) = self.selected_number_spec() else {
-            return false;
+            return;
         };
         let Some(ActiveControl::Edit(edit)) = self.level_mut().active_control.as_mut() else {
-            return false;
+            return;
         };
         let changed = edit.press(&key, &number);
         self.stream_edit();
         if changed {
             self.glow_number_key(cx);
         }
-        true
     }
 
     fn selected_number_preview(&self) -> Option<f64> {
@@ -3723,10 +3672,6 @@ impl SettingsPanelView {
         self.paint_body_selection(row)
     }
 
-    fn paint_selection<E: Styled>(&self, row: E) -> E {
-        super::components::paint_rail_selection(row, self.kit, self.rail_source_level())
-    }
-
     fn paint_body_selection<E: Styled + ParentElement>(&self, row: E) -> E {
         paint_settings_selection(row, self.kit)
     }
@@ -4000,7 +3945,7 @@ impl SettingsPanelView {
     fn render_action_value(&self, index: usize, row: RowGround) -> Div {
         settings_action_word(
             ("settings-action-spinner", index),
-            RUN_VERB,
+            Word::RUN,
             self.action_is_busy(index),
             row,
             self.kit,
@@ -4152,6 +4097,7 @@ impl SettingsPanelView {
             .id(("settings-gamepad", index))
             .h(px(super::PANEL_GAMEPAD_HEIGHT))
             .map(|card| settings_card(card, selected, self.kit))
+            .map(|card| settings_row_pointable(card, self.kit.grounds.pane, self.kit))
             .cursor(CursorStyle::PointingHand)
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if !event.standard_click() {
@@ -4190,7 +4136,7 @@ impl SettingsPanelView {
         } else {
             &self.kit.grounds.rail
         });
-        let mut item = div()
+        let item = div()
             .id(("settings-source", index))
             .when(quiet, |item| item.opacity(RAIL_SECTION_OPACITY))
             .relative()
@@ -4205,23 +4151,23 @@ impl SettingsPanelView {
             .child(crate::icon::mark(mark, super::PANEL_RAIL_MARK_SIZE, line))
             .child(rail_item_label(label, active, self.kit))
             .cursor(CursorStyle::PointingHand);
-        if active {
-            item = self.paint_selection(item);
-        }
-        item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-            if !event.standard_click() {
-                return;
-            }
-            if this.raise_top_form_question(cx) {
+        let focused = self.rail_source_level();
+        settings_rail_item(item, active, focused, self.kit).on_click(cx.listener(
+            move |this, event: &ClickEvent, window, cx| {
+                if !event.standard_click() {
+                    return;
+                }
+                if this.raise_top_form_question(cx) {
+                    cx.notify();
+                    return;
+                }
+                this.forget_last_visit(cx);
+                this.select_source(index, cx);
+                this.move_rail(false, true);
+                this.descend_source_menu(window, cx);
                 cx.notify();
-                return;
-            }
-            this.forget_last_visit(cx);
-            this.select_source(index, cx);
-            this.move_rail(false, true);
-            this.descend_source_menu(window, cx);
-            cx.notify();
-        }))
+            },
+        ))
     }
 
     fn render_rail_plugin_caption(&self, live: bool, quiet: bool) -> impl IntoElement {
@@ -4332,7 +4278,8 @@ impl SettingsPanelView {
             .overflow_hidden()
             .px(px(qol_theme::SPACE_INSET))
             .py(px(qol_theme::SPACE_TIGHT))
-            .map(|card| settings_card(card, false, self.kit));
+            .map(|card| settings_card(card, false, self.kit))
+            .map(|card| settings_row_pointable(card, ground.rest(self.kit), self.kit));
         if index == self.level().selected {
             container = self.mark_selected(container, true);
         }
@@ -4372,10 +4319,10 @@ impl SettingsPanelView {
         )
     }
 
-    fn render_object_array(&self, index: usize, cx: &mut Context<Self>) -> Div {
+    fn render_object_array(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let row = &self.level_rows()[index];
         let RowControl::ObjectArray(_) = &row.control else {
-            return div();
+            return div().id(("settings-block", index));
         };
         self.render_block_frame(index, row, self.display_value(index), cx)
     }
@@ -4386,9 +4333,19 @@ impl SettingsPanelView {
         row: &Row,
         value: String,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let ground = RowGround::of(index == self.level().selected, self.body_has_focus());
         let mut container = div()
+            .id(("settings-block", index))
+            .cursor(CursorStyle::PointingHand)
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if !event.standard_click() {
+                    return;
+                }
+                this.level_mut().selected = index;
+                this.activate(window, cx);
+                cx.notify();
+            }))
             .flex()
             .flex_col()
             .flex_none()
@@ -4399,37 +4356,26 @@ impl SettingsPanelView {
             .overflow_hidden()
             .px(px(qol_theme::SPACE_INSET))
             .py(px(qol_theme::SPACE_TIGHT))
-            .map(|card| settings_card(card, false, self.kit));
+            .map(|card| settings_card(card, false, self.kit))
+            .map(|card| settings_row_pointable(card, ground.rest(self.kit), self.kit));
         if index == self.level().selected {
             container = self.mark_selected(container, true);
         }
-        container = container.child(
-            settings_block_header(
-                list_header_height(row),
-                settings_tagged_label_group(
-                    row.label.clone(),
-                    (!value.is_empty())
-                        .then(|| settings_tag(value, self.value_tone(index), ground, self.kit)),
-                    row.description.clone().map(Into::into),
-                    ground,
-                    self.kit,
-                ),
-                div(),
-                row_opens(&row.control),
+        container = container.child(settings_block_header(
+            list_header_height(row),
+            settings_tagged_label_group(
+                row.label.clone(),
+                (!value.is_empty())
+                    .then(|| settings_tag(value, self.value_tone(index), ground, self.kit)),
+                row.description.clone().map(Into::into),
                 ground,
                 self.kit,
-            )
-            .id(("settings-block-header", index))
-            .cursor(CursorStyle::PointingHand)
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if !event.standard_click() {
-                    return;
-                }
-                this.level_mut().selected = index;
-                this.activate(window, cx);
-                cx.notify();
-            })),
-        );
+            ),
+            div(),
+            row_opens(&row.control),
+            ground,
+            self.kit,
+        ));
         container.child(self.row_bounds_canvas(index))
     }
 }
@@ -5094,20 +5040,23 @@ impl SettingsPanelView {
             self.kit,
         );
         let band = settings_band_bar(super::PANEL_BAND_HEIGHT, self.kit);
-        if self.custom_page_shown() {
+        if self.custom_page_shown() || self.stack.len() == 1 {
             return band.panel_drag_area().child(crumbs);
         }
         let first_card = trail.len().saturating_sub(self.stack.len() - 1);
         let view = cx.weak_entity();
         let gesture = self.drag_gesture.clone();
-        band.panel_drag_after(&self.drag_gesture)
-            .child(crumbs.on_crumb(move |index, window, cx| {
-                if gesture.borrow().is_moving() {
-                    return;
-                }
-                let level = crumb_level(index, first_card);
-                let _ = view.update(cx, |this, cx| this.back_to(level, window, cx));
-            }))
+        band.panel_drag_after(&self.drag_gesture).child(
+            crumbs
+                .live_until(trail.len() - 1)
+                .on_crumb(move |index, window, cx| {
+                    if gesture.borrow().is_moving() {
+                        return;
+                    }
+                    let level = crumb_level(index, first_card);
+                    let _ = view.update(cx, |this, cx| this.back_to(level, window, cx));
+                }),
+        )
     }
 
     fn render_filter_field(&self) -> Div {
@@ -5250,181 +5199,13 @@ impl SettingsPanelView {
         }
     }
 
-    fn enter_hint(&self) -> Option<&'static str> {
-        if let Some(state) = self.level().display_layout.as_ref() {
-            return display_layout_card::enter_hint(self.level().selected, state);
-        }
-        if let Some(hint) = self.card_toggle_hint() {
-            return Some(hint);
-        }
-        if let Some(hint) = card_enter_hint(self.level()) {
-            return Some(hint);
-        }
-        if self.level().list_item.is_some() {
-            return None;
-        }
-        let row = self.level_rows().get(self.level().selected)?;
-        match &row.control {
-            RowControl::Page | RowControl::Subpage { .. } | RowControl::PageToggle(_) => {
-                Some("open")
-            }
-            RowControl::Toggle(_) => Some("flip"),
-            RowControl::Action { .. } if row.variant.as_deref() == Some("toggle") => Some("flip"),
-            RowControl::Action { .. } => Some(RUN_VERB),
-            RowControl::Select { .. } | RowControl::MultiSelect { .. } => Some("choose"),
-            RowControl::Color(_) => Some("pick"),
-            RowControl::List { actions, .. } if actions.inline => {
-                self.inline_enter_hint(self.level().selected)
-            }
-            RowControl::List { items, finder, .. } if !items.is_empty() || finder.is_some() => {
-                Some("open")
-            }
-            RowControl::ObjectArray(_) => Some("edit"),
-            RowControl::DisplayLayout(_) | RowControl::Placement(_) => Some("open"),
-            RowControl::Number { .. } | RowControl::Text(_) | RowControl::TextList(_) => {
-                Some("edit")
-            }
-            RowControl::Gamepad { .. } => Some("next"),
-            RowControl::List { .. }
-            | RowControl::Status { .. }
-            | RowControl::QrCode { .. }
-            | RowControl::Unsupported { .. } => None,
-        }
-    }
-
     fn render_hint_bar(&self, cx: &App) -> impl IntoElement {
         let bar = SettingsHintBar::new(self.kit);
         if self.pending_toggle.is_some() {
             return bar;
         }
-        if self.custom_page_shown() && self.body_has_focus() {
-            if let Some(hints) = self.custom_view().and_then(|custom| custom.hints(cx)) {
-                let mut right = hints.right;
-                if right.is_empty() {
-                    right.push(SettingsHint::new(Key::ESC, "back"));
-                }
-                return bar.left(hints.left).right(right);
-            }
-            return bar
-                .left(vec![SettingsHint::new(Key::UP_DOWN, "move")])
-                .right(vec![SettingsHint::new(Key::ESC, "back")]);
-        }
-        if self.rail_has_key_focus() && !self.filter_open {
-            return bar
-                .left(vec![
-                    SettingsHint::new(Key::ENTER, "open"),
-                    SettingsHint::new(Key::UP_DOWN, "move"),
-                    SettingsHint::new(Key::TYPE, "search every plugin"),
-                    SettingsHint::new(FILTER_KEY, "filter"),
-                ])
-                .right(vec![SettingsHint::new(Key::ESC, "close")]);
-        }
-        if self.number_or_text_editing() {
-            let mut left = vec![super::commit::words::confirm()];
-            if self.selected_number_spec().is_some() {
-                left.push(SettingsHint::new(Key::LEFT_RIGHT, "step"));
-            }
-            left.push(SettingsHint::new(Key::TYPE, "edit"));
-            return bar.left(left).right(vec![super::commit::words::cancel()]);
-        }
-        if let Some(question) = self.level().question.as_ref().filter(|_| !self.filter_open) {
-            let hints = question.hints();
-            return bar.left(hints.left).right(hints.right);
-        }
-        if self.level().choose.is_some() && !self.filter_open {
-            return bar
-                .left(self.choose_hints())
-                .right(vec![SettingsHint::new(Key::ESC, "back")]);
-        }
-        if (self.level().entries.is_some() || self.level().form.is_some()) && !self.filter_open {
-            return self.card_hint_bar(bar);
-        }
-        if self.finder().is_some() {
-            let mut left = Vec::new();
-            if let Some(label) = self.finder_enter_hint() {
-                left.push(SettingsHint::new(Key::ENTER, label));
-            }
-            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
-            left.push(SettingsHint::new(Key::TYPE, "filter"));
-            if !self.filter_open {
-                left.push(SettingsHint::new(FILTER_KEY, "filter"));
-            }
-            let escape = if self.filtering() { "clear" } else { "back" };
-            return bar
-                .left(left)
-                .right(vec![SettingsHint::new(Key::ESC, escape)]);
-        }
-        if self.stack.len() > 1
-            && self.level().live_card
-            && self.placement_spot().is_some()
-            && !self.filter_open
-        {
-            return bar
-                .left(placement_card::placement_hints())
-                .right(vec![SettingsHint::new(Key::ESC, "back")]);
-        }
-        if self.device_list_has_focus() && !self.filter_open {
-            let left = vec![
-                SettingsHint::new(Key::RIGHT, "its settings"),
-                SettingsHint::new(Key::UP_DOWN, "devices"),
-                SettingsHint::new(Key::TYPE, "search every plugin"),
-            ];
-            let right = vec![SettingsHint::new(Key::ESC, "close")];
-            return bar.left(left).right(right);
-        }
-        let mut left = Vec::new();
-        if let Some(state) = self.level().display_layout.as_ref() {
-            left.extend(display_layout_card::busy_hint(
-                self.display_settle.phase(),
-                state.writing(),
-            ));
-        }
-        if let Some(label) = self.enter_hint() {
-            left.push(SettingsHint::new(Key::ENTER, label));
-        }
-        if self.switch_hint() {
-            left.push(SettingsHint::new(Key::LEFT, "off"));
-            left.push(SettingsHint::new(Key::RIGHT, "on"));
-        }
-        let mut moves = true;
-        if let Some(state) = self.level().display_layout.as_ref() {
-            let selected = self.level().selected;
-            left.extend(display_layout_card::arrow_hints(selected, state.editing()));
-            moves = display_layout_card::moves_selection(selected, state.editing());
-        }
-        if self.level().list_card && self.card_list_has_slider() {
-            left.push(SettingsHint::new(Key::LEFT_RIGHT, "adjust"));
-        }
-        if moves {
-            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
-        }
-        if self.filter_open {
-            left.push(SettingsHint::new(Key::TYPE, "filter"));
-        } else if self.level().active_control.is_none() {
-            left.push(SettingsHint::new(FILTER_KEY, "filter"));
-        }
-        let mut right = Vec::new();
-        if self.inside_a_device() {
-            left.push(SettingsHint::new(Key::LEFT, "devices"));
-        } else if self.filter_open {
-            right.push(SettingsHint::new(Key::ESC, "clear"));
-        } else if self.filtering() {
-            left.push(SettingsHint::new(Key::ESC, "back to plugins"));
-        } else if self.stack.len() == 1 {
-            left.push(SettingsHint::new(Key::TYPE, "search every plugin"));
-            right.push(SettingsHint::new(Key::ESC, "close"));
-        } else if self.level().display_layout.is_some()
-            && self.display_settle.has_something_to_put_back()
-        {
-            right.push(super::commit::words::put_back());
-        } else {
-            right.push(SettingsHint::new(Key::ESC, "back"));
-        }
-        bar.left(left).right(right)
-    }
-
-    fn number_or_text_editing(&self) -> bool {
-        !self.filter_open && matches!(self.level().active_control, Some(ActiveControl::Edit(..)))
+        let hints = self.shown_hints(cx);
+        bar.left(hints.left).right(hints.right)
     }
 
     fn render_failure_bar(&self, message: String) -> impl IntoElement {
@@ -6160,37 +5941,6 @@ fn live_card_sync_back(root_rows: &mut [Row], level: &Level) {
     }
 }
 
-fn card_enter_hint(level: &Level) -> Option<&'static str> {
-    if level.choose.is_some() {
-        return Some("choose");
-    }
-    if let Some(state) = level.display_layout.as_ref() {
-        return display_layout_card::enter_hint(level.selected, state);
-    }
-    if level.list_card {
-        return Some("open");
-    }
-    if level.list_item.is_some() {
-        let selected = level.rows.get(level.selected);
-        let on_input = matches!(
-            selected.map(|row| &row.control),
-            Some(RowControl::Gamepad { .. })
-        );
-        if selected.is_some_and(|row| row.variant.as_deref() == Some(ITEM_ROW_MEMBER)) {
-            return Some("flip");
-        }
-        if let Some(row) = selected.filter(|row| item_control_index(row).is_some()) {
-            return Some(match row.control {
-                RowControl::Toggle(_) => "flip",
-                RowControl::Color(_) => "pick",
-                _ => "edit",
-            });
-        }
-        return (!on_input).then_some("run");
-    }
-    None
-}
-
 fn row_matches(row: &Row, needle: &str) -> bool {
     if is_inline_list(&row.control) {
         return inline_row_matches(&row.control, needle);
@@ -6220,10 +5970,34 @@ fn filtered_selection(
         .unwrap_or(selected)
 }
 
-/// Enter closes the filter and falls through to activate the highlighted row in the same press;
-/// tab only closes it.
-fn filter_close_activates(key: &str) -> bool {
-    matches!(key, "enter" | "return")
+fn panel_stroke(keystroke: &Keystroke) -> Keystroke {
+    let mut stroke = plain_stroke(keystroke);
+    if !keystroke.modifiers.modified() && keystroke.key_char.as_deref() == Some("/") {
+        stroke.key = "/".to_string();
+    }
+    stroke
+}
+
+fn type_into(
+    edit: &mut NumberEdit,
+    key: &str,
+    key_char: Option<&str>,
+    number: Option<&NumberSpec>,
+) -> bool {
+    if key == "backspace" {
+        edit.erase();
+        return true;
+    }
+    let Some(typed) = key_char else {
+        return false;
+    };
+    match number {
+        Some(number) => {
+            edit.press(&NumberKey::Type(typed.to_string()), number);
+        }
+        None => edit.insert(typed),
+    }
+    true
 }
 
 fn bare_filter_seed(key: &str, key_char: Option<&str>) -> Option<String> {
@@ -6404,8 +6178,6 @@ fn header_is_redundant(title: &str, labels: &[&str]) -> bool {
 
 const VALUE_CELL_MAX_FRACTION: f32 = 0.5;
 
-const RUN_VERB: &str = "run";
-
 fn value_cell_width(control: &RowControl) -> f32 {
     match control {
         RowControl::Page => 0.0,
@@ -6443,23 +6215,26 @@ mod tests {
         action_value_label, adjacent_visible_row, apply_runtime_query, binary_state_label,
         clamp_selected, closes_window, color_display, complete_action, crumb_labels, crumb_level,
         due_query_indices, escape_step, field_id_unit, flip_stored, focus_level, format_number,
-        header_is_redundant, horizontal_step_direction, intent, list_fit_updates, live_card_level,
-        live_card_sync, live_card_sync_back, live_number_dispatch_plan, number_drag_effect,
-        number_finish_plan, number_unit, opens_a_card, opens_a_page, page_min_size, parsed_color,
-        parsed_number, pending_edit_on_scrub, pointer_keys, pop_level, push_level, query_is_due,
-        rail_child_index, rail_group_breaks, refits_to_page, release_slider_dispatch,
-        row_body_height, row_description, row_opens, schedule_slider_generation, slider_fraction,
+        header_is_redundant, list_fit_updates, live_card_level, live_card_sync,
+        live_card_sync_back, live_number_dispatch_plan, number_drag_effect, number_finish_plan,
+        number_unit, opens_a_card, opens_a_page, page_min_size, parsed_color, parsed_number,
+        pending_edit_on_scrub, pointer_keys, pop_level, push_level, query_is_due, rail_child_index,
+        rail_group_breaks, refits_to_page, release_slider_dispatch, row_body_height,
+        row_description, row_opens, schedule_slider_generation, slider_fraction,
         slider_generation_current, slider_protected, source_window_height_for, text_or_placeholder,
         transition_in_flight, transition_policy, AppliedQueryPayloads, EscapeStep, HeightCache,
-        Intent, Level, LevelHeader, LiveNumberDispatch, NumberDragEffect, NumberFinishPlan,
-        NumberRelease, NumberSpec, ObjectArrayState, PendingEdit, Row, RowControl, RowSection,
+        Level, LevelHeader, LiveNumberDispatch, NumberDragEffect, NumberFinishPlan, NumberRelease,
+        NumberSpec, ObjectArrayState, PendingEdit, Row, RowControl, RowSection,
         SettingsDestination, TransitionAction, TransitionTracker,
     };
     use crate::gamepad::GamepadMonitor;
     use crate::phantom_nav::{NavAxis, PhantomNavGuard};
     use crate::scroll_list::ScrollList;
     use crate::settings_panel::components::{NumberCue, SLIDER_WIDTH};
-    use crate::settings_panel::number_slider::edit::{edit_display, erase_typed, type_number};
+    use crate::settings_panel::form_nav::{intent, Intent};
+    use crate::settings_panel::number_slider::edit::{
+        edit_display, erase_typed, horizontal_step_direction, type_number,
+    };
     use crate::settings_panel::number_slider::numbers::{
         coarse_drag, next_settle, number_cue, number_limit, number_preview, number_release,
         pressed_slider, stepped_number, widest_number, NumberSettle, SliderPress, SCRUB_SLOP,
@@ -6750,15 +6525,33 @@ mod tests {
     }
 
     #[test]
-    fn enter_on_a_filtered_row_closes_the_filter_and_activates_it() {
-        for key in ["enter", "return"] {
-            assert!(super::filter_close_activates(key), "{key}");
-            assert_eq!(intent(key, None, false), Some(Intent::Activate), "{key}");
+    fn a_slash_opens_the_filter_on_every_keyboard_layout() {
+        let typed = |key: &str, text: &str, shift: bool| {
+            let mut keystroke = gpui::Keystroke::parse(key).unwrap();
+            keystroke.key_char = Some(text.to_string());
+            keystroke.modifiers.shift = shift;
+            super::panel_stroke(&keystroke).key
+        };
+        assert_eq!(typed("/", "/", false), "/");
+        assert_eq!(typed("7", "/", false), "/");
+        assert_eq!(typed("7", "/", true), "7", "shift is held for a character");
+    }
+
+    #[test]
+    fn typing_in_an_edit_takes_text_and_backspace_only() {
+        let mut edit = super::NumberEdit::with_text("ab");
+        assert!(!super::type_into(&mut edit, "f5", None, None));
+        assert_eq!(edit.text(), "ab");
+        for typed in ["c", "d"] {
+            assert!(super::type_into(&mut edit, typed, Some(typed), None));
         }
-        assert!(
-            !super::filter_close_activates("tab"),
-            "tab only closes the filter"
+        assert_eq!(
+            edit.text(),
+            "cd",
+            "the first key replaces the selected text"
         );
+        assert!(super::type_into(&mut edit, "backspace", None, None));
+        assert_eq!(edit.text(), "c");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use super::super::snapshot::Snapshot;
 use super::{card, rows, Action, Control};
 use crate::features::linked_devices::settings::InvitationInfo;
+use qol_gpui::Word;
 use qol_peers::admin::{
     ActivationId, AuthoritySummary, EnrollmentRequest, Lifecycle, PeerSummary, Request, Status,
 };
@@ -67,7 +68,7 @@ fn confirmed_grant_removal_freezes_peer_and_stamp_and_retains_other_hidden_grant
         .unwrap()
         .1
         .into_iter()
-        .filter(|row| row.verb == Some("remove"))
+        .filter(|row| row.verb == Some(Word::REMOVE))
         .filter_map(|row| match row.action {
             Some(Action::Send(request @ Request::SetGrants { .. })) => Some(request),
             _ => None,
@@ -238,7 +239,7 @@ fn permission_additions_preserve_unavailable_grants_and_freeze_the_displayed_aut
         assert_eq!(
             presented
                 .iter()
-                .filter(|row| row.verb == Some("remove"))
+                .filter(|row| row.verb == Some(Word::REMOVE))
                 .count(),
             2
         );
@@ -299,7 +300,7 @@ fn phone_removal_uses_the_displayed_stamp_and_legacy_pointz_offers_no_controls()
         .find(|row| row.label == "Remove phone")
         .expect("paired phone must be removable");
     assert_eq!(remove.detail, "Pixel");
-    assert_eq!(remove.verb, Some("remove"));
+    assert_eq!(remove.verb, Some(Word::REMOVE));
     let Some(Action::Send(request)) = &remove.action else {
         panic!("a paired phone must be removable");
     };
@@ -391,7 +392,7 @@ fn a_nearby_code_confirms_with_every_plugin_the_user_left_allowed() {
     assert!(matches!(
         &desk.remove,
         Some((
-            "decline",
+            Word::DECLINE,
             Action::Send(Request::Nearby {
                 request: NearbyRequest::Decline { .. }
             })
@@ -498,7 +499,7 @@ fn a_linked_device_is_one_row_whose_card_holds_its_permissions() {
     assert!(matches!(remote.action, Some(Action::Open(id)) if id == peer_id));
     assert!(matches!(
         remote.remove,
-        Some(("unlink", Action::Send(Request::Revoke { .. })))
+        Some((Word::UNLINK, Action::Send(Request::Revoke { .. })))
     ));
     let (title, opened) = card(Some(&snapshot), Some(&catalog), &[], peer_id).unwrap();
     assert_eq!(title, "remote");

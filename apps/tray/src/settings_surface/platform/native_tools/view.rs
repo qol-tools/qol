@@ -1,5 +1,5 @@
-use qol_gpui::key::Key;
 use qol_gpui::kit::Chip;
+use qol_gpui::Word;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -12,12 +12,11 @@ use qol_gpui::pictures::PictureContext;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::{
-    choose_hints, choose_step, settings_busy_message, settings_description, settings_label,
-    settings_label_group, settings_message, settings_page, settings_tag,
-    settings_tagged_label_group, settings_tile_rows, settings_value_group, tile_arts, tile_layout,
-    ChoiceArt, QuestionKey, RowGround, SettingsGroupHeader, SettingsHint, SettingsKeyCombination,
-    SettingsQuestion, SettingsRow, SettingsTextField, SettingsTile, SettingsToggle,
-    SettingsValueTone, SettingsWell, TileArt,
+    settings_busy_message, settings_description, settings_label, settings_label_group,
+    settings_message, settings_page, settings_tag, settings_tagged_label_group, settings_tile_rows,
+    settings_value_group, tile_arts, tile_layout, ChoiceArt, ChooseKey, ChooseMoment, QuestionKey,
+    RowGround, SettingsGroupHeader, SettingsKeyCombination, SettingsQuestion, SettingsRow,
+    SettingsTextField, SettingsTile, SettingsToggle, SettingsValueTone, SettingsWell, TileArt,
 };
 use qol_gpui::settings_panel::number_slider::{CompactField, CompactSlider, SliderChange};
 use qol_gpui::settings_panel::{
@@ -32,6 +31,7 @@ use crate::hotkeys::HotkeyBinding;
 use crate::shortcuts::model::Shortcut;
 
 use super::data::{self, ActionOption, PluginOption, RegistrationError};
+use super::keys::{Command, Field, Item, Moment, KEYS};
 use super::model::{
     available_actions, chord_from_keystroke, editor_question, modifier_is_secondary,
     shortcut_is_managed, shortcut_kind_label, shortcut_summary, AppRefKind, EditorAnswer,
@@ -672,20 +672,12 @@ impl NativeToolsView {
         });
     }
 
-    fn capture_local_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+    fn record_chord(&mut self, keystroke: &Keystroke) {
         let Mode::Hotkey(draft) = &mut self.mode else {
-            return false;
+            return;
         };
-        if !draft.recording {
-            return false;
-        }
-        if matches!(event.keystroke.key.as_str(), "escape" | "esc") {
-            self.cancel_capture();
-            self.report("Recording canceled", cx);
-            return true;
-        }
-        let Some(chord) = chord_from_keystroke(&event.keystroke) else {
-            return true;
+        let Some(chord) = chord_from_keystroke(keystroke) else {
+            return;
         };
         let session = draft.capture_session.take();
         draft.recording = false;
@@ -695,7 +687,6 @@ impl NativeToolsView {
                 let _ = data::cancel_hotkey_capture(session);
             });
         }
-        true
     }
 
     fn go_back(&self, window: &mut Window, cx: &mut App) {
@@ -715,66 +706,178 @@ impl NativeToolsView {
         }
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_editor_text();
-        cx.stop_propagation();
-        if self.capture_local_key(event, cx) {
-            cx.notify();
-            return;
-        }
-        if self.on_question_key(event, cx) {
-            return;
+    fn moment(&self) -> Moment {
+        if self.capture_recording() {
+            return Moment::Recording;
         }
         if self.loading || self.pending {
-            if matches!(event.keystroke.key.as_str(), "escape" | "esc") {
-                self.go_back(window, cx);
-            }
-            return;
+            return Moment::Waiting;
         }
-        if self.on_choose_key(event, cx) {
-            return;
-        }
-        if matches!(self.mode, Mode::List) {
-            self.on_list_key(event, window, cx);
-        } else {
-            self.on_editor_key(event, window, cx);
+        match &self.mode {
+            Mode::List => Moment::List {
+                tool: self.tool,
+                rows: self.list_len(),
+                item: self.list_item(),
+            },
+            Mode::Shortcut(draft) => Moment::Editor(
+                self.choose_field(draft.selected)
+                    .unwrap_or_else(|| shortcut_field(draft)),
+            ),
+            Mode::Hotkey(draft) => Moment::Editor(
+                self.choose_field(draft.selected)
+                    .unwrap_or_else(|| hotkey_field(draft, &self.hold)),
+            ),
         }
     }
 
-    fn on_choose_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+    fn list_item(&self) -> Option<Item> {
+        let item = self.selected_item()?;
+        match self.tool {
+            ToolKind::Shortcuts => self.shortcuts.get(item).map(shortcut_item),
+            ToolKind::Hotkeys => self.hotkeys.get(item).map(|_| Item::Own),
+        }
+    }
+
+    fn choose_field(&self, selected: usize) -> Option<Field> {
+        self.select_field_at(selected).map(|select| Field::Choose {
+            options: self.choose_count(select),
+        })
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_editor_text();
+        cx.stop_propagation();
+        let now = self.moment();
+        if self.on_card_key(&event.keystroke, now, cx) {
+            cx.notify();
+            return;
+        }
+        let keystroke = asked_keystroke(&event.keystroke, now);
+        match KEYS.action(&keystroke, &now) {
+            Some(command) => self.run(command, &keystroke, window, cx),
+            None => self.type_key(&keystroke, now, cx),
+        }
+        cx.notify();
+    }
+
+    fn run(
+        &mut self,
+        command: Command,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            Command::PreviousRow => self.move_list(-1),
+            Command::NextRow => self.move_list(1),
+            Command::Open => self.activate_selected(),
+            Command::Add => self.open_add(),
+            Command::Remove => self.delete_selected(cx),
+            Command::Run => self.run_shortcut(cx),
+            Command::Save => self.save_or_ask(cx),
+            Command::Activate => self.activate_editor_field(cx),
+            Command::NextText => self.select_editor_field(self.editor_selected() + 1),
+            Command::MoveField | Command::FinishHold | Command::StepHold | Command::CancelHold => {
+                self.on_form_key(keystroke)
+            }
+            Command::CancelCapture => {
+                self.cancel_capture();
+                self.report("Recording canceled", cx);
+            }
+            Command::Back => self.escape_editor(window, cx),
+            Command::Leave => self.go_back(window, cx),
+        }
+    }
+
+    fn type_key(&mut self, keystroke: &Keystroke, now: Moment, cx: &mut Context<Self>) {
+        match now {
+            Moment::Recording => self.record_chord(keystroke),
+            Moment::Editor(Field::Text { .. }) => self.type_text(keystroke, cx),
+            Moment::Editor(Field::HoldEditing) => self.on_form_key(keystroke),
+            Moment::Editor(Field::Toggle | Field::Choose { .. } | Field::Record | Field::Hold)
+            | Moment::List { .. }
+            | Moment::Waiting => {}
+        }
+    }
+
+    fn type_text(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        let Mode::Shortcut(draft) = &mut self.mode else {
+            return;
+        };
+        if text_edit::apply_edit_key(&mut self.editor_text, keystroke, cx)
+            == text_edit::EditKey::Changed
+        {
+            sync_shortcut_target(draft, &self.editor_text);
+        }
+    }
+
+    fn on_form_key(&mut self, keystroke: &Keystroke) {
+        let fields = self.editor_field_count();
+        let key = keystroke.key.as_str();
+        let shift = keystroke.modifiers.shift;
+        match &mut self.mode {
+            Mode::Shortcut(draft) => {
+                navigate_form_key(&mut draft.selected, fields, key, shift);
+            }
+            Mode::Hotkey(draft) => {
+                let key_char = keystroke.key_char.as_deref();
+                hotkey_form_key(draft, &mut self.hold, key, key_char, shift);
+            }
+            Mode::List => {}
+        }
+    }
+
+    fn save_or_ask(&mut self, cx: &mut Context<Self>) {
+        if let Mode::Hotkey(draft) = &mut self.mode {
+            draft.commit_hold_edit(&mut self.hold);
+        }
+        if self.editor_first_empty().is_some() {
+            self.open_question();
+            return;
+        }
+        self.save_current(cx);
+    }
+
+    fn on_card_key(&mut self, keystroke: &Keystroke, now: Moment, cx: &mut Context<Self>) -> bool {
+        if now == Moment::Recording {
+            return false;
+        }
+        self.on_question_key(keystroke, cx)
+            || now != Moment::Waiting && self.on_choose_key(keystroke, cx)
+    }
+
+    fn choose_moment(&self, choose: ToolChoose) -> ChooseMoment {
+        ChooseMoment {
+            highlighted: choose.highlighted,
+            count: self.choose_count(choose.select),
+            enter: Some(Word::CHOOSE),
+        }
+    }
+
+    fn on_choose_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(choose) = self.editor.as_ref().and_then(|editor| editor.choose) else {
             return false;
         };
-        let key = event.keystroke.key.as_str();
-        if matches!(key, "escape" | "esc") {
-            self.close_choose(cx);
-            cx.notify();
-            return true;
-        }
-        if matches!(key, "enter" | "return" | "space") {
-            self.choose_index(choose.highlighted, cx);
-            cx.notify();
-            return true;
-        }
-        if matches!(key, "left" | "right" | "up" | "down") {
-            let count = self.choose_count(choose.select);
-            let per_row = tile_layout(count).per_row;
-            if let Some(next) = choose_step(choose.highlighted, count, per_row, key) {
-                if let Some(editor) = self.editor.as_mut() {
-                    if let Some(choose) = editor.choose.as_mut() {
-                        choose.highlighted = next;
-                    }
-                }
-                cx.notify();
-            }
-            return true;
+        match self.choose_moment(choose).on_key(keystroke) {
+            ChooseKey::Choose => self.choose_index(choose.highlighted, cx),
+            ChooseKey::Moved(next) => self.highlight_choice(next),
+            ChooseKey::Back => self.close_choose(cx),
+            ChooseKey::Held => {}
         }
         true
     }
 
-    fn on_question_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let key = event.keystroke.key.as_str();
-        let key_char = event.keystroke.key_char.as_deref();
+    fn highlight_choice(&mut self, index: usize) {
+        if let Some(choose) = self
+            .editor
+            .as_mut()
+            .and_then(|editor| editor.choose.as_mut())
+        {
+            choose.highlighted = index;
+        }
+    }
+
+    fn on_question_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(question) = self
             .editor
             .as_mut()
@@ -782,12 +885,11 @@ impl NativeToolsView {
         else {
             return false;
         };
-        match question.on_key(key, key_char) {
+        match question.on_key(keystroke) {
             QuestionKey::Answer(answer) => self.answer_question(answer, cx),
             QuestionKey::Back => self.close_question(cx),
             QuestionKey::Moved | QuestionKey::Held => {}
         }
-        cx.notify();
         true
     }
 
@@ -802,108 +904,6 @@ impl NativeToolsView {
                 self.close_question(cx);
                 self.select_editor_field(field);
             }
-        }
-    }
-
-    fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = event.keystroke.key.as_str();
-        let modified = event.keystroke.modifiers.modified();
-        match key {
-            "escape" | "esc" => self.escape(window, cx),
-            "up" => self.move_list(-1),
-            "down" => self.move_list(1),
-            "enter" | "return" => self.activate_selected(),
-            "backspace" | "delete" => self.delete_selected(cx),
-            "a" if !modified => self.open_add(),
-            "r" if !modified && self.tool == ToolKind::Shortcuts => self.run_shortcut(cx),
-            _ => return,
-        }
-        cx.notify();
-    }
-
-    fn on_editor_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let key = event.keystroke.key.as_str();
-        if modifier_is_secondary(&event.keystroke.modifiers) && matches!(key, "enter" | "return") {
-            if let Mode::Hotkey(draft) = &mut self.mode {
-                draft.commit_hold_edit(&mut self.hold);
-            }
-            if self.editor_first_empty().is_some() {
-                self.open_question();
-            } else {
-                self.save_current(cx);
-            }
-            cx.notify();
-            return;
-        }
-        if let Mode::Hotkey(draft) = &mut self.mode {
-            let key_char = event.keystroke.key_char.as_deref();
-            let shift = event.keystroke.modifiers.shift;
-            if hotkey_form_key(draft, &mut self.hold, key, key_char, shift) == HoldKey::Held {
-                cx.notify();
-                return;
-            }
-        }
-        if matches!(key, "escape" | "esc") {
-            self.escape_editor(window, cx);
-            cx.notify();
-            return;
-        }
-        let fields = self.editor_field_count();
-        let navigated = match &mut self.mode {
-            Mode::Shortcut(draft) => navigate_form(&mut draft.selected, fields, event),
-            Mode::Hotkey(draft) => navigate_form(&mut draft.selected, fields, event),
-            Mode::List => false,
-        };
-        if navigated {
-            cx.notify();
-            return;
-        }
-        let selected = self.editor_selected();
-        if self.select_field_at(selected).is_some() {
-            if matches!(key, "enter" | "return" | "space") {
-                self.open_choose(selected);
-                cx.notify();
-            }
-            return;
-        }
-        match &mut self.mode {
-            Mode::Shortcut(draft) => {
-                if shortcut_text_target(draft).is_some() {
-                    if matches!(key, "enter" | "return") {
-                        let count = draft.field_count();
-                        draft.selected = (draft.selected + 1).min(count.saturating_sub(1));
-                        cx.notify();
-                    } else {
-                        let changed =
-                            text_edit::apply_edit_key(&mut self.editor_text, &event.keystroke, cx)
-                                == text_edit::EditKey::Changed;
-                        if changed {
-                            sync_shortcut_target(draft, &self.editor_text);
-                            cx.notify();
-                        }
-                    }
-                } else if matches!(key, "enter" | "return" | "space")
-                    && activate_shortcut_field(draft)
-                {
-                    cx.notify();
-                }
-            }
-            Mode::Hotkey(draft) => match selected {
-                0 if matches!(key, "enter" | "return" | "space") => {
-                    draft.enabled = !draft.enabled;
-                    cx.notify();
-                }
-                3 if matches!(key, "enter" | "return" | "space") => {
-                    self.start_capture(cx);
-                    cx.notify();
-                }
-                OS_ONLY_FIELD if matches!(key, "enter" | "return" | "space") => {
-                    draft.os_only = !draft.os_only;
-                    cx.notify();
-                }
-                _ => {}
-            },
-            Mode::List => {}
         }
     }
 
@@ -2042,88 +2042,13 @@ impl NativeToolsView {
             .into_any_element()
     }
 
-    fn list_hints(&self) -> CustomHints {
-        let enter = if self.selected() == 0 { "add" } else { "open" };
-        let mut left = vec![
-            SettingsHint::new(Key::UP_DOWN, "move"),
-            SettingsHint::new(Key::ENTER, enter),
-            SettingsHint::new(Key::letter('a'), "add"),
-            SettingsHint::new(Key::BACKSPACE, "delete"),
-        ];
-        if self.tool == ToolKind::Shortcuts {
-            left.push(SettingsHint::new(Key::letter('r'), "run"));
+    fn card_hints(&self, now: Moment) -> Option<CustomHints> {
+        let editor = self.editor.as_ref().filter(|_| now != Moment::Recording)?;
+        if let Some(question) = &editor.question {
+            return Some(question.hints());
         }
-        CustomHints {
-            left,
-            right: Vec::new(),
-        }
-    }
-
-    fn field_hints(&self) -> CustomHints {
-        let selected = self.editor_selected();
-        if self.capture_recording() {
-            return CustomHints {
-                left: Vec::new(),
-                right: vec![words::cancel()],
-            };
-        }
-        let mut left = vec![
-            SettingsHint::new(Key::ENTER, self.field_hint_label(selected)),
-            SettingsHint::new(Key::UP_DOWN, "move"),
-        ];
-        if self.selected_field_is_text(selected) {
-            left.push(SettingsHint::new(Key::TYPE, "edit"));
-        }
-        if self.hold_editing() {
-            left.push(SettingsHint::new(Key::LEFT_RIGHT, "change"));
-            left.push(SettingsHint::new(Key::TYPE, "type a time"));
-            return CustomHints {
-                left,
-                right: vec![SettingsHint::new(Key::ESC, "restore")],
-            };
-        }
-        CustomHints {
-            left,
-            right: vec![SettingsHint::new(
-                Key::ESC,
-                if self.editor_changed() {
-                    "back, asks to save"
-                } else {
-                    "back"
-                },
-            )],
-        }
-    }
-
-    fn field_hint_label(&self, selected: usize) -> &'static str {
-        if self.select_field_at(selected).is_some() {
-            return "choose";
-        }
-        if self.selected_field_is_text(selected) {
-            return "next";
-        }
-        if matches!(&self.mode, Mode::Hotkey(draft) if draft.selected == 3) {
-            return "record";
-        }
-        if self.hold_editing() {
-            return words::TYPED_DONE;
-        }
-        if matches!(&self.mode, Mode::Hotkey(draft) if draft.selected == HOLD_FIELD) {
-            return "edit";
-        }
-        "flip"
-    }
-
-    fn hold_editing(&self) -> bool {
-        matches!(&self.mode, Mode::Hotkey(draft) if draft.selected == HOLD_FIELD)
-            && self.hold.editing(&())
-    }
-
-    fn selected_field_is_text(&self, selected: usize) -> bool {
-        match &self.mode {
-            Mode::Shortcut(draft) => shortcut_field_is_text(draft, selected),
-            Mode::Hotkey(_) | Mode::List => false,
-        }
+        let choose = editor.choose.filter(|_| now != Moment::Waiting)?;
+        Some(self.choose_moment(choose).hints())
     }
 
     fn capture_recording(&self) -> bool {
@@ -2217,25 +2142,15 @@ impl CustomSettingsBreadcrumbs for NativeToolsView {
     }
 
     fn settings_hints(&self) -> Option<CustomHints> {
-        let Some(editor) = self.editor.as_ref() else {
-            return Some(self.list_hints());
-        };
-        if let Some(choose) = editor.choose {
-            return Some(CustomHints {
-                left: choose_hints(self.choose_count(choose.select)),
-                right: Vec::new(),
-            });
+        let now = self.moment();
+        if let Some(hints) = self.card_hints(now) {
+            return Some(hints);
         }
-        if let Some(question) = editor.question.as_ref() {
-            return Some(question.hints());
+        let mut hints = KEYS.settings_hints(&now);
+        if now == Moment::Waiting && self.editor.is_some() {
+            hints.left.push(words::saving());
         }
-        if self.pending {
-            return Some(CustomHints {
-                left: vec![words::saving()],
-                right: vec![SettingsHint::new(Key::ESC, "back")],
-            });
-        }
-        Some(self.field_hints())
+        Some(hints)
     }
 }
 
@@ -2356,6 +2271,46 @@ fn shortcut_field_is_text(draft: &ShortcutDraft, selected: usize) -> bool {
     }
 }
 
+fn shortcut_item(shortcut: &Shortcut) -> Item {
+    if shortcut_is_managed(shortcut) {
+        Item::Managed
+    } else {
+        Item::Own
+    }
+}
+
+fn shortcut_field(draft: &ShortcutDraft) -> Field {
+    if !shortcut_field_is_text(draft, draft.selected) {
+        return Field::Toggle;
+    }
+    Field::Text {
+        last: draft.selected + 1 >= draft.field_count(),
+    }
+}
+
+fn hotkey_field(draft: &HotkeyDraft, hold: &CompactSlider) -> Field {
+    match draft.selected {
+        3 => Field::Record,
+        HOLD_FIELD if hold.editing(&()) => Field::HoldEditing,
+        HOLD_FIELD => Field::Hold,
+        _ => Field::Toggle,
+    }
+}
+
+fn asked_keystroke(keystroke: &Keystroke, now: Moment) -> Keystroke {
+    let modifiers = match (now, keystroke.key.as_str()) {
+        (Moment::Recording, "escape") => Modifiers::none(),
+        (Moment::Editor(_), "enter") if modifier_is_secondary(&keystroke.modifiers) => {
+            Modifiers::secondary_key()
+        }
+        _ => keystroke.modifiers,
+    };
+    Keystroke {
+        modifiers,
+        ..keystroke.clone()
+    }
+}
+
 impl Focusable for NativeToolsView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -2395,15 +2350,6 @@ impl Render for NativeToolsView {
 
 fn clamp_selection(selected: usize, count: usize) -> usize {
     selected.min(count.saturating_sub(1))
-}
-
-fn navigate_form(selected: &mut usize, count: usize, event: &KeyDownEvent) -> bool {
-    navigate_form_key(
-        selected,
-        count,
-        event.keystroke.key.as_str(),
-        event.keystroke.modifiers.shift,
-    )
 }
 
 fn hold_slider(view: &mut NativeToolsView) -> &mut CompactSlider {
@@ -2472,18 +2418,17 @@ fn sync_shortcut_target(draft: &mut ShortcutDraft, field: &TextField) {
     }
 }
 
-fn activate_shortcut_field(draft: &mut ShortcutDraft) -> bool {
+fn activate_shortcut_field(draft: &mut ShortcutDraft) {
     match draft.selected {
         0 => draft.enabled = !draft.enabled,
         1 => draft.export_to_launcher = !draft.export_to_launcher,
         5 if draft.action_kind == ShortcutActionKind::Url => {
             draft.browser_override = !draft.browser_override;
         }
-        _ => return false,
+        _ => return,
     }
     let count = draft.field_count();
     draft.selected = draft.selected.min(count.saturating_sub(1));
-    true
 }
 
 fn shortcut_text_target_key(draft: &ShortcutDraft) -> Option<(usize, ShortcutActionKind, bool)> {
@@ -2732,6 +2677,73 @@ mod hotkey_field_tests {
         ] {
             assert_eq!(hotkey_detail("Take Screenshot", hold_ms, os_only), expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod moment_tests {
+    use gpui::Keystroke;
+    use qol_gpui::settings_panel::number_slider::CompactSlider;
+
+    use super::{
+        asked_keystroke, hotkey_field, shortcut_field, Field, HotkeyDraft, Moment,
+        ShortcutActionKind, ShortcutDraft, HOLD_FIELD, OS_ONLY_FIELD,
+    };
+
+    #[test]
+    fn only_the_last_shortcut_field_ends_the_text_walk() {
+        let toggle = Field::Toggle;
+        let text = |last| Field::Text { last };
+        let cases = [
+            (ShortcutActionKind::App, false, 0, toggle),
+            (ShortcutActionKind::App, false, 2, text(false)),
+            (ShortcutActionKind::App, false, 5, text(true)),
+            (ShortcutActionKind::Url, false, 4, text(false)),
+            (ShortcutActionKind::Url, false, 5, toggle),
+            (ShortcutActionKind::Url, true, 5, toggle),
+            (ShortcutActionKind::Url, true, 7, text(true)),
+        ];
+        for (action_kind, browser_override, selected, expected) in cases {
+            let draft = ShortcutDraft {
+                action_kind,
+                browser_override,
+                selected,
+                ..ShortcutDraft::blank()
+            };
+            assert_eq!(
+                shortcut_field(&draft),
+                expected,
+                "{action_kind:?} {selected}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_hold_row_changes_its_keys_while_it_is_edited() {
+        let mut draft = HotkeyDraft::blank(&[], &[]);
+        let mut hold = CompactSlider::default();
+        for (selected, expected) in [
+            (0, Field::Toggle),
+            (3, Field::Record),
+            (HOLD_FIELD, Field::Hold),
+            (OS_ONLY_FIELD, Field::Toggle),
+        ] {
+            draft.selected = selected;
+            assert_eq!(hotkey_field(&draft, &hold), expected, "{selected}");
+        }
+        draft.selected = HOLD_FIELD;
+        hold.begin((), &draft.hold_number());
+        assert_eq!(hotkey_field(&draft, &hold), Field::HoldEditing);
+    }
+
+    #[test]
+    fn a_held_modifier_never_turns_escape_into_a_recorded_chord() {
+        let held = Keystroke::parse("ctrl-escape").expect("a readable key");
+        let plain = Keystroke::parse("escape").expect("a readable key");
+        assert_eq!(asked_keystroke(&held, Moment::Recording), plain);
+        assert_eq!(asked_keystroke(&held, Moment::Waiting), held);
+        let chord = Keystroke::parse("ctrl-shift-enter").expect("a readable key");
+        assert_eq!(asked_keystroke(&chord, Moment::Recording), chord);
     }
 }
 

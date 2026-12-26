@@ -242,12 +242,23 @@ actions = ["screenshot"]
 type = "string_array"
 config_key = "editor_keys.commit_text"
 label = "Finish text"
-description = "Keys that finish the text you are typing. Shift+Enter starts a new line."
+description = "Keys that finish the text you are typing."
 section = "editor_keys"
 card_description = "Finish the typed text."
 item_label = "key"
 placeholder = "e.g. Enter"
 default = ["Enter"]
+
+[field.editor_keys_newline]
+type = "string_array"
+config_key = "editor_keys.newline"
+label = "New line"
+description = "Keys that start a new line in the text you are typing."
+section = "editor_keys"
+card_description = "Start a new line in the typed text."
+item_label = "key"
+placeholder = "e.g. Shift+Enter"
+default = ["Shift+Enter"]
 
 [field.editor_keys_cancel_text]
 type = "string_array"

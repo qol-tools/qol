@@ -356,6 +356,22 @@ fn an_empty_group_has_no_selection_and_enter_does_nothing(cx: &mut TestAppContex
     assert_eq!(chosen(&grid, cx), None);
 }
 
+#[gpui::test]
+fn an_empty_group_offers_to_cancel_but_not_to_share(cx: &mut TestAppContext) {
+    let (_grid, cx) = open(cx, vec![group(GroupLayout::Grid, Vec::new())], None);
+    assert!(cx.debug_bounds("qol-source-grid-cancel").is_some());
+    assert!(cx.debug_bounds("qol-source-grid-share").is_none());
+}
+
+#[gpui::test]
+fn a_lone_tile_has_nowhere_to_move(cx: &mut TestAppContext) {
+    for (count, expected) in [(1, false), (2, true)] {
+        let (grid, view) = open(cx, vec![windows_group(count)], None);
+        let can_move = grid.read_with(view, |grid, _| grid.can_move());
+        assert_eq!(can_move, expected, "{count} tiles");
+    }
+}
+
 #[test]
 fn the_preferred_size_follows_the_row_and_adds_a_tab_row_for_several_groups() {
     let one = SourceGrid::preferred_size(&[desktop()]);

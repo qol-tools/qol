@@ -2,6 +2,7 @@ use super::snapshot::Snapshot;
 use crate::features::linked_devices::settings::{CatalogOperation, InvitationInfo};
 use crate::plugins::PluginId;
 use qol_gpui::settings_panel::SettingsValueTone;
+use qol_gpui::Word;
 use qol_peers::admin::{
     AuthoritySummary, EnrollmentFailure, EnrollmentRequest, ExpectedAuthority, Lifecycle,
     NearbyRequest, NearbyState, PointzRequest, PointzStatus, Request,
@@ -43,10 +44,10 @@ pub(super) struct Row {
     pub label: String,
     pub detail: String,
     pub control: Control,
-    pub verb: Option<&'static str>,
+    pub verb: Option<Word>,
     pub opens: bool,
     pub action: Option<Action>,
-    pub remove: Option<(&'static str, Action)>,
+    pub remove: Option<(Word, Action)>,
     pub header: bool,
 }
 
@@ -78,28 +79,28 @@ impl Row {
 
     fn toggle(mut self, on: bool) -> Self {
         self.control = Control::Toggle(on);
-        self.verb = Some(if on { "turn off" } else { "turn on" });
+        self.verb = Some(if on { Word::TURN_OFF } else { Word::TURN_ON });
         self
     }
 
-    fn chip(mut self, verb: &'static str) -> Self {
+    fn chip(mut self, verb: Word) -> Self {
         self.control = Control::Chip;
         self.verb = Some(verb);
         self
     }
 
-    fn verb(mut self, verb: &'static str) -> Self {
+    fn verb(mut self, verb: Word) -> Self {
         self.verb = Some(verb);
         self
     }
 
     fn opens(mut self) -> Self {
-        self.verb = Some("open");
+        self.verb = Some(Word::OPEN);
         self.opens = true;
         self
     }
 
-    fn remove(mut self, verb: &'static str, action: Action) -> Self {
+    fn remove(mut self, verb: Word, action: Action) -> Self {
         self.remove = Some((verb, action));
         self
     }
@@ -130,7 +131,9 @@ pub(super) fn rows(
         "how other devices see this one",
     )];
     let Some(snapshot) = snapshot else {
-        rows.push(Row::new("Refresh", "Check for changes", Some(Action::Refresh)).chip("refresh"));
+        rows.push(
+            Row::new("Refresh", "Check for changes", Some(Action::Refresh)).chip(Word::REFRESH),
+        );
         return rows;
     };
     let Some(authority) = &snapshot.status.authority else {
@@ -158,7 +161,7 @@ pub(super) fn rows(
     )
     .value(authority.name.clone(), SettingsValueTone::Normal);
     if ready {
-        name = name.verb("rename");
+        name = name.verb(Word::RENAME);
     }
     rows.push(name);
     rows.push(if ready {
@@ -209,7 +212,7 @@ fn request_rows(snapshot: &Snapshot, expected: ExpectedAuthority) -> Vec<Row> {
                     Some(Action::Open(device.peer_id)),
                 )
                 .opens()
-                .remove("decline", decline),
+                .remove(Word::DECLINE, decline),
             ),
             NearbyState::WaitingForPeer {} => rows.push(
                 Row::new(
@@ -222,7 +225,7 @@ fn request_rows(snapshot: &Snapshot, expected: ExpectedAuthority) -> Vec<Row> {
                     None,
                 )
                 .value("waiting", SettingsValueTone::Muted)
-                .remove("cancel", decline),
+                .remove(Word::CANCEL, decline),
             ),
             NearbyState::Connecting {} | NearbyState::Failed { .. } => {}
         }
@@ -312,7 +315,7 @@ fn request_card(
             },
         })),
     )
-    .chip("link")];
+    .chip(Word::LINK)];
     rows.extend(new_link_permissions(catalog, withheld));
     rows.push(
         Row::new(
@@ -320,7 +323,7 @@ fn request_card(
             "Neither device links",
             Some(decline(device.peer_id, expected)),
         )
-        .chip("decline"),
+        .chip(Word::DECLINE),
     );
     rows
 }
@@ -362,15 +365,14 @@ fn nearby_rows(
                     before_linking("On this network, not linked", lifetime),
                     Some(link),
                 )
-                .chip("link"),
+                .chip(Word::LINK),
             ),
             Some(NearbyState::Connecting {}) => rows.push(
                 Row::new(&device.name, "Asking it for a code", None)
                     .value("connecting", SettingsValueTone::Muted),
             ),
-            Some(NearbyState::Failed { error }) => {
-                rows.push(Row::new(&device.name, failure_detail(error), Some(link)).chip("retry"))
-            }
+            Some(NearbyState::Failed { error }) => rows
+                .push(Row::new(&device.name, failure_detail(error), Some(link)).chip(Word::RETRY)),
             Some(NearbyState::Confirm {} | NearbyState::WaitingForPeer {}) => {}
         }
     }
@@ -435,7 +437,7 @@ fn linked_rows(snapshot: &Snapshot, expected: ExpectedAuthority) -> Vec<Row> {
             )
             .opens()
             .remove(
-                "unlink",
+                Word::UNLINK,
                 Action::Send(Request::Revoke {
                     expected,
                     peer_id: peer.peer_id,
@@ -529,7 +531,7 @@ fn linked_card(
                     .cloned()
                     .collect()),
             )
-            .chip("remove"),
+            .chip(Word::REMOVE),
         );
     }
     if catalog.is_none() {
@@ -555,7 +557,7 @@ fn linked_card(
                 peer_id: peer.peer_id,
             })),
         )
-        .chip("unlink"),
+        .chip(Word::UNLINK),
     );
     rows
 }
@@ -584,7 +586,7 @@ fn invitation_rows(
                     "Step 2 of 3: paste it on the other device within two minutes",
                     Some(Action::Copy),
                 )
-                .chip("copy"),
+                .chip(Word::COPY),
             );
             rows.push(
                 enroll(
@@ -595,7 +597,7 @@ fn invitation_rows(
                         invitation: *invitation,
                     },
                 )
-                .chip("cancel"),
+                .chip(Word::CANCEL),
             );
         }
         _ => {
@@ -611,7 +613,7 @@ fn invitation_rows(
                         addresses: Vec::new(),
                     },
                 )
-                .chip("create"),
+                .chip(Word::CREATE),
             );
             rows.push(
                 Row::new(
@@ -622,7 +624,7 @@ fn invitation_rows(
                     ),
                     Some(Action::Paste),
                 )
-                .chip("paste"),
+                .chip(Word::PASTE),
             );
         }
     }
@@ -642,7 +644,7 @@ fn invitation_rows(
                     key: pending.key,
                 },
             )
-            .chip("approve"),
+            .chip(Word::APPROVE),
         );
         rows.push(
             enroll(
@@ -653,7 +655,7 @@ fn invitation_rows(
                     key: pending.key,
                 },
             )
-            .chip("reject"),
+            .chip(Word::REJECT),
         );
     }
     for item in &snapshot.outbound {
@@ -703,7 +705,7 @@ fn outbound_rows(
                     endpoints: info.endpoints.clone(),
                 },
             )
-            .chip("recover"),
+            .chip(Word::RECOVER),
         );
     }
     rows.push(
@@ -715,7 +717,7 @@ fn outbound_rows(
                 transaction,
             },
         )
-        .chip("abandon"),
+        .chip(Word::ABANDON),
     );
     rows
 }
@@ -791,7 +793,7 @@ fn phone_rows(
                     },
                 },
             )
-            .chip("remove"),
+            .chip(Word::REMOVE),
         );
     }
     rows

@@ -1,15 +1,18 @@
+use crate::word::{HintLabel, Word};
+use std::sync::LazyLock;
+
 use gpui::prelude::*;
-use gpui::{div, px, App, ClickEvent, Div, SharedString, Window};
+use gpui::{div, px, App, ClickEvent, Div, Keystroke, SharedString, Window};
 
 use crate::key::Key;
+use crate::keymap::{Binding, Command, Hint, Keymap};
 use crate::kit::Kit;
 use crate::settings_panel::commit::words;
-use crate::settings_panel::{intent, CustomHints, Intent};
+use crate::settings_panel::CustomHints;
 
 use super::{
     inked_label_group, settings_action_spinner, settings_label_group, settings_tag,
-    settings_value_group, HintTone, RowGround, SettingsGroupHeader, SettingsHint, SettingsRow,
-    SettingsValueTone,
+    settings_value_group, HintTone, RowGround, SettingsGroupHeader, SettingsRow, SettingsValueTone,
 };
 
 const SPINNER_SIZE: f32 = 12.0;
@@ -19,7 +22,7 @@ pub struct SettingsAnswer<A> {
     pub action: A,
     pub label: SharedString,
     pub detail: SharedString,
-    pub verb: SharedString,
+    pub verb: HintLabel,
     pub tone: HintTone,
     pub busy_detail: SharedString,
     pub busy_hint: SharedString,
@@ -30,7 +33,7 @@ impl<A> SettingsAnswer<A> {
         action: A,
         label: impl Into<SharedString>,
         detail: impl Into<SharedString>,
-        verb: impl Into<SharedString>,
+        verb: impl Into<HintLabel>,
     ) -> Self {
         let verb = verb.into();
         Self {
@@ -38,7 +41,7 @@ impl<A> SettingsAnswer<A> {
             label: label.into(),
             detail: detail.into(),
             busy_detail: SharedString::default(),
-            busy_hint: verb.clone(),
+            busy_hint: verb.clone().into(),
             verb,
             tone: HintTone::Plain,
         }
@@ -63,6 +66,68 @@ pub enum QuestionKey<A> {
     Moved,
     Held,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QuestionCommand {
+    Answer,
+    Up,
+    Down,
+    Back,
+}
+
+struct QuestionMoment {
+    answers: usize,
+    verb: Option<HintLabel>,
+    tone: HintTone,
+}
+
+impl Command<QuestionMoment> for QuestionCommand {
+    fn enabled(self, now: &QuestionMoment) -> bool {
+        match self {
+            Self::Answer => now.answers > 0,
+            Self::Up | Self::Down => now.answers > 1,
+            Self::Back => true,
+        }
+    }
+}
+
+static KEYS: LazyLock<Keymap<QuestionCommand, QuestionMoment>> =
+    LazyLock::new(|| Keymap::fixed(QUESTION_KEYS));
+
+const QUESTION_KEYS: &[Binding<QuestionCommand, QuestionMoment>] = &[
+    Binding {
+        id: "answer",
+        action: Some(QuestionCommand::Answer),
+        keys: &["Enter", "Space"],
+        shown: None,
+        hint: Some(Hint::asks(|now: &QuestionMoment| now.verb.clone(), 2).toned(|now| now.tone)),
+        when: |_| true,
+    },
+    Binding {
+        id: "down",
+        action: Some(QuestionCommand::Down),
+        keys: &["Down"],
+        shown: Some(Key::UP_DOWN),
+        hint: Some(Hint::new(Word::MOVE, 1)),
+        when: |_| true,
+    },
+    Binding {
+        id: "up",
+        action: Some(QuestionCommand::Up),
+        keys: &["Up"],
+        shown: None,
+        hint: None,
+        when: |_| true,
+    },
+    Binding {
+        id: "back",
+        action: Some(QuestionCommand::Back),
+        keys: &["Escape"],
+        shown: None,
+        hint: Some(Hint::pinned(Word::BACK)),
+        when: |_| true,
+    },
+];
 
 #[derive(Clone, Debug)]
 pub struct SettingsQuestion<A> {
@@ -135,7 +200,7 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
             fill,
             format!("Fill in the {field}"),
             format!("Goes back to the {field} field."),
-            "fill in",
+            Word::FILL_IN,
         ))
         .answer(discard_answer(discard, name, item))
     }
@@ -178,45 +243,41 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
         });
     }
 
-    pub fn on_key(&mut self, key: &str, key_char: Option<&str>) -> QuestionKey<A> {
+    fn moment(&self) -> QuestionMoment {
+        let selected = self.answers.get(self.selected);
+        QuestionMoment {
+            answers: self.answers.len(),
+            verb: selected.map(|answer| answer.verb.clone()),
+            tone: selected.map_or(HintTone::Plain, |answer| answer.tone),
+        }
+    }
+
+    pub fn on_key(&mut self, keystroke: &Keystroke) -> QuestionKey<A> {
         if self.busy.is_some() {
             return QuestionKey::Held;
         }
-        match intent(key, key_char, false) {
-            Some(Intent::Up) if self.selected > 0 => {
+        match KEYS.action(keystroke, &self.moment()) {
+            Some(QuestionCommand::Up) if self.selected > 0 => {
                 self.selected -= 1;
                 QuestionKey::Moved
             }
-            Some(Intent::Down) if self.selected + 1 < self.answers.len() => {
+            Some(QuestionCommand::Down) if self.selected + 1 < self.answers.len() => {
                 self.selected += 1;
                 QuestionKey::Moved
             }
-            Some(Intent::Activate) => self
+            Some(QuestionCommand::Answer) => self
                 .selected()
                 .map_or(QuestionKey::Held, QuestionKey::Answer),
-            Some(Intent::Close) => QuestionKey::Back,
-            _ => QuestionKey::Held,
+            Some(QuestionCommand::Back) => QuestionKey::Back,
+            Some(QuestionCommand::Up | QuestionCommand::Down) | None => QuestionKey::Held,
         }
     }
 
     pub fn hints(&self) -> CustomHints {
         if let Some(answer) = self.busy.and_then(|index| self.answers.get(index)) {
-            return CustomHints {
-                left: vec![SettingsHint::busy(answer.busy_hint.clone())],
-                right: Vec::new(),
-            };
+            return CustomHints::busy(answer.busy_hint.clone());
         }
-        let mut left = Vec::new();
-        if let Some(answer) = self.answers.get(self.selected) {
-            left.push(SettingsHint::new(Key::ENTER, answer.verb.clone()).tone(answer.tone));
-        }
-        if self.answers.len() > 1 {
-            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
-        }
-        CustomHints {
-            left,
-            right: vec![SettingsHint::new(Key::ESC, "back")],
-        }
+        KEYS.settings_hints(&self.moment())
     }
 
     pub fn render<H>(
@@ -278,7 +339,7 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
         let end = if running {
             settings_value_group()
                 .child(settings_action_spinner((id, index), kit).size(px(SPINNER_SIZE)))
-        } else if self.busy.is_some() || answer.label.eq_ignore_ascii_case(&answer.verb) {
+        } else if self.busy.is_some() || answer.label.eq_ignore_ascii_case(answer.verb.text()) {
             settings_value_group()
         } else {
             settings_value_group().child(settings_tag(
@@ -333,6 +394,8 @@ mod tests {
     use super::{answer_tag_tone, sentence, QuestionKey, SettingsAnswer, SettingsQuestion};
     use crate::key::Key;
     use crate::settings_panel::components::{HintTone, SettingsValueTone};
+    use crate::word::Word;
+    use gpui::Keystroke;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Answer {
@@ -346,14 +409,14 @@ mod tests {
                 Answer::Keep,
                 "Keep the installed version",
                 "Nothing is installed.",
-                "keep",
+                Word::KEEP,
             ))
             .answer(
                 SettingsAnswer::new(
                     Answer::Restart,
                     "Restart on #631's build",
                     "qol-tray restarts.",
-                    "restart",
+                    Word::RESTART,
                 )
                 .tone(HintTone::Discard)
                 .busy(
@@ -363,20 +426,24 @@ mod tests {
             )
     }
 
+    fn press(question: &mut SettingsQuestion<Answer>, key: &str) -> QuestionKey<Answer> {
+        question.on_key(&Keystroke::parse(key).expect("a readable key"))
+    }
+
     #[test]
     fn the_cursor_starts_on_the_first_answer_and_moves_within_the_rows() {
         let mut question = restart();
         assert_eq!(question.selected(), Some(Answer::Keep));
-        assert_eq!(question.on_key("up", None), QuestionKey::Held);
-        assert_eq!(question.on_key("down", None), QuestionKey::Moved);
+        assert_eq!(press(&mut question, "up"), QuestionKey::Held);
+        assert_eq!(press(&mut question, "down"), QuestionKey::Moved);
         assert_eq!(question.selected(), Some(Answer::Restart));
-        assert_eq!(question.on_key("down", None), QuestionKey::Held);
+        assert_eq!(press(&mut question, "down"), QuestionKey::Held);
         assert_eq!(
-            question.on_key("enter", None),
+            press(&mut question, "enter"),
             QuestionKey::Answer(Answer::Restart)
         );
-        assert_eq!(question.on_key("escape", None), QuestionKey::Back);
-        assert_eq!(question.on_key("x", Some("x")), QuestionKey::Held);
+        assert_eq!(press(&mut question, "escape"), QuestionKey::Back);
+        assert_eq!(press(&mut question, "x"), QuestionKey::Held);
     }
 
     #[test]
@@ -385,7 +452,7 @@ mod tests {
         question.set_busy(Some(Answer::Restart));
         assert!(question.busy());
         for key in ["enter", "escape", "up", "down"] {
-            assert_eq!(question.on_key(key, None), QuestionKey::Held);
+            assert_eq!(press(&mut question, key), QuestionKey::Held);
         }
         let hints = question.hints();
         assert_eq!(hints.left.len(), 1);
@@ -443,9 +510,9 @@ mod tests {
         );
         assert_eq!(question.selected(), Some(1));
         assert_eq!(question.answers[0].label, "Fill in the name");
-        assert_eq!(question.answers[0].verb, "fill in");
+        assert_eq!(question.answers[0].verb, Word::FILL_IN.into());
         assert_eq!(question.answers[0].tone, HintTone::Plain);
-        assert_eq!(question.answers[1].verb, "discard");
+        assert_eq!(question.answers[1].verb, Word::DISCARD.into());
     }
 
     #[test]

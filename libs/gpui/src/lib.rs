@@ -51,6 +51,7 @@ pub mod trail;
 pub mod vertical_label;
 pub mod window;
 pub mod window_options;
+pub mod word;
 
 pub use action_mark::ActionMark;
 pub use busy::Busy;
@@ -61,6 +62,7 @@ pub use key::Key;
 pub use search_mark::{MarkState, SearchMark};
 pub use status_indicator::StatusIndicator;
 pub use trail::Trail;
+pub use word::{HintLabel, Word};
 
 pub mod theme {
     pub use qol_theme::*;

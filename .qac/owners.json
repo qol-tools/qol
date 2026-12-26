@@ -187,6 +187,7 @@
       { "path": "plugins/shot/src/ui/editor/mod.rs", "text": "Save", "why": "the screenshot editor's tool that writes the picture to a file; saving a file is a real record action, not a setting" },
       { "path": "plugins/shot/src/ui/editor/mod.rs", "text": "save", "why": "the screenshot editor's tool that writes the picture to a file; saving a file is a real record action, not a setting" },
       { "path": "plugins/shot/src/ui/editor/keys/mod.rs", "text": "save", "why": "the screenshot editor's key table names the key that writes the picture to a file and the settings field that rebinds it; saving a file is a real record action, not a setting" },
+      { "path": "libs/gpui/src/word.rs", "text": "save", "why": "the one list of words a key hint can say; commit::words names its save step from this entry and no page types the word" },
       { "path": "tools/cli/src/dev_console/draw.rs", "text": "save", "why": "the dev console's key legend names the key that saves its editing buffer; a terminal tool, not a settings page" },
       { "path": "libs/terminal-sessions/src/cli/screen.rs", "text": "save", "why": "reads another program's screen for the words that mark a prompt; it matches text and shows none to the user" }
     ]

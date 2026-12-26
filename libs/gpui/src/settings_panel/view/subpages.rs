@@ -1,3 +1,4 @@
+use crate::word::Word;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -18,8 +19,8 @@ use super::super::rows::{
 use super::super::SettingsDestination;
 use super::list_card::{item_card_rows, item_card_sync, value_tone};
 use super::{
-    action_refresh_payload, horizontal_step_direction, opens_a_card, opens_a_page, parsed_color,
-    row_description, Level, LevelHeader, SettingsPanelView,
+    action_refresh_payload, opens_a_card, opens_a_page, parsed_color, row_description, Level,
+    LevelHeader, SettingsPanelView,
 };
 use crate::phantom_nav::NavAxis;
 
@@ -41,10 +42,10 @@ pub(super) enum InlineBehavior {
 }
 
 impl InlineBehavior {
-    pub(super) fn hint(self) -> Option<&'static str> {
+    pub(super) fn hint(self) -> Option<Word> {
         match self {
-            Self::Open | Self::Feature(_) => Some("open"),
-            Self::Toggle(_) => Some("flip"),
+            Self::Open | Self::Feature(_) => Some(Word::OPEN),
+            Self::Toggle(_) => Some(Word::FLIP),
             Self::ReadOnly => None,
         }
     }
@@ -71,7 +72,7 @@ fn toggle_question(
     confirm_question(&toggle, turn_on)
 }
 
-fn card_toggle_item(
+pub(super) fn card_toggle_item(
     root_rows: &[Row],
     origin_row: usize,
     slot: usize,
@@ -110,6 +111,27 @@ pub(super) fn inline_behavior(
         (false, Some(on)) => InlineBehavior::Toggle(on),
         (false, None) => InlineBehavior::ReadOnly,
     }
+}
+
+pub(super) fn selected_member(root_rows: &[Row], level: &Level) -> Option<(usize, String, String)> {
+    let card = level.list_item.as_ref()?;
+    let RowControl::List { actions, items, .. } = &root_rows.get(card.origin_row)?.control else {
+        return None;
+    };
+    let item = items.iter().find(|item| item.id == card.item_id)?;
+    let action = list_item_actions(actions, item)
+        .into_iter()
+        .nth(level.selected)?;
+    let (field, member) = action.member_of.zip(action.member)?;
+    Some((card.origin_row, field, member))
+}
+
+fn inline_state(root_rows: &[Row], row_index: usize, item_id: &str) -> Option<bool> {
+    let RowControl::List { actions, items, .. } = &root_rows.get(row_index)?.control else {
+        return None;
+    };
+    let item = items.iter().find(|item| item.id == item_id)?;
+    Some(resolve_row_toggle(actions.row_toggle.as_ref()?, &item.data).on)
 }
 
 fn confirm_question(toggle: &ResolvedRowToggle, turn_on: bool) -> Option<SettingsConfirmation> {
@@ -506,7 +528,7 @@ impl SettingsPanelView {
         Some((item, inline_behavior(&self.root().rows, row_index, item)))
     }
 
-    pub(super) fn inline_enter_hint(&self, row_index: usize) -> Option<&'static str> {
+    pub(super) fn inline_enter_hint(&self, row_index: usize) -> Option<Word> {
         let (_, behavior) = self.selected_inline_item(row_index)?;
         behavior.hint()
     }
@@ -555,14 +577,6 @@ impl SettingsPanelView {
         let slot = level.selected.checked_sub(self.list_card_offset())?;
         let (item, behavior) = card_toggle_item(&self.root().rows, origin_row, slot)?;
         Some((origin_row, item, behavior))
-    }
-
-    pub(super) fn card_toggle_hint(&self) -> Option<&'static str> {
-        let (_, item, behavior) = self.selected_card_toggle()?;
-        if item.pending {
-            return None;
-        }
-        behavior.hint()
     }
 
     pub(super) fn toggle_card_item(&mut self, cx: &mut Context<Self>) -> bool {
@@ -865,17 +879,14 @@ impl SettingsPanelView {
         }
     }
 
-    pub(super) fn on_switch_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let Some(direction) = horizontal_step_direction(key) else {
-            return false;
-        };
+    pub(super) fn turn_switch(&mut self, turn_on: bool, cx: &mut Context<Self>) {
         let Some(target) = self.switch_target() else {
-            return false;
+            return;
         };
+        let direction = if turn_on { 1.0 } else { -1.0 };
         if self.nav_guard.swallow(NavAxis::Horizontal, direction) {
-            return true;
+            return;
         }
-        let turn_on = direction > 0.0;
         match target {
             SwitchTarget::Page(row) => self.dispatch_page_switch(row, Some(turn_on), cx),
             SwitchTarget::Inline { row, item_id } => {
@@ -888,7 +899,6 @@ impl SettingsPanelView {
                 self.flip_item_control(Some(turn_on), cx);
             }
         }
-        true
     }
 
     pub(super) fn flip_item_control(
@@ -924,24 +934,8 @@ impl SettingsPanelView {
         turn_on: Option<bool>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(card) = self.level().list_item.as_ref() else {
-            return false;
-        };
-        let origin_row = card.origin_row;
-        let item_id = card.item_id.clone();
-        let selected = self.level().selected;
-        let Some(RowControl::List { actions, items, .. }) =
-            self.root().rows.get(origin_row).map(|row| &row.control)
+        let Some((origin_row, field, member)) = selected_member(&self.root().rows, self.level())
         else {
-            return false;
-        };
-        let Some(item) = items.iter().find(|item| item.id == item_id) else {
-            return false;
-        };
-        let Some(action) = list_item_actions(actions, item).into_iter().nth(selected) else {
-            return false;
-        };
-        let Some((field, member)) = action.member_of.zip(action.member) else {
             return false;
         };
         let now = member_on(&self.root().rows, origin_row, &field, &member);
@@ -1001,8 +995,37 @@ impl SettingsPanelView {
         true
     }
 
-    pub(super) fn switch_hint(&self) -> bool {
-        self.switch_target().is_some()
+    pub(super) fn switch_state(&self) -> Option<bool> {
+        let level = self.level();
+        match self.switch_target()? {
+            SwitchTarget::Page(row) => self.page_switch_state(row),
+            SwitchTarget::Inline { row, item_id } => inline_state(&self.root().rows, row, &item_id),
+            SwitchTarget::Member => {
+                let rows = &self.root().rows;
+                let (origin_row, field, member) = selected_member(rows, level)?;
+                Some(member_on(rows, origin_row, &field, &member))
+            }
+            SwitchTarget::Control => {
+                let row = level.rows.get(level.selected)?;
+                Some(matches!(row.control, RowControl::Toggle(true)))
+            }
+        }
+    }
+
+    fn page_switch_state(&self, row_index: usize) -> Option<bool> {
+        let row = self.level_rows().get(row_index)?;
+        if let RowControl::PageToggle(on) = &row.control {
+            return Some(*on);
+        }
+        let RowControl::Subpage {
+            switch: Some(switch),
+            ..
+        } = &row.control
+        else {
+            return None;
+        };
+        let ready = matches!(self.row_query_state(row_index), RowQueryState::Ready);
+        page_switch_plan(switch, ready, None).map(|_| switch.active)
     }
 }
 
@@ -1025,6 +1048,7 @@ mod tests {
         row_is_selectable, toggle_question, InlineBehavior,
     };
     use super::{Row, RowControl, RowSection};
+    use crate::word::Word;
     use qol_config::contract::{
         resolve_row_toggle, RowControlKind, RowControlSpec, RowToggleConfirmSpec, RowToggleSpec,
     };
@@ -1134,7 +1158,7 @@ mod tests {
         });
         let behavior = inline_behavior(&[row], 0, &item("a"));
         assert_eq!(behavior, InlineBehavior::Feature(false));
-        assert_eq!(behavior.hint(), Some("open"));
+        assert_eq!(behavior.hint(), Some(Word::OPEN));
     }
 
     fn apps_rows() -> Vec<Row> {
@@ -1186,7 +1210,7 @@ mod tests {
             let (item, behavior) = card_toggle_item(&rows, apps, slot).expect("app row");
             assert_eq!(item.id, id);
             assert_eq!(behavior, InlineBehavior::Toggle(on));
-            assert_eq!(behavior.hint(), Some("flip"));
+            assert_eq!(behavior.hint(), Some(Word::FLIP));
         }
         assert!(card_toggle_item(&rows, apps, 2).is_none());
         assert!(card_toggle_item(&rows, apps + 100, 0).is_none());
@@ -1278,7 +1302,7 @@ mod tests {
         items.push(item("a"));
         let (_, behavior) = card_toggle_item(&[row], 0, 0).expect("row");
         assert_eq!(behavior, InlineBehavior::Feature(false));
-        assert_eq!(behavior.hint(), Some("open"));
+        assert_eq!(behavior.hint(), Some(Word::OPEN));
         assert_ne!(behavior, InlineBehavior::Toggle(false));
     }
 

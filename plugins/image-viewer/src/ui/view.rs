@@ -4,17 +4,17 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use gpui::prelude::FluentBuilder;
 use gpui::*;
 use qol_gpui::image::decode::{decode_file, DecodedImage, MAX_DECODE_EDGE};
+use qol_gpui::keymap::{Keymap, Offer};
 use qol_gpui::kit::{kit, Chip, Kit, NoticeTone};
 use qol_gpui::picture::wheel::{notches, scroll_offset, sideways};
 use qol_gpui::picture::{clamp_pan, picture_area, scrolled_pan, zoomed_pan, PictureRoom, Zoom};
 use qol_gpui::scroll_list::accumulate_steps;
 use qol_gpui::surface::SurfaceDismisser;
-use qol_gpui::Key;
+use qol_gpui::theme::SPACE_SNUG;
 
-use super::keys::{KeyBindings, ViewerKey};
+use super::keys::{viewer_keymap, ViewerKey, ViewerMoment};
 use super::pictures::Pictures;
 use super::wheel::wheel_action;
 use super::window_title;
@@ -35,7 +35,7 @@ pub(crate) struct ViewerView {
     pan: Point<Pixels>,
     room: PictureRoom,
     drag: Option<PanDrag>,
-    keys: KeyBindings,
+    keys: Keymap<ViewerKey, ViewerMoment>,
     wheel: WheelConfig,
     wheeled: f32,
     opened_at: Option<Instant>,
@@ -64,7 +64,7 @@ impl ViewerView {
             pan: Point::default(),
             room: Rc::new(Cell::new(Bounds::default())),
             drag: None,
-            keys: KeyBindings::new(&config.keys),
+            keys: viewer_keymap(&config.keys),
             wheel: config.wheel,
             wheeled: 0.0,
             opened_at: Some(opened_at),
@@ -76,7 +76,7 @@ impl ViewerView {
     }
 
     pub(crate) fn set_config(&mut self, config: &ViewerConfig, cx: &mut Context<Self>) {
-        self.keys = KeyBindings::new(&config.keys);
+        self.keys = viewer_keymap(&config.keys);
         self.wheel = config.wheel;
         self.wheeled = 0.0;
         cx.notify();
@@ -190,13 +190,24 @@ impl ViewerView {
         cx.notify();
     }
 
-    fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let moved = if forward {
+    fn turn(&mut self, forward: bool) -> bool {
+        if forward {
             self.album.step_next()
         } else {
             self.album.step_previous()
-        };
-        if !moved {
+        }
+    }
+
+    fn can_step(&mut self, forward: bool) -> bool {
+        let moved = self.turn(forward);
+        if moved {
+            self.turn(!forward);
+        }
+        moved
+    }
+
+    fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.turn(forward) {
             return;
         }
         self.pictures.forget_failure(self.album.current());
@@ -210,13 +221,27 @@ impl ViewerView {
         let Some(source) = self.displayed_source() else {
             return;
         };
+        self.zoom_to(source, self.next_zoom(source, zoom_in), anchor, cx);
+    }
+
+    fn next_zoom(&self, source: (f32, f32), zoom_in: bool) -> Zoom {
         let room = self.room_extent();
-        let zoom = if zoom_in {
+        if zoom_in {
             self.zoom.zoomed_in(source, room)
         } else {
             self.zoom.zoomed_out(source, room)
-        };
-        self.zoom_to(source, zoom, anchor, cx);
+        }
+    }
+
+    fn zoomed(
+        &self,
+        source: (f32, f32),
+        zoom: Zoom,
+        anchor: Point<Pixels>,
+    ) -> Option<Point<Pixels>> {
+        let room = self.room.get().size;
+        let pan = zoomed_pan(source, room, self.zoom, self.pan, zoom, anchor);
+        (zoom != self.zoom || pan != self.pan).then_some(pan)
     }
 
     fn zoom_to(
@@ -226,11 +251,9 @@ impl ViewerView {
         anchor: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let room = self.room.get().size;
-        let pan = zoomed_pan(source, room, self.zoom, self.pan, zoom, anchor);
-        if zoom == self.zoom && pan == self.pan {
+        let Some(pan) = self.zoomed(source, zoom, anchor) else {
             return;
-        }
+        };
         self.zoom = zoom;
         self.pan = pan;
         cx.notify();
@@ -249,8 +272,28 @@ impl ViewerView {
         self.zoom_to(source, self.zoom.toggled_actual(), middle, cx);
     }
 
+    fn moment(&mut self) -> ViewerMoment {
+        let source = self.displayed_source();
+        let middle = self.room_middle();
+        let can_zoom = |zoom_in| {
+            source.is_some_and(|source| {
+                let zoom = self.next_zoom(source, zoom_in);
+                self.zoomed(source, zoom, middle).is_some()
+            })
+        };
+        let (zoom_in, zoom_out) = (can_zoom(true), can_zoom(false));
+        ViewerMoment {
+            previous: self.can_step(false),
+            next: self.can_step(true),
+            zoom_in,
+            zoom_out,
+            fit: source.is_some(),
+        }
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.keys.command(&event.keystroke) else {
+        let now = self.moment();
+        let Some(key) = self.keys.action(&event.keystroke, &now) else {
             return;
         };
         cx.stop_propagation();
@@ -387,7 +430,7 @@ impl ViewerView {
             .child(body)
     }
 
-    fn hint_bar(&self, shown: Option<&DecodedImage>, kit: &Kit) -> Div {
+    fn hint_bar(&self, shown: Option<&DecodedImage>, now: &ViewerMoment, kit: &Kit) -> Div {
         let room = self.room_extent();
         let mut readout = kit.hint_readout().child(kit.chip(
             Chip::Tag(self.album.position_label().into()),
@@ -396,28 +439,31 @@ impl ViewerView {
         if let Some(decoded) = shown.filter(|_| room.0 > 0.0 && room.1 > 0.0) {
             readout = readout.child(kit.readout_value(self.zoom.readout(source_of(decoded), room)));
         }
-        let step = self.hint_keys([ViewerKey::Previous, ViewerKey::Next]);
-        let zoom = self.hint_keys([ViewerKey::ZoomIn, ViewerKey::ZoomOut]);
-        let fit = self.keys.first(ViewerKey::ToggleFit);
-        let close = self.keys.first(ViewerKey::Close);
+        let offers = self.keys.offers(now);
         kit.hint_bar()
-            .when(!step.is_empty(), |bar| {
-                bar.child(kit.hint_keys(&step, "step"))
-            })
-            .when(!zoom.is_empty(), |bar| {
-                bar.child(kit.hint_keys(&zoom, "zoom"))
-            })
-            .when_some(fit, |bar, key| bar.child(kit.hint(key, "fit")))
-            .when_some(close, |bar, key| bar.child(kit.hint(key, "close")))
+            .children(
+                offers
+                    .chunk_by(|left, right| left.label == right.label)
+                    .map(|keys| shared_hint(keys, kit)),
+            )
             .child(readout)
     }
+}
 
-    fn hint_keys(&self, commands: [ViewerKey; 2]) -> Vec<Key> {
-        commands
-            .into_iter()
-            .filter_map(|command| self.keys.first(command))
-            .collect()
-    }
+fn shared_hint(keys: &[Offer<ViewerKey>], kit: &Kit) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(SPACE_SNUG))
+        .children(
+            keys.iter()
+                .map(|offer| kit.chip(Chip::Key(offer.key), kit.grounds.pane)),
+        )
+        .children(
+            keys.first()
+                .map(|offer| SharedString::from(offer.label.clone())),
+        )
 }
 
 fn source_of(decoded: &DecodedImage) -> (f32, f32) {
@@ -450,7 +496,8 @@ impl Render for ViewerView {
             .as_deref()
             .and_then(|path| self.pictures.ready(path))
             .cloned();
-        let hint_bar = self.hint_bar(shown.as_ref(), &kit);
+        let now = self.moment();
+        let hint_bar = self.hint_bar(shown.as_ref(), &now, &kit);
         kit.window()
             .id("image-viewer")
             .track_focus(&self.focus_handle)

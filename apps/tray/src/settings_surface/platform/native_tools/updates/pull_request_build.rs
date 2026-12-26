@@ -1,5 +1,6 @@
 use qol_conventions::pr_try::{self, ListedBuild};
 use qol_gpui::settings_panel::components::{HintTone, SettingsAnswer, SettingsQuestion};
+use qol_gpui::Word;
 use serde::Deserialize;
 
 use super::model::{RowAction, Summary, SummaryDot, Trial, UpdatesSnapshot};
@@ -33,7 +34,7 @@ pub(super) struct CardRow {
     pub(super) detail: String,
     pub(super) running: bool,
     pub(super) action: Option<RowAction>,
-    pub(super) verb: Option<&'static str>,
+    pub(super) verb: Option<Word>,
 }
 
 pub(super) fn ends_try(snapshot: &UpdatesSnapshot) -> &'static str {
@@ -132,7 +133,7 @@ pub(super) fn newer_summary(trial: &Trial) -> Option<Summary> {
         label: format!("New build of #{}", trial.pull_request),
         description: format!("Built from {newer}. {finish}"),
         action: Some(action),
-        action_label: Some("Update"),
+        action_label: Some(Word::UPDATE),
     })
 }
 
@@ -190,7 +191,7 @@ pub(super) fn restart_question(number: u64) -> SettingsQuestion<TrayAnswer> {
             TrayAnswer::Restart,
             format!("Restart on #{number}'s build"),
             "qol-tray restarts, and the switchboard and its sessions close.",
-            "restart",
+            Word::RESTART,
         )
         .tone(HintTone::Discard)
         .busy(
@@ -202,7 +203,7 @@ pub(super) fn restart_question(number: u64) -> SettingsQuestion<TrayAnswer> {
         TrayAnswer::Keep,
         "Keep the installed version",
         format!("Nothing is installed. Choose #{number} again when you are ready."),
-        "keep",
+        Word::KEEP,
     ));
     question.select(TrayAnswer::Keep);
     question
@@ -225,7 +226,7 @@ pub(super) fn card_rows(builds: &[ListedBuild], trial: Option<&Trial>) -> Vec<Ca
         detail: "The installed version runs.".to_string(),
         running: trying.is_none(),
         action: trying.map(|_| RowAction::EndTry),
-        verb: trying.map(|_| "choose"),
+        verb: trying.map(|_| Word::CHOOSE),
     }];
     if let Some(trial) = trial.filter(|_| !builds.iter().any(runs)) {
         rows.push(CardRow {
@@ -243,7 +244,7 @@ pub(super) fn card_rows(builds: &[ListedBuild], trial: Option<&Trial>) -> Vec<Ca
             detail: built_from(&build.head),
             running,
             action: (!running).then_some(RowAction::TryPullRequest(build.number)),
-            verb: (!running).then_some("try"),
+            verb: (!running).then_some(Word::TRY),
         }
     }));
     rows
@@ -309,7 +310,7 @@ mod tests {
         assert!(rows[0].running);
         assert_eq!(rows[0].action, None);
         assert_eq!(rows[1].action, Some(RowAction::TryPullRequest(621)));
-        assert_eq!(rows[1].verb, Some("try"));
+        assert_eq!(rows[1].verb, Some(Word::TRY));
         assert_eq!(rows[1].detail, "Built from d3b2832");
     }
 
@@ -319,7 +320,7 @@ mod tests {
         let rows = card_rows(&[build(621), build(620)], Some(&tried));
         assert!(!rows[0].running);
         assert_eq!(rows[0].action, Some(RowAction::EndTry));
-        assert_eq!(rows[0].verb, Some("choose"));
+        assert_eq!(rows[0].verb, Some(Word::CHOOSE));
         assert!(rows[2].running);
         assert_eq!(rows[2].action, None);
         assert_eq!(rows[1].action, Some(RowAction::TryPullRequest(621)));

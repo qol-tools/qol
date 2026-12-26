@@ -3,27 +3,29 @@ use std::sync::OnceLock;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use qol_gpui::hint_bar::estimated_chip_width;
 use qol_gpui::icon::{icon, mark, Icon};
 use qol_gpui::kit::Chip;
 use qol_gpui::text::shaped_width;
 use qol_gpui::text::{cased, TextStyled};
 use qol_gpui::text_edit::{self, TextField, TextFieldElement, CARET_WIDTH};
 use qol_gpui::theme::{
-    translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_THUMB,
-    RADIUS_TIGHT, SPACE_CELL, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_TIGHT, TEXT_BODY,
-    TEXT_MICRO,
+    lift, translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_THUMB,
+    RADIUS_TIGHT, SPACE_CELL, SPACE_GUTTER, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_TIGHT,
+    TEXT_BODY, TEXT_MICRO,
 };
 use qol_gpui::trail::{Trail, TrailItem};
 use qol_gpui::Key;
 use qol_plugin_api::launcher_marks;
 
 use super::feedback::{self, Feedback};
+use super::keys::{FlowMoment, FLOW_KEYS};
 use super::layout::{FLOW_ROW_HEIGHT, HEADER_HEIGHT};
 use super::sizing::AppCardSize;
 use super::state::TrailFocus;
 use super::LauncherView;
 use crate::discovery::search::SearchMode;
-use crate::flow::{host_of, lead_of, sources_of, FlowEntry, FlowRow, FlowVerdict};
+use crate::flow::{host_of, lead_of, sources_of, FlowRow, FlowVerdict};
 
 pub const CARD_HEIGHT: f32 = 116.0;
 // The card is a filled box in a trail slot whose rows start one PAD_TOP down,
@@ -249,7 +251,9 @@ fn mode_chip(
     cx: &mut Context<LauncherView>,
 ) -> Stateful<Div> {
     let (ink, key_ink) = chip_inks();
-    chip_frame(ink)
+    let kit = qol_gpui::kit::kit();
+    let lifted = rgba(translucent(kit.palette.accent, Alpha::Edge));
+    kit.pointable(chip_frame(ink), lifted)
         .id("launcher-search-mode")
         .cursor_pointer()
         .child(icon(
@@ -281,6 +285,7 @@ pub struct AppCard<'a> {
     pub summary: Option<&'a str>,
     pub art: Option<&'a Path>,
     pub chosen: bool,
+    pub clickable: bool,
     pub lit: f32,
     pub cue: f32,
     pub size: AppCardSize,
@@ -290,6 +295,7 @@ pub struct AppCard<'a> {
 pub fn app_card(card: AppCard<'_>) -> Div {
     let kit = qol_gpui::kit::kit();
     let pane = kit.grounds.pane;
+    let fill = kit.palette.lit_card(card.lit);
     let mine = card
         .feedback
         .filter(|feedback| feedback.is_about(card.name));
@@ -307,8 +313,11 @@ pub fn app_card(card: AppCard<'_>) -> Div {
         .items_center()
         .gap(px(SPACE_CELL))
         .rounded(px(RADIUS_CARD))
-        .bg(rgb(kit.palette.lit_card(card.lit)))
+        .bg(rgb(fill))
         .map(|frame| kit.raised(frame, 1.0 - card.lit))
+        .when(card.clickable, |frame| {
+            kit.pointable(frame, rgb(lift(fill, pane.ink)))
+        })
         .child(tile(
             card.name,
             card.art,
@@ -716,28 +725,14 @@ pub fn detail_body(
         ))
 }
 
-pub fn hint_bar_flow(entry: &FlowEntry) -> Div {
+pub(super) fn hint_bar_flow(now: &FlowMoment, title: Option<SharedString>, width: f32) -> Div {
     let kit = qol_gpui::kit::kit();
-    let enter_label = entry
-        .row_actions
-        .first()
-        .and_then(|action| action.label.as_deref())
-        .unwrap_or("copy");
-    kit.hint_bar()
-        .child(kit.hint(Key::ENTER, enter_label.to_owned()))
-        .child(kit.hint(Key::DOWN, "back in time"))
-        .child(kit.hint(Key::UP, "forward"))
-        .child(kit.hint(Key::ESC, "back"))
-        .child(kit.chip(Chip::Tag(entry.title.clone().into()), kit.grounds.pane))
-        .child(div().flex_1())
-}
-
-pub fn hint_bar_detail() -> Div {
-    let kit = qol_gpui::kit::kit();
-    kit.hint_bar()
-        .child(kit.hint(Key::ENTER, "copy"))
-        .child(kit.hint(Key::UP_DOWN, "scroll"))
-        .child(kit.hint(Key::ESC, "back"))
+    let chip_width = title
+        .as_deref()
+        .map_or(0.0, |title| estimated_chip_width(title) + SPACE_GUTTER);
+    FLOW_KEYS
+        .legend_in(kit.hint_bar(), now, width - chip_width)
+        .children(title.map(|title| kit.chip(Chip::Tag(title), kit.grounds.pane)))
         .child(div().flex_1())
 }
 

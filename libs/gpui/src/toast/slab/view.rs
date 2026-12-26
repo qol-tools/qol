@@ -513,7 +513,7 @@ impl Render for SlabToastView {
                 .opacity(frame.opacity * edge_fade(frame.frame))
                 .occlude()
                 .on_mouse_move(cx.listener(move |view, _: &MouseMoveEvent, _, cx| {
-                    view.point(Some(id), false, cx)
+                    view.point(Some(id), index > 0 && !open, cx)
                 }))
                 .on_scroll_wheel(
                     cx.listener(|view, event: &ScrollWheelEvent, _, cx| view.scroll_by(event, cx)),

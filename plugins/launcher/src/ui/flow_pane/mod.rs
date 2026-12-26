@@ -11,13 +11,15 @@ use gpui::*;
 use qol_gpui::kit::Chip;
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::{
-    Ground, StatusTone, TextStyle, LINE, RADIUS_CARD, SHADE_PICTURE, SPACE_CELL, SPACE_INSET,
+    lift, Ground, StatusTone, TextStyle, LINE, RADIUS_CARD, SHADE_PICTURE, SPACE_CELL, SPACE_INSET,
     SPACE_PAD, SPACE_STACK, SPACE_TIGHT,
 };
-use qol_gpui::Key;
+use qol_gpui::HintLabel;
+use qol_gpui::Word;
 use qol_plugin_api::launcher_flows::{Badge, FlowEnter, Tone};
 
 use super::about::{BAND_INSET, HEAD_HEIGHT, HEAD_TILE, LINE_BLOCK};
+use super::keys::{FlowMoment, FLOW_KEYS};
 use super::layout::{
     APP_GAP, APP_PANEL_WIDTH, FILE_INSET, LIST_PAD_Y, PANEL_GAP, PREVIEW_CARD, PREVIEW_HEIGHT,
     WINDOW_WIDTH,
@@ -58,6 +60,9 @@ impl LauncherView {
             .overflow_hidden()
             .bg(view::bg_color());
         let Some(session) = self.state.flow.as_ref() else {
+            return results;
+        };
+        let Some(now) = FlowMoment::of(&self.state, session.rows.len()) else {
             return results;
         };
         let entry = &session.entry;
@@ -106,12 +111,13 @@ impl LauncherView {
                     entry,
                     detail,
                     status: session.status.as_ref(),
+                    now: &now,
                 },
                 focused,
                 window,
             ))
             .when(session.sheet, |pane| {
-                pane.children(shown.map(|row| sheet(row, entry, detail, window)))
+                pane.children(shown.map(|row| sheet(row, entry, detail, &now, window)))
             })
     }
 }
@@ -121,6 +127,7 @@ struct Shown<'a> {
     entry: &'a FlowEntry,
     detail: Detail<'a>,
     status: Option<&'a Badge>,
+    now: &'a FlowMoment,
 }
 
 fn detail_of<'a>(session: &'a FlowSession, row: &FlowRow) -> Detail<'a> {
@@ -144,6 +151,7 @@ fn card(
     let pane = kit.grounds.pane;
     let ground = if lit { kit.grounds.band } else { pane };
     let glow = if lit { 1.0 } else { 0.0 };
+    let fill = kit.palette.lit_card(glow);
     let spec = &row.spec;
     let title = if spec.masked {
         clip::masked_text()
@@ -160,8 +168,9 @@ fn card(
         .items_center()
         .gap(px(SPACE_CELL))
         .rounded(px(RADIUS_CARD))
-        .bg(rgb(kit.palette.lit_card(glow)))
+        .bg(rgb(fill))
         .map(|frame| kit.raised(frame, 1.0 - glow))
+        .map(|frame| kit.pointable(frame, rgb(lift(fill, pane.ink))))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.state.scroll_list.selected = index;
@@ -261,7 +270,7 @@ fn side_panel(row: Option<&FlowRow>, shown: Shown, lit: bool, window: &mut Windo
         }
         None => panel,
     };
-    panel.child(key_line(entry, row.is_some(), shown.status))
+    panel.child(key_line(shown.now, shown.status))
 }
 
 fn band(row: &FlowRow, entry: &FlowEntry, trailing: Option<Div>) -> Div {
@@ -364,10 +373,10 @@ fn fact_value(key: &str, value: &str, suffix: Option<&(&str, String)>) -> String
     }
 }
 
-fn key_line(entry: &FlowEntry, has_row: bool, status: Option<&Badge>) -> Div {
+fn key_line(now: &FlowMoment, status: Option<&Badge>) -> Div {
     let kit = qol_gpui::kit::kit();
     let ground = kit.grounds.menu;
-    div()
+    let line = div()
         .absolute()
         .top(px(KEYS_TOP))
         .left(px(BAND_INSET))
@@ -377,11 +386,9 @@ fn key_line(entry: &FlowEntry, has_row: bool, status: Option<&Badge>) -> Div {
         .items_center()
         .gap(px(SPACE_PAD))
         .text(TextStyle::Hint)
-        .text_color(rgb(ground.soft))
-        .when(has_row, |line| {
-            line.child(kit.hint(Key::ENTER, enter_label(entry)))
-                .child(kit.hint(Key::SPACE, "Preview"))
-        })
+        .text_color(rgb(ground.soft));
+    FLOW_KEYS
+        .legend_in(line, now, f32::INFINITY)
         .children(status.map(|status| {
             div()
                 .ml_auto()
@@ -389,7 +396,13 @@ fn key_line(entry: &FlowEntry, has_row: bool, status: Option<&Badge>) -> Div {
         }))
 }
 
-fn sheet(row: &FlowRow, entry: &FlowEntry, detail: Detail, window: &mut Window) -> Div {
+fn sheet(
+    row: &FlowRow,
+    entry: &FlowEntry,
+    detail: Detail,
+    now: &FlowMoment,
+    window: &mut Window,
+) -> Div {
     let kit = qol_gpui::kit::kit();
     let keys = div()
         .flex_none()
@@ -397,9 +410,8 @@ fn sheet(row: &FlowRow, entry: &FlowEntry, detail: Detail, window: &mut Window) 
         .items_center()
         .gap(px(SPACE_CELL))
         .text(TextStyle::Hint)
-        .text_color(rgb(kit.grounds.menu.soft))
-        .child(kit.hint(Key::ENTER, sheet_enter_label(entry)))
-        .child(kit.hint(Key::ESC, "close"));
+        .text_color(rgb(kit.grounds.menu.soft));
+    let keys = FLOW_KEYS.legend_in(keys, now, f32::INFINITY);
     let (frame, _) = clip::frame(
         Frame {
             body: body_of(row, true, detail),
@@ -423,24 +435,24 @@ fn sheet(row: &FlowRow, entry: &FlowEntry, detail: Detail, window: &mut Window) 
         .child(frame.top(px(FRAME_TOP)))
 }
 
-fn enter_label(entry: &FlowEntry) -> String {
+pub(super) fn enter_label(entry: &FlowEntry) -> HintLabel {
     match &entry.enter {
-        FlowEnter::Copy => "Copy".to_string(),
-        FlowEnter::Paste => "Paste".to_string(),
-        FlowEnter::Detail => "Open".to_string(),
+        FlowEnter::Copy => Word::COPY.into(),
+        FlowEnter::Paste => Word::PASTE.into(),
+        FlowEnter::Detail => Word::OPEN.into(),
         FlowEnter::Action(id) => entry
             .row_actions
             .iter()
             .find(|action| &action.action == id)
-            .and_then(|action| action.label.clone())
-            .unwrap_or_else(|| capitalised(id)),
+            .and_then(|action| action.label.as_deref())
+            .map_or_else(|| HintLabel::from_plugin(id), HintLabel::from_plugin),
     }
 }
 
-fn sheet_enter_label(entry: &FlowEntry) -> String {
+pub(super) fn sheet_enter_label(entry: &FlowEntry) -> HintLabel {
     match &entry.enter {
-        FlowEnter::Copy => "copy all".to_string(),
-        _ => enter_label(entry).to_lowercase(),
+        FlowEnter::Copy => Word::COPY_ALL.into(),
+        _ => enter_label(entry),
     }
 }
 
@@ -564,18 +576,24 @@ mod tests {
 
     #[test]
     fn enter_labels_follow_the_manifest() {
-        assert_eq!(enter_label(&entry(FlowEnter::Copy)), "Copy");
-        assert_eq!(sheet_enter_label(&entry(FlowEnter::Copy)), "copy all");
-        assert_eq!(enter_label(&entry(FlowEnter::Paste)), "Paste");
+        assert_eq!(enter_label(&entry(FlowEnter::Copy)), Word::COPY.into());
+        assert_eq!(
+            sheet_enter_label(&entry(FlowEnter::Copy)),
+            Word::COPY_ALL.into()
+        );
+        assert_eq!(enter_label(&entry(FlowEnter::Paste)), Word::PASTE.into());
         assert_eq!(
             enter_label(&entry(FlowEnter::Action("pin".to_string()))),
-            "Pin"
+            HintLabel::from_plugin("Pin")
         );
         assert_eq!(
             enter_label(&entry(FlowEnter::Action("forget".to_string()))),
-            "Forget"
+            HintLabel::from_plugin("forget")
         );
-        assert_eq!(sheet_enter_label(&entry(FlowEnter::Detail)), "open");
+        assert_eq!(
+            sheet_enter_label(&entry(FlowEnter::Detail)),
+            Word::OPEN.into()
+        );
     }
 
     #[test]

@@ -268,6 +268,7 @@ pub(super) struct Roll {
 
 pub(super) fn message(row: &SlabSnapshotRow, banner: Banner, kit: Kit, host: Option<Host>) -> Div {
     let ground = kit.grounds.pane;
+    let opens = host.is_some() && row.toast.activation.is_some();
     let parts = CardParts {
         scale: 1.0,
         content: banner.content,
@@ -314,8 +315,11 @@ pub(super) fn message(row: &SlabSnapshotRow, banner: Banner, kit: Kit, host: Opt
         )
         .child(words)
         .child(dismiss(row, &parts, ground, kit, host));
+    let window = kit
+        .window()
+        .when(opens, |window| kit.pointable(window, rgb(ground.lift)));
     ruled(
-        kit.window().child(body),
+        window.child(body),
         1.0,
         banner.content * banner.rule,
         1.0,

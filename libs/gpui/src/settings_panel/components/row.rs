@@ -1,14 +1,13 @@
 use gpui::prelude::*;
 use gpui::{div, px, rgb, AnyElement, App, ClickEvent, ElementId, RenderOnce, Window};
 
-use crate::kit::kit;
 use crate::kit::Kit;
 
 use super::choice_value::SettingsChevron;
 use super::launch::{Launch, SettingsLaunch};
 use super::{
-    attention_dot, paint_settings_attention, paint_settings_selection, RowGround, DIMMED_OPACITY,
-    SETTINGS_ROW_GROUP,
+    attention_dot, paint_settings_attention, paint_settings_selection, settings_row_pointable,
+    RowGround, DIMMED_OPACITY, SETTINGS_ROW_GROUP,
 };
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -162,7 +161,6 @@ impl RenderOnce for SettingsRow {
             !(self.readout && self.on_click.is_some()),
             "a readout row takes no click"
         );
-        let shared = kit();
         let attention = self.attention && !(self.selected && self.focused);
         let height = match self.kind {
             RowKind::Lead => qol_theme::HEIGHT_SETTING_ROW + 2.0 * qol_theme::SPACE_GUTTER,
@@ -226,17 +224,17 @@ impl RenderOnce for SettingsRow {
             row = row.shadow(shadow);
         }
         if let Some(on_click) = self.on_click.filter(|_| self.clickable) {
-            let ground = if self.selected && self.focused {
-                self.kit.grounds.band
+            let ground = if attention {
+                self.kit.grounds.attention
             } else {
-                self.kit.grounds.pane
+                RowGround::of(self.selected, self.focused).rest(self.kit)
             };
-            row = shared
-                .pointable(
-                    row.cursor(gpui::CursorStyle::PointingHand),
-                    rgb(ground.lift),
-                )
-                .on_click(move |event, window, cx| on_click(event, window, cx));
+            row = settings_row_pointable(
+                row.cursor(gpui::CursorStyle::PointingHand),
+                ground,
+                self.kit,
+            )
+            .on_click(move |event, window, cx| on_click(event, window, cx));
         }
         row
     }

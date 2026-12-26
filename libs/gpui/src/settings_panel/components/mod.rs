@@ -1,4 +1,5 @@
 use crate::text::TextStyled;
+use crate::word::HintLabel;
 use gpui::prelude::*;
 use gpui::{div, px, rgb, rgba, ElementId, Rgba, SharedString};
 use qol_theme::TextStyle;
@@ -60,7 +61,7 @@ pub use question::{QuestionKey, SettingsAnswer, SettingsQuestion};
 pub use row::{settings_row_shade, SettingsRow};
 pub use text_field::SettingsTextField;
 pub use tile::{
-    choose_hints, choose_step, settings_tile_rows, tile_arts, tile_grid_gap, tile_layout,
+    settings_tile_rows, tile_arts, tile_grid_gap, tile_layout, ChooseKey, ChooseMoment,
     SettingsTick, SettingsTile, TileArt, TileLayout, TILE_HEIGHT,
 };
 pub use toggle::SettingsToggle;
@@ -153,12 +154,30 @@ pub fn paint_settings_selection<E: Styled>(row: E, kit: Kit) -> E {
         .bg(rgb(kit.grounds.band.bg))
 }
 
-pub fn paint_rail_selection<E: Styled>(row: E, kit: Kit, focused: bool) -> E {
-    row.bg(rgb(if focused {
-        kit.grounds.band.bg
-    } else {
-        qol_theme::band_rest_fill(kit.palette)
-    }))
+pub fn settings_row_pointable<E: InteractiveElement + Styled>(
+    row: E,
+    ground: Ground,
+    kit: Kit,
+) -> E {
+    kit.pointable(row.group(SETTINGS_ROW_GROUP), rgb(ground.lift))
+}
+
+pub fn settings_rail_item<E: InteractiveElement + Styled>(
+    item: E,
+    chosen: bool,
+    focused: bool,
+    kit: Kit,
+) -> E {
+    let rail = kit.grounds.rail;
+    let band = kit.grounds.band;
+    if !chosen {
+        return kit.pointable(item, rgb(rail.lift));
+    }
+    if focused {
+        return kit.pointable(item.bg(rgb(band.bg)), rgb(band.lift));
+    }
+    let rest = qol_theme::band_rest_fill(kit.palette);
+    kit.pointable(item.bg(rgb(rest)), rgb(qol_theme::lift(rest, rail.ink)))
 }
 
 fn paint_settings_attention<E: Styled + ParentElement>(row: E, kit: Kit) -> E {
@@ -311,7 +330,7 @@ const ACTION_MARK_SIZE: f32 = 14.0;
 
 pub fn settings_action_word(
     id: impl Into<ElementId>,
-    verb: impl Into<SharedString>,
+    verb: impl Into<HintLabel>,
     busy: bool,
     row: RowGround,
     kit: Kit,
@@ -325,7 +344,12 @@ pub fn settings_action_word(
         .when(busy, |end| {
             end.child(action_mark_frame().child(settings_action_spinner(id, kit).size(px(12.))))
         })
-        .child(settings_tag(verb, SettingsValueTone::Normal, row, kit))
+        .child(settings_tag(
+            verb.into(),
+            SettingsValueTone::Normal,
+            row,
+            kit,
+        ))
 }
 
 fn action_mark_frame() -> gpui::Div {

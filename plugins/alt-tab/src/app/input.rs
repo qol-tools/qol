@@ -3,6 +3,8 @@ use crate::picker::layout::picker_layout;
 use crate::picker::{AltTabApp, PICKER_VISIBLE};
 use gpui::{Context, Window};
 
+use super::keys::{command_for, PickerCommand, PickerMoment};
+
 pub(crate) fn handle_key_down(
     this: &mut AltTabApp,
     event: &gpui::KeyDownEvent,
@@ -35,29 +37,31 @@ pub(crate) fn handle_key_down(
     if !visible {
         return;
     }
-    match event.keystroke.key.as_str() {
-        "escape" | "esc" => this.dismiss("key/escape", window, cx),
-        "enter" => on_activate(this, window, cx),
-        "w" => on_close(this, window, cx),
-        "q" => on_quit(this, window, cx),
-        "r" => on_minimize(this, window, cx),
-        "tab" => on_tab(this, event.keystroke.modifiers.shift, cx),
-        "backtab" => on_tab(this, true, cx),
-        "right" | "arrowright" => {
-            on_arrow(this, "arrow-right", |s, c| s.select_right(c), window, cx)
-        }
-        "left" | "arrowleft" => on_arrow(this, "arrow-left", |s, c| s.select_left(c), window, cx),
-        "down" | "arrowdown" => on_arrow(this, "arrow-down", |s, c| s.select_down(c), window, cx),
-        "up" | "arrowup" => on_arrow(this, "arrow-up", |s, c| s.select_up(c), window, cx),
-        _ => {}
+    let now = PickerMoment::of(this.delegate.read(cx));
+    if let Some(command) = command_for(&event.keystroke, &now) {
+        run(this, command, window, cx);
     }
 }
 
-fn on_activate(this: &mut AltTabApp, window: &mut Window, cx: &mut Context<AltTabApp>) {
-    if this.delegate.read(cx).selected_index.is_none() {
-        return;
+fn run(
+    this: &mut AltTabApp,
+    command: PickerCommand,
+    window: &mut Window,
+    cx: &mut Context<AltTabApp>,
+) {
+    match command {
+        PickerCommand::Dismiss => this.dismiss("key/escape", window, cx),
+        PickerCommand::Activate => this.activate_and_dismiss("key/enter", window, cx),
+        PickerCommand::CloseWindow => on_close(this, window, cx),
+        PickerCommand::QuitApp => on_quit(this, window, cx),
+        PickerCommand::Minimize => on_minimize(this, window, cx),
+        PickerCommand::Next => on_tab(this, false, cx),
+        PickerCommand::Previous => on_tab(this, true, cx),
+        PickerCommand::Right => on_arrow(this, "arrow-right", |s, c| s.select_right(c), window, cx),
+        PickerCommand::Left => on_arrow(this, "arrow-left", |s, c| s.select_left(c), window, cx),
+        PickerCommand::Down => on_arrow(this, "arrow-down", |s, c| s.select_down(c), window, cx),
+        PickerCommand::Up => on_arrow(this, "arrow-up", |s, c| s.select_up(c), window, cx),
     }
-    this.activate_and_dismiss("key/enter", window, cx);
 }
 
 fn on_close(this: &mut AltTabApp, window: &mut Window, cx: &mut Context<AltTabApp>) {
