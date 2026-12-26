@@ -11,13 +11,13 @@ use gpui::*;
 use qol_gpui::kit::Chip;
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::{
-    translucent, Ground, StatusTone, TextStyle, LINE, RADIUS_CARD, SPACE_CELL, SPACE_INSET,
+    Ground, StatusTone, TextStyle, LINE, RADIUS_CARD, SHADE_PICTURE, SPACE_CELL, SPACE_INSET,
     SPACE_PAD, SPACE_STACK, SPACE_TIGHT,
 };
 use qol_gpui::Key;
 use qol_plugin_api::launcher_flows::{Badge, FlowEnter, Tone};
 
-use super::about::{BAND_INSET, BAND_SHADE_ALPHA, HEAD_HEIGHT, HEAD_TILE, LINE_BLOCK};
+use super::about::{BAND_INSET, HEAD_HEIGHT, HEAD_TILE, LINE_BLOCK};
 use super::layout::{
     APP_GAP, APP_PANEL_WIDTH, FILE_INSET, LIST_PAD_Y, PANEL_GAP, PREVIEW_CARD, PREVIEW_HEIGHT,
     WINDOW_WIDTH,
@@ -160,8 +160,8 @@ fn card(
         .items_center()
         .gap(px(SPACE_CELL))
         .rounded(px(RADIUS_CARD))
-        .bg(rgb(view::card_ground(glow)))
-        .shadow(view::card_cast(glow))
+        .bg(rgb(kit.palette.lit_card(glow)))
+        .map(|frame| kit.raised(frame, 1.0 - glow))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.state.scroll_list.selected = index;
@@ -223,7 +223,9 @@ fn card(
 
 fn side_panel(row: Option<&FlowRow>, shown: Shown, lit: bool, window: &mut Window) -> Div {
     let entry = shown.entry;
-    let fill = view::panel_fill(if lit { 1.0 } else { 0.0 });
+    let fill = qol_gpui::kit::kit()
+        .palette
+        .tinted_panel(if lit { 1.0 } else { 0.0 });
     let panel = div()
         .flex_none()
         .w(px(APP_PANEL_WIDTH))
@@ -276,7 +278,7 @@ fn band(row: &FlowRow, entry: &FlowEntry, trailing: Option<Div>) -> Div {
         .flex()
         .items_center()
         .gap(px(SPACE_CELL))
-        .bg(rgba(translucent(0x000000, BAND_SHADE_ALPHA)))
+        .bg(rgba(SHADE_PICTURE))
         .child(clip::tile(row, entry, HEAD_TILE, HEAD_GLYPH, ground))
         .child(
             kit.heading_title(TextStyle::Heading, name, None, true)
@@ -415,8 +417,8 @@ fn sheet(row: &FlowRow, entry: &FlowEntry, detail: Detail, window: &mut Window) 
         .h(px(PREVIEW_HEIGHT))
         .overflow_hidden()
         .rounded(px(RADIUS_CARD))
-        .bg(rgb(view::panel_fill(1.0)))
-        .shadow(view::card_cast(0.0))
+        .bg(rgb(kit.palette.tinted_panel(1.0)))
+        .map(|frame| kit.raised(frame, 1.0))
         .child(band(row, entry, Some(keys)))
         .child(frame.top(px(FRAME_TOP)))
 }

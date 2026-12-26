@@ -148,7 +148,7 @@ impl Kit {
     }
 
     pub fn window(&self) -> Div {
-        div()
+        self.floating(div())
             .size_full()
             .relative()
             .overflow_hidden()
@@ -156,7 +156,22 @@ impl Kit {
             .bg(rgb(self.grounds.pane.bg))
             .border(px(LINE))
             .border_color(rgba(self.grounds.pane.edge.packed()))
-            .shadow(float_shadow(self.washes.cast.rgb))
+    }
+
+    pub fn floating<E: Styled>(&self, element: E) -> E {
+        element.shadow(float_shadow(self.washes.cast.rgb))
+    }
+
+    pub fn lifted<E: Styled>(&self, element: E) -> E {
+        element.shadow(float_shadow(self.grounds.pane.ink))
+    }
+
+    pub fn raised<E: Styled>(&self, element: E, strength: f32) -> E {
+        let mut layers = raised_shadow(self.washes.cast.rgb);
+        for layer in &mut layers {
+            layer.color = layer.color.opacity(strength);
+        }
+        element.shadow(layers)
     }
 
     pub fn heading(&self, title: impl Into<SharedString>, colophon: Option<SharedString>) -> Div {
@@ -680,7 +695,7 @@ impl Kit {
             .items_center()
             .justify_center()
             .bg(rgb(tile_tone(name)))
-            .text_color(rgb(0xffffff))
+            .text_color(rgb(qol_theme::hues::TILE_INK))
             .text(TextStyle::Label)
             .child(glyph)
     }
@@ -719,7 +734,7 @@ impl Kit {
     }
 
     pub fn menu(&self, width: f32) -> Div {
-        div()
+        self.floating(div())
             .occlude()
             .relative()
             .w(px(width))
@@ -727,7 +742,6 @@ impl Kit {
             .border(px(LINE))
             .border_color(rgba(self.washes.hairline_strong.packed()))
             .bg(rgb(self.grounds.menu.bg))
-            .shadow(float_shadow(self.washes.cast.rgb))
             .flex()
             .flex_col()
     }
@@ -772,7 +786,7 @@ impl Kit {
             .bottom_0()
             .left(px(qol_theme::SPACE_PAD))
             .right(px(qol_theme::SPACE_PAD))
-            .h(px(1.0))
+            .h(px(LINE))
             .bg(rgba(self.washes.separator.packed()))
     }
 
@@ -1080,11 +1094,11 @@ pub fn key_cast() -> Vec<BoxShadow> {
     }]
 }
 
-pub fn float_shadow(ink: u32) -> Vec<BoxShadow> {
+pub(crate) fn float_shadow(ink: u32) -> Vec<BoxShadow> {
     shadow(SHADOW_FLOAT, ink)
 }
 
-pub fn raised_shadow(ink: u32) -> Vec<BoxShadow> {
+fn raised_shadow(ink: u32) -> Vec<BoxShadow> {
     shadow(SHADOW_RAISED, ink)
 }
 
@@ -1112,13 +1126,11 @@ pub fn rail_scrim(surface: u32) -> Background {
     )
 }
 
-const TILE_TONES: [u32; 6] = [0x2f7350, 0x3a639b, 0x8a6208, 0x5c626d, 0x41444c, 0x7a4a8a];
-
 fn tile_tone(name: &str) -> u32 {
     let hash = name.bytes().fold(0u32, |acc, byte| {
         acc.wrapping_mul(31).wrapping_add(byte.into())
     });
-    TILE_TONES[(hash % TILE_TONES.len() as u32) as usize]
+    qol_theme::hues::TILE_TONES[(hash % qol_theme::hues::TILE_TONES.len() as u32) as usize]
 }
 
 pub fn path_label(path: &str) -> (String, String) {

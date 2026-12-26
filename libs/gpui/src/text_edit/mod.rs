@@ -8,9 +8,10 @@
 mod field;
 mod platform;
 
+pub(crate) use field::caret_bar;
 pub use field::{
-    marked, needs_mark, single_line, visible_char_count, CaretStyle, ShownText, TextField,
-    TextFieldElement,
+    marked, needs_mark, single_line, visible_char_count, ShownText, TextField, TextFieldElement,
+    CARET_WIDTH,
 };
 
 use std::cell::RefCell;

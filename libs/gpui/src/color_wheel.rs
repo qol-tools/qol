@@ -14,9 +14,9 @@ const THUMB_OUTLINE: f32 = 1.0;
 const THUMB_RING: f32 = 2.0;
 const NUDGE_STEP: f64 = 6.0;
 const NUDGE_STEP_FAST: f64 = 18.0;
-const WHEEL_PADDING: f32 = 8.0;
+const WHEEL_PADDING: f32 = qol_theme::SPACE_INSET;
 const WHEEL_BORDER: f32 = 1.0;
-const WINDOW_MARGIN: f32 = 8.0;
+const WINDOW_MARGIN: f32 = qol_theme::SPACE_INSET;
 
 #[derive(Clone, Copy)]
 pub struct WheelStyle {
@@ -336,13 +336,13 @@ impl ColorWheel {
     ) -> impl IntoElement {
         let (tx, ty) = self.thumb_position();
         let disc_bounds = Rc::clone(&self.disc_bounds);
-        div()
+        crate::kit::kit()
+            .lifted(div())
             .id("qol-color-wheel")
             .p(px(WHEEL_PADDING))
             .rounded_none()
             .border_1()
             .border_color(rgb(style.border))
-            .shadow(crate::kit::float_shadow(style.thumb_border))
             .bg(rgb(style.bg))
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(

@@ -13,7 +13,7 @@ use crate::kit::Kit;
 use crate::scroll_list::SelectionScroll;
 use crate::scrollbar::OVERFLOW_FADE_HEIGHT;
 use crate::text::{laid_out_width, shaped_width, TextStyled};
-use crate::text_edit::{visible_char_count, CaretStyle, TextFieldElement};
+use crate::text_edit::{visible_char_count, TextFieldElement, CARET_WIDTH};
 
 mod path_edit;
 
@@ -21,7 +21,6 @@ pub use path_edit::{PathEdit, PathKey};
 
 pub const CRUMB_MAX_WIDTH: f32 = 200.0;
 pub const SUGGESTION_ROWS: usize = 8;
-const CARET_WIDTH: f32 = 2.0;
 
 pub type CrumbClick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub type EditRequest = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -426,14 +425,7 @@ fn path_field(
     let mut text = TextFieldElement::new(edit.field(), visible, advance)
         .with_marks()
         .measure(|shown| shaped_width(window, shown, font(qol_theme::font_mono()), size))
-        .selection(rgb(kit.grounds.band.bg).into(), Some(rgb(pane.ink).into()))
-        .caret(CaretStyle {
-            color: rgb(pane.ink).into(),
-            width: CARET_WIDTH,
-            height: 16.0,
-            top: 1.0,
-            radius: 1.0,
-        });
+        .on(pane);
     let shown = text.shown_text();
     let text = text.render();
     let text_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();

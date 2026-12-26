@@ -204,14 +204,17 @@ pub(crate) fn card_edges(card: Div, kit: Kit, hairline: Rgba) -> Div {
 /// off to the right, so the page underneath is revealed instead of replaced.
 pub fn drawer(kit: Kit, card: Div, slide: Slide) -> AnyElement {
     let hairline = rgba(crate::kit::kit().washes.hairline.packed());
-    card_edges(card.absolute().right_0().top_0().bottom_0(), kit, hairline)
-        .shadow(crate::kit::float_shadow(kit.grounds.pane.ink))
-        .with_animation(
-            ("settings-card-drawer", slide.step),
-            crate::motion::animation(qol_theme::Motion::SETTLE),
-            move |card, delta| card.left(px(slide.from + (slide.to - slide.from) * delta)),
-        )
-        .into_any_element()
+    kit.lifted(card_edges(
+        card.absolute().right_0().top_0().bottom_0(),
+        kit,
+        hairline,
+    ))
+    .with_animation(
+        ("settings-card-drawer", slide.step),
+        crate::motion::animation(qol_theme::Motion::SETTLE),
+        move |card, delta| card.left(px(slide.from + (slide.to - slide.from) * delta)),
+    )
+    .into_any_element()
 }
 
 pub fn reveal(kit: Kit, page: Div, card: Div, slide: Slide) -> Div {
@@ -254,9 +257,13 @@ pub fn render(kit: Kit, card: Div, frame: DeckFrame) -> Div {
         marks,
         on_sliver,
     } = frame;
-    let front = card_edges(card.absolute().right_0().top_0().bottom_0(), kit, hairline)
-        .left(px(resting(depth)))
-        .shadow(crate::kit::float_shadow(kit.grounds.pane.ink));
+    let front = kit
+        .lifted(card_edges(
+            card.absolute().right_0().top_0().bottom_0(),
+            kit,
+            hairline,
+        ))
+        .left(px(resting(depth)));
     let front = match slide {
         Some(slide) => front
             .with_animation(

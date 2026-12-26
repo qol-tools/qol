@@ -1814,6 +1814,66 @@ fn settings_ground_text_clears_its_floor_in_every_accent() {
 }
 
 #[test]
+fn typed_text_and_its_cursor_stay_readable_where_a_field_sits() {
+    let mut below: Vec<String> = Vec::new();
+    for (name, mode, base, presets) in [
+        (
+            "light",
+            ThemeMode::Light,
+            LIGHT_SYSTEM,
+            LIGHT_ACCENT_PRESETS,
+        ),
+        ("dark", ThemeMode::Dark, DARK_SYSTEM, DARK_ACCENT_PRESETS),
+    ] {
+        for preset in presets {
+            let system = base.with_accent_pair(preset.rgb, preset.ink);
+            let grounds = Grounds::from_theme(mode, system);
+            for (place, ground) in [
+                ("pane", grounds.pane),
+                ("rail", grounds.rail),
+                ("menu", grounds.menu),
+                ("band", grounds.band),
+            ] {
+                let (selection, ink) = grounds.selected_text(ground);
+                for (what, ratio, floor) in [
+                    ("selected text", contrast_ratio(ink, selection), 4.5),
+                    ("cursor", contrast_ratio(ground.cursor(), ground.bg), 3.0),
+                    ("spoken", contrast_ratio(ground.spoken(), ground.bg), 4.5),
+                ] {
+                    if ratio < floor {
+                        below.push(format!("{name}/{} {place} {what} {ratio:.2}", preset.key));
+                    }
+                }
+            }
+        }
+    }
+    assert!(below.is_empty(), "{}", below.join("\n"));
+}
+
+#[test]
+fn the_cursor_is_the_mark_itself_wherever_the_mark_is_visible_enough() {
+    for (mode, system) in [
+        (ThemeMode::Light, LIGHT_SYSTEM),
+        (ThemeMode::Dark, DARK_SYSTEM),
+    ] {
+        let grounds = Grounds::from_theme(mode, system);
+        assert_eq!(grounds.pane.cursor(), system.accent);
+        assert_eq!(grounds.band.cursor(), grounds.band.ink);
+    }
+    let rail = Grounds::from_theme(ThemeMode::Light, LIGHT_SYSTEM).rail;
+    assert_ne!(rail.cursor(), rail.mark);
+}
+
+#[test]
+fn a_lit_card_starts_as_the_menu_ground_and_warms_toward_the_accent() {
+    for system in [LIGHT_SYSTEM, DARK_SYSTEM] {
+        assert_eq!(system.lit_card(0.0), system.surface_raised);
+        assert_ne!(system.lit_card(1.0), system.surface_raised);
+        assert_ne!(system.tinted_panel(0.0), system.tinted_panel(1.0));
+    }
+}
+
+#[test]
 fn warning_and_error_grounds_carry_the_calm_marks() {
     let dark = Grounds::from_theme(ThemeMode::Dark, DARK_SYSTEM);
     assert_eq!(dark.invalid.mark, 0xe8807f);
@@ -2473,6 +2533,7 @@ fn the_depth_ladders_hold_their_approved_values() {
     assert_eq!(qol_theme::OPACITY_FILL, 0.3);
     assert_eq!(qol_theme::OPACITY_FILL_HELD, 0.45);
     assert_eq!(qol_theme::LEVEL_LIT_MILLI, 550);
+    assert_eq!(qol_theme::SHADE_RECESS, 0x0000_000d);
     assert_eq!(qol_theme::SHADE_WELL, 0x0000_0017);
     assert_eq!(qol_theme::SHADE_PICTURE, 0x0000_0029);
     assert_eq!(qol_theme::ACTION_CIRCLE_HOVER_HALO, 6.0);
@@ -2589,9 +2650,6 @@ fn every_hand_alpha_is_the_one_alpha_owner() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut problems = Vec::new();
     for (relative, path) in surface_sources(&workspace) {
-        if !relative.starts_with("libs/gpui/src/") {
-            continue;
-        }
         let contents = fs::read_to_string(&path).expect("read gpui source");
         let body = contents.split("#[cfg(test)]").next().unwrap_or_default();
         let allowed = usize::from(relative == ALPHA_OWNER);
@@ -2604,7 +2662,7 @@ fn every_hand_alpha_is_the_one_alpha_owner() {
     }
     assert!(
         problems.is_empty(),
-        "A see-through gpui colour goes through deck::with_alpha; nothing else writes .a by hand.\n{}",
+        "A see-through colour is qol_theme::translucent or a kit part; only deck::with_alpha writes .a by hand.\n{}",
         problems.join("\n")
     );
 }

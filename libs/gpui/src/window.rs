@@ -8,8 +8,8 @@ use crate::monitor::{ActiveMonitor, CursorAnchor, CursorAnchorError, MonitorTrac
 use crate::platform::{native_readback_position, native_scale_for, readback_matches};
 use qol_runtime::{CursorPos, MonitorBounds};
 
-const CURSOR_WINDOW_GAP: f32 = 20.0;
-const CURSOR_WINDOW_MARGIN: f32 = 12.0;
+const CURSOR_WINDOW_GAP: f32 = qol_theme::SPACE_GUTTER;
+const CURSOR_WINDOW_MARGIN: f32 = qol_theme::SPACE_CELL;
 const CURSOR_SCALE_TOLERANCE: f32 = 0.01;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

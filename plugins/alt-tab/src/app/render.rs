@@ -8,7 +8,6 @@ use crate::rendering::RenderingFlow;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use qol_gpui::hint_bar::{fit_hints, BarItem, HintDescriptor};
-use qol_gpui::kit::float_shadow;
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::TextStyle;
 use qol_gpui::theme::{runtime_theme, PickerSurfacePalette, SystemPalette, SPACE_GUTTER};
@@ -178,8 +177,7 @@ impl Render for AltTabApp {
             .w(px(panel_w))
             .h(px(panel_h))
             .when(!snap.transparent_bg, |s| {
-                s.bg(rgb(snap.palette.panel_bg))
-                    .shadow(float_shadow(snap.system.text_primary))
+                qol_gpui::kit::kit().floating(s.bg(rgb(snap.palette.panel_bg)))
             })
             .on_key_down(key_handler)
             .when(snap.visible, |s| {

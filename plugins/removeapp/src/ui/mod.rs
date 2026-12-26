@@ -17,7 +17,7 @@ use crate::core::{
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::scrollbar::ScrollSource;
 use qol_gpui::surface::PanelDragArea;
-use qol_gpui::text_edit::{self, CaretStyle, TextField, TextFieldElement};
+use qol_gpui::text_edit::{self, TextField, TextFieldElement};
 
 pub const WINDOW_TITLE: &str = "Remove App";
 pub const WINDOW_WIDTH: f32 = 460.0;
@@ -596,9 +596,10 @@ impl RemoveAppView {
         let available = content_width(f32::from(window.viewport_size().width))
             - 2.0 * SEARCH_PAD
             - 2.0 * qol_gpui::theme::SPACE_PAD
-            - 10.0
+            - qol_gpui::theme::SPACE_INSET
+            - 2.0 * qol_gpui::theme::LINE
             - keycap
-            - 2.0;
+            - text_edit::CARET_WIDTH;
         let visible = text_edit::visible_char_count(available, advance);
         div()
             .flex_none()
@@ -631,25 +632,8 @@ impl RemoveAppView {
                             }))
                             .child(
                                 TextFieldElement::new(&self.query, visible, advance)
-                                    .selection(
-                                        rgba(qol_gpui::theme::translucent(
-                                            kit.palette.accent,
-                                            qol_gpui::theme::Alpha::Wash,
-                                        ))
-                                        .into(),
-                                        Some(rgb(kit.grounds.pane.ink).into()),
-                                    )
-                                    .caret(CaretStyle {
-                                        color: rgb(kit.palette.accent).into(),
-                                        width: 2.0,
-                                        height: 16.0,
-                                        top: 1.0,
-                                        radius: 1.0,
-                                    })
-                                    .placeholder(
-                                        "Search installed apps",
-                                        rgb(kit.grounds.pane.faint).into(),
-                                    )
+                                    .on(kit.grounds.pane)
+                                    .placeholder("Search installed apps")
                                     .render(),
                             ),
                     )
@@ -670,9 +654,9 @@ impl RemoveAppView {
                 div()
                     .flex()
                     .justify_between()
-                    .gap(px(8.0))
-                    .px(px(12.0))
-                    .py(px(4.0))
+                    .gap(px(qol_gpui::theme::SPACE_INSET))
+                    .px(px(qol_gpui::theme::SPACE_CELL))
+                    .py(px(qol_gpui::theme::SPACE_TIGHT))
                     .child(
                         div()
                             .flex_1()
@@ -774,8 +758,8 @@ impl RemoveAppView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .px(px(12.0))
-                            .py(px(8.0))
+                            .px(px(qol_gpui::theme::SPACE_CELL))
+                            .py(px(qol_gpui::theme::SPACE_INSET))
                             .border_t_1()
                             .border_color(rgba(kit.grounds.pane.edge.packed()))
                             .child(
@@ -1043,7 +1027,7 @@ fn app_row(
         .px(px(qol_gpui::theme::SPACE_PAD))
         .flex()
         .items_center()
-        .gap(px(12.0))
+        .gap(px(qol_gpui::theme::SPACE_CELL))
         .child(kit.letter_tile(&app.name))
         .child(
             div()
@@ -1119,8 +1103,8 @@ fn banner_container(lines: Vec<AnyElement>) -> AnyElement {
         .flex()
         .flex_col()
         .w_full()
-        .px(px(12.0))
-        .py(px(6.0))
+        .px(px(qol_gpui::theme::SPACE_CELL))
+        .py(px(qol_gpui::theme::SPACE_SNUG))
         .gap(px(qol_gpui::theme::SPACE_STACK))
         .bg(rgb(kit.grounds.attention.bg))
         .border_b_1()

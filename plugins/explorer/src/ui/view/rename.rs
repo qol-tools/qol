@@ -3,7 +3,7 @@ use gpui::{
     ParentElement, RenderOnce, Styled, Window,
 };
 use qol_gpui::text::{laid_out_width, TextStyled};
-use qol_gpui::text_edit::{visible_char_count, CaretStyle, TextField, TextFieldElement};
+use qol_gpui::text_edit::{visible_char_count, TextField, TextFieldElement};
 use qol_gpui::theme::{Ground, TextStyle, SPACE_CELL, SPACE_GUTTER};
 
 use super::list::NAME_MAX_WIDTH;
@@ -14,9 +14,7 @@ pub(super) struct RenameLabel {
     pub field: TextField,
     pub available: f32,
     pub style: TextStyle,
-    pub ink: u32,
-    pub mark: u32,
-    pub on_mark: u32,
+    pub ground: Ground,
 }
 
 impl RenameLabel {
@@ -30,9 +28,7 @@ impl RenameLabel {
             field,
             available,
             style,
-            ink: ground.ink,
-            mark: ground.mark,
-            on_mark: ground.on_mark,
+            ground,
         }
     }
 }
@@ -44,17 +40,10 @@ impl RenderOnce for RenameLabel {
         TextFieldElement::new(&self.field, visible, advance)
             .with_marks()
             .measure(|shown| laid_out_width(window, shown, self.style))
-            .selection(rgb(self.mark).into(), Some(rgb(self.on_mark).into()))
-            .caret(CaretStyle {
-                color: rgb(self.ink).into(),
-                width: 2.0,
-                height: 16.0,
-                top: 1.0,
-                radius: 1.0,
-            })
+            .on(self.ground)
             .render()
             .text(self.style)
-            .text_color(rgb(self.ink))
+            .text_color(rgb(self.ground.ink))
     }
 }
 

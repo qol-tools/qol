@@ -2,7 +2,7 @@ use super::*;
 use qol_gpui::kit::{action_row_width, row_circle_state, ActionCircleGround, ActionCircleSize};
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text::TextStyled;
-use qol_gpui::text_edit::{CaretStyle, ShownText, TextFieldElement};
+use qol_gpui::text_edit::{ShownText, TextFieldElement, CARET_WIDTH};
 use qol_gpui::theme::TextStyle;
 use qol_gpui::theme::{
     ACTION_CIRCLE_SIZE, HEIGHT_HINT_BAR, HEIGHT_INLINE, LINE, SPACE_GUTTER, SPACE_PAD,
@@ -42,27 +42,12 @@ impl EditorView {
         let left = active.origin.x * image.0;
         let top = active.origin.y * image.1;
         let line_height = font_px * qol_theme::text::LINE_TEXT;
-        let mut field =
-            TextFieldElement::fit(&active.field, image.0 - left - TEXT_CARET_WIDTH, advance)
-                .with_marks()
-                .measure(|shown| {
-                    qol_gpui::text::shaped_width(window, shown, annotation_font(), font_px)
-                })
-                .selection(
-                    rgba(qol_theme::translucent(
-                        kit.palette.accent,
-                        qol_theme::Alpha::Wash,
-                    ))
-                    .into(),
-                    Some(rgb(active.color).into()),
-                )
-                .caret(CaretStyle {
-                    color: rgb(kit.palette.accent).into(),
-                    width: TEXT_CARET_WIDTH,
-                    height: line_height,
-                    top: 0.0,
-                    radius: 1.0,
-                });
+        let mut field = TextFieldElement::fit(&active.field, image.0 - left - CARET_WIDTH, advance)
+            .with_marks()
+            .measure(|shown| {
+                qol_gpui::text::shaped_width(window, shown, annotation_font(), font_px)
+            })
+            .on_picture(active.color, line_height);
         let shown = field.shown_text();
         let mut field = Some(field.render());
         let field_line = active.field_line();
@@ -430,8 +415,6 @@ pub(super) fn normalized_pointer(
         y: normalized.y.clamp(0.0, 1.0),
     })
 }
-
-const TEXT_CARET_WIDTH: f32 = 2.0;
 
 fn annotation_font() -> Font {
     let mut face = font(qol_theme::font_ui());
