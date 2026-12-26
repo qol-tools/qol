@@ -48,6 +48,7 @@ pub struct CrumbTrail {
     editing: Option<Editing>,
     fit: Option<f32>,
     on_crumb: Option<CrumbClick>,
+    live: usize,
     on_edit: Option<EditRequest>,
     on_suggestion: Option<CrumbClick>,
     on_caret: Option<CrumbClick>,
@@ -72,6 +73,7 @@ impl CrumbTrail {
             editing: None,
             fit: None,
             on_crumb: None,
+            live: usize::MAX,
             on_edit: None,
             on_suggestion: None,
             on_caret: None,
@@ -82,6 +84,11 @@ impl CrumbTrail {
 
     pub fn on_crumb(mut self, on_crumb: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_crumb = Some(Rc::new(on_crumb));
+        self
+    }
+
+    pub fn live_until(mut self, index: usize) -> Self {
+        self.live = index;
         self
     }
 
@@ -137,6 +144,7 @@ impl RenderOnce for CrumbTrail {
             editing,
             fit,
             on_crumb,
+            live,
             on_edit,
             on_suggestion,
             on_caret,
@@ -163,7 +171,12 @@ impl RenderOnce for CrumbTrail {
                     .filter_map(|index| Some((index, crumbs.get(index)?.clone())))
                     .collect();
                 let mark = fold_mark(&id, hidden, on_crumb.clone(), folds, kit, window, cx);
-                read_only(id, crumbs, folded, mark, on_crumb, on_edit, kit)
+                let targets = Targets {
+                    on_crumb,
+                    live,
+                    on_edit,
+                };
+                read_only(id, crumbs, folded, mark, targets, kit)
             }
         }
     }
@@ -213,15 +226,25 @@ fn separator(color: Rgba) -> AnyElement {
         .into_any_element()
 }
 
+struct Targets {
+    on_crumb: Option<CrumbClick>,
+    live: usize,
+    on_edit: Option<EditRequest>,
+}
+
 fn read_only(
     id: ElementId,
     crumbs: Vec<SharedString>,
     folded: Range<usize>,
     mark: AnyElement,
-    on_crumb: Option<CrumbClick>,
-    on_edit: Option<EditRequest>,
+    targets: Targets,
     kit: Kit,
 ) -> AnyElement {
+    let Targets {
+        on_crumb,
+        live,
+        on_edit,
+    } = targets;
     let last = crumbs.len().saturating_sub(1);
     let divider = rgba(translucent(kit.grounds.pane.faint, Alpha::Veil));
     let mut children = Vec::with_capacity(crumbs.len() * 2);
@@ -247,10 +270,12 @@ fn read_only(
                 .text_color(faint)
         };
         let crumb = match &on_crumb {
-            Some(on_crumb) => crumb
-                .relative()
-                .child(crumb_target(index, on_crumb.clone(), kit)),
-            None => crumb,
+            Some(on_crumb) if index < live => {
+                crumb
+                    .relative()
+                    .child(crumb_target(index, on_crumb.clone(), kit))
+            }
+            _ => crumb,
         };
         children.push(crumb.child(label).into_any_element());
     }
@@ -609,6 +634,7 @@ mod tests {
     }
 
     struct Band {
+        live: usize,
         picked: Rc<Cell<Option<usize>>>,
     }
 
@@ -623,6 +649,7 @@ mod tests {
                 .w(px(600.0))
                 .child(
                     CrumbTrail::new("trail", LABELS, Kit::new(ThemeMode::Light, LIGHT_SYSTEM))
+                        .live_until(self.live)
                         .on_crumb(move |index, _, _| picked.set(Some(index))),
                 )
         }
@@ -631,10 +658,18 @@ mod tests {
     const LABELS: [&str; 2] = ["qol settings", "notifications"];
 
     #[gpui::test]
-    fn the_last_crumb_keeps_its_whole_word(cx: &mut TestAppContext) {
+    fn the_last_crumb_keeps_its_whole_word_and_takes_a_click_only_while_live(
+        cx: &mut TestAppContext,
+    ) {
+        for (live, expected) in [(2, Some(1)), (1, None)] {
+            assert_eq!(click_last_crumb(live, cx), expected, "live until {live}");
+        }
+    }
+
+    fn click_last_crumb(live: usize, cx: &mut TestAppContext) -> Option<usize> {
         let picked = Rc::new(Cell::new(None));
         let seen = picked.clone();
-        let (_, cx) = cx.add_window_view(|_, _| Band { picked: seen });
+        let (_, cx) = cx.add_window_view(|_, _| Band { live, picked: seen });
         let width = cx.update(|window, _| {
             LABELS
                 .iter()
@@ -642,7 +677,7 @@ mod tests {
                 .sum::<f32>()
         });
         cx.simulate_click(point(px(width), px(10.0)), Modifiers::none());
-        assert_eq!(picked.get(), Some(1));
+        picked.get()
     }
 
     #[test]
