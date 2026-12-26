@@ -264,6 +264,19 @@ class BuildCacheSetupTests(unittest.TestCase):
                 self.assertEqual(folder.joinpath("artifact").exists(), survives)
                 self.assertEqual(exported, f"CARGO_TARGET_DIR={folder}\n")
 
+    def test_jobs_that_share_the_warm_folder_look_for_system_libraries_in_the_same_place(self):
+        step = next(step for step in self.steps if step.startswith("name: Give every job of the own machine"))
+        self.assertEqual(field(step, "if"), "runner.environment == 'self-hosted' && runner.os == 'Linux'")
+        for before in [{}, {"PKG_CONFIG_PATH": "/opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig"}]:
+            with self.subTest(before=before), tempfile.TemporaryDirectory() as folder:
+                exported = Path(folder, "github-env")
+                env = {key: value for key, value in os.environ.items() if key != "PKG_CONFIG_PATH"}
+                env.update(before, GITHUB_ENV=str(exported))
+                subprocess.run(["bash", "-e", "-c", field(step, "run")], check=True, env=env)
+                self.assertEqual(exported.read_text(), "PKG_CONFIG_PATH=\n")
+        live_test = Path(ROOT, ".github", "workflows", "live-test.yml").read_text()
+        self.assertLess(live_test.index("uses: actions/setup-python@"), live_test.index("uses: ./.github/actions/rust-setup"))
+
     def test_a_relative_build_folder_is_refused(self):
         with tempfile.TemporaryDirectory() as home:
             result, exported = self.warm_folder(home, QOL_CARGO_TARGET_DIR="target")
