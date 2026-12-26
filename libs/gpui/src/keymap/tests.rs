@@ -166,10 +166,9 @@ fn a_disabled_command_neither_answers_its_key_nor_shows_its_hint() {
     assert_eq!(keymap.action(&erase, &MODES[0]), None);
     assert_eq!(keymap.action(&erase, &MODES[1]), Some(Act::Erase));
     let shows_erase = |mode: &Mode| {
-        keymap
-            .legend(mode)
-            .iter()
-            .any(|item| matches!(item, BarItem::Hint(hint) if hint.label == Word::REMOVE))
+        keymap.legend(mode).iter().any(
+            |item| matches!(item, BarItem::Hint(hint) if hint.label.text() == Word::REMOVE.text()),
+        )
     };
     assert!(!shows_erase(&MODES[0]));
     assert!(shows_erase(&MODES[1]));
@@ -195,10 +194,9 @@ fn an_empty_choice_unbinds_and_hides_the_row() {
     let keymap = Keymap::new(TABLE, &chosen(&[("pick", &[])]));
     let mode = MODES[0];
     assert_eq!(keymap.action(&stroke("s", Modifiers::none()), &mode), None);
-    assert!(keymap
-        .legend(&mode)
-        .iter()
-        .all(|item| !matches!(item, BarItem::Hint(hint) if hint.label == Word::CHOOSE)));
+    assert!(keymap.legend(&mode).iter().all(
+        |item| !matches!(item, BarItem::Hint(hint) if hint.label.text() == Word::CHOOSE.text())
+    ));
 }
 
 #[test]

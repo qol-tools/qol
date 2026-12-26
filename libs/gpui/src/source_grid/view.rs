@@ -1,24 +1,24 @@
-use crate::word::Word;
 use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, rgb, size, AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, MouseMoveEvent, Pixels, RenderImage, SharedString, Size, Window,
+    div, px, rgb, size, AnyElement, App, ClickEvent, Context, Div, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, MouseMoveEvent, Pixels, RenderImage, SharedString, Size, Stateful,
+    Window,
 };
 use qol_theme::{
-    TextStyle, HEIGHT_CONTROL, HEIGHT_HINT_BAR, LINE, OPACITY_DISABLED, SPACE_CELL, SPACE_INSET,
-    SPACE_PAD, SPACE_TIGHT,
+    TextStyle, HEIGHT_CONTROL, HEIGHT_HINT_BAR, LINE, SPACE_CELL, SPACE_INSET, SPACE_PAD,
+    SPACE_TIGHT,
 };
 
 use super::arrange;
 use super::grid::{self, GridLayout};
+use super::keys::{pressed, GridCommand, GridMoment, ANSWERS, MOVES};
 use super::model::{GridEvent, GroupLayout, SourceGroup, SourceTile, TileRect};
 use super::navigate::{self, Direction};
 use super::selection;
 use super::tiles;
 use crate::image_registry::REGISTRY;
-use crate::key::Key;
 use crate::kit::{kit, Kit};
 use crate::scroll_list::SelectionScroll;
 use crate::scrollbar::ScrollSource;
@@ -312,25 +312,56 @@ impl SourceGrid {
         self.switch_group(target, cx);
     }
 
+    pub(super) fn can_move(&self) -> bool {
+        let Some(from) = self.selected_index() else {
+            return !self.tiles().is_empty();
+        };
+        if self.groups.len() > 1 {
+            return true;
+        }
+        let rects = self.rects();
+        [
+            Direction::Left,
+            Direction::Right,
+            Direction::Up,
+            Direction::Down,
+        ]
+        .into_iter()
+        .any(|direction| navigate::step(&rects, from, direction, false).is_some())
+    }
+
+    fn moment(&self) -> GridMoment {
+        GridMoment {
+            can_move: self.can_move(),
+            can_switch: self.groups.len() > 1,
+            can_choose: self.selected_index().is_some(),
+        }
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let modifiers = &event.keystroke.modifiers;
-        if modifiers.control || modifiers.alt || modifiers.platform {
+        let Some(command) = pressed(&event.keystroke, &self.moment()) else {
             return;
-        }
-        match event.keystroke.key.as_str() {
-            "escape" => self.cancel(cx),
-            "enter" => self.choose(cx),
-            "tab" => {
-                let next = selection::next_group(self.active, self.groups.len(), modifiers.shift);
-                self.switch_group(next, cx);
-            }
-            "left" => self.navigate(Direction::Left, cx),
-            "right" => self.navigate(Direction::Right, cx),
-            "up" => self.navigate(Direction::Up, cx),
-            "down" => self.navigate(Direction::Down, cx),
-            _ => return,
-        }
+        };
+        self.run(command, cx);
         cx.stop_propagation();
+    }
+
+    fn run(&mut self, command: GridCommand, cx: &mut Context<Self>) {
+        match command {
+            GridCommand::Left => self.navigate(Direction::Left, cx),
+            GridCommand::Right => self.navigate(Direction::Right, cx),
+            GridCommand::Up => self.navigate(Direction::Up, cx),
+            GridCommand::Down => self.navigate(Direction::Down, cx),
+            GridCommand::NextGroup => self.cycle_group(false, cx),
+            GridCommand::PreviousGroup => self.cycle_group(true, cx),
+            GridCommand::Cancel => self.cancel(cx),
+            GridCommand::Choose => self.choose(cx),
+        }
+    }
+
+    fn cycle_group(&mut self, backwards: bool, cx: &mut Context<Self>) {
+        let next = selection::next_group(self.active, self.groups.len(), backwards);
+        self.switch_group(next, cx);
     }
 
     fn render_tabs(&self, kit: Kit, cx: &Context<Self>) -> impl IntoElement {
@@ -432,9 +463,10 @@ impl SourceGrid {
             .selected()
             .map(|tile| tile.detail.clone())
             .unwrap_or_default();
-        let nothing_chosen = self.selected.is_none();
         let compact = self.stage_width < TILE_WIDTH * 2.0;
-        kit.hint_bar()
+        let now = self.moment();
+        let bar = kit
+            .hint_bar()
             .when(compact, |bar| bar.gap(px(SPACE_INSET)))
             .child(
                 div()
@@ -461,30 +493,27 @@ impl SourceGrid {
                                 .child(detail),
                         )
                     }),
-            )
-            .when(!compact, |bar| bar.child(kit.hint(Key::ARROWS, Word::MOVE)))
-            .when(self.groups.len() > 1 && !compact, |bar| {
-                bar.child(kit.hint(Key::TAB, Word::SWITCH))
+            );
+        let bar = if compact {
+            bar
+        } else {
+            MOVES.legend_in(bar, &now, f32::INFINITY)
+        };
+        bar.children(self.answer_buttons(&now, cx))
+    }
+
+    fn answer_buttons(&self, now: &GridMoment, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+        let words = ANSWERS.offers(now).into_iter().map(|offer| offer.label);
+        ANSWERS
+            .legend_buttons(now, "qol-source-grid-answer", |command| {
+                cx.listener(move |this, _, _, cx| this.run(command, cx))
             })
-            .child(
-                kit.hint_button(
-                    "qol-source-grid-cancel",
-                    Key::ESC,
-                    Word::CANCEL,
-                    cx.listener(|this, _, _, cx| this.cancel(cx)),
-                )
-                .debug_selector(|| "qol-source-grid-cancel".to_owned()),
-            )
-            .child(
-                kit.hint_button(
-                    "qol-source-grid-share",
-                    Key::ENTER,
-                    Word::SHARE,
-                    cx.listener(|this, _, _, cx| this.choose(cx)),
-                )
-                .debug_selector(|| "qol-source-grid-share".to_owned())
-                .when(nothing_chosen, |button| button.opacity(OPACITY_DISABLED)),
-            )
+            .into_iter()
+            .zip(words)
+            .map(|(button, word)| {
+                button.debug_selector(move || format!("qol-source-grid-{}", word.text()))
+            })
+            .collect()
     }
 }
 

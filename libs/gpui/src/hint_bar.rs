@@ -1,4 +1,4 @@
-use crate::word::Word;
+use crate::word::HintLabel;
 use qol_hotkeys::chord::Cap;
 use qol_theme::{SPACE_GUTTER, SPACE_PAD, SPACE_SNUG, TEXT_KEYCAP, TEXT_MICRO};
 
@@ -8,35 +8,35 @@ const KEYCAP_BORDER: f32 = 1.0;
 const LABEL_ADVANCE_PER_CHAR: f32 = 0.62;
 const KEYCAP_ADVANCE_PER_CHAR: f32 = 0.62;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct HintDescriptor {
     pub key: Key,
-    pub label: Word,
+    pub label: HintLabel,
     pub priority: u8,
     pub pinned: bool,
 }
 
 impl HintDescriptor {
-    pub fn new(key: Key, label: Word, priority: u8) -> Self {
+    pub fn new(key: Key, label: impl Into<HintLabel>, priority: u8) -> Self {
         Self {
             key,
-            label,
+            label: label.into(),
             priority,
             pinned: false,
         }
     }
 
-    pub fn pinned(key: Key, label: Word) -> Self {
+    pub fn pinned(key: Key, label: impl Into<HintLabel>) -> Self {
         Self {
             key,
-            label,
+            label: label.into(),
             priority: 0,
             pinned: true,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum BarItem {
     Hint(HintDescriptor),
     FixedWidth(f32),
@@ -111,6 +111,7 @@ fn droppable_hint_index(items: &[BarItem]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::word::Word;
 
     fn launcher_items() -> Vec<BarItem> {
         vec![

@@ -59,10 +59,14 @@ fn hints(keymap: &Keymap<EditorCommand, EditorMode>, mode: &EditorMode) -> Vec<H
         .collect()
 }
 
-fn labels(mode: &EditorMode) -> Vec<&'static str> {
+fn says(labels: &[String], word: &str) -> bool {
+    labels.iter().any(|label| label == word)
+}
+
+fn labels(mode: &EditorMode) -> Vec<String> {
     hints(&chosen(&[]), mode)
         .iter()
-        .map(|hint| hint.label.text())
+        .map(|hint| hint.label.text().to_owned())
         .collect()
 }
 
@@ -134,7 +138,7 @@ fn typing_only_answers_done_and_cancel() {
     }
     assert_eq!(
         keymap.action(&stroke("enter", Modifiers::shift()), &typing),
-        None
+        Some(EditorCommand::NewLine)
     );
     assert_eq!(labels(&typing), ["done", "new line", "cancel"]);
 }
@@ -145,20 +149,20 @@ fn the_legend_follows_the_tool_and_the_selected_object() {
     let pen = labels(&mode(EditorTool::Pen));
     let text = labels(&mode(EditorTool::Text));
     for sized in ["smaller", "larger", "hue"] {
-        assert!(!select.contains(&sized), "{sized}");
-        assert!(pen.contains(&sized) && text.contains(&sized), "{sized}");
+        assert!(!says(&select, sized), "{sized}");
+        assert!(says(&pen, sized) && says(&text, sized), "{sized}");
     }
-    assert!(!select.contains(&"line") && pen.contains(&"line") && !text.contains(&"line"));
+    assert!(!says(&select, "line") && says(&pen, "line") && !says(&text, "line"));
     for legend in [&select, &pen, &text] {
-        assert_eq!(legend.last(), Some(&"close"));
-        assert!(!legend.contains(&"remove"));
+        assert_eq!(legend.last().map(String::as_str), Some("close"));
+        assert!(!says(legend, "remove"));
     }
     let holding = labels(&EditorMode {
         object_selected: true,
         ..mode(EditorTool::Select)
     });
-    assert!(holding.contains(&"remove") && holding.contains(&"move"));
-    assert_eq!(holding.last(), Some(&"back"));
+    assert!(says(&holding, "remove") && says(&holding, "move"));
+    assert_eq!(holding.last().map(String::as_str), Some("back"));
 }
 
 #[test]
@@ -233,12 +237,15 @@ fn no_key_runs_a_command_and_no_hint_shows_one_the_buttons_have_disabled() {
         }
         let shown = labels(&mode);
         for binding in EDITOR_KEYS {
-            let (Some(command), Some(hint)) = (binding.action, binding.hint) else {
+            let (Some(command), Some(hint)) = (binding.action, &binding.hint) else {
+                continue;
+            };
+            let Some(label) = hint.label(&mode) else {
                 continue;
             };
             if !command.enabled(&mode) {
                 assert!(
-                    !shown.contains(&hint.label.text()),
+                    !shown.iter().any(|shown| shown == label.text()),
                     "{} shown in {mode:?}",
                     binding.id
                 );
@@ -291,8 +298,8 @@ fn a_selected_object_can_be_resized_unless_output_is_running() {
         assert!(!command.enabled(&busy), "{command:?}");
     }
     let legend = labels(&selected);
-    assert!(legend.contains(&"smaller") && legend.contains(&"larger"));
-    assert!(!legend.contains(&"hue"));
+    assert!(says(&legend, "smaller") && says(&legend, "larger"));
+    assert!(!says(&legend, "hue"));
 }
 
 #[test]
@@ -315,8 +322,8 @@ fn history_keys_and_buttons_follow_what_can_be_undone() {
     };
     assert_eq!(keymap.action(&stroke("u", Modifiers::none()), &empty), None);
     assert_eq!(keymap.action(&stroke("r", Modifiers::none()), &empty), None);
-    assert!(!labels(&empty).contains(&"undo"));
-    assert!(labels(&mode(EditorTool::Pen)).contains(&"undo"));
+    assert!(!says(&labels(&empty), "undo"));
+    assert!(says(&labels(&mode(EditorTool::Pen)), "undo"));
 }
 
 #[test]
@@ -353,7 +360,7 @@ fn a_chosen_key_moves_a_tool_and_its_legend() {
     assert_eq!(keymap.action(&stroke("s", Modifiers::none()), &idle), None);
     let select = hints(&keymap, &idle)
         .into_iter()
-        .find(|hint| hint.label == Word::SELECT)
+        .find(|hint| hint.label.text() == Word::SELECT.text())
         .expect("select hint");
     assert_eq!(select.key, qol_gpui::Key::letter('v'));
 }

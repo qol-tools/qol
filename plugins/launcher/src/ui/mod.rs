@@ -7,6 +7,7 @@ mod files;
 mod flow_pane;
 mod input;
 pub(crate) mod keepalive;
+mod keys;
 mod layout;
 mod menu;
 mod platform;

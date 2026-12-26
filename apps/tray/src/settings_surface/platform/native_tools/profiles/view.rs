@@ -8,17 +8,15 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     div, px, AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, FocusHandle,
-    Focusable, KeyDownEvent, PathPromptOptions, Render, WeakEntity, Window,
+    Focusable, KeyDownEvent, Keystroke, PathPromptOptions, Render, WeakEntity, Window,
 };
 use qol_gpui::deck;
-use qol_gpui::key::Key;
 use qol_gpui::kit::{kit, Kit};
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
     settings_label, settings_launch_description, settings_page, settings_tag,
     settings_tagged_label_group, settings_value_group, ChoiceArt, Launch, QuestionKey, RowGround,
-    SettingsHint, SettingsQuestion, SettingsTextField, SettingsToggle, SettingsValueTone,
-    SettingsWell,
+    SettingsQuestion, SettingsTextField, SettingsToggle, SettingsValueTone, SettingsWell,
 };
 use qol_gpui::settings_panel::{
     adjacent_visible_row, escape_step, intent, settings_action_spinner, settings_action_word,
@@ -29,6 +27,7 @@ use qol_gpui::settings_panel::{
 use qol_gpui::text_edit::{self, TextField};
 
 use super::data::{self, Backup, GitHubConnect, Review, Side, Snapshot};
+use super::keys::{Command, Moment, KEYS};
 use super::model::{self, Action, ChoiceAnswer, Dot, Level, Page, Row, Value};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -615,14 +614,19 @@ impl ProfilesView {
         cx.notify();
     }
 
+    fn moment(&self) -> Moment {
+        if self.naming {
+            return Moment::Naming {
+                pending: self.pending,
+            };
+        }
+        list_moment(&self.rows(), self.selected, self.pending)
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let key = event.keystroke.key.as_str();
         if self.level == Level::Choice {
-            match self
-                .question
-                .on_key(key, event.keystroke.key_char.as_deref())
-            {
+            match self.question.on_key(&event.keystroke) {
                 QuestionKey::Answer(answer) => self.answer(answer, window, cx),
                 QuestionKey::Back => self.back(cx),
                 QuestionKey::Moved | QuestionKey::Held => {}
@@ -630,42 +634,49 @@ impl ProfilesView {
             cx.notify();
             return;
         }
-        match intent(key, event.keystroke.key_char.as_deref(), self.naming) {
-            Some(Intent::CancelEdit) => {
+        match KEYS.action(&event.keystroke, &self.moment()) {
+            Some(command) => self.obey(command, &event.keystroke, window, cx),
+            None if self.naming => self.type_name(&event.keystroke, cx),
+            None => return,
+        }
+        cx.notify();
+    }
+
+    fn obey(
+        &mut self,
+        command: Command,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            Command::Move => self.move_selection(direction(keystroke)),
+            Command::Activate => self.activate_selected(window, cx),
+            Command::CreateProfile => self.new_profile(cx),
+            Command::CancelName => {
                 self.naming = false;
                 self.field.clear();
             }
-            Some(Intent::CommitEdit) => self.new_profile(cx),
-            _ if self.naming => {
-                let mut next = self.field.clone();
-                text_edit::apply_edit_key(&mut next, &event.keystroke, cx);
-                if next.text().len() <= MAX_NAME_BYTES {
-                    self.field = next;
-                }
-            }
-            Some(Intent::Close) => {
-                self.escape(window, cx);
-                return;
-            }
-            Some(Intent::Up) => self.move_selection(-1),
-            Some(Intent::Down) => self.move_selection(1),
-            Some(Intent::Tab) => self.move_selection(if event.keystroke.modifiers.shift {
-                -1
-            } else {
-                1
-            }),
-            Some(Intent::Activate) => {
-                if let Some(action) = self
-                    .rows()
-                    .get(self.selected)
-                    .and_then(|row| row.action.clone())
-                {
-                    self.activate(action, window, cx);
-                }
-            }
-            _ => return,
+            Command::Back => self.escape(window, cx),
         }
-        cx.notify();
+    }
+
+    fn activate_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(action) = self
+            .rows()
+            .get(self.selected)
+            .and_then(|row| row.action.clone())
+        {
+            self.activate(action, window, cx);
+        }
+    }
+
+    fn type_name(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        let mut next = self.field.clone();
+        text_edit::apply_edit_key(&mut next, keystroke, cx);
+        if next.text().len() <= MAX_NAME_BYTES {
+            self.field = next;
+        }
     }
 
     fn render_label(&self, index: usize, row: &Row, ground: RowGround, kit: Kit) -> Div {
@@ -930,30 +941,26 @@ impl CustomSettingsBreadcrumbs for ProfilesView {
         if self.level == Level::Choice {
             return Some(self.question.hints());
         }
-        if self.naming {
-            return Some(CustomHints {
-                left: vec![
-                    SettingsHint::new(Key::ENTER, Word::CREATE),
-                    SettingsHint::new(Key::TYPE, Word::NAME),
-                ],
-                right: vec![SettingsHint::new(Key::ESC, Word::CANCEL)],
-            });
-        }
-        let mut left = Vec::new();
-        let rows = self.rows();
-        if let Some(row) = rows.get(self.selected) {
-            if let Some(verb) = row.verb {
-                left.push(SettingsHint::new(
-                    Key::ENTER,
-                    enter_label(verb, row.launch.as_ref()),
-                ));
-            }
-        }
-        left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
-        Some(CustomHints {
-            left,
-            right: Vec::new(),
-        })
+        Some(KEYS.settings_hints(&self.moment()))
+    }
+}
+
+fn direction(keystroke: &Keystroke) -> isize {
+    let up = matches!(intent(&keystroke.key, None, false), Some(Intent::Up));
+    if up || keystroke.modifiers.shift {
+        -1
+    } else {
+        1
+    }
+}
+
+fn list_moment(rows: &[Row], selected: usize, pending: bool) -> Moment {
+    Moment::List {
+        rows: ProfilesView::navigable(rows).len(),
+        enter: rows
+            .get(selected)
+            .filter(|row| !pending && row.action.is_some())
+            .and_then(|row| Some(enter_label(row.verb?, row.launch.as_ref()))),
     }
 }
 
@@ -1036,7 +1043,7 @@ fn enter_label(verb: Word, launch: Option<&Launch>) -> HintLabel {
 
 #[cfg(test)]
 mod tests {
-    use super::{enter_label, Launch};
+    use super::{enter_label, list_moment, model, Backup, Launch, Moment};
     use qol_gpui::Word;
 
     #[test]
@@ -1055,5 +1062,30 @@ mod tests {
             Word::OPEN_GITHUB.into()
         );
         assert_eq!(enter_label(Word::TURN_ON, None), Word::TURN_ON.into());
+    }
+
+    #[test]
+    fn a_list_offers_only_what_its_rows_can_do() {
+        let backup = |name: &str| Backup {
+            file_name: name.to_string(),
+            size_bytes: 1,
+            opens_with: None,
+        };
+        let two = [backup("a.json"), backup("b.json")];
+        let cases = [
+            (None, false, 0, None),
+            (Some(&two[..0]), false, 1, None),
+            (Some(&two[..1]), false, 1, Some(Word::OPEN.into())),
+            (Some(&two[..]), false, 2, Some(Word::OPEN.into())),
+            (Some(&two[..]), true, 2, None),
+        ];
+        for (backups, pending, rows, enter) in cases {
+            let listed = model::backup_rows(backups);
+            assert_eq!(
+                list_moment(&listed, 1, pending),
+                Moment::List { rows, enter },
+                "{rows} rows, pending: {pending}"
+            );
+        }
     }
 }

@@ -99,6 +99,24 @@ pub(super) fn enter_verb(row: &Row) -> Option<HintLabel> {
     }
 }
 
+pub(super) fn enter_label(row: &Row, asking: bool, waits: bool) -> Option<HintLabel> {
+    let verb = enter_verb(row)?;
+    match &row.control {
+        Some(Control::Destroy { ask, .. }) if asking => {
+            (!waits).then(|| HintLabel::from_plugin(ask))
+        }
+        Some(Control::Destroy { .. }) => Some(verb),
+        Some(
+            Control::Toggle(_)
+            | Control::Button(_)
+            | Control::Check
+            | Control::Feature { .. }
+            | Control::Qr(_),
+        )
+        | None => (!waits).then_some(verb),
+    }
+}
+
 /// Whether enter on this row opens a page, so the row ends in the open part.
 pub(super) fn opens(row: &Row) -> bool {
     enter_verb(row) == Some(Word::OPEN.into())
@@ -305,6 +323,23 @@ mod tests {
             enter_verb(&Row::new("app", "Get the phone app").qr("https://example.com")),
             None
         );
+    }
+
+    #[test]
+    fn a_row_that_waits_names_nothing_but_a_removal_still_asks_first() {
+        let restart = Row::new("now", "Restart now").button("restart…").press();
+        assert_eq!(
+            enter_label(&restart, false, false),
+            Some(Word::RESTART.into())
+        );
+        assert_eq!(enter_label(&restart, false, true), None);
+        let remove = Row::new("remove", "Remove this phone").destroy("remove", "remove Pixel 8");
+        assert_eq!(enter_label(&remove, false, true), Some(Word::REMOVE.into()));
+        assert_eq!(
+            enter_label(&remove, true, false),
+            Some(HintLabel::from_plugin("remove Pixel 8"))
+        );
+        assert_eq!(enter_label(&remove, true, true), None);
     }
 
     fn stack(pages: &[&str]) -> Vec<Place> {

@@ -17,14 +17,14 @@ use super::super::components::{
 use super::super::display_layout::{
     mode_label, nudge_step, Display, DisplayLayoutState, ModeOption, Rect, Written,
 };
-use super::super::form_nav::adjacent_visible_row;
+use super::super::form_nav::{adjacent_visible_row, plain_stroke};
 use super::super::rows::{Row, RowControl, RowQueryState, RowSection};
-use super::super::{SettingsDestination, SettingsRuntime};
+use super::super::{CustomHints, SettingsDestination, SettingsRuntime};
 use super::card_slider::CardSlider;
 use super::choose_card::{label_parts, ChooseOrigin, ChooseState, ChooseTile};
+use super::display_keys::{DisplayCommand, DisplayMoment, DISPLAY_KEYS};
 use super::list_card::stepped_slider_value;
 use super::{Level, LevelHeader, SettingsPanelView};
-use crate::key::Key;
 
 const DISPLAY_LAYOUT_STAGE_PAD: f32 = qol_theme::SPACE_INSET;
 
@@ -42,70 +42,82 @@ pub(super) struct DisplayLayoutLeft {
 }
 
 impl SettingsPanelView {
+    fn display_moment(&self) -> Option<DisplayMoment> {
+        let level = self.level();
+        let state = level.display_layout.as_ref()?;
+        Some(DisplayMoment::of(
+            level,
+            state,
+            self.display_settle.has_something_to_put_back(),
+        ))
+    }
+
+    pub(super) fn display_layout_card_hints(&self) -> Option<CustomHints> {
+        Some(DISPLAY_KEYS.settings_hints(&self.display_moment()?))
+    }
+
+    pub(super) fn display_busy_hint(&self) -> Option<SettingsHint> {
+        let state = self.level().display_layout.as_ref()?;
+        busy_hint(self.display_settle.phase(), state.writing())
+    }
+
     pub(super) fn on_display_layout_card_key(
         &mut self,
-        key: &str,
-        shift: bool,
+        event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        let selected = self.level().selected;
-        let editing = self
-            .level()
-            .display_layout
-            .as_ref()
-            .is_some_and(|state| state.editing());
-        match display_layout_card_action(selected, editing, key, shift) {
-            DisplayLayoutCardAction::Nudge(dx, dy) => {
-                self.stage_display_layout_nudge(dx, dy);
-                cx.notify();
-                true
-            }
-            DisplayLayoutCardAction::CycleDisplays(step) => {
-                if let Some(state) = self.level_mut().display_layout.as_mut() {
-                    state.cycle(step);
-                }
-                cx.notify();
-                true
-            }
-            DisplayLayoutCardAction::StepAcross(step) => {
-                if let Some(state) = self.level_mut().display_layout.as_mut() {
-                    state.step_across(step);
-                }
-                cx.notify();
-                true
-            }
-            DisplayLayoutCardAction::ToggleEditing => {
+        let stroke = plain_stroke(&event.keystroke);
+        let Some(command) = self
+            .display_moment()
+            .and_then(|now| DISPLAY_KEYS.action(&stroke, &now))
+        else {
+            return false;
+        };
+        let nudge = nudge_step(event.keystroke.modifiers.shift);
+        match command {
+            DisplayCommand::PickUp | DisplayCommand::PutDown => {
                 self.toggle_display_layout_carry(cx);
-                true
             }
-            DisplayLayoutCardAction::OpenModePicker => {
-                self.open_display_mode_card(cx);
-                cx.notify();
-                true
+            DisplayCommand::ChooseResolution => self.open_display_mode_card(cx),
+            DisplayCommand::MakePrimary => self.choose_display_layout_primary(cx),
+            DisplayCommand::NudgeLeft => self.stage_display_layout_nudge(-nudge, 0),
+            DisplayCommand::NudgeRight => self.stage_display_layout_nudge(nudge, 0),
+            DisplayCommand::NudgeUp => self.stage_display_layout_nudge(0, -nudge),
+            DisplayCommand::NudgeDown => self.stage_display_layout_nudge(0, nudge),
+            DisplayCommand::PreviousDisplay => self.cycle_displays(-1),
+            DisplayCommand::NextDisplay => self.cycle_displays(1),
+            DisplayCommand::DisplayLeft => self.step_across_displays(-1),
+            DisplayCommand::DisplayRight => self.step_across_displays(1),
+            DisplayCommand::Dimmer => self.step_display_layout_brightness(-1, cx),
+            DisplayCommand::Brighter => self.step_display_layout_brightness(1, cx),
+            DisplayCommand::PreviousRow => self.step_display_layout_row(-1),
+            DisplayCommand::NextRow => self.step_display_layout_row(1),
+            DisplayCommand::PutBack => {
+                self.put_display_layout_back(cx);
             }
-            DisplayLayoutCardAction::ChoosePrimary => {
-                self.choose_display_layout_primary(cx);
-                cx.notify();
-                true
-            }
-            DisplayLayoutCardAction::MoveSelection(step) => {
-                let selected = self.level().selected;
-                let rows = &self.level().sections[0].rows;
-                let next = adjacent_visible_row(rows, selected, step as isize);
-                self.level_mut().selected = next;
-                self.sync_scroll();
-                cx.notify();
-                true
-            }
-            DisplayLayoutCardAction::StepBrightness(direction) => {
-                self.step_display_layout_brightness(direction, cx);
-                cx.notify();
-                true
-            }
-            DisplayLayoutCardAction::Consume => true,
-            DisplayLayoutCardAction::PutBack => self.put_display_layout_back(cx),
-            DisplayLayoutCardAction::FallThrough => false,
+            DisplayCommand::Back => self.pop_card(cx),
         }
+        cx.notify();
+        true
+    }
+
+    fn cycle_displays(&mut self, step: i32) {
+        if let Some(state) = self.level_mut().display_layout.as_mut() {
+            state.cycle(step);
+        }
+    }
+
+    fn step_across_displays(&mut self, step: i32) {
+        if let Some(state) = self.level_mut().display_layout.as_mut() {
+            state.step_across(step);
+        }
+    }
+
+    fn step_display_layout_row(&mut self, step: isize) {
+        let level = self.level();
+        let next = adjacent_visible_row(&level.sections[0].rows, level.selected, step);
+        self.level_mut().selected = next;
+        self.sync_scroll();
     }
 
     fn open_display_mode_card(&mut self, cx: &mut Context<Self>) {
@@ -1021,10 +1033,10 @@ fn watch_display_layout_drag(window: &mut Window, view: WeakEntity<SettingsPanel
     });
 }
 
-const DISPLAY_LAYOUT_STAGE_ROW: usize = 0;
-const DISPLAY_LAYOUT_BRIGHTNESS_ROW: usize = 1;
-const DISPLAY_LAYOUT_RESOLUTION_ROW: usize = 2;
-const DISPLAY_LAYOUT_PRIMARY_ROW: usize = 3;
+pub(super) const DISPLAY_LAYOUT_STAGE_ROW: usize = 0;
+pub(super) const DISPLAY_LAYOUT_BRIGHTNESS_ROW: usize = 1;
+pub(super) const DISPLAY_LAYOUT_RESOLUTION_ROW: usize = 2;
+pub(super) const DISPLAY_LAYOUT_PRIMARY_ROW: usize = 3;
 const UNWRITABLE_ARRANGEMENT: &str = "This arrangement cannot be written";
 const RESOLUTION_LABEL: &str = "Resolution and refresh";
 const RESOLUTION_CARD_DESCRIPTION: &str = "Size and refresh for this display.";
@@ -1318,97 +1330,7 @@ fn display_layout_dispatch_steps(state: &DisplayLayoutState) -> Vec<(String, ser
     steps
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DisplayLayoutCardAction {
-    Nudge(i32, i32),
-    CycleDisplays(i32),
-    StepAcross(i32),
-    ToggleEditing,
-    OpenModePicker,
-    ChoosePrimary,
-    MoveSelection(i32),
-    StepBrightness(i32),
-    Consume,
-    PutBack,
-    FallThrough,
-}
-
-fn display_layout_card_action(
-    selected: usize,
-    editing: bool,
-    key: &str,
-    shift: bool,
-) -> DisplayLayoutCardAction {
-    if editing && selected == DISPLAY_LAYOUT_STAGE_ROW {
-        let step = nudge_step(shift);
-        match key {
-            "up" => return DisplayLayoutCardAction::Nudge(0, -step),
-            "down" => return DisplayLayoutCardAction::Nudge(0, step),
-            "left" => return DisplayLayoutCardAction::Nudge(-step, 0),
-            "right" => return DisplayLayoutCardAction::Nudge(step, 0),
-            "tab" => return DisplayLayoutCardAction::CycleDisplays(if shift { -1 } else { 1 }),
-            _ => {}
-        }
-    }
-    match key {
-        "up" => DisplayLayoutCardAction::MoveSelection(-1),
-        "down" => DisplayLayoutCardAction::MoveSelection(1),
-        "enter" | "return" | "space" => match selected {
-            DISPLAY_LAYOUT_STAGE_ROW => DisplayLayoutCardAction::ToggleEditing,
-            DISPLAY_LAYOUT_BRIGHTNESS_ROW => DisplayLayoutCardAction::Consume,
-            DISPLAY_LAYOUT_RESOLUTION_ROW => DisplayLayoutCardAction::OpenModePicker,
-            DISPLAY_LAYOUT_PRIMARY_ROW => DisplayLayoutCardAction::ChoosePrimary,
-            _ => DisplayLayoutCardAction::FallThrough,
-        },
-        "left" | "right" if selected == DISPLAY_LAYOUT_STAGE_ROW => {
-            DisplayLayoutCardAction::StepAcross(if key == "left" { -1 } else { 1 })
-        }
-        "left" | "right" if selected == DISPLAY_LAYOUT_BRIGHTNESS_ROW => {
-            DisplayLayoutCardAction::StepBrightness(if key == "left" { -1 } else { 1 })
-        }
-        "escape" => DisplayLayoutCardAction::PutBack,
-        _ => DisplayLayoutCardAction::FallThrough,
-    }
-}
-
-pub(super) fn arrows_hint(selected: usize, editing: bool) -> Option<Word> {
-    (selected == DISPLAY_LAYOUT_STAGE_ROW && !editing).then_some(Word::DISPLAY)
-}
-
-pub(super) fn arrow_hints(selected: usize, editing: bool) -> Vec<SettingsHint> {
-    match (selected, editing) {
-        (DISPLAY_LAYOUT_STAGE_ROW, true) => vec![
-            SettingsHint::new(Key::ARROWS, Word::MOVE),
-            SettingsHint::new(Key::TAB, Word::DISPLAY),
-        ],
-        (DISPLAY_LAYOUT_BRIGHTNESS_ROW, _) => {
-            vec![SettingsHint::new(Key::LEFT_RIGHT, Word::CHANGE)]
-        }
-        _ => arrows_hint(selected, editing)
-            .map(|label| SettingsHint::new(Key::LEFT_RIGHT, label))
-            .into_iter()
-            .collect(),
-    }
-}
-
-pub(super) fn moves_selection(selected: usize, editing: bool) -> bool {
-    !(editing && selected == DISPLAY_LAYOUT_STAGE_ROW)
-}
-
-pub(super) fn enter_hint(selected: usize, state: &DisplayLayoutState) -> Option<Word> {
-    match selected {
-        DISPLAY_LAYOUT_STAGE_ROW if state.editing() => Some(Word::PUT_DOWN),
-        DISPLAY_LAYOUT_STAGE_ROW => Some(Word::PICK_UP),
-        DISPLAY_LAYOUT_RESOLUTION_ROW => Some(Word::CHOOSE),
-        DISPLAY_LAYOUT_PRIMARY_ROW => state
-            .selected()
-            .is_some_and(|display| !state.is_primary(display))
-            .then_some(Word::MAKE_PRIMARY),
-        _ => None,
-    }
-}
-
-pub(super) fn busy_hint(phase: Phase, writing: Option<Writing>) -> Option<SettingsHint> {
+fn busy_hint(phase: Phase, writing: Option<Writing>) -> Option<SettingsHint> {
     match (phase, writing) {
         (Phase::Settling, _) => Some(commit::words::settling()),
         (Phase::Idle | Phase::Carrying | Phase::Writing, writing) => writing.map(Writing::hint),
@@ -1417,11 +1339,15 @@ pub(super) fn busy_hint(phase: Phase, writing: Option<Writing>) -> Option<Settin
 
 #[cfg(test)]
 mod tests {
+    use gpui::Keystroke;
+
     use super::super::super::display_layout::{DisplayLayoutBindings, DisplayLayoutState};
-    use super::super::super::form_nav::adjacent_visible_row;
+    use super::super::super::form_nav::{adjacent_visible_row, plain_stroke};
     use super::super::super::rows::{Row, RowControl};
     use super::super::super::SettingsDestination;
+    use super::super::display_keys::{DisplayCommand, DisplayMoment, DISPLAY_KEYS};
     use super::super::tests::{level, rows, source_section};
+    use super::super::Level;
     use crate::key::Key;
     use crate::settings_panel::commit::{Phase, Settle, Step, Writing};
     use crate::settings_panel::components::TileArt;
@@ -1623,7 +1549,7 @@ mod tests {
         let state = card.display_layout.as_ref().expect("card state");
         assert_eq!(state.displays().len(), 2);
         assert_eq!(state.modes_for("beta").len(), 1);
-        assert_eq!(super::super::card_enter_hint(&card), Some(Word::PICK_UP));
+        assert_eq!(enter_word(&card), Some(Word::PICK_UP));
     }
 
     #[test]
@@ -1663,52 +1589,33 @@ mod tests {
             adjacent_visible_row(&visible, card.selected, -1),
             super::DISPLAY_LAYOUT_STAGE_ROW
         );
+        assert_eq!(pressed(&card, "down"), Some(DisplayCommand::NextRow));
+        assert_eq!(pressed(&card, "up"), Some(DisplayCommand::PreviousRow));
+    }
+
+    #[test]
+    fn a_picked_up_display_takes_the_arrows_and_tab_from_the_stage_row_only() {
+        let mut card = card_of(display_layout_state());
+        layout_of(&mut card).set_editing(true);
+        let cases = [
+            ("up", DisplayCommand::NudgeUp),
+            ("down", DisplayCommand::NudgeDown),
+            ("left", DisplayCommand::NudgeLeft),
+            ("shift-right", DisplayCommand::NudgeRight),
+            ("tab", DisplayCommand::NextDisplay),
+            ("shift-tab", DisplayCommand::PreviousDisplay),
+            ("enter", DisplayCommand::PutDown),
+        ];
+        for (key, expected) in cases {
+            assert_eq!(pressed(&card, key), Some(expected), "{key}");
+        }
+        card.selected = super::DISPLAY_LAYOUT_RESOLUTION_ROW;
         assert_eq!(
-            super::display_layout_card_action(card.selected, false, "down", false),
-            super::DisplayLayoutCardAction::MoveSelection(1)
-        );
-        assert_eq!(
-            super::display_layout_card_action(card.selected, false, "up", false),
-            super::DisplayLayoutCardAction::MoveSelection(-1)
-        );
-        assert_eq!(
-            super::display_layout_card_action(card.selected, true, "down", false),
-            super::DisplayLayoutCardAction::Nudge(0, 10)
-        );
-        assert_eq!(
-            super::display_layout_card_action(card.selected, true, "down", true),
-            super::DisplayLayoutCardAction::Nudge(0, 1)
-        );
-        assert_eq!(
-            super::display_layout_card_action(card.selected, true, "up", false),
-            super::DisplayLayoutCardAction::Nudge(0, -10)
-        );
-        assert_eq!(
-            super::display_layout_card_action(card.selected, true, "left", false),
-            super::DisplayLayoutCardAction::Nudge(-10, 0)
-        );
-        assert_eq!(
-            super::display_layout_card_action(card.selected, true, "right", true),
-            super::DisplayLayoutCardAction::Nudge(1, 0)
-        );
-        assert_eq!(
-            super::display_layout_card_action(card.selected, true, "tab", false),
-            super::DisplayLayoutCardAction::CycleDisplays(1)
-        );
-        assert_eq!(
-            super::display_layout_card_action(card.selected, true, "tab", true),
-            super::DisplayLayoutCardAction::CycleDisplays(-1)
-        );
-        assert_eq!(
-            super::display_layout_card_action(
-                super::DISPLAY_LAYOUT_RESOLUTION_ROW,
-                true,
-                "down",
-                false,
-            ),
-            super::DisplayLayoutCardAction::MoveSelection(1),
+            pressed(&card, "down"),
+            Some(DisplayCommand::NextRow),
             "edit mode only nudges while the stage row is selected"
         );
+        assert_eq!(pressed(&card, "tab"), None);
     }
 
     #[test]
@@ -1721,17 +1628,14 @@ mod tests {
             SettingsDestination::from_static("Displays"),
             None,
         );
-        let down = super::DisplayLayoutCardAction::MoveSelection(1);
+        let down = Some(DisplayCommand::NextRow);
         let rows = card.sections[0].rows.clone();
         for expected in [
             super::DISPLAY_LAYOUT_BRIGHTNESS_ROW,
             super::DISPLAY_LAYOUT_RESOLUTION_ROW,
             super::DISPLAY_LAYOUT_PRIMARY_ROW,
         ] {
-            assert_eq!(
-                super::display_layout_card_action(card.selected, false, "down", false),
-                down
-            );
+            assert_eq!(pressed(&card, "down"), down);
             card.selected = adjacent_visible_row(&rows, card.selected, 1);
             assert_eq!(card.selected, expected);
             let painted: Vec<usize> = (0..card.rows.len())
@@ -1739,18 +1643,11 @@ mod tests {
                 .collect();
             assert_eq!(painted, vec![expected]);
         }
-        assert_eq!(
-            super::display_layout_card_action(card.selected, false, "down", false),
-            down
-        );
+        assert_eq!(pressed(&card, "down"), down);
         assert_eq!(
             adjacent_visible_row(&rows, card.selected, 1),
             super::DISPLAY_LAYOUT_PRIMARY_ROW,
             "down at the primary row stays"
-        );
-        assert_eq!(
-            super::display_layout_card_action(super::DISPLAY_LAYOUT_STAGE_ROW, false, "up", false,),
-            super::DisplayLayoutCardAction::MoveSelection(-1)
         );
         assert_eq!(
             adjacent_visible_row(&rows, super::DISPLAY_LAYOUT_STAGE_ROW, -1),
@@ -1759,210 +1656,217 @@ mod tests {
         );
     }
 
+    fn card_of(state: DisplayLayoutState) -> Level {
+        super::display_layout_card_level(
+            "Displays",
+            0,
+            state,
+            0,
+            SettingsDestination::from_static("Displays"),
+            None,
+        )
+    }
+
+    fn layout_of(card: &mut Level) -> &mut DisplayLayoutState {
+        card.display_layout.as_mut().expect("card state")
+    }
+
+    fn moment(card: &Level) -> DisplayMoment {
+        let state = card.display_layout.as_ref().expect("card state");
+        DisplayMoment::of(card, state, false)
+    }
+
+    fn pressed(card: &Level, key: &str) -> Option<DisplayCommand> {
+        let stroke = plain_stroke(&Keystroke::parse(key).unwrap());
+        DISPLAY_KEYS.action(&stroke, &moment(card))
+    }
+
+    fn offered(card: &Level) -> Vec<(Key, String)> {
+        DISPLAY_KEYS
+            .offers(&moment(card))
+            .into_iter()
+            .map(|offer| (offer.key, offer.label.text().to_owned()))
+            .collect()
+    }
+
+    fn enter_word(card: &Level) -> Option<Word> {
+        let label = offered(card)
+            .into_iter()
+            .find(|(key, _)| *key == Key::ENTER)?
+            .1;
+        [
+            Word::PICK_UP,
+            Word::PUT_DOWN,
+            Word::CHOOSE,
+            Word::MAKE_PRIMARY,
+        ]
+        .into_iter()
+        .find(|word| word.text() == label)
+    }
+
+    fn named(words: &[(Key, Word)]) -> Vec<(Key, String)> {
+        words
+            .iter()
+            .map(|(key, word)| (*key, word.text().to_owned()))
+            .collect()
+    }
+
     #[test]
     fn enter_on_a_card_row_targets_that_row() {
+        let mut state = display_layout_state();
+        state.load_modes(&display_layout_mode_rows());
+        state.select("beta");
+        let mut card = card_of(state);
         let cases = [
             (
                 super::DISPLAY_LAYOUT_STAGE_ROW,
-                super::DisplayLayoutCardAction::ToggleEditing,
+                Some(DisplayCommand::PickUp),
             ),
-            (
-                super::DISPLAY_LAYOUT_BRIGHTNESS_ROW,
-                super::DisplayLayoutCardAction::Consume,
-            ),
+            (super::DISPLAY_LAYOUT_BRIGHTNESS_ROW, None),
             (
                 super::DISPLAY_LAYOUT_RESOLUTION_ROW,
-                super::DisplayLayoutCardAction::OpenModePicker,
+                Some(DisplayCommand::ChooseResolution),
             ),
             (
                 super::DISPLAY_LAYOUT_PRIMARY_ROW,
-                super::DisplayLayoutCardAction::ChoosePrimary,
+                Some(DisplayCommand::MakePrimary),
             ),
         ];
         for (selected, expected) in cases {
-            for key in ["enter", "return", "space"] {
-                assert_eq!(
-                    super::display_layout_card_action(selected, false, key, false),
-                    expected,
-                    "key: {key} row: {selected}"
-                );
+            card.selected = selected;
+            for key in ["enter", "space"] {
+                assert_eq!(pressed(&card, key), expected, "key: {key} row: {selected}");
             }
         }
-        assert_eq!(
-            super::display_layout_card_action(
+    }
+
+    #[test]
+    fn left_and_right_follow_the_selected_row() {
+        let mut card = card_of(display_layout_state());
+        let cases = [
+            (
                 super::DISPLAY_LAYOUT_STAGE_ROW,
-                true,
-                "enter",
-                false,
+                Some(DisplayCommand::DisplayLeft),
+                Some(DisplayCommand::DisplayRight),
             ),
-            super::DisplayLayoutCardAction::ToggleEditing
-        );
-        assert_eq!(
-            super::display_layout_card_action(
+            (
                 super::DISPLAY_LAYOUT_BRIGHTNESS_ROW,
-                false,
-                "left",
-                false,
+                Some(DisplayCommand::Dimmer),
+                Some(DisplayCommand::Brighter),
             ),
-            super::DisplayLayoutCardAction::StepBrightness(-1)
-        );
-        assert_eq!(
-            super::display_layout_card_action(
-                super::DISPLAY_LAYOUT_BRIGHTNESS_ROW,
-                false,
-                "right",
-                false,
-            ),
-            super::DisplayLayoutCardAction::StepBrightness(1)
-        );
-        assert_eq!(
-            super::display_layout_card_action(
-                super::DISPLAY_LAYOUT_PRIMARY_ROW,
-                false,
-                "left",
-                false,
-            ),
-            super::DisplayLayoutCardAction::FallThrough
-        );
-        assert_eq!(
-            super::display_layout_card_action(
-                super::DISPLAY_LAYOUT_PRIMARY_ROW,
-                false,
-                "right",
-                false,
-            ),
-            super::DisplayLayoutCardAction::FallThrough
-        );
-        assert_eq!(
-            super::display_layout_card_action(
-                super::DISPLAY_LAYOUT_STAGE_ROW,
-                false,
-                "left",
-                false
-            ),
-            super::DisplayLayoutCardAction::StepAcross(-1)
-        );
-        assert_eq!(
-            super::display_layout_card_action(
-                super::DISPLAY_LAYOUT_STAGE_ROW,
-                false,
-                "right",
-                false
-            ),
-            super::DisplayLayoutCardAction::StepAcross(1)
-        );
-        assert_eq!(
-            super::arrows_hint(super::DISPLAY_LAYOUT_STAGE_ROW, false),
-            Some(Word::DISPLAY)
-        );
-        assert_eq!(
-            super::arrows_hint(super::DISPLAY_LAYOUT_STAGE_ROW, true),
-            None
-        );
-        assert_eq!(
-            super::arrows_hint(super::DISPLAY_LAYOUT_BRIGHTNESS_ROW, false),
-            None
-        );
-        let labels = |selected: usize, editing: bool| {
-            super::arrow_hints(selected, editing)
-                .into_iter()
-                .map(|hint| (hint.key, hint.label.to_string()))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            labels(super::DISPLAY_LAYOUT_STAGE_ROW, false),
-            [(Some(Key::LEFT_RIGHT), "display".to_string())]
-        );
-        assert_eq!(
-            labels(super::DISPLAY_LAYOUT_STAGE_ROW, true),
-            [
-                (Some(Key::ARROWS), "move".to_string()),
-                (Some(Key::TAB), "display".to_string())
-            ]
-        );
-        for editing in [false, true] {
-            assert_eq!(
-                labels(super::DISPLAY_LAYOUT_BRIGHTNESS_ROW, editing),
-                [(Some(Key::LEFT_RIGHT), "change".to_string())]
-            );
+            (super::DISPLAY_LAYOUT_RESOLUTION_ROW, None, None),
+            (super::DISPLAY_LAYOUT_PRIMARY_ROW, None, None),
+        ];
+        for (selected, left, right) in cases {
+            card.selected = selected;
+            assert_eq!(pressed(&card, "left"), left, "row: {selected}");
+            assert_eq!(pressed(&card, "right"), right, "row: {selected}");
         }
-        assert!(labels(super::DISPLAY_LAYOUT_PRIMARY_ROW, false).is_empty());
-        assert!(!super::moves_selection(
-            super::DISPLAY_LAYOUT_STAGE_ROW,
-            true
-        ));
-        assert!(super::moves_selection(
-            super::DISPLAY_LAYOUT_STAGE_ROW,
-            false
-        ));
-        assert!(super::moves_selection(
-            super::DISPLAY_LAYOUT_BRIGHTNESS_ROW,
-            true
-        ));
+    }
+
+    #[test]
+    fn the_hints_name_what_the_arrows_do_on_each_row() {
+        let mut card = card_of(display_layout_state());
         assert_eq!(
-            super::display_layout_card_action(
-                super::DISPLAY_LAYOUT_RESOLUTION_ROW,
-                false,
-                "right",
-                false,
-            ),
-            super::DisplayLayoutCardAction::FallThrough,
-            "the panel has no horizontal select convention to follow"
+            offered(&card),
+            named(&[
+                (Key::ENTER, Word::PICK_UP),
+                (Key::LEFT_RIGHT, Word::DISPLAY),
+                (Key::UP_DOWN, Word::MOVE),
+                (Key::ESC, Word::BACK),
+            ])
+        );
+        card.selected = super::DISPLAY_LAYOUT_BRIGHTNESS_ROW;
+        assert_eq!(
+            offered(&card),
+            named(&[
+                (Key::LEFT_RIGHT, Word::CHANGE),
+                (Key::UP_DOWN, Word::MOVE),
+                (Key::ESC, Word::BACK),
+            ])
+        );
+        card.selected = super::DISPLAY_LAYOUT_STAGE_ROW;
+        layout_of(&mut card).set_editing(true);
+        assert_eq!(
+            offered(&card),
+            named(&[
+                (Key::ENTER, Word::PUT_DOWN),
+                (Key::ARROWS, Word::MOVE),
+                (Key::TAB, Word::DISPLAY),
+                (Key::ESC, Word::CANCEL),
+            ])
         );
     }
 
     #[test]
-    fn escape_puts_everything_back_whether_carrying_or_not() {
+    fn a_single_display_offers_no_other_display() {
+        let mut card = card_of(display_layout_state_without_slider());
+        assert_eq!(
+            offered(&card),
+            named(&[
+                (Key::ENTER, Word::PICK_UP),
+                (Key::UP_DOWN, Word::MOVE),
+                (Key::ESC, Word::BACK),
+            ])
+        );
+        assert_eq!(pressed(&card, "left"), None);
+        layout_of(&mut card).set_editing(true);
+        assert_eq!(pressed(&card, "tab"), None);
+        assert_eq!(pressed(&card, "left"), Some(DisplayCommand::NudgeLeft));
+    }
+
+    #[test]
+    fn a_resolution_that_cannot_be_chosen_offers_no_enter() {
+        let mut card = card_of(display_layout_state());
+        card.selected = super::DISPLAY_LAYOUT_RESOLUTION_ROW;
+        assert_eq!(enter_word(&card), None);
+        assert_eq!(pressed(&card, "enter"), None);
+        let state = layout_of(&mut card);
+        state.load_modes(&display_layout_mode_rows());
+        state.select("beta");
+        assert_eq!(enter_word(&card), Some(Word::CHOOSE));
+        assert_eq!(
+            pressed(&card, "enter"),
+            Some(DisplayCommand::ChooseResolution)
+        );
+    }
+
+    #[test]
+    fn only_another_display_can_be_made_primary() {
+        let mut card = card_of(display_layout_state());
+        card.selected = super::DISPLAY_LAYOUT_PRIMARY_ROW;
+        layout_of(&mut card).select("alpha");
+        assert_eq!(enter_word(&card), None);
+        assert_eq!(pressed(&card, "enter"), None);
+        layout_of(&mut card).select("beta");
+        assert_eq!(enter_word(&card), Some(Word::MAKE_PRIMARY));
+    }
+
+    #[test]
+    fn escape_puts_everything_back_before_it_leaves() {
+        let mut card = card_of(display_layout_state());
+        assert_eq!(pressed(&card, "escape"), Some(DisplayCommand::Back));
+        layout_of(&mut card).set_editing(true);
         for row in [
             super::DISPLAY_LAYOUT_STAGE_ROW,
             super::DISPLAY_LAYOUT_BRIGHTNESS_ROW,
             super::DISPLAY_LAYOUT_RESOLUTION_ROW,
             super::DISPLAY_LAYOUT_PRIMARY_ROW,
         ] {
-            for editing in [false, true] {
-                assert_eq!(
-                    super::display_layout_card_action(row, editing, "escape", false),
-                    super::DisplayLayoutCardAction::PutBack,
-                    "row: {row} editing: {editing}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn the_card_enter_hint_follows_the_selected_row() {
-        let cases = [
-            (super::DISPLAY_LAYOUT_STAGE_ROW, Some(Word::PICK_UP)),
-            (super::DISPLAY_LAYOUT_BRIGHTNESS_ROW, None),
-            (super::DISPLAY_LAYOUT_RESOLUTION_ROW, Some(Word::CHOOSE)),
-            (super::DISPLAY_LAYOUT_PRIMARY_ROW, None),
-        ];
-        for (selected, expected) in cases {
-            let mut card = super::display_layout_card_level(
-                "Displays",
-                0,
-                display_layout_state(),
-                0,
-                SettingsDestination::from_static("Displays"),
-                None,
-            );
-            card.selected = selected;
+            card.selected = row;
             assert_eq!(
-                super::super::card_enter_hint(&card),
-                expected,
-                "row: {selected}"
+                pressed(&card, "escape"),
+                Some(DisplayCommand::PutBack),
+                "row: {row}"
             );
         }
-        let mut state = display_layout_state();
-        state.select("beta");
+        layout_of(&mut card).set_editing(false);
+        let state = card.display_layout.as_ref().expect("card state");
+        let settling = DisplayMoment::of(&card, state, true);
+        let escape = Keystroke::parse("escape").unwrap();
         assert_eq!(
-            super::enter_hint(super::DISPLAY_LAYOUT_PRIMARY_ROW, &state),
-            Some(Word::MAKE_PRIMARY)
-        );
-        state.set_editing(true);
-        assert_eq!(
-            super::enter_hint(super::DISPLAY_LAYOUT_STAGE_ROW, &state),
-            Some(Word::PUT_DOWN)
+            DISPLAY_KEYS.action(&escape, &settling),
+            Some(DisplayCommand::PutBack)
         );
     }
 

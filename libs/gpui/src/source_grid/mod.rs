@@ -1,5 +1,6 @@
 mod arrange;
 mod grid;
+mod keys;
 mod model;
 mod navigate;
 mod selection;

@@ -15,6 +15,7 @@ use super::about::{self, About};
 use super::details::Want;
 use super::feedback::{self, Copied, Cue, Feedback, Placed};
 use super::files::{self, FileCard, Panel};
+use super::keys::FlowMoment;
 use super::layout::{
     content_width, header_window_height, list_gap, rows_that_fit, window_height_for,
     window_height_for_detail, window_height_for_preview, window_height_for_trail,
@@ -339,6 +340,10 @@ impl Render for LauncherView {
             .flow
             .as_ref()
             .is_some_and(|session| session.pending);
+        if detail_ready {
+            self.follow_detail_overflow(window, cx);
+        }
+        let flow_now = FlowMoment::of(&self.state, result_count).filter(|_| !flow_preview);
         let menu = self.menu_kind.map(|_| self.menu_overlay(cx));
         let launcher =
             kit.window()
@@ -467,12 +472,12 @@ impl Render for LauncherView {
                         )
                     },
                 )
-                .when(flow_active && !flow_preview, |root| {
-                    root.child(if detail_ready {
-                        view::hint_bar_detail()
-                    } else {
-                        view::hint_bar_flow(flow_entry.as_ref().expect("active flow has an entry"))
-                    })
+                .when_some(flow_now, |root, now| {
+                    let title = flow_entry
+                        .as_ref()
+                        .filter(|_| !detail_ready)
+                        .map(|entry| entry.title.clone().into());
+                    root.child(view::hint_bar_flow(&now, title, width))
                 })
                 .when_some(menu, |root, menu| root.child(menu))
                 .when(!flow_active, |root| root.child(self.sizing.zones()));
@@ -541,6 +546,19 @@ struct Look<'a> {
 }
 
 impl LauncherView {
+    fn follow_detail_overflow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.detail_overflows = self.detail_overflows();
+        cx.on_next_frame(window, |this, _, cx| {
+            if this.detail_overflows() != this.state.detail_overflows {
+                cx.notify();
+            }
+        });
+    }
+
+    fn detail_overflows(&self) -> bool {
+        qol_gpui::scroll_list::overflows(&self.detail_scroll)
+    }
+
     fn step_trail(
         &mut self,
         event: &ScrollWheelEvent,

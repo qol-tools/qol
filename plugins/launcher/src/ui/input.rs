@@ -1,3 +1,7 @@
+use super::keys::{
+    file_stroke, flow_stroke, FileCommand, FileMoment, FlowCommand, FlowMoment, FILE_KEYS,
+    FLOW_KEYS,
+};
 use super::state::{EdgeHit, LauncherState, NavDirection, PanelItem};
 use crate::discovery::search::SearchMode;
 use gpui::Modifiers;
@@ -37,11 +41,8 @@ impl LauncherState {
         modifiers: &Modifiers,
         result_count: usize,
     ) -> InputEffect {
-        if self.flow_preview() {
-            return self.apply_preview_key(key, modifiers, result_count);
-        }
-        if self.flow.is_some() {
-            return self.apply_flow_key(key, modifiers, result_count);
+        if let Some(now) = FlowMoment::of(self, result_count) {
+            return self.apply_flow_key(key, modifiers, &now);
         }
         let secondary = modifiers.secondary();
         let control = modifiers.control;
@@ -56,6 +57,10 @@ impl LauncherState {
             );
         }
         let in_panel = self.mode == SearchMode::Files && self.list_focused;
+        let stroke = file_stroke(key, modifiers);
+        if let Some(command) = FILE_KEYS.action(&stroke, &FileMoment { choosing: in_panel }) {
+            return self.step_panel(command);
+        }
         match key {
             "escape" | "esc" if self.query.is_empty() || !self.escape_clears_text => {
                 InputEffect::Dismiss
@@ -73,10 +78,6 @@ impl LauncherState {
                 narrower: false,
                 changed: self.increase_fuzziness(),
             },
-            "tab" if in_panel => {
-                self.panel = self.panel.step(shift);
-                InputEffect::Navigate
-            }
             "tab" => {
                 self.cycle_mode(shift);
                 InputEffect::QueryChanged
@@ -176,40 +177,85 @@ impl LauncherState {
         }
     }
 
-    pub(in crate::ui) fn apply_flow_key(
+    fn apply_flow_key(
         &mut self,
         key: &str,
         modifiers: &Modifiers,
-        result_count: usize,
+        now: &FlowMoment,
     ) -> InputEffect {
-        if self.flow_detail_open() {
-            return match key {
-                "escape" | "esc" => InputEffect::FlowDetailClose,
-                "enter" => InputEffect::FlowActivate,
-                "up" => InputEffect::FlowDetailScrollUp,
-                "down" => InputEffect::FlowDetailScrollDown,
-                _ => InputEffect::Ignore,
-            };
+        let row_action = now
+            .lists()
+            .then(|| self.keyed_row_action(key, modifiers, now.rows))
+            .flatten();
+        if let Some(index) = row_action {
+            return InputEffect::FlowRowAction(index);
         }
+        let stroke = flow_stroke(key, modifiers, now);
+        if let Some(command) = FLOW_KEYS.action(&stroke, now) {
+            return self.run_flow(command, now);
+        }
+        if !now.lists() {
+            return InputEffect::Ignore;
+        }
+        let effect = self.edit_flow_query(key, modifiers);
+        if effect == InputEffect::FlowQueryChanged {
+            self.list_focused = false;
+        }
+        effect
+    }
+
+    fn run_flow(&mut self, command: FlowCommand, now: &FlowMoment) -> InputEffect {
+        match command {
+            FlowCommand::Enter => self.flow_enter_effect(),
+            FlowCommand::Activate => InputEffect::FlowActivate,
+            FlowCommand::OpenSheet | FlowCommand::CloseSheet => InputEffect::FlowSheet,
+            FlowCommand::Down => {
+                self.step_flow_down(now);
+                InputEffect::Navigate
+            }
+            FlowCommand::Up => {
+                self.step_flow_up(now);
+                InputEffect::Navigate
+            }
+            FlowCommand::ScrollDown => InputEffect::FlowDetailScrollDown,
+            FlowCommand::ScrollUp => InputEffect::FlowDetailScrollUp,
+            FlowCommand::CloseDetail => InputEffect::FlowDetailClose,
+            FlowCommand::Exit => InputEffect::FlowExit,
+        }
+    }
+
+    fn step_flow_down(&mut self, now: &FlowMoment) {
+        if now.enters_list() {
+            self.list_focused = true;
+            self.reveal_flow_selection();
+            return;
+        }
+        self.move_down(now.rows);
+    }
+
+    fn step_flow_up(&mut self, now: &FlowMoment) {
+        if now.leaves_list() {
+            self.list_focused = false;
+            return;
+        }
+        self.move_up();
+    }
+
+    fn step_panel(&mut self, command: FileCommand) -> InputEffect {
+        self.panel = match command {
+            FileCommand::NextChoice => self.panel.step(false),
+            FileCommand::PreviousChoice => self.panel.step(true),
+        };
+        InputEffect::Navigate
+    }
+
+    fn edit_flow_query(&mut self, key: &str, modifiers: &Modifiers) -> InputEffect {
         let secondary = modifiers.secondary();
         let control = modifiers.control;
         let shift = modifiers.shift;
         let alt = modifiers.alt;
         let span = text_edit::span(modifiers);
-        if let Some(index) = self.keyed_row_action(key, modifiers, result_count) {
-            return InputEffect::FlowRowAction(index);
-        }
         match key {
-            "escape" | "esc" => InputEffect::FlowExit,
-            "enter" => self.flow_enter_effect(),
-            "up" if !secondary => {
-                self.move_up();
-                InputEffect::Navigate
-            }
-            "down" if !secondary => {
-                self.move_down(result_count);
-                InputEffect::Navigate
-            }
             "left" => {
                 self.query.move_left(shift, span);
                 InputEffect::Navigate
@@ -890,6 +936,7 @@ mod tests {
         let mut state = LauncherState::new();
         state.enter_flow(flow_entry("qol memory"));
         state.query = text_edit::TextField::with_text("seed");
+        state.detail_overflows = true;
         assert!(state.open_flow_detail());
 
         assert_eq!(
@@ -978,7 +1025,7 @@ mod tests {
 
         assert_eq!(
             state.apply_key("up", &mods(false, false, false, false), 3),
-            InputEffect::Navigate
+            InputEffect::Ignore
         );
         assert_eq!(state.scroll_list.selected, 0);
     }

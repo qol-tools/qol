@@ -26,7 +26,7 @@ pub struct SettingsHint {
 }
 
 impl SettingsHint {
-    pub fn new(key: Key, label: impl Into<HintLabel>) -> Self {
+    pub(crate) fn new(key: Key, label: impl Into<HintLabel>) -> Self {
         Self {
             key: Some(key),
             label: label.into().into(),

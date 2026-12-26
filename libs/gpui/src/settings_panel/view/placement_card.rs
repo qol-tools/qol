@@ -1,4 +1,5 @@
 use crate::word::Word;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use gpui::*;
@@ -6,11 +7,14 @@ use qol_config::placement::Spot;
 
 use super::super::components::{
     display_layout_ghost, display_layout_stage, display_layout_tile, placement_caption,
-    placement_toast, DisplayLayoutTile, PlacementHold, SettingsHint,
+    placement_toast, DisplayLayoutTile, PlacementHold,
 };
+use super::super::form_nav::plain_stroke;
 use super::super::rows::RowControl;
+use super::super::CustomHints;
 use super::SettingsPanelView;
 use crate::key::Key;
+use crate::keymap::{Binding, Command, Hint, Keymap};
 
 pub(super) const PLACEMENT_HOLD: Duration = Duration::from_secs(2);
 const HOLD_JITTER: f32 = 4.0;
@@ -151,13 +155,109 @@ fn spot_caption(spot: Spot) -> String {
     }
 }
 
-pub(super) fn placement_hints() -> Vec<SettingsHint> {
-    vec![
-        SettingsHint::new(Key::DRAG, Word::MOVE),
-        SettingsHint::new(Key::ARROWS, Word::SNAP),
-        SettingsHint::new(Key::ENTER, Word::DONE),
-    ]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlacementCommand {
+    Left,
+    Right,
+    Up,
+    Down,
+    Done,
+    DropDrag,
+    Back,
 }
+
+#[derive(Clone, Copy, Debug)]
+struct PlacementMoment {
+    dragging: bool,
+}
+
+impl Command<PlacementMoment> for PlacementCommand {
+    fn enabled(self, _: &PlacementMoment) -> bool {
+        true
+    }
+}
+
+static PLACEMENT_KEYS: LazyLock<Keymap<PlacementCommand, PlacementMoment>> =
+    LazyLock::new(|| Keymap::fixed(PLACEMENT_TABLE));
+
+fn always(_: &PlacementMoment) -> bool {
+    true
+}
+
+fn dragging(now: &PlacementMoment) -> bool {
+    now.dragging
+}
+
+fn resting(now: &PlacementMoment) -> bool {
+    !now.dragging
+}
+
+const PLACEMENT_TABLE: &[Binding<PlacementCommand, PlacementMoment>] = &[
+    Binding {
+        id: "drag",
+        action: None,
+        keys: &[],
+        shown: Some(Key::DRAG),
+        hint: Some(Hint::new(Word::MOVE, 1)),
+        when: always,
+    },
+    Binding {
+        id: "left",
+        action: Some(PlacementCommand::Left),
+        keys: &["Left"],
+        shown: Some(Key::ARROWS),
+        hint: Some(Hint::new(Word::SNAP, 1)),
+        when: always,
+    },
+    Binding {
+        id: "right",
+        action: Some(PlacementCommand::Right),
+        keys: &["Right"],
+        shown: None,
+        hint: None,
+        when: always,
+    },
+    Binding {
+        id: "up",
+        action: Some(PlacementCommand::Up),
+        keys: &["Up"],
+        shown: None,
+        hint: None,
+        when: always,
+    },
+    Binding {
+        id: "down",
+        action: Some(PlacementCommand::Down),
+        keys: &["Down"],
+        shown: None,
+        hint: None,
+        when: always,
+    },
+    Binding {
+        id: "done",
+        action: Some(PlacementCommand::Done),
+        keys: &["Enter", "Space"],
+        shown: None,
+        hint: Some(Hint::new(Word::DONE, 1)),
+        when: always,
+    },
+    Binding {
+        id: "drop_drag",
+        action: Some(PlacementCommand::DropDrag),
+        keys: &["Escape"],
+        shown: None,
+        hint: Some(Hint::pinned(Word::BACK)),
+        when: dragging,
+    },
+    Binding {
+        id: "back",
+        action: Some(PlacementCommand::Back),
+        keys: &["Escape"],
+        shown: None,
+        hint: Some(Hint::pinned(Word::BACK)),
+        when: resting,
+    },
+];
 
 pub(super) struct PlacementDrag {
     origin: Point<Pixels>,
@@ -245,36 +345,46 @@ impl SettingsPanelView {
         PlacementStage::fit(width, height, self.screen_aspect)
     }
 
-    pub(super) fn on_placement_card_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    fn placement_moment(&self) -> PlacementMoment {
+        PlacementMoment {
+            dragging: self.placement_drag.is_some(),
+        }
+    }
+
+    pub(super) fn placement_card_hints(&self) -> CustomHints {
+        PLACEMENT_KEYS.settings_hints(&self.placement_moment())
+    }
+
+    pub(super) fn on_placement_card_key(
+        &mut self,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(spot) = self.placement_spot() else {
             return false;
         };
-        let step = match key {
-            "left" => Some((-1, 0)),
-            "right" => Some((1, 0)),
-            "up" => Some((0, -1)),
-            "down" => Some((0, 1)),
-            _ => None,
+        let stroke = plain_stroke(&event.keystroke);
+        let Some(command) = PLACEMENT_KEYS.action(&stroke, &self.placement_moment()) else {
+            return false;
         };
-        if let Some((across, down)) = step {
-            self.placement_drag = None;
-            self.place_notifications(stepped(spot, across, down));
-            cx.notify();
-            return true;
-        }
-        match key {
-            "escape" if self.placement_drag.is_some() => {
-                self.placement_drag = None;
-                cx.notify();
-                true
-            }
-            "enter" | "return" | "space" => {
+        match command {
+            PlacementCommand::Left => self.place_by_key(stepped(spot, -1, 0)),
+            PlacementCommand::Right => self.place_by_key(stepped(spot, 1, 0)),
+            PlacementCommand::Up => self.place_by_key(stepped(spot, 0, -1)),
+            PlacementCommand::Down => self.place_by_key(stepped(spot, 0, 1)),
+            PlacementCommand::Done | PlacementCommand::Back => {
                 self.placement_drag = None;
                 self.pop_card(cx);
-                true
             }
-            _ => false,
+            PlacementCommand::DropDrag => self.placement_drag = None,
         }
+        cx.notify();
+        true
+    }
+
+    fn place_by_key(&mut self, spot: Spot) {
+        self.placement_drag = None;
+        self.place_notifications(spot);
     }
 
     fn begin_placement_drag(
@@ -521,11 +631,29 @@ fn watch_placement_drag(window: &mut Window, view: WeakEntity<SettingsPanelView>
 mod tests {
     use std::time::{Duration, Instant};
 
+    use gpui::Keystroke;
     use qol_config::placement::Spot;
 
     use super::{
-        snapped, spot_label, stepped, PlacementDrag, PlacementStage, PLACEMENT_HOLD, SCREEN_INSET,
+        snapped, spot_label, stepped, PlacementCommand, PlacementDrag, PlacementMoment,
+        PlacementStage, PLACEMENT_HOLD, PLACEMENT_KEYS, SCREEN_INSET,
     };
+
+    #[test]
+    fn escape_drops_a_held_preview_before_it_leaves() {
+        let escape = Keystroke::parse("escape").unwrap();
+        let cases = [
+            (true, PlacementCommand::DropDrag),
+            (false, PlacementCommand::Back),
+        ];
+        for (dragging, expected) in cases {
+            let now = PlacementMoment { dragging };
+            assert_eq!(PLACEMENT_KEYS.action(&escape, &now), Some(expected));
+            let hints = PLACEMENT_KEYS.settings_hints(&now);
+            assert_eq!(hints.left.len(), 3);
+            assert_eq!(hints.right.len(), 1);
+        }
+    }
 
     fn stage() -> PlacementStage {
         PlacementStage::fit(560.0, 280.0, 16.0 / 9.0)

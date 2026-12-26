@@ -61,7 +61,7 @@ pub use question::{QuestionKey, SettingsAnswer, SettingsQuestion};
 pub use row::{settings_row_shade, SettingsRow};
 pub use text_field::SettingsTextField;
 pub use tile::{
-    choose_hints, choose_step, settings_tile_rows, tile_arts, tile_grid_gap, tile_layout,
+    settings_tile_rows, tile_arts, tile_grid_gap, tile_layout, ChooseKey, ChooseMoment,
     SettingsTick, SettingsTile, TileArt, TileLayout, TILE_HEIGHT,
 };
 pub use toggle::SettingsToggle;

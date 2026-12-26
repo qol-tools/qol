@@ -10,6 +10,7 @@ use crate::capture::actions::ShotAction;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EditorCommand {
     CommitText,
+    NewLine,
     CancelText,
     Activate,
     MovePrevious,
@@ -63,6 +64,7 @@ impl Command<EditorMode> for EditorCommand {
     fn enabled(self, mode: &EditorMode) -> bool {
         match self {
             Self::CommitText
+            | Self::NewLine
             | Self::CancelText
             | Self::Activate
             | Self::MovePrevious
@@ -120,9 +122,9 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
     },
     Binding {
         id: "newline",
-        action: None,
-        keys: &[],
-        shown: Some(Key::ENTER.shift()),
+        action: Some(EditorCommand::NewLine),
+        keys: &["Shift+Enter"],
+        shown: None,
         hint: Some(Hint::new(Word::NEW_LINE, 2)),
         when: writing,
     },

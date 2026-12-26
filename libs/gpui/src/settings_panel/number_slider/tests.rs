@@ -1,8 +1,9 @@
 use super::super::components::SLIDER_WIDTH;
+use super::edit::number_key;
 use super::numbers::SCRUB_SLOP;
 use super::{
-    edit_key, number_key, shown_value, stop_number, stop_reading, CompactSlider, EditAnswer,
-    NumberEdit, NumberKey, NumberRelease, NumberSlider, NumberSpec, Scrub, SliderKey,
+    edit_key, shown_value, stop_number, stop_reading, CompactSlider, EditAnswer, NumberEdit,
+    NumberKey, NumberRelease, NumberSlider, NumberSpec, Scrub, SliderKey,
 };
 
 const HOLD: NumberSpec = NumberSpec {

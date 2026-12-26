@@ -1,4 +1,5 @@
 pub mod collapse;
+mod keys;
 pub mod nav;
 pub mod notify;
 pub mod placement;

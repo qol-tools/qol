@@ -1,35 +1,12 @@
-use crate::word::Word;
+mod legend;
+
 use std::collections::BTreeMap;
 
-use gpui::{div, Div, Keystroke, ParentElement, Styled};
+use gpui::Keystroke;
 
-use crate::hint_bar::{fit_hints, BarItem, HintDescriptor};
 use crate::key::Key;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Hint {
-    pub label: Word,
-    pub priority: u8,
-    pub pinned: bool,
-}
-
-impl Hint {
-    pub const fn new(label: Word, priority: u8) -> Self {
-        Self {
-            label,
-            priority,
-            pinned: false,
-        }
-    }
-
-    pub const fn pinned(label: Word) -> Self {
-        Self {
-            label,
-            priority: 0,
-            pinned: true,
-        }
-    }
-}
+pub use legend::{Hint, Offer};
 
 pub trait Command<M>: Copy + 'static {
     fn enabled(self, mode: &M) -> bool;
@@ -40,7 +17,7 @@ pub struct Binding<C: 'static, M: 'static> {
     pub action: Option<C>,
     pub keys: &'static [&'static str],
     pub shown: Option<Key>,
-    pub hint: Option<Hint>,
+    pub hint: Option<Hint<M>>,
     pub when: fn(&M) -> bool,
 }
 
@@ -100,6 +77,16 @@ impl<C: Command<M>, M: 'static> Keymap<C, M> {
         }
     }
 
+    pub fn fixed(table: &'static [Binding<C, M>]) -> Self {
+        let keymap = Self::new(table, &BTreeMap::new());
+        debug_assert!(
+            keymap.unreadable.is_empty(),
+            "a key table names keys that do not exist: {:?}",
+            keymap.unreadable
+        );
+        keymap
+    }
+
     pub fn unreadable(&self) -> &[String] {
         &self.unreadable
     }
@@ -117,50 +104,6 @@ impl<C: Command<M>, M: 'static> Keymap<C, M> {
             .position(|binding| binding.id == id)
             .map(|index| self.keys[index].as_slice())
             .unwrap_or_default()
-    }
-
-    pub fn legend(&self, mode: &M) -> Vec<BarItem> {
-        let mut items = Vec::new();
-        let mut pinned = Vec::new();
-        for (index, binding) in self.table.iter().enumerate() {
-            if !(binding.when)(mode) || binding.action.is_some_and(|action| !action.enabled(mode)) {
-                continue;
-            }
-            let Some(hint) = binding.hint else {
-                continue;
-            };
-            let shown = binding.shown.filter(|shown| self.stands(*shown));
-            let Some(key) = shown.or_else(|| self.keys[index].first().copied()) else {
-                continue;
-            };
-            if hint.pinned {
-                pinned.push(BarItem::Hint(HintDescriptor::pinned(key, hint.label)));
-            } else {
-                items.push(BarItem::Hint(HintDescriptor::new(
-                    key,
-                    hint.label,
-                    hint.priority,
-                )));
-            }
-        }
-        if !pinned.is_empty() {
-            items.push(BarItem::Spacer);
-            items.extend(pinned);
-        }
-        items
-    }
-
-    pub fn legend_bar(&self, mode: &M, width: f32) -> Div {
-        let kit = crate::kit::kit();
-        let mut bar = kit.hint_bar();
-        for item in fit_hints(width, &self.legend(mode)) {
-            bar = match item {
-                BarItem::Hint(hint) => bar.child(kit.hint(hint.key, hint.label)),
-                BarItem::FixedWidth(_) => bar,
-                BarItem::Spacer => bar.child(div().flex_1()),
-            };
-        }
-        bar
     }
 
     pub fn clashes(&self, modes: &[M]) -> Vec<Clash> {
@@ -192,13 +135,6 @@ impl<C: Command<M>, M: 'static> Keymap<C, M> {
             }
         }
         clashes
-    }
-
-    fn stands(&self, shown: Key) -> bool {
-        self.table
-            .iter()
-            .zip(&self.rebound)
-            .all(|(binding, rebound)| !rebound || binding.shown != Some(shown))
     }
 
     fn live<'a>(&'a self, mode: &'a M) -> impl Iterator<Item = (&'a Binding<C, M>, &'a [Key])> {

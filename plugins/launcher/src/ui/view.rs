@@ -1,10 +1,9 @@
-use qol_gpui::HintLabel;
-use qol_gpui::Word;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use qol_gpui::hint_bar::estimated_chip_width;
 use qol_gpui::icon::{icon, mark, Icon};
 use qol_gpui::kit::Chip;
 use qol_gpui::text::shaped_width;
@@ -12,20 +11,21 @@ use qol_gpui::text::{cased, TextStyled};
 use qol_gpui::text_edit::{self, TextField, TextFieldElement, CARET_WIDTH};
 use qol_gpui::theme::{
     translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_THUMB,
-    RADIUS_TIGHT, SPACE_CELL, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_TIGHT, TEXT_BODY,
-    TEXT_MICRO,
+    RADIUS_TIGHT, SPACE_CELL, SPACE_GUTTER, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_TIGHT,
+    TEXT_BODY, TEXT_MICRO,
 };
 use qol_gpui::trail::{Trail, TrailItem};
 use qol_gpui::Key;
 use qol_plugin_api::launcher_marks;
 
 use super::feedback::{self, Feedback};
+use super::keys::{FlowMoment, FLOW_KEYS};
 use super::layout::{FLOW_ROW_HEIGHT, HEADER_HEIGHT};
 use super::sizing::AppCardSize;
 use super::state::TrailFocus;
 use super::LauncherView;
 use crate::discovery::search::SearchMode;
-use crate::flow::{host_of, lead_of, sources_of, FlowEntry, FlowRow, FlowVerdict};
+use crate::flow::{host_of, lead_of, sources_of, FlowRow, FlowVerdict};
 
 pub const CARD_HEIGHT: f32 = 116.0;
 // The card is a filled box in a trail slot whose rows start one PAD_TOP down,
@@ -718,28 +718,14 @@ pub fn detail_body(
         ))
 }
 
-pub fn hint_bar_flow(entry: &FlowEntry) -> Div {
+pub(super) fn hint_bar_flow(now: &FlowMoment, title: Option<SharedString>, width: f32) -> Div {
     let kit = qol_gpui::kit::kit();
-    let enter_label = entry
-        .row_actions
-        .first()
-        .and_then(|action| action.label.as_deref())
-        .map_or(Word::COPY.into(), HintLabel::from_plugin);
-    kit.hint_bar()
-        .child(kit.hint(Key::ENTER, enter_label))
-        .child(kit.hint(Key::DOWN, Word::BACK_IN_TIME))
-        .child(kit.hint(Key::UP, Word::FORWARD))
-        .child(kit.hint(Key::ESC, Word::BACK))
-        .child(kit.chip(Chip::Tag(entry.title.clone().into()), kit.grounds.pane))
-        .child(div().flex_1())
-}
-
-pub fn hint_bar_detail() -> Div {
-    let kit = qol_gpui::kit::kit();
-    kit.hint_bar()
-        .child(kit.hint(Key::ENTER, Word::COPY))
-        .child(kit.hint(Key::UP_DOWN, Word::SCROLL))
-        .child(kit.hint(Key::ESC, Word::BACK))
+    let chip_width = title
+        .as_deref()
+        .map_or(0.0, |title| estimated_chip_width(title) + SPACE_GUTTER);
+    FLOW_KEYS
+        .legend_in(kit.hint_bar(), now, width - chip_width)
+        .children(title.map(|title| kit.chip(Chip::Tag(title), kit.grounds.pane)))
         .child(div().flex_1())
 }
 

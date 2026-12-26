@@ -1,4 +1,3 @@
-use crate::key::Key;
 use crate::settings_panel::components::SettingsHint;
 use crate::word::Word;
 
@@ -14,14 +13,6 @@ pub const SAVE_VERB: Word = Word::SAVE;
 pub const SAVING_HINT: &str = "saving";
 pub const DISCARD_ANSWER: &str = "Discard changes";
 pub const DISCARD_VERB: Word = Word::DISCARD;
-
-pub fn confirm() -> SettingsHint {
-    SettingsHint::new(Key::ENTER, CONFIRM)
-}
-
-pub fn cancel() -> SettingsHint {
-    SettingsHint::new(Key::ESC, Word::CANCEL)
-}
 
 pub fn saving() -> SettingsHint {
     SettingsHint::busy(SAVING_HINT)
@@ -55,10 +46,9 @@ impl Writing {
 #[cfg(test)]
 mod tests {
     use super::{
-        cancel, confirm, saving, settling, Writing, CONFIRM, DISCARD_ANSWER, DISCARD_VERB,
-        SAVE_ANSWER, SAVE_QUESTION_TITLE, SAVE_VERB, SAVING_HINT, TYPED_DONE, USE_PICKS,
+        saving, settling, Writing, CONFIRM, DISCARD_ANSWER, DISCARD_VERB, SAVE_ANSWER,
+        SAVE_QUESTION_TITLE, SAVE_VERB, SAVING_HINT, TYPED_DONE, USE_PICKS,
     };
-    use crate::key::Key;
 
     const RETIRED: [&str; 3] = ["Apply", "apply", "Apply changes"];
 
@@ -89,14 +79,8 @@ mod tests {
     }
 
     #[test]
-    fn the_typed_edit_hints_are_enter_and_escape() {
-        let confirm = confirm();
-        assert_eq!(confirm.key, Some(Key::ENTER));
-        assert_eq!(confirm.label.to_string(), "save");
-        assert!(!confirm.busy);
-        let cancel = cancel();
-        assert_eq!(cancel.key, Some(Key::ESC));
-        assert_eq!(cancel.label.to_string(), "cancel");
+    fn enter_on_a_typed_edit_says_save() {
+        assert_eq!(CONFIRM.text(), "save");
     }
 
     #[test]

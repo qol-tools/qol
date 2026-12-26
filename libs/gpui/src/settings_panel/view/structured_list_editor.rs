@@ -1,4 +1,3 @@
-use crate::key::Key;
 use crate::kit::Chip as KitChip;
 use crate::word::{HintLabel, Word};
 use std::cell::Cell;
@@ -12,18 +11,22 @@ use qol_config::object_array::pretty_label;
 
 use super::super::components::{
     settings_arrow, settings_label_group, settings_mono_label, settings_tag, settings_value_group,
-    QuestionKey, RowGround, SettingsHint, SettingsHintBar, SettingsModifierChip, SettingsQuestion,
-    SettingsRow, SettingsTextField, SettingsToggle, SettingsValueTone,
+    QuestionKey, RowGround, SettingsModifierChip, SettingsQuestion, SettingsRow, SettingsTextField,
+    SettingsToggle, SettingsValueTone,
 };
 use super::super::entry_form::{
     count_label, EntryForm, FormAnswer, FormOutput, FormQuestion, FormValue,
 };
+use super::super::form_nav::plain_stroke;
 use super::super::object_array_row::{
     shared_key_chip, Chip, ChipTone, ItemChips, ObjectArrayState,
 };
 use super::super::rows::{Row, RowControl, RowSection};
-use super::super::{FieldCopy, SettingsDestination};
+use super::super::{CustomHints, FieldCopy, SettingsDestination};
 use super::entries_carry::{Carry, CarryMotion, Held};
+use super::entries_keys::{
+    EntriesCommand, EntriesMoment, FormCommand, FormMoment, ENTRIES_KEYS, FORM_KEYS,
+};
 use super::{initial_card_selection, Level, LevelHeader, SettingsPanelView};
 use crate::text_edit;
 
@@ -71,7 +74,7 @@ impl EntriesCard {
         format!("+ {}", self.add_label.as_deref().unwrap_or("Add"))
     }
 
-    fn add_hint(&self) -> HintLabel {
+    pub(super) fn add_hint(&self) -> HintLabel {
         self.add_label
             .as_deref()
             .map_or_else(|| Word::ADD.into(), HintLabel::from_plugin)
@@ -83,17 +86,6 @@ struct EntriesOrigin {
     card: EntriesCard,
     description: Option<String>,
     origin_row: Option<usize>,
-}
-
-#[derive(Clone, Copy)]
-enum FormKey {
-    Next,
-    Flip,
-    Step(isize),
-    Toggle,
-    Open,
-    Edit,
-    Consume,
 }
 
 #[derive(Clone, Copy)]
@@ -185,33 +177,59 @@ impl SettingsPanelView {
         self.sync_scroll();
     }
 
+    fn entries_moment(&self) -> Option<EntriesMoment> {
+        let level = self.level();
+        let card = level.entries.as_ref()?;
+        Some(EntriesMoment::of(
+            card,
+            level.selected,
+            level_entries_len(level),
+            self.selection_moves(),
+        ))
+    }
+
     pub(super) fn on_entries_card_key(
         &mut self,
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.on_carry_key(event) {
-            return true;
-        }
-        let key = event.keystroke.key.as_str();
-        if matches!(key, "enter" | "return" | "space") {
-            let selected = self.level().selected;
-            if selected == 0 {
-                self.open_entries_form(None, cx);
-            } else {
-                self.open_entries_form(Some(selected - 1), cx);
+        let Some(now) = self.entries_moment() else {
+            return false;
+        };
+        let stroke = now.stroke(&event.keystroke);
+        let Some(command) = ENTRIES_KEYS.action(&stroke, &now) else {
+            return now.held.is_some();
+        };
+        match command {
+            EntriesCommand::Add => self.open_entries_form(None, cx),
+            EntriesCommand::Open => {
+                self.open_entries_form(self.level().selected.checked_sub(1), cx);
             }
-            return true;
+            EntriesCommand::Remove => self.remove_entry(),
+            EntriesCommand::Previous => self.walk_selection(-1),
+            EntriesCommand::Next => self.walk_selection(1),
+            EntriesCommand::PickUp => self.pick_up(Held::Enter),
+            EntriesCommand::LiftUp => {
+                self.pick_up(Held::Ctrl);
+                self.carry_step(-1);
+            }
+            EntriesCommand::LiftDown => {
+                self.pick_up(Held::Ctrl);
+                self.carry_step(1);
+            }
+            EntriesCommand::CarryUp => self.carry_step(-1),
+            EntriesCommand::CarryDown => self.carry_step(1),
+            EntriesCommand::PutDown => self.put_down(),
+            EntriesCommand::PutBack => self.put_back(),
+            EntriesCommand::Back => self.pop_card(cx),
         }
-        if matches!(key, "backspace" | "delete") {
-            self.remove_entry();
-            return true;
-        }
-        if plain_a_key(event) {
-            self.open_entries_form(None, cx);
-            return true;
-        }
-        false
+        true
+    }
+
+    fn form_moment(&self) -> Option<FormMoment> {
+        let level = self.level();
+        let form = level.form.as_ref()?;
+        Some(FormMoment::of(form, level.selected, self.selection_moves()))
     }
 
     pub(super) fn on_form_card_key(
@@ -219,76 +237,49 @@ impl SettingsPanelView {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        let key = event.keystroke.key.as_str();
-        if key == "escape" {
-            if !self.raise_top_form_question(cx) {
-                self.pop_card(cx);
-            }
-            return true;
-        }
-        if matches!(key, "up" | "down") {
+        let Some(now) = self.form_moment() else {
             return false;
-        }
-        let selected = self.level().selected;
-        let action = {
-            let Some(field) = self
-                .level()
-                .form
-                .as_ref()
-                .and_then(|form| form.fields.get(selected))
-            else {
-                return true;
-            };
-            match &field.value {
-                FormValue::Text(_) => match key {
-                    "enter" | "return" => FormKey::Next,
-                    _ => FormKey::Edit,
-                },
-                FormValue::Boolean(_) => match key {
-                    "enter" | "return" | "space" => FormKey::Flip,
-                    _ => FormKey::Consume,
-                },
-                FormValue::Mods { .. } => match key {
-                    "left" => FormKey::Step(-1),
-                    "right" => FormKey::Step(1),
-                    "space" => FormKey::Toggle,
-                    "enter" | "return" => FormKey::Next,
-                    _ => FormKey::Consume,
-                },
-                FormValue::List(_) => match key {
-                    "enter" | "return" | "space" => FormKey::Open,
-                    _ => FormKey::Consume,
-                },
-            }
         };
-        match action {
-            FormKey::Next => self.select_form_row(selected + 1),
-            FormKey::Flip => {
-                if let Some(form) = self.level_mut().form.as_mut() {
-                    form.flip(selected);
+        let stroke = plain_stroke(&event.keystroke);
+        let selected = self.level().selected;
+        let Some(command) = FORM_KEYS.action(&stroke, &now) else {
+            self.type_in_form(selected, event, cx);
+            return true;
+        };
+        match command {
+            FormCommand::NextField => self.select_form_row(selected + 1),
+            FormCommand::SelectText => self.select_form_row(selected),
+            FormCommand::Flip => self.change_form(|form| form.flip(selected)),
+            FormCommand::OpenList => self.open_nested_list_card(selected, cx),
+            FormCommand::Previous => self.walk_selection(-1),
+            FormCommand::Next => self.walk_selection(1),
+            FormCommand::ModifierLeft => self.change_form(|form| form.step_mods(selected, -1)),
+            FormCommand::ModifierRight => self.change_form(|form| form.step_mods(selected, 1)),
+            FormCommand::FlipModifier => self.change_form(|form| form.toggle_mod(selected, None)),
+            FormCommand::Back => {
+                if !self.raise_top_form_question(cx) {
+                    self.pop_card(cx);
                 }
             }
-            FormKey::Step(direction) => {
-                if let Some(form) = self.level_mut().form.as_mut() {
-                    form.step_mods(selected, direction);
-                }
-            }
-            FormKey::Toggle => {
-                if let Some(form) = self.level_mut().form.as_mut() {
-                    form.toggle_mod(selected, None);
-                }
-            }
-            FormKey::Open => self.open_nested_list_card(selected, cx),
-            FormKey::Edit => {
-                if let Some(form) = self.level_mut().form.as_mut() {
-                    if let Some(field) = form.text_mut(selected) {
-                        text_edit::apply_edit_key(field, &event.keystroke, cx);
-                    }
-                }
-            }
-            FormKey::Consume => {}
         }
         true
+    }
+
+    fn change_form(&mut self, change: impl FnOnce(&mut EntryForm) -> bool) {
+        if let Some(form) = self.level_mut().form.as_mut() {
+            change(form);
+        }
+    }
+
+    fn type_in_form(&mut self, selected: usize, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let text = self
+            .level_mut()
+            .form
+            .as_mut()
+            .and_then(|form| form.text_mut(selected));
+        if let Some(field) = text {
+            text_edit::apply_edit_key(field, &event.keystroke, cx);
+        }
     }
 
     pub(super) fn render_entries_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -508,17 +499,12 @@ impl SettingsPanelView {
         row.into_any_element()
     }
 
-    pub(super) fn card_hint_bar(&self, bar: SettingsHintBar) -> SettingsHintBar {
-        let level = self.level();
-        if let Some(form) = level.form.as_ref() {
-            let (left, right) = form_hints(form, level.selected);
-            return bar.left(left).right(right);
+    pub(super) fn entry_card_hints(&self) -> Option<CustomHints> {
+        if let Some(now) = self.form_moment() {
+            return Some(FORM_KEYS.settings_hints(&now));
         }
-        if let Some(card) = level.entries.as_ref() {
-            let (left, right) = entries_hints(card, level.selected == 0);
-            return bar.left(left).right(right);
-        }
-        bar
+        let now = self.entries_moment()?;
+        Some(ENTRIES_KEYS.settings_hints(&now))
     }
 
     pub(super) fn raise_top_form_question(&mut self, cx: &mut Context<Self>) -> bool {
@@ -577,12 +563,10 @@ impl SettingsPanelView {
         walking: Option<usize>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let key = event.keystroke.key.as_str();
-        let key_char = event.keystroke.key_char.as_deref();
         let Some(question) = self.level_mut().question.as_mut() else {
             return false;
         };
-        match question.on_key(key, key_char) {
+        match question.on_key(&event.keystroke) {
             QuestionKey::Answer(answer) => self.answer_form_question(answer, walking, cx),
             QuestionKey::Back => self.pop_card(cx),
             QuestionKey::Moved | QuestionKey::Held => {}
@@ -1189,102 +1173,6 @@ fn write_root_entries(root_rows: &mut [Row], level: &Level) -> bool {
     true
 }
 
-pub(super) fn entries_hints(
-    card: &EntriesCard,
-    on_add: bool,
-) -> (Vec<SettingsHint>, Vec<SettingsHint>) {
-    if card.reorder {
-        return reorder_hints(card, on_add);
-    }
-    let mut left = vec![
-        SettingsHint::new(
-            Key::ENTER,
-            match on_add {
-                true => Word::ADD,
-                false => Word::OPEN,
-            },
-        ),
-        SettingsHint::new(Key::UP_DOWN, Word::MOVE),
-        SettingsHint::new(Key::letter('a'), Word::ADD),
-    ];
-    if !on_add {
-        left.push(SettingsHint::new(Key::BACKSPACE, Word::REMOVE));
-    }
-    let right = vec![SettingsHint::new(Key::ESC, Word::BACK)];
-    (left, right)
-}
-
-fn reorder_hints(card: &EntriesCard, on_add: bool) -> (Vec<SettingsHint>, Vec<SettingsHint>) {
-    let back = vec![SettingsHint::new(Key::ESC, Word::BACK)];
-    match card.carry.map(|carry| carry.held) {
-        Some(Held::Ctrl) => (
-            vec![
-                SettingsHint::new(Key::UP_DOWN.ctrl(), Word::MOVE),
-                SettingsHint::new(Key::CTRL, Word::LET_GO),
-            ],
-            Vec::new(),
-        ),
-        Some(Held::Enter) => (
-            vec![
-                SettingsHint::new(Key::UP_DOWN, Word::MOVE),
-                SettingsHint::new(Key::ENTER, Word::PUT_DOWN),
-            ],
-            vec![SettingsHint::new(Key::ESC, Word::CANCEL)],
-        ),
-        None if on_add => (
-            vec![
-                SettingsHint::new(Key::UP_DOWN, Word::MOVE),
-                SettingsHint::new(Key::ENTER, card.add_hint()),
-            ],
-            back,
-        ),
-        None => (
-            vec![
-                SettingsHint::new(Key::UP_DOWN, Word::MOVE),
-                SettingsHint::new(Key::ENTER, Word::PICK_UP),
-                SettingsHint::new(Key::UP_DOWN.ctrl(), Word::REORDER),
-                SettingsHint::new(Key::BACKSPACE, Word::REMOVE),
-            ],
-            back,
-        ),
-    }
-}
-
-pub(super) fn form_hints(
-    form: &EntryForm,
-    selected: usize,
-) -> (Vec<SettingsHint>, Vec<SettingsHint>) {
-    let mut left = Vec::new();
-    if let Some(field) = form.fields.get(selected) {
-        left.push(SettingsHint::new(
-            Key::ENTER,
-            match &field.value {
-                FormValue::Text(_) | FormValue::Mods { .. } => Word::NEXT,
-                FormValue::Boolean(_) => Word::FLIP,
-                FormValue::List(_) => Word::EDIT,
-            },
-        ));
-        if matches!(field.value, FormValue::Mods { .. }) {
-            left.push(SettingsHint::new(Key::ARROWS, Word::MOVE));
-            left.push(SettingsHint::new(Key::SPACE, Word::FLIP));
-        } else {
-            left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
-            if matches!(field.value, FormValue::Text(_)) {
-                left.push(SettingsHint::new(Key::TYPE, Word::EDIT));
-            }
-        }
-    } else {
-        left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
-    }
-    let right = vec![SettingsHint::new(Key::ESC, Word::BACK)];
-    (left, right)
-}
-
-fn plain_a_key(event: &KeyDownEvent) -> bool {
-    let modifiers = &event.keystroke.modifiers;
-    event.keystroke.key == "a" && !modifiers.control && !modifiers.alt && !modifiers.platform
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ChipRowPart {
     Chip(Chip),
@@ -1334,12 +1222,14 @@ mod tests {
     use super::super::super::rows::RowControl;
     use super::super::super::SettingsDestination;
     use super::super::entries_carry::{Carry, Held};
+    use super::super::entries_keys::{EntriesMoment, FormMoment, ENTRIES_KEYS, FORM_KEYS};
     use super::super::tests::{level, rows};
     use super::{
-        entries_card_level, entries_hints, form_hints, sync_entries_level, write_root_entries,
-        ChipRowPart, EntriesCard, EntriesOrigin,
+        entries_card_level, sync_entries_level, write_root_entries, ChipRowPart, EntriesCard,
+        EntriesOrigin,
     };
     use crate::settings_panel::components::{HintTone, SettingsHint};
+    use crate::settings_panel::CustomHints;
 
     fn object_array_state() -> ObjectArrayState {
         ObjectArrayState::from_entries(
@@ -1373,6 +1263,15 @@ mod tests {
 
     fn hint_labels(hints: &[SettingsHint]) -> Vec<String> {
         hints.iter().map(|hint| hint.label.to_string()).collect()
+    }
+
+    fn entries_hints(card: &EntriesCard, on_add: bool) -> CustomHints {
+        let selected = if on_add { 0 } else { 1 };
+        ENTRIES_KEYS.settings_hints(&EntriesMoment::of(card, selected, 2, true))
+    }
+
+    fn form_hints(form: &EntryForm, selected: usize) -> CustomHints {
+        FORM_KEYS.settings_hints(&FormMoment::of(form, selected, true))
     }
 
     #[test]
@@ -1783,7 +1682,7 @@ mod tests {
     #[test]
     fn form_hints_follow_the_selected_field() {
         let form = switchable_form();
-        let (left, right) = form_hints(&form, 0);
+        let CustomHints { left, right } = form_hints(&form, 0);
         assert_eq!(hint_labels(&left), vec!["next", "move", "edit"]);
         assert_eq!(left[0].key, Some(Key::ENTER));
         assert_eq!(hint_labels(&right), vec!["back"]);
@@ -1793,7 +1692,7 @@ mod tests {
     fn escape_says_back_on_a_changed_form() {
         let mut form = switchable_form();
         form.text_mut(0).unwrap().insert_str("firefox");
-        let (_, right) = form_hints(&form, 0);
+        let right = form_hints(&form, 0).right;
         assert_eq!(hint_labels(&right), vec!["back"]);
     }
 
@@ -1825,11 +1724,11 @@ mod tests {
     #[test]
     fn entries_hints_name_add_on_the_add_row_and_open_on_an_entry() {
         let card = card(None);
-        let (left, right) = entries_hints(&card, true);
+        let CustomHints { left, right } = entries_hints(&card, true);
         assert_eq!(hint_labels(&left), vec!["add", "move", "add"]);
         assert_eq!(hint_labels(&right), vec!["back"]);
 
-        let (left, right) = entries_hints(&card, false);
+        let CustomHints { left, right } = entries_hints(&card, false);
         assert_eq!(hint_labels(&left), vec!["open", "move", "add", "remove"]);
         assert_eq!(hint_labels(&right), vec!["back"]);
     }
@@ -1841,11 +1740,11 @@ mod tests {
             add_label: Some("Pin a folder…".to_string()),
             ..card(None)
         };
-        let (left, right) = entries_hints(&card, true);
+        let CustomHints { left, right } = entries_hints(&card, true);
         assert_eq!(hint_labels(&left), vec!["move", "pin a folder"]);
         assert_eq!(hint_labels(&right), vec!["back"]);
 
-        let (left, _) = entries_hints(&card, false);
+        let left = entries_hints(&card, false).left;
         assert_eq!(
             hint_labels(&left),
             vec!["move", "pick up", "reorder", "remove"]
@@ -1855,7 +1754,7 @@ mod tests {
             home: 2,
             held: Held::Enter,
         });
-        let (left, right) = entries_hints(&card, false);
+        let CustomHints { left, right } = entries_hints(&card, false);
         assert_eq!(hint_labels(&left), vec!["move", "put down"]);
         assert_eq!(hint_labels(&right), vec!["cancel"]);
 
@@ -1863,7 +1762,7 @@ mod tests {
             home: 2,
             held: Held::Ctrl,
         });
-        let (left, right) = entries_hints(&card, false);
+        let CustomHints { left, right } = entries_hints(&card, false);
         assert_eq!(hint_labels(&left), vec!["move", "let go to put down"]);
         assert!(right.is_empty());
     }

@@ -15,11 +15,11 @@ use qol_gpui::theme::{
     SPACE_PAD, SPACE_STACK, SPACE_TIGHT,
 };
 use qol_gpui::HintLabel;
-use qol_gpui::Key;
 use qol_gpui::Word;
 use qol_plugin_api::launcher_flows::{Badge, FlowEnter, Tone};
 
 use super::about::{BAND_INSET, HEAD_HEIGHT, HEAD_TILE, LINE_BLOCK};
+use super::keys::{FlowMoment, FLOW_KEYS};
 use super::layout::{
     APP_GAP, APP_PANEL_WIDTH, FILE_INSET, LIST_PAD_Y, PANEL_GAP, PREVIEW_CARD, PREVIEW_HEIGHT,
     WINDOW_WIDTH,
@@ -60,6 +60,9 @@ impl LauncherView {
             .overflow_hidden()
             .bg(view::bg_color());
         let Some(session) = self.state.flow.as_ref() else {
+            return results;
+        };
+        let Some(now) = FlowMoment::of(&self.state, session.rows.len()) else {
             return results;
         };
         let entry = &session.entry;
@@ -108,12 +111,13 @@ impl LauncherView {
                     entry,
                     detail,
                     status: session.status.as_ref(),
+                    now: &now,
                 },
                 focused,
                 window,
             ))
             .when(session.sheet, |pane| {
-                pane.children(shown.map(|row| sheet(row, entry, detail, window)))
+                pane.children(shown.map(|row| sheet(row, entry, detail, &now, window)))
             })
     }
 }
@@ -123,6 +127,7 @@ struct Shown<'a> {
     entry: &'a FlowEntry,
     detail: Detail<'a>,
     status: Option<&'a Badge>,
+    now: &'a FlowMoment,
 }
 
 fn detail_of<'a>(session: &'a FlowSession, row: &FlowRow) -> Detail<'a> {
@@ -263,7 +268,7 @@ fn side_panel(row: Option<&FlowRow>, shown: Shown, lit: bool, window: &mut Windo
         }
         None => panel,
     };
-    panel.child(key_line(entry, row.is_some(), shown.status))
+    panel.child(key_line(shown.now, shown.status))
 }
 
 fn band(row: &FlowRow, entry: &FlowEntry, trailing: Option<Div>) -> Div {
@@ -366,10 +371,10 @@ fn fact_value(key: &str, value: &str, suffix: Option<&(&str, String)>) -> String
     }
 }
 
-fn key_line(entry: &FlowEntry, has_row: bool, status: Option<&Badge>) -> Div {
+fn key_line(now: &FlowMoment, status: Option<&Badge>) -> Div {
     let kit = qol_gpui::kit::kit();
     let ground = kit.grounds.menu;
-    div()
+    let line = div()
         .absolute()
         .top(px(KEYS_TOP))
         .left(px(BAND_INSET))
@@ -379,11 +384,9 @@ fn key_line(entry: &FlowEntry, has_row: bool, status: Option<&Badge>) -> Div {
         .items_center()
         .gap(px(SPACE_PAD))
         .text(TextStyle::Hint)
-        .text_color(rgb(ground.soft))
-        .when(has_row, |line| {
-            line.child(kit.hint(Key::ENTER, enter_label(entry)))
-                .child(kit.hint(Key::SPACE, Word::PREVIEW))
-        })
+        .text_color(rgb(ground.soft));
+    FLOW_KEYS
+        .legend_in(line, now, f32::INFINITY)
         .children(status.map(|status| {
             div()
                 .ml_auto()
@@ -391,7 +394,13 @@ fn key_line(entry: &FlowEntry, has_row: bool, status: Option<&Badge>) -> Div {
         }))
 }
 
-fn sheet(row: &FlowRow, entry: &FlowEntry, detail: Detail, window: &mut Window) -> Div {
+fn sheet(
+    row: &FlowRow,
+    entry: &FlowEntry,
+    detail: Detail,
+    now: &FlowMoment,
+    window: &mut Window,
+) -> Div {
     let kit = qol_gpui::kit::kit();
     let keys = div()
         .flex_none()
@@ -399,9 +408,8 @@ fn sheet(row: &FlowRow, entry: &FlowEntry, detail: Detail, window: &mut Window) 
         .items_center()
         .gap(px(SPACE_CELL))
         .text(TextStyle::Hint)
-        .text_color(rgb(kit.grounds.menu.soft))
-        .child(kit.hint(Key::ENTER, sheet_enter_label(entry)))
-        .child(kit.hint(Key::ESC, Word::BACK));
+        .text_color(rgb(kit.grounds.menu.soft));
+    let keys = FLOW_KEYS.legend_in(keys, now, f32::INFINITY);
     let (frame, _) = clip::frame(
         Frame {
             body: body_of(row, true, detail),
@@ -425,7 +433,7 @@ fn sheet(row: &FlowRow, entry: &FlowEntry, detail: Detail, window: &mut Window) 
         .child(frame.top(px(FRAME_TOP)))
 }
 
-fn enter_label(entry: &FlowEntry) -> HintLabel {
+pub(super) fn enter_label(entry: &FlowEntry) -> HintLabel {
     match &entry.enter {
         FlowEnter::Copy => Word::COPY.into(),
         FlowEnter::Paste => Word::PASTE.into(),
@@ -439,7 +447,7 @@ fn enter_label(entry: &FlowEntry) -> HintLabel {
     }
 }
 
-fn sheet_enter_label(entry: &FlowEntry) -> HintLabel {
+pub(super) fn sheet_enter_label(entry: &FlowEntry) -> HintLabel {
     match &entry.enter {
         FlowEnter::Copy => Word::COPY_ALL.into(),
         _ => enter_label(entry),

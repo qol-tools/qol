@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    point, px, Modifiers, MouseExitEvent, Pixels, Point, SharedString, TestAppContext,
+    point, px, Entity, Modifiers, MouseExitEvent, Pixels, Point, SharedString, TestAppContext,
     VisualTestContext,
 };
 
@@ -13,7 +13,7 @@ use crate::surface::SurfaceDismisser;
 const FIRST: &str = "section appearance";
 const SECOND: &str = "section testing";
 
-fn state() -> SettingsPanelState {
+pub(super) fn state() -> SettingsPanelState {
     SettingsPanelState {
         rows: rows(&[false, false, false, false]),
         sections: vec![
@@ -39,11 +39,14 @@ fn state() -> SettingsPanelState {
     }
 }
 
-fn opened(cx: &mut TestAppContext) -> &mut VisualTestContext {
+pub(super) fn opened_with(
+    state: SettingsPanelState,
+    cx: &mut TestAppContext,
+) -> (Entity<SettingsPanelView>, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| {
         SettingsPanelView::new(
             SettingsPanel::single("beta".to_string(), String::new(), "beta".to_string()),
-            state(),
+            state,
             SurfaceDismisser::detached(),
             Vec::new(),
             Rc::new(|_, _, _| {}),
@@ -52,7 +55,11 @@ fn opened(cx: &mut TestAppContext) -> &mut VisualTestContext {
     });
     cx.update(|window, cx| view.read(cx).take_focus(window));
     cx.run_until_parked();
-    cx
+    (view, cx)
+}
+
+fn opened(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    opened_with(state(), cx).1
 }
 
 fn lit(cx: &mut VisualTestContext) -> Vec<SharedString> {

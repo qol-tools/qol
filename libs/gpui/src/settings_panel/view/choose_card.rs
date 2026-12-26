@@ -1,16 +1,15 @@
-use crate::key::Key;
 use crate::word::Word;
 use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, KeyDownEvent};
 
 use super::super::components::{
-    choose_hints, choose_step, settings_message, settings_tile_rows, tile_arts, tile_layout,
-    ChoiceArt, SettingsGroupHeader, SettingsHint, SettingsTile, TileArt,
+    settings_message, settings_tile_rows, tile_arts, tile_layout, ChoiceArt, ChooseKey,
+    ChooseMoment, SettingsGroupHeader, SettingsTile, TileArt,
 };
 use super::super::rows::{
     row_query_names, Row, RowControl, RowQueryState, RowSection, SelectOption,
 };
-use super::super::SettingsDestination;
+use super::super::{CustomHints, SettingsDestination};
 use super::{Level, LevelHeader, SettingsPanelView};
 use crate::pictures::PictureContext;
 
@@ -369,35 +368,46 @@ impl SettingsPanelView {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        let key = event.keystroke.key.as_str();
         let Some((tiles, highlighted)) = self.choose_card_tiles() else {
             return false;
         };
         if tiles.is_empty() {
             return false;
         }
-        let per_row = tile_layout(tiles.len()).per_row;
-        match key {
-            "left" | "right" | "up" | "down" => {
-                if let Some(next) = choose_step(highlighted, tiles.len(), per_row, key) {
-                    let value = tiles[next].value.clone();
-                    let top = self.stack.len() - 1;
-                    if let Some(state) = self.stack[top].choose.as_mut() {
-                        state.highlighted = value;
-                    }
-                    self.sync_scroll();
-                    cx.notify();
+        match self
+            .choose_moment(&tiles, highlighted)
+            .on_key(&event.keystroke)
+        {
+            ChooseKey::Moved(next) => {
+                let value = tiles[next].value.clone();
+                let top = self.stack.len() - 1;
+                if let Some(state) = self.stack[top].choose.as_mut() {
+                    state.highlighted = value;
                 }
+                self.sync_scroll();
+                cx.notify();
                 true
             }
-            "enter" | "return" | "space" => {
-                let tile = &tiles[highlighted];
-                if !matches!(tile.art, TileArt::Waiting) && tile.value.is_some() {
-                    self.choose_tile(highlighted, cx);
-                }
+            ChooseKey::Choose => {
+                self.choose_tile(highlighted, cx);
                 true
             }
-            _ => false,
+            ChooseKey::Back => false,
+            ChooseKey::Held => matches!(
+                event.keystroke.key.as_str(),
+                "left" | "right" | "up" | "down" | "enter" | "space"
+            ),
+        }
+    }
+
+    fn choose_moment(&self, tiles: &[ChooseTile], highlighted: usize) -> ChooseMoment {
+        let ready = tiles
+            .get(highlighted)
+            .filter(|tile| !matches!(tile.art, TileArt::Waiting) && tile.value.is_some());
+        ChooseMoment {
+            highlighted,
+            count: tiles.len(),
+            enter: ready.map(|tile| choose_enter_label(self.choose_is_multi(), tile.saved)),
         }
     }
 
@@ -465,19 +475,9 @@ impl SettingsPanelView {
         Some(1 + highlighted / per_row)
     }
 
-    pub(super) fn choose_hints(&self) -> Vec<SettingsHint> {
-        let tiles = self.choose_card_tiles();
-        let count = tiles.as_ref().map_or(0, |(tiles, _)| tiles.len());
-        let multi = self.choose_is_multi();
-        let saved = tiles
-            .as_ref()
-            .and_then(|(tiles, highlighted)| tiles.get(*highlighted))
-            .is_some_and(|tile| tile.saved);
-        let mut hints = choose_hints(count);
-        if let Some(first) = hints.first_mut() {
-            *first = SettingsHint::new(Key::ENTER, choose_enter_label(multi, saved));
-        }
-        hints
+    pub(super) fn choose_hints(&self) -> CustomHints {
+        let (tiles, highlighted) = self.choose_card_tiles().unwrap_or_default();
+        self.choose_moment(&tiles, highlighted).hints()
     }
 }
 
