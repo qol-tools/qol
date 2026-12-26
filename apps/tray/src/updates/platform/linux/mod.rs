@@ -16,6 +16,8 @@ use qol_host_fixes::policy::managed::{CarrierError, DpkgOwnership};
 mod installation;
 mod package;
 
+const WORK_FOLDER_PREFIX: &str = "tray-update-";
+
 pub(super) fn recover_interrupted_update() {}
 
 pub(super) fn detect_install_kind() -> InstallKind {
@@ -135,8 +137,9 @@ pub(super) async fn download_and_install(
         .context("Update installation task failed")??,
         UpdateFile::Package => {
             let digest = digest.context("the package has no verified digest")?;
+            let version = expected_version.context("the package has no known version")?;
             on_a_thread_quit_leaves_behind(move || {
-                package::install(&dest, &digest, &target, expected_version.as_deref())
+                package::install(&dest, &digest, &target, &version)
             })
             .await??
         }
@@ -153,10 +156,24 @@ pub(super) async fn download_and_install(
 
 fn work_folder(cache: &Path) -> Result<tempfile::TempDir> {
     std::fs::create_dir_all(cache).context("the cache folder could not be created")?;
+    remove_abandoned_work_folders(cache);
     tempfile::Builder::new()
-        .prefix("tray-update-")
+        .prefix(WORK_FOLDER_PREFIX)
         .tempdir_in(cache)
         .context("the update has no folder to work in")
+}
+
+fn remove_abandoned_work_folders(cache: &Path) {
+    let entries = std::fs::read_dir(cache).into_iter().flatten().flatten();
+    for entry in entries {
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with(WORK_FOLDER_PREFIX) {
+            continue;
+        }
+        if let Err(error) = std::fs::remove_dir_all(entry.path()) {
+            log::warn!("[self-update] could not remove {name:?}: {error}");
+        }
+    }
 }
 
 async fn on_a_thread_quit_leaves_behind<T: Send + 'static>(
@@ -213,6 +230,19 @@ mod tests {
         assert_eq!(folder.path().parent(), Some(cache.as_path()));
         drop(folder);
         assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn an_update_removes_what_a_killed_one_left_and_nothing_else() {
+        let cache = tempfile::tempdir().unwrap();
+        let killed = work_folder(cache.path()).unwrap().keep();
+        std::fs::write(killed.join("update.deb"), b"package").unwrap();
+        let other = cache.path().join("icons");
+        std::fs::create_dir(&other).unwrap();
+        let folder = work_folder(cache.path()).unwrap();
+        assert!(!killed.exists());
+        assert!(other.exists());
+        assert!(folder.path().exists());
     }
 
     #[test]

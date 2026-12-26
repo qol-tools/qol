@@ -9,13 +9,8 @@ use super::installation;
 const INSTALL_LIMIT: Duration = Duration::from_secs(10 * 60);
 const INSTALL_SCRIPT: &str = include_str!("install-package.sh");
 
-pub(super) fn install(
-    package: &Path,
-    digest: &str,
-    target: &Path,
-    version: Option<&str>,
-) -> Result<()> {
-    let verify = |binary: &Path| installation::verify(binary, version);
+pub(super) fn install(package: &Path, digest: &str, target: &Path, version: &str) -> Result<()> {
+    let verify = |binary: &Path| installation::verify(binary, Some(version));
     install_with(package, digest, target, verify, |args| {
         run_privileged_long(
             qol_conventions::artifact::TRAY_PACKAGE_NAME,
