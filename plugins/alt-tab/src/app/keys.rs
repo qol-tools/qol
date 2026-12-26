@@ -1,5 +1,6 @@
 use std::sync::LazyLock;
 
+use gpui::{Keystroke, Modifiers};
 use qol_gpui::keymap::{Binding, Hint, Keymap};
 use qol_gpui::{Key, Word};
 
@@ -55,6 +56,19 @@ pub(crate) static HEADER: LazyLock<Keymap<PickerCommand, PickerMoment>> =
     LazyLock::new(|| Keymap::fixed(HEADER_KEYS));
 pub(crate) static FOOTER: LazyLock<Keymap<PickerCommand, PickerMoment>> =
     LazyLock::new(|| Keymap::fixed(FOOTER_KEYS));
+
+pub(crate) fn command_for(keystroke: &Keystroke, now: &PickerMoment) -> Option<PickerCommand> {
+    let keystroke = Keystroke {
+        modifiers: Modifiers {
+            shift: keystroke.modifiers.shift && keystroke.key == "tab",
+            ..Modifiers::default()
+        },
+        ..keystroke.clone()
+    };
+    HEADER
+        .action(&keystroke, now)
+        .or_else(|| FOOTER.action(&keystroke, now))
+}
 
 const HEADER_KEYS: &[Binding<PickerCommand, PickerMoment>] = &[
     Binding {
@@ -154,7 +168,7 @@ const FOOTER_KEYS: &[Binding<PickerCommand, PickerMoment>] = &[
 mod tests {
     use gpui::Keystroke;
 
-    use super::{PickerCommand, PickerMoment, FOOTER, HEADER};
+    use super::{command_for, PickerCommand, PickerMoment, FOOTER, HEADER};
 
     fn at(windows: usize, selected: bool) -> PickerMoment {
         PickerMoment { windows, selected }
@@ -177,6 +191,29 @@ mod tests {
         for key in ["tab", "w", "q", "r"] {
             let stroke = Keystroke::parse(key).expect("a readable key");
             assert_eq!(FOOTER.action(&stroke, &now), None, "key: {key}");
+        }
+    }
+
+    #[test]
+    fn the_keys_held_to_cycle_stop_no_other_key() {
+        let cases = [
+            ("tab", PickerCommand::Next, PickerCommand::Previous),
+            ("enter", PickerCommand::Activate, PickerCommand::Activate),
+            ("escape", PickerCommand::Dismiss, PickerCommand::Dismiss),
+            ("right", PickerCommand::Right, PickerCommand::Right),
+            ("left", PickerCommand::Left, PickerCommand::Left),
+            ("down", PickerCommand::Down, PickerCommand::Down),
+            ("up", PickerCommand::Up, PickerCommand::Up),
+            ("w", PickerCommand::CloseWindow, PickerCommand::CloseWindow),
+            ("q", PickerCommand::QuitApp, PickerCommand::QuitApp),
+            ("r", PickerCommand::Minimize, PickerCommand::Minimize),
+        ];
+        let now = at(3, true);
+        for (key, plain, shifted) in cases {
+            for (held, expected) in [("", plain), ("alt-", plain), ("alt-shift-", shifted)] {
+                let stroke = Keystroke::parse(&format!("{held}{key}")).expect("a readable key");
+                assert_eq!(command_for(&stroke, &now), Some(expected), "{held}{key}");
+            }
         }
     }
 

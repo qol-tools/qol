@@ -1,9 +1,9 @@
 use crate::actions;
 use crate::picker::layout::picker_layout;
 use crate::picker::{AltTabApp, PICKER_VISIBLE};
-use gpui::{Context, Keystroke, Modifiers, Window};
+use gpui::{Context, Window};
 
-use super::keys::{PickerCommand, PickerMoment, FOOTER, HEADER};
+use super::keys::{command_for, PickerCommand, PickerMoment};
 
 pub(crate) fn handle_key_down(
     this: &mut AltTabApp,
@@ -37,18 +37,8 @@ pub(crate) fn handle_key_down(
     if !visible {
         return;
     }
-    let stroke = Keystroke {
-        modifiers: Modifiers {
-            shift: event.keystroke.modifiers.shift,
-            ..Modifiers::default()
-        },
-        ..event.keystroke.clone()
-    };
     let now = PickerMoment::of(this.delegate.read(cx));
-    let command = HEADER
-        .action(&stroke, &now)
-        .or_else(|| FOOTER.action(&stroke, &now));
-    if let Some(command) = command {
+    if let Some(command) = command_for(&event.keystroke, &now) {
         run(this, command, window, cx);
     }
 }
