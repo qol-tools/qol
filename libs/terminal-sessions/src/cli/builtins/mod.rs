@@ -53,6 +53,12 @@ pub(super) fn system_strategies() -> [Arc<dyn CliSessionStrategy>; 4] {
     ]
 }
 
+pub(crate) fn calling_client() -> Option<i32> {
+    system_strategies()
+        .iter()
+        .find_map(|strategy| strategy.calling_client())
+}
+
 pub(super) fn fallback_name(session: &crate::SessionFacts) -> Option<String> {
     session
         .spawn_identity

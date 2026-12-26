@@ -203,18 +203,11 @@ pub(super) fn adopt_caller(
     interpreter: &CliSessionInterpreter,
     claimed: &dyn Fn(&str) -> bool,
 ) -> Result<String, String> {
-    let sessions = terminals
-        .discover()
-        .map_err(|error| format!("discovery failed: {error}"))?;
-    let caller = sessions
-        .iter()
-        .find(|session| {
-            session
-                .binding()
-                .is_ok_and(|binding| terminals.is_current(&binding).unwrap_or(false))
-        })
+    let caller = terminals
+        .current_session()
+        .map_err(|error| format!("discovery failed: {error}"))?
         .ok_or_else(|| "this call does not come from a terminal sessions_list shows".to_owned())?;
-    key_session(terminals, interpreter, caller, claimed)
+    key_session(terminals, interpreter, &caller, claimed)
 }
 
 pub(super) fn adopt_recipient(

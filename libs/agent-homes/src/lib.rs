@@ -9,8 +9,10 @@ use qol_config::config_dir;
 pub const REGISTRY_FILE_NAME: &str = "agents.toml";
 
 const CLAUDE_SESSION_MARKER: &str = "CLAUDECODE";
-const CLAUDE_SESSION_ENV: [&str; 11] = [
+pub const CLAUDE_JOB_DIR_ENV: &str = "CLAUDE_JOB_DIR";
+const CLAUDE_SESSION_ENV: [&str; 12] = [
     CLAUDE_SESSION_MARKER,
+    CLAUDE_JOB_DIR_ENV,
     "CLAUDE_EFFORT",
     "CLAUDE_PID",
     "CLAUDE_CODE_AGENT",
@@ -494,6 +496,7 @@ mod tests {
             ("CLAUDE_CODE_SESSION_ATTENDED", true),
             ("CLAUDE_CODE_AGENT", true),
             ("CLAUDE_CODE_EXECPATH", true),
+            ("CLAUDE_JOB_DIR", true),
             ("CLAUDE_CODE_OAUTH_TOKEN", false),
             ("CLAUDE_CODE_USE_BEDROCK", false),
             ("CLAUDE_CODE_USE_VERTEX", false),

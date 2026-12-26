@@ -35,6 +35,15 @@ pub(super) struct SystemClaudeEnvironment {
 
 impl SystemClaudeEnvironment {
     fn located_record(&self, pid: i32) -> Option<(PathBuf, ClaudeSessionRecord)> {
+        let (home, record) = self.own_record(pid)?;
+        if record.parked_job_id.is_none() {
+            return Some((home, record));
+        }
+        let shown = shown_record(live_records(&home), record);
+        Some((home, shown))
+    }
+
+    fn own_record(&self, pid: i32) -> Option<(PathBuf, ClaudeSessionRecord)> {
         let current = Registry::load().current(Harness::Claude).path;
         if let Some(record) = read_record(&current, pid) {
             return Some((current, record));
@@ -121,9 +130,44 @@ pub(super) fn custom_config_dir(home: &Path) -> Option<PathBuf> {
     (builtin.as_deref() != Some(home)).then(|| home.to_path_buf())
 }
 
+pub(super) fn client_showing_job(job_dir: &Path) -> Option<i32> {
+    let job = job_dir.file_name()?.to_str()?;
+    client_of_job(&live_records(job_dir.parent()?.parent()?), job)
+}
+
+fn client_of_job(records: &[(i32, ClaudeSessionRecord)], job: &str) -> Option<i32> {
+    records
+        .iter()
+        .find(|(_, record)| record.job_id.as_deref() == Some(job))?;
+    records
+        .iter()
+        .filter(|(_, record)| record.parked_job_id.as_deref() == Some(job))
+        .map(|(pid, _)| *pid)
+        .min()
+}
+
+fn shown_record(
+    records: Vec<(i32, ClaudeSessionRecord)>,
+    record: ClaudeSessionRecord,
+) -> ClaudeSessionRecord {
+    records
+        .into_iter()
+        .map(|(_, candidate)| candidate)
+        .find(|candidate| candidate.job_id.is_some() && candidate.job_id == record.parked_job_id)
+        .unwrap_or(record)
+}
+
 pub(super) fn open_session_ids(home: &Path) -> HashSet<String> {
+    live_records(home)
+        .into_iter()
+        .map(|(_, record)| record.session_id)
+        .filter(|session_id| !session_id.is_empty())
+        .collect()
+}
+
+fn live_records(home: &Path) -> Vec<(i32, ClaudeSessionRecord)> {
     let Ok(entries) = fs::read_dir(home.join("sessions")) else {
-        return HashSet::new();
+        return Vec::new();
     };
     entries
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -133,10 +177,8 @@ pub(super) fn open_session_ids(home: &Path) -> HashSet<String> {
         })
         .filter_map(|path| path.file_stem()?.to_str()?.parse::<i32>().ok())
         .filter(|pid| *pid > 0)
-        .filter_map(|pid| Some((pid.unsigned_abs(), read_record(home, pid)?)))
-        .filter(|(pid, record)| record.held_by(*pid))
-        .map(|(_, record)| record.session_id)
-        .filter(|session_id| !session_id.is_empty())
+        .filter_map(|pid| Some((pid, read_record(home, pid)?)))
+        .filter(|(pid, record)| record.held_by(pid.unsigned_abs()))
         .collect()
 }
 
@@ -156,6 +198,10 @@ struct ClaudeSessionRecord {
     status: Option<String>,
     #[serde(rename = "procStart", default)]
     process_start: Option<String>,
+    #[serde(rename = "jobId", default)]
+    job_id: Option<String>,
+    #[serde(rename = "parkedJobId", default)]
+    parked_job_id: Option<String>,
 }
 
 impl ClaudeSessionRecord {
@@ -245,6 +291,36 @@ mod tests {
             std::fs::write(sessions.join("7.json"), record).unwrap();
             let busy = read_record(home.path(), 7).is_some_and(|record| record.busy());
             assert_eq!(busy, expected, "{record}");
+        }
+    }
+
+    #[test]
+    fn a_background_chat_is_shown_by_the_window_that_parked_it() {
+        let parse = |text: &str| serde_json::from_str::<ClaudeSessionRecord>(text).unwrap();
+        let chat = r#"{"sessionId":"chat","cwd":"/w","jobId":"j1","status":"busy"}"#;
+        let window = r#"{"sessionId":"window","cwd":"/w","parkedJobId":"j1","status":"shell"}"#;
+        let other = r#"{"sessionId":"other","cwd":"/w","parkedJobId":"j2"}"#;
+        let plain = r#"{"sessionId":"plain","cwd":"/w"}"#;
+        let cases = [
+            (vec![(9, chat), (7, window)], window, Some(7), "chat"),
+            (
+                vec![(9, chat), (8, window), (7, window)],
+                window,
+                Some(7),
+                "chat",
+            ),
+            (vec![(9, chat), (7, other)], other, None, "other"),
+            (vec![(9, chat), (7, plain)], plain, None, "plain"),
+            (vec![(7, window)], window, None, "window"),
+        ];
+        for (records, own, client, shown) in cases {
+            let records = records
+                .into_iter()
+                .map(|(pid, text)| (pid, parse(text)))
+                .collect::<Vec<_>>();
+            assert_eq!(client_of_job(&records, "j1"), client, "{own}");
+            let record = shown_record(records, parse(own));
+            assert_eq!(record.session_id, shown, "{own}");
         }
     }
 

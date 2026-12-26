@@ -63,6 +63,11 @@ impl CliSessionStrategy for ClaudeStrategy {
             .any(|process| process == "claude")
     }
 
+    fn calling_client(&self) -> Option<i32> {
+        let job_dir = std::env::var_os(qol_agent_homes::CLAUDE_JOB_DIR_ENV)?;
+        environment::client_showing_job(std::path::Path::new(&job_dir))
+    }
+
     fn describe(&self, session: &SessionFacts) -> CliSessionDescriptor {
         let metadata = self.metadata.resolve(session);
         CliSessionDescriptor {
