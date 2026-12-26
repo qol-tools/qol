@@ -24,6 +24,7 @@ use qol_gpui::settings_panel::{
     EscapeStep, Intent, SettingsDestination, SettingsGroupHeader, SettingsRow, SettingsValueTone,
 };
 use qol_gpui::text_edit::{self, TextField};
+use qol_gpui::Word;
 use qol_peers::admin::{Request, Response};
 use qol_peers::enrollment::ExportedInvitation;
 use qol_peers::PeerId;
@@ -711,7 +712,7 @@ impl CustomSettingsBreadcrumbs for LinkedDevicesView {
     fn settings_hints(&self) -> Option<CustomHints> {
         if !matches!(self.editing, Editing::None) {
             return Some(CustomHints {
-                left: vec![words::confirm(), SettingsHint::new(Key::TYPE, "edit")],
+                left: vec![words::confirm(), SettingsHint::new(Key::TYPE, Word::EDIT)],
                 right: vec![words::cancel()],
             });
         }
@@ -726,7 +727,7 @@ impl CustomSettingsBreadcrumbs for LinkedDevicesView {
         {
             left.push(SettingsHint::new(Key::BACKSPACE, *verb));
         }
-        left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+        left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
         Some(CustomHints {
             left,
             right: Vec::new(),

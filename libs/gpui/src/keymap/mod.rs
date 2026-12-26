@@ -1,3 +1,4 @@
+use crate::word::Word;
 use std::collections::BTreeMap;
 
 use gpui::{div, Div, Keystroke, ParentElement, Styled};
@@ -7,13 +8,13 @@ use crate::key::Key;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hint {
-    pub label: &'static str,
+    pub label: Word,
     pub priority: u8,
     pub pinned: bool,
 }
 
 impl Hint {
-    pub const fn new(label: &'static str, priority: u8) -> Self {
+    pub const fn new(label: Word, priority: u8) -> Self {
         Self {
             label,
             priority,
@@ -21,7 +22,7 @@ impl Hint {
         }
     }
 
-    pub const fn pinned(label: &'static str) -> Self {
+    pub const fn pinned(label: Word) -> Self {
         Self {
             label,
             priority: 0,

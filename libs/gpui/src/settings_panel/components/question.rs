@@ -1,3 +1,4 @@
+use crate::word::{HintLabel, Word};
 use gpui::prelude::*;
 use gpui::{div, px, App, ClickEvent, Div, SharedString, Window};
 
@@ -19,7 +20,7 @@ pub struct SettingsAnswer<A> {
     pub action: A,
     pub label: SharedString,
     pub detail: SharedString,
-    pub verb: SharedString,
+    pub verb: HintLabel,
     pub tone: HintTone,
     pub busy_detail: SharedString,
     pub busy_hint: SharedString,
@@ -30,7 +31,7 @@ impl<A> SettingsAnswer<A> {
         action: A,
         label: impl Into<SharedString>,
         detail: impl Into<SharedString>,
-        verb: impl Into<SharedString>,
+        verb: impl Into<HintLabel>,
     ) -> Self {
         let verb = verb.into();
         Self {
@@ -38,7 +39,7 @@ impl<A> SettingsAnswer<A> {
             label: label.into(),
             detail: detail.into(),
             busy_detail: SharedString::default(),
-            busy_hint: verb.clone(),
+            busy_hint: verb.clone().into(),
             verb,
             tone: HintTone::Plain,
         }
@@ -135,7 +136,7 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
             fill,
             format!("Fill in the {field}"),
             format!("Goes back to the {field} field."),
-            "fill in",
+            Word::FILL_IN,
         ))
         .answer(discard_answer(discard, name, item))
     }
@@ -211,11 +212,11 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
             left.push(SettingsHint::new(Key::ENTER, answer.verb.clone()).tone(answer.tone));
         }
         if self.answers.len() > 1 {
-            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+            left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
         }
         CustomHints {
             left,
-            right: vec![SettingsHint::new(Key::ESC, "back")],
+            right: vec![SettingsHint::new(Key::ESC, Word::BACK)],
         }
     }
 
@@ -278,7 +279,7 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
         let end = if running {
             settings_value_group()
                 .child(settings_action_spinner((id, index), kit).size(px(SPINNER_SIZE)))
-        } else if self.busy.is_some() || answer.label.eq_ignore_ascii_case(&answer.verb) {
+        } else if self.busy.is_some() || answer.label.eq_ignore_ascii_case(answer.verb.text()) {
             settings_value_group()
         } else {
             settings_value_group().child(settings_tag(
@@ -333,6 +334,7 @@ mod tests {
     use super::{answer_tag_tone, sentence, QuestionKey, SettingsAnswer, SettingsQuestion};
     use crate::key::Key;
     use crate::settings_panel::components::{HintTone, SettingsValueTone};
+    use crate::word::Word;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Answer {
@@ -346,14 +348,14 @@ mod tests {
                 Answer::Keep,
                 "Keep the installed version",
                 "Nothing is installed.",
-                "keep",
+                Word::KEEP,
             ))
             .answer(
                 SettingsAnswer::new(
                     Answer::Restart,
                     "Restart on #631's build",
                     "qol-tray restarts.",
-                    "restart",
+                    Word::RESTART,
                 )
                 .tone(HintTone::Discard)
                 .busy(
@@ -443,9 +445,9 @@ mod tests {
         );
         assert_eq!(question.selected(), Some(1));
         assert_eq!(question.answers[0].label, "Fill in the name");
-        assert_eq!(question.answers[0].verb, "fill in");
+        assert_eq!(question.answers[0].verb, Word::FILL_IN.into());
         assert_eq!(question.answers[0].tone, HintTone::Plain);
-        assert_eq!(question.answers[1].verb, "discard");
+        assert_eq!(question.answers[1].verb, Word::DISCARD.into());
     }
 
     #[test]

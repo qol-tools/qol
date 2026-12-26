@@ -8,7 +8,9 @@ use gpui::{
 use qol_gpui::kit::{Chip, NoticeTone};
 use qol_gpui::text::{cased, TextStyled};
 use qol_gpui::theme::TextStyle;
+use qol_gpui::HintLabel;
 use qol_gpui::Key;
+use qol_gpui::Word;
 
 use crate::core::{
     self, Disposal, Guards, InstalledApp, ManagedPackage, PackageIndex, PackageStatus,
@@ -46,15 +48,15 @@ fn continue_or_quit_hint(cx: &mut Context<RemoveAppView>) -> gpui::Div {
         .text(TextStyle::Hint)
         .children(hint_buttons(
             &[
-                (Key::ENTER, "continue", Command::Continue),
-                (Key::ESC, "quit", Command::Quit),
+                (Key::ENTER, Word::CONTINUE.into(), Command::Continue),
+                (Key::ESC, Word::CLOSE.into(), Command::Quit),
             ],
             cx,
         ))
 }
 
 fn hint_buttons(
-    hints: &[(Key, &str, Command)],
+    hints: &[(Key, HintLabel, Command)],
     cx: &mut Context<RemoveAppView>,
 ) -> Vec<gpui::Stateful<gpui::Div>> {
     let kit = qol_gpui::kit::kit();
@@ -66,7 +68,7 @@ fn hint_buttons(
             kit.hint_button(
                 ("qol-removeapp-hint", index),
                 *key,
-                label.to_string(),
+                label.clone(),
                 cx.listener(move |this, _, _, cx| this.run(command, cx)),
             )
         })
@@ -540,8 +542,8 @@ impl RemoveAppView {
             ))
             .child(footer(
                 &[
-                    (Key::ENTER, "select", Command::Select),
-                    (REMOVE_KEY, "remove", Command::Select),
+                    (Key::ENTER, Word::SELECT.into(), Command::Select),
+                    (REMOVE_KEY, Word::REMOVE.into(), Command::Select),
                 ],
                 Some(counter),
                 cx,
@@ -686,40 +688,35 @@ impl RemoveAppView {
             (None, Disposal::Trash) => ("Move to Trash".to_string(), kit.palette.success),
             (None, Disposal::Delete) => ("Delete permanently".to_string(), kit.palette.danger),
         };
-        let mut hints: Vec<(Key, &str, Command)> = Vec::new();
+        let mut hints: Vec<(Key, HintLabel, Command)> = Vec::new();
         if let Some(g) = &self.guards {
             if g.running {
-                hints.push((Key::letter('q'), "quit app", Command::QuitApp));
+                hints.push((Key::letter('q'), Word::QUIT_APP.into(), Command::QuitApp));
             }
             if !g.running {
                 if let PackageStatus::Managed(package) = &g.package {
                     let label = match package.manager() {
-                        crate::core::PackageManager::Homebrew => "uninstall with Homebrew",
-                        crate::core::PackageManager::Apt => "uninstall",
-                        crate::core::PackageManager::Flatpak => "uninstall with Flatpak",
-                        crate::core::PackageManager::Windows => "uninstall with Windows",
-                        crate::core::PackageManager::MicrosoftStore => {
-                            "uninstall with Microsoft Store"
-                        }
+                        crate::core::PackageManager::Apt => Word::UNINSTALL.into(),
+                        manager => Word::UNINSTALL.with(manager.label()),
                     };
                     hints.push((Key::ENTER, label, Command::Primary));
                 }
             }
         }
         if primary_action(self.guards.as_ref()) == PrimaryAction::Remove {
-            hints.push((Key::ENTER, "confirm", Command::Primary));
+            hints.push((Key::ENTER, Word::CONFIRM.into(), Command::Primary));
             hints.push((
                 Key::letter('d'),
-                "switch trash or delete",
+                Word::TRASH_OR_DELETE.into(),
                 Command::ToggleDisposal,
             ));
         }
         hints.push((
             Key::letter('t'),
-            "move to Trash anyway",
+            Word::TRASH_ANYWAY.into(),
             Command::TrashAnyway,
         ));
-        hints.push((Key::ESC, "back", Command::Back));
+        hints.push((Key::ESC, Word::BACK.into(), Command::Back));
         div()
             .flex()
             .flex_col()
@@ -814,7 +811,11 @@ impl RemoveAppView {
                     )),
             )
             .when(closable, |body| {
-                body.child(footer(&[(Key::ESC, "close", Command::Quit)], None, cx))
+                body.child(footer(
+                    &[(Key::ESC, Word::CLOSE.into(), Command::Quit)],
+                    None,
+                    cx,
+                ))
             })
             .into_any_element()
     }
@@ -1078,7 +1079,7 @@ fn section_header(title: &str) -> impl IntoElement {
 }
 
 fn footer(
-    hints: &[(Key, &str, Command)],
+    hints: &[(Key, HintLabel, Command)],
     counter: Option<String>,
     cx: &mut Context<RemoveAppView>,
 ) -> impl IntoElement {

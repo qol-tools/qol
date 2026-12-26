@@ -1,3 +1,4 @@
+use crate::word::HintLabel;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -364,7 +365,7 @@ impl SettingsPanelView {
         cx.notify();
     }
 
-    pub(super) fn finder_enter_hint(&self) -> Option<String> {
+    pub(super) fn finder_enter_hint(&self) -> Option<HintLabel> {
         let finder = self.finder()?;
         let Some(slot) = self.level().selected.checked_sub(1) else {
             if finder.pending {
@@ -374,7 +375,7 @@ impl SettingsPanelView {
                 .actions()
                 .into_iter()
                 .next()
-                .map(|action| action.label.to_lowercase());
+                .map(|action| HintLabel::from_plugin(&action.label));
         };
         let origin_row = self.level().origin_row?;
         let RowControl::List {
@@ -392,7 +393,7 @@ impl SettingsPanelView {
         }
         let action = primary_list_item_action(actions, item)?;
         let Some(field) = action.open.as_deref() else {
-            return Some(action.label.to_lowercase());
+            return Some(HintLabel::from_plugin(&action.label));
         };
         let target = self
             .root()
@@ -400,7 +401,7 @@ impl SettingsPanelView {
             .iter()
             .find(|row| row.id == field)
             .map(|row| row.label.to_lowercase())?;
-        Some(format!("{} in {target}", action.label.to_lowercase()))
+        Some(HintLabel::from_plugin(&action.label).within(&target))
     }
 
     pub(super) fn finder_body(&self) -> Option<FinderBody> {
@@ -1549,6 +1550,7 @@ mod tests {
     use crate::settings_panel::components::ChoiceArt;
     use crate::settings_panel::number_slider::numbers::slider_value_from_fraction;
     use crate::settings_panel::view::card_slider::range_percent;
+    use crate::word::Word;
     use qol_config::contract::RowActionSpec;
 
     #[test]
@@ -2058,9 +2060,9 @@ mod tests {
     #[test]
     fn card_enter_hints_open_list_cards_and_run_item_cards() {
         let (_, list) = list_card_fixture();
-        assert_eq!(super::super::card_enter_hint(&list), Some("open"));
+        assert_eq!(super::super::card_enter_hint(&list), Some(Word::OPEN));
         let (_, item) = item_card_fixture();
-        assert_eq!(super::super::card_enter_hint(&item), Some("run"));
+        assert_eq!(super::super::card_enter_hint(&item), Some(Word::RUN));
         let (_, mut pad) = pad_card(Some("input_test"), "Pro Controller", &[]);
         pad.selected = pad.rows.len() - 1;
         assert_eq!(

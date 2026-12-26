@@ -1,3 +1,4 @@
+use crate::word::Word;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -41,10 +42,10 @@ pub(super) enum InlineBehavior {
 }
 
 impl InlineBehavior {
-    pub(super) fn hint(self) -> Option<&'static str> {
+    pub(super) fn hint(self) -> Option<Word> {
         match self {
-            Self::Open | Self::Feature(_) => Some("open"),
-            Self::Toggle(_) => Some("flip"),
+            Self::Open | Self::Feature(_) => Some(Word::OPEN),
+            Self::Toggle(_) => Some(Word::FLIP),
             Self::ReadOnly => None,
         }
     }
@@ -506,7 +507,7 @@ impl SettingsPanelView {
         Some((item, inline_behavior(&self.root().rows, row_index, item)))
     }
 
-    pub(super) fn inline_enter_hint(&self, row_index: usize) -> Option<&'static str> {
+    pub(super) fn inline_enter_hint(&self, row_index: usize) -> Option<Word> {
         let (_, behavior) = self.selected_inline_item(row_index)?;
         behavior.hint()
     }
@@ -557,7 +558,7 @@ impl SettingsPanelView {
         Some((origin_row, item, behavior))
     }
 
-    pub(super) fn card_toggle_hint(&self) -> Option<&'static str> {
+    pub(super) fn card_toggle_hint(&self) -> Option<Word> {
         let (_, item, behavior) = self.selected_card_toggle()?;
         if item.pending {
             return None;
@@ -1025,6 +1026,7 @@ mod tests {
         row_is_selectable, toggle_question, InlineBehavior,
     };
     use super::{Row, RowControl, RowSection};
+    use crate::word::Word;
     use qol_config::contract::{
         resolve_row_toggle, RowControlKind, RowControlSpec, RowToggleConfirmSpec, RowToggleSpec,
     };
@@ -1134,7 +1136,7 @@ mod tests {
         });
         let behavior = inline_behavior(&[row], 0, &item("a"));
         assert_eq!(behavior, InlineBehavior::Feature(false));
-        assert_eq!(behavior.hint(), Some("open"));
+        assert_eq!(behavior.hint(), Some(Word::OPEN));
     }
 
     fn apps_rows() -> Vec<Row> {
@@ -1186,7 +1188,7 @@ mod tests {
             let (item, behavior) = card_toggle_item(&rows, apps, slot).expect("app row");
             assert_eq!(item.id, id);
             assert_eq!(behavior, InlineBehavior::Toggle(on));
-            assert_eq!(behavior.hint(), Some("flip"));
+            assert_eq!(behavior.hint(), Some(Word::FLIP));
         }
         assert!(card_toggle_item(&rows, apps, 2).is_none());
         assert!(card_toggle_item(&rows, apps + 100, 0).is_none());
@@ -1278,7 +1280,7 @@ mod tests {
         items.push(item("a"));
         let (_, behavior) = card_toggle_item(&[row], 0, 0).expect("row");
         assert_eq!(behavior, InlineBehavior::Feature(false));
-        assert_eq!(behavior.hint(), Some("open"));
+        assert_eq!(behavior.hint(), Some(Word::OPEN));
         assert_ne!(behavior, InlineBehavior::Toggle(false));
     }
 

@@ -1,3 +1,4 @@
+use qol_gpui::Word;
 use std::collections::BTreeMap;
 
 use qol_gpui::keymap::{Binding, Command, Hint, Keymap};
@@ -114,7 +115,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::CommitText),
         keys: &["Enter"],
         shown: None,
-        hint: Some(Hint::new("done", 3)),
+        hint: Some(Hint::new(Word::DONE, 3)),
         when: typing,
     },
     Binding {
@@ -122,7 +123,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: None,
         keys: &[],
         shown: Some(Key::ENTER.shift()),
-        hint: Some(Hint::new("new line", 2)),
+        hint: Some(Hint::new(Word::NEW_LINE, 2)),
         when: writing,
     },
     Binding {
@@ -130,7 +131,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::CancelText),
         keys: &["Escape"],
         shown: None,
-        hint: Some(Hint::pinned("cancel")),
+        hint: Some(Hint::pinned(Word::CANCEL)),
         when: typing,
     },
     Binding {
@@ -138,7 +139,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Activate),
         keys: &["Enter", "Space"],
         shown: None,
-        hint: Some(Hint::new("activate", 3)),
+        hint: Some(Hint::new(Word::ACTIVATE, 3)),
         when: idle,
     },
     Binding {
@@ -146,7 +147,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::MovePrevious),
         keys: &["Left", "Up"],
         shown: Some(Key::LEFT_RIGHT),
-        hint: Some(Hint::new("move", 2)),
+        hint: Some(Hint::new(Word::MOVE, 2)),
         when: idle,
     },
     Binding {
@@ -162,7 +163,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Tool(EditorTool::Select)),
         keys: &["S"],
         shown: None,
-        hint: Some(Hint::new("select", 2)),
+        hint: Some(Hint::new(Word::SELECT, 2)),
         when: idle,
     },
     Binding {
@@ -170,7 +171,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Tool(EditorTool::Pen)),
         keys: &["D"],
         shown: None,
-        hint: Some(Hint::new("draw", 2)),
+        hint: Some(Hint::new(Word::DRAW, 2)),
         when: idle,
     },
     Binding {
@@ -178,7 +179,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Tool(EditorTool::Text)),
         keys: &["T"],
         shown: None,
-        hint: Some(Hint::new("text", 2)),
+        hint: Some(Hint::new(Word::TEXT, 2)),
         when: idle,
     },
     Binding {
@@ -186,7 +187,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Hue),
         keys: &["H"],
         shown: None,
-        hint: Some(Hint::new("hue", 2)),
+        hint: Some(Hint::new(Word::HUE, 2)),
         when: idle,
     },
     Binding {
@@ -194,7 +195,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Smaller),
         keys: &["["],
         shown: None,
-        hint: Some(Hint::new("smaller", 2)),
+        hint: Some(Hint::new(Word::SMALLER, 2)),
         when: idle,
     },
     Binding {
@@ -202,7 +203,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Larger),
         keys: &["]"],
         shown: None,
-        hint: Some(Hint::new("larger", 2)),
+        hint: Some(Hint::new(Word::LARGER, 2)),
         when: idle,
     },
     Binding {
@@ -210,7 +211,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: None,
         keys: &[],
         shown: Some(Key::SHIFT),
-        hint: Some(Hint::new("line", 0)),
+        hint: Some(Hint::new(Word::LINE, 0)),
         when: drawing,
     },
     Binding {
@@ -218,7 +219,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: None,
         keys: &[],
         shown: Some(Key::DRAG),
-        hint: Some(Hint::new("move", 3)),
+        hint: Some(Hint::new(Word::MOVE, 3)),
         when: holding_object,
     },
     Binding {
@@ -226,7 +227,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::DeleteObject),
         keys: &["Delete", "Backspace"],
         shown: None,
-        hint: Some(Hint::new("delete", 3)),
+        hint: Some(Hint::new(Word::REMOVE, 3)),
         when: holding_object,
     },
     Binding {
@@ -234,7 +235,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::History(HistoryAction::Undo)),
         keys: &["U", "Secondary+Z"],
         shown: None,
-        hint: Some(Hint::new("undo", 1)),
+        hint: Some(Hint::new(Word::UNDO, 1)),
         when: idle,
     },
     Binding {
@@ -250,7 +251,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Copy(ShotAction::Copy)),
         keys: &["Secondary+C", "C"],
         shown: None,
-        hint: Some(Hint::new("copy", 1)),
+        hint: Some(Hint::new(Word::COPY, 1)),
         when: idle,
     },
     Binding {
@@ -258,7 +259,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Copy(ShotAction::CopyPath)),
         keys: &["Secondary+Shift+C", "P"],
         shown: None,
-        hint: Some(Hint::new("copy path", 0)),
+        hint: Some(Hint::new(Word::COPY_PATH, 0)),
         when: idle,
     },
     Binding {
@@ -266,7 +267,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Save),
         keys: &["Secondary+S"],
         shown: None,
-        hint: Some(Hint::new("save", 1)),
+        hint: Some(Hint::new(Word::SAVE, 1)),
         when: idle,
     },
     Binding {
@@ -274,7 +275,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Pin),
         keys: &["I"],
         shown: None,
-        hint: Some(Hint::new("pin", 1)),
+        hint: Some(Hint::new(Word::PIN, 1)),
         when: idle,
     },
     Binding {
@@ -282,7 +283,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Deselect),
         keys: &["Escape"],
         shown: None,
-        hint: Some(Hint::pinned("deselect")),
+        hint: Some(Hint::pinned(Word::BACK)),
         when: holding_object,
     },
     Binding {
@@ -290,7 +291,7 @@ pub(super) const EDITOR_KEYS: &[Binding<EditorCommand, EditorMode>] = &[
         action: Some(EditorCommand::Close),
         keys: &["Escape"],
         shown: None,
-        hint: Some(Hint::pinned("close")),
+        hint: Some(Hint::pinned(Word::CLOSE)),
         when: free,
     },
 ];

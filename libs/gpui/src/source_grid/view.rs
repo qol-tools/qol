@@ -1,3 +1,4 @@
+use crate::word::Word;
 use std::sync::Arc;
 
 use gpui::prelude::*;
@@ -461,15 +462,15 @@ impl SourceGrid {
                         )
                     }),
             )
-            .when(!compact, |bar| bar.child(kit.hint(Key::ARROWS, "move")))
+            .when(!compact, |bar| bar.child(kit.hint(Key::ARROWS, Word::MOVE)))
             .when(self.groups.len() > 1 && !compact, |bar| {
-                bar.child(kit.hint(Key::TAB, "switch"))
+                bar.child(kit.hint(Key::TAB, Word::SWITCH))
             })
             .child(
                 kit.hint_button(
                     "qol-source-grid-cancel",
                     Key::ESC,
-                    "cancel",
+                    Word::CANCEL,
                     cx.listener(|this, _, _, cx| this.cancel(cx)),
                 )
                 .debug_selector(|| "qol-source-grid-cancel".to_owned()),
@@ -478,7 +479,7 @@ impl SourceGrid {
                 kit.hint_button(
                     "qol-source-grid-share",
                     Key::ENTER,
-                    "share",
+                    Word::SHARE,
                     cx.listener(|this, _, _, cx| this.choose(cx)),
                 )
                 .debug_selector(|| "qol-source-grid-share".to_owned())

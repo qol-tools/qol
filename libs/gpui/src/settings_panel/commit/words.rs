@@ -1,31 +1,26 @@
 use crate::key::Key;
 use crate::settings_panel::components::SettingsHint;
+use crate::word::Word;
 
 use super::settle::SETTLE_AFTER;
 
-pub const CONFIRM: &str = "save";
-pub const CANCEL: &str = "cancel";
-pub const PUT_BACK: &str = "put back";
-pub const TYPED_DONE: &str = "done";
-pub const USE_PICKS: &str = "use";
+pub const CONFIRM: Word = Word::SAVE;
+pub const TYPED_DONE: Word = Word::DONE;
+pub const USE_PICKS: Word = Word::USE;
 
 pub const SAVE_QUESTION_TITLE: &str = "save changes";
 pub const SAVE_ANSWER: &str = "Save changes";
-pub const SAVE_VERB: &str = "save";
+pub const SAVE_VERB: Word = Word::SAVE;
 pub const SAVING_HINT: &str = "saving";
 pub const DISCARD_ANSWER: &str = "Discard changes";
-pub const DISCARD_VERB: &str = "discard";
+pub const DISCARD_VERB: Word = Word::DISCARD;
 
 pub fn confirm() -> SettingsHint {
     SettingsHint::new(Key::ENTER, CONFIRM)
 }
 
 pub fn cancel() -> SettingsHint {
-    SettingsHint::new(Key::ESC, CANCEL)
-}
-
-pub fn put_back() -> SettingsHint {
-    SettingsHint::new(Key::ESC, PUT_BACK)
+    SettingsHint::new(Key::ESC, Word::CANCEL)
 }
 
 pub fn saving() -> SettingsHint {
@@ -60,9 +55,8 @@ impl Writing {
 #[cfg(test)]
 mod tests {
     use super::{
-        cancel, confirm, put_back, saving, settling, Writing, CANCEL, CONFIRM, DISCARD_ANSWER,
-        DISCARD_VERB, PUT_BACK, SAVE_ANSWER, SAVE_QUESTION_TITLE, SAVE_VERB, SAVING_HINT,
-        TYPED_DONE, USE_PICKS,
+        cancel, confirm, saving, settling, Writing, CONFIRM, DISCARD_ANSWER, DISCARD_VERB,
+        SAVE_ANSWER, SAVE_QUESTION_TITLE, SAVE_VERB, SAVING_HINT, TYPED_DONE, USE_PICKS,
     };
     use crate::key::Key;
 
@@ -71,17 +65,15 @@ mod tests {
     #[test]
     fn no_word_the_module_owns_says_apply() {
         let owned = [
-            CONFIRM,
-            CANCEL,
-            PUT_BACK,
-            TYPED_DONE,
-            USE_PICKS,
+            CONFIRM.text(),
+            TYPED_DONE.text(),
+            USE_PICKS.text(),
             SAVE_QUESTION_TITLE,
             SAVE_ANSWER,
-            SAVE_VERB,
+            SAVE_VERB.text(),
             SAVING_HINT,
             DISCARD_ANSWER,
-            DISCARD_VERB,
+            DISCARD_VERB.text(),
             Writing::Arrangement.label(),
             Writing::Resolution.label(),
             Writing::Primary.label(),
@@ -116,14 +108,11 @@ mod tests {
     }
 
     #[test]
-    fn the_settle_names_its_three_seconds_and_escape_puts_back() {
+    fn the_settle_names_its_three_seconds() {
         let settling = settling();
         assert!(settling.busy);
         assert_eq!(settling.key, None);
         assert_eq!(settling.label.to_string(), "writes in 3 s");
-        let put_back = put_back();
-        assert_eq!(put_back.key, Some(Key::ESC));
-        assert_eq!(put_back.label.to_string(), "put back");
     }
 
     #[test]

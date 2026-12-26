@@ -14,7 +14,9 @@ use qol_gpui::theme::{
     Ground, StatusTone, TextStyle, LINE, RADIUS_CARD, SHADE_PICTURE, SPACE_CELL, SPACE_INSET,
     SPACE_PAD, SPACE_STACK, SPACE_TIGHT,
 };
+use qol_gpui::HintLabel;
 use qol_gpui::Key;
+use qol_gpui::Word;
 use qol_plugin_api::launcher_flows::{Badge, FlowEnter, Tone};
 
 use super::about::{BAND_INSET, HEAD_HEIGHT, HEAD_TILE, LINE_BLOCK};
@@ -380,7 +382,7 @@ fn key_line(entry: &FlowEntry, has_row: bool, status: Option<&Badge>) -> Div {
         .text_color(rgb(ground.soft))
         .when(has_row, |line| {
             line.child(kit.hint(Key::ENTER, enter_label(entry)))
-                .child(kit.hint(Key::SPACE, "Preview"))
+                .child(kit.hint(Key::SPACE, Word::PREVIEW))
         })
         .children(status.map(|status| {
             div()
@@ -399,7 +401,7 @@ fn sheet(row: &FlowRow, entry: &FlowEntry, detail: Detail, window: &mut Window) 
         .text(TextStyle::Hint)
         .text_color(rgb(kit.grounds.menu.soft))
         .child(kit.hint(Key::ENTER, sheet_enter_label(entry)))
-        .child(kit.hint(Key::ESC, "close"));
+        .child(kit.hint(Key::ESC, Word::BACK));
     let (frame, _) = clip::frame(
         Frame {
             body: body_of(row, true, detail),
@@ -423,24 +425,24 @@ fn sheet(row: &FlowRow, entry: &FlowEntry, detail: Detail, window: &mut Window) 
         .child(frame.top(px(FRAME_TOP)))
 }
 
-fn enter_label(entry: &FlowEntry) -> String {
+fn enter_label(entry: &FlowEntry) -> HintLabel {
     match &entry.enter {
-        FlowEnter::Copy => "Copy".to_string(),
-        FlowEnter::Paste => "Paste".to_string(),
-        FlowEnter::Detail => "Open".to_string(),
+        FlowEnter::Copy => Word::COPY.into(),
+        FlowEnter::Paste => Word::PASTE.into(),
+        FlowEnter::Detail => Word::OPEN.into(),
         FlowEnter::Action(id) => entry
             .row_actions
             .iter()
             .find(|action| &action.action == id)
-            .and_then(|action| action.label.clone())
-            .unwrap_or_else(|| capitalised(id)),
+            .and_then(|action| action.label.as_deref())
+            .map_or_else(|| HintLabel::from_plugin(id), HintLabel::from_plugin),
     }
 }
 
-fn sheet_enter_label(entry: &FlowEntry) -> String {
+fn sheet_enter_label(entry: &FlowEntry) -> HintLabel {
     match &entry.enter {
-        FlowEnter::Copy => "copy all".to_string(),
-        _ => enter_label(entry).to_lowercase(),
+        FlowEnter::Copy => Word::COPY_ALL.into(),
+        _ => enter_label(entry),
     }
 }
 
@@ -564,18 +566,24 @@ mod tests {
 
     #[test]
     fn enter_labels_follow_the_manifest() {
-        assert_eq!(enter_label(&entry(FlowEnter::Copy)), "Copy");
-        assert_eq!(sheet_enter_label(&entry(FlowEnter::Copy)), "copy all");
-        assert_eq!(enter_label(&entry(FlowEnter::Paste)), "Paste");
+        assert_eq!(enter_label(&entry(FlowEnter::Copy)), Word::COPY.into());
+        assert_eq!(
+            sheet_enter_label(&entry(FlowEnter::Copy)),
+            Word::COPY_ALL.into()
+        );
+        assert_eq!(enter_label(&entry(FlowEnter::Paste)), Word::PASTE.into());
         assert_eq!(
             enter_label(&entry(FlowEnter::Action("pin".to_string()))),
-            "Pin"
+            HintLabel::from_plugin("Pin")
         );
         assert_eq!(
             enter_label(&entry(FlowEnter::Action("forget".to_string()))),
-            "Forget"
+            HintLabel::from_plugin("forget")
         );
-        assert_eq!(sheet_enter_label(&entry(FlowEnter::Detail)), "open");
+        assert_eq!(
+            sheet_enter_label(&entry(FlowEnter::Detail)),
+            Word::OPEN.into()
+        );
     }
 
     #[test]

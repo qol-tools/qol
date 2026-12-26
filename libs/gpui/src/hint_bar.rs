@@ -1,3 +1,4 @@
+use crate::word::Word;
 use qol_hotkeys::chord::Cap;
 use qol_theme::{SPACE_GUTTER, SPACE_PAD, SPACE_SNUG, TEXT_KEYCAP, TEXT_MICRO};
 
@@ -10,13 +11,13 @@ const KEYCAP_ADVANCE_PER_CHAR: f32 = 0.62;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HintDescriptor {
     pub key: Key,
-    pub label: &'static str,
+    pub label: Word,
     pub priority: u8,
     pub pinned: bool,
 }
 
 impl HintDescriptor {
-    pub fn new(key: Key, label: &'static str, priority: u8) -> Self {
+    pub fn new(key: Key, label: Word, priority: u8) -> Self {
         Self {
             key,
             label,
@@ -25,7 +26,7 @@ impl HintDescriptor {
         }
     }
 
-    pub fn pinned(key: Key, label: &'static str) -> Self {
+    pub fn pinned(key: Key, label: Word) -> Self {
         Self {
             key,
             label,
@@ -70,7 +71,7 @@ fn estimated_item_width(item: &BarItem) -> f32 {
         BarItem::Hint(descriptor) => {
             estimated_keycap_width(descriptor.key)
                 + SPACE_SNUG
-                + estimated_label_width(descriptor.label)
+                + estimated_label_width(descriptor.label.text())
         }
         BarItem::FixedWidth(width) => *width,
         BarItem::Spacer => 0.0,
@@ -113,13 +114,13 @@ mod tests {
 
     fn launcher_items() -> Vec<BarItem> {
         vec![
-            BarItem::Hint(HintDescriptor::new(Key::ENTER, "open", 2)),
-            BarItem::Hint(HintDescriptor::new(Key::UP_DOWN, "move", 2)),
-            BarItem::Hint(HintDescriptor::new(Key::TAB, "mode", 1)),
+            BarItem::Hint(HintDescriptor::new(Key::ENTER, Word::OPEN, 2)),
+            BarItem::Hint(HintDescriptor::new(Key::UP_DOWN, Word::MOVE, 2)),
+            BarItem::Hint(HintDescriptor::new(Key::TAB, Word::SWITCH, 1)),
             BarItem::FixedWidth(estimated_chip_width("Apps")),
-            BarItem::Hint(HintDescriptor::new(Key::TYPE, "search", 0)),
+            BarItem::Hint(HintDescriptor::new(Key::TYPE, Word::FILTER, 0)),
             BarItem::Spacer,
-            BarItem::Hint(HintDescriptor::pinned(Key::ESC, "dismiss")),
+            BarItem::Hint(HintDescriptor::pinned(Key::ESC, Word::CLOSE)),
         ]
     }
 
@@ -187,8 +188,8 @@ mod tests {
     #[test]
     fn equal_priority_drops_the_later_hint_first() {
         let items = vec![
-            BarItem::Hint(HintDescriptor::new(Key::letter('a'), "x", 1)),
-            BarItem::Hint(HintDescriptor::new(Key::letter('b'), "y", 1)),
+            BarItem::Hint(HintDescriptor::new(Key::letter('a'), Word::ON, 1)),
+            BarItem::Hint(HintDescriptor::new(Key::letter('b'), Word::ON, 1)),
         ];
         let fit = fit_hints(100.0, &items);
         assert_eq!(hint_keys(&fit), [Key::letter('a')]);
@@ -196,7 +197,7 @@ mod tests {
 
     #[test]
     fn the_pinned_hint_is_never_dropped() {
-        let pinned_only = vec![BarItem::Hint(HintDescriptor::pinned(Key::ESC, "dismiss"))];
+        let pinned_only = vec![BarItem::Hint(HintDescriptor::pinned(Key::ESC, Word::CLOSE))];
         assert_eq!(fit_hints(0.0, &pinned_only), pinned_only);
         let fit = fit_hints(1.0, &launcher_items());
         assert_eq!(hint_keys(&fit), [Key::ESC]);
@@ -210,7 +211,7 @@ mod tests {
         let floor = estimated_bar_width(&[
             BarItem::FixedWidth(estimated_chip_width("Apps")),
             BarItem::Spacer,
-            BarItem::Hint(HintDescriptor::pinned(Key::ESC, "dismiss")),
+            BarItem::Hint(HintDescriptor::pinned(Key::ESC, Word::CLOSE)),
         ]);
         for width in [
             floor,

@@ -1,4 +1,5 @@
 use crate::key::Key;
+use crate::word::Word;
 use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, KeyDownEvent};
 
@@ -152,11 +153,11 @@ pub(super) fn multi_select_art(options: &[SelectOption], selected: &[bool]) -> C
     }
 }
 
-pub(super) fn choose_enter_label(multi: bool, highlighted_saved: bool) -> &'static str {
+pub(super) fn choose_enter_label(multi: bool, highlighted_saved: bool) -> Word {
     match (multi, highlighted_saved) {
-        (false, _) => "choose",
-        (true, true) => "untick",
-        (true, false) => "tick",
+        (false, _) => Word::CHOOSE,
+        (true, true) => Word::UNTICK,
+        (true, false) => Word::TICK,
     }
 }
 
@@ -488,6 +489,7 @@ mod tests {
     };
     use crate::settings_panel::components::{ChoiceArt, TileArt};
     use crate::settings_panel::rows::{LiveQuery, RowControl, SelectLive, SelectOption};
+    use crate::word::Word;
 
     fn managed_devices() -> Vec<SelectOption> {
         vec![
@@ -644,9 +646,9 @@ mod tests {
 
     #[test]
     fn choose_enter_label_ticks_or_unticks_a_multi_select() {
-        assert_eq!(choose_enter_label(false, false), "choose");
-        assert_eq!(choose_enter_label(false, true), "choose");
-        assert_eq!(choose_enter_label(true, false), "tick");
-        assert_eq!(choose_enter_label(true, true), "untick");
+        assert_eq!(choose_enter_label(false, false), Word::CHOOSE);
+        assert_eq!(choose_enter_label(false, true), Word::CHOOSE);
+        assert_eq!(choose_enter_label(true, false), Word::TICK);
+        assert_eq!(choose_enter_label(true, true), Word::UNTICK);
     }
 }

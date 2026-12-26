@@ -14,6 +14,7 @@ mod structured_list_editor;
 mod subpages;
 
 use crate::key::Key;
+use crate::word::Word;
 pub(super) use carried::Carried;
 use list_card::{SLIDER_DISPATCH_INTERVAL, SLIDER_HOLD_DURATION};
 use slider_flights::SliderFlights;
@@ -4000,7 +4001,7 @@ impl SettingsPanelView {
     fn render_action_value(&self, index: usize, row: RowGround) -> Div {
         settings_action_word(
             ("settings-action-spinner", index),
-            RUN_VERB,
+            Word::RUN,
             self.action_is_busy(index),
             row,
             self.kit,
@@ -5250,7 +5251,7 @@ impl SettingsPanelView {
         }
     }
 
-    fn enter_hint(&self) -> Option<&'static str> {
+    fn enter_hint(&self) -> Option<Word> {
         if let Some(state) = self.level().display_layout.as_ref() {
             return display_layout_card::enter_hint(self.level().selected, state);
         }
@@ -5266,25 +5267,27 @@ impl SettingsPanelView {
         let row = self.level_rows().get(self.level().selected)?;
         match &row.control {
             RowControl::Page | RowControl::Subpage { .. } | RowControl::PageToggle(_) => {
-                Some("open")
+                Some(Word::OPEN)
             }
-            RowControl::Toggle(_) => Some("flip"),
-            RowControl::Action { .. } if row.variant.as_deref() == Some("toggle") => Some("flip"),
-            RowControl::Action { .. } => Some(RUN_VERB),
-            RowControl::Select { .. } | RowControl::MultiSelect { .. } => Some("choose"),
-            RowControl::Color(_) => Some("pick"),
+            RowControl::Toggle(_) => Some(Word::FLIP),
+            RowControl::Action { .. } if row.variant.as_deref() == Some("toggle") => {
+                Some(Word::FLIP)
+            }
+            RowControl::Action { .. } => Some(Word::RUN),
+            RowControl::Select { .. } | RowControl::MultiSelect { .. } => Some(Word::CHOOSE),
+            RowControl::Color(_) => Some(Word::CHOOSE),
             RowControl::List { actions, .. } if actions.inline => {
                 self.inline_enter_hint(self.level().selected)
             }
             RowControl::List { items, finder, .. } if !items.is_empty() || finder.is_some() => {
-                Some("open")
+                Some(Word::OPEN)
             }
-            RowControl::ObjectArray(_) => Some("edit"),
-            RowControl::DisplayLayout(_) | RowControl::Placement(_) => Some("open"),
+            RowControl::ObjectArray(_) => Some(Word::EDIT),
+            RowControl::DisplayLayout(_) | RowControl::Placement(_) => Some(Word::OPEN),
             RowControl::Number { .. } | RowControl::Text(_) | RowControl::TextList(_) => {
-                Some("edit")
+                Some(Word::EDIT)
             }
-            RowControl::Gamepad { .. } => Some("next"),
+            RowControl::Gamepad { .. } => Some(Word::NEXT),
             RowControl::List { .. }
             | RowControl::Status { .. }
             | RowControl::QrCode { .. }
@@ -5301,30 +5304,30 @@ impl SettingsPanelView {
             if let Some(hints) = self.custom_view().and_then(|custom| custom.hints(cx)) {
                 let mut right = hints.right;
                 if right.is_empty() {
-                    right.push(SettingsHint::new(Key::ESC, "back"));
+                    right.push(SettingsHint::new(Key::ESC, Word::BACK));
                 }
                 return bar.left(hints.left).right(right);
             }
             return bar
-                .left(vec![SettingsHint::new(Key::UP_DOWN, "move")])
-                .right(vec![SettingsHint::new(Key::ESC, "back")]);
+                .left(vec![SettingsHint::new(Key::UP_DOWN, Word::MOVE)])
+                .right(vec![SettingsHint::new(Key::ESC, Word::BACK)]);
         }
         if self.rail_has_key_focus() && !self.filter_open {
             return bar
                 .left(vec![
-                    SettingsHint::new(Key::ENTER, "open"),
-                    SettingsHint::new(Key::UP_DOWN, "move"),
-                    SettingsHint::new(Key::TYPE, "search every plugin"),
-                    SettingsHint::new(FILTER_KEY, "filter"),
+                    SettingsHint::new(Key::ENTER, Word::OPEN),
+                    SettingsHint::new(Key::UP_DOWN, Word::MOVE),
+                    SettingsHint::new(Key::TYPE, Word::SEARCH_PLUGINS),
+                    SettingsHint::new(FILTER_KEY, Word::FILTER),
                 ])
-                .right(vec![SettingsHint::new(Key::ESC, "close")]);
+                .right(vec![SettingsHint::new(Key::ESC, Word::CLOSE)]);
         }
         if self.number_or_text_editing() {
             let mut left = vec![super::commit::words::confirm()];
             if self.selected_number_spec().is_some() {
-                left.push(SettingsHint::new(Key::LEFT_RIGHT, "step"));
+                left.push(SettingsHint::new(Key::LEFT_RIGHT, Word::CHANGE));
             }
-            left.push(SettingsHint::new(Key::TYPE, "edit"));
+            left.push(SettingsHint::new(Key::TYPE, Word::EDIT));
             return bar.left(left).right(vec![super::commit::words::cancel()]);
         }
         if let Some(question) = self.level().question.as_ref().filter(|_| !self.filter_open) {
@@ -5334,7 +5337,7 @@ impl SettingsPanelView {
         if self.level().choose.is_some() && !self.filter_open {
             return bar
                 .left(self.choose_hints())
-                .right(vec![SettingsHint::new(Key::ESC, "back")]);
+                .right(vec![SettingsHint::new(Key::ESC, Word::BACK)]);
         }
         if (self.level().entries.is_some() || self.level().form.is_some()) && !self.filter_open {
             return self.card_hint_bar(bar);
@@ -5344,15 +5347,14 @@ impl SettingsPanelView {
             if let Some(label) = self.finder_enter_hint() {
                 left.push(SettingsHint::new(Key::ENTER, label));
             }
-            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
-            left.push(SettingsHint::new(Key::TYPE, "filter"));
+            left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
+            left.push(SettingsHint::new(Key::TYPE, Word::FILTER));
             if !self.filter_open {
-                left.push(SettingsHint::new(FILTER_KEY, "filter"));
+                left.push(SettingsHint::new(FILTER_KEY, Word::FILTER));
             }
-            let escape = if self.filtering() { "clear" } else { "back" };
             return bar
                 .left(left)
-                .right(vec![SettingsHint::new(Key::ESC, escape)]);
+                .right(vec![SettingsHint::new(Key::ESC, Word::BACK)]);
         }
         if self.stack.len() > 1
             && self.level().live_card
@@ -5361,15 +5363,15 @@ impl SettingsPanelView {
         {
             return bar
                 .left(placement_card::placement_hints())
-                .right(vec![SettingsHint::new(Key::ESC, "back")]);
+                .right(vec![SettingsHint::new(Key::ESC, Word::BACK)]);
         }
         if self.device_list_has_focus() && !self.filter_open {
             let left = vec![
-                SettingsHint::new(Key::RIGHT, "its settings"),
-                SettingsHint::new(Key::UP_DOWN, "devices"),
-                SettingsHint::new(Key::TYPE, "search every plugin"),
+                SettingsHint::new(Key::RIGHT, Word::ITS_SETTINGS),
+                SettingsHint::new(Key::UP_DOWN, Word::DEVICES),
+                SettingsHint::new(Key::TYPE, Word::SEARCH_PLUGINS),
             ];
-            let right = vec![SettingsHint::new(Key::ESC, "close")];
+            let right = vec![SettingsHint::new(Key::ESC, Word::CLOSE)];
             return bar.left(left).right(right);
         }
         let mut left = Vec::new();
@@ -5383,8 +5385,8 @@ impl SettingsPanelView {
             left.push(SettingsHint::new(Key::ENTER, label));
         }
         if self.switch_hint() {
-            left.push(SettingsHint::new(Key::LEFT, "off"));
-            left.push(SettingsHint::new(Key::RIGHT, "on"));
+            left.push(SettingsHint::new(Key::LEFT, Word::OFF));
+            left.push(SettingsHint::new(Key::RIGHT, Word::ON));
         }
         let mut moves = true;
         if let Some(state) = self.level().display_layout.as_ref() {
@@ -5393,32 +5395,32 @@ impl SettingsPanelView {
             moves = display_layout_card::moves_selection(selected, state.editing());
         }
         if self.level().list_card && self.card_list_has_slider() {
-            left.push(SettingsHint::new(Key::LEFT_RIGHT, "adjust"));
+            left.push(SettingsHint::new(Key::LEFT_RIGHT, Word::CHANGE));
         }
         if moves {
-            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+            left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
         }
         if self.filter_open {
-            left.push(SettingsHint::new(Key::TYPE, "filter"));
+            left.push(SettingsHint::new(Key::TYPE, Word::FILTER));
         } else if self.level().active_control.is_none() {
-            left.push(SettingsHint::new(FILTER_KEY, "filter"));
+            left.push(SettingsHint::new(FILTER_KEY, Word::FILTER));
         }
         let mut right = Vec::new();
         if self.inside_a_device() {
-            left.push(SettingsHint::new(Key::LEFT, "devices"));
+            left.push(SettingsHint::new(Key::LEFT, Word::DEVICES));
         } else if self.filter_open {
-            right.push(SettingsHint::new(Key::ESC, "clear"));
+            right.push(SettingsHint::new(Key::ESC, Word::BACK));
         } else if self.filtering() {
-            left.push(SettingsHint::new(Key::ESC, "back to plugins"));
+            left.push(SettingsHint::new(Key::ESC, Word::BACK));
         } else if self.stack.len() == 1 {
-            left.push(SettingsHint::new(Key::TYPE, "search every plugin"));
-            right.push(SettingsHint::new(Key::ESC, "close"));
+            left.push(SettingsHint::new(Key::TYPE, Word::SEARCH_PLUGINS));
+            right.push(SettingsHint::new(Key::ESC, Word::CLOSE));
         } else if self.level().display_layout.is_some()
             && self.display_settle.has_something_to_put_back()
         {
-            right.push(super::commit::words::put_back());
+            right.push(super::commit::words::cancel());
         } else {
-            right.push(SettingsHint::new(Key::ESC, "back"));
+            right.push(SettingsHint::new(Key::ESC, Word::BACK));
         }
         bar.left(left).right(right)
     }
@@ -6160,15 +6162,15 @@ fn live_card_sync_back(root_rows: &mut [Row], level: &Level) {
     }
 }
 
-fn card_enter_hint(level: &Level) -> Option<&'static str> {
+fn card_enter_hint(level: &Level) -> Option<Word> {
     if level.choose.is_some() {
-        return Some("choose");
+        return Some(Word::CHOOSE);
     }
     if let Some(state) = level.display_layout.as_ref() {
         return display_layout_card::enter_hint(level.selected, state);
     }
     if level.list_card {
-        return Some("open");
+        return Some(Word::OPEN);
     }
     if level.list_item.is_some() {
         let selected = level.rows.get(level.selected);
@@ -6177,16 +6179,16 @@ fn card_enter_hint(level: &Level) -> Option<&'static str> {
             Some(RowControl::Gamepad { .. })
         );
         if selected.is_some_and(|row| row.variant.as_deref() == Some(ITEM_ROW_MEMBER)) {
-            return Some("flip");
+            return Some(Word::FLIP);
         }
         if let Some(row) = selected.filter(|row| item_control_index(row).is_some()) {
             return Some(match row.control {
-                RowControl::Toggle(_) => "flip",
-                RowControl::Color(_) => "pick",
-                _ => "edit",
+                RowControl::Toggle(_) => Word::FLIP,
+                RowControl::Color(_) => Word::CHOOSE,
+                _ => Word::EDIT,
             });
         }
-        return (!on_input).then_some("run");
+        return (!on_input).then_some(Word::RUN);
     }
     None
 }
@@ -6403,8 +6405,6 @@ fn header_is_redundant(title: &str, labels: &[&str]) -> bool {
 }
 
 const VALUE_CELL_MAX_FRACTION: f32 = 0.5;
-
-const RUN_VERB: &str = "run";
 
 fn value_cell_width(control: &RowControl) -> f32 {
     match control {

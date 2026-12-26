@@ -8,6 +8,7 @@ use qol_gpui::surface::{DragGestureState, PanelDragArea};
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::TextStyle;
 use qol_gpui::Key;
+use qol_gpui::Word;
 use qol_terminal_sessions::SessionId;
 
 use crate::session::registry::{meaningful_name, SessionState};
@@ -200,10 +201,10 @@ fn header_control(
 fn footer() -> impl IntoElement {
     let kit = qol_gpui::kit::kit();
     kit.hint_bar()
-        .child(kit.hint(Key::ENTER, "focus"))
-        .child(kit.hint(Key::letter('a'), "ack"))
-        .child(kit.hint(Key::letter('w'), "wake"))
-        .child(kit.hint(Key::letter('s').alt(), "fold"))
+        .child(kit.hint(Key::ENTER, Word::FOCUS))
+        .child(kit.hint(Key::letter('a'), Word::ACK))
+        .child(kit.hint(Key::letter('w'), Word::WAKE))
+        .child(kit.hint(Key::letter('s').alt(), Word::FOLD))
 }
 
 fn session_summary(s: &SessionState, cx: &mut Context<SessionsView>) -> AnyElement {

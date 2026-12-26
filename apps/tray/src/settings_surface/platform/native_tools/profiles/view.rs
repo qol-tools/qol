@@ -1,3 +1,5 @@
+use qol_gpui::HintLabel;
+use qol_gpui::Word;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -931,10 +933,10 @@ impl CustomSettingsBreadcrumbs for ProfilesView {
         if self.naming {
             return Some(CustomHints {
                 left: vec![
-                    SettingsHint::new(Key::ENTER, "create"),
-                    SettingsHint::new(Key::TYPE, "name"),
+                    SettingsHint::new(Key::ENTER, Word::CREATE),
+                    SettingsHint::new(Key::TYPE, Word::NAME),
                 ],
-                right: vec![SettingsHint::new(Key::ESC, "cancel")],
+                right: vec![SettingsHint::new(Key::ESC, Word::CANCEL)],
             });
         }
         let mut left = Vec::new();
@@ -947,7 +949,7 @@ impl CustomSettingsBreadcrumbs for ProfilesView {
                 ));
             }
         }
-        left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+        left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
         Some(CustomHints {
             left,
             right: Vec::new(),
@@ -1022,35 +1024,36 @@ fn row_id(level: Level) -> &'static str {
     }
 }
 
-fn enter_label(verb: &'static str, launch: Option<&Launch>) -> String {
+fn enter_label(verb: Word, launch: Option<&Launch>) -> HintLabel {
     match launch
         .filter(|launch| launch.tag().is_some())
         .and_then(Launch::app)
     {
-        Some(app) => format!("{verb} in {app}"),
-        None => verb.to_string(),
+        Some(app) => verb.within(app),
+        None => verb.into(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{enter_label, Launch};
+    use qol_gpui::Word;
 
     #[test]
     fn a_file_names_the_app_it_opens_in() {
         let file = Launch::file("a-conflict.json", Some("Visual Studio Code".to_string()));
         assert_eq!(
-            enter_label("open", Some(&file)),
-            "open in Visual Studio Code"
+            enter_label(Word::OPEN, Some(&file)),
+            Word::OPEN.within("Visual Studio Code")
         );
         assert_eq!(
-            enter_label("open", Some(&Launch::file("a-conflict.json", None))),
-            "open"
+            enter_label(Word::OPEN, Some(&Launch::file("a-conflict.json", None))),
+            Word::OPEN.into()
         );
         assert_eq!(
-            enter_label("open github", Some(&Launch::link())),
-            "open github"
+            enter_label(Word::OPEN_GITHUB, Some(&Launch::link())),
+            Word::OPEN_GITHUB.into()
         );
-        assert_eq!(enter_label("turn on", None), "turn on");
+        assert_eq!(enter_label(Word::TURN_ON, None), Word::TURN_ON.into());
     }
 }

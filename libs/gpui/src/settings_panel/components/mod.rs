@@ -1,4 +1,5 @@
 use crate::text::TextStyled;
+use crate::word::HintLabel;
 use gpui::prelude::*;
 use gpui::{div, px, rgb, rgba, ElementId, Rgba, SharedString};
 use qol_theme::TextStyle;
@@ -311,7 +312,7 @@ const ACTION_MARK_SIZE: f32 = 14.0;
 
 pub fn settings_action_word(
     id: impl Into<ElementId>,
-    verb: impl Into<SharedString>,
+    verb: impl Into<HintLabel>,
     busy: bool,
     row: RowGround,
     kit: Kit,
@@ -325,7 +326,12 @@ pub fn settings_action_word(
         .when(busy, |end| {
             end.child(action_mark_frame().child(settings_action_spinner(id, kit).size(px(12.))))
         })
-        .child(settings_tag(verb, SettingsValueTone::Normal, row, kit))
+        .child(settings_tag(
+            verb.into(),
+            SettingsValueTone::Normal,
+            row,
+            kit,
+        ))
 }
 
 fn action_mark_frame() -> gpui::Div {

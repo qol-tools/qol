@@ -1,5 +1,6 @@
 mod model;
 
+use crate::word::{HintLabel, Word};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
@@ -424,12 +425,8 @@ impl PagesView {
         })
     }
 
-    fn front_leave_label(&self) -> Option<String> {
-        if self.stack.len() < 2 {
-            return None;
-        }
-        let (_, page) = self.front()?;
-        page.leave.as_ref().map(|leave| leave.label.clone())
+    fn front_page_leaves(&self) -> bool {
+        self.front().is_some_and(|(_, page)| page.leave.is_some())
     }
 
     fn front(&self) -> Option<(&Place, &Page)> {
@@ -935,18 +932,19 @@ impl CustomSettingsBreadcrumbs for PagesView {
                 if self.asking.as_ref() == Some(&asked) {
                     return Some(CustomHints {
                         left: vec![
-                            SettingsHint::new(Key::ENTER, ask.clone()).tone(HintTone::Discard),
-                            SettingsHint::new(Key::UP_DOWN, "move"),
+                            SettingsHint::new(Key::ENTER, HintLabel::from_plugin(ask))
+                                .tone(HintTone::Discard),
+                            SettingsHint::new(Key::UP_DOWN, Word::MOVE),
                         ],
-                        right: vec![SettingsHint::new(Key::ESC, "keep it")],
+                        right: vec![SettingsHint::new(Key::ESC, Word::CANCEL)],
                     });
                 }
             }
         }
         let row = selected.map(|(_, row)| row);
         if let Some(Control::Feature { .. }) = row.as_ref().and_then(|row| row.control.as_ref()) {
-            left.push(SettingsHint::new(Key::LEFT, "off"));
-            left.push(SettingsHint::new(Key::RIGHT, "on"));
+            left.push(SettingsHint::new(Key::LEFT, Word::OFF));
+            left.push(SettingsHint::new(Key::RIGHT, Word::ON));
         }
         if let Some(verb) = row.as_ref().and_then(model::enter_verb) {
             left.push(SettingsHint::new(Key::ENTER, verb));
@@ -955,16 +953,18 @@ impl CustomSettingsBreadcrumbs for PagesView {
             row.as_ref().and_then(|row| row.control.as_ref()),
             Some(Control::Qr(_))
         ) {
-            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+            left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
         }
-        let escape = match self.front_leave_label() {
-            Some(label) => label,
-            None if self.stack.len() > 1 => "back".to_string(),
-            None => "close".to_string(),
-        };
         Some(CustomHints {
             left,
-            right: vec![SettingsHint::new(Key::ESC, escape)],
+            right: vec![SettingsHint::new(
+                Key::ESC,
+                match self.stack.len() > 1 {
+                    true if self.front_page_leaves() => Word::CANCEL,
+                    true => Word::BACK,
+                    false => Word::CLOSE,
+                },
+            )],
         })
     }
 }

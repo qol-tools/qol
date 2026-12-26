@@ -1,3 +1,4 @@
+use crate::word::Word;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -854,7 +855,7 @@ impl SettingsPanelView {
             ),
             Some(false) => settings_action_word(
                 ("settings-display-layout-primary", 0usize),
-                "make primary",
+                Word::MAKE_PRIMARY,
                 false,
                 primary_ground,
                 palette,
@@ -1370,18 +1371,18 @@ fn display_layout_card_action(
     }
 }
 
-pub(super) fn arrows_hint(selected: usize, editing: bool) -> Option<&'static str> {
-    (selected == DISPLAY_LAYOUT_STAGE_ROW && !editing).then_some("display")
+pub(super) fn arrows_hint(selected: usize, editing: bool) -> Option<Word> {
+    (selected == DISPLAY_LAYOUT_STAGE_ROW && !editing).then_some(Word::DISPLAY)
 }
 
 pub(super) fn arrow_hints(selected: usize, editing: bool) -> Vec<SettingsHint> {
     match (selected, editing) {
         (DISPLAY_LAYOUT_STAGE_ROW, true) => vec![
-            SettingsHint::new(Key::ARROWS, "nudge"),
-            SettingsHint::new(Key::TAB, "display"),
+            SettingsHint::new(Key::ARROWS, Word::MOVE),
+            SettingsHint::new(Key::TAB, Word::DISPLAY),
         ],
         (DISPLAY_LAYOUT_BRIGHTNESS_ROW, _) => {
-            vec![SettingsHint::new(Key::LEFT_RIGHT, "brightness")]
+            vec![SettingsHint::new(Key::LEFT_RIGHT, Word::CHANGE)]
         }
         _ => arrows_hint(selected, editing)
             .map(|label| SettingsHint::new(Key::LEFT_RIGHT, label))
@@ -1394,15 +1395,15 @@ pub(super) fn moves_selection(selected: usize, editing: bool) -> bool {
     !(editing && selected == DISPLAY_LAYOUT_STAGE_ROW)
 }
 
-pub(super) fn enter_hint(selected: usize, state: &DisplayLayoutState) -> Option<&'static str> {
+pub(super) fn enter_hint(selected: usize, state: &DisplayLayoutState) -> Option<Word> {
     match selected {
-        DISPLAY_LAYOUT_STAGE_ROW if state.editing() => Some("put down"),
-        DISPLAY_LAYOUT_STAGE_ROW => Some("lift"),
-        DISPLAY_LAYOUT_RESOLUTION_ROW => Some("choose"),
+        DISPLAY_LAYOUT_STAGE_ROW if state.editing() => Some(Word::PUT_DOWN),
+        DISPLAY_LAYOUT_STAGE_ROW => Some(Word::PICK_UP),
+        DISPLAY_LAYOUT_RESOLUTION_ROW => Some(Word::CHOOSE),
         DISPLAY_LAYOUT_PRIMARY_ROW => state
             .selected()
             .is_some_and(|display| !state.is_primary(display))
-            .then_some("make primary"),
+            .then_some(Word::MAKE_PRIMARY),
         _ => None,
     }
 }
@@ -1424,6 +1425,7 @@ mod tests {
     use crate::key::Key;
     use crate::settings_panel::commit::{Phase, Settle, Step, Writing};
     use crate::settings_panel::components::TileArt;
+    use crate::word::Word;
 
     fn brightness_slider() -> qol_config::contract::RowSliderSpec {
         serde_json::from_value(serde_json::json!({
@@ -1621,7 +1623,7 @@ mod tests {
         let state = card.display_layout.as_ref().expect("card state");
         assert_eq!(state.displays().len(), 2);
         assert_eq!(state.modes_for("beta").len(), 1);
-        assert_eq!(super::super::card_enter_hint(&card), Some("lift"));
+        assert_eq!(super::super::card_enter_hint(&card), Some(Word::PICK_UP));
     }
 
     #[test]
@@ -1851,7 +1853,7 @@ mod tests {
         );
         assert_eq!(
             super::arrows_hint(super::DISPLAY_LAYOUT_STAGE_ROW, false),
-            Some("display")
+            Some(Word::DISPLAY)
         );
         assert_eq!(
             super::arrows_hint(super::DISPLAY_LAYOUT_STAGE_ROW, true),
@@ -1874,14 +1876,14 @@ mod tests {
         assert_eq!(
             labels(super::DISPLAY_LAYOUT_STAGE_ROW, true),
             [
-                (Some(Key::ARROWS), "nudge".to_string()),
+                (Some(Key::ARROWS), "move".to_string()),
                 (Some(Key::TAB), "display".to_string())
             ]
         );
         for editing in [false, true] {
             assert_eq!(
                 labels(super::DISPLAY_LAYOUT_BRIGHTNESS_ROW, editing),
-                [(Some(Key::LEFT_RIGHT), "brightness".to_string())]
+                [(Some(Key::LEFT_RIGHT), "change".to_string())]
             );
         }
         assert!(labels(super::DISPLAY_LAYOUT_PRIMARY_ROW, false).is_empty());
@@ -1930,9 +1932,9 @@ mod tests {
     #[test]
     fn the_card_enter_hint_follows_the_selected_row() {
         let cases = [
-            (super::DISPLAY_LAYOUT_STAGE_ROW, Some("lift")),
+            (super::DISPLAY_LAYOUT_STAGE_ROW, Some(Word::PICK_UP)),
             (super::DISPLAY_LAYOUT_BRIGHTNESS_ROW, None),
-            (super::DISPLAY_LAYOUT_RESOLUTION_ROW, Some("choose")),
+            (super::DISPLAY_LAYOUT_RESOLUTION_ROW, Some(Word::CHOOSE)),
             (super::DISPLAY_LAYOUT_PRIMARY_ROW, None),
         ];
         for (selected, expected) in cases {
@@ -1955,12 +1957,12 @@ mod tests {
         state.select("beta");
         assert_eq!(
             super::enter_hint(super::DISPLAY_LAYOUT_PRIMARY_ROW, &state),
-            Some("make primary")
+            Some(Word::MAKE_PRIMARY)
         );
         state.set_editing(true);
         assert_eq!(
             super::enter_hint(super::DISPLAY_LAYOUT_STAGE_ROW, &state),
-            Some("put down")
+            Some(Word::PUT_DOWN)
         );
     }
 

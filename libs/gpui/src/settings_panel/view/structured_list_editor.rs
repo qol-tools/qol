@@ -1,5 +1,6 @@
 use crate::key::Key;
 use crate::kit::Chip as KitChip;
+use crate::word::{HintLabel, Word};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -70,15 +71,10 @@ impl EntriesCard {
         format!("+ {}", self.add_label.as_deref().unwrap_or("Add"))
     }
 
-    fn add_hint(&self) -> String {
-        let Some(label) = self.add_label.as_deref() else {
-            return "add".to_string();
-        };
-        let label = label.trim_end_matches(['…', '.']).trim();
-        let mut chars = label.chars();
-        chars.next().map_or_else(String::new, |first| {
-            first.to_lowercase().chain(chars).collect()
-        })
+    fn add_hint(&self) -> HintLabel {
+        self.add_label
+            .as_deref()
+            .map_or_else(|| Word::ADD.into(), HintLabel::from_plugin)
     }
 }
 
@@ -1204,52 +1200,52 @@ pub(super) fn entries_hints(
         SettingsHint::new(
             Key::ENTER,
             match on_add {
-                true => "add",
-                false => "open",
+                true => Word::ADD,
+                false => Word::OPEN,
             },
         ),
-        SettingsHint::new(Key::UP_DOWN, "move"),
-        SettingsHint::new(Key::letter('a'), "add"),
+        SettingsHint::new(Key::UP_DOWN, Word::MOVE),
+        SettingsHint::new(Key::letter('a'), Word::ADD),
     ];
     if !on_add {
-        left.push(SettingsHint::new(Key::BACKSPACE, "remove"));
+        left.push(SettingsHint::new(Key::BACKSPACE, Word::REMOVE));
     }
-    let right = vec![SettingsHint::new(Key::ESC, "back")];
+    let right = vec![SettingsHint::new(Key::ESC, Word::BACK)];
     (left, right)
 }
 
 fn reorder_hints(card: &EntriesCard, on_add: bool) -> (Vec<SettingsHint>, Vec<SettingsHint>) {
-    let back = |label: &'static str| vec![SettingsHint::new(Key::ESC, label)];
+    let back = vec![SettingsHint::new(Key::ESC, Word::BACK)];
     match card.carry.map(|carry| carry.held) {
         Some(Held::Ctrl) => (
             vec![
-                SettingsHint::new(Key::UP_DOWN.ctrl(), "carry it"),
-                SettingsHint::new(Key::CTRL, "let go to put it down"),
+                SettingsHint::new(Key::UP_DOWN.ctrl(), Word::MOVE),
+                SettingsHint::new(Key::CTRL, Word::LET_GO),
             ],
             Vec::new(),
         ),
         Some(Held::Enter) => (
             vec![
-                SettingsHint::new(Key::UP_DOWN, "carry it"),
-                SettingsHint::new(Key::ENTER, "put it down"),
+                SettingsHint::new(Key::UP_DOWN, Word::MOVE),
+                SettingsHint::new(Key::ENTER, Word::PUT_DOWN),
             ],
-            back("put it back"),
+            vec![SettingsHint::new(Key::ESC, Word::CANCEL)],
         ),
         None if on_add => (
             vec![
-                SettingsHint::new(Key::UP_DOWN, "move"),
+                SettingsHint::new(Key::UP_DOWN, Word::MOVE),
                 SettingsHint::new(Key::ENTER, card.add_hint()),
             ],
-            back("back"),
+            back,
         ),
         None => (
             vec![
-                SettingsHint::new(Key::UP_DOWN, "move"),
-                SettingsHint::new(Key::ENTER, "pick up"),
-                SettingsHint::new(Key::UP_DOWN.ctrl(), "move it"),
-                SettingsHint::new(Key::BACKSPACE, "remove"),
+                SettingsHint::new(Key::UP_DOWN, Word::MOVE),
+                SettingsHint::new(Key::ENTER, Word::PICK_UP),
+                SettingsHint::new(Key::UP_DOWN.ctrl(), Word::REORDER),
+                SettingsHint::new(Key::BACKSPACE, Word::REMOVE),
             ],
-            back("back"),
+            back,
         ),
     }
 }
@@ -1263,27 +1259,24 @@ pub(super) fn form_hints(
         left.push(SettingsHint::new(
             Key::ENTER,
             match &field.value {
-                FormValue::Text(_) | FormValue::Mods { .. } => "next",
-                FormValue::Boolean(_) => "flip",
-                FormValue::List(_) => "edit",
+                FormValue::Text(_) | FormValue::Mods { .. } => Word::NEXT,
+                FormValue::Boolean(_) => Word::FLIP,
+                FormValue::List(_) => Word::EDIT,
             },
         ));
         if matches!(field.value, FormValue::Mods { .. }) {
-            left.push(SettingsHint::new(Key::ARROWS, "move"));
-            left.push(SettingsHint::new(Key::SPACE, "toggle"));
+            left.push(SettingsHint::new(Key::ARROWS, Word::MOVE));
+            left.push(SettingsHint::new(Key::SPACE, Word::FLIP));
         } else {
-            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+            left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
             if matches!(field.value, FormValue::Text(_)) {
-                left.push(SettingsHint::new(Key::TYPE, "edit"));
+                left.push(SettingsHint::new(Key::TYPE, Word::EDIT));
             }
         }
     } else {
-        left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+        left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
     }
-    let right = vec![match form.changed() {
-        true => SettingsHint::new(Key::ESC, "back, asks to save"),
-        false => SettingsHint::new(Key::ESC, "back"),
-    }];
+    let right = vec![SettingsHint::new(Key::ESC, Word::BACK)];
     (left, right)
 }
 
@@ -1797,11 +1790,11 @@ mod tests {
     }
 
     #[test]
-    fn form_hints_note_a_changed_form() {
+    fn escape_says_back_on_a_changed_form() {
         let mut form = switchable_form();
         form.text_mut(0).unwrap().insert_str("firefox");
         let (_, right) = form_hints(&form, 0);
-        assert_eq!(hint_labels(&right), vec!["back, asks to save"]);
+        assert_eq!(hint_labels(&right), vec!["back"]);
     }
 
     #[test]
@@ -1855,7 +1848,7 @@ mod tests {
         let (left, _) = entries_hints(&card, false);
         assert_eq!(
             hint_labels(&left),
-            vec!["move", "pick up", "move it", "remove"]
+            vec!["move", "pick up", "reorder", "remove"]
         );
 
         card.carry = Some(Carry {
@@ -1863,18 +1856,15 @@ mod tests {
             held: Held::Enter,
         });
         let (left, right) = entries_hints(&card, false);
-        assert_eq!(hint_labels(&left), vec!["carry it", "put it down"]);
-        assert_eq!(hint_labels(&right), vec!["put it back"]);
+        assert_eq!(hint_labels(&left), vec!["move", "put down"]);
+        assert_eq!(hint_labels(&right), vec!["cancel"]);
 
         card.carry = Some(Carry {
             home: 2,
             held: Held::Ctrl,
         });
         let (left, right) = entries_hints(&card, false);
-        assert_eq!(
-            hint_labels(&left),
-            vec!["carry it", "let go to put it down"]
-        );
+        assert_eq!(hint_labels(&left), vec!["move", "let go to put down"]);
         assert!(right.is_empty());
     }
 }

@@ -1,5 +1,6 @@
 use qol_gpui::key::Key;
 use qol_gpui::kit::Chip;
+use qol_gpui::Word;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -2043,15 +2044,19 @@ impl NativeToolsView {
     }
 
     fn list_hints(&self) -> CustomHints {
-        let enter = if self.selected() == 0 { "add" } else { "open" };
+        let enter = if self.selected() == 0 {
+            Word::ADD
+        } else {
+            Word::OPEN
+        };
         let mut left = vec![
-            SettingsHint::new(Key::UP_DOWN, "move"),
+            SettingsHint::new(Key::UP_DOWN, Word::MOVE),
             SettingsHint::new(Key::ENTER, enter),
-            SettingsHint::new(Key::letter('a'), "add"),
-            SettingsHint::new(Key::BACKSPACE, "delete"),
+            SettingsHint::new(Key::letter('a'), Word::ADD),
+            SettingsHint::new(Key::BACKSPACE, Word::REMOVE),
         ];
         if self.tool == ToolKind::Shortcuts {
-            left.push(SettingsHint::new(Key::letter('r'), "run"));
+            left.push(SettingsHint::new(Key::letter('r'), Word::RUN));
         }
         CustomHints {
             left,
@@ -2069,49 +2074,42 @@ impl NativeToolsView {
         }
         let mut left = vec![
             SettingsHint::new(Key::ENTER, self.field_hint_label(selected)),
-            SettingsHint::new(Key::UP_DOWN, "move"),
+            SettingsHint::new(Key::UP_DOWN, Word::MOVE),
         ];
         if self.selected_field_is_text(selected) {
-            left.push(SettingsHint::new(Key::TYPE, "edit"));
+            left.push(SettingsHint::new(Key::TYPE, Word::EDIT));
         }
         if self.hold_editing() {
-            left.push(SettingsHint::new(Key::LEFT_RIGHT, "change"));
-            left.push(SettingsHint::new(Key::TYPE, "type a time"));
+            left.push(SettingsHint::new(Key::LEFT_RIGHT, Word::CHANGE));
+            left.push(SettingsHint::new(Key::TYPE, Word::TIME));
             return CustomHints {
                 left,
-                right: vec![SettingsHint::new(Key::ESC, "restore")],
+                right: vec![SettingsHint::new(Key::ESC, Word::CANCEL)],
             };
         }
         CustomHints {
             left,
-            right: vec![SettingsHint::new(
-                Key::ESC,
-                if self.editor_changed() {
-                    "back, asks to save"
-                } else {
-                    "back"
-                },
-            )],
+            right: vec![SettingsHint::new(Key::ESC, Word::BACK)],
         }
     }
 
-    fn field_hint_label(&self, selected: usize) -> &'static str {
+    fn field_hint_label(&self, selected: usize) -> Word {
         if self.select_field_at(selected).is_some() {
-            return "choose";
+            return Word::CHOOSE;
         }
         if self.selected_field_is_text(selected) {
-            return "next";
+            return Word::NEXT;
         }
         if matches!(&self.mode, Mode::Hotkey(draft) if draft.selected == 3) {
-            return "record";
+            return Word::RECORD;
         }
         if self.hold_editing() {
             return words::TYPED_DONE;
         }
         if matches!(&self.mode, Mode::Hotkey(draft) if draft.selected == HOLD_FIELD) {
-            return "edit";
+            return Word::EDIT;
         }
-        "flip"
+        Word::FLIP
     }
 
     fn hold_editing(&self) -> bool {
@@ -2232,7 +2230,7 @@ impl CustomSettingsBreadcrumbs for NativeToolsView {
         if self.pending {
             return Some(CustomHints {
                 left: vec![words::saving()],
-                right: vec![SettingsHint::new(Key::ESC, "back")],
+                right: vec![SettingsHint::new(Key::ESC, Word::BACK)],
             });
         }
         Some(self.field_hints())

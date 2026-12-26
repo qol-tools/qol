@@ -1,3 +1,5 @@
+use qol_gpui::HintLabel;
+use qol_gpui::Word;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -722,12 +724,12 @@ pub fn hint_bar_flow(entry: &FlowEntry) -> Div {
         .row_actions
         .first()
         .and_then(|action| action.label.as_deref())
-        .unwrap_or("copy");
+        .map_or(Word::COPY.into(), HintLabel::from_plugin);
     kit.hint_bar()
-        .child(kit.hint(Key::ENTER, enter_label.to_owned()))
-        .child(kit.hint(Key::DOWN, "back in time"))
-        .child(kit.hint(Key::UP, "forward"))
-        .child(kit.hint(Key::ESC, "back"))
+        .child(kit.hint(Key::ENTER, enter_label))
+        .child(kit.hint(Key::DOWN, Word::BACK_IN_TIME))
+        .child(kit.hint(Key::UP, Word::FORWARD))
+        .child(kit.hint(Key::ESC, Word::BACK))
         .child(kit.chip(Chip::Tag(entry.title.clone().into()), kit.grounds.pane))
         .child(div().flex_1())
 }
@@ -735,9 +737,9 @@ pub fn hint_bar_flow(entry: &FlowEntry) -> Div {
 pub fn hint_bar_detail() -> Div {
     let kit = qol_gpui::kit::kit();
     kit.hint_bar()
-        .child(kit.hint(Key::ENTER, "copy"))
-        .child(kit.hint(Key::UP_DOWN, "scroll"))
-        .child(kit.hint(Key::ESC, "back"))
+        .child(kit.hint(Key::ENTER, Word::COPY))
+        .child(kit.hint(Key::UP_DOWN, Word::SCROLL))
+        .child(kit.hint(Key::ESC, Word::BACK))
         .child(div().flex_1())
 }
 

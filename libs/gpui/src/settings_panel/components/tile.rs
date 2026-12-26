@@ -1,5 +1,6 @@
 use crate::key::Key;
 use crate::text::TextStyled;
+use crate::word::Word;
 use gpui::prelude::*;
 use gpui::{
     div, img, px, rgb, rgba, AnyElement, App, ClickEvent, CursorStyle, Div, ElementId, RenderOnce,
@@ -118,11 +119,11 @@ pub fn choose_step(highlighted: usize, count: usize, per_row: usize, key: &str) 
 
 pub fn choose_hints(count: usize) -> Vec<SettingsHint> {
     let movement = if count > tile_layout(count).per_row {
-        SettingsHint::new(Key::ARROWS, "move")
+        SettingsHint::new(Key::ARROWS, Word::MOVE)
     } else {
-        SettingsHint::new(Key::LEFT_RIGHT, "move")
+        SettingsHint::new(Key::LEFT_RIGHT, Word::MOVE)
     };
-    vec![SettingsHint::new(Key::ENTER, "choose"), movement]
+    vec![SettingsHint::new(Key::ENTER, Word::CHOOSE), movement]
 }
 
 pub fn settings_tile_rows(per_row: usize, tiles: Vec<AnyElement>) -> Vec<Div> {

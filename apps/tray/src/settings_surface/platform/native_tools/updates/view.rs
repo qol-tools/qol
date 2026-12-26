@@ -1,4 +1,5 @@
 use qol_gpui::key::Key;
+use qol_gpui::Word;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -200,11 +201,11 @@ impl PageRow {
         })
     }
 
-    fn action_label(&self) -> Option<&'static str> {
+    fn action_label(&self) -> Option<Word> {
         match self {
             PageRow::Header { .. } => None,
-            PageRow::Plugins(_) => Some("open"),
-            PageRow::PullRequestBuild(build) => build.opens.then_some("open"),
+            PageRow::Plugins(_) => Some(Word::OPEN),
+            PageRow::PullRequestBuild(build) => build.opens.then_some(Word::OPEN),
             PageRow::Summary(summary) => summary.action.as_ref().and(summary.action_label),
             PageRow::Check(target) | PageRow::Host(target) => {
                 target.action.as_ref().and(target.action_label)
@@ -1280,7 +1281,7 @@ impl UpdatesView {
                 settings_value_group().children(summary.action_label.map(|verb| {
                     settings_action_word(
                         ("updates-summary-action", index),
-                        verb.to_lowercase(),
+                        verb,
                         false,
                         ground,
                         kit,
@@ -1345,14 +1346,8 @@ impl UpdatesView {
                     kit,
                 ))
                 .children(target.action_label.map(|verb| {
-                    settings_action_word(
-                        (ids.action, index),
-                        verb.to_lowercase(),
-                        false,
-                        ground,
-                        kit,
-                    )
-                    .when(target.dimmed(), |control| control.opacity(DIMMED_OPACITY))
+                    settings_action_word((ids.action, index), verb, false, ground, kit)
+                        .when(target.dimmed(), |control| control.opacity(DIMMED_OPACITY))
                 })),
         )
         .into_any_element()
@@ -1392,29 +1387,27 @@ impl CustomSettingsBreadcrumbs for UpdatesView {
         if let Some(number) = self.card.as_ref().and_then(Card::trying) {
             return Some(CustomHints {
                 left: vec![SettingsHint::busy(format!("getting #{number}"))],
-                right: vec![SettingsHint::new(Key::ESC, "back")],
+                right: vec![SettingsHint::new(Key::ESC, Word::BACK)],
             });
         }
         if let Some(card) = &self.card {
             let mut left = Vec::new();
-            let verb: Option<String> = match &card.kind {
+            let verb: Option<Word> = match &card.kind {
                 CardKind::Builds(builds) => self
                     .card_rows(card)
                     .get(card.selected)
                     .and_then(|row| row.verb)
-                    .filter(|_| builds.builds.is_some())
-                    .map(str::to_string),
+                    .filter(|_| builds.builds.is_some()),
                 CardKind::Plugins => self
                     .plugin_rows()
                     .get(card.selected)
                     .filter(|row| row.action.is_some())
-                    .and_then(|row| row.action_label)
-                    .map(str::to_lowercase),
+                    .and_then(|row| row.action_label),
             };
             if let Some(verb) = verb {
                 left.push(SettingsHint::new(Key::ENTER, verb));
             }
-            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+            left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
             return Some(CustomHints {
                 left,
                 right: Vec::new(),
@@ -1424,13 +1417,13 @@ impl CustomSettingsBreadcrumbs for UpdatesView {
         let mut left = Vec::new();
         let selected = rows.get(self.selected);
         if let Some(label) = selected.and_then(PageRow::action_label) {
-            left.push(SettingsHint::new(Key::ENTER, label.to_lowercase()));
+            left.push(SettingsHint::new(Key::ENTER, label));
         }
         let enter_checks = selected.and_then(PageRow::action) == Some(&RowAction::Check);
         if !enter_checks && self.snapshot.as_ref().is_some_and(can_check) {
-            left.push(SettingsHint::new(Key::letter('c'), "check now"));
+            left.push(SettingsHint::new(Key::letter('c'), Word::CHECK_NOW));
         }
-        left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+        left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
         Some(CustomHints {
             left,
             right: Vec::new(),
@@ -1534,6 +1527,7 @@ fn value_tone(tone: ValueTone) -> SettingsValueTone {
 mod tests {
     use super::super::model::{Summary, TargetRow, TargetState, UpdatesSnapshot, ValueTone};
     use super::{has_update_work, navigable, nearest_navigable, rows_for, PageRow, Selection};
+    use qol_gpui::Word;
 
     fn target_json(id: &str, state: &str) -> String {
         format!(
@@ -1620,7 +1614,7 @@ mod tests {
             .iter()
             .find(|row| matches!(row, PageRow::Plugins(_)))
             .unwrap();
-        assert_eq!(row.action_label(), Some("open"));
+        assert_eq!(row.action_label(), Some(Word::OPEN));
         assert_eq!(row.action(), None);
     }
 
@@ -1665,7 +1659,7 @@ mod tests {
     #[test]
     fn a_dimmed_button_shows_but_offers_no_enter_hint() {
         let dimmed = TargetRow {
-            action_label: Some("Check now"),
+            action_label: Some(Word::CHECK_NOW),
             ..target()
         };
         assert!(dimmed.dimmed());

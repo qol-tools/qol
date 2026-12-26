@@ -12,6 +12,7 @@ use qol_gpui::text::TextStyled;
 use qol_gpui::theme::TextStyle;
 use qol_gpui::theme::{runtime_theme, PickerSurfacePalette, SystemPalette, SPACE_GUTTER};
 use qol_gpui::Key;
+use qol_gpui::Word;
 #[cfg(debug_assertions)]
 use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
@@ -272,9 +273,13 @@ fn probe_rendered_front(
 fn hint_bar(available_width: f32) -> Div {
     let kit = qol_gpui::kit::kit();
     let items = [
-        BarItem::Hint(HintDescriptor::new(Key::TAB.alt(), "next", 3)),
-        BarItem::Hint(HintDescriptor::new(Key::TAB.alt().shift(), "previous", 2)),
-        BarItem::Hint(HintDescriptor::new(Key::letter('w'), "close window", 1)),
+        BarItem::Hint(HintDescriptor::new(Key::TAB.alt(), Word::NEXT, 3)),
+        BarItem::Hint(HintDescriptor::new(
+            Key::TAB.alt().shift(),
+            Word::PREVIOUS,
+            2,
+        )),
+        BarItem::Hint(HintDescriptor::new(Key::letter('w'), Word::CLOSE_WINDOW, 1)),
     ];
     let mut bar = kit
         .hint_bar()
@@ -301,9 +306,9 @@ fn header_bar(snap: &RenderSnap) -> Div {
                 .gap(px(SPACE_GUTTER))
                 .text_color(rgb(snap.palette.header_right_text))
                 .text(TextStyle::Hint)
-                .child(kit.hint(Key::ARROWS, "navigate"))
-                .child(kit.hint(Key::ENTER, "switch"))
-                .child(kit.hint(Key::ESC, "close")),
+                .child(kit.hint(Key::ARROWS, Word::MOVE))
+                .child(kit.hint(Key::ENTER, Word::SWITCH))
+                .child(kit.hint(Key::ESC, Word::CLOSE)),
         )
 }
 

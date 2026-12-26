@@ -1,3 +1,4 @@
+use crate::word::Word;
 use std::time::{Duration, Instant};
 
 use gpui::*;
@@ -152,9 +153,9 @@ fn spot_caption(spot: Spot) -> String {
 
 pub(super) fn placement_hints() -> Vec<SettingsHint> {
     vec![
-        SettingsHint::new(Key::DRAG, "move"),
-        SettingsHint::new(Key::ARROWS, "snap"),
-        SettingsHint::new(Key::ENTER, "done"),
+        SettingsHint::new(Key::DRAG, Word::MOVE),
+        SettingsHint::new(Key::ARROWS, Word::SNAP),
+        SettingsHint::new(Key::ENTER, Word::DONE),
     ]
 }
 

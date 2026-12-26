@@ -1,3 +1,4 @@
+use qol_gpui::Word;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -402,13 +403,13 @@ impl ViewerView {
         let close = self.keys.first(ViewerKey::Close);
         kit.hint_bar()
             .when(!step.is_empty(), |bar| {
-                bar.child(kit.hint_keys(&step, "step"))
+                bar.child(kit.hint_keys(&step, Word::STEP))
             })
             .when(!zoom.is_empty(), |bar| {
-                bar.child(kit.hint_keys(&zoom, "zoom"))
+                bar.child(kit.hint_keys(&zoom, Word::ZOOM))
             })
-            .when_some(fit, |bar, key| bar.child(kit.hint(key, "fit")))
-            .when_some(close, |bar, key| bar.child(kit.hint(key, "close")))
+            .when_some(fit, |bar, key| bar.child(kit.hint(key, Word::FIT)))
+            .when_some(close, |bar, key| bar.child(kit.hint(key, Word::CLOSE)))
             .child(readout)
     }
 

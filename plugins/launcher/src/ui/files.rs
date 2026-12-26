@@ -1,3 +1,4 @@
+use qol_gpui::Word;
 use std::path::{Component, Path};
 
 use gpui::prelude::FluentBuilder;
@@ -327,13 +328,13 @@ fn panel_key(key: Key) -> Div {
 fn panel_hints() -> Div {
     let kit = qol_gpui::kit::kit();
     let ground = kit.grounds.menu;
-    let hint = |key: Key, label: &'static str| {
+    let hint = |key: Key, label: Word| {
         div()
             .flex()
             .items_center()
             .gap(px(SPACE_TIGHT))
             .child(panel_key(key))
-            .child(label)
+            .child(label.text())
     };
     div()
         .flex_none()
@@ -347,8 +348,8 @@ fn panel_hints() -> Div {
         .border_color(rgba(ground.edge.packed()))
         .text(TextStyle::Hint)
         .text_color(rgb(ground.faint))
-        .child(hint(Key::TAB, "next"))
-        .child(hint(Key::TAB.shift(), "back"))
+        .child(hint(Key::TAB, Word::NEXT))
+        .child(hint(Key::TAB.shift(), Word::BACK))
 }
 
 fn tag_hue(kind: FactKind) -> u32 {

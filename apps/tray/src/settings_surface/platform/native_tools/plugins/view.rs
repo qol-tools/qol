@@ -1,3 +1,4 @@
+use qol_gpui::Word;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -500,10 +501,10 @@ impl CustomSettingsBreadcrumbs for PluginsView {
         if self.naming {
             return Some(CustomHints {
                 left: vec![
-                    SettingsHint::new(Key::ENTER, "add"),
-                    SettingsHint::new(Key::TYPE, "owner/repo"),
+                    SettingsHint::new(Key::ENTER, Word::ADD),
+                    SettingsHint::new(Key::TYPE, Word::REPO),
                 ],
-                right: vec![SettingsHint::new(Key::ESC, "cancel")],
+                right: vec![SettingsHint::new(Key::ESC, Word::CANCEL)],
             });
         }
         let rows = self.rows();
@@ -515,7 +516,7 @@ impl CustomSettingsBreadcrumbs for PluginsView {
         if let Some((_, verb)) = row.and_then(|row| row.delete.as_ref()) {
             left.push(SettingsHint::new(Key::DELETE, *verb));
         }
-        left.push(SettingsHint::new(Key::UP_DOWN, "move"));
+        left.push(SettingsHint::new(Key::UP_DOWN, Word::MOVE));
         Some(CustomHints {
             left,
             right: Vec::new(),

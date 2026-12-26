@@ -1,3 +1,4 @@
+use qol_gpui::Word;
 use std::collections::BTreeMap;
 
 use gpui::{Keystroke, Modifiers};
@@ -61,7 +62,7 @@ fn hints(keymap: &Keymap<EditorCommand, EditorMode>, mode: &EditorMode) -> Vec<H
 fn labels(mode: &EditorMode) -> Vec<&'static str> {
     hints(&chosen(&[]), mode)
         .iter()
-        .map(|hint| hint.label)
+        .map(|hint| hint.label.text())
         .collect()
 }
 
@@ -150,14 +151,14 @@ fn the_legend_follows_the_tool_and_the_selected_object() {
     assert!(!select.contains(&"line") && pen.contains(&"line") && !text.contains(&"line"));
     for legend in [&select, &pen, &text] {
         assert_eq!(legend.last(), Some(&"close"));
-        assert!(!legend.contains(&"delete"));
+        assert!(!legend.contains(&"remove"));
     }
     let holding = labels(&EditorMode {
         object_selected: true,
         ..mode(EditorTool::Select)
     });
-    assert!(holding.contains(&"delete") && holding.contains(&"move"));
-    assert_eq!(holding.last(), Some(&"deselect"));
+    assert!(holding.contains(&"remove") && holding.contains(&"move"));
+    assert_eq!(holding.last(), Some(&"back"));
 }
 
 #[test]
@@ -237,7 +238,7 @@ fn no_key_runs_a_command_and_no_hint_shows_one_the_buttons_have_disabled() {
             };
             if !command.enabled(&mode) {
                 assert!(
-                    !shown.contains(&hint.label),
+                    !shown.contains(&hint.label.text()),
                     "{} shown in {mode:?}",
                     binding.id
                 );
@@ -352,7 +353,7 @@ fn a_chosen_key_moves_a_tool_and_its_legend() {
     assert_eq!(keymap.action(&stroke("s", Modifiers::none()), &idle), None);
     let select = hints(&keymap, &idle)
         .into_iter()
-        .find(|hint| hint.label == "select")
+        .find(|hint| hint.label == Word::SELECT)
         .expect("select hint");
     assert_eq!(select.key, qol_gpui::Key::letter('v'));
 }
