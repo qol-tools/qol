@@ -1,3 +1,4 @@
+use qol_windowing::platform::linux::change_state::ChangeState;
 use qol_windowing::platform::linux::server_time;
 use qol_windowing::{WindowId, WindowOps, WindowRect};
 use x11rb::connection::Connection;
@@ -35,13 +36,7 @@ impl WindowOps for Platform {
 
     fn restore_window(&self, window_id: &WindowId) -> Result<bool, String> {
         let id = x11_window_id(window_id)?;
-        let Some((conn, root)) = connect() else {
-            return Ok(false);
-        };
-        let Some(atom) = intern(&conn, b"WM_CHANGE_STATE") else {
-            return Ok(false);
-        };
-        Ok(send_to_root(&conn, root, id, atom, [1, 0, 0, 0, 0]))
+        Ok(change_state(id, ChangeState::Normal))
     }
 }
 
@@ -121,13 +116,11 @@ pub fn quit_app(window_id: u32) {
 }
 
 pub fn minimize_window_by_id(window_id: u32) -> bool {
-    let Some((conn, root)) = connect() else {
-        return false;
-    };
-    let Some(atom) = intern(&conn, b"WM_CHANGE_STATE") else {
-        return false;
-    };
-    send_to_root(&conn, root, window_id, atom, [3, 0, 0, 0, 0])
+    change_state(window_id, ChangeState::Iconic)
+}
+
+fn change_state(window_id: u32, state: ChangeState) -> bool {
+    connect().is_some_and(|(conn, root)| state.request(&conn, root, window_id).is_ok())
 }
 
 fn connect() -> Option<(RustConnection, u32)> {

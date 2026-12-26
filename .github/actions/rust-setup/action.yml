@@ -90,6 +90,11 @@ runs:
           echo "CARGO_TARGET_DIR=$folder" >> "$GITHUB_ENV"
         fi
 
+    - name: Give every job of the own machine the same library search path
+      if: runner.environment == 'self-hosted' && runner.os == 'Linux'
+      shell: bash
+      run: echo "PKG_CONFIG_PATH=" >> "$GITHUB_ENV"
+
     - name: Check the system libraries of the own machine
       if: runner.environment == 'self-hosted' && runner.os == 'Linux' && inputs.system-dependencies == 'true'
       shell: bash

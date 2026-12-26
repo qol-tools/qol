@@ -86,6 +86,20 @@ struct ConsoleBackend {
 }
 
 impl ConsoleBackend {
+    fn nearest_session(&self, chain: Vec<i32>, roots: &[Root]) -> Option<SessionId> {
+        if chain.is_empty() {
+            return None;
+        }
+        let reports = probe_consoles(&chain).ok()?;
+        self.remember(&reports);
+        let shown: Vec<i32> = listed(&reports, roots)
+            .into_iter()
+            .map(|report| report.root)
+            .collect();
+        let root = chain.into_iter().find(|pid| shown.contains(pid))?;
+        SessionId::new(BACKEND_ID.clone(), native_id(root)).ok()
+    }
+
     fn remember(&self, reports: &[ConsoleReport]) {
         let mut cache = self.reports.lock();
         let now = Instant::now();
@@ -150,20 +164,12 @@ impl TerminalBackend for ConsoleBackend {
         let table = process_table();
         let own = i32::try_from(std::process::id()).ok()?;
         let roots = candidate_roots(&table, own);
-        let chain = console_chain(&table, &roots, own);
-        if chain.is_empty() {
-            return None;
+        if let Some(current) = self.nearest_session(console_chain(&table, &roots, own), &roots) {
+            let _ = self.current.set(current.clone());
+            return Some(current);
         }
-        let reports = probe_consoles(&chain).ok()?;
-        self.remember(&reports);
-        let shown: Vec<i32> = listed(&reports, &roots)
-            .into_iter()
-            .map(|report| report.root)
-            .collect();
-        let root = chain.into_iter().find(|pid| shown.contains(pid))?;
-        let current = SessionId::new(BACKEND_ID.clone(), native_id(root)).ok()?;
-        let _ = self.current.set(current.clone());
-        Some(current)
+        let client = crate::cli::calling_client()?;
+        self.nearest_session(console_chain(&table, &roots, client), &roots)
     }
 
     fn spawner(&self) -> Option<&dyn SessionSpawner> {
@@ -465,8 +471,8 @@ fn select_tab(window: Window, report: &ConsoleReport) -> bool {
 }
 
 fn console_chain(table: &[ProcessEntry], roots: &[Root], own: i32) -> Vec<i32> {
-    ancestors(table, own)
-        .into_iter()
+    std::iter::once(own)
+        .chain(ancestors(table, own))
         .filter(|pid| roots.iter().any(|root| root.pid == *pid))
         .collect()
 }

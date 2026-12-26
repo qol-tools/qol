@@ -14,9 +14,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use qol_terminal_sessions::cli::CliSessionInterpreter;
 use qol_terminal_sessions::park::{ParkRecord, ParkState};
 use qol_terminal_sessions::parking::{self, ParkingStore};
-use qol_terminal_sessions::{
-    SessionBinding, SessionFacts, SessionInventory, TerminalSessionService,
-};
+use qol_terminal_sessions::{SessionBinding, SessionFacts, TerminalSessionService};
 use serde::Serialize;
 
 use args::ParkArgs;
@@ -85,15 +83,6 @@ pub fn run(args: &[String]) -> Result<Invocation> {
     Ok(Invocation::Parked(outcome))
 }
 
-pub(crate) fn calling_session(terminals: &TerminalSessionService) -> Option<SessionBinding> {
-    terminals
-        .discover()
-        .ok()?
-        .into_iter()
-        .filter_map(|session| session.binding().ok())
-        .find(|binding| terminals.is_current(binding).unwrap_or(false))
-}
-
 fn park(
     terminals: &TerminalSessionService,
     interpreter: &CliSessionInterpreter,
@@ -104,7 +93,7 @@ fn park(
         Some(token) => token
             .parse::<SessionBinding>()
             .map_err(|error| anyhow!("invalid session token `{token}`: {error}"))?,
-        None => calling_session(terminals).context(
+        None => terminals.current_binding().context(
             "park must run inside the harness terminal it parks; no calling session was found",
         )?,
     };

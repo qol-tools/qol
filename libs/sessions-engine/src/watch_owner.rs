@@ -1,5 +1,5 @@
 use qol_sync::Mutex;
-use qol_terminal_sessions::{SessionInventory, TerminalSessionService};
+use qol_terminal_sessions::TerminalSessionService;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -68,14 +68,8 @@ pub(super) fn read_owner_tokens(dir: &std::path::Path, owner_key: &str) -> Vec<S
 impl ClientWatcher {
     pub(super) fn for_terminal(terminals: &TerminalSessionService) -> Self {
         let owner_key = terminals
-            .discover()
-            .ok()
-            .into_iter()
-            .flatten()
-            .filter_map(|facts| facts.binding().ok())
-            .filter(|binding| terminals.is_current(binding).unwrap_or(false))
+            .current_binding()
             .map(|binding| sanitize(&binding.token()))
-            .next()
             .unwrap_or_else(|| format!("unknown-{}", std::process::id()));
         Self {
             dir: sessions_dir(),

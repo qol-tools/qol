@@ -11,7 +11,7 @@ use std::time::Duration;
 mod long_run;
 mod platform;
 
-pub use long_run::run_privileged_long;
+pub use long_run::{run_privileged_long, StillRunning};
 
 const DISMISSED: i32 = 126;
 const NOT_AUTHORIZED: i32 = 127;

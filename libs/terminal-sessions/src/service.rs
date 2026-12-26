@@ -331,6 +331,25 @@ impl TerminalSessionService {
         passage.pass_chords(target, chords)
     }
 
+    pub fn current_session(&self) -> Result<Option<SessionFacts>, TerminalError> {
+        let current = self
+            .backends
+            .values()
+            .filter_map(|backend| backend.current_session_id())
+            .collect::<Vec<_>>();
+        if current.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .discover()?
+            .into_iter()
+            .find(|session| current.contains(&session.id)))
+    }
+
+    pub fn current_binding(&self) -> Option<SessionBinding> {
+        self.current_session().ok().flatten()?.binding().ok()
+    }
+
     pub fn is_current(&self, target: &SessionBinding) -> Result<bool, TerminalError> {
         Ok(self
             .backend_for(target.session_id())?
@@ -641,6 +660,7 @@ mod tests {
     struct FakeBackend {
         id: BackendId,
         facts: SessionFacts,
+        current: Option<SessionId>,
         screens: Mutex<VecDeque<String>>,
         last: Mutex<Option<String>>,
         calls: Mutex<Vec<(CallKind, Instant)>>,
@@ -663,6 +683,7 @@ mod tests {
                     capabilities: SessionCapabilities::ALL,
                     spawn_identity: None,
                 },
+                current: None,
                 screens: Mutex::new(screens.into()),
                 last: Mutex::new(None),
                 calls: Mutex::new(Vec::new()),
@@ -735,6 +756,35 @@ mod tests {
 
         fn id(&self) -> &BackendId {
             &self.id
+        }
+
+        fn current_session_id(&self) -> Option<SessionId> {
+            self.current.clone()
+        }
+    }
+
+    #[test]
+    fn the_calling_session_is_the_one_a_backend_names() {
+        let id = |native: &str| SessionId::new(BackendId::new("fake").unwrap(), native).unwrap();
+        let cases = [
+            (Some(id("7")), Some(id("7")), 1),
+            (Some(id("8")), None, 1),
+            (None, None, 0),
+        ];
+        for (current, expected, discoveries) in cases {
+            let mut backend = Arc::into_inner(FakeBackend::new(Vec::new())).unwrap();
+            backend.current = current;
+            let backend = Arc::new(backend);
+            let service =
+                TerminalSessionService::from_backends(
+                    [backend.clone() as Arc<dyn TerminalBackend>],
+                )
+                .unwrap();
+
+            let found = service.current_session().unwrap().map(|facts| facts.id);
+
+            assert_eq!(found, expected);
+            assert_eq!(backend.calls.lock().unwrap().len(), discoveries);
         }
     }
 
