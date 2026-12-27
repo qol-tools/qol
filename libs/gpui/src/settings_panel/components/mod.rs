@@ -1,7 +1,7 @@
 use crate::text::TextStyled;
 use crate::word::HintLabel;
 use gpui::prelude::*;
-use gpui::{div, px, rgb, rgba, ElementId, Rgba, SharedString};
+use gpui::{div, px, rgb, rgba, ElementId, SharedString};
 use qol_theme::TextStyle;
 
 use crate::busy::Busy;
@@ -102,36 +102,11 @@ impl RowGround {
             Self::Band => kit.grounds.band,
         }
     }
-
-    pub fn hover(self, kit: Kit) -> Option<Ground> {
-        match self {
-            Self::Pane => None,
-            Self::Band => Some(kit.grounds.band_hover),
-        }
-    }
-}
-
-fn ground_text<E: InteractiveElement + Styled>(element: E, rest: Rgba, hover: Option<Rgba>) -> E {
-    let element = element.text_color(rest);
-    match hover {
-        Some(color) => {
-            element.group_hover(SETTINGS_ROW_GROUP, move |style| style.text_color(color))
-        }
-        None => element,
-    }
 }
 
 pub fn settings_selected_text(text: gpui::Div, kit: Kit) -> gpui::Div {
     let (bg, ink) = kit.grounds.selected_text(kit.grounds.pane);
     text.bg(rgb(bg)).text_color(rgb(ink))
-}
-
-fn ground_bg<E: InteractiveElement + Styled>(element: E, rest: Rgba, hover: Option<Rgba>) -> E {
-    let element = element.bg(rest);
-    match hover {
-        Some(color) => element.group_hover(SETTINGS_ROW_GROUP, move |style| style.bg(color)),
-        None => element,
-    }
 }
 
 const MASTHEAD_RULE_HEIGHT: f32 = 1.0;
@@ -154,16 +129,12 @@ pub fn paint_settings_selection<E: Styled>(row: E, kit: Kit) -> E {
         .bg(rgb(kit.grounds.band.bg))
 }
 
-pub fn settings_row_pointable<E: InteractiveElement + Styled>(
-    row: E,
-    ground: Ground,
-    kit: Kit,
-) -> E {
-    kit.pressable(settings_row_lit(row, ground, kit))
+pub fn settings_row_pointable<E: InteractiveElement + Styled>(row: E, kit: Kit) -> E {
+    kit.pressable(settings_row_lit(row, kit))
 }
 
-pub fn settings_row_lit<E: InteractiveElement + Styled>(row: E, ground: Ground, kit: Kit) -> E {
-    kit.lit(row.group(SETTINGS_ROW_GROUP), rgb(ground.lift))
+pub fn settings_row_lit<E: InteractiveElement + Styled>(row: E, kit: Kit) -> E {
+    kit.lit(row.group(SETTINGS_ROW_GROUP))
 }
 
 pub fn settings_rail_item<E: InteractiveElement + Styled>(
@@ -172,16 +143,16 @@ pub fn settings_rail_item<E: InteractiveElement + Styled>(
     focused: bool,
     kit: Kit,
 ) -> E {
-    let rail = kit.grounds.rail;
-    let band = kit.grounds.band;
+    let item = kit.pointable(item);
     if !chosen {
-        return kit.pointable(item, rgb(rail.lift));
+        return item;
     }
-    if focused {
-        return kit.pointable(item.bg(rgb(band.bg)), rgb(band.lift));
-    }
-    let rest = qol_theme::band_rest_fill(kit.palette);
-    kit.pointable(item.bg(rgb(rest)), rgb(qol_theme::lift(rest, rail.ink)))
+    let fill = if focused {
+        kit.grounds.band.bg
+    } else {
+        qol_theme::band_rest_fill(kit.palette)
+    };
+    item.bg(rgb(fill))
 }
 
 fn paint_settings_attention<E: Styled + ParentElement>(row: E, kit: Kit) -> E {
@@ -230,15 +201,14 @@ pub fn settings_list_subheader(text: impl Into<SharedString>, kit: Kit) -> gpui:
 
 pub fn settings_description(text: impl Into<SharedString>, row: RowGround, kit: Kit) -> gpui::Div {
     let ground = row.rest(kit);
-    let (rest, hover) = match row {
-        RowGround::Pane => (ground.faint, None),
-        RowGround::Band => (ground.soft, row.hover(kit).map(|hover| hover.soft)),
+    let ink = match row {
+        RowGround::Pane => ground.faint,
+        RowGround::Band => ground.soft,
     };
-    ground_text(
-        div().text(TextStyle::Detail).child(text.into()),
-        rgb(rest),
-        hover.map(rgb),
-    )
+    div()
+        .text(TextStyle::Detail)
+        .child(text.into())
+        .text_color(rgb(ink))
 }
 
 /// The header line of a block row (a list or an entry array drawn as a card):
@@ -276,19 +246,16 @@ pub fn settings_value_group() -> gpui::Div {
 
 pub fn settings_mono_label(text: impl Into<SharedString>, row: RowGround, kit: Kit) -> gpui::Div {
     let ground = row.rest(kit);
-    let (rest, hover) = match row {
-        RowGround::Pane => (ground.soft, None),
-        RowGround::Band => (ground.ink, row.hover(kit).map(|hover| hover.ink)),
+    let ink = match row {
+        RowGround::Pane => ground.soft,
+        RowGround::Band => ground.ink,
     };
-    ground_text(
-        div()
-            .flex_1()
-            .min_w_0()
-            .text(TextStyle::Code)
-            .child(text.into()),
-        rgb(rest),
-        hover.map(rgb),
-    )
+    div()
+        .flex_1()
+        .min_w_0()
+        .text(TextStyle::Code)
+        .child(text.into())
+        .text_color(rgb(ink))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,22 +275,15 @@ pub fn settings_value_text(
 ) -> gpui::Div {
     let value = kit.value(text);
     let ground = row.rest(kit);
-    let hover = row.hover(kit);
     match tone {
-        SettingsValueTone::Normal => {
-            let (rest, hover) = match row {
-                RowGround::Pane => (ground.soft, None),
-                RowGround::Band => (ground.ink, hover.map(|hover| hover.ink)),
-            };
-            ground_text(value, rgb(rest), hover.map(rgb))
-        }
-        SettingsValueTone::Muted => {
-            let (rest, hover) = match row {
-                RowGround::Pane => (ground.faint, None),
-                RowGround::Band => (ground.soft, hover.map(|hover| hover.soft)),
-            };
-            ground_text(value, rgb(rest), hover.map(rgb))
-        }
+        SettingsValueTone::Normal => value.text_color(rgb(match row {
+            RowGround::Pane => ground.soft,
+            RowGround::Band => ground.ink,
+        })),
+        SettingsValueTone::Muted => value.text_color(rgb(match row {
+            RowGround::Pane => ground.faint,
+            RowGround::Band => ground.soft,
+        })),
         SettingsValueTone::Attention => value.text_color(rgb(kit.palette.warning_ink)),
         SettingsValueTone::Danger => value.text_color(rgb(kit.palette.danger)),
         SettingsValueTone::Success => value.text_color(rgb(kit.palette.success)),

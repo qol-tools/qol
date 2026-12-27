@@ -99,7 +99,7 @@ fn header(
                 .cursor(CursorStyle::OpenHand)
                 .when(!collapsed, |title| title.panel_drag_area())
                 .when(collapsed, |title| {
-                    kit.pointable(title, rgb(kit.grounds.rail.lift))
+                    kit.pointable(title)
                         .panel_drag_after(&view.drag_gesture)
                         .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                             if strip_click_activates(event, &this.drag_gesture.borrow()) {
@@ -229,7 +229,6 @@ fn session_summary(s: &SessionState, cx: &mut Context<SessionsView>) -> AnyEleme
                         tone,
                     ))
                     .id(SharedString::from(format!("ack-{}", s.id))),
-                    rgb(kit.grounds.pane.lift),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.acknowledge(&id);
@@ -270,15 +269,11 @@ fn agent_chip(
     cx: &mut Context<SessionsView>,
 ) -> impl IntoElement {
     let kit = qol_gpui::kit::kit();
-    let pane = kit.grounds.pane;
     let driver = session.id.clone();
-    kit.pointable(
-        kit.chip(
-            Chip::Count(session.driving.len(), SharedString::default()),
-            pane,
-        ),
-        rgba(pane.well_lift.packed()),
-    )
+    kit.pointable(kit.chip(
+        Chip::Count(session.driving.len(), SharedString::default()),
+        kit.grounds.pane,
+    ))
     .id(("cycle-agents", index))
     .on_click(cx.listener(move |this, _, _, cx| {
         this.cycle_implementers_of(&driver, true, cx);
@@ -316,7 +311,6 @@ fn session_row(
     let row = kit
         .row_compact_described()
         .id(SharedString::from(format!("session-row-{}", s.id)))
-        .group("session-row")
         .flex_none()
         .pl(px(
             qol_gpui::vertical_label::WIDTH + qol_gpui::theme::SPACE_INSET

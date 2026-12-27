@@ -528,10 +528,7 @@ impl RemoveAppView {
             .child(kit.chip(Chip::Key(REMOVE_KEY), kit.grounds.invalid))
             .id("qol-removeapp-remove")
             .on_click(cx.listener(|this, _, _, cx| this.run(Command::Select, cx)));
-        Some(
-            kit.pointable(bar, rgb(kit.grounds.invalid.lift))
-                .into_any_element(),
-        )
+        Some(kit.pointable(bar).into_any_element())
     }
 
     fn search_box(&self, window: &mut Window) -> impl IntoElement {

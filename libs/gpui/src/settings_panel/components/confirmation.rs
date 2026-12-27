@@ -173,7 +173,7 @@ impl SettingsConfirmation {
         let (button, key) = if answer == self.selected {
             (
                 kit.button_solid(label),
-                kit.key_name(&[Key::ENTER], kit.palette.solid_ink),
+                kit.key_name(&[Key::ENTER], kit.palette.solid_soft()),
             )
         } else if answer == ConfirmationAnswer::Cancel {
             (

@@ -231,15 +231,10 @@ impl RenderOnce for SettingsRow {
             row = row.shadow(shadow);
         }
         if let Some(on_click) = self.on_click.filter(|_| self.clickable) {
-            let ground = if attention {
-                self.kit.grounds.attention
-            } else {
-                RowGround::of(self.selected, self.focused).rest(self.kit)
-            };
             let row = if self.only_selects {
-                settings_row_lit(row, ground, self.kit)
+                settings_row_lit(row, self.kit)
             } else {
-                settings_row_pointable(row, ground, self.kit)
+                settings_row_pointable(row, self.kit)
             };
             return row.on_click(move |event, window, cx| on_click(event, window, cx));
         }

@@ -8,15 +8,7 @@ use super::{RowId, SlabSnapshotRow, Toast, ToastTone};
 use crate::kit::Kit;
 use crate::text::{cased, TextStyled};
 
-const OPEN_GROUP: &str = "toast-open";
 const DETAIL_LINES: usize = 2;
-
-fn hover_veil(kit: Kit) -> Rgba {
-    rgba(qol_theme::translucent(
-        kit.grounds.pane.ink,
-        qol_theme::Alpha::Halo,
-    ))
-}
 
 pub(super) fn ruled(card: impl IntoElement, left: f32, content: f32, scale: f32, mark: u32) -> Div {
     div().size_full().relative().child(card).child(
@@ -61,10 +53,6 @@ pub(super) fn row_tone(row: &SlabSnapshotRow, kit: Kit) -> Ground {
 
 pub(super) fn row_ground(row: &SlabSnapshotRow, kit: Kit) -> u32 {
     row_tone(row, kit).bg
-}
-
-pub(super) fn row_lift(row: &SlabSnapshotRow, kit: Kit) -> Rgba {
-    rgb(qol_theme::lift(row_ground(row, kit), kit.grounds.pane.ink))
 }
 
 fn tone_ground(tone: ToastTone, kit: Kit) -> Ground {
@@ -315,9 +303,7 @@ pub(super) fn message(row: &SlabSnapshotRow, banner: Banner, kit: Kit, host: Opt
         )
         .child(words)
         .child(dismiss(row, &parts, ground, kit, host));
-    let window = kit
-        .window()
-        .when(opens, |window| kit.lit(window, rgb(ground.lift)));
+    let window = kit.window().when(opens, |window| kit.lit(window));
     ruled(
         window.child(body),
         1.0,
@@ -497,11 +483,7 @@ fn lead(
         return slot.into_any_element();
     };
     let id = row.id;
-    slot.id(("toast-preview", id.0))
-        .child(kit.pointable(
-            div().absolute().top_0().left_0().size_full(),
-            hover_veil(kit),
-        ))
+    kit.pointable(slot.id(("toast-preview", id.0)))
         .on_click(move |_, _, cx| host.act(id, CardAct::Preview, cx))
         .into_any_element()
 }
@@ -513,14 +495,12 @@ fn text_zone(
     kit: Kit,
     host: Option<Host>,
 ) -> AnyElement {
-    let column = text_column(row, parts, ground, kit);
+    let column = text_column(row, parts, ground);
     let Some(host) = host.filter(|_| parts.interactive && row.toast.activation.is_some()) else {
         return column.into_any_element();
     };
     let id = row.id;
-    kit.pressable(column)
-        .id(("toast-open", id.0))
-        .group(OPEN_GROUP)
+    kit.pointable(column.id(("toast-open", id.0)))
         .on_click(move |_, _, cx| host.act(id, CardAct::Open, cx))
         .into_any_element()
 }
@@ -560,7 +540,7 @@ fn source_line(row: &SlabSnapshotRow, parts: &CardParts, ground: Ground) -> Div 
     })
 }
 
-fn text_column(row: &SlabSnapshotRow, parts: &CardParts, ground: Ground, kit: Kit) -> Div {
+fn text_column(row: &SlabSnapshotRow, parts: &CardParts, ground: Ground) -> Div {
     let scale = parts.scale;
     let full = parts.full_text;
     let title = div()
@@ -593,41 +573,25 @@ fn text_column(row: &SlabSnapshotRow, parts: &CardParts, ground: Ground, kit: Ki
     if row.toast.message.is_empty() {
         return column;
     }
-    let opens = parts.interactive && row.toast.activation.is_some();
-    let detail = |ink: u32| {
-        if row.toast.message_is_path {
-            let line = div()
-                .w_full()
-                .text_scaled(TextStyle::Code, scale)
-                .text_color(rgb(ink));
-            let line = if full.is_some() {
-                line.clamps(usize::MAX)
-            } else {
-                line.truncate()
-            };
-            line.child(file_name(&row.toast.message))
+    let detail = div().w_full().text_color(rgb(ground.soft));
+    if row.toast.message_is_path {
+        let line = detail.text_scaled(TextStyle::Code, scale);
+        let line = if full.is_some() {
+            line.clamps(usize::MAX)
         } else {
-            div()
-                .w_full()
-                .text_scaled(TextStyle::Detail, scale)
-                .clamps(if full.is_some() {
-                    usize::MAX
-                } else {
-                    DETAIL_LINES
-                })
-                .text_color(rgb(ink))
-                .child(detail_words(&row.toast.message))
-        }
-    };
-    if !opens {
-        return column.child(detail(ground.soft));
+            line.truncate()
+        };
+        return column.child(line.child(file_name(&row.toast.message)));
     }
     column.child(
-        div()
-            .w_full()
-            .relative()
-            .child(detail(ground.soft))
-            .child(kit.revealed_by(detail(ground.mark).absolute().top_0().left_0(), OPEN_GROUP)),
+        detail
+            .text_scaled(TextStyle::Detail, scale)
+            .clamps(if full.is_some() {
+                usize::MAX
+            } else {
+                DETAIL_LINES
+            })
+            .child(detail_words(&row.toast.message)),
     )
 }
 
@@ -659,7 +623,7 @@ fn action_bar(
         .border_color(rgba(ground.edge.packed()));
     for (index, action) in row.toast.actions.iter().enumerate() {
         let (fill, ink) = if action.happy {
-            (Some(ground.mark), ground.on_mark)
+            (Some(ground.mark), ground.on_mark_soft())
         } else {
             (None, ground.soft)
         };
@@ -682,9 +646,8 @@ fn action_bar(
         }
         if let Some(host) = host.clone() {
             let id = row.id;
-            let lift = qol_theme::lift(fill.unwrap_or(ground.bg), ground.ink);
             cell = kit
-                .pointable(cell, rgb(lift))
+                .pointable(cell)
                 .on_click(move |_, _, cx| host.act(id, CardAct::Action(index), cx));
         }
         bar = bar.child(cell);
@@ -719,7 +682,7 @@ fn dismiss(
         return control.into_any_element();
     };
     let id = row.id;
-    kit.pointable(control, hover_veil(kit))
+    kit.pointable(control)
         .on_click(move |_, _, cx| host.act(id, CardAct::Close, cx))
         .into_any_element()
 }
@@ -742,14 +705,13 @@ pub(super) fn strip(
         .child(SharedString::from(format!("{count} notifications")))
         .child(div().flex_grow())
         .child(
-            kit.word_press(div().id("toast-clear-all"))
+            kit.pointable(div().id("toast-clear-all"))
                 .h_full()
                 .px(px(qol_theme::SPACE_CELL * scale))
                 .flex()
                 .items_center()
-                .child(kit.lit_words(ground.soft, ground.ink, |_| {
-                    div().child(SharedString::from("Clear all"))
-                }))
+                .text_color(rgb(ground.soft))
+                .child(SharedString::from("Clear all"))
                 .on_click(move |_, _, cx| clear_all(cx)),
         )
 }

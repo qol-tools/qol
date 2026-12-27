@@ -481,9 +481,8 @@ impl RenderOnce for SettingsTile {
 
         let mut tile = tile.child(art_box).child(words).children(tick);
         if let Some(on_click) = on_click {
-            let lift = if highlighted { band.lift } else { ground.lift };
             tile = kit
-                .pointable(tile, rgb(lift))
+                .pointable(tile)
                 .on_click(move |event, window, cx| on_click(event, window, cx));
         }
         tile

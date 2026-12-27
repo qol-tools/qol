@@ -33,11 +33,11 @@ use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use futures::StreamExt;
 use gpui::{
-    div, point, px, rgb, AnyElement, AnyWindowHandle, AsyncApp, AsyncWindowContext, ClickEvent,
-    Context, ElementId, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
-    KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement,
-    Pixels, Point, Render, ScrollDelta, ScrollHandle, Styled, Subscription,
-    UniformListScrollHandle, WeakEntity, Window,
+    div, point, px, AnyElement, AnyWindowHandle, AsyncApp, AsyncWindowContext, ClickEvent, Context,
+    ElementId, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
+    Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
+    Render, ScrollDelta, ScrollHandle, Styled, Subscription, UniformListScrollHandle, WeakEntity,
+    Window,
 };
 use qol_conventions::image_viewer::OpenRequest;
 use qol_gpui::icon::icon;
@@ -1286,8 +1286,7 @@ pub(super) fn more_button(
                 .items_center()
                 .justify_center()
                 .rounded(px(RADIUS_CONTROL))
-                .child(icon(Icon::More, TextStyle::Name.spec().size, ground.ink)),
-            rgb(ground.lift),
+                .child(icon(Icon::More, TextStyle::Name.spec().size, ground.soft)),
         )
         .on_mouse_down(
             MouseButton::Left,

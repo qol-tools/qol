@@ -10,7 +10,7 @@ use qol_gpui::text::shaped_width;
 use qol_gpui::text::{cased, TextStyled};
 use qol_gpui::text_edit::{self, TextField, TextFieldElement, CARET_WIDTH};
 use qol_gpui::theme::{
-    lift, translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_THUMB,
+    translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_THUMB,
     RADIUS_TIGHT, SPACE_CELL, SPACE_GUTTER, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_TIGHT,
     TEXT_BODY, TEXT_MICRO,
 };
@@ -252,8 +252,7 @@ fn mode_chip(
 ) -> Stateful<Div> {
     let (ink, key_ink) = chip_inks();
     let kit = qol_gpui::kit::kit();
-    let lifted = rgba(translucent(kit.palette.accent, Alpha::Edge));
-    kit.pointable(chip_frame(ink), lifted)
+    kit.pointable(chip_frame(ink))
         .id("launcher-search-mode")
         .child(icon(
             match mode {
@@ -314,9 +313,7 @@ pub fn app_card(card: AppCard<'_>) -> Div {
         .rounded(px(RADIUS_CARD))
         .bg(rgb(fill))
         .map(|frame| kit.raised(frame, 1.0 - card.lit))
-        .when(card.clickable, |frame| {
-            kit.pointable(frame, rgb(lift(fill, pane.ink)))
-        })
+        .when(card.clickable, |frame| kit.pointable(frame))
         .child(tile(
             card.name,
             card.art,

@@ -11,7 +11,7 @@ use gpui::*;
 use qol_gpui::kit::Chip;
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::{
-    lift, Ground, StatusTone, TextStyle, LINE, RADIUS_CARD, SHADE_PICTURE, SPACE_CELL, SPACE_INSET,
+    Ground, StatusTone, TextStyle, LINE, RADIUS_CARD, SHADE_PICTURE, SPACE_CELL, SPACE_INSET,
     SPACE_PAD, SPACE_STACK, SPACE_TIGHT,
 };
 use qol_gpui::HintLabel;
@@ -170,7 +170,7 @@ fn card(
         .rounded(px(RADIUS_CARD))
         .bg(rgb(fill))
         .map(|frame| kit.raised(frame, 1.0 - glow))
-        .map(|frame| kit.lit(frame, rgb(lift(fill, pane.ink))))
+        .map(|frame| kit.lit(frame))
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.state.scroll_list.selected = index;
             this.state.list_focused = true;

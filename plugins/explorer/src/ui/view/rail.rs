@@ -300,6 +300,5 @@ fn render_row(
     if current {
         return kit.highlight(element, true).into_any_element();
     }
-    kit.pointable(element, rgb(kit.grounds.rail.lift))
-        .into_any_element()
+    kit.pointable(element).into_any_element()
 }

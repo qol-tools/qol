@@ -654,6 +654,12 @@ pub trait Styled: Sized {
         self
     }
 
+    #[allow(missing_docs)]
+    fn relight(mut self, tones: Vec<(Hsla, Hsla)>) -> Self {
+        self.style().relight = Some(crate::Relight { tones });
+        self
+    }
+
     /// Sets the grid columns of this element.
     fn grid_cols(mut self, cols: u16) -> Self {
         self.style().grid_cols = Some(cols);

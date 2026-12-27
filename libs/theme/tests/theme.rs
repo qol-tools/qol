@@ -107,16 +107,6 @@ fn alt_tab_cinnamon_js_emits_clutter_color_strings() {
 }
 
 #[test]
-fn lifting_a_see_through_fill_keeps_how_see_through_it_is() {
-    let ink = DARK_SYSTEM.text_primary;
-    for alpha in [0x00, 0x55, 0xb4, 0xff] {
-        let lifted = qol_theme::lift_rgba((0x203040 << 8) | alpha, ink);
-        assert_eq!(lifted & 0xff, alpha);
-        assert_eq!(lifted >> 8, qol_theme::lift(0x203040, ink));
-    }
-}
-
-#[test]
 fn picker_surface_palette_themed_none_uses_system_roles() {
     let system = DARK_SYSTEM;
     let palette = PickerSurfacePalette::themed(system, None, 1.0);
@@ -1739,7 +1729,6 @@ fn settings_grounds_resolve_the_locked_roles() {
     assert_eq!(dark.band.bg, 0x464a79);
     assert_eq!(dark.band.soft, 0xd4d4db);
     assert_eq!(dark.band.faint, 0xb8b9c8);
-    assert_eq!(dark.band_hover.bg, 0x545783);
 
     assert_eq!(
         dark.band.well,
@@ -1787,7 +1776,6 @@ fn settings_ground_text_clears_its_floor_in_every_accent() {
                 ("pane", grounds.pane),
                 ("rail", grounds.rail),
                 ("band", grounds.band),
-                ("band_hover", grounds.band_hover),
                 ("menu", grounds.menu),
                 ("attention", grounds.attention),
                 ("invalid", grounds.invalid),
@@ -2044,11 +2032,11 @@ fn no_surface_draws_a_coloured_side_line() {
 
 const HOVER_OWNERS: [&str; 2] = [
     "libs/gpui/src/kit.rs",
-    "libs/gpui/src/settings_panel/components/",
+    "libs/gpui/src/settings_panel/components/choice_value.rs",
 ];
 
 #[test]
-fn every_hover_is_the_kit_pointable_lift() {
+fn every_hover_lights_words_through_the_kit() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut problems = Vec::new();
     for (relative, path) in surface_sources(&workspace) {
@@ -2065,7 +2053,7 @@ fn every_hover_is_the_kit_pointable_lift() {
     }
     assert!(
         problems.is_empty(),
-        "Pointing at something lifts its ground through kit.pointable, or lights its words through kit.word_press; windows never style a hover themselves.\n{}",
+        "Pointing at something lights its words and icons through kit.pointable or kit.lit, and never draws or changes a box; nothing styles a hover itself.\n{}",
         problems.join("\n")
     );
 }
@@ -2538,16 +2526,6 @@ fn the_depth_ladders_hold_their_approved_values() {
     assert_eq!(qol_theme::SHADE_RECESS, 0x0000_000d);
     assert_eq!(qol_theme::SHADE_WELL, 0x0000_0017);
     assert_eq!(qol_theme::SHADE_PICTURE, 0x0000_0029);
-    assert_eq!(qol_theme::ACTION_CIRCLE_HOVER_HALO, 6.0);
-    for (theme, system) in [
-        (ThemeMode::Light, LIGHT_SYSTEM),
-        (ThemeMode::Dark, DARK_SYSTEM),
-    ] {
-        let grounds = Grounds::from_theme(theme, system);
-        for ground in [grounds.pane, grounds.band, grounds.band_hover] {
-            assert_eq!(ground.well_lift, css_rgba_milli(ground.ink, 130));
-        }
-    }
     assert_eq!(qol_theme::LINE, 1.0);
     assert_eq!(qol_theme::FOCUS_RING_EDGE, 1.5);
     assert_eq!(qol_theme::STATUS_DOT, 7.0);
@@ -2596,7 +2574,6 @@ fn every_lit_level_segment_clears_the_unlit_well_on_every_ground() {
                 ("pane", grounds.pane),
                 ("rail", grounds.rail),
                 ("band", grounds.band),
-                ("band hover", grounds.band_hover),
                 ("menu", grounds.menu),
                 ("attention", grounds.attention),
                 ("invalid", grounds.invalid),

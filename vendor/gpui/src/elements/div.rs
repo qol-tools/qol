@@ -1838,6 +1838,8 @@ impl Interactivity {
                     window.next_frame.tab_stops.insert(focus_handle);
                 }
 
+                let relight = style.relight.clone();
+                window.with_relight(relight, |window| {
                 window.with_element_opacity(style.opacity, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         window.with_text_style(style.text_style().cloned(), |window| {
@@ -1901,6 +1903,7 @@ impl Interactivity {
                             );
                         });
                     });
+                });
                 });
 
                 ((), element_state)

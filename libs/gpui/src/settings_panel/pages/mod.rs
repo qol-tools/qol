@@ -802,11 +802,10 @@ impl PagesView {
         );
         let block = block.relative();
         if front {
-            let ground = RowGround::of(highlighted, true).rest(kit());
             let block = if model::enter_verb(row).is_some() {
-                settings_row_pointable(block, ground, kit())
+                settings_row_pointable(block, kit())
             } else {
-                settings_row_lit(block, ground, kit())
+                settings_row_lit(block, kit())
             };
             block
                 .id(("settings-pages-qr", index))

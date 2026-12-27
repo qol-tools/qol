@@ -6,7 +6,7 @@ use qol_gpui::icon::{icon, Icon};
 use qol_gpui::keymap::Offer;
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::{
-    hues, lift, translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_TIGHT, SHADE_RECESS,
+    hues, translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_TIGHT, SHADE_RECESS,
     SPACE_CELL, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_STACK, SPACE_TIGHT,
 };
 use qol_gpui::Key;
@@ -120,9 +120,7 @@ pub fn file_card(
         .rounded(px(RADIUS_CARD))
         .bg(rgb(fill))
         .map(|frame| kit.raised(frame, 1.0 - card.lit))
-        .when(index.is_some(), |frame| {
-            kit.pointable(frame, rgb(lift(fill, pane.ink)))
-        })
+        .when(index.is_some(), |frame| kit.pointable(frame))
         .child(
             div()
                 .flex()
@@ -168,7 +166,6 @@ pub fn file_card(
                     .border_color(rgba(translucent(pane.ink, WELL_LINE_ALPHA)))
                     .text(TextStyle::Detail)
                     .text_color(rgb(pane.faint)),
-                rgb(pane.lift),
             )
             .child(div().flex_grow().min_w_0().line_clamp(1).child(label))
             .child(icon(

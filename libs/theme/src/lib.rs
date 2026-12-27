@@ -88,7 +88,6 @@ pub const RADIUS_KEYCAP: f32 = RADIUS_TIGHT;
 pub const RADIUS_THUMB: f32 = 3.0;
 pub const ACTION_CIRCLE_SIZE: f32 = 46.0;
 pub const ACTION_CIRCLE_GAP: f32 = 14.0;
-pub const ACTION_CIRCLE_HOVER_HALO: f32 = 6.0;
 
 pub const TEXT_KEYCAP: f32 = TEXT_MICRO;
 
@@ -1075,11 +1074,9 @@ pub struct Ground {
     pub soft: u32,
     pub faint: u32,
     pub well: CssRgba,
-    pub well_lift: CssRgba,
     pub edge: CssRgba,
     pub mark: u32,
     pub on_mark: u32,
-    pub lift: u32,
     pub halo: CssRgba,
     pub level: LevelTones,
 }
@@ -1096,7 +1093,6 @@ pub struct Grounds {
     pub pane: Ground,
     pub rail: Ground,
     pub band: Ground,
-    pub band_hover: Ground,
     pub menu: Ground,
     pub attention: Ground,
     pub invalid: Ground,
@@ -1124,7 +1120,6 @@ impl Grounds {
                 washes,
             ),
             band,
-            band_hover: mixed_ground(band.lift, system.text_primary, system),
             menu: surface_ground(
                 system.surface_raised,
                 system.text_primary,
@@ -1170,14 +1165,11 @@ pub struct WebThemePreview {
     pub muted: u32,
 }
 
-const GROUND_LIFT_MIX: u32 = 50;
-const GROUND_HOVER_LIFT_MIX: u32 = 80;
 const GROUND_SOFT_MIX: u32 = 820;
 const GROUND_FAINT_MIX: u32 = 660;
 const GROUND_SOFT_FLOOR: f64 = 4.5;
 const GROUND_FAINT_FLOOR: f64 = 3.0;
 const GROUND_WELL_ALPHA: u16 = 140;
-const GROUND_WELL_LIFT_ALPHA: u16 = 130;
 const LEVEL_LIT_FLOOR: f64 = 3.0;
 const CALM_MARK_MIX: u32 = 300;
 const GROUND_EDGE_ALPHA: u16 = 240;
@@ -1255,11 +1247,9 @@ fn surface_ground(
         soft,
         faint: system.text_muted,
         well: washes.fill_resting,
-        well_lift: css_rgba_milli(ink, GROUND_WELL_LIFT_ALPHA),
         edge: washes.hairline,
         mark,
         on_mark: bg,
-        lift: lift(bg, ink),
         halo: css_rgba_milli(mark, Alpha::Edge.milli()),
         level: level_tones(bg, ink, washes.fill_resting, system),
     }
@@ -1282,14 +1272,6 @@ pub const fn calm_mark(tone: u32, soft: u32) -> u32 {
     mix_const(tone, soft, CALM_MARK_MIX)
 }
 
-pub const fn lift(bg: u32, ink: u32) -> u32 {
-    mix_const(bg, ink, GROUND_LIFT_MIX)
-}
-
-pub const fn lift_rgba(bg: u32, ink: u32) -> u32 {
-    (lift(bg >> 8, ink) << 8) | (bg & 0xff)
-}
-
 fn mixed_ground(bg: u32, ink: u32, system: SystemPalette) -> Ground {
     let well = css_rgba_milli(ink, GROUND_WELL_ALPHA);
     Ground {
@@ -1298,11 +1280,9 @@ fn mixed_ground(bg: u32, ink: u32, system: SystemPalette) -> Ground {
         soft: floored_mix(bg, ink, GROUND_SOFT_MIX, GROUND_SOFT_FLOOR),
         faint: floored_mix(bg, ink, GROUND_FAINT_MIX, GROUND_FAINT_FLOOR),
         well,
-        well_lift: css_rgba_milli(ink, GROUND_WELL_LIFT_ALPHA),
         edge: css_rgba_milli(ink, GROUND_EDGE_ALPHA),
         mark: ink,
         on_mark: bg,
-        lift: mix_const(bg, ink, GROUND_HOVER_LIFT_MIX),
         halo: css_rgba_milli(ink, Alpha::Halo.milli()),
         level: level_tones(bg, ink, well, system),
     }

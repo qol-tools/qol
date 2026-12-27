@@ -116,7 +116,7 @@ fn hint_element(hint: SettingsHint, kit: Kit, slot: usize) -> AnyElement {
     };
     if let Some(keystroke) = key.keystroke() {
         return pressable(
-            lit_hint(key, hint.label, hint.tone, kit),
+            plain_hint(key, hint.label, hint.tone, kit),
             ("settings-hint", slot).into(),
             keystroke,
             false,
@@ -155,20 +155,11 @@ const CAPS_PER_HINT: usize = 16;
 fn plain_hint(key: Key, label: SharedString, tone: HintTone, kit: Kit) -> Div {
     match hint_tone_color(tone, kit) {
         None => kit.hint_labelled(key, label),
-        Some(color) => toned_hint(key, label, color, color, kit),
+        Some(color) => toned_hint(key, label, color, kit),
     }
 }
 
-fn lit_hint(key: Key, label: SharedString, tone: HintTone, kit: Kit) -> Div {
-    match hint_tone_color(tone, kit) {
-        None => kit.hint_lit(key, label),
-        Some(color) => kit.lit_words(color, kit.grounds.pane.ink, |ink| {
-            toned_hint(key, label.clone(), ink, color, kit)
-        }),
-    }
-}
-
-fn toned_hint(key: Key, label: SharedString, ink: u32, edge: u32, kit: Kit) -> Div {
+fn toned_hint(key: Key, label: SharedString, ink: u32, kit: Kit) -> Div {
     div()
         .flex_none()
         .flex()
@@ -176,7 +167,7 @@ fn toned_hint(key: Key, label: SharedString, ink: u32, edge: u32, kit: Kit) -> D
         .gap(px(qol_theme::SPACE_SNUG))
         .child(
             kit.keycap_inked(key, ink)
-                .border_color(rgba(qol_theme::translucent(edge, qol_theme::Alpha::Veil))),
+                .border_color(rgba(qol_theme::translucent(ink, qol_theme::Alpha::Veil))),
         )
         .child(div().text_color(rgb(ink)).child(label))
 }

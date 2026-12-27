@@ -4100,9 +4100,9 @@ impl SettingsPanelView {
             .map(|card| settings_card(card, selected, self.kit))
             .map(|card| {
                 if moment::next_pad_word(row).is_some() {
-                    return settings_row_pointable(card, self.kit.grounds.pane, self.kit);
+                    return settings_row_pointable(card, self.kit);
                 }
-                settings_row_lit(card, self.kit.grounds.pane, self.kit)
+                settings_row_lit(card, self.kit)
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if !event.standard_click() {
@@ -4285,9 +4285,9 @@ impl SettingsPanelView {
             .map(|card| settings_card(card, false, self.kit))
             .map(|card| {
                 if self.click_acts(index) {
-                    return settings_row_pointable(card, ground.rest(self.kit), self.kit);
+                    return settings_row_pointable(card, self.kit);
                 }
-                settings_row_lit(card, ground.rest(self.kit), self.kit)
+                settings_row_lit(card, self.kit)
             });
         if index == self.level().selected {
             container = self.mark_selected(container, true);
@@ -4367,9 +4367,9 @@ impl SettingsPanelView {
             .map(|card| settings_card(card, false, self.kit))
             .map(|card| {
                 if self.click_acts(index) {
-                    return settings_row_pointable(card, ground.rest(self.kit), self.kit);
+                    return settings_row_pointable(card, self.kit);
                 }
-                settings_row_lit(card, ground.rest(self.kit), self.kit)
+                settings_row_lit(card, self.kit)
             });
         if index == self.level().selected {
             container = self.mark_selected(container, true);

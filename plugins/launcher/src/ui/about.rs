@@ -321,13 +321,8 @@ fn path_well(
     let kit = qol_gpui::kit::kit();
     let ground = kit.grounds.menu;
     let label = spaced_path(&binary, home, WELL_CHARS);
-    let lifted = if copied {
-        rgba(translucent(ground.ink, Alpha::Veil))
-    } else {
-        rgb(ground.lift)
-    };
     well_block().child(
-        kit.pointable(well_frame(copied), lifted)
+        kit.pointable(well_frame(copied))
             .id("launcher-app-path")
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.reveal_path(&binary, cx);
@@ -379,18 +374,14 @@ fn link(url: String, cx: &mut Context<LauncherView>) -> Stateful<Div> {
     let kit = qol_gpui::kit::kit();
     let ground = kit.grounds.menu;
     let label = website_label(&url);
-    kit.word_press(line_block().id("launcher-app-website"))
-        .child(
-            kit.lit_words(ground.soft, ground.ink, |ink| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(SPACE_SNUG))
-                    .child(div().min_w_0().line_clamp(1).child(label.clone()))
-                    .child(icon(Icon::Reveal, TextStyle::Detail.spec().size, ink))
-            })
-            .min_w_0(),
-        )
+    kit.pointable(line_block().id("launcher-app-website"))
+        .text_color(rgb(ground.soft))
+        .child(div().min_w_0().line_clamp(1).child(label))
+        .child(icon(
+            Icon::Reveal,
+            TextStyle::Detail.spec().size,
+            ground.soft,
+        ))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_website(&url, window, cx);
         }))

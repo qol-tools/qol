@@ -10,9 +10,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::TextStyle;
-use qol_gpui::theme::{
-    lift_rgba, runtime_theme, solid, PickerSurfacePalette, SystemPalette, SPACE_GUTTER,
-};
+use qol_gpui::theme::{runtime_theme, solid, PickerSurfacePalette, SystemPalette, SPACE_GUTTER};
 #[cfg(debug_assertions)]
 use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
@@ -399,8 +397,7 @@ fn card_bg(el: Stateful<Div>, selected: bool, snap: &RenderSnap) -> Stateful<Div
     if !snap.visible {
         return el;
     }
-    let lifted = rgba(lift_rgba(fill, snap.system.text_primary));
-    qol_gpui::kit::kit().pointable(el, lifted)
+    qol_gpui::kit::kit().pointable(el)
 }
 
 fn render_preview(win: &WindowInfo, context: &CardRenderContext<'_>, metrics: &CardMetrics) -> Div {

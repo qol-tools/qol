@@ -9,7 +9,7 @@ use crate::text::TextStyled;
 use crate::theme::Ground;
 use qol_theme::TextStyle;
 
-use super::{RowGround, SETTINGS_ROW_GROUP};
+use super::RowGround;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -85,8 +85,6 @@ impl RenderOnce for SettingsModifierChip {
             on_click,
         } = self;
         let ground = row.rest(kit);
-        let hover = row.hover(kit);
-        let lit = hover.unwrap_or(ground);
         let chip = kit
             .chip(Chip::Tag(label), ground)
             .id(id)
@@ -95,22 +93,11 @@ impl RenderOnce for SettingsModifierChip {
             .px(px(qol_theme::SPACE_INSET + qol_theme::LINE))
             .bg(chip_fill(on, ground))
             .text_color(chip_text(on, ground))
-            .border_color(chip_border(cursor, ground))
-            .when_some(hover, |chip, hover| {
-                chip.group_hover(SETTINGS_ROW_GROUP, move |style| {
-                    style
-                        .bg(chip_fill(on, hover))
-                        .text_color(chip_text(on, hover))
-                        .border_color(chip_border(cursor, hover))
-                })
-            })
-            .when(!on, |chip| {
-                chip.hover(move |style| style.bg(rgba(lit.well.packed())).text_color(rgb(lit.soft)))
-            });
+            .border_color(chip_border(cursor, ground));
         match on_click {
             Some(handler) => self
                 .kit
-                .pressable(chip)
+                .pointable(chip)
                 .on_click(move |event, window, cx| handler(event, window, cx)),
             None => chip,
         }

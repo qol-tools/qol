@@ -401,9 +401,9 @@ fn word_target(
     label: SharedString,
     kit: Kit,
 ) -> Stateful<Div> {
-    let ground = kit.grounds.pane;
-    kit.word_press(element.id(id))
-        .child(kit.lit_words(ground.faint, ground.ink, |_| div().child(label.clone())))
+    kit.pointable(element.id(id))
+        .text_color(rgb(kit.grounds.pane.faint))
+        .child(label)
 }
 
 fn menu_list() -> Div {

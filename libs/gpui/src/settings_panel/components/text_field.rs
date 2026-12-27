@@ -6,7 +6,7 @@ use qol_theme::TextStyle;
 use crate::kit::Kit;
 use crate::text_edit::{TextField, TextFieldElement};
 
-use super::{ground_bg, ground_text, RowGround, FIELD_MAX_WIDTH, TEXT_FIELD_MIN_WIDTH};
+use super::{RowGround, FIELD_MAX_WIDTH, TEXT_FIELD_MIN_WIDTH};
 
 fn editable_element(
     field: &TextField,
@@ -138,7 +138,6 @@ impl RenderOnce for SettingsTextField {
             None => (editable, width),
         };
         let ground = row.rest(kit);
-        let hover = row.hover(kit);
         let band = row == RowGround::Band;
         let placeholder = placeholder.filter(|_| empty && !focused);
         let truncate_plain = editable.is_none() && placeholder.is_none();
@@ -148,13 +147,10 @@ impl RenderOnce for SettingsTextField {
                 placeholder.map_or_else(|| text.into_any_element(), IntoElement::into_any_element)
             }
         };
-        let (rest_text, hover_text) = if empty && !focused {
-            (ground.faint, hover.map(|hover| hover.faint))
-        } else {
-            match row {
-                RowGround::Pane => (ground.soft, None),
-                RowGround::Band => (ground.ink, hover.map(|hover| hover.ink)),
-            }
+        let ink = match row {
+            _ if empty && !focused => ground.faint,
+            RowGround::Pane => ground.soft,
+            RowGround::Band => ground.ink,
         };
         let field = div()
             .flex()
@@ -173,22 +169,15 @@ impl RenderOnce for SettingsTextField {
                 kit.ringed_within(field, ground, qol_theme::RADIUS_CONTROL, border)
             })
             .text(TextStyle::Code);
-        let field = ground_bg(
-            field,
-            rgba(ground.well.packed()),
-            Some(rgba(hover.unwrap_or(ground).well_lift.packed())),
-        );
+        let field = field.bg(rgba(ground.well.packed()));
         field.child(
-            ground_text(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .when(truncate_plain, |text| text.truncate()),
-                rgb(rest_text),
-                hover_text.map(rgb),
-            )
-            .child(content),
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .when(truncate_plain, |text| text.truncate())
+                .text_color(rgb(ink))
+                .child(content),
         )
     }
 }
