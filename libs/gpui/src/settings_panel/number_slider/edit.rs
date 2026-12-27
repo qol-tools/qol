@@ -105,8 +105,8 @@ impl NumberEdit {
         self.field.select_all();
     }
 
-    pub fn display(&self) -> String {
-        edit_display(&self.field)
+    pub fn field(&self) -> &TextField {
+        &self.field
     }
 
     pub fn insert(&mut self, typed: &str) {
@@ -210,11 +210,4 @@ pub(in crate::settings_panel) fn type_number(
 pub(in crate::settings_panel) fn erase_typed(edit: &mut TextField, capped: &mut bool) {
     edit.backspace(Span::Char);
     *capped = false;
-}
-
-pub(in crate::settings_panel) fn edit_display(edit: &TextField) -> String {
-    if edit.selected_range().is_some() {
-        return edit.text().to_string();
-    }
-    format!("{}_", edit.text())
 }

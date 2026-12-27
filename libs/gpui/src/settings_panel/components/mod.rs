@@ -59,7 +59,7 @@ pub use placement_preview::{
 pub(super) use qr_code::{qr_block, qr_code_display, qr_heights, QrBlock};
 pub use question::{QuestionKey, SettingsAnswer, SettingsQuestion};
 pub use row::{settings_row_shade, SettingsRow};
-pub use text_field::SettingsTextField;
+pub use text_field::{SettingsFilterField, SettingsTextField};
 pub use tile::{
     settings_tile_rows, tile_arts, tile_grid_gap, tile_layout, ChooseKey, ChooseMoment,
     SettingsTick, SettingsTile, TileArt, TileLayout, TILE_HEIGHT,
@@ -521,46 +521,6 @@ pub fn settings_band_bar(height: f32, kit: Kit) -> gpui::Div {
         .border_b(px(qol_theme::LINE))
         .border_color(rgba(kit.washes.hairline.packed()))
         .bg(rgb(kit.grounds.rail.bg))
-}
-
-pub fn settings_filter_field(filter: &str, height: f32, open: bool, kit: Kit) -> gpui::Div {
-    let pane = kit.grounds.pane;
-    let empty = filter.is_empty();
-    let text = if empty {
-        "Filter settings".to_string()
-    } else {
-        filter.to_string()
-    };
-    let field = div()
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(qol_theme::SPACE_INSET))
-        .h(px(height))
-        .px(px(qol_theme::SPACE_PAD))
-        .rounded(px(qol_theme::RADIUS_WELL))
-        .bg(rgba(kit.washes.fill_resting.packed()))
-        .border(px(qol_theme::LINE))
-        .border_color(rgba(kit.washes.hairline.packed()))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text(TextStyle::Code)
-                .text_color(rgb(if empty { pane.faint } else { pane.ink }))
-                .child(text),
-        );
-    if open {
-        return field.bg(rgb(pane.bg)).border_color(rgb(pane.mark)).child(
-            div()
-                .flex_none()
-                .w(px(qol_theme::FOCUS_RING_EDGE))
-                .h(px(qol_theme::SPACE_PAD))
-                .bg(rgb(pane.mark)),
-        );
-    }
-    field.child(kit.chip(crate::kit::Chip::Key(crate::key::Key::symbol('/')), pane))
 }
 
 pub fn settings_filter_overlay(kit: Kit) -> gpui::Div {

@@ -12,14 +12,15 @@ use qol_gpui::deck;
 use qol_gpui::kit::kit;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
-    settings_label_group, settings_page, settings_value_group, RowGround, SettingsToggle,
+    settings_label_group, settings_page, settings_value_group, RowGround, SettingsTextField,
+    SettingsToggle,
 };
 use qol_gpui::settings_panel::failure::{ACTION_FAILED, LOAD_FAILED};
 use qol_gpui::settings_panel::{
     adjacent_visible_row, escape_step, intent, settings_action_spinner, settings_action_word,
     settings_busy_message, settings_list, settings_rows, settings_tag, CustomHints,
     CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
-    EscapeStep, Intent, SettingsDestination, SettingsGroupHeader, SettingsRow, SettingsValueTone,
+    EscapeStep, Intent, SettingsDestination, SettingsGroupHeader, SettingsRow,
 };
 use qol_gpui::text_edit::{self, TextField};
 use qol_peers::admin::{Request, Response};
@@ -590,12 +591,9 @@ impl LinkedDevicesView {
             values = values.child(settings_action_spinner((spinner_id, index), kit));
         }
         values = match &row.control {
-            _ if editing_name => values.child(settings_tag(
-                format!("{}_", self.field.text()),
-                SettingsValueTone::Normal,
-                ground,
-                kit,
-            )),
+            _ if editing_name => {
+                values.child(SettingsTextField::live(self.field.clone(), ground, kit))
+            }
             Control::Value(text, tone) => {
                 values.child(settings_tag(text.clone(), *tone, ground, kit))
             }

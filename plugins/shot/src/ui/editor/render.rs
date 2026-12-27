@@ -1,4 +1,5 @@
 use super::*;
+use gpui::prelude::FluentBuilder;
 use qol_gpui::kit::{action_row_width, row_circle_state, ActionCircleGround, ActionCircleSize};
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text::TextStyled;
@@ -62,7 +63,7 @@ impl EditorView {
         let text_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
         let measured = text_bounds.clone();
         Some(
-            div()
+            kit.typable(div())
                 .id("shot-editor-active-text")
                 .absolute()
                 .left(px(left))
@@ -118,14 +119,10 @@ impl EditorView {
             (display.1 - 2.0 * LINE).max(1.0),
         );
         let active_text = self.render_active_text(image, window, cx);
+        let kit = qol_gpui::kit::kit();
         let image_bounds = self.image_bounds.clone();
         let text_cache = self.text_cache.clone();
         let painted_text = self.text_cache.clone();
-        let cursor = match self.tool {
-            EditorTool::Select => CursorStyle::Arrow,
-            EditorTool::Pen => CursorStyle::Crosshair,
-            EditorTool::Text => CursorStyle::IBeam,
-        };
         let mut canvas_view = div()
             .id("shot-editor-canvas")
             .relative()
@@ -134,8 +131,12 @@ impl EditorView {
             .h(px(display.1))
             .overflow_hidden()
             .border(px(LINE))
-            .border_color(rgb(qol_gpui::kit::kit().palette.border_subtle))
-            .cursor(cursor)
+            .border_color(rgb(kit.palette.border_subtle))
+            .map(|canvas| match self.tool {
+                EditorTool::Select => kit.unpressable(canvas),
+                EditorTool::Pen => canvas.cursor(CursorStyle::Crosshair),
+                EditorTool::Text => kit.typable(canvas),
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_canvas_press))
             .on_mouse_move(cx.listener(Self::extend_stroke))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_stroke))

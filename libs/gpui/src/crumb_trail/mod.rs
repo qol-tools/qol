@@ -272,9 +272,8 @@ fn read_only(
     }
     let trail = trail.id(id);
     match on_edit {
-        Some(on_edit) => trail
-            .flex_1()
-            .cursor_text()
+        Some(on_edit) => kit
+            .typable(trail.flex_1())
             .on_click(move |_, window, cx| on_edit(window, cx))
             .into_any_element(),
         None => trail.into_any_element(),
@@ -456,7 +455,8 @@ fn path_field(
             .absolute()
             .inset_0(),
         );
-    let field = div()
+    let field = kit
+        .typable(div())
         .flex()
         .items_center()
         .w(px(width))
@@ -469,18 +469,16 @@ fn path_field(
         .text_color(rgb(pane.ink))
         .child(text)
         .when_some(handlers.on_caret, |field, on_caret| {
-            field
-                .cursor_text()
-                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    let Some(bounds) = text_bounds.get() else {
-                        return;
-                    };
-                    cx.stop_propagation();
-                    let x = f32::from(event.position.x - bounds.origin.x);
-                    let index = shown
-                        .caret_at(x, |prefix| shaped_width(window, prefix, mono.clone(), size));
-                    on_caret(index, window, cx);
-                })
+            field.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                let Some(bounds) = text_bounds.get() else {
+                    return;
+                };
+                cx.stop_propagation();
+                let x = f32::from(event.position.x - bounds.origin.x);
+                let index =
+                    shown.caret_at(x, |prefix| shaped_width(window, prefix, mono.clone(), size));
+                on_caret(index, window, cx);
+            })
         });
     div()
         .relative()

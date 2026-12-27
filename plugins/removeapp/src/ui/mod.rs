@@ -555,7 +555,7 @@ impl RemoveAppView {
             .px(px(SEARCH_PAD))
             .panel_drag_area()
             .child(
-                div()
+                kit.typable(div())
                     .h(px(SEARCH_H))
                     .w_full()
                     .flex()

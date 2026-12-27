@@ -37,13 +37,14 @@ impl RenderOnce for RenameLabel {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let advance = laid_out_width(window, "0", self.style);
         let visible = visible_char_count(self.available, advance);
-        TextFieldElement::new(&self.field, visible, advance)
+        let text = TextFieldElement::new(&self.field, visible, advance)
             .with_marks()
             .measure(|shown| laid_out_width(window, shown, self.style))
             .on(self.ground)
             .render()
             .text(self.style)
-            .text_color(rgb(self.ground.ink))
+            .text_color(rgb(self.ground.ink));
+        qol_gpui::kit::kit().typable(text)
     }
 }
 

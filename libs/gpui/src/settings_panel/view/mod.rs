@@ -30,18 +30,18 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use super::components::{
-    floating_card, rail_scrim_layer, settings_band_bar, settings_card, settings_filter_field,
-    settings_filter_overlay,
+    floating_card, rail_scrim_layer, settings_band_bar, settings_card, settings_filter_overlay,
+    SettingsFilterField, SettingsTextField,
 };
 use super::components::{
     one_line, paint_settings_selection, qr_code_display, rail_caption, rail_caption_height,
     rail_item_label, settings_accent_dot, settings_action_spinner, settings_action_word,
     settings_block_header, settings_destroy_label_group, settings_error_line,
     settings_finder_empty, settings_page, settings_query_spinner, settings_rail_item,
-    settings_row_lit, settings_row_pointable, settings_selected_text, settings_swatch,
-    settings_tag, settings_tagged_label_group, settings_value_text, ChoiceArt, RowGround,
-    SettingsFeedback, SettingsGroupHeader, SettingsHintBar, SettingsQuestion, SettingsRow,
-    SettingsToggle, SettingsValueTone, SettingsWell, SliderFlavor,
+    settings_row_lit, settings_row_pointable, settings_swatch, settings_tag,
+    settings_tagged_label_group, settings_value_text, ChoiceArt, RowGround, SettingsFeedback,
+    SettingsGroupHeader, SettingsHintBar, SettingsQuestion, SettingsRow, SettingsToggle,
+    SettingsValueTone, SettingsWell, SliderFlavor,
 };
 use super::components::{
     settings_device_kind, settings_device_list, DeviceLight, SettingsDeviceEntry,
@@ -3500,18 +3500,17 @@ impl SettingsPanelView {
         body_header_child_offset_with(&sections, &headers, row, &weight)
     }
 
-    fn edit_selects_all(&self, index: usize) -> bool {
-        index == self.level().selected
-            && matches!(
-                &self.level().active_control,
-                Some(ActiveControl::Edit(edit)) if edit.selects_all()
-            )
+    fn typed_edit(&self, index: usize) -> Option<&NumberEdit> {
+        match &self.level().active_control {
+            Some(ActiveControl::Edit(edit)) if index == self.level().selected => Some(edit),
+            _ => None,
+        }
     }
 
     fn display_value(&self, index: usize) -> String {
         if index == self.level().selected {
             match &self.level().active_control {
-                Some(ActiveControl::Edit(edit)) => return edit.display(),
+                Some(ActiveControl::Edit(edit)) => return edit.text().to_string(),
                 Some(ActiveControl::Wheel(wheel)) => return wheel.value.clone(),
                 None => {}
             }
@@ -3811,16 +3810,19 @@ impl SettingsPanelView {
                         .then(|| settings_tag(fact, self.value_tone(index), row, self.kit)),
                 );
         }
-        let value = if self.edit_selects_all(index) {
-            settings_selected_text(self.kit.value(self.display_value(index)), self.kit)
-        } else {
-            settings_value_text(
-                self.display_value(index),
-                self.value_tone(index),
-                row,
-                self.kit,
-            )
-        };
+        if let Some(edit) = self.typed_edit(index) {
+            return cell
+                .flex_none()
+                .max_w(relative(VALUE_CELL_MAX_FRACTION))
+                .justify_end()
+                .child(SettingsTextField::live(edit.field().clone(), row, self.kit));
+        }
+        let value = settings_value_text(
+            self.display_value(index),
+            self.value_tone(index),
+            row,
+            self.kit,
+        );
         cell.flex_none()
             .min_w(px(value_cell_width(&self.level_rows()[index].control)))
             .max_w(relative(VALUE_CELL_MAX_FRACTION))
@@ -3889,10 +3891,7 @@ impl SettingsPanelView {
         number: NumberSpec,
         cx: &mut Context<Self>,
     ) -> Div {
-        let edit = match &self.level().active_control {
-            Some(ActiveControl::Edit(edit)) if index == self.level().selected => Some(edit),
-            _ => None,
-        };
+        let edit = self.typed_edit(index);
         let row_spec = &self.level_rows()[index];
         let level = match &row_spec.control {
             RowControl::Number {
@@ -5068,17 +5067,14 @@ impl SettingsPanelView {
             }))
     }
 
-    fn render_filter_field(&self) -> Div {
-        settings_filter_field(
+    fn render_filter_overlay(&self) -> Div {
+        let room = crate::deck::body_width(self.body_bounds.get()) - 2.0 * qol_theme::SPACE_PAD;
+        settings_filter_overlay(self.kit).child(SettingsFilterField::new(
             &self.filter,
-            super::PANEL_FILTER_HEIGHT,
+            room,
             self.filter_open,
             self.kit,
-        )
-    }
-
-    fn render_filter_overlay(&self) -> Div {
-        settings_filter_overlay(self.kit).child(self.render_filter_field())
+        ))
     }
 
     fn body_groups(&self) -> Vec<(String, Option<String>, Vec<usize>)> {
@@ -6242,7 +6238,7 @@ mod tests {
     use crate::settings_panel::components::{NumberCue, SLIDER_WIDTH};
     use crate::settings_panel::form_nav::{intent, Intent};
     use crate::settings_panel::number_slider::edit::{
-        edit_display, erase_typed, horizontal_step_direction, type_number,
+        erase_typed, horizontal_step_direction, type_number,
     };
     use crate::settings_panel::number_slider::numbers::{
         coarse_drag, next_settle, number_cue, number_limit, number_preview, number_release,
@@ -7874,10 +7870,10 @@ active_value_from = "active"
         };
         let mut edit = TextField::with_text("65");
         edit.select_all();
-        assert_eq!(edit_display(&edit), "65");
+        assert_eq!(edit.selected_range(), Some((0, 2)));
         type_number(&mut edit, &mut false, "3", &volume);
         assert_eq!(edit.text(), "3");
-        assert_eq!(edit_display(&edit), "3_");
+        assert_eq!(edit.selected_range(), None);
 
         let mut edit = TextField::with_text("65");
         edit.select_all();

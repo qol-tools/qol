@@ -41,5 +41,6 @@ pub(super) fn render(
                 .overflow_hidden()
                 .child(text),
         );
-    kit.ringed(shell, pane, RADIUS_CONTROL).into_any_element()
+    kit.typable(kit.ringed(shell, pane, RADIUS_CONTROL))
+        .into_any_element()
 }

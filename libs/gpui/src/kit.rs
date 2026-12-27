@@ -287,6 +287,10 @@ impl Kit {
         element.cursor(gpui::CursorStyle::PointingHand)
     }
 
+    pub fn typable<E: Styled>(&self, element: E) -> E {
+        element.cursor(gpui::CursorStyle::IBeam)
+    }
+
     pub fn unpressable<E: Styled>(&self, element: E) -> E {
         element.cursor(gpui::CursorStyle::Arrow)
     }
@@ -1173,13 +1177,25 @@ mod tests {
     use super::{focus_ring_bands, Kit};
     use gpui::prelude::*;
     use gpui::{
-        canvas, div, point, px, rgb, rgba, Context, Fill, Hsla, Modifiers, SharedString,
-        TestAppContext, Window,
+        canvas, div, point, px, rgb, rgba, Context, CursorStyle, Fill, Hsla, Modifiers,
+        SharedString, TestAppContext, Window,
     };
     use qol_theme::{status_look, StatusTone, ThemeMode, DARK_SYSTEM, LIGHT_SYSTEM};
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::rc::Rc;
+
+    #[test]
+    fn each_pointer_says_what_the_mouse_does_there() {
+        let kit = Kit::new(ThemeMode::Dark, DARK_SYSTEM);
+        for (mut element, shape) in [
+            (kit.pressable(div()), CursorStyle::PointingHand),
+            (kit.unpressable(div()), CursorStyle::Arrow),
+            (kit.typable(div()), CursorStyle::IBeam),
+        ] {
+            assert_eq!(element.style().mouse_cursor, Some(shape));
+        }
+    }
 
     #[test]
     fn a_circle_over_a_picture_keeps_an_opaque_edged_disc() {

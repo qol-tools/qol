@@ -3,8 +3,10 @@ use gpui::prelude::*;
 use gpui::{div, px, rgb, rgba, AnyElement, App, RenderOnce, SharedString, Window};
 use qol_theme::TextStyle;
 
-use crate::kit::Kit;
-use crate::text_edit::{TextField, TextFieldElement};
+use crate::key::Key;
+use crate::kit::{Chip, Kit};
+use crate::settings_panel::PANEL_FILTER_HEIGHT;
+use crate::text_edit::{visible_char_count, TextField, TextFieldElement, CARET_WIDTH};
 
 use super::{RowGround, FIELD_MAX_WIDTH, TEXT_FIELD_MIN_WIDTH};
 
@@ -26,13 +28,87 @@ fn editable_element(
 }
 
 #[derive(IntoElement)]
+pub struct SettingsFilterField {
+    filter: TextField,
+    room: f32,
+    open: bool,
+    kit: Kit,
+}
+
+impl SettingsFilterField {
+    pub fn new(filter: &str, room: f32, open: bool, kit: Kit) -> Self {
+        Self {
+            filter: TextField::with_text(filter),
+            room,
+            open,
+            kit,
+        }
+    }
+}
+
+impl RenderOnce for SettingsFilterField {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let SettingsFilterField {
+            filter,
+            room,
+            open,
+            kit,
+        } = self;
+        let pane = kit.grounds.pane;
+        let advance = crate::text::shaped_width(
+            window,
+            "0",
+            gpui::font(qol_theme::font_mono()),
+            TextStyle::Code.spec().size,
+        );
+        let visible = visible_char_count(room - 2.0 * qol_theme::SPACE_PAD - CARET_WIDTH, advance);
+        let text = TextFieldElement::new(&filter, visible, advance)
+            .on(pane)
+            .focused(open)
+            .placeholder("Filter settings")
+            .render();
+        let (bg, edge) = if open {
+            (rgb(pane.bg), rgb(pane.mark))
+        } else {
+            (
+                rgba(kit.washes.fill_resting.packed()),
+                rgba(kit.washes.hairline.packed()),
+            )
+        };
+        kit.typable(div())
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(qol_theme::SPACE_INSET))
+            .h(px(PANEL_FILTER_HEIGHT))
+            .px(px(qol_theme::SPACE_PAD))
+            .rounded(px(qol_theme::RADIUS_WELL))
+            .bg(bg)
+            .border(px(qol_theme::LINE))
+            .border_color(edge)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text(TextStyle::Code)
+                    .text_color(rgb(pane.ink))
+                    .child(text),
+            )
+            .when(!open, |field| {
+                field.child(kit.chip(Chip::Key(Key::symbol('/')), pane))
+            })
+    }
+}
+
+#[derive(IntoElement)]
 pub struct SettingsTextField {
     text: SharedString,
     empty: bool,
     focused: bool,
     row: RowGround,
     kit: Kit,
-    editable: Option<AnyElement>,
     live: Option<TextField>,
     placeholder: Option<SharedString>,
     width: Option<f32>,
@@ -52,28 +128,6 @@ impl SettingsTextField {
             focused,
             row,
             kit,
-            editable: None,
-            live: None,
-            placeholder: None,
-            width: None,
-        }
-    }
-
-    pub fn editable(
-        field: &TextField,
-        visible: usize,
-        advance: f32,
-        focused: bool,
-        row: RowGround,
-        kit: Kit,
-    ) -> Self {
-        Self {
-            text: field.text().to_owned().into(),
-            empty: field.is_empty(),
-            focused,
-            row,
-            kit,
-            editable: Some(editable_element(field, visible, advance, row, kit, None)),
             live: None,
             placeholder: None,
             width: None,
@@ -87,7 +141,6 @@ impl SettingsTextField {
             focused: true,
             row,
             kit,
-            editable: None,
             live: Some(field),
             placeholder: None,
             width: None,
@@ -113,7 +166,6 @@ impl RenderOnce for SettingsTextField {
             focused,
             row,
             kit,
-            editable,
             live,
             placeholder,
             width,
@@ -135,7 +187,7 @@ impl RenderOnce for SettingsTextField {
                 let element = editable_element(&field, visible, advance, row, kit, hint);
                 (Some(element), Some(width))
             }
-            None => (editable, width),
+            None => (None, width),
         };
         let ground = row.rest(kit);
         let band = row == RowGround::Band;
@@ -169,7 +221,7 @@ impl RenderOnce for SettingsTextField {
                 kit.ringed_within(field, ground, qol_theme::RADIUS_CONTROL, border)
             })
             .text(TextStyle::Code);
-        let field = field.bg(rgba(ground.well.packed()));
+        let field = kit.typable(field.bg(rgba(ground.well.packed())));
         field.child(
             div()
                 .flex_1()

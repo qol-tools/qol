@@ -101,7 +101,7 @@ pub fn search_bar(
         .px(px(SPACE_INSET))
         .bg(rgb(pane.bg))
         .child(
-            div()
+            kit.typable(div())
                 .flex_1()
                 .h_full()
                 .min_w(px(0.0))

@@ -142,16 +142,15 @@ fn erasing_drops_a_digit_and_clears_the_cap() {
 }
 
 #[test]
-fn an_edit_shows_a_caret_once_the_selection_is_gone() {
+fn typing_replaces_the_selected_number() {
     let mut edit = NumberEdit::begin(1500.0);
     assert!(edit.selects_all());
-    assert_eq!(edit.display(), "1500");
+    assert_eq!(edit.text(), "1500");
     edit.press(&typed("2"), &HOLD);
     assert!(!edit.selects_all());
-    assert_eq!(edit.display(), "2_");
+    assert_eq!(edit.text(), "2");
     edit.select_all();
     assert!(edit.selects_all());
-    assert_eq!(edit.display(), "2");
     assert_eq!(edit.clone().into_text(), "2");
 }
 
