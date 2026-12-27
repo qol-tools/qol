@@ -335,6 +335,11 @@ impl LauncherState {
         self.launch_error = None;
     }
 
+    pub fn place_caret(&mut self, index: usize) {
+        self.list_focused = false;
+        self.query.place_caret(index);
+    }
+
     pub fn reset_results_position(&mut self) {
         #[cfg(debug_assertions)]
         if self.scroll_list.selected != 0 {

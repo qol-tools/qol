@@ -319,8 +319,7 @@ impl ActiveText {
             self.above = lines;
             self.field = TextField::with_text(current);
         }
-        self.field.set_cursor(column);
-        self.field.clear_selection();
+        self.field.place_caret(column);
     }
 }
 

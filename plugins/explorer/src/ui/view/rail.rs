@@ -227,7 +227,13 @@ fn render_row(
                 } else {
                     0.0
                 };
-            RenameLabel::on_ground(field, rail_width - taken, TextStyle::Name, ground)
+            let on_caret = cx.listener(|view, index: &usize, _window, cx| {
+                if let Some(renaming) = &mut view.renaming {
+                    renaming.field.place_caret(*index);
+                }
+                cx.notify();
+            });
+            RenameLabel::on_ground(field, rail_width - taken, TextStyle::Name, ground, on_caret)
                 .into_any_element()
         }
         None => row.label.into_any_element(),

@@ -430,12 +430,22 @@ impl SettingsPanelView {
         match &field.value {
             FormValue::Text(text) => {
                 let control = if selected && focused {
-                    SettingsTextField::live(text.clone(), ground, self.kit)
+                    let on_caret = cx.listener(move |this, caret: &usize, _, cx| {
+                        let text = this
+                            .level_mut()
+                            .form
+                            .as_mut()
+                            .and_then(|form| form.text_mut(index));
+                        if let Some(text) = text {
+                            text.place_caret(*caret);
+                        }
+                        cx.notify();
+                    });
+                    SettingsTextField::live(text.clone(), ground, self.kit, on_caret)
                 } else {
                     SettingsTextField::new(
                         text.text().to_owned(),
                         text.is_empty(),
-                        false,
                         ground,
                         self.kit,
                     )

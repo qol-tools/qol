@@ -87,8 +87,7 @@ impl PathEdit {
     }
 
     pub fn place_caret(&mut self, index: usize) {
-        self.field.clear_selection();
-        self.field.set_cursor(index);
+        self.field.place_caret(index);
     }
 
     pub fn select_next(&mut self) -> bool {

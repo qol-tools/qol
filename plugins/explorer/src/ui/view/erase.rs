@@ -45,7 +45,15 @@ pub(super) fn render(
                         .text_color(rgb(pane.ink))
                         .child(line)
                 }))
-                .child(filter::render(&view.erase_word, ERASE_WORD, window)),
+                .child(filter::render(
+                    &view.erase_word,
+                    ERASE_WORD,
+                    cx.listener(|view, index: &usize, _window, cx| {
+                        view.erase_word.place_caret(*index);
+                        cx.notify();
+                    }),
+                    window,
+                )),
         )
         .child(div().flex_1())
         .child(buttons(

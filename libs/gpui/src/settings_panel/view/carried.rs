@@ -11,6 +11,7 @@ use super::choose_card::ChooseOrigin;
 use super::subpages::PendingToggle;
 use super::{ActiveControl, Level, LevelHeader, ParentLink, SettingsPanelView};
 use crate::scroll_list::SelectionScroll;
+use crate::text_edit::TextField;
 
 #[derive(Default)]
 pub(in crate::settings_panel) struct Carried {
@@ -29,7 +30,7 @@ pub(super) struct Place {
     baselines: Vec<Option<serde_json::Value>>,
     devices: Vec<Option<DevicePane>>,
     card_marks: Vec<Option<f32>>,
-    filter: String,
+    filter: TextField,
     filter_open: bool,
     save_error: Option<String>,
     attention: HashSet<String>,
@@ -363,6 +364,7 @@ mod tests {
         CustomPanelNotifier, SettingsDestination, SettingsPanel, SettingsRuntime, SourceState,
     };
     use crate::surface::SurfaceDismisser;
+    use crate::text_edit::TextField;
 
     type Move = (&'static [&'static str], [Option<usize>; 2], Option<usize>);
 
@@ -574,7 +576,7 @@ mod tests {
         });
         let carried = open.update(cx, |view, cx| {
             view.level_mut().selected = 1;
-            view.filter = "label".to_string();
+            view.filter = TextField::with_text("label");
             view.filter_open = true;
             view.hand_over(cx)
         });
@@ -595,7 +597,7 @@ mod tests {
             assert!(!view.source_menu);
             assert_eq!(view.level().selected, 3);
             assert_eq!(view.level().active_section, Some(1));
-            assert_eq!(view.filter, "label");
+            assert_eq!(view.filter.text(), "label");
             assert!(view.filter_open);
         });
     }

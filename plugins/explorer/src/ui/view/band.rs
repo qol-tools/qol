@@ -65,7 +65,6 @@ pub(super) fn render(
     let on_crumb = cx.entity().downgrade();
     let on_edit = on_crumb.clone();
     let on_suggestion = on_crumb.clone();
-    let on_caret = on_crumb.clone();
     let on_folds = on_crumb.clone();
     let crumb_gesture = view.drag_gesture.clone();
     let edit_gesture = view.drag_gesture.clone();
@@ -107,9 +106,6 @@ pub(super) fn render(
     .on_suggestion(move |index, _window, cx| {
         let _ = on_suggestion.update(cx, |view, cx| view.pick_suggestion(index, cx));
     })
-    .on_caret(move |index, _window, cx| {
-        let _ = on_caret.update(cx, |view, cx| view.place_caret(index, cx));
-    })
     .folds(view.folds_open, move |open, _window, cx| {
         if open && folds_gesture.borrow().is_moving() {
             return;
@@ -119,13 +115,23 @@ pub(super) fn render(
     let band = settings_band_bar(BAND, kit);
     let band = match editing {
         Some(edit) => {
-            crumb_trail = crumb_trail.editing(edit, width);
+            crumb_trail = crumb_trail.editing(
+                edit,
+                width,
+                cx.listener(|view, index: &usize, _window, cx| view.place_caret(*index, cx)),
+            );
             band
         }
         None => band.panel_drag_after(&view.drag_gesture),
     };
     let trail = targets::trail(div().flex_1().min_w_0(), spans, cx);
-    let filter_field = filtering.map(|field| filter::render(field, "Filter names", window));
+    let filter_field = filtering.map(|field| {
+        let on_caret = cx.listener(|view: &mut ExplorerView, index: &usize, _window, cx| {
+            view.browser.place_filter_caret(*index);
+            cx.notify();
+        });
+        filter::render(field, "Filter names", on_caret, window)
+    });
     let browsing = editing.is_none();
     band.when(browsing, |band| {
         band.on_mouse_down(

@@ -3,7 +3,7 @@ use gpui::prelude::FluentBuilder;
 use qol_gpui::kit::{action_row_width, row_circle_state, ActionCircleGround, ActionCircleSize};
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text::TextStyled;
-use qol_gpui::text_edit::{ShownText, TextFieldElement, CARET_WIDTH};
+use qol_gpui::text_edit::{typed_line, TextFieldElement, CARET_WIDTH};
 use qol_gpui::theme::TextStyle;
 use qol_gpui::theme::{
     ACTION_CIRCLE_SIZE, HEIGHT_HINT_BAR, HEIGHT_INLINE, LINE, SPACE_GUTTER, SPACE_PAD,
@@ -42,28 +42,28 @@ impl EditorView {
         let left = active.origin.x * image.0;
         let top = active.origin.y * image.1;
         let line_height = font_px * qol_theme::text::LINE_TEXT;
-        let mut field = TextFieldElement::fit(&active.field, image.0 - left - CARET_WIDTH, advance)
-            .with_marks()
-            .measure(|shown| {
-                qol_gpui::text::shaped_width(window, shown, annotation_font(), font_px)
-            })
-            .on_picture(active.color, line_height);
-        let shown = field.shown_text();
-        let mut field = Some(field.render());
+        let mut field = Some(
+            TextFieldElement::fit(&active.field, image.0 - left - CARET_WIDTH, advance)
+                .with_marks()
+                .measure(|shown| {
+                    qol_gpui::text::shaped_width(window, shown, annotation_font(), font_px)
+                })
+                .on_picture(active.color, line_height),
+        );
         let field_line = active.field_line();
-        let lines: Vec<String> = active.lines().map(str::to_string).collect();
         let mut rows = div().flex().flex_col();
-        for (index, line) in lines.iter().enumerate() {
-            let row = div().h(px(line_height)).whitespace_nowrap();
+        for (index, line) in active.lines().enumerate() {
+            let row = |text: Div| div().h(px(line_height)).whitespace_nowrap().child(text);
+            let on_caret = cx.listener(move |this, column: &usize, _window, cx| {
+                this.place_text_cursor(index, *column, cx)
+            });
             rows = rows.child(match field.take_if(|_| index == field_line) {
-                Some(field) => row.child(field),
-                None => row.child(SharedString::from(line.clone())),
+                Some(field) => field.render(on_caret, row),
+                None => typed_line(line, on_caret, row),
             });
         }
-        let text_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
-        let measured = text_bounds.clone();
         Some(
-            kit.typable(div())
+            div()
                 .id("shot-editor-active-text")
                 .absolute()
                 .left(px(left))
@@ -72,37 +72,7 @@ impl EditorView {
                 .text_color(rgb(active.color))
                 .rounded(px(qol_theme::RADIUS_TIGHT))
                 .bg(rgba(kit.washes.fill_hover.packed()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        let Some(bounds) = text_bounds.get() else {
-                            return;
-                        };
-                        let x = f32::from(event.position.x - bounds.origin.x);
-                        let y = f32::from(event.position.y - bounds.origin.y);
-                        let line = ((y / line_height).max(0.0) as usize)
-                            .min(lines.len().saturating_sub(1));
-                        let measure = |prefix: &str| {
-                            qol_gpui::text::shaped_width(window, prefix, annotation_font(), font_px)
-                        };
-                        let cursor = if line == field_line {
-                            shown.caret_at(x, measure)
-                        } else {
-                            ShownText::whole(lines[line].clone()).caret_at(x, measure)
-                        };
-                        this.place_text_cursor(line, cursor, cx);
-                    }),
-                )
-                .child(rows)
-                .child(
-                    canvas(
-                        move |bounds, _, _| measured.set(Some(bounds)),
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .inset_0(),
-                ),
+                .child(rows),
         )
     }
 

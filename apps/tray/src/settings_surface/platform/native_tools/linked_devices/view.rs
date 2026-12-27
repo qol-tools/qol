@@ -591,9 +591,15 @@ impl LinkedDevicesView {
             values = values.child(settings_action_spinner((spinner_id, index), kit));
         }
         values = match &row.control {
-            _ if editing_name => {
-                values.child(SettingsTextField::live(self.field.clone(), ground, kit))
-            }
+            _ if editing_name => values.child(SettingsTextField::live(
+                self.field.clone(),
+                ground,
+                kit,
+                cx.listener(|view, index: &usize, _, cx| {
+                    view.field.place_caret(*index);
+                    cx.notify();
+                }),
+            )),
             Control::Value(text, tone) => {
                 values.child(settings_tag(text.clone(), *tone, ground, kit))
             }

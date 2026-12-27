@@ -758,6 +758,7 @@ impl ProfilesView {
         selected: bool,
         ground: RowGround,
         kit: Kit,
+        cx: &mut Context<Self>,
     ) -> Div {
         let busy = selected && self.pending && !row.spinner;
         let mut values = settings_value_group();
@@ -795,7 +796,15 @@ impl ProfilesView {
                         settings_action_word(("profiles-action", index), verb, busy, ground, kit)
                     }),
             ),
-            Value::Name => values.child(SettingsTextField::live(self.field.clone(), ground, kit)),
+            Value::Name => values.child(SettingsTextField::live(
+                self.field.clone(),
+                ground,
+                kit,
+                cx.listener(|view, index: &usize, _, cx| {
+                    view.field.place_caret(*index);
+                    cx.notify();
+                }),
+            )),
         }
     }
 
@@ -837,7 +846,7 @@ impl ProfilesView {
                 cx.notify();
             }))
             .child(self.render_label(index, row, ground, kit))
-            .child(self.render_values(index, row, selected, ground, kit))
+            .child(self.render_values(index, row, selected, ground, kit, cx))
             .children(
                 (level == Level::Main)
                     .then(|| deck::bounds_recorder(Rc::clone(&self.row_bounds), index)),

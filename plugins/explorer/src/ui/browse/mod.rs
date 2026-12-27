@@ -308,6 +308,12 @@ impl Browser {
         self.filter.as_ref()
     }
 
+    pub fn place_filter_caret(&mut self, index: usize) {
+        if let Some(field) = self.filter.as_mut() {
+            field.place_caret(index);
+        }
+    }
+
     pub fn filter_open(&self) -> bool {
         self.filter.is_some()
     }

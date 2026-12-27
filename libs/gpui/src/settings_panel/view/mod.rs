@@ -82,6 +82,7 @@ use crate::phantom_nav::{NavAxis, PhantomNavGuard};
 use crate::pictures::PictureContext;
 use crate::status_indicator::StatusIndicator;
 use crate::surface::{DragGestureState, PanelDragArea, SurfaceDismisser};
+use crate::text_edit::{self, EditKey, TextField};
 
 type QueryResult = Result<serde_json::Value, String>;
 type SampledQueryResults = std::sync::Arc<qol_sync::Mutex<Vec<(String, QueryResult)>>>;
@@ -312,7 +313,7 @@ pub(super) struct SettingsPanelView {
     height_revision: u64,
     height_cache: HeightCache,
     save_error: Option<String>,
-    filter: String,
+    filter: TextField,
     filter_open: bool,
     wheel_generation: u64,
     runtime_poll_generation: u64,
@@ -559,7 +560,7 @@ impl SettingsPanelView {
             height_revision: 0,
             height_cache: HeightCache::default(),
             save_error: None,
-            filter: String::new(),
+            filter: TextField::new(),
             filter_open: false,
             stack: vec![root],
             wheel_generation: 0,
@@ -821,7 +822,7 @@ impl SettingsPanelView {
     }
 
     fn filter_needle(&self) -> Option<String> {
-        let needle = self.filter.trim().to_lowercase();
+        let needle = self.filter.text().trim().to_lowercase();
         if needle.is_empty() {
             return None;
         }
@@ -839,8 +840,12 @@ impl SettingsPanelView {
             .collect()
     }
 
-    fn set_panel_filter(&mut self, next: String) {
-        self.filter = next;
+    fn set_panel_filter(&mut self, next: impl Into<String>) {
+        self.filter.set_text(next);
+        self.refilter();
+    }
+
+    fn refilter(&mut self) {
         let visible = self.current_visible_rows();
         let selected = self.level().selected;
         let filtering = self.filtering();
@@ -862,7 +867,7 @@ impl SettingsPanelView {
 
     fn close_filter(&mut self) {
         self.filter_open = false;
-        self.set_panel_filter(String::new());
+        self.set_panel_filter("");
         if self.sources.len() > 1 && self.finder().is_none() {
             self.set_source_menu(true);
         }
@@ -873,17 +878,10 @@ impl SettingsPanelView {
         self.resync_scroll();
     }
 
-    fn type_in_filter(&mut self, key: &str, key_char: Option<&str>) {
-        if key == "backspace" {
-            let mut next = self.filter.clone();
-            next.pop();
-            self.set_panel_filter(next);
-            return;
+    fn type_in_filter(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        if text_edit::apply_edit_key(&mut self.filter, keystroke, cx) == EditKey::Changed {
+            self.refilter();
         }
-        let Some(text) = key_char.filter(|text| !text.chars().any(char::is_control)) else {
-            return;
-        };
-        self.set_panel_filter(format!("{}{text}", self.filter));
     }
 
     fn fit_lists(&mut self) {
@@ -2274,7 +2272,7 @@ impl SettingsPanelView {
             return;
         }
         if !self.filter_open && self.filtering() && self.finder().is_some() {
-            self.set_panel_filter(String::new());
+            self.set_panel_filter("");
             return;
         }
         match escape_step(self.stack.len() - 1, self.filter_open, self.can_ascend()) {
@@ -2297,7 +2295,7 @@ impl SettingsPanelView {
         let key = event.keystroke.key.as_str();
         let key_char = event.keystroke.key_char.as_deref();
         if self.filter_open {
-            self.type_in_filter(key, key_char);
+            self.type_in_filter(&event.keystroke, cx);
             cx.notify();
             return;
         }
@@ -3811,11 +3809,22 @@ impl SettingsPanelView {
                 );
         }
         if let Some(edit) = self.typed_edit(index) {
+            let on_caret = cx.listener(|this, index: &usize, _, cx| {
+                if let Some(ActiveControl::Edit(edit)) = this.level_mut().active_control.as_mut() {
+                    edit.place_caret(*index);
+                }
+                cx.notify();
+            });
             return cell
                 .flex_none()
                 .max_w(relative(VALUE_CELL_MAX_FRACTION))
                 .justify_end()
-                .child(SettingsTextField::live(edit.field().clone(), row, self.kit));
+                .child(SettingsTextField::live(
+                    edit.field().clone(),
+                    row,
+                    self.kit,
+                    on_caret,
+                ));
         }
         let value = settings_value_text(
             self.display_value(index),
@@ -4617,6 +4626,7 @@ impl SettingsPanelView {
         items: Vec<AnyElement>,
         custom_view: Option<AnyView>,
         devices: Option<AnyElement>,
+        cx: &Context<Self>,
     ) -> Div {
         let children = items.len();
         let front = level_index + 1 == self.stack.len();
@@ -4673,7 +4683,7 @@ impl SettingsPanelView {
                 ))
             })
             .when(self.filter_open && front && !has_custom_view, |frame| {
-                frame.child(self.render_filter_overlay())
+                frame.child(self.render_filter_overlay(cx))
             });
         let card = div().flex_1().min_w_0().h_full().flex().flex_col();
         match devices {
@@ -4779,12 +4789,12 @@ impl SettingsPanelView {
         let mut devices = (custom_view.is_none() && self.device_list_shows())
             .then(|| self.render_device_list(cx));
         let mut devices_at = |level: usize| if level == 0 { devices.take() } else { None };
-        let mut card = self.render_card(depth, items, custom_view, devices_at(depth));
+        let mut card = self.render_card(depth, items, custom_view, devices_at(depth), cx);
         let drawer = revealed.map(|items| {
             let slide = deck::exit(self.deck_transition.step, depth, width);
             let leaving = std::mem::replace(
                 &mut card,
-                self.render_card(depth - 1, items, None, devices_at(depth - 1)),
+                self.render_card(depth - 1, items, None, devices_at(depth - 1), cx),
             );
             depth -= 1;
             (leaving, slide)
@@ -5067,13 +5077,18 @@ impl SettingsPanelView {
             }))
     }
 
-    fn render_filter_overlay(&self) -> Div {
+    fn render_filter_overlay(&self, cx: &Context<Self>) -> Div {
         let room = crate::deck::body_width(self.body_bounds.get()) - 2.0 * qol_theme::SPACE_PAD;
         settings_filter_overlay(self.kit).child(SettingsFilterField::new(
-            &self.filter,
+            self.filter.clone(),
             room,
             self.filter_open,
             self.kit,
+            cx.listener(|this, index: &usize, _, cx| {
+                this.filter_open = true;
+                this.filter.place_caret(*index);
+                cx.notify();
+            }),
         ))
     }
 

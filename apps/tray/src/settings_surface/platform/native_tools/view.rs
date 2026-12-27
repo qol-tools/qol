@@ -1569,9 +1569,14 @@ impl NativeToolsView {
         let kit = qol_gpui::kit::kit();
         let row = RowGround::of(selected, self.body_focused);
         let field = if selected {
-            SettingsTextField::live(self.editor_text.clone(), row, kit).placeholder(placeholder)
+            let on_caret = cx.listener(|this, index: &usize, _, cx| {
+                this.editor_text.place_caret(*index);
+                cx.notify();
+            });
+            SettingsTextField::live(self.editor_text.clone(), row, kit, on_caret)
+                .placeholder(placeholder)
         } else {
-            SettingsTextField::new(value.to_owned(), value.is_empty(), false, row, kit)
+            SettingsTextField::new(value.to_owned(), value.is_empty(), row, kit)
                 .placeholder(placeholder)
         };
         SettingsRow::rule(("native-tools-text", index), kit)

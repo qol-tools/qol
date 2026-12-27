@@ -3,7 +3,7 @@ use gpui::{
     ParentElement, RenderOnce, Styled, Window,
 };
 use qol_gpui::text::{laid_out_width, TextStyled};
-use qol_gpui::text_edit::{visible_char_count, TextField, TextFieldElement};
+use qol_gpui::text_edit::{visible_char_count, PlaceCaret, TextField, TextFieldElement};
 use qol_gpui::theme::{Ground, TextStyle, SPACE_CELL, SPACE_GUTTER};
 
 use super::list::NAME_MAX_WIDTH;
@@ -15,6 +15,7 @@ pub(super) struct RenameLabel {
     pub available: f32,
     pub style: TextStyle,
     pub ground: Ground,
+    pub on_caret: PlaceCaret,
 }
 
 impl RenameLabel {
@@ -23,12 +24,14 @@ impl RenameLabel {
         available: f32,
         style: TextStyle,
         ground: Ground,
+        on_caret: impl Fn(&usize, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             field,
             available,
             style,
             ground,
+            on_caret: Box::new(on_caret),
         }
     }
 }
@@ -37,14 +40,13 @@ impl RenderOnce for RenameLabel {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let advance = laid_out_width(window, "0", self.style);
         let visible = visible_char_count(self.available, advance);
-        let text = TextFieldElement::new(&self.field, visible, advance)
+        TextFieldElement::new(&self.field, visible, advance)
             .with_marks()
             .measure(|shown| laid_out_width(window, shown, self.style))
             .on(self.ground)
-            .render()
-            .text(self.style)
-            .text_color(rgb(self.ground.ink));
-        qol_gpui::kit::kit().typable(text)
+            .render(self.on_caret, |text| {
+                text.text(self.style).text_color(rgb(self.ground.ink))
+            })
     }
 }
 
@@ -66,7 +68,11 @@ impl ExplorerView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let field = self.browser.rename_field()?.field().clone();
-        let label = RenameLabel::on_ground(field, available, style, ground);
+        let on_caret = cx.listener(|view, index: &usize, _window, cx| {
+            view.browser.place_rename_caret(*index);
+            cx.notify();
+        });
+        let label = RenameLabel::on_ground(field, available, style, ground, on_caret);
         let outside = cx.listener(|view, _: &MouseDownEvent, _window, cx| {
             view.commit_rename(cx);
         });

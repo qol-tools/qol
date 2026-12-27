@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     anchored, canvas, deferred, div, font, px, relative, rgb, rgba, AnyElement, App, Bounds, Div,
-    ElementId, MouseButton, Pixels, Rgba, SharedString, Stateful, Window,
+    ElementId, Pixels, Rgba, SharedString, Stateful, Window,
 };
 use qol_theme::{translucent, Alpha, TextStyle};
 
@@ -13,7 +13,7 @@ use crate::kit::Kit;
 use crate::scroll_list::SelectionScroll;
 use crate::scrollbar::OVERFLOW_FADE_HEIGHT;
 use crate::text::{laid_out_width, shaped_width, TextStyled};
-use crate::text_edit::{visible_char_count, TextFieldElement, CARET_WIDTH};
+use crate::text_edit::{visible_char_count, PlaceCaret, TextFieldElement, CARET_WIDTH};
 
 mod path_edit;
 
@@ -39,6 +39,7 @@ struct SuggestionScroll {
 struct Editing {
     edit: PathEdit,
     width: f32,
+    on_caret: PlaceCaret,
 }
 
 #[derive(IntoElement)]
@@ -50,7 +51,6 @@ pub struct CrumbTrail {
     on_crumb: Option<CrumbClick>,
     on_edit: Option<EditRequest>,
     on_suggestion: Option<CrumbClick>,
-    on_caret: Option<CrumbClick>,
     folds: Option<Folds>,
     kit: Kit,
 }
@@ -74,7 +74,6 @@ impl CrumbTrail {
             on_crumb: None,
             on_edit: None,
             on_suggestion: None,
-            on_caret: None,
             folds: None,
             kit,
         }
@@ -98,11 +97,6 @@ impl CrumbTrail {
         self
     }
 
-    pub fn on_caret(mut self, on_caret: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
-        self.on_caret = Some(Rc::new(on_caret));
-        self
-    }
-
     pub fn folds(
         mut self,
         open: bool,
@@ -120,10 +114,16 @@ impl CrumbTrail {
         self
     }
 
-    pub fn editing(mut self, edit: &PathEdit, width: f32) -> Self {
+    pub fn editing(
+        mut self,
+        edit: &PathEdit,
+        width: f32,
+        on_caret: impl Fn(&usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.editing = Some(Editing {
             edit: edit.clone(),
             width,
+            on_caret: Box::new(on_caret),
         });
         self
     }
@@ -139,23 +139,11 @@ impl RenderOnce for CrumbTrail {
             on_crumb,
             on_edit,
             on_suggestion,
-            on_caret,
             folds,
             kit,
         } = self;
         match editing {
-            Some(Editing { edit, width }) => path_field(
-                &id,
-                &edit,
-                width,
-                Handlers {
-                    on_suggestion,
-                    on_caret,
-                },
-                kit,
-                window,
-                cx,
-            ),
+            Some(editing) => path_field(&id, editing, on_suggestion, kit, window, cx),
             None => {
                 let folded = fit.map_or(0..0, |width| folded_run(&crumbs, width, window));
                 let hidden: Vec<(usize, SharedString)> = folded
@@ -409,20 +397,19 @@ fn menu_list() -> Div {
     div().max_h(px(MENU_HEIGHT)).flex().flex_col()
 }
 
-struct Handlers {
-    on_suggestion: Option<CrumbClick>,
-    on_caret: Option<CrumbClick>,
-}
-
 fn path_field(
     id: &ElementId,
-    edit: &PathEdit,
-    width: f32,
-    handlers: Handlers,
+    editing: Editing,
+    on_suggestion: Option<CrumbClick>,
     kit: Kit,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let Editing {
+        edit,
+        width,
+        on_caret,
+    } = editing;
     let scroll = window.use_keyed_state(
         ElementId::NamedChild(Box::new(id.clone()), "suggestions".into()),
         cx,
@@ -431,54 +418,25 @@ fn path_field(
     let pane = kit.grounds.pane;
     let size = TextStyle::Code.spec().size;
     let mono = font(qol_theme::font_mono());
-    let advance = shaped_width(window, "0", mono.clone(), size);
+    let advance = shaped_width(window, "0", mono, size);
     let visible = visible_char_count(width - 2.0 * qol_theme::SPACE_CELL - CARET_WIDTH, advance);
-    let mut text = TextFieldElement::new(edit.field(), visible, advance)
+    let field = TextFieldElement::new(edit.field(), visible, advance)
         .with_marks()
         .measure(|shown| shaped_width(window, shown, font(qol_theme::font_mono()), size))
-        .on(pane);
-    let shown = text.shown_text();
-    let text = text.render();
-    let text_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
-    let measured = text_bounds.clone();
-    let text = div()
-        .relative()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .child(text)
-        .child(
-            canvas(
-                move |bounds, _, _| measured.set(Some(bounds)),
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        );
-    let field = kit
-        .typable(div())
-        .flex()
-        .items_center()
-        .w(px(width))
-        .h(px(qol_theme::HEIGHT_CONTROL))
-        .px(px(qol_theme::SPACE_CELL))
-        .rounded(px(qol_theme::RADIUS_CONTROL))
-        .bg(rgba(pane.well.packed()))
-        .map(|field| kit.ringed(field, pane, qol_theme::RADIUS_CONTROL))
-        .text(TextStyle::Code)
-        .text_color(rgb(pane.ink))
-        .child(text)
-        .when_some(handlers.on_caret, |field, on_caret| {
-            field.on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                let Some(bounds) = text_bounds.get() else {
-                    return;
-                };
-                cx.stop_propagation();
-                let x = f32::from(event.position.x - bounds.origin.x);
-                let index =
-                    shown.caret_at(x, |prefix| shaped_width(window, prefix, mono.clone(), size));
-                on_caret(index, window, cx);
-            })
+        .on(pane)
+        .render(on_caret, |text| {
+            div()
+                .flex()
+                .items_center()
+                .w(px(width))
+                .h(px(qol_theme::HEIGHT_CONTROL))
+                .px(px(qol_theme::SPACE_CELL))
+                .rounded(px(qol_theme::RADIUS_CONTROL))
+                .bg(rgba(pane.well.packed()))
+                .map(|field| kit.ringed(field, pane, qol_theme::RADIUS_CONTROL))
+                .text(TextStyle::Code)
+                .text_color(rgb(pane.ink))
+                .child(div().flex_1().min_w_0().overflow_hidden().child(text))
         });
     div()
         .relative()
@@ -486,7 +444,7 @@ fn path_field(
         .w(px(width))
         .child(field)
         .when_some(
-            suggestion_menu(edit, width, handlers.on_suggestion, scroll.read(cx), kit),
+            suggestion_menu(&edit, width, on_suggestion, scroll.read(cx), kit),
             |slot, menu| {
                 slot.child(
                     div()

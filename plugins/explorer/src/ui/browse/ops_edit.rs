@@ -235,6 +235,12 @@ impl Browser {
         self.ops.rename.as_ref().map(|renaming| &renaming.edit)
     }
 
+    pub fn place_rename_caret(&mut self, index: usize) {
+        if let Some(renaming) = self.ops.rename.as_mut() {
+            renaming.edit.place_caret(index);
+        }
+    }
+
     pub fn renaming(&self, entry: &Entry) -> bool {
         self.ops
             .rename

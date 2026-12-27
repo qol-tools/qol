@@ -109,6 +109,10 @@ impl NumberEdit {
         &self.field
     }
 
+    pub fn place_caret(&mut self, index: usize) {
+        self.field.place_caret(index);
+    }
+
     pub fn insert(&mut self, typed: &str) {
         self.field.insert_str(typed);
     }

@@ -433,7 +433,15 @@ impl PluginsView {
                     self.adding
                         .then(|| settings_action_spinner(("plugins-adding", index), kit)),
                 )
-                .child(SettingsTextField::live(self.field.clone(), ground, kit));
+                .child(SettingsTextField::live(
+                    self.field.clone(),
+                    ground,
+                    kit,
+                    cx.listener(|view, index: &usize, _, cx| {
+                        view.field.place_caret(*index);
+                        cx.notify();
+                    }),
+                ));
         } else {
             values = values
                 .children(

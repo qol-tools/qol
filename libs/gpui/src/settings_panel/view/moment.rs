@@ -370,6 +370,18 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_filter_types_and_erases_at_its_caret(cx: &mut TestAppContext) {
+        let (view, cx) = opened(vec![text()], cx);
+        cx.simulate_keystrokes("l b left a");
+        let typed = view.read_with(cx, |view, _| view.filter.clone());
+        assert_eq!((typed.text(), typed.cursor()), ("lab", 2));
+        cx.simulate_keystrokes("home delete end");
+        let typed = view.read_with(cx, |view, _| view.filter.clone());
+        assert_eq!((typed.text(), typed.cursor()), ("ab", 2));
+        assert!(moment(&view, cx).filter_open);
+    }
+
+    #[gpui::test]
     fn an_edit_under_the_open_filter_is_what_enter_confirms(cx: &mut TestAppContext) {
         let (view, cx) = opened(vec![text()], cx);
         view.update(cx, |view, _| {

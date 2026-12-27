@@ -374,7 +374,7 @@ impl SettingsPanelView {
         let RowControl::List { items, .. } = &self.root().rows.get(origin_row)?.control else {
             return None;
         };
-        let typed = self.filter.trim();
+        let typed = self.filter.text().trim();
         let filtering = !typed.is_empty();
         let shown = self
             .current_visible_rows()

@@ -478,7 +478,7 @@ impl RemoveAppView {
                 div()
                     .flex()
                     .flex_col()
-                    .child(self.search_box(window))
+                    .child(self.search_box(window, cx))
                     .child(
                         self.list_scroll.scroller(
                             "qol-removeapp-list",
@@ -531,7 +531,7 @@ impl RemoveAppView {
         Some(kit.pointable(bar).into_any_element())
     }
 
-    fn search_box(&self, window: &mut Window) -> impl IntoElement {
+    fn search_box(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kit = qol_gpui::kit::kit();
         let empty = self.query.is_empty();
         let mono = font(qol_gpui::theme::font_mono());
@@ -555,36 +555,42 @@ impl RemoveAppView {
             .px(px(SEARCH_PAD))
             .panel_drag_area()
             .child(
-                kit.typable(div())
-                    .h(px(SEARCH_H))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(qol_gpui::theme::SPACE_INSET))
-                    .px(px(qol_gpui::theme::SPACE_PAD))
-                    .rounded(px(qol_gpui::theme::RADIUS_WELL))
-                    .border(px(qol_gpui::theme::LINE))
-                    .border_color(rgba(kit.washes.hairline.packed()))
-                    .bg(rgba(kit.washes.fill_hover.packed()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .overflow_hidden()
-                            .text(TextStyle::Code)
-                            .text_color(rgb(if empty {
-                                kit.grounds.pane.faint
-                            } else {
-                                kit.grounds.pane.ink
-                            }))
-                            .child(
-                                TextFieldElement::new(&self.query, visible, advance)
-                                    .on(kit.grounds.pane)
-                                    .placeholder("Search installed apps")
-                                    .render(),
-                            ),
-                    )
-                    .child(kit.chip(Chip::Key(Key::symbol('/')), kit.grounds.pane)),
+                TextFieldElement::new(&self.query, visible, advance)
+                    .on(kit.grounds.pane)
+                    .placeholder("Search installed apps")
+                    .render(
+                        cx.listener(|this, index: &usize, _, cx| {
+                            this.query.place_caret(*index);
+                            cx.notify();
+                        }),
+                        |text| {
+                            div()
+                                .h(px(SEARCH_H))
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap(px(qol_gpui::theme::SPACE_INSET))
+                                .px(px(qol_gpui::theme::SPACE_PAD))
+                                .rounded(px(qol_gpui::theme::RADIUS_WELL))
+                                .border(px(qol_gpui::theme::LINE))
+                                .border_color(rgba(kit.washes.hairline.packed()))
+                                .bg(rgba(kit.washes.fill_hover.packed()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .overflow_hidden()
+                                        .text(TextStyle::Code)
+                                        .text_color(rgb(if empty {
+                                            kit.grounds.pane.faint
+                                        } else {
+                                            kit.grounds.pane.ink
+                                        }))
+                                        .child(text),
+                                )
+                                .child(kit.chip(Chip::Key(Key::symbol('/')), kit.grounds.pane))
+                        },
+                    ),
             )
     }
 
