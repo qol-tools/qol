@@ -114,14 +114,20 @@ pub(super) fn inline_behavior(
 }
 
 pub(super) fn selected_member(root_rows: &[Row], level: &Level) -> Option<(usize, String, String)> {
+    item_member_at(root_rows, level, level.selected)
+}
+
+pub(super) fn item_member_at(
+    root_rows: &[Row],
+    level: &Level,
+    index: usize,
+) -> Option<(usize, String, String)> {
     let card = level.list_item.as_ref()?;
     let RowControl::List { actions, items, .. } = &root_rows.get(card.origin_row)?.control else {
         return None;
     };
     let item = items.iter().find(|item| item.id == card.item_id)?;
-    let action = list_item_actions(actions, item)
-        .into_iter()
-        .nth(level.selected)?;
+    let action = list_item_actions(actions, item).into_iter().nth(index)?;
     let (field, member) = action.member_of.zip(action.member)?;
     Some((card.origin_row, field, member))
 }
@@ -312,6 +318,7 @@ impl SettingsPanelView {
             .selected(selected, focused)
             .child(label_group)
             .child(self.row_bounds_canvas(index))
+            .only_selects(!self.click_acts(index))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if !event.standard_click() {
                     return;
@@ -685,6 +692,7 @@ impl SettingsPanelView {
                 let mut line = SettingsRow::setting(("settings-inline-item", key), self.kit)
                     .selected(selected, focused)
                     .opens(behavior == InlineBehavior::Open)
+                    .only_selects(behavior == InlineBehavior::ReadOnly)
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         if !event.standard_click() {
                             return;

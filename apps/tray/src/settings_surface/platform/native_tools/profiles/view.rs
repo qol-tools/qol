@@ -825,6 +825,7 @@ impl ProfilesView {
             .selected(selected, focused)
             .opens(row.opens)
             .launches(row.launch.clone())
+            .only_selects(action.is_none())
             .on_click(cx.listener(move |view, _, window, cx| {
                 if view.naming && action != Some(Action::NewProfile) {
                     return;

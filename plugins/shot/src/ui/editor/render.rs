@@ -18,7 +18,6 @@ impl EditorView {
             group = group.child(
                 kit.segment(tool.label(), tool == self.tool)
                     .id(("shot-editor-tool", index))
-                    .cursor(CursorStyle::PointingHand)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.set_tool(tool, cx)
@@ -209,7 +208,6 @@ impl EditorView {
             .relative();
         if enabled {
             circle = circle
-                .cursor(CursorStyle::PointingHand)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.activate_control(control, window, cx)

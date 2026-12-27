@@ -38,10 +38,10 @@ use super::components::{
     rail_item_label, settings_accent_dot, settings_action_spinner, settings_action_word,
     settings_block_header, settings_destroy_label_group, settings_error_line,
     settings_finder_empty, settings_page, settings_query_spinner, settings_rail_item,
-    settings_row_pointable, settings_selected_text, settings_swatch, settings_tag,
-    settings_tagged_label_group, settings_value_text, ChoiceArt, RowGround, SettingsFeedback,
-    SettingsGroupHeader, SettingsHintBar, SettingsQuestion, SettingsRow, SettingsToggle,
-    SettingsValueTone, SettingsWell, SliderFlavor,
+    settings_row_lit, settings_row_pointable, settings_selected_text, settings_swatch,
+    settings_tag, settings_tagged_label_group, settings_value_text, ChoiceArt, RowGround,
+    SettingsFeedback, SettingsGroupHeader, SettingsHintBar, SettingsQuestion, SettingsRow,
+    SettingsToggle, SettingsValueTone, SettingsWell, SliderFlavor,
 };
 use super::components::{
     settings_device_kind, settings_device_list, DeviceLight, SettingsDeviceEntry,
@@ -4060,6 +4060,7 @@ impl SettingsPanelView {
             .selected(selected, self.body_has_focus())
             .opens(opens)
             .destroys(danger)
+            .only_selects(!self.click_acts(index))
             .child(label_group)
             .child(self.row_bounds_canvas(index))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -4097,8 +4098,12 @@ impl SettingsPanelView {
             .id(("settings-gamepad", index))
             .h(px(super::PANEL_GAMEPAD_HEIGHT))
             .map(|card| settings_card(card, selected, self.kit))
-            .map(|card| settings_row_pointable(card, self.kit.grounds.pane, self.kit))
-            .cursor(CursorStyle::PointingHand)
+            .map(|card| {
+                if moment::next_pad_word(row).is_some() {
+                    return settings_row_pointable(card, self.kit.grounds.pane, self.kit);
+                }
+                settings_row_lit(card, self.kit.grounds.pane, self.kit)
+            })
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if !event.standard_click() {
                     return;
@@ -4149,8 +4154,7 @@ impl SettingsPanelView {
             .px(px(qol_theme::SPACE_INSET + qol_theme::SPACE_CELL))
             .gap(px(qol_theme::SPACE_INSET))
             .child(crate::icon::mark(mark, super::PANEL_RAIL_MARK_SIZE, line))
-            .child(rail_item_label(label, active, self.kit))
-            .cursor(CursorStyle::PointingHand);
+            .child(rail_item_label(label, active, self.kit));
         let focused = self.rail_source_level();
         settings_rail_item(item, active, focused, self.kit).on_click(cx.listener(
             move |this, event: &ClickEvent, window, cx| {
@@ -4279,7 +4283,12 @@ impl SettingsPanelView {
             .px(px(qol_theme::SPACE_INSET))
             .py(px(qol_theme::SPACE_TIGHT))
             .map(|card| settings_card(card, false, self.kit))
-            .map(|card| settings_row_pointable(card, ground.rest(self.kit), self.kit));
+            .map(|card| {
+                if self.click_acts(index) {
+                    return settings_row_pointable(card, ground.rest(self.kit), self.kit);
+                }
+                settings_row_lit(card, ground.rest(self.kit), self.kit)
+            });
         if index == self.level().selected {
             container = self.mark_selected(container, true);
         }
@@ -4337,7 +4346,6 @@ impl SettingsPanelView {
         let ground = RowGround::of(index == self.level().selected, self.body_has_focus());
         let mut container = div()
             .id(("settings-block", index))
-            .cursor(CursorStyle::PointingHand)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if !event.standard_click() {
                     return;
@@ -4357,7 +4365,12 @@ impl SettingsPanelView {
             .px(px(qol_theme::SPACE_INSET))
             .py(px(qol_theme::SPACE_TIGHT))
             .map(|card| settings_card(card, false, self.kit))
-            .map(|card| settings_row_pointable(card, ground.rest(self.kit), self.kit));
+            .map(|card| {
+                if self.click_acts(index) {
+                    return settings_row_pointable(card, ground.rest(self.kit), self.kit);
+                }
+                settings_row_lit(card, ground.rest(self.kit), self.kit)
+            });
         if index == self.level().selected {
             container = self.mark_selected(container, true);
         }
@@ -4709,7 +4722,6 @@ impl SettingsPanelView {
                 entries.push(
                     div()
                         .id(("settings-device", index))
-                        .cursor(CursorStyle::PointingHand)
                         .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                             if event.standard_click() {
                                 this.choose_device(index);

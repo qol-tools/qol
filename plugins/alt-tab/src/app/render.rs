@@ -378,7 +378,6 @@ fn render_card(i: usize, win: &WindowInfo, context: &CardRenderContext<'_>) -> D
                 .w(px(stepped.card_width))
                 .h(px(stepped.card_height))
                 .p(px(stepped.card_padding))
-                .when(snap.visible, |el| el.cursor_pointer())
                 .map(|el| card_bg(el, is_selected, snap))
                 .when(!is_selected, |el| el.opacity(snap.unselected_card_opacity))
                 .child(render_preview(win, context, &stepped))

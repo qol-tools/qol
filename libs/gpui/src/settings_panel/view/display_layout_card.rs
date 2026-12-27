@@ -675,24 +675,22 @@ impl SettingsPanelView {
                         primary: staged.is_primary(display),
                         conflicted,
                     };
-                    display_layout_tile(index, &tile, palette)
-                        .cursor(CursorStyle::PointingHand)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.level_mut().selected = DISPLAY_LAYOUT_STAGE_ROW;
-                                let (width, height) = this.display_layout_viewport();
-                                if let Some(state) = front_display_layout(&mut this.stack) {
-                                    state.set_viewport(width, height, DISPLAY_LAYOUT_STAGE_PAD);
-                                    if lift_tile(state, &mut this.display_settle, &press_id) {
-                                        this.display_layout_press =
-                                            Some((press_id.clone(), event.position));
-                                    }
+                    display_layout_tile(index, &tile, palette).on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.level_mut().selected = DISPLAY_LAYOUT_STAGE_ROW;
+                            let (width, height) = this.display_layout_viewport();
+                            if let Some(state) = front_display_layout(&mut this.stack) {
+                                state.set_viewport(width, height, DISPLAY_LAYOUT_STAGE_PAD);
+                                if lift_tile(state, &mut this.display_settle, &press_id) {
+                                    this.display_layout_press =
+                                        Some((press_id.clone(), event.position));
                                 }
-                                cx.notify();
-                            }),
-                        )
+                            }
+                            cx.notify();
+                        }),
+                    )
                 };
                 for (index, display) in staged.displays().iter().enumerate() {
                     if dragged == Some(display.id.as_str()) {
@@ -842,6 +840,7 @@ impl SettingsPanelView {
             ))
             .child(mode_value)
             .opens(modes_available)
+            .only_selects(!modes_available)
             .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                 if !event.standard_click() {
                     return;
@@ -887,6 +886,7 @@ impl SettingsPanelView {
                     palette,
                 ))
                 .child(primary_value)
+                .only_selects(selected_is_primary != Some(false))
                 .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                     if !event.standard_click() {
                         return;
@@ -971,6 +971,7 @@ impl SettingsPanelView {
                         palette,
                     ))
                     .child(value_element)
+                    .only_selects(true)
                     .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                         if !event.standard_click() {
                             return;

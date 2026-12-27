@@ -415,8 +415,10 @@ impl SettingsPanelView {
             }
             cx.notify();
         });
+        let acts = matches!(field.value, FormValue::Boolean(_) | FormValue::List(_));
         let mut row = SettingsRow::rule(("settings-form-field", index), self.kit)
             .selected(selected, focused)
+            .only_selects(!acts)
             .on_click(click)
             .child(self.row_bounds_canvas(index))
             .child(settings_label_group(

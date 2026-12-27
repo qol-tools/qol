@@ -507,7 +507,7 @@ impl Render for SlabToastView {
             let mut window = kit.window().bg(ground);
             if interactive && (row.toast.activation.is_some() || row.toast.preview_action.is_some())
             {
-                window = kit.pointable(window, card::row_lift(row, kit));
+                window = kit.lit(window, card::row_lift(row, kit));
             }
             let mut element = place(div().id(card::card_id(id)), frame.frame)
                 .opacity(frame.opacity * edge_fade(frame.frame))
@@ -520,8 +520,8 @@ impl Render for SlabToastView {
                 );
             if index > 0 && !open {
                 let opener = view.host.clone();
-                element = element
-                    .cursor_pointer()
+                element = kit
+                    .pressable(element)
                     .on_click(move |_, _, cx| opener.set_expanded(true, cx));
             }
             element
@@ -646,7 +646,6 @@ impl Render for SlabToastView {
                             .when(up, |bar| bar.top_0())
                             .when(!up, |bar| bar.bottom_0())
                             .occlude()
-                            .cursor_pointer()
                             .bg(crate::scrollbar::overflow_fade(
                                 edge,
                                 veil,
@@ -713,10 +712,9 @@ impl Render for SlabToastView {
         if let Some(band) = current.band.filter(|_| current.words > 0.01) {
             let host = self.host.clone();
             layers.push(
-                place_on_window(div().id("toast-show-all"), band)
+                kit.pressable(place_on_window(div().id("toast-show-all"), band))
                     .when(hangs, |band| band.flex().flex_col().justify_end())
                     .occlude()
-                    .cursor_pointer()
                     .on_mouse_move(
                         cx.listener(|view, _: &MouseMoveEvent, _, cx| view.point(None, true, cx)),
                     )

@@ -452,6 +452,7 @@ impl PluginsView {
         SettingsRow::setting(("plugins-row", index), kit)
             .selected(selected, focused)
             .opens(row.opens())
+            .only_selects(row.enter.is_none())
             .on_click(on_click)
             .child(settings_label_group(
                 row.label.clone(),

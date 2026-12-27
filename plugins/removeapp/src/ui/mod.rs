@@ -448,7 +448,6 @@ impl RemoveAppView {
                 div()
                     .id(("qol-removeapp-row", index))
                     .flex_none()
-                    .cursor(gpui::CursorStyle::PointingHand)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.selected = index;
                         this.run(Command::Select, cx);
@@ -528,7 +527,6 @@ impl RemoveAppView {
             .w_full()
             .child(kit.chip(Chip::Key(REMOVE_KEY), kit.grounds.invalid))
             .id("qol-removeapp-remove")
-            .cursor(gpui::CursorStyle::PointingHand)
             .on_click(cx.listener(|this, _, _, cx| this.run(Command::Select, cx)));
         Some(
             kit.pointable(bar, rgb(kit.grounds.invalid.lift))

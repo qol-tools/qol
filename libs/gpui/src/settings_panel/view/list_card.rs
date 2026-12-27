@@ -17,7 +17,7 @@ use super::super::rows::{
 };
 use super::super::SettingsDestination;
 use super::card_slider::CardSlider;
-use super::subpages::{card_toggle_item, inline_behavior, selected_member, InlineBehavior};
+use super::subpages::{card_toggle_item, inline_behavior, item_member_at, InlineBehavior};
 use super::{Level, LevelHeader, ListItemCard, SettingsPanelView};
 use crate::phantom_nav::NavAxis;
 use crate::pictures::PictureContext;
@@ -573,7 +573,7 @@ impl SettingsPanelView {
             self.flip_item_member(None, cx);
             return;
         }
-        let Some((item, action)) = selected_item_action(&self.root().rows, self.level()) else {
+        let Some((item, action)) = item_action_at(&self.root().rows, self.level(), selected) else {
             return;
         };
         let pending = item.pending;
@@ -840,6 +840,7 @@ impl SettingsPanelView {
         let mut line = SettingsRow::rule(("settings-list-card-item", index), self.kit)
             .selected(selected, self.body_has_focus())
             .opens(behavior == InlineBehavior::Open)
+            .only_selects(list_item_word(&self.root().rows, origin_row, index).is_none())
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if !event.standard_click() {
                     return;
@@ -1217,12 +1218,13 @@ fn list_target(root_rows: &[Row], origin_row: usize, field: &str) -> Option<usiz
         .filter(|target| matches!(root_rows[*target].control, RowControl::List { .. }))
 }
 
-fn selected_item_action<'a>(
+fn item_action_at<'a>(
     root_rows: &'a [Row],
     level: &Level,
+    index: usize,
 ) -> Option<(&'a ListItem, ResolvedRowAction)> {
     let card = level.list_item.as_ref()?;
-    let action_id = &level.rows.get(level.selected)?.id;
+    let action_id = &level.rows.get(index)?.id;
     let RowControl::List { actions, items, .. } = &root_rows.get(card.origin_row)?.control else {
         return None;
     };
@@ -1233,12 +1235,12 @@ fn selected_item_action<'a>(
     Some((item, action))
 }
 
-pub(super) fn item_action_word(root_rows: &[Row], level: &Level) -> Option<Word> {
+pub(super) fn item_action_word(root_rows: &[Row], level: &Level, index: usize) -> Option<Word> {
     let card = level.list_item.as_ref()?;
-    if level.rows.get(level.selected)?.variant.as_deref() == Some(ITEM_ROW_MEMBER) {
-        return selected_member(root_rows, level).map(|_| Word::FLIP);
+    if level.rows.get(index)?.variant.as_deref() == Some(ITEM_ROW_MEMBER) {
+        return item_member_at(root_rows, level, index).map(|_| Word::FLIP);
     }
-    let (item, action) = selected_item_action(root_rows, level)?;
+    let (item, action) = item_action_at(root_rows, level, index)?;
     let runs = match action.open.as_deref() {
         Some(field) => list_target(root_rows, card.origin_row, field).is_some(),
         None => !item.pending,
@@ -2102,12 +2104,15 @@ mod tests {
             ..action_spec("", "Show", None, None)
         });
         item.rows[0].id = "open:nowhere".into();
-        assert_eq!(super::item_action_word(&root, &item), None);
+        assert_eq!(super::item_action_word(&root, &item, item.selected), None);
         let mut target = list_row();
         target.id = "nowhere".into();
         target.source = root[0].source;
         root.push(target);
-        assert_eq!(super::item_action_word(&root, &item), Some(Word::RUN));
+        assert_eq!(
+            super::item_action_word(&root, &item, item.selected),
+            Some(Word::RUN)
+        );
     }
 
     #[test]
@@ -2125,13 +2130,20 @@ mod tests {
         );
 
         let (mut root, item) = item_card_fixture();
-        assert_eq!(super::item_action_word(&root, &item), Some(Word::RUN));
+        assert_eq!(
+            super::item_action_word(&root, &item, item.selected),
+            Some(Word::RUN)
+        );
         hold(&mut root[0]);
-        assert_eq!(super::item_action_word(&root, &item), None, "still running");
+        assert_eq!(
+            super::item_action_word(&root, &item, item.selected),
+            None,
+            "still running"
+        );
         let (root, mut pad) = pad_card(Some("input_test"), "Pro Controller", &[]);
         pad.selected = pad.rows.len() - 1;
         assert_eq!(
-            super::item_action_word(&root, &pad),
+            super::item_action_word(&root, &pad, pad.selected),
             None,
             "the card's input test has nothing to run"
         );

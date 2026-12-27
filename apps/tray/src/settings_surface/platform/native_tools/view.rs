@@ -1576,6 +1576,7 @@ impl NativeToolsView {
         };
         SettingsRow::rule(("native-tools-text", index), kit)
             .selected(selected, self.body_focused)
+            .only_selects(true)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select_editor_field(index);
                 cx.notify();

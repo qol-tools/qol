@@ -527,17 +527,13 @@ impl SettingsPanelView {
         };
         let mut stage = display_layout_stage(kit, super::super::PANEL_PLACEMENT_HEIGHT)
             .child(stage_bounds)
-            .child(
-                display_layout_tile(0, &screen, kit)
-                    .cursor(CursorStyle::PointingHand)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.begin_placement_drag(event.position, true, cx);
-                        }),
-                    ),
-            );
+            .child(display_layout_tile(0, &screen, kit).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.begin_placement_drag(event.position, true, cx);
+                }),
+            ));
         if drag.is_some() && !free {
             let [left, top, width, height] = geometry.preview_at(landing);
             stage = stage.child(display_layout_ghost(left, top, width, height, kit));

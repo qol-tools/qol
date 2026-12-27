@@ -418,8 +418,7 @@ fn crumb_ground(id: impl Into<ElementId>, kit: Kit) -> Stateful<Div> {
             .bottom_0()
             .left(px(-qol_theme::SPACE_STACK))
             .right(px(-qol_theme::SPACE_STACK))
-            .rounded(px(qol_theme::RADIUS_TIGHT))
-            .cursor_pointer(),
+            .rounded(px(qol_theme::RADIUS_TIGHT)),
         rgb(kit.grounds.pane.lift),
     )
 }
@@ -585,7 +584,7 @@ fn menu_row(
                 on_click(index, window, cx);
             })
             .into_any_element(),
-        None => row.into_any_element(),
+        None => kit.unpressable(row).into_any_element(),
     }
 }
 

@@ -255,7 +255,6 @@ fn mode_chip(
     let lifted = rgba(translucent(kit.palette.accent, Alpha::Edge));
     kit.pointable(chip_frame(ink), lifted)
         .id("launcher-search-mode")
-        .cursor_pointer()
         .child(icon(
             match mode {
                 SearchMode::Apps => Icon::Grid,

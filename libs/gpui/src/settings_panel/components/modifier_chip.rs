@@ -1,7 +1,6 @@
 use gpui::prelude::*;
 use gpui::{
-    px, rgb, rgba, App, ClickEvent, CursorStyle, ElementId, IntoElement, RenderOnce, Rgba,
-    SharedString, Window,
+    px, rgb, rgba, App, ClickEvent, ElementId, IntoElement, RenderOnce, Rgba, SharedString, Window,
 };
 
 use crate::kit::Chip;
@@ -109,8 +108,9 @@ impl RenderOnce for SettingsModifierChip {
                 chip.hover(move |style| style.bg(rgba(lit.well.packed())).text_color(rgb(lit.soft)))
             });
         match on_click {
-            Some(handler) => chip
-                .cursor(CursorStyle::PointingHand)
+            Some(handler) => self
+                .kit
+                .pressable(chip)
                 .on_click(move |event, window, cx| handler(event, window, cx)),
             None => chip,
         }

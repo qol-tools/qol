@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    div, px, relative, rgb, rgba, App, ClickEvent, CursorStyle, Div, MouseButton, ScrollHandle,
-    SharedString, Window,
+    div, px, relative, rgb, rgba, App, ClickEvent, Div, MouseButton, ScrollHandle, SharedString,
+    Window,
 };
 use qol_theme::{translucent, Alpha, TextStyle};
 
@@ -93,7 +93,6 @@ impl SettingsConfirmation {
                     self.button(answer, kit)
                         .id(id)
                         .debug_selector(|| id.into())
-                        .cursor(CursorStyle::PointingHand)
                         .on_click(click(answer))
                 }),
             );

@@ -170,8 +170,7 @@ fn card(
         .rounded(px(RADIUS_CARD))
         .bg(rgb(fill))
         .map(|frame| kit.raised(frame, 1.0 - glow))
-        .map(|frame| kit.pointable(frame, rgb(lift(fill, pane.ink))))
-        .cursor_pointer()
+        .map(|frame| kit.lit(frame, rgb(lift(fill, pane.ink))))
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             this.state.scroll_list.selected = index;
             this.state.list_focused = true;

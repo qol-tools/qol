@@ -48,7 +48,7 @@ fn tile_ground(tile: &DisplayLayoutTile, kit: Kit) -> Ground {
 
 pub fn display_layout_stage(kit: Kit, height: f32) -> gpui::Div {
     let ground = kit.grounds.menu;
-    kit.pointable(
+    kit.lit(
         div()
             .relative()
             .w_full()

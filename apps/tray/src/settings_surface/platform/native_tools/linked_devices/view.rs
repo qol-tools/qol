@@ -610,6 +610,7 @@ impl LinkedDevicesView {
         SettingsRow::setting((row_id, index), kit)
             .selected(selected, focused)
             .opens(row.opens)
+            .only_selects(action.is_none())
             .on_click(cx.listener(move |view, _, _, cx| {
                 if !matches!(view.editing, Editing::None) {
                     return;

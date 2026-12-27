@@ -7,8 +7,8 @@ use crate::text::TextStyled;
 use crate::word::Word;
 use gpui::prelude::*;
 use gpui::{
-    div, img, px, rgb, rgba, AnyElement, App, ClickEvent, CursorStyle, Div, ElementId, Keystroke,
-    RenderOnce, SharedString, Window,
+    div, img, px, rgb, rgba, AnyElement, App, ClickEvent, Div, ElementId, Keystroke, RenderOnce,
+    SharedString, Window,
 };
 use qol_theme::TextStyle;
 
@@ -484,7 +484,6 @@ impl RenderOnce for SettingsTile {
             let lift = if highlighted { band.lift } else { ground.lift };
             tile = kit
                 .pointable(tile, rgb(lift))
-                .cursor(CursorStyle::PointingHand)
                 .on_click(move |event, window, cx| on_click(event, window, cx));
         }
         tile

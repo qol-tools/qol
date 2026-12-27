@@ -22,9 +22,9 @@ use crate::surface::SurfaceDismisser;
 
 use super::components::{
     qr_block, qr_heights, settings_busy_message, settings_destroy_label_group, settings_message,
-    settings_page, settings_row_pointable, settings_tag, settings_tagged_label_group,
-    settings_value_group, QrBlock, RowGround, SettingsFeature, SettingsFeedback, SettingsTick,
-    SettingsToggle,
+    settings_page, settings_row_lit, settings_row_pointable, settings_tag,
+    settings_tagged_label_group, settings_value_group, QrBlock, RowGround, SettingsFeature,
+    SettingsFeedback, SettingsTick, SettingsToggle,
 };
 use super::form_nav::plain_stroke;
 use super::{
@@ -757,6 +757,7 @@ impl PagesView {
             .destroys(destroys)
             .attention(row.attention)
             .dimmed(row.dim)
+            .only_selects(model::enter_verb(row).is_none())
             .on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)))
             .clickable(front)
             .child(label)
@@ -802,7 +803,12 @@ impl PagesView {
         let block = block.relative();
         if front {
             let ground = RowGround::of(highlighted, true).rest(kit());
-            settings_row_pointable(block, ground, kit())
+            let block = if model::enter_verb(row).is_some() {
+                settings_row_pointable(block, ground, kit())
+            } else {
+                settings_row_lit(block, ground, kit())
+            };
+            block
                 .id(("settings-pages-qr", index))
                 .on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)))
                 .child(deck::bounds_recorder(Rc::clone(&self.row_bounds), index))

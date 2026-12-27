@@ -167,8 +167,7 @@ pub fn file_card(
                     .border_b(px(LINE))
                     .border_color(rgba(translucent(pane.ink, WELL_LINE_ALPHA)))
                     .text(TextStyle::Detail)
-                    .text_color(rgb(pane.faint))
-                    .cursor_pointer(),
+                    .text_color(rgb(pane.faint)),
                 rgb(pane.lift),
             )
             .child(div().flex_grow().min_w_0().line_clamp(1).child(label))

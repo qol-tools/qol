@@ -401,11 +401,13 @@ pub(super) fn render(menu: &Menu, cx: &mut Context<ExplorerView>) -> AnyElement 
                     index == menu.selected && line.enabled,
                 );
                 if !line.enabled {
-                    return row.opacity(OPACITY_DISABLED).into_any_element();
+                    return kit
+                        .unpressable(row)
+                        .opacity(OPACITY_DISABLED)
+                        .into_any_element();
                 }
                 let command = line.command;
-                row.cursor_pointer()
-                    .on_click(cx.listener(move |view, _, _, cx| view.run_command(command, cx)))
+                row.on_click(cx.listener(move |view, _, _, cx| view.run_command(command, cx)))
                     .into_any_element()
             }
         })

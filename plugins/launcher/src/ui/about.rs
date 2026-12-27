@@ -329,7 +329,6 @@ fn path_well(
     well_block().child(
         kit.pointable(well_frame(copied), lifted)
             .id("launcher-app-path")
-            .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.reveal_path(&binary, cx);
             }))
@@ -383,7 +382,6 @@ fn link(url: String, cx: &mut Context<LauncherView>) -> Stateful<Div> {
         .rounded(px(RADIUS_TIGHT))
         .id("launcher-app-website")
         .text_color(rgb(ink))
-        .cursor_pointer()
         .child(div().line_clamp(1).child(website_label(&url)))
         .child(icon(Icon::Reveal, TextStyle::Detail.spec().size, ink))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {

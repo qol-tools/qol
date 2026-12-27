@@ -173,12 +173,25 @@ impl SettingsPanelView {
             return list_item_word(&self.root().rows, level.origin_row?, level.selected);
         }
         if level.list_item.is_some() && self.item_control_action(level.selected).is_none() {
-            return item_action_word(&self.root().rows, level);
+            return item_action_word(&self.root().rows, level, level.selected);
         }
         if self.paged_hit(level.selected) && !self.opens_after_landing(level.selected) {
             return Some(Word::OPEN);
         }
         self.row_word(level.selected)
+    }
+
+    pub(super) fn click_acts(&self, index: usize) -> bool {
+        let level = self.level();
+        if level.list_item.is_some() {
+            return self.item_control_action(index).is_some()
+                || item_action_word(&self.root().rows, level, index).is_some();
+        }
+        let shows_a_code = self
+            .level_rows()
+            .get(index)
+            .is_some_and(|row| matches!(row.control, RowControl::QrCode { .. }));
+        shows_a_code || self.paged_hit(index) || self.row_word(index).is_some()
     }
 
     fn row_word(&self, selected: usize) -> Option<Word> {
@@ -314,6 +327,26 @@ mod tests {
         assert_eq!(now.enter, None);
         assert!(!now.enters);
         assert_eq!(now.switch, Some(false));
+    }
+
+    #[gpui::test]
+    fn a_click_acts_only_on_a_row_that_opens_or_does_something(cx: &mut TestAppContext) {
+        let status = RowControl::Unsupported {
+            kind: qol_config::contract::FieldKind::Status,
+            reason: "no query".into(),
+        };
+        let controls = vec![
+            RowControl::Toggle(false),
+            text(),
+            RowControl::Page,
+            RowControl::PageToggle(false),
+            status,
+        ];
+        let (view, cx) = opened(controls, cx);
+        let acts = view.read_with(cx, |view, _| {
+            (0..5).map(|row| view.click_acts(row)).collect::<Vec<_>>()
+        });
+        assert_eq!(acts, [true, true, true, false, false]);
     }
 
     #[gpui::test]

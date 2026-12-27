@@ -179,7 +179,6 @@ fn header_control(
         .id(id)
         .focusable()
         .tab_stop(true)
-        .cursor(CursorStyle::PointingHand)
         .focus(|style| style.bg(rgba(kit.washes.fill_hover.packed())))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             if matches!(event, ClickEvent::Mouse(_)) {
@@ -229,8 +228,7 @@ fn session_summary(s: &SessionState, cx: &mut Context<SessionsView>) -> AnyEleme
                         qol_gpui::theme::TEXT_NANO,
                         tone,
                     ))
-                    .id(SharedString::from(format!("ack-{}", s.id)))
-                    .cursor(CursorStyle::PointingHand),
+                    .id(SharedString::from(format!("ack-{}", s.id))),
                     rgb(kit.grounds.pane.lift),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -282,7 +280,6 @@ fn agent_chip(
         rgba(pane.well_lift.packed()),
     )
     .id(("cycle-agents", index))
-    .cursor(CursorStyle::PointingHand)
     .on_click(cx.listener(move |this, _, _, cx| {
         this.cycle_implementers_of(&driver, true, cx);
         cx.stop_propagation();
@@ -327,7 +324,6 @@ fn session_row(
         .pr(px(qol_gpui::theme::SPACE_PAD))
         .overflow_hidden()
         .gap(px(qol_gpui::theme::SPACE_CELL))
-        .cursor(CursorStyle::PointingHand)
         .child(kit.vertical_identity_tab(s.tool.label.clone(), s.tool.accent.rgb24()))
         .child(status_dot_el(
             &kit,

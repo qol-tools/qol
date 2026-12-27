@@ -317,7 +317,7 @@ pub(super) fn message(row: &SlabSnapshotRow, banner: Banner, kit: Kit, host: Opt
         .child(dismiss(row, &parts, ground, kit, host));
     let window = kit
         .window()
-        .when(opens, |window| kit.pointable(window, rgb(ground.lift)));
+        .when(opens, |window| kit.lit(window, rgb(ground.lift)));
     ruled(
         window.child(body),
         1.0,
@@ -502,7 +502,6 @@ fn lead(
             div().absolute().top_0().left_0().size_full(),
             hover_veil(kit),
         ))
-        .cursor_pointer()
         .on_click(move |_, _, cx| host.act(id, CardAct::Preview, cx))
         .into_any_element()
 }
@@ -519,10 +518,9 @@ fn text_zone(
         return column.into_any_element();
     };
     let id = row.id;
-    column
+    kit.pressable(column)
         .id(("toast-open", id.0))
         .group(OPEN_GROUP)
-        .cursor_pointer()
         .on_click(move |_, _, cx| host.act(id, CardAct::Open, cx))
         .into_any_element()
 }
@@ -687,7 +685,6 @@ fn action_bar(
             let lift = qol_theme::lift(fill.unwrap_or(ground.bg), ground.ink);
             cell = kit
                 .pointable(cell, rgb(lift))
-                .cursor_pointer()
                 .on_click(move |_, _, cx| host.act(id, CardAct::Action(index), cx));
         }
         bar = bar.child(cell);
@@ -723,7 +720,6 @@ fn dismiss(
     };
     let id = row.id;
     kit.pointable(control, hover_veil(kit))
-        .cursor_pointer()
         .on_click(move |_, _, cx| host.act(id, CardAct::Close, cx))
         .into_any_element()
 }
@@ -755,7 +751,6 @@ pub(super) fn strip(
                 .px(px(qol_theme::SPACE_CELL * scale))
                 .flex()
                 .items_center()
-                .cursor_pointer()
                 .text_color(rgb(ground.soft))
                 .child(SharedString::from("Clear all"))
                 .on_click(move |_, _, cx| clear_all(cx)),

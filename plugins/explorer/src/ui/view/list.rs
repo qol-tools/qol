@@ -372,7 +372,7 @@ fn render_row(
             view.click_row(&path, event, cx);
         }));
     let element = folder_target(fade(element, cut, arriving), entry, row, cx);
-    Some(kit.highlight(element, shown.lit).into_any_element())
+    Some(kit.highlight_pick(element, shown.lit).into_any_element())
 }
 
 fn render_line(
@@ -481,7 +481,7 @@ fn render_cell(
             view.click_row(&path, event, cx);
         }));
     let element = folder_target(fade(element, cut, arriving), entry, row, cx);
-    Some(kit.highlight(element, shown.lit).into_any_element())
+    Some(kit.highlight_pick(element, shown.lit).into_any_element())
 }
 
 fn preview_room(width: f32, height: f32, name: TextStyle) -> (f32, f32) {

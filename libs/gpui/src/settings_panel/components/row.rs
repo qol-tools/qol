@@ -6,8 +6,8 @@ use crate::kit::Kit;
 use super::choice_value::SettingsChevron;
 use super::launch::{Launch, SettingsLaunch};
 use super::{
-    attention_dot, paint_settings_attention, paint_settings_selection, settings_row_pointable,
-    RowGround, DIMMED_OPACITY, SETTINGS_ROW_GROUP,
+    attention_dot, paint_settings_attention, paint_settings_selection, settings_row_lit,
+    settings_row_pointable, RowGround, DIMMED_OPACITY, SETTINGS_ROW_GROUP,
 };
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -35,6 +35,7 @@ pub struct SettingsRow {
     launch: Option<Launch>,
     readout: bool,
     clickable: bool,
+    only_selects: bool,
     children: Vec<AnyElement>,
     on_click: Option<ClickHandler>,
 }
@@ -71,6 +72,7 @@ impl SettingsRow {
             launch: None,
             readout: false,
             clickable: true,
+            only_selects: false,
             children: Vec::new(),
             on_click: None,
         }
@@ -122,6 +124,11 @@ impl SettingsRow {
 
     pub fn clickable(mut self, clickable: bool) -> Self {
         self.clickable = clickable;
+        self
+    }
+
+    pub fn only_selects(mut self, only_selects: bool) -> Self {
+        self.only_selects = only_selects;
         self
     }
 
@@ -229,12 +236,12 @@ impl RenderOnce for SettingsRow {
             } else {
                 RowGround::of(self.selected, self.focused).rest(self.kit)
             };
-            row = settings_row_pointable(
-                row.cursor(gpui::CursorStyle::PointingHand),
-                ground,
-                self.kit,
-            )
-            .on_click(move |event, window, cx| on_click(event, window, cx));
+            let row = if self.only_selects {
+                settings_row_lit(row, ground, self.kit)
+            } else {
+                settings_row_pointable(row, ground, self.kit)
+            };
+            return row.on_click(move |event, window, cx| on_click(event, window, cx));
         }
         row
     }

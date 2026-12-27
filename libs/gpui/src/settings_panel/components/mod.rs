@@ -159,7 +159,11 @@ pub fn settings_row_pointable<E: InteractiveElement + Styled>(
     ground: Ground,
     kit: Kit,
 ) -> E {
-    kit.pointable(row.group(SETTINGS_ROW_GROUP), rgb(ground.lift))
+    kit.pressable(settings_row_lit(row, ground, kit))
+}
+
+pub fn settings_row_lit<E: InteractiveElement + Styled>(row: E, ground: Ground, kit: Kit) -> E {
+    kit.lit(row.group(SETTINGS_ROW_GROUP), rgb(ground.lift))
 }
 
 pub fn settings_rail_item<E: InteractiveElement + Styled>(

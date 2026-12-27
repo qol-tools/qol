@@ -282,6 +282,18 @@ impl Kit {
     }
 
     pub fn pointable<E: Styled + InteractiveElement>(&self, element: E, lift: Rgba) -> E {
+        self.lit(self.pressable(element), lift)
+    }
+
+    pub fn pressable<E: Styled>(&self, element: E) -> E {
+        element.cursor(gpui::CursorStyle::PointingHand)
+    }
+
+    pub fn unpressable<E: Styled>(&self, element: E) -> E {
+        element.cursor(gpui::CursorStyle::Arrow)
+    }
+
+    pub fn lit<E: Styled + InteractiveElement>(&self, element: E, lift: Rgba) -> E {
         element.hover(move |style| style.bg(lift))
     }
 
@@ -304,7 +316,11 @@ impl Kit {
     }
 
     pub fn highlight<E: Styled + InteractiveElement>(&self, row: E, selected: bool) -> E {
-        let row = self.pointable(
+        self.pressable(self.highlight_pick(row, selected))
+    }
+
+    pub fn highlight_pick<E: Styled + InteractiveElement>(&self, row: E, selected: bool) -> E {
+        let row = self.lit(
             row.rounded_none(),
             rgb(self.highlight_ground(selected).lift),
         );
@@ -675,7 +691,6 @@ impl Kit {
     ) -> gpui::Stateful<Div> {
         self.pointable(
             part.id(id)
-                .cursor(gpui::CursorStyle::PointingHand)
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
@@ -802,7 +817,7 @@ impl Kit {
 
     pub fn button_solid(&self, text: impl Into<SharedString>) -> Div {
         let cast = self.washes.cast.rgb;
-        self.button_base(text)
+        self.pressable(self.button_base(text))
             .bg(rgb(self.palette.solid_fill))
             .text_color(rgb(self.palette.solid_ink))
             .hover(move |style| style.shadow(raised_shadow(cast)))
@@ -824,7 +839,7 @@ impl Kit {
 
     fn lifted_well(&self, control: Div) -> Div {
         let hover = rgba(translucent(self.palette.text_primary, Alpha::Tint));
-        control
+        self.pressable(control)
             .bg(rgba(self.grounds.pane.well.packed()))
             .hover(move |style| style.bg(hover))
     }
@@ -832,7 +847,7 @@ impl Kit {
     pub fn window_control(&self, icon: WindowControlIcon) -> Div {
         let ink = rgb(self.palette.text_secondary);
         let hover = rgba(self.washes.fill_hover.packed());
-        div()
+        self.pressable(div())
             .group("window-control")
             .flex_none()
             .size(px(qol_theme::HEIGHT_INLINE))
@@ -952,14 +967,15 @@ impl Kit {
                     spread_radius: px(qol_theme::ACTION_CIRCLE_HOVER_HALO),
                 }];
                 hovered.extend(float_shadow(self.palette.text_primary));
-                circle
+                self.pressable(circle)
                     .bg(rgb(self.palette.accent))
                     .border(px(qol_theme::LINE))
                     .border_color(rgb(self.palette.border_subtle))
                     .shadow(float_shadow(self.palette.text_primary))
                     .hover(move |style| style.shadow(hovered))
             }
-            (ActionCircleState::Armed, _) => circle
+            (ActionCircleState::Armed, _) => self
+                .pressable(circle)
                 .bg(rgb(self.palette.accent_fill))
                 .border(px(qol_theme::LINE))
                 .border_color(rgb(self.palette.accent))
@@ -989,7 +1005,8 @@ impl Kit {
     }
 
     pub fn segment(&self, label: impl Into<SharedString>, active: bool) -> Div {
-        let segment = div()
+        let segment = self
+            .pressable(div())
             .px(px(qol_theme::SPACE_CELL))
             .py(px(qol_theme::SPACE_STACK))
             .rounded(px(qol_theme::RADIUS_TIGHT))

@@ -993,10 +993,10 @@ impl LauncherView {
         let Some(index) = look.index else {
             return (card, height);
         };
-        let card = div()
+        let card = qol_gpui::kit::kit()
+            .pressable(div())
             .id(("launcher-card", index))
             .size_full()
-            .cursor_pointer()
             .on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
                 this.state.scroll_list.selected = index;
                 this.state.list_focused = true;

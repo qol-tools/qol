@@ -1176,6 +1176,7 @@ impl UpdatesView {
             .selected(selected, self.body_focused)
             .attention(build.attention)
             .opens(build.opens)
+            .only_selects(!build.opens)
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.standard_click() {
                     this.select_row(index, Selection::PullRequestBuild, cx);
@@ -1267,6 +1268,7 @@ impl UpdatesView {
         let ground = RowGround::of(self.selected == index, self.body_focused);
         let row = SettingsRow::setting(("updates-summary", index), kit)
             .selected(self.selected == index, self.body_focused)
+            .only_selects(summary.action_label.is_none())
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.standard_click() {
                     this.select_row(index, Selection::Summary, cx);
@@ -1350,6 +1352,7 @@ impl UpdatesView {
         let row = SettingsRow::setting((ids.row, index), kit)
             .selected(selected, focused)
             .attention(target.attention)
+            .only_selects(target.action_label.is_none())
             .on_click(on_click);
         row.child(settings_label_group(
             target.name.clone(),

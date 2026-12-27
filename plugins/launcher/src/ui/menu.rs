@@ -432,7 +432,6 @@ fn option_row(
         None,
         selected,
     )
-    .cursor_pointer()
     .child(mark)
     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
         this.activate_option(action, cx);
