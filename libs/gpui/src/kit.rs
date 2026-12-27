@@ -60,6 +60,7 @@ pub enum ActionCircleGround {
     Picture,
 }
 
+const WORDS_GROUP: &str = "kit-words";
 const ACTION_CIRCLE_GROUP: &str = "action-circle";
 
 pub const SECTION_MARK_WIDTH: f32 = 10.0;
@@ -307,6 +308,24 @@ impl Kit {
             .group_hover(group, |style| style.opacity(1.0))
     }
 
+    pub fn word_press<E: Styled + InteractiveElement>(&self, element: E) -> E {
+        self.pressable(element).group(WORDS_GROUP)
+    }
+
+    pub fn lit_words(&self, rest: u32, lit: u32, draw: impl Fn(u32) -> Div) -> Div {
+        self.lit_copy(
+            draw(rest).text_color(rgb(rest)),
+            draw(lit).text_color(rgb(lit)),
+        )
+    }
+
+    pub(crate) fn lit_copy(&self, resting: Div, lit: Div) -> Div {
+        div()
+            .relative()
+            .child(resting.group_hover(WORDS_GROUP, |style| style.opacity(0.0)))
+            .child(self.revealed_by(lit.absolute().inset_0(), WORDS_GROUP))
+    }
+
     pub fn highlight_ground(&self, selected: bool) -> Ground {
         if selected {
             self.grounds.band
@@ -530,17 +549,19 @@ impl Kit {
             .text(TextStyle::Key)
             .text_color(rgb(ground.soft));
         for (index, part) in key.caps().into_iter().enumerate() {
-            let cell = div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .h_full();
-            let cell = match part {
-                Cap::Text(text) => cell.child(text),
-                Cap::Glyph(glyph) => cell.child(icon(glyph.into(), size, ground.soft)),
-            };
-            name = name.child(wrap(index, cell));
+            let cell = self.lit_words(ground.soft, ground.ink, |ink| {
+                let cell = div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h_full();
+                match &part {
+                    Cap::Text(text) => cell.child(text.clone()),
+                    Cap::Glyph(glyph) => cell.child(icon((*glyph).into(), size, ink)),
+                }
+            });
+            name = name.child(wrap(index, cell.flex_none().h_full()));
         }
         self.key_frame(ground).child(name)
     }
@@ -616,13 +637,25 @@ impl Kit {
     }
 
     pub(crate) fn hint_labelled(&self, key: Key, label: SharedString) -> Div {
+        self.hint_inked(key, label, self.grounds.pane.soft)
+    }
+
+    fn hint_inked(&self, key: Key, label: SharedString, key_ink: u32) -> Div {
         div()
             .flex_none()
             .flex()
             .items_center()
             .gap(px(qol_theme::SPACE_SNUG))
-            .child(self.chip(Chip::Key(key), self.grounds.pane))
+            .child(self.keycap_inked(key, key_ink))
             .child(label)
+    }
+
+    pub(crate) fn hint_lit(&self, key: Key, label: SharedString) -> Div {
+        let ink = self.grounds.pane.ink;
+        self.lit_copy(
+            self.hint_labelled(key, label.clone()),
+            self.hint_inked(key, label, ink).text_color(rgb(ink)),
+        )
     }
 
     pub fn hint_keys(&self, keys: &[Key], label: impl Into<HintLabel>) -> Div {
@@ -673,7 +706,10 @@ impl Kit {
         on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
         self.hint_press(
-            self.hint(key, label).px(px(qol_theme::SPACE_SNUG)),
+            div()
+                .flex_none()
+                .px(px(qol_theme::SPACE_SNUG))
+                .child(self.hint_lit(key, SharedString::from(label.into()))),
             id,
             move |event, window, cx| {
                 if event.click_count() <= 1 {
@@ -689,15 +725,12 @@ impl Kit {
         id: impl Into<gpui::ElementId>,
         on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
-        self.pointable(
-            part.id(id)
-                .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-                .on_click(on_click),
-            rgba(self.washes.fill_hover.packed()),
-        )
+        self.word_press(part.id(id))
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(on_click)
     }
 
     pub fn letter_tile(&self, name: &str) -> Div {

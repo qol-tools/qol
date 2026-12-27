@@ -116,7 +116,7 @@ fn hint_element(hint: SettingsHint, kit: Kit, slot: usize) -> AnyElement {
     };
     if let Some(keystroke) = key.keystroke() {
         return pressable(
-            plain_hint(key, hint.label, hint.tone, kit),
+            lit_hint(key, hint.label, hint.tone, kit),
             ("settings-hint", slot).into(),
             keystroke,
             false,
@@ -155,17 +155,30 @@ const CAPS_PER_HINT: usize = 16;
 fn plain_hint(key: Key, label: SharedString, tone: HintTone, kit: Kit) -> Div {
     match hint_tone_color(tone, kit) {
         None => kit.hint_labelled(key, label),
-        Some(color) => div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(qol_theme::SPACE_SNUG))
-            .child(
-                kit.keycap_inked(key, color)
-                    .border_color(rgba(qol_theme::translucent(color, qol_theme::Alpha::Veil))),
-            )
-            .child(div().text_color(rgb(color)).child(label)),
+        Some(color) => toned_hint(key, label, color, color, kit),
     }
+}
+
+fn lit_hint(key: Key, label: SharedString, tone: HintTone, kit: Kit) -> Div {
+    match hint_tone_color(tone, kit) {
+        None => kit.hint_lit(key, label),
+        Some(color) => kit.lit_words(color, kit.grounds.pane.ink, |ink| {
+            toned_hint(key, label.clone(), ink, color, kit)
+        }),
+    }
+}
+
+fn toned_hint(key: Key, label: SharedString, ink: u32, edge: u32, kit: Kit) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(qol_theme::SPACE_SNUG))
+        .child(
+            kit.keycap_inked(key, ink)
+                .border_color(rgba(qol_theme::translucent(edge, qol_theme::Alpha::Veil))),
+        )
+        .child(div().text_color(rgb(ink)).child(label))
 }
 
 fn pressable(
@@ -180,7 +193,12 @@ fn pressable(
     } else {
         qol_theme::SPACE_SNUG
     };
-    kit.hint_press(part.px(px(inset)), id, send_keystroke(keystroke, repeats))
+    let frame = div()
+        .flex_none()
+        .px(px(inset))
+        .when(repeats, |frame| frame.h_full())
+        .child(part);
+    kit.hint_press(frame, id, send_keystroke(keystroke, repeats))
 }
 
 fn send_keystroke(

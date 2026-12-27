@@ -377,13 +377,20 @@ fn line_block() -> Div {
 
 fn link(url: String, cx: &mut Context<LauncherView>) -> Stateful<Div> {
     let kit = qol_gpui::kit::kit();
-    let ink = kit.grounds.menu.soft;
-    kit.pointable(line_block(), rgb(kit.grounds.menu.lift))
-        .rounded(px(RADIUS_TIGHT))
-        .id("launcher-app-website")
-        .text_color(rgb(ink))
-        .child(div().line_clamp(1).child(website_label(&url)))
-        .child(icon(Icon::Reveal, TextStyle::Detail.spec().size, ink))
+    let ground = kit.grounds.menu;
+    let label = website_label(&url);
+    kit.word_press(line_block().id("launcher-app-website"))
+        .child(
+            kit.lit_words(ground.soft, ground.ink, |ink| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SNUG))
+                    .child(div().min_w_0().line_clamp(1).child(label.clone()))
+                    .child(icon(Icon::Reveal, TextStyle::Detail.spec().size, ink))
+            })
+            .min_w_0(),
+        )
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_website(&url, window, cx);
         }))

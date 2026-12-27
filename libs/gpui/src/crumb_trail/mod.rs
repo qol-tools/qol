@@ -48,7 +48,6 @@ pub struct CrumbTrail {
     editing: Option<Editing>,
     fit: Option<f32>,
     on_crumb: Option<CrumbClick>,
-    live: usize,
     on_edit: Option<EditRequest>,
     on_suggestion: Option<CrumbClick>,
     on_caret: Option<CrumbClick>,
@@ -73,7 +72,6 @@ impl CrumbTrail {
             editing: None,
             fit: None,
             on_crumb: None,
-            live: usize::MAX,
             on_edit: None,
             on_suggestion: None,
             on_caret: None,
@@ -84,11 +82,6 @@ impl CrumbTrail {
 
     pub fn on_crumb(mut self, on_crumb: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_crumb = Some(Rc::new(on_crumb));
-        self
-    }
-
-    pub fn live_until(mut self, index: usize) -> Self {
-        self.live = index;
         self
     }
 
@@ -144,7 +137,6 @@ impl RenderOnce for CrumbTrail {
             editing,
             fit,
             on_crumb,
-            live,
             on_edit,
             on_suggestion,
             on_caret,
@@ -171,12 +163,7 @@ impl RenderOnce for CrumbTrail {
                     .filter_map(|index| Some((index, crumbs.get(index)?.clone())))
                     .collect();
                 let mark = fold_mark(&id, hidden, on_crumb.clone(), folds, kit, window, cx);
-                let targets = Targets {
-                    on_crumb,
-                    live,
-                    on_edit,
-                };
-                read_only(id, crumbs, folded, mark, targets, kit)
+                read_only(id, crumbs, folded, mark, Targets { on_crumb, on_edit }, kit)
             }
         }
     }
@@ -228,7 +215,6 @@ fn separator(color: Rgba) -> AnyElement {
 
 struct Targets {
     on_crumb: Option<CrumbClick>,
-    live: usize,
     on_edit: Option<EditRequest>,
 }
 
@@ -240,15 +226,10 @@ fn read_only(
     targets: Targets,
     kit: Kit,
 ) -> AnyElement {
-    let Targets {
-        on_crumb,
-        live,
-        on_edit,
-    } = targets;
+    let Targets { on_crumb, on_edit } = targets;
     let last = crumbs.len().saturating_sub(1);
     let divider = rgba(translucent(kit.grounds.pane.faint, Alpha::Veil));
     let mut children = Vec::with_capacity(crumbs.len() * 2);
-    let faint = rgb(kit.grounds.pane.faint);
     let mut mark = Some(mark);
     for (index, label) in crumbs.into_iter().enumerate() {
         if folded.contains(&index) {
@@ -261,23 +242,29 @@ fn read_only(
         if index > 0 {
             children.push(separator(divider));
         }
-        let crumb = if index == last {
-            div().min_w_0().text_color(rgb(kit.grounds.pane.ink))
-        } else {
-            div()
-                .flex_none()
-                .max_w(px(CRUMB_MAX_WIDTH))
-                .text_color(faint)
-        };
-        let crumb = match &on_crumb {
-            Some(on_crumb) if index < live => {
-                crumb
-                    .relative()
-                    .child(crumb_target(index, on_crumb.clone(), kit))
-            }
-            _ => crumb,
-        };
-        children.push(crumb.child(label).into_any_element());
+        if index == last {
+            children.push(
+                div()
+                    .min_w_0()
+                    .text_color(rgb(kit.grounds.pane.ink))
+                    .child(label)
+                    .into_any_element(),
+            );
+            continue;
+        }
+        let crumb = div().flex_none().max_w(px(CRUMB_MAX_WIDTH));
+        children.push(match on_crumb.clone() {
+            Some(on_crumb) => word_target(crumb, index, label, kit)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    on_crumb(index, window, cx);
+                })
+                .into_any_element(),
+            None => crumb
+                .text_color(rgb(kit.grounds.pane.faint))
+                .child(label)
+                .into_any_element(),
+        });
     }
     let trail = kit.crumb_row().children(children);
     if on_crumb.is_none() && on_edit.is_none() {
@@ -339,7 +326,7 @@ fn fold_mark(
             kit,
         )
     });
-    let press = crumb_ground("folds", kit).on_click(move |_, window, cx| {
+    let press = word_target(div(), "folds", "…".into(), kit).on_click(move |_, window, cx| {
         cx.stop_propagation();
         if !open {
             reset.read(cx).rewind();
@@ -347,7 +334,6 @@ fn fold_mark(
         toggle(!open, window, cx);
     });
     mark.child(press)
-        .child("…")
         .child(
             canvas(
                 move |bounds, _, _| measured.set(Some(bounds)),
@@ -409,25 +395,15 @@ fn fold_menu(
         })
 }
 
-fn crumb_ground(id: impl Into<ElementId>, kit: Kit) -> Stateful<Div> {
-    kit.pointable(
-        div()
-            .id(id)
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(px(-qol_theme::SPACE_STACK))
-            .right(px(-qol_theme::SPACE_STACK))
-            .rounded(px(qol_theme::RADIUS_TIGHT)),
-        rgb(kit.grounds.pane.lift),
-    )
-}
-
-fn crumb_target(index: usize, on_crumb: CrumbClick, kit: Kit) -> Stateful<Div> {
-    crumb_ground(index, kit).on_click(move |_, window, cx| {
-        cx.stop_propagation();
-        on_crumb(index, window, cx);
-    })
+fn word_target(
+    element: Div,
+    id: impl Into<ElementId>,
+    label: SharedString,
+    kit: Kit,
+) -> Stateful<Div> {
+    let ground = kit.grounds.pane;
+    kit.word_press(element.id(id))
+        .child(kit.lit_words(ground.faint, ground.ink, |_| div().child(label.clone())))
 }
 
 fn menu_list() -> Div {
@@ -632,14 +608,20 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Press {
+        Crumb(usize),
+        Edit,
+    }
+
     struct Band {
-        live: usize,
-        picked: Rc<Cell<Option<usize>>>,
+        pressed: Rc<Cell<Option<Press>>>,
     }
 
     impl Render for Band {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let picked = self.picked.clone();
+            let picked = self.pressed.clone();
+            let edited = self.pressed.clone();
             div()
                 .flex()
                 .flex_row()
@@ -648,8 +630,8 @@ mod tests {
                 .w(px(600.0))
                 .child(
                     CrumbTrail::new("trail", LABELS, Kit::new(ThemeMode::Light, LIGHT_SYSTEM))
-                        .live_until(self.live)
-                        .on_crumb(move |index, _, _| picked.set(Some(index))),
+                        .on_crumb(move |index, _, _| picked.set(Some(Press::Crumb(index))))
+                        .on_edit(move |_, _| edited.set(Some(Press::Edit))),
                 )
         }
     }
@@ -657,26 +639,24 @@ mod tests {
     const LABELS: [&str; 2] = ["qol settings", "notifications"];
 
     #[gpui::test]
-    fn the_last_crumb_keeps_its_whole_word_and_takes_a_click_only_while_live(
+    fn an_earlier_crumb_takes_a_click_on_its_whole_word_and_the_last_leaves_it_to_the_band(
         cx: &mut TestAppContext,
     ) {
-        for (live, expected) in [(2, Some(1)), (1, None)] {
-            assert_eq!(click_last_crumb(live, cx), expected, "live until {live}");
-        }
-    }
-
-    fn click_last_crumb(live: usize, cx: &mut TestAppContext) -> Option<usize> {
-        let picked = Rc::new(Cell::new(None));
-        let seen = picked.clone();
-        let (_, cx) = cx.add_window_view(|_, _| Band { live, picked: seen });
-        let width = cx.update(|window, _| {
-            LABELS
-                .iter()
-                .map(|label| laid_out_width(window, label, TextStyle::Heading))
-                .sum::<f32>()
+        let pressed = Rc::new(Cell::new(None));
+        let seen = pressed.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Band { pressed: seen });
+        let [first, last] = cx.update(|window, _| {
+            LABELS.map(|label| laid_out_width(window, label, TextStyle::Heading))
         });
-        cx.simulate_click(point(px(width), px(10.0)), Modifiers::none());
-        picked.get()
+        for (at, expected) in [
+            (1.0, Press::Crumb(0)),
+            (first - 1.0, Press::Crumb(0)),
+            (first + last, Press::Edit),
+        ] {
+            pressed.set(None);
+            cx.simulate_click(point(px(at), px(10.0)), Modifiers::none());
+            assert_eq!(pressed.get(), Some(expected), "at {at}");
+        }
     }
 
     #[test]

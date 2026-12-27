@@ -742,17 +742,14 @@ pub(super) fn strip(
         .child(SharedString::from(format!("{count} notifications")))
         .child(div().flex_grow())
         .child(
-            crate::kit::kit()
-                .pointable(
-                    div().id("toast-clear-all"),
-                    rgb(qol_theme::lift(ground.bg, ground.ink)),
-                )
+            kit.word_press(div().id("toast-clear-all"))
                 .h_full()
                 .px(px(qol_theme::SPACE_CELL * scale))
                 .flex()
                 .items_center()
-                .text_color(rgb(ground.soft))
-                .child(SharedString::from("Clear all"))
+                .child(kit.lit_words(ground.soft, ground.ink, |_| {
+                    div().child(SharedString::from("Clear all"))
+                }))
                 .on_click(move |_, _, cx| clear_all(cx)),
         )
 }

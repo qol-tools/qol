@@ -5058,17 +5058,14 @@ impl SettingsPanelView {
         let first_card = trail.len().saturating_sub(self.stack.len() - 1);
         let view = cx.weak_entity();
         let gesture = self.drag_gesture.clone();
-        band.panel_drag_after(&self.drag_gesture).child(
-            crumbs
-                .live_until(trail.len() - 1)
-                .on_crumb(move |index, window, cx| {
-                    if gesture.borrow().is_moving() {
-                        return;
-                    }
-                    let level = crumb_level(index, first_card);
-                    let _ = view.update(cx, |this, cx| this.back_to(level, window, cx));
-                }),
-        )
+        band.panel_drag_after(&self.drag_gesture)
+            .child(crumbs.on_crumb(move |index, window, cx| {
+                if gesture.borrow().is_moving() {
+                    return;
+                }
+                let level = crumb_level(index, first_card);
+                let _ = view.update(cx, |this, cx| this.back_to(level, window, cx));
+            }))
     }
 
     fn render_filter_field(&self) -> Div {

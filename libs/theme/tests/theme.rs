@@ -2065,7 +2065,7 @@ fn every_hover_is_the_kit_pointable_lift() {
     }
     assert!(
         problems.is_empty(),
-        "Pointing at something lifts its ground through kit.pointable; windows never style a hover themselves.\n{}",
+        "Pointing at something lifts its ground through kit.pointable, or lights its words through kit.word_press; windows never style a hover themselves.\n{}",
         problems.join("\n")
     );
 }
