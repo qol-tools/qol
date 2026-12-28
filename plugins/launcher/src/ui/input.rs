@@ -5,6 +5,7 @@ use super::keys::{
 use super::state::{EdgeHit, LauncherState, NavDirection, PanelItem};
 use crate::discovery::search::SearchMode;
 use gpui::Keystroke;
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::text_edit::{apply_edit_key, Clipboard, EditKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,9 @@ impl LauncherState {
         if let Some(command) = FILE_KEYS.action(&stroke, &FileMoment { choosing: in_panel }) {
             return self.step_panel(command);
         }
+        if let Some(step) = ListStep::beside_text(keystroke).filter(|_| !secondary) {
+            return self.step_results(step, result_count);
+        }
         match key {
             "escape" | "esc" if self.query.is_empty() || !self.escape_clears_text => {
                 InputEffect::Dismiss
@@ -83,31 +87,6 @@ impl LauncherState {
             }
             "left" if boost => InputEffect::BoostDown,
             "right" if boost => InputEffect::BoostUp,
-            "up" if !secondary => {
-                if self.is_phantom_reversal(NavDirection::Up) {
-                    return InputEffect::Ignore;
-                }
-                if self.list_focused && self.scroll_list.selected == 0 {
-                    self.list_focused = false;
-                    return InputEffect::Navigate;
-                }
-                self.move_up();
-                InputEffect::Navigate
-            }
-            "down" if !secondary => {
-                if self.is_phantom_reversal(NavDirection::Down) {
-                    return InputEffect::Ignore;
-                }
-                if !self.list_focused {
-                    if result_count > 0 {
-                        self.list_focused = true;
-                        self.register_nav(NavDirection::Down);
-                    }
-                    return InputEffect::Navigate;
-                }
-                self.move_down(result_count);
-                InputEffect::Navigate
-            }
             "enter" if shift && !secondary && !alt => InputEffect::OpenFolder,
             "enter" if in_panel && !secondary && !alt => match self.panel {
                 PanelItem::Open => InputEffect::Launch,
@@ -119,12 +98,41 @@ impl LauncherState {
             _ => match self.edit_query(keystroke, clipboard) {
                 EditKey::Changed => InputEffect::QueryChanged,
                 EditKey::Handled => {
-                    self.list_focused = false;
+                    self.list_focused &= !moves_caret(keystroke);
                     InputEffect::Navigate
                 }
                 EditKey::Ignored => InputEffect::Ignore,
             },
         }
+    }
+
+    fn step_results(&mut self, step: ListStep, result_count: usize) -> InputEffect {
+        if self.is_phantom_reversal(NavDirection::of(step)) {
+            return InputEffect::Ignore;
+        }
+        if self.list_focused && step.back() && self.scroll_list.selected == 0 {
+            self.list_focused = false;
+            return InputEffect::Navigate;
+        }
+        if !self.list_focused && !step.back() {
+            self.enter_list(step, result_count);
+            return InputEffect::Navigate;
+        }
+        self.step_selection(step, result_count);
+        InputEffect::Navigate
+    }
+
+    fn enter_list(&mut self, step: ListStep, result_count: usize) {
+        if result_count == 0 {
+            return;
+        }
+        self.list_focused = true;
+        if step.reach(false, true, true) {
+            self.step_selection(step, result_count);
+            return;
+        }
+        self.register_nav(NavDirection::of(step));
+        self.reveal_flow_selection();
     }
 
     fn edit_query(&mut self, keystroke: &Keystroke, clipboard: &dyn Clipboard) -> EditKey {
@@ -150,9 +158,9 @@ impl LauncherState {
         if let Some(index) = row_action {
             return InputEffect::FlowRowAction(index);
         }
-        let stroke = flow_stroke(key, modifiers, now);
+        let stroke = flow_stroke(keystroke, now);
         if let Some(command) = FLOW_KEYS.action(&stroke, now) {
-            return self.run_flow(command, now);
+            return self.run_flow(command, keystroke, now);
         }
         if !now.lists() {
             return InputEffect::Ignore;
@@ -170,17 +178,20 @@ impl LauncherState {
         }
     }
 
-    fn run_flow(&mut self, command: FlowCommand, now: &FlowMoment) -> InputEffect {
+    fn run_flow(
+        &mut self,
+        command: FlowCommand,
+        keystroke: &Keystroke,
+        now: &FlowMoment,
+    ) -> InputEffect {
         match command {
             FlowCommand::Enter => self.flow_enter_effect(),
             FlowCommand::Activate => InputEffect::FlowActivate,
             FlowCommand::OpenSheet | FlowCommand::CloseSheet => InputEffect::FlowSheet,
-            FlowCommand::Down => {
-                self.step_flow_down(now);
-                InputEffect::Navigate
-            }
-            FlowCommand::Up => {
-                self.step_flow_up(now);
+            FlowCommand::Down | FlowCommand::Up => {
+                if let Some(step) = ListStep::of(keystroke) {
+                    self.step_flow(step, now);
+                }
                 InputEffect::Navigate
             }
             FlowCommand::ScrollDown => InputEffect::FlowDetailScrollDown,
@@ -190,21 +201,16 @@ impl LauncherState {
         }
     }
 
-    fn step_flow_down(&mut self, now: &FlowMoment) {
-        if now.enters_list() {
-            self.list_focused = true;
-            self.reveal_flow_selection();
-            return;
-        }
-        self.move_down(now.rows);
-    }
-
-    fn step_flow_up(&mut self, now: &FlowMoment) {
-        if now.leaves_list() {
+    fn step_flow(&mut self, step: ListStep, now: &FlowMoment) {
+        if step.back() && now.leaves_list() {
             self.list_focused = false;
             return;
         }
-        self.move_up();
+        if !step.back() && now.enters_list() {
+            self.enter_list(step, now.rows);
+            return;
+        }
+        self.step_selection(step, now.rows);
     }
 
     fn step_panel(&mut self, command: FileCommand) -> InputEffect {
@@ -215,40 +221,20 @@ impl LauncherState {
         InputEffect::Navigate
     }
 
-    pub(in crate::ui) fn move_up(&mut self) {
-        if self.scroll_list.selected == 0 {
-            self.previous_selected = None;
-            self.register_nav(NavDirection::Up);
-            self.edge_hit = Some(EdgeHit::Top);
-            self.reveal_flow_selection();
-            return;
-        }
-
-        self.previous_selected = Some(self.scroll_list.selected);
-        self.scroll_list.move_up();
-        self.register_nav(NavDirection::Up);
-        self.edge_hit = None;
-        self.reveal_flow_selection();
-    }
-
-    pub(in crate::ui) fn move_down(&mut self, result_count: usize) {
+    pub(in crate::ui) fn step_selection(&mut self, step: ListStep, result_count: usize) {
         if result_count == 0 {
             return;
         }
-
-        let max = result_count.saturating_sub(1);
-        if self.scroll_list.selected >= max {
-            self.previous_selected = None;
-            self.register_nav(NavDirection::Down);
-            self.edge_hit = Some(EdgeHit::Bottom);
-            self.reveal_flow_selection();
-            return;
-        }
-
-        self.previous_selected = Some(self.scroll_list.selected);
-        self.scroll_list.move_down(result_count);
-        self.register_nav(NavDirection::Down);
-        self.edge_hit = None;
+        let from = self.scroll_list.selected;
+        self.scroll_list.step(step, result_count);
+        let moved = self.scroll_list.selected != from;
+        self.previous_selected = moved.then_some(from);
+        self.edge_hit = (!moved).then_some(if step.back() {
+            EdgeHit::Top
+        } else {
+            EdgeHit::Bottom
+        });
+        self.register_nav(NavDirection::of(step));
         self.reveal_flow_selection();
     }
 
@@ -256,6 +242,14 @@ impl LauncherState {
         if self.flow_preview() {
             self.flow_scroll.reveal(self.scroll_list.selected);
         }
+    }
+}
+
+fn moves_caret(keystroke: &Keystroke) -> bool {
+    match keystroke.key.as_str() {
+        "left" | "right" | "home" | "end" => true,
+        "a" => keystroke.modifiers.secondary(),
+        _ => false,
     }
 }
 
@@ -922,6 +916,55 @@ mod tests {
             state.scroll_list.selected, 0,
             "arrows scroll the open memory, never move between memories"
         );
+    }
+
+    #[test]
+    fn page_keys_jump_a_page_and_stop_at_both_ends() {
+        let plain = Modifiers::none();
+        let count = 50;
+        let mut state = typed("re");
+        let page = state.scroll_list.max_visible - 1;
+        for (key, selected, focused) in [
+            ("pagedown", page, true),
+            ("pagedown", page * 2, true),
+            ("pageup", page, true),
+            ("pageup", 0, true),
+            ("pageup", 0, false),
+        ] {
+            state.last_nav_at = None;
+            assert_eq!(state.press_key(key, &plain, count), InputEffect::Navigate);
+            assert_eq!(state.scroll_list.selected, selected, "{key}");
+            assert_eq!(state.list_focused, focused, "{key}");
+        }
+        for _ in 0..count {
+            state.press_key("pagedown", &plain, count);
+        }
+        assert_eq!(state.scroll_list.selected, count - 1);
+        assert_eq!(state.edge_hit, Some(EdgeHit::Bottom));
+        assert_eq!(
+            state.press_key("home", &plain, count),
+            InputEffect::Navigate
+        );
+        assert_eq!(state.scroll_list.selected, count - 1);
+        assert!(!state.list_focused, "home goes to the start of the search");
+    }
+
+    #[test]
+    fn only_a_key_that_moves_the_caret_leaves_the_list() {
+        let secondary = Modifiers::secondary_key();
+        let plain = Modifiers::none();
+        for (key, modifiers, stays) in [
+            ("c", secondary, true),
+            ("x", secondary, true),
+            ("a", secondary, false),
+            ("left", plain, false),
+            ("end", plain, false),
+        ] {
+            let mut state = typed("re");
+            state.press_key("down", &plain, 3);
+            state.press_key(key, &modifiers, 3);
+            assert_eq!(state.list_focused, stays, "{key}");
+        }
     }
 
     #[test]

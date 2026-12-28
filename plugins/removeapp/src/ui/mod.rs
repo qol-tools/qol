@@ -4,7 +4,7 @@ pub mod run;
 use gpui::prelude::*;
 use gpui::{
     div, font, px, rgb, rgba, AnyElement, App, AsyncApp, Context, ElementId, FocusHandle,
-    Focusable, KeyDownEvent, WeakEntity, Window,
+    Focusable, KeyDownEvent, Keystroke, WeakEntity, Window,
 };
 use qol_gpui::keymap::Keymap;
 use qol_gpui::kit::{Chip, NoticeTone};
@@ -17,6 +17,7 @@ use crate::core::{
     self, Disposal, Guards, InstalledApp, ManagedPackage, PackageIndex, PackageStatus,
     RemovalOutcome, RemovalPlan,
 };
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::scrollbar::ScrollSource;
 use qol_gpui::surface::PanelDragArea;
@@ -334,9 +335,10 @@ impl RemoveAppView {
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
-        if let Some(command) = self.keys.action(&ev.keystroke, &self.moment()) {
-            self.run(command, cx);
-            return;
+        match self.keys.action(&ev.keystroke, &self.moment()) {
+            Some(Command::Step) => return self.step(&ev.keystroke, cx),
+            Some(command) => return self.run(command, cx),
+            None => {}
         }
         if self.mode == Mode::Picking {
             self.on_query_key(ev, cx);
@@ -354,16 +356,19 @@ impl RemoveAppView {
         }
     }
 
+    fn step(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        let Some(step) = ListStep::of(keystroke) else {
+            return;
+        };
+        let count = self.matches.len();
+        self.selected = step.along(count, self.selected, self.list_scroll.page(count));
+        self.list_scroll.reveal(self.selected);
+        cx.notify();
+    }
+
     fn run(&mut self, command: Command, cx: &mut Context<Self>) {
         match command {
-            Command::Previous => {
-                self.selected = self.selected.saturating_sub(1);
-                self.list_scroll.reveal(self.selected);
-            }
-            Command::Next => {
-                self.selected = (self.selected + 1).min(self.matches.len().saturating_sub(1));
-                self.list_scroll.reveal(self.selected);
-            }
+            Command::Step => {}
             Command::Select => self.enter_confirm(),
             Command::Back => {
                 self.mode = Mode::Picking;

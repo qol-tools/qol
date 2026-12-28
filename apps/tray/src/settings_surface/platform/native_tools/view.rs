@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gpui::prelude::*;
 use gpui::*;
 use qol_gpui::deck;
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::pictures::PictureContext;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::commit::words;
@@ -20,9 +21,9 @@ use qol_gpui::settings_panel::components::{
 };
 use qol_gpui::settings_panel::number_slider::{CompactField, CompactSlider, SliderChange};
 use qol_gpui::settings_panel::{
-    adjacent_visible_row, escape_step, intent, settings_list, settings_rows, wrapping_visible_row,
-    CustomHints, CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier,
-    CustomSettingsBreadcrumbs, EscapeStep, Intent, SettingsDestination,
+    escape_step, intent, settings_list, settings_rows, wrapping_visible_row, CustomHints,
+    CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
+    EscapeStep, Intent, SettingsDestination,
 };
 use qol_gpui::surface::SurfaceDismisser;
 use qol_gpui::text_edit::{self, TextField, TextPress};
@@ -347,14 +348,11 @@ impl NativeToolsView {
         self.editor_text_key = key;
     }
 
-    fn move_list(&mut self, direction: isize) {
+    fn move_list(&mut self, step: ListStep) {
         let total = self.list_len();
+        let page = self.scroll().page(total);
         let selected = self.selected_mut();
-        if direction < 0 {
-            *selected = selected.saturating_sub(1);
-        } else if total > 0 {
-            *selected = (*selected + 1).min(total - 1);
-        }
+        *selected = step.along(total, *selected, page);
         let index = self.selected();
         self.scroll().reveal(index);
     }
@@ -768,8 +766,11 @@ impl NativeToolsView {
         cx: &mut Context<Self>,
     ) {
         match command {
-            Command::PreviousRow => self.move_list(-1),
-            Command::NextRow => self.move_list(1),
+            Command::Move => {
+                if let Some(step) = ListStep::of(keystroke) {
+                    self.move_list(step);
+                }
+            }
             Command::Open => self.activate_selected(),
             Command::Add => self.open_add(),
             Command::Remove => self.delete_selected(cx),
@@ -813,11 +814,10 @@ impl NativeToolsView {
 
     fn on_form_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
         let fields = self.editor_field_count();
-        let key = keystroke.key.as_str();
-        let shift = keystroke.modifiers.shift;
         match &mut self.mode {
             Mode::Shortcut(draft) => {
-                navigate_form_key(&mut draft.selected, fields, key, shift);
+                let typing = shortcut_text_target(draft).is_some();
+                navigate_form_key(&mut draft.selected, fields, keystroke, typing);
             }
             Mode::Hotkey(draft) => {
                 hotkey_form_key(draft, &mut self.hold, keystroke, cx);
@@ -2379,8 +2379,8 @@ fn hotkey_form_key(
     clipboard: &dyn text_edit::Clipboard,
 ) -> HoldKey {
     let mut selected = draft.selected;
-    let shift = keystroke.modifiers.shift;
-    if navigate_form_key(&mut selected, HOTKEY_FIELDS, &keystroke.key, shift) {
+    let typing = hold.editing(&());
+    if navigate_form_key(&mut selected, HOTKEY_FIELDS, keystroke, typing) {
         draft.commit_hold_edit(hold);
         draft.selected = selected;
         return HoldKey::Held;
@@ -2391,17 +2391,27 @@ fn hotkey_form_key(
     draft.hold_key(hold, keystroke, clipboard)
 }
 
-fn navigate_form_key(selected: &mut usize, count: usize, key: &str, shift: bool) -> bool {
-    let visible = (0..count).collect::<Vec<_>>();
-    match intent(key) {
-        Some(Intent::Up) => *selected = adjacent_visible_row(&visible, *selected, -1),
-        Some(Intent::Down) => *selected = adjacent_visible_row(&visible, *selected, 1),
-        Some(Intent::Tab) => {
-            let direction = if shift { -1 } else { 1 };
-            *selected = wrapping_visible_row(&visible, *selected, direction);
-        }
-        _ => return false,
+fn navigate_form_key(
+    selected: &mut usize,
+    count: usize,
+    keystroke: &Keystroke,
+    typing: bool,
+) -> bool {
+    if intent(&keystroke.key) == Some(Intent::Tab) {
+        let visible = (0..count).collect::<Vec<_>>();
+        let direction = if keystroke.modifiers.shift { -1 } else { 1 };
+        *selected = wrapping_visible_row(&visible, *selected, direction);
+        return true;
     }
+    let step = if typing {
+        ListStep::beside_text(keystroke)
+    } else {
+        ListStep::of(keystroke)
+    };
+    let Some(step) = step else {
+        return false;
+    };
+    *selected = step.along(count, *selected, count);
     true
 }
 
@@ -2555,7 +2565,9 @@ mod hotkey_field_tests {
 
     fn press(selected: usize, key: &str, shift: bool) -> (usize, bool) {
         let mut selected = selected;
-        let handled = navigate_form_key(&mut selected, HOTKEY_FIELDS, key, shift);
+        let mut keystroke = Keystroke::parse(key).expect("a readable key");
+        keystroke.modifiers.shift = shift;
+        let handled = navigate_form_key(&mut selected, HOTKEY_FIELDS, &keystroke, false);
         (selected, handled)
     }
 
@@ -2577,6 +2589,14 @@ mod hotkey_field_tests {
         assert_eq!(press(OS_ONLY_FIELD, "up", false), (HOLD_FIELD, true));
         assert_eq!(press(HOLD_FIELD, "up", false), (3, true));
         assert_eq!(press(0, "up", false), (0, true));
+    }
+
+    #[test]
+    fn home_and_end_reach_the_first_and_last_field() {
+        assert_eq!(press(3, "home", false), (0, true));
+        assert_eq!(press(3, "pageup", false), (0, true));
+        assert_eq!(press(0, "end", false), (OS_ONLY_FIELD, true));
+        assert_eq!(press(0, "pagedown", false), (OS_ONLY_FIELD, true));
     }
 
     #[test]

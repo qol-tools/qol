@@ -17,6 +17,7 @@ use qol_config::pages::{
 
 use crate::deck;
 use crate::kit::kit;
+use crate::list_keys::ListStep;
 use crate::scrollbar::{ScrollSource, OVERFLOW_FADE_HEIGHT};
 use crate::surface::SurfaceDismisser;
 
@@ -484,17 +485,17 @@ impl PagesView {
         }
     }
 
-    fn move_selection(&mut self, direction: isize) {
+    fn move_selection(&mut self, step: ListStep) {
         let Some((place, page)) = self.front() else {
             return;
         };
         let current = place.index;
-        match model::step(page, current, direction) {
+        match model::step(page, place, step) {
             Some(next) if next != current => self.select(next),
             _ => {
                 place
                     .scroll
-                    .nudge(direction, px(qol_theme::HEIGHT_SETTING_ROW * 3.0));
+                    .push(step, px(qol_theme::HEIGHT_SETTING_ROW * 3.0));
             }
         }
     }
@@ -580,8 +581,11 @@ impl PagesView {
             Some(Command::Off) => self.switch(false, cx),
             Some(Command::On) => self.switch(true, cx),
             Some(Command::Enter) => self.activate(cx),
-            Some(Command::Up) => self.move_selection(-1),
-            Some(Command::Down) => self.move_selection(1),
+            Some(Command::Step) => {
+                if let Some(step) = ListStep::bound(&stroke) {
+                    self.move_selection(step);
+                }
+            }
             Some(Command::Escape) => {
                 self.escape(window, cx);
                 return;
@@ -644,11 +648,8 @@ impl PagesView {
     }
 
     fn selection_moves(&self) -> bool {
-        self.front().is_some_and(|(place, page)| {
-            [-1, 1].into_iter().any(|direction| {
-                model::step(page, place.index, direction).is_some_and(|next| next != place.index)
-            })
-        })
+        self.front()
+            .is_some_and(|(place, page)| model::moves(page, place.index))
     }
 
     fn leaving(&self) -> Leaving {

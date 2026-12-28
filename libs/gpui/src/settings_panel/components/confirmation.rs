@@ -7,6 +7,7 @@ use qol_theme::{translucent, Alpha, TextStyle};
 
 use crate::key::Key;
 use crate::kit::Kit;
+use crate::list_keys::ListStep;
 use crate::scrollbar::ScrollSource;
 use crate::settings_panel::{intent, Intent};
 use crate::text::TextStyled;
@@ -58,11 +59,13 @@ impl SettingsConfirmation {
                     Confirm
                 }
             }
-            Some(Intent::Up) => self.selected = Confirm,
-            Some(Intent::Down) => self.selected = Cancel,
             _ if key == "left" => self.selected = Cancel,
             _ if key == "right" => self.selected = Confirm,
-            _ => {}
+            None => {
+                if let Some(step) = ListStep::named(key) {
+                    self.selected = if step.back() { Confirm } else { Cancel };
+                }
+            }
         }
         None
     }

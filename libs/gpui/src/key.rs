@@ -31,6 +31,8 @@ impl Key {
     pub const DELETE: Self = Self::named(NamedKey::Delete);
     pub const HOME: Self = Self::named(NamedKey::Home);
     pub const END: Self = Self::named(NamedKey::End);
+    pub const PAGE_UP: Self = Self::named(NamedKey::PageUp);
+    pub const PAGE_DOWN: Self = Self::named(NamedKey::PageDown);
     pub const UP: Self = Self::named(NamedKey::Up);
     pub const DOWN: Self = Self::named(NamedKey::Down);
     pub const LEFT: Self = Self::named(NamedKey::Left);

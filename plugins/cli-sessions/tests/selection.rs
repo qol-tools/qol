@@ -1,7 +1,17 @@
 use proptest::prelude::*;
 use qol_cli_sessions::host::kitty_session_id;
 use qol_cli_sessions::selection::Selection;
+use qol_gpui::list_keys::ListStep;
 use qol_terminal_sessions::SessionId;
+
+const STEPS: &[ListStep] = &[
+    ListStep::Up,
+    ListStep::Down,
+    ListStep::PageUp,
+    ListStep::PageDown,
+    ListStep::First,
+    ListStep::Last,
+];
 
 type EdgeCase = (&'static [u64], Option<u64>, Option<usize>, Option<u64>);
 
@@ -25,7 +35,7 @@ fn selection_follows_the_session_through_attention_reorders() {
     assert_eq!(native(selection.resolved(&order2)), Some(3));
     assert_eq!(selection.highlight_index(&order2), Some(2));
 
-    selection.move_down(&order2);
+    selection.step(&order2, ListStep::Down, 1);
     assert_eq!(native(selection.resolved(&order2)), Some(8));
 
     let order3 = ids(&[5, 2, 8, 3]);
@@ -61,11 +71,15 @@ fn moves_clamp_at_both_ends() {
     let order = ids(&[10, 20, 30]);
     let mut selection = Selection::default();
     selection.select(kitty_session_id(10));
-    selection.move_up(&order);
+    selection.step(&order, ListStep::Up, 1);
     assert_eq!(native(selection.resolved(&order)), Some(10));
-    selection.move_down(&order);
-    selection.move_down(&order);
-    selection.move_down(&order);
+    selection.step(&order, ListStep::Down, 1);
+    selection.step(&order, ListStep::PageDown, 1);
+    selection.step(&order, ListStep::Down, 1);
+    assert_eq!(native(selection.resolved(&order)), Some(30));
+    selection.step(&order, ListStep::First, 1);
+    assert_eq!(native(selection.resolved(&order)), Some(10));
+    selection.step(&order, ListStep::Last, 1);
     assert_eq!(native(selection.resolved(&order)), Some(30));
 }
 
@@ -131,13 +145,14 @@ proptest! {
     fn prop_moves_stay_in_bounds(
         order in unique_order(1..16),
         start in any::<prop::sample::Index>(),
-        moves in prop::collection::vec(any::<bool>(), 0..64),
+        moves in prop::collection::vec(prop::sample::select(STEPS), 0..64),
+        page in 0usize..20,
     ) {
         let order = ids(&order);
         let mut selection = Selection::default();
         selection.select(order[start.index(order.len())].clone());
-        for down in moves {
-            if down { selection.move_down(&order) } else { selection.move_up(&order) }
+        for step in moves {
+            selection.step(&order, step, page);
             let index = selection.highlight_index(&order).expect("non-empty order has a highlight");
             prop_assert!(index < order.len());
             prop_assert_eq!(selection.resolved(&order), Some(order[index].clone()));

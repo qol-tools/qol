@@ -10,6 +10,7 @@ use gpui::{
 };
 use qol_gpui::deck;
 use qol_gpui::kit::kit;
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
     settings_label_group, settings_page, settings_value_group, RowGround, SettingsTextField,
@@ -17,10 +18,10 @@ use qol_gpui::settings_panel::components::{
 };
 use qol_gpui::settings_panel::failure::{ACTION_FAILED, LOAD_FAILED};
 use qol_gpui::settings_panel::{
-    adjacent_visible_row, escape_step, intent, settings_action_spinner, settings_action_word,
-    settings_busy_message, settings_list, settings_rows, settings_tag, CustomHints,
-    CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
-    EscapeStep, Intent, SettingsDestination, SettingsGroupHeader, SettingsRow,
+    escape_step, settings_action_spinner, settings_action_word, settings_busy_message,
+    settings_list, settings_rows, settings_tag, CustomHints, CustomPanelCallback,
+    CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs, EscapeStep,
+    SettingsDestination, SettingsGroupHeader, SettingsRow,
 };
 use qol_gpui::text_edit::{self, TextField, TextPress};
 use qol_peers::admin::{Request, Response};
@@ -465,13 +466,14 @@ impl LinkedDevicesView {
             .collect()
     }
 
-    fn move_selection(&mut self, direction: isize) {
+    fn move_selection(&mut self, step: ListStep) {
         let rows = self.rows();
         let navigable = Self::navigable(&rows);
-        if navigable.is_empty() {
+        let page = self.scroll(self.open.is_some()).page(navigable.len());
+        let Some(next) = step.walk(&navigable, self.selected, page) else {
             return;
-        }
-        self.selected = adjacent_visible_row(&navigable, self.selected, direction);
+        };
+        self.selected = next;
         self.scroll(self.open.is_some()).reveal(self.selected);
     }
 
@@ -535,7 +537,11 @@ impl LinkedDevicesView {
         cx: &mut Context<Self>,
     ) {
         match command {
-            Command::Move => self.move_selection(direction(keystroke)),
+            Command::Move => {
+                if let Some(step) = ListStep::bound(keystroke) {
+                    self.move_selection(step);
+                }
+            }
             Command::Activate => self.act(|row| row.action.clone(), cx),
             Command::Remove => self.act(|row| row.remove.clone().map(|(_, action)| action), cx),
             Command::FinishName => self.finish_edit(cx),
@@ -714,15 +720,6 @@ impl CustomSettingsBreadcrumbs for LinkedDevicesView {
 
     fn settings_hints(&self) -> Option<CustomHints> {
         Some(KEYS.settings_hints(&self.moment()))
-    }
-}
-
-fn direction(keystroke: &Keystroke) -> isize {
-    let up = matches!(intent(&keystroke.key), Some(Intent::Up));
-    if up || keystroke.modifiers.shift {
-        -1
-    } else {
-        1
     }
 }
 

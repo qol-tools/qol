@@ -10,17 +10,17 @@ use qol_connection_health::Level;
 use qol_gpui::deck;
 use qol_gpui::kit::kit;
 use qol_gpui::kit::Kit;
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
     settings_action_spinner, settings_label, settings_label_group, settings_page,
     settings_value_group, QuestionKey, RowGround, SettingsHint, SettingsQuestion, DIMMED_OPACITY,
 };
 use qol_gpui::settings_panel::{
-    adjacent_visible_row, escape_step, intent, settings_action_word, settings_busy_message,
-    settings_connection_spinner, settings_description, settings_list, settings_rows, settings_tag,
-    CustomHints, CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier,
-    CustomSettingsBreadcrumbs, EscapeStep, Intent, SettingsDestination, SettingsGroupHeader,
-    SettingsRow, SettingsValueTone,
+    escape_step, settings_action_word, settings_busy_message, settings_connection_spinner,
+    settings_description, settings_list, settings_rows, settings_tag, CustomHints,
+    CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
+    EscapeStep, SettingsDestination, SettingsGroupHeader, SettingsRow, SettingsValueTone,
 };
 use qol_gpui::surface::SurfaceDismisser;
 
@@ -651,7 +651,7 @@ impl UpdatesView {
         })
     }
 
-    fn move_card(&mut self, direction: isize) {
+    fn move_card(&mut self, step: ListStep) {
         let Some(card) = &self.card else {
             return;
         };
@@ -659,8 +659,7 @@ impl UpdatesView {
         let Some(card) = self.card.as_mut().filter(|card| card.ready() && total > 0) else {
             return;
         };
-        let indices = (0..total).collect::<Vec<_>>();
-        card.selected = adjacent_visible_row(&indices, card.selected, direction);
+        card.selected = step.along(total, card.selected, card.scroll.page(total));
         card.scroll.reveal(card.selected);
     }
 
@@ -721,17 +720,17 @@ impl UpdatesView {
         self.select_position(&navigable, position);
     }
 
-    fn move_selection(&mut self, direction: isize) {
+    fn move_selection(&mut self, step: ListStep) {
         let rows = self.page_rows();
         let navigable = navigable(&rows);
-        if navigable.is_empty() {
-            return;
-        }
         let indices = navigable
             .iter()
             .map(|(index, _)| *index)
             .collect::<Vec<_>>();
-        let next = adjacent_visible_row(&indices, self.selected, direction);
+        let page = self.scroll.page(indices.len());
+        let Some(next) = step.walk(&indices, self.selected, page) else {
+            return;
+        };
         let position = indices.iter().position(|index| *index == next).unwrap_or(0);
         self.select_position(&navigable, position);
         self.scroll.reveal(self.selected);
@@ -886,7 +885,11 @@ impl UpdatesView {
             return;
         };
         match command {
-            Command::Move => self.step(direction(&event.keystroke)),
+            Command::Move => {
+                if let Some(step) = ListStep::bound(&event.keystroke) {
+                    self.step(step);
+                }
+            }
             Command::Activate => self.enter(cx),
             Command::Check => self.run_action(RowAction::Check, cx),
             Command::Back => self.escape(window, cx),
@@ -904,12 +907,12 @@ impl UpdatesView {
         question.hints()
     }
 
-    fn step(&mut self, direction: isize) {
+    fn step(&mut self, step: ListStep) {
         if self.card.is_some() {
-            self.move_card(direction);
+            self.move_card(step);
             return;
         }
-        self.move_selection(direction);
+        self.move_selection(step);
     }
 
     fn enter(&mut self, cx: &mut Context<Self>) {
@@ -1469,15 +1472,6 @@ impl Render for UpdatesView {
                     .flex_col()
                     .child(self.render_body(&rows, cx)),
             )
-    }
-}
-
-fn direction(keystroke: &Keystroke) -> isize {
-    let up = matches!(intent(&keystroke.key), Some(Intent::Up));
-    if up {
-        -1
-    } else {
-        1
     }
 }
 

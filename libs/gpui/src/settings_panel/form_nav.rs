@@ -1,6 +1,6 @@
 use gpui::{Keystroke, Modifiers};
 
-const NAMED_KEYS: [&str; 12] = [
+const NAMED_KEYS: [&str; 14] = [
     "up",
     "down",
     "left",
@@ -11,6 +11,8 @@ const NAMED_KEYS: [&str; 12] = [
     "tab",
     "home",
     "end",
+    "pageup",
+    "pagedown",
     "backspace",
     "delete",
 ];
@@ -31,8 +33,6 @@ pub(crate) fn plain_stroke(keystroke: &Keystroke) -> Keystroke {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Intent {
-    Up,
-    Down,
     Tab,
     Activate,
     Close,
@@ -40,25 +40,11 @@ pub enum Intent {
 
 pub fn intent(key: &str) -> Option<Intent> {
     match key {
-        "up" => Some(Intent::Up),
-        "down" => Some(Intent::Down),
         "tab" => Some(Intent::Tab),
         "enter" | "return" | "space" => Some(Intent::Activate),
         "escape" => Some(Intent::Close),
         _ => None,
     }
-}
-
-pub fn adjacent_visible_row(visible: &[usize], selected: usize, direction: isize) -> usize {
-    let Some(position) = visible.iter().position(|index| *index == selected) else {
-        return visible.first().copied().unwrap_or(0);
-    };
-    let next = if direction < 0 {
-        position.saturating_sub(1)
-    } else {
-        (position + 1).min(visible.len() - 1)
-    };
-    visible[next]
 }
 
 pub fn wrapping_visible_row(visible: &[usize], selected: usize, direction: isize) -> usize {
@@ -98,12 +84,13 @@ pub fn escape_step(depth: usize, filter_open: bool, rail_can_ascend: bool) -> Es
 mod tests {
     use gpui::Keystroke;
 
-    use super::{adjacent_visible_row, plain_stroke, wrapping_visible_row};
+    use super::{plain_stroke, wrapping_visible_row};
 
     #[test]
     fn a_held_modifier_never_hides_a_named_key() {
         let cases = [
             ("ctrl-up", "up"),
+            ("shift-pagedown", "pagedown"),
             ("shift-left", "left"),
             ("alt-enter", "enter"),
             ("shift-tab", "shift-tab"),
@@ -126,14 +113,5 @@ mod tests {
         assert_eq!(wrapping_visible_row(&visible, 0, -1), 3);
         assert_eq!(wrapping_visible_row(&visible, 1, 1), 2);
         assert_eq!(wrapping_visible_row(&visible, 2, -1), 1);
-    }
-
-    #[test]
-    fn adjacent_steps_saturate_at_both_ends() {
-        let visible = [0, 1, 2, 3];
-        assert_eq!(adjacent_visible_row(&visible, 0, -1), 0);
-        assert_eq!(adjacent_visible_row(&visible, 3, 1), 3);
-        assert_eq!(adjacent_visible_row(&visible, 1, 1), 2);
-        assert_eq!(adjacent_visible_row(&visible, 2, -1), 1);
     }
 }

@@ -2,6 +2,7 @@ use std::sync::LazyLock;
 
 use qol_gpui::key::Key;
 use qol_gpui::keymap::{Binding, Hint, Keymap};
+use qol_gpui::list_keys;
 use qol_gpui::{HintLabel, Word};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,9 +65,17 @@ const TABLE: &[Binding<Command, Moment>] = &[
     Binding {
         id: "move",
         action: Some(Command::Move),
-        keys: &["Down", "Up", "Tab", "Shift+Tab"],
+        keys: list_keys::ALL,
         shown: Some(Key::UP_DOWN),
         hint: Some(Hint::new(Word::MOVE, 1)),
+        when: listing,
+    },
+    Binding {
+        id: "tab",
+        action: Some(Command::Move),
+        keys: &["Tab", "Shift+Tab"],
+        shown: None,
+        hint: None,
         when: listing,
     },
     Binding {
@@ -149,6 +158,8 @@ mod tests {
             ("tab", Command::Move),
             ("up", Command::Move),
             ("shift-tab", Command::Move),
+            ("pagedown", Command::Move),
+            ("end", Command::Move),
         ] {
             assert_eq!(press(key, &now), Some(command), "{key}");
         }
@@ -159,6 +170,7 @@ mod tests {
         let typing = Moment::Naming { pending: false };
         assert_eq!(words(&typing), ["create", "name", "cancel"]);
         assert_eq!(press("enter", &typing), Some(Command::CreateProfile));
+        assert_eq!(press("home", &typing), None);
         let pending = Moment::Naming { pending: true };
         assert_eq!(words(&pending), ["name", "cancel"]);
         assert_eq!(press("enter", &pending), None);

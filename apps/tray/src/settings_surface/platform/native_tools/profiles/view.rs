@@ -12,6 +12,7 @@ use gpui::{
 };
 use qol_gpui::deck;
 use qol_gpui::kit::{kit, Kit};
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
     settings_label, settings_launch_description, settings_page, settings_tag,
@@ -19,10 +20,10 @@ use qol_gpui::settings_panel::components::{
     SettingsQuestion, SettingsTextField, SettingsToggle, SettingsValueTone, SettingsWell,
 };
 use qol_gpui::settings_panel::{
-    adjacent_visible_row, escape_step, intent, settings_action_spinner, settings_action_word,
-    settings_busy_message, settings_description, settings_list, settings_rows, CustomHints,
-    CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
-    EscapeStep, Intent, SettingsDestination, SettingsGroupHeader, SettingsRow,
+    escape_step, settings_action_spinner, settings_action_word, settings_busy_message,
+    settings_description, settings_list, settings_rows, CustomHints, CustomPanelCallback,
+    CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs, EscapeStep,
+    SettingsDestination, SettingsGroupHeader, SettingsRow,
 };
 use qol_gpui::text_edit::{self, TextField, TextPress};
 
@@ -574,13 +575,14 @@ impl ProfilesView {
             .collect()
     }
 
-    fn move_selection(&mut self, direction: isize) {
+    fn move_selection(&mut self, step: ListStep) {
         let rows = self.rows();
         let navigable = Self::navigable(&rows);
-        if navigable.is_empty() {
+        let page = self.scroll(self.level).page(navigable.len());
+        let Some(next) = step.walk(&navigable, self.selected, page) else {
             return;
-        }
-        self.selected = adjacent_visible_row(&navigable, self.selected, direction);
+        };
+        self.selected = next;
         self.reveal();
     }
 
@@ -650,7 +652,11 @@ impl ProfilesView {
         cx: &mut Context<Self>,
     ) {
         match command {
-            Command::Move => self.move_selection(direction(keystroke)),
+            Command::Move => {
+                if let Some(step) = ListStep::bound(keystroke) {
+                    self.move_selection(step);
+                }
+            }
             Command::Activate => self.activate_selected(window, cx),
             Command::CreateProfile => self.new_profile(cx),
             Command::CancelName => {
@@ -952,15 +958,6 @@ impl CustomSettingsBreadcrumbs for ProfilesView {
             return Some(self.question.hints());
         }
         Some(KEYS.settings_hints(&self.moment()))
-    }
-}
-
-fn direction(keystroke: &Keystroke) -> isize {
-    let up = matches!(intent(&keystroke.key), Some(Intent::Up));
-    if up || keystroke.modifiers.shift {
-        -1
-    } else {
-        1
     }
 }
 

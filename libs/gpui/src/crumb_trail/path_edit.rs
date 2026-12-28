@@ -2,6 +2,8 @@ use std::path::{is_separator, MAIN_SEPARATOR};
 
 use gpui::Keystroke;
 
+use super::SUGGESTION_ROWS;
+use crate::list_keys::ListStep;
 use crate::text_edit::{apply_edit_key, Clipboard, EditKey, TextField, TextPress};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,23 +96,15 @@ impl PathEdit {
         self.field.press_text(press);
     }
 
-    pub fn select_next(&mut self) -> bool {
-        if self.suggestions.is_empty() {
-            return false;
-        }
-        let next = self.selected().map_or(0, |selected| selected + 1);
-        self.selected = Some(next).filter(|&next| next < self.suggestions.len());
-        self.picked = true;
-        true
-    }
-
-    pub fn select_previous(&mut self) -> bool {
-        if self.suggestions.is_empty() {
+    pub fn step(&mut self, step: ListStep) -> bool {
+        let count = self.suggestions.len();
+        if count == 0 {
             return false;
         }
         self.selected = match self.selected() {
-            Some(selected) => selected.checked_sub(1),
-            None => Some(self.suggestions.len() - 1),
+            None | Some(0) if step.back() => None,
+            None => Some(0),
+            Some(selected) => Some(step.along(count, selected, SUGGESTION_ROWS - 1)),
         };
         self.picked = true;
         true
@@ -135,6 +129,10 @@ impl PathEdit {
     }
 
     pub fn key(&mut self, keystroke: &Keystroke, clipboard: &dyn Clipboard) -> PathKey {
+        if let Some(step) = ListStep::beside_text(keystroke) {
+            self.step(step);
+            return PathKey::Handled;
+        }
         match keystroke.key.as_str() {
             "enter" => {
                 if self.selected().is_some() {
@@ -145,14 +143,6 @@ impl PathEdit {
             "escape" => PathKey::Cancel,
             "tab" if self.complete() => PathKey::Changed,
             "tab" => PathKey::Handled,
-            "up" => {
-                self.select_previous();
-                PathKey::Handled
-            }
-            "down" => {
-                self.select_next();
-                PathKey::Handled
-            }
             _ => match apply_edit_key(&mut self.field, keystroke, &PathClipboard(clipboard)) {
                 EditKey::Changed => {
                     self.picked = false;
@@ -198,6 +188,7 @@ fn segment_start(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{PathEdit, PathKey};
+    use crate::list_keys::ListStep;
     use crate::text_edit::MemoryClipboard;
     use gpui::{Keystroke, Modifiers};
     use std::path::MAIN_SEPARATOR;
@@ -258,7 +249,7 @@ mod tests {
         );
         edit.set_suggestions(names(&["x"]));
         assert_eq!(edit.selected(), None);
-        assert!(edit.select_next());
+        assert!(edit.step(ListStep::Down));
         edit.set_suggestions(names(&["w", "x"]));
         assert_eq!(edit.selected(), Some(1));
     }
@@ -266,7 +257,7 @@ mod tests {
     #[test]
     fn new_suggestions_keep_the_selected_name_when_it_is_still_there() {
         let mut edit = edit("~/G", &["Git", "Games"]);
-        edit.select_next();
+        edit.step(ListStep::Down);
         edit.set_suggestions(names(&["Gadgets", "Games", "Git"]));
         assert_eq!(edit.selected(), Some(1));
     }
@@ -274,28 +265,28 @@ mod tests {
     #[test]
     fn new_suggestions_reset_the_selection_to_the_top() {
         let mut edit = edit("~/G", &["Git", "Games"]);
-        edit.select_next();
+        edit.step(ListStep::Down);
         edit.set_suggestions(names(&["Go"]));
         assert_eq!(edit.selected(), Some(0));
     }
 
     #[test]
-    fn up_and_down_cycle_through_the_typed_text() {
+    fn the_list_keys_stop_at_the_last_suggestion_and_at_the_typed_text() {
         let mut edit = edit("~/", &["a", "b", "c"]);
-        let mut down = Vec::new();
-        for _ in 0..5 {
-            assert!(edit.select_next());
-            down.push(edit.selected());
+        for (step, selected) in [
+            (ListStep::Up, None),
+            (ListStep::Down, Some(0)),
+            (ListStep::Down, Some(1)),
+            (ListStep::PageDown, Some(2)),
+            (ListStep::Down, Some(2)),
+            (ListStep::PageUp, Some(0)),
+            (ListStep::Up, None),
+        ] {
+            assert!(edit.step(step));
+            assert_eq!(edit.selected(), selected, "{step:?}");
         }
-        assert_eq!(down, [Some(0), Some(1), Some(2), None, Some(0)]);
-        let mut up = Vec::new();
-        for _ in 0..5 {
-            assert!(edit.select_previous());
-            up.push(edit.selected());
-        }
-        assert_eq!(up, [None, Some(2), Some(1), Some(0), None]);
-        assert!(!PathEdit::new("~/").select_next());
-        assert!(!PathEdit::new("~/").select_previous());
+        assert!(!PathEdit::new("~/").step(ListStep::Down));
+        assert!(!PathEdit::new("~/").step(ListStep::Up));
     }
 
     #[test]
@@ -433,7 +424,7 @@ mod tests {
         let first = edit.generation();
         edit.set_suggestions(names(&all));
         assert_eq!(edit.generation(), first, "the same names");
-        edit.select_next();
+        edit.step(ListStep::Down);
         assert_eq!(edit.generation(), first, "an arrow key");
         edit.set_suggestions(names(&all[1..]));
         assert_ne!(edit.generation(), first, "a new list");

@@ -2,6 +2,7 @@ use std::sync::LazyLock;
 
 use gpui::{Keystroke, Modifiers};
 use qol_gpui::keymap::{Binding, Command, Hint, Keymap};
+use qol_gpui::list_keys::{self, ListStep};
 use qol_gpui::{HintLabel, Key, Word};
 
 use super::flow_pane::{enter_label, sheet_enter_label};
@@ -177,7 +178,7 @@ const FLOW_TABLE: &[Binding<FlowCommand, FlowMoment>] = &[
     Binding {
         id: "down",
         action: Some(FlowCommand::Down),
-        keys: &["Down"],
+        keys: list_keys::ONWARD,
         shown: None,
         hint: Some(Hint::asks(
             |now: &FlowMoment| now.on_trail(Word::BACK_IN_TIME),
@@ -188,7 +189,7 @@ const FLOW_TABLE: &[Binding<FlowCommand, FlowMoment>] = &[
     Binding {
         id: "up",
         action: Some(FlowCommand::Up),
-        keys: &["Up"],
+        keys: list_keys::BACK,
         shown: None,
         hint: Some(Hint::asks(
             |now: &FlowMoment| now.on_trail(Word::FORWARD),
@@ -246,10 +247,13 @@ pub(super) fn file_stroke(key: &str, modifiers: &Modifiers) -> Keystroke {
     stroke_of(key, if key == "tab" { told } else { *modifiers })
 }
 
-pub(super) fn flow_stroke(key: &str, modifiers: &Modifiers, now: &FlowMoment) -> Keystroke {
+pub(super) fn flow_stroke(keystroke: &Keystroke, now: &FlowMoment) -> Keystroke {
+    let (key, modifiers) = (keystroke.key.as_str(), &keystroke.modifiers);
     let secondary = modifiers.secondary();
     let told = match key {
-        "up" | "down" => now.pane != FlowPane::Detail && secondary,
+        _ if ListStep::beside_text(keystroke).is_some() => {
+            now.pane != FlowPane::Detail && secondary
+        }
         "space" => now.pane != FlowPane::Sheet && (secondary || modifiers.control),
         "enter" | "escape" | "esc" => false,
         _ => true,

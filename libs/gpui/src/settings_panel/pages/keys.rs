@@ -2,6 +2,7 @@ use std::sync::LazyLock;
 
 use crate::key::Key;
 use crate::keymap::{Binding, Hint, Keymap};
+use crate::list_keys;
 use crate::settings_panel::components::HintTone;
 use crate::word::{HintLabel, Word};
 
@@ -10,8 +11,7 @@ pub(super) enum Command {
     Off,
     On,
     Enter,
-    Up,
-    Down,
+    Step,
     Escape,
 }
 
@@ -39,7 +39,7 @@ impl crate::keymap::Command<Moment> for Command {
             Self::Off => now.feature == Some(true) && !now.pressing,
             Self::On => now.feature == Some(false) && !now.pressing,
             Self::Enter => now.enter.is_some(),
-            Self::Up | Self::Down => now.page,
+            Self::Step => now.page,
             Self::Escape => true,
         }
     }
@@ -105,17 +105,17 @@ const TABLE: &[Binding<Command, Moment>] = &[
         when: always,
     },
     Binding {
-        id: "up",
-        action: Some(Command::Up),
-        keys: &["Up", "Shift+Tab"],
+        id: "step",
+        action: Some(Command::Step),
+        keys: list_keys::ALL,
         shown: Some(Key::UP_DOWN),
         hint: Some(Hint::asks(move_word, 1)),
         when: always,
     },
     Binding {
-        id: "down",
-        action: Some(Command::Down),
-        keys: &["Down", "Tab"],
+        id: "tab",
+        action: Some(Command::Step),
+        keys: &["Tab", "Shift+Tab"],
         shown: None,
         hint: None,
         when: always,

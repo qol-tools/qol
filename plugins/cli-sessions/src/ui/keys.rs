@@ -2,6 +2,7 @@ use std::sync::LazyLock;
 
 use gpui::{Keystroke, Modifiers};
 use qol_gpui::keymap::{Binding, Command, Hint, Keymap};
+use qol_gpui::list_keys;
 use qol_gpui::Word;
 use qol_sessions_engine::SWITCHBOARD_KEY;
 
@@ -14,8 +15,7 @@ pub(super) enum PanelCommand {
     PreviousControl,
     Unfold,
     LeaveStrip,
-    Down,
-    Up,
+    Step,
     NextImplementer,
     PreviousImplementer,
     Focus,
@@ -55,7 +55,7 @@ impl PanelMoment {
 impl Command<PanelMoment> for PanelCommand {
     fn enabled(self, now: &PanelMoment) -> bool {
         match self {
-            Self::Down | Self::Up => now.rows > 0,
+            Self::Step => now.rows > 0,
             Self::NextImplementer | Self::PreviousImplementer => now.drives,
             Self::Focus => now.reachable,
             Self::Acknowledge => now.your_turn,
@@ -116,17 +116,17 @@ const PANEL_KEYS: &[Binding<PanelCommand, PanelMoment>] = &[
         when: folded,
     },
     Binding {
-        id: "down",
-        action: Some(PanelCommand::Down),
-        keys: &["Down", "J"],
+        id: "step",
+        action: Some(PanelCommand::Step),
+        keys: list_keys::ALL,
         shown: None,
         hint: None,
         when: unfolded,
     },
     Binding {
-        id: "up",
-        action: Some(PanelCommand::Up),
-        keys: &["Up", "K"],
+        id: "letters",
+        action: Some(PanelCommand::Step),
+        keys: &["J", "K"],
         shown: None,
         hint: None,
         when: unfolded,
@@ -258,10 +258,12 @@ mod tests {
         let cases = [
             ("tab", Some(PanelCommand::NextControl)),
             ("shift-tab", Some(PanelCommand::PreviousControl)),
-            ("down", Some(PanelCommand::Down)),
-            ("j", Some(PanelCommand::Down)),
-            ("shift-up", Some(PanelCommand::Up)),
-            ("k", Some(PanelCommand::Up)),
+            ("down", Some(PanelCommand::Step)),
+            ("j", Some(PanelCommand::Step)),
+            ("shift-up", Some(PanelCommand::Step)),
+            ("k", Some(PanelCommand::Step)),
+            ("pagedown", Some(PanelCommand::Step)),
+            ("home", Some(PanelCommand::Step)),
             ("right", Some(PanelCommand::NextImplementer)),
             ("l", Some(PanelCommand::NextImplementer)),
             ("left", Some(PanelCommand::PreviousImplementer)),

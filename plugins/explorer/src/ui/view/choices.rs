@@ -1,6 +1,8 @@
 use std::time::SystemTime;
 
 use gpui::{Context, Keystroke, ScrollStrategy};
+use qol_gpui::list_keys::ListStep;
+use qol_gpui::scroll_list::page_of;
 
 use super::ExplorerView;
 use crate::ops::{Clash, Resolve, Room, Stamp, Survey};
@@ -173,13 +175,20 @@ impl ExplorerView {
         cx.notify();
     }
 
+    fn step_clash(&mut self, step: ListStep, cx: &mut Context<Self>) {
+        let count = self
+            .browser
+            .surveyed()
+            .map_or(0, |survey| survey.clashes.len());
+        let page = page_of(&self.clash_scroll.0.borrow().base_handle, count);
+        self.select_clash(step.along(count, self.clash_row, page), cx);
+    }
+
     pub(super) fn clash_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
         let shift = keystroke.modifiers.shift;
         match keystroke.key.as_str() {
             "escape" => self.cancel_clash(cx),
             "enter" => self.apply_clash(cx),
-            "up" => self.select_clash(self.clash_row.saturating_sub(1), cx),
-            "down" => self.select_clash(self.clash_row + 1, cx),
             "left" | "right" => {
                 let forward = keystroke.key == "right";
                 let undo = self.browser.undo_asking();
@@ -197,7 +206,11 @@ impl ExplorerView {
                     }
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(step) = ListStep::of(keystroke) {
+                    self.step_clash(step, cx);
+                }
+            }
         }
         cx.stop_propagation();
         cx.notify();

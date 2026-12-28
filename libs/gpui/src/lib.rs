@@ -23,6 +23,7 @@ pub mod keepalive;
 pub mod key;
 pub mod keymap;
 pub mod kit;
+pub mod list_keys;
 pub mod monitor;
 pub mod monitor_frame;
 pub mod motion;

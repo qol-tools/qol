@@ -1,9 +1,10 @@
 use gpui::prelude::*;
 use gpui::{
     div, px, rgb, rgba, AnyElement, ClickEvent, Context, CursorStyle, KeyDownEvent, KeyUpEvent,
-    SharedString, Window,
+    Keystroke, SharedString, Window,
 };
 use qol_gpui::kit::Chip;
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::surface::{DragGestureState, PanelDragArea};
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::TextStyle;
@@ -397,16 +398,17 @@ impl SessionsView {
         let Some(command) = pressed(&event.keystroke, &now) else {
             return;
         };
-        self.run(command, &event.keystroke.key, window, cx);
+        self.run(command, &event.keystroke, window, cx);
     }
 
     fn run(
         &mut self,
         command: PanelCommand,
-        key: &str,
+        keystroke: &Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let key = keystroke.key.as_str();
         match command {
             PanelCommand::NextControl => window.focus_next(),
             PanelCommand::PreviousControl => window.focus_prev(),
@@ -420,13 +422,11 @@ impl SessionsView {
             PanelCommand::LeaveStrip => {
                 self.dismiss_with_reason(STRIP_ESCAPE_REASON, window, cx);
             }
-            PanelCommand::Down => {
-                self.move_selection_down();
-                cx.notify();
-            }
-            PanelCommand::Up => {
-                self.move_selection_up();
-                cx.notify();
+            PanelCommand::Step => {
+                if let Some(step) = ListStep::bound(keystroke) {
+                    self.move_selection(step);
+                    cx.notify();
+                }
             }
             PanelCommand::NextImplementer => {
                 self.cycle_implementers(true, cx);

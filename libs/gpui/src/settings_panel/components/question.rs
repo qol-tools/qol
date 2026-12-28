@@ -7,6 +7,7 @@ use gpui::{div, px, App, ClickEvent, Div, Keystroke, SharedString, Window};
 use crate::key::Key;
 use crate::keymap::{Binding, Command, Hint, Keymap};
 use crate::kit::Kit;
+use crate::list_keys::{self, ListStep};
 use crate::settings_panel::commit::words;
 use crate::settings_panel::CustomHints;
 
@@ -70,8 +71,7 @@ pub enum QuestionKey<A> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum QuestionCommand {
     Answer,
-    Up,
-    Down,
+    Step,
     Back,
 }
 
@@ -85,7 +85,7 @@ impl Command<QuestionMoment> for QuestionCommand {
     fn enabled(self, now: &QuestionMoment) -> bool {
         match self {
             Self::Answer => now.answers > 0,
-            Self::Up | Self::Down => now.answers > 1,
+            Self::Step => now.answers > 1,
             Self::Back => true,
         }
     }
@@ -104,19 +104,11 @@ const QUESTION_KEYS: &[Binding<QuestionCommand, QuestionMoment>] = &[
         when: |_| true,
     },
     Binding {
-        id: "down",
-        action: Some(QuestionCommand::Down),
-        keys: &["Down"],
+        id: "step",
+        action: Some(QuestionCommand::Step),
+        keys: list_keys::ALL,
         shown: Some(Key::UP_DOWN),
         hint: Some(Hint::new(Word::MOVE, 1)),
-        when: |_| true,
-    },
-    Binding {
-        id: "up",
-        action: Some(QuestionCommand::Up),
-        keys: &["Up"],
-        shown: None,
-        hint: None,
         when: |_| true,
     },
     Binding {
@@ -257,20 +249,23 @@ impl<A: Copy + PartialEq> SettingsQuestion<A> {
             return QuestionKey::Held;
         }
         match KEYS.action(keystroke, &self.moment()) {
-            Some(QuestionCommand::Up) if self.selected > 0 => {
-                self.selected -= 1;
-                QuestionKey::Moved
-            }
-            Some(QuestionCommand::Down) if self.selected + 1 < self.answers.len() => {
-                self.selected += 1;
-                QuestionKey::Moved
-            }
+            Some(QuestionCommand::Step) => self.step(keystroke),
             Some(QuestionCommand::Answer) => self
                 .selected()
                 .map_or(QuestionKey::Held, QuestionKey::Answer),
             Some(QuestionCommand::Back) => QuestionKey::Back,
-            Some(QuestionCommand::Up | QuestionCommand::Down) | None => QuestionKey::Held,
+            None => QuestionKey::Held,
         }
+    }
+
+    fn step(&mut self, keystroke: &Keystroke) -> QuestionKey<A> {
+        let count = self.answers.len();
+        let next = ListStep::of(keystroke).map(|step| step.along(count, self.selected, count));
+        let Some(next) = next.filter(|next| *next != self.selected) else {
+            return QuestionKey::Held;
+        };
+        self.selected = next;
+        QuestionKey::Moved
     }
 
     pub fn hints(&self) -> CustomHints {
@@ -438,6 +433,8 @@ mod tests {
         assert_eq!(press(&mut question, "down"), QuestionKey::Moved);
         assert_eq!(question.selected(), Some(Answer::Restart));
         assert_eq!(press(&mut question, "down"), QuestionKey::Held);
+        assert_eq!(press(&mut question, "home"), QuestionKey::Moved);
+        assert_eq!(press(&mut question, "pagedown"), QuestionKey::Moved);
         assert_eq!(
             press(&mut question, "enter"),
             QuestionKey::Answer(Answer::Restart)

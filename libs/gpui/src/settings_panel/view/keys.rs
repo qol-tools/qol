@@ -3,16 +3,15 @@ use std::sync::LazyLock;
 use super::super::commit::words;
 use crate::key::Key;
 use crate::keymap::{Binding, Command, Hint, Keymap};
+use crate::list_keys;
 use crate::word::{HintLabel, Word};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PanelCommand {
     OpenPlugin,
-    PreviousPlugin,
-    NextPlugin,
+    StepPlugin,
     OpenDevice,
-    PreviousDevice,
-    NextDevice,
+    StepDevice,
     LeaveDevice,
     PickColor,
     MoveOnWheel,
@@ -29,8 +28,7 @@ pub(super) enum PanelCommand {
     TurnOn,
     SlideDown,
     SlideUp,
-    Previous,
-    Next,
+    Step,
     OpenFilter,
     SettleFilter,
     Leave,
@@ -74,10 +72,9 @@ impl Command<PanelMoment> for PanelCommand {
     fn enabled(self, now: &PanelMoment) -> bool {
         match self {
             Self::Enter => now.enters,
-            Self::PreviousDevice | Self::NextDevice => now.moves,
+            Self::StepDevice => now.moves,
             Self::OpenPlugin
-            | Self::PreviousPlugin
-            | Self::NextPlugin
+            | Self::StepPlugin
             | Self::OpenDevice
             | Self::LeaveDevice
             | Self::PickColor
@@ -94,8 +91,7 @@ impl Command<PanelMoment> for PanelCommand {
             | Self::TurnOn
             | Self::SlideDown
             | Self::SlideUp
-            | Self::Previous
-            | Self::Next
+            | Self::Step
             | Self::OpenFilter
             | Self::SettleFilter
             | Self::Leave
@@ -171,8 +167,12 @@ fn steps_number(now: &PanelMoment) -> bool {
     now.number && (on_edit(now) || on_body(now))
 }
 
-fn steps_rows(now: &PanelMoment) -> bool {
-    on_edit(now) || on_body(now)
+fn edits_number(now: &PanelMoment) -> bool {
+    now.number && on_edit(now)
+}
+
+fn steps_beside_text(now: &PanelMoment) -> bool {
+    on_edit(now) || in_filter(now)
 }
 
 fn slides(now: &PanelMoment) -> bool {
@@ -249,19 +249,11 @@ const PANEL_TABLE: &[Binding<PanelCommand, PanelMoment>] = &[
         when: on_rail,
     },
     Binding {
-        id: "previous_plugin",
-        action: Some(PanelCommand::PreviousPlugin),
-        keys: &["Up"],
+        id: "step_plugin",
+        action: Some(PanelCommand::StepPlugin),
+        keys: list_keys::ALL,
         shown: Some(Key::UP_DOWN),
         hint: Some(Hint::new(Word::MOVE, 1)),
-        when: on_rail,
-    },
-    Binding {
-        id: "next_plugin",
-        action: Some(PanelCommand::NextPlugin),
-        keys: &["Down"],
-        shown: None,
-        hint: None,
         when: on_rail,
     },
     Binding {
@@ -281,19 +273,11 @@ const PANEL_TABLE: &[Binding<PanelCommand, PanelMoment>] = &[
         when: on_devices,
     },
     Binding {
-        id: "previous_device",
-        action: Some(PanelCommand::PreviousDevice),
-        keys: &["Up"],
+        id: "step_device",
+        action: Some(PanelCommand::StepDevice),
+        keys: list_keys::ALL,
         shown: Some(Key::UP_DOWN),
         hint: Some(Hint::asks(devices_word, 1)),
-        when: on_devices,
-    },
-    Binding {
-        id: "next_device",
-        action: Some(PanelCommand::NextDevice),
-        keys: &["Down"],
-        shown: None,
-        hint: None,
         when: on_devices,
     },
     Binding {
@@ -374,7 +358,7 @@ const PANEL_TABLE: &[Binding<PanelCommand, PanelMoment>] = &[
         keys: &["Home"],
         shown: None,
         hint: None,
-        when: steps_number,
+        when: edits_number,
     },
     Binding {
         id: "highest",
@@ -382,7 +366,7 @@ const PANEL_TABLE: &[Binding<PanelCommand, PanelMoment>] = &[
         keys: &["End"],
         shown: None,
         hint: None,
-        when: steps_number,
+        when: edits_number,
     },
     Binding {
         id: "type_value",
@@ -449,20 +433,20 @@ const PANEL_TABLE: &[Binding<PanelCommand, PanelMoment>] = &[
         when: slides,
     },
     Binding {
-        id: "previous",
-        action: Some(PanelCommand::Previous),
-        keys: &["Up"],
+        id: "step",
+        action: Some(PanelCommand::Step),
+        keys: list_keys::ALL,
         shown: Some(Key::UP_DOWN),
         hint: Some(Hint::asks(move_word, 1)),
-        when: steps_rows,
+        when: on_rows,
     },
     Binding {
-        id: "next",
-        action: Some(PanelCommand::Next),
-        keys: &["Down"],
-        shown: None,
-        hint: None,
-        when: steps_rows,
+        id: "step_beside_text",
+        action: Some(PanelCommand::Step),
+        keys: list_keys::BESIDE_TEXT,
+        shown: Some(Key::UP_DOWN),
+        hint: Some(Hint::asks(move_word, 1)),
+        when: steps_beside_text,
     },
     Binding {
         id: "type_filter",
@@ -605,7 +589,7 @@ mod tests {
         assert_eq!(pressed(&lone, "left"), None);
         assert_eq!(
             pressed(&lone, "down"),
-            Some(PanelCommand::Next),
+            Some(PanelCommand::Step),
             "down still scrolls a tall row"
         );
     }
@@ -716,7 +700,7 @@ mod tests {
             moves: true,
             ..lone
         };
-        assert_eq!(pressed(&several, "down"), Some(PanelCommand::NextDevice));
+        assert_eq!(pressed(&several, "down"), Some(PanelCommand::StepDevice));
         assert!(offered(&several).contains(&(Key::UP_DOWN, Word::DEVICES.text().to_owned())));
     }
 

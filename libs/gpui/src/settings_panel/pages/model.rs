@@ -1,9 +1,8 @@
 use crate::word::{HintLabel, Word};
 use qol_config::pages::{Control, Enter, Go, Page, Pages, Row};
 
+use crate::list_keys::ListStep;
 use crate::scroll_list::SelectionScroll;
-
-use super::super::form_nav::adjacent_visible_row;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Item {
@@ -77,13 +76,15 @@ pub(super) fn settle(page: &Page, place: &Place) -> Option<usize> {
     resolve(page, &wanted, place.index)
 }
 
-pub(super) fn step(page: &Page, current: usize, direction: isize) -> Option<usize> {
-    let items = items(page);
-    let selectable = selectable(page, &items);
-    if selectable.is_empty() {
-        return None;
-    }
-    Some(adjacent_visible_row(&selectable, current, direction))
+pub(super) fn step(page: &Page, place: &Place, step: ListStep) -> Option<usize> {
+    let rows = selectable(page, &items(page));
+    step.walk(&rows, place.index, place.scroll.page(rows.len()))
+}
+
+pub(super) fn moves(page: &Page, current: usize) -> bool {
+    selectable(page, &items(page))
+        .iter()
+        .any(|index| *index != current)
 }
 
 pub(super) fn enter_verb(row: &Row) -> Option<HintLabel> {
@@ -283,11 +284,19 @@ mod tests {
 
     #[test]
     fn steps_skip_headers_and_stop_at_the_ends() {
-        assert_eq!(step(&page(), 2, 1), Some(4));
-        assert_eq!(step(&page(), 4, 1), Some(5));
-        assert_eq!(step(&page(), 5, -1), Some(4));
-        assert_eq!(step(&page(), 5, 1), Some(5));
-        assert_eq!(step(&page(), 1, -1), Some(1));
+        for (from, key, to) in [
+            (2, ListStep::Down, 4),
+            (4, ListStep::Down, 5),
+            (5, ListStep::Up, 4),
+            (5, ListStep::Down, 5),
+            (1, ListStep::Up, 1),
+            (1, ListStep::Last, 5),
+            (5, ListStep::First, 1),
+        ] {
+            let mut place = Place::new("restart");
+            place.index = from;
+            assert_eq!(step(&page(), &place, key), Some(to), "{key:?} from {from}");
+        }
     }
 
     #[test]

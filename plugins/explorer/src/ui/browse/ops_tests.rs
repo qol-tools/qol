@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{Keystroke, Modifiers};
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::text_edit::MemoryClipboard;
 
 use super::ops::{hand_over, UndoRun, Work};
@@ -420,7 +421,7 @@ fn ctrl_v_pastes_into_the_folder_you_chose_or_else_where_you_are() {
             "a folder reached with the arrow keys",
             |browser| {
                 copy_a(browser);
-                assert!(browser.move_cursor(Step::Up, 1, 1));
+                assert!(browser.move_cursor(Step::List(ListStep::Up), 1, 1));
             },
             "outbox",
         ),
@@ -479,7 +480,7 @@ fn ctrl_v_pastes_into_the_folder_you_chose_or_else_where_you_are() {
                 browser.add_pick(row(browser, "a.txt"));
                 browser.add_pick(row(browser, "b.txt"));
                 assert!(browser.hold(Held::Cut));
-                assert!(browser.move_cursor(Step::Down, 1, 1));
+                assert!(browser.move_cursor(Step::List(ListStep::Down), 1, 1));
             },
             "outbox",
         ),

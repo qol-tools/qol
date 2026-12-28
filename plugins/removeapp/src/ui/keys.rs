@@ -1,4 +1,5 @@
 use qol_gpui::keymap::{Binding, Hint};
+use qol_gpui::list_keys;
 use qol_gpui::{HintLabel, Word};
 
 use super::{Mode, PrimaryAction, REMOVE_KEY};
@@ -6,8 +7,7 @@ use crate::core::PackageManager;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Command {
-    Previous,
-    Next,
+    Step,
     Select,
     Back,
     QuitApp,
@@ -34,12 +34,7 @@ impl qol_gpui::keymap::Command<Moment> for Command {
             Self::QuitApp => now.running,
             Self::Primary => now.primary != PrimaryAction::Blocked,
             Self::ToggleDisposal => now.primary == PrimaryAction::Remove,
-            Self::Previous
-            | Self::Next
-            | Self::Back
-            | Self::TrashAnyway
-            | Self::Continue
-            | Self::Quit => true,
+            Self::Step | Self::Back | Self::TrashAnyway | Self::Continue | Self::Quit => true,
         }
     }
 }
@@ -73,17 +68,9 @@ fn primary_word(now: &Moment) -> Option<HintLabel> {
 
 pub(super) const KEYS: &[Binding<Command, Moment>] = &[
     Binding {
-        id: "previous",
-        action: Some(Command::Previous),
-        keys: &["Up"],
-        shown: None,
-        hint: None,
-        when: picking,
-    },
-    Binding {
-        id: "next",
-        action: Some(Command::Next),
-        keys: &["Down"],
+        id: "step",
+        action: Some(Command::Step),
+        keys: list_keys::BESIDE_TEXT,
         shown: None,
         hint: None,
         when: picking,
@@ -270,6 +257,17 @@ mod tests {
         let picking = at(Mode::Picking);
         assert_eq!(press("super-backspace", &picking), Some(Command::Select));
         assert_eq!(press("backspace", &picking), None);
+    }
+
+    #[test]
+    fn the_list_keys_move_the_apps_and_leave_home_and_end_to_the_search() {
+        let picking = at(Mode::Picking);
+        for key in ["up", "down", "pageup", "pagedown"] {
+            assert_eq!(press(key, &picking), Some(Command::Step), "{key}");
+        }
+        for key in ["home", "end"] {
+            assert_eq!(press(key, &picking), None, "{key}");
+        }
     }
 
     #[test]

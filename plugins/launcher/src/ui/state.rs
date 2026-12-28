@@ -2,6 +2,7 @@ use super::feedback::Feedback;
 use super::layout::{visible_rows, PREVIEW_ROWS};
 use crate::discovery::search::{Fuzziness, SearchMode};
 use crate::flow::{FlowEntry, FlowRow, FlowVerdict};
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::text_edit::{TextField, TextPress};
 use qol_plugin_api::launcher_flows::{Badge, FlowDetail, FlowPanel};
 use std::time::{Duration, Instant};
@@ -26,6 +27,14 @@ pub enum NavDirection {
 }
 
 impl NavDirection {
+    pub fn of(step: ListStep) -> Self {
+        if step.back() {
+            Self::Up
+        } else {
+            Self::Down
+        }
+    }
+
     pub fn value(self) -> f64 {
         match self {
             NavDirection::Up => -1.0,

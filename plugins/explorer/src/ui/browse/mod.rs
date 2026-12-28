@@ -1184,18 +1184,12 @@ impl Browser {
 
     fn stepped(&self, step: Step, page: usize, columns: usize) -> usize {
         let last = self.rows.len().saturating_sub(1);
-        let columns = columns.max(1);
         let across = columns > 1;
         match step {
-            Step::Up => self.cursor.saturating_sub(columns),
-            Step::Down => (self.cursor + columns).min(last),
+            Step::List(step) => step.across(columns, self.rows.len(), self.cursor, page),
             Step::Left if across => self.cursor.saturating_sub(1),
             Step::Right if across => (self.cursor + 1).min(last),
             Step::Left | Step::Right => self.cursor,
-            Step::PageUp => self.cursor.saturating_sub(page * columns),
-            Step::PageDown => (self.cursor + page * columns).min(last),
-            Step::Home => 0,
-            Step::End => last,
         }
     }
 }

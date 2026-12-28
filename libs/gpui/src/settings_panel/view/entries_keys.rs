@@ -8,6 +8,7 @@ use super::entries_carry::Held;
 use super::structured_list_editor::EntriesCard;
 use crate::key::Key;
 use crate::keymap::{Binding, Command, Hint, Keymap};
+use crate::list_keys::{self, ListStep};
 use crate::word::{HintLabel, Word};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,8 +16,7 @@ pub(super) enum EntriesCommand {
     Add,
     Open,
     Remove,
-    Previous,
-    Next,
+    Step,
     PickUp,
     LiftUp,
     LiftDown,
@@ -53,7 +53,7 @@ impl EntriesMoment {
         let modifiers = &keystroke.modifiers;
         let ctrl_only =
             modifiers.control && !modifiers.alt && !modifiers.shift && !modifiers.platform;
-        if lifts(self) && ctrl_only && matches!(keystroke.key.as_str(), "up" | "down") {
+        if lifts(self) && ctrl_only && ListStep::of(keystroke).is_some() {
             return keystroke.clone();
         }
         plain_stroke(keystroke)
@@ -67,8 +67,7 @@ impl Command<EntriesMoment> for EntriesCommand {
             Self::CarryUp | Self::CarryDown => now.entries > 1,
             Self::Add
             | Self::Open
-            | Self::Previous
-            | Self::Next
+            | Self::Step
             | Self::PickUp
             | Self::LiftUp
             | Self::LiftDown
@@ -152,19 +151,11 @@ const ENTRIES_TABLE: &[Binding<EntriesCommand, EntriesMoment>] = &[
         when: lists_on_entry,
     },
     Binding {
-        id: "previous",
-        action: Some(EntriesCommand::Previous),
-        keys: &["Up"],
+        id: "step",
+        action: Some(EntriesCommand::Step),
+        keys: list_keys::ALL,
         shown: Some(Key::UP_DOWN),
         hint: Some(Hint::asks(entries_move_word, 1)),
-        when: rests,
-    },
-    Binding {
-        id: "next",
-        action: Some(EntriesCommand::Next),
-        keys: &["Down"],
-        shown: None,
-        hint: None,
         when: rests,
     },
     Binding {
@@ -303,8 +294,7 @@ pub(super) enum FormCommand {
     SelectText,
     Flip,
     OpenList,
-    Previous,
-    Next,
+    Step,
     ModifierLeft,
     ModifierRight,
     FlipModifier,
@@ -350,12 +340,7 @@ impl Command<FormMoment> for FormCommand {
             Self::NextField => !now.last,
             Self::FlipModifier => modifier_count(now) > 0,
             Self::ModifierLeft | Self::ModifierRight => walks_modifiers(now),
-            Self::SelectText
-            | Self::Flip
-            | Self::OpenList
-            | Self::Previous
-            | Self::Next
-            | Self::Back => true,
+            Self::SelectText | Self::Flip | Self::OpenList | Self::Step | Self::Back => true,
         }
     }
 }
@@ -369,6 +354,10 @@ fn always(_: &FormMoment) -> bool {
 
 fn on_text(now: &FormMoment) -> bool {
     now.field == Some(FieldKind::Text)
+}
+
+fn off_text(now: &FormMoment) -> bool {
+    !on_text(now)
 }
 
 fn on_last_text(now: &FormMoment) -> bool {
@@ -440,20 +429,20 @@ const FORM_TABLE: &[Binding<FormCommand, FormMoment>] = &[
         when: on_list,
     },
     Binding {
-        id: "previous",
-        action: Some(FormCommand::Previous),
-        keys: &["Up"],
+        id: "step",
+        action: Some(FormCommand::Step),
+        keys: list_keys::ALL,
         shown: Some(Key::UP_DOWN),
         hint: Some(Hint::asks(form_move_word, 1)),
-        when: always,
+        when: off_text,
     },
     Binding {
-        id: "next",
-        action: Some(FormCommand::Next),
-        keys: &["Down"],
-        shown: None,
-        hint: None,
-        when: always,
+        id: "step_beside_text",
+        action: Some(FormCommand::Step),
+        keys: list_keys::BESIDE_TEXT,
+        shown: Some(Key::UP_DOWN),
+        hint: Some(Hint::asks(form_move_word, 1)),
+        when: on_text,
     },
     Binding {
         id: "modifier_left",
@@ -595,7 +584,7 @@ mod tests {
     #[test]
     fn ctrl_with_an_arrow_only_steps_where_nothing_can_be_lifted() {
         let plain = list(2, false);
-        assert_eq!(entries(&plain, "ctrl-up"), Some(EntriesCommand::Previous));
+        assert_eq!(entries(&plain, "ctrl-up"), Some(EntriesCommand::Step));
         let ordered = EntriesMoment {
             reorder: true,
             ..plain
@@ -604,7 +593,7 @@ mod tests {
             entries(&ordered, "ctrl-down"),
             Some(EntriesCommand::LiftDown)
         );
-        assert_eq!(entries(&ordered, "down"), Some(EntriesCommand::Next));
+        assert_eq!(entries(&ordered, "down"), Some(EntriesCommand::Step));
         let held = EntriesMoment {
             held: Some(Held::Ctrl),
             ..ordered

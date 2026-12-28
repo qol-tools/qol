@@ -8,6 +8,7 @@ use super::display_layout_card::{
 use super::Level;
 use crate::key::Key;
 use crate::keymap::{Binding, Command, Hint, Keymap};
+use crate::list_keys;
 use crate::word::Word;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,8 +27,7 @@ pub(super) enum DisplayCommand {
     DisplayRight,
     Dimmer,
     Brighter,
-    PreviousRow,
-    NextRow,
+    StepRow,
     PutBack,
     Back,
 }
@@ -77,7 +77,7 @@ impl Command<DisplayMoment> for DisplayCommand {
                 now.displays > 1
             }
             Self::Dimmer | Self::Brighter => now.dims,
-            Self::PreviousRow | Self::NextRow => now.rows > 1,
+            Self::StepRow => now.rows > 1,
             Self::PickUp | Self::PutDown | Self::PutBack | Self::Back => true,
         }
     }
@@ -232,19 +232,11 @@ const DISPLAY_TABLE: &[Binding<DisplayCommand, DisplayMoment>] = &[
         when: on_brightness,
     },
     Binding {
-        id: "previous_row",
-        action: Some(DisplayCommand::PreviousRow),
-        keys: &["Up"],
+        id: "step_row",
+        action: Some(DisplayCommand::StepRow),
+        keys: list_keys::ALL,
         shown: Some(Key::UP_DOWN),
         hint: Some(Hint::new(Word::MOVE, 1)),
-        when: walks,
-    },
-    Binding {
-        id: "next_row",
-        action: Some(DisplayCommand::NextRow),
-        keys: &["Down"],
-        shown: None,
-        hint: None,
         when: walks,
     },
     Binding {

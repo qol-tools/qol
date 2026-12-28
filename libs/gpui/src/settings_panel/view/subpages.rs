@@ -488,40 +488,31 @@ impl SettingsPanelView {
         }
     }
 
-    pub(super) fn step_inline_slot(&mut self, direction: isize) -> bool {
-        let selected = self.level().selected;
+    pub(super) fn selectable_lines(&self) -> Vec<(usize, usize)> {
         let needle = self.filter_needle();
-        let count = match self.level_rows().get(selected) {
+        let slots = |index: usize| match self.level_rows().get(index) {
             Some(row) if is_inline_list(&row.control) => {
-                inline_item_indices(&row.control, needle.as_deref()).len()
+                inline_item_indices(&row.control, needle.as_deref())
+                    .len()
+                    .max(1)
             }
-            _ => return false,
+            _ => 1,
         };
-        let slot = self.inline_slot(selected) as isize;
-        let next = slot + direction;
-        if count == 0 || next < 0 || next >= count as isize {
-            return false;
-        }
-        self.set_inline_slot(selected, next as usize);
-        self.sync_scroll();
-        true
+        self.selectable_rows()
+            .into_iter()
+            .flat_map(|index| (0..slots(index)).map(move |slot| (index, slot)))
+            .collect()
     }
 
-    pub(super) fn enter_inline_row(&mut self, direction: isize) {
-        let selected = self.level().selected;
-        let needle = self.filter_needle();
-        let count = match self.level_rows().get(selected) {
-            Some(row) if is_inline_list(&row.control) => {
-                inline_item_indices(&row.control, needle.as_deref()).len()
-            }
-            _ => return,
-        };
-        let slot = if direction < 0 {
-            count.saturating_sub(1)
-        } else {
-            0
-        };
-        self.set_inline_slot(selected, slot);
+    pub(super) fn enter_line(&mut self, (index, slot): (usize, usize)) {
+        self.level_mut().selected = index;
+        if self
+            .level_rows()
+            .get(index)
+            .is_some_and(|row| is_inline_list(&row.control))
+        {
+            self.set_inline_slot(index, slot);
+        }
     }
 
     fn selected_inline_item(&self, row_index: usize) -> Option<(&ListItem, InlineBehavior)> {

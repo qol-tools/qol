@@ -3,6 +3,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use crate::list_keys::ListStep;
 use gpui::*;
 use qol_config::contract::resolve_slider_action;
 
@@ -17,7 +18,7 @@ use super::super::components::{
 use super::super::display_layout::{
     mode_label, nudge_step, Display, DisplayLayoutState, ModeOption, Rect, Written,
 };
-use super::super::form_nav::{adjacent_visible_row, plain_stroke};
+use super::super::form_nav::plain_stroke;
 use super::super::rows::{Row, RowControl, RowQueryState, RowSection};
 use super::super::{CustomHints, SettingsDestination, SettingsRuntime};
 use super::card_slider::CardSlider;
@@ -90,8 +91,11 @@ impl SettingsPanelView {
             DisplayCommand::DisplayRight => self.step_across_displays(1),
             DisplayCommand::Dimmer => self.step_display_layout_brightness(-1, cx),
             DisplayCommand::Brighter => self.step_display_layout_brightness(1, cx),
-            DisplayCommand::PreviousRow => self.step_display_layout_row(-1),
-            DisplayCommand::NextRow => self.step_display_layout_row(1),
+            DisplayCommand::StepRow => {
+                if let Some(step) = ListStep::of(&stroke) {
+                    self.step_display_layout_row(step);
+                }
+            }
             DisplayCommand::PutBack => {
                 self.put_display_layout_back(cx);
             }
@@ -113,9 +117,13 @@ impl SettingsPanelView {
         }
     }
 
-    fn step_display_layout_row(&mut self, step: isize) {
+    fn step_display_layout_row(&mut self, step: ListStep) {
         let level = self.level();
-        let next = adjacent_visible_row(&level.sections[0].rows, level.selected, step);
+        let rows = &level.sections[0].rows;
+        let page = level.body_scroll.page(rows.len());
+        let Some(next) = step.walk(rows, level.selected, page) else {
+            return;
+        };
         self.level_mut().selected = next;
         self.sync_scroll();
     }
@@ -1343,13 +1351,14 @@ mod tests {
     use gpui::Keystroke;
 
     use super::super::super::display_layout::{DisplayLayoutBindings, DisplayLayoutState};
-    use super::super::super::form_nav::{adjacent_visible_row, plain_stroke};
+    use super::super::super::form_nav::plain_stroke;
     use super::super::super::rows::{Row, RowControl};
     use super::super::super::SettingsDestination;
     use super::super::display_keys::{DisplayCommand, DisplayMoment, DISPLAY_KEYS};
     use super::super::tests::{level, rows, source_section};
     use super::super::Level;
     use crate::key::Key;
+    use crate::list_keys::ListStep;
     use crate::settings_panel::commit::{Phase, Settle, Step, Writing};
     use crate::settings_panel::components::TileArt;
     use crate::word::Word;
@@ -1472,7 +1481,9 @@ mod tests {
         let mut selected = super::DISPLAY_LAYOUT_STAGE_ROW;
         let mut walked = vec![selected];
         for _ in 0..3 {
-            selected = adjacent_visible_row(&with_slider.sections[0].rows, selected, 1);
+            selected = ListStep::Down
+                .walk(&with_slider.sections[0].rows, selected, 1)
+                .expect("a card with rows");
             walked.push(selected);
         }
         assert_eq!(
@@ -1496,12 +1507,12 @@ mod tests {
             "the brightness row is skipped without a slider binding"
         );
         assert_eq!(
-            adjacent_visible_row(
+            ListStep::Down.walk(
                 &without_slider.sections[0].rows,
                 super::DISPLAY_LAYOUT_STAGE_ROW,
                 1
             ),
-            super::DISPLAY_LAYOUT_RESOLUTION_ROW
+            Some(super::DISPLAY_LAYOUT_RESOLUTION_ROW)
         );
     }
 
@@ -1583,15 +1594,16 @@ mod tests {
         );
         let visible = card.sections[0].rows.clone();
         assert_eq!(
-            adjacent_visible_row(&visible, card.selected, 1),
-            super::DISPLAY_LAYOUT_BRIGHTNESS_ROW
+            ListStep::Down.walk(&visible, card.selected, 1),
+            Some(super::DISPLAY_LAYOUT_BRIGHTNESS_ROW)
         );
         assert_eq!(
-            adjacent_visible_row(&visible, card.selected, -1),
-            super::DISPLAY_LAYOUT_STAGE_ROW
+            ListStep::Up.walk(&visible, card.selected, 1),
+            Some(super::DISPLAY_LAYOUT_STAGE_ROW)
         );
-        assert_eq!(pressed(&card, "down"), Some(DisplayCommand::NextRow));
-        assert_eq!(pressed(&card, "up"), Some(DisplayCommand::PreviousRow));
+        for key in ["up", "down", "pageup", "pagedown", "home", "end"] {
+            assert_eq!(pressed(&card, key), Some(DisplayCommand::StepRow), "{key}");
+        }
     }
 
     #[test]
@@ -1613,7 +1625,7 @@ mod tests {
         card.selected = super::DISPLAY_LAYOUT_RESOLUTION_ROW;
         assert_eq!(
             pressed(&card, "down"),
-            Some(DisplayCommand::NextRow),
+            Some(DisplayCommand::StepRow),
             "edit mode only nudges while the stage row is selected"
         );
         assert_eq!(pressed(&card, "tab"), None);
@@ -1629,7 +1641,7 @@ mod tests {
             SettingsDestination::from_static("Displays"),
             None,
         );
-        let down = Some(DisplayCommand::NextRow);
+        let down = Some(DisplayCommand::StepRow);
         let rows = card.sections[0].rows.clone();
         for expected in [
             super::DISPLAY_LAYOUT_BRIGHTNESS_ROW,
@@ -1637,7 +1649,9 @@ mod tests {
             super::DISPLAY_LAYOUT_PRIMARY_ROW,
         ] {
             assert_eq!(pressed(&card, "down"), down);
-            card.selected = adjacent_visible_row(&rows, card.selected, 1);
+            card.selected = ListStep::Down
+                .walk(&rows, card.selected, 1)
+                .expect("a card with rows");
             assert_eq!(card.selected, expected);
             let painted: Vec<usize> = (0..card.rows.len())
                 .filter(|index| super::display_layout_row_selected(card.selected, *index))
@@ -1646,13 +1660,13 @@ mod tests {
         }
         assert_eq!(pressed(&card, "down"), down);
         assert_eq!(
-            adjacent_visible_row(&rows, card.selected, 1),
-            super::DISPLAY_LAYOUT_PRIMARY_ROW,
+            ListStep::Down.walk(&rows, card.selected, 1),
+            Some(super::DISPLAY_LAYOUT_PRIMARY_ROW),
             "down at the primary row stays"
         );
         assert_eq!(
-            adjacent_visible_row(&rows, super::DISPLAY_LAYOUT_STAGE_ROW, -1),
-            super::DISPLAY_LAYOUT_STAGE_ROW,
+            ListStep::Up.walk(&rows, super::DISPLAY_LAYOUT_STAGE_ROW, 1),
+            Some(super::DISPLAY_LAYOUT_STAGE_ROW),
             "up at the stage row stays"
         );
     }

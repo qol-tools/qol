@@ -206,8 +206,7 @@ impl SettingsPanelView {
                 self.open_entries_form(self.level().selected.checked_sub(1), cx);
             }
             EntriesCommand::Remove => self.remove_entry(),
-            EntriesCommand::Previous => self.walk_selection(-1),
-            EntriesCommand::Next => self.walk_selection(1),
+            EntriesCommand::Step => self.walk_selection(&event.keystroke),
             EntriesCommand::PickUp => self.pick_up(Held::Enter),
             EntriesCommand::LiftUp => {
                 self.pick_up(Held::Ctrl);
@@ -251,8 +250,7 @@ impl SettingsPanelView {
             FormCommand::SelectText => self.select_form_row(selected),
             FormCommand::Flip => self.change_form(|form| form.flip(selected)),
             FormCommand::OpenList => self.open_nested_list_card(selected, cx),
-            FormCommand::Previous => self.walk_selection(-1),
-            FormCommand::Next => self.walk_selection(1),
+            FormCommand::Step => self.walk_selection(&event.keystroke),
             FormCommand::ModifierLeft => self.change_form(|form| form.step_mods(selected, -1)),
             FormCommand::ModifierRight => self.change_form(|form| form.step_mods(selected, 1)),
             FormCommand::FlipModifier => self.change_form(|form| form.toggle_mod(selected, None)),

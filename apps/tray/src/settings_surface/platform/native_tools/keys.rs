@@ -2,6 +2,7 @@ use std::sync::LazyLock;
 
 use qol_gpui::key::Key;
 use qol_gpui::keymap::{Binding, Hint, Keymap};
+use qol_gpui::list_keys;
 use qol_gpui::settings_panel::commit::words;
 use qol_gpui::{HintLabel, Word};
 
@@ -9,8 +10,7 @@ use super::model::ToolKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Command {
-    PreviousRow,
-    NextRow,
+    Move,
     Open,
     Add,
     Remove,
@@ -60,9 +60,7 @@ pub(super) static KEYS: LazyLock<Keymap<Command, Moment>> = LazyLock::new(|| Key
 impl qol_gpui::keymap::Command<Moment> for Command {
     fn enabled(self, now: &Moment) -> bool {
         match self {
-            Self::PreviousRow | Self::NextRow => {
-                matches!(now, Moment::List { rows, .. } if *rows > 1)
-            }
+            Self::Move => matches!(now, Moment::List { rows, .. } if *rows > 1),
             Self::Remove | Self::Run => matches!(now, Moment::List { item: Some(_), .. }),
             Self::Activate => *now != Moment::Editor(Field::Choose { options: 0 }),
             Self::NextText => *now == Moment::Editor(Field::Text { last: false }),
@@ -114,6 +112,14 @@ fn holding(now: &Moment) -> bool {
     *now == Moment::Editor(Field::HoldEditing)
 }
 
+fn writing(now: &Moment) -> bool {
+    typing(now) || holding(now)
+}
+
+fn resting(now: &Moment) -> bool {
+    editing(now) && !writing(now)
+}
+
 fn activating(now: &Moment) -> bool {
     activate_word(now).is_some()
 }
@@ -156,19 +162,11 @@ fn activate_word(now: &Moment) -> Option<HintLabel> {
 
 const TABLE: &[Binding<Command, Moment>] = &[
     Binding {
-        id: "next_row",
-        action: Some(Command::NextRow),
-        keys: &["Down"],
+        id: "move",
+        action: Some(Command::Move),
+        keys: list_keys::ALL,
         shown: Some(Key::UP_DOWN),
         hint: Some(Hint::new(Word::MOVE, 1)),
-        when: listing,
-    },
-    Binding {
-        id: "previous_row",
-        action: Some(Command::PreviousRow),
-        keys: &["Up"],
-        shown: None,
-        hint: None,
         when: listing,
     },
     Binding {
@@ -238,9 +236,25 @@ const TABLE: &[Binding<Command, Moment>] = &[
     Binding {
         id: "move_field",
         action: Some(Command::MoveField),
-        keys: &["Down", "Up", "Tab", "Shift+Tab"],
+        keys: list_keys::ALL,
         shown: Some(Key::UP_DOWN),
         hint: Some(Hint::new(Word::MOVE, 1)),
+        when: resting,
+    },
+    Binding {
+        id: "move_beside_text",
+        action: Some(Command::MoveField),
+        keys: list_keys::BESIDE_TEXT,
+        shown: Some(Key::UP_DOWN),
+        hint: Some(Hint::new(Word::MOVE, 1)),
+        when: writing,
+    },
+    Binding {
+        id: "tab_field",
+        action: Some(Command::MoveField),
+        keys: &["Tab", "Shift+Tab"],
+        shown: None,
+        hint: None,
         when: editing,
     },
     Binding {
@@ -336,8 +350,10 @@ mod tests {
                 assert_eq!(press(key, &now), None, "{tool:?} {key}");
             }
             for (key, command) in [
-                ("down", Command::NextRow),
-                ("up", Command::PreviousRow),
+                ("down", Command::Move),
+                ("pagedown", Command::Move),
+                ("home", Command::Move),
+                ("up", Command::Move),
                 ("enter", Command::Open),
                 ("a", Command::Add),
                 ("escape", Command::Back),

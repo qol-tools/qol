@@ -48,7 +48,7 @@ use super::components::{
 };
 use super::devices::Presence;
 use super::display_layout::DisplayLayoutState;
-use super::form_nav::{adjacent_visible_row, escape_step, plain_stroke, EscapeStep};
+use super::form_nav::{escape_step, plain_stroke, EscapeStep};
 use super::number_slider::numbers::{
     format_number, parsed_number, pending_edit_on_scrub, slider_fraction, PendingEdit,
 };
@@ -68,6 +68,8 @@ use super::rows::{
 };
 use super::scroll_memory::ScrollMemory;
 use super::section_pointer;
+use crate::list_keys::ListStep;
+
 use super::{
     AttentionFeed, CustomPanelCallback, CustomPanelContext, CustomPanelFactory,
     CustomPanelInvalidator, CustomPanelNotifier, CustomPanelView, PanelSourceGroup,
@@ -345,7 +347,7 @@ pub(super) struct SettingsPanelView {
     nav_guard: PhantomNavGuard,
     custom_views: Vec<Option<CustomPanelView>>,
     body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    device_scroll: ScrollHandle,
+    device_scroll: crate::scroll_list::SelectionScroll,
     display_layout_stage: Rc<Cell<(f32, f32)>>,
     display_layout_press: Option<(String, Point<Pixels>)>,
     placement_stage: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -592,7 +594,7 @@ impl SettingsPanelView {
             nav_guard: PhantomNavGuard::new(),
             custom_views: Vec::new(),
             body_bounds: Rc::new(Cell::new(None)),
-            device_scroll: ScrollHandle::new(),
+            device_scroll: crate::scroll_list::SelectionScroll::new(),
             display_layout_stage: Rc::new(Cell::new((0.0, 0.0))),
             display_layout_press: None,
             placement_stage: Rc::new(Cell::new(None)),
@@ -1212,13 +1214,9 @@ impl SettingsPanelView {
         matches!(self.focus_level(), PanelFocus::Sources)
     }
 
-    fn step_selected_source(&mut self, direction: isize, cx: &mut Context<Self>) {
-        let last = self.sources.len().saturating_sub(1);
-        let next = if direction < 0 {
-            self.selected_source.saturating_sub(1)
-        } else {
-            (self.selected_source + 1).min(last)
-        };
+    fn step_selected_source(&mut self, step: ListStep, cx: &mut Context<Self>) {
+        let count = self.sources.len();
+        let next = step.along(count, self.selected_source, self.rail_scroll.page(count));
         if next != self.selected_source {
             self.select_source(next, cx);
         }
@@ -1872,10 +1870,11 @@ impl SettingsPanelView {
         self.height_revision += 1;
     }
 
-    fn step_device(&mut self, direction: isize) {
+    fn step_device(&mut self, step: ListStep) {
+        let list = self.device_scroll.clone();
         if self
             .device_pane_mut()
-            .is_some_and(|pane| pane.step(direction))
+            .is_some_and(|pane| pane.step(step, list.page(pane.devices.len())))
         {
             self.settle_on_the_chosen_device();
         }
@@ -2176,11 +2175,17 @@ impl SettingsPanelView {
         let coarse = event.keystroke.modifiers.shift;
         match command {
             PanelCommand::OpenPlugin => self.descend_source_menu(window, cx),
-            PanelCommand::PreviousPlugin => self.step_selected_source(-1, cx),
-            PanelCommand::NextPlugin => self.step_selected_source(1, cx),
+            PanelCommand::StepPlugin => {
+                if let Some(step) = ListStep::of(&event.keystroke) {
+                    self.step_selected_source(step, cx);
+                }
+            }
             PanelCommand::OpenDevice => self.enter_device(),
-            PanelCommand::PreviousDevice => self.step_device(-1),
-            PanelCommand::NextDevice => self.step_device(1),
+            PanelCommand::StepDevice => {
+                if let Some(step) = ListStep::of(&event.keystroke) {
+                    self.step_device(step);
+                }
+            }
             PanelCommand::LeaveDevice => self.leave_device(),
             PanelCommand::PickColor | PanelCommand::MoveOnWheel | PanelCommand::LeaveWheel => {
                 self.press_wheel(event, cx);
@@ -2197,8 +2202,10 @@ impl SettingsPanelView {
             PanelCommand::TurnOn => self.turn_switch(true, cx),
             PanelCommand::SlideDown => self.slide_list_card(-1.0, cx),
             PanelCommand::SlideUp => self.slide_list_card(1.0, cx),
-            PanelCommand::Previous => self.leave_row(-1, cx),
-            PanelCommand::Next => self.leave_row(1, cx),
+            PanelCommand::Step => {
+                self.commit_edit(cx);
+                self.walk_selection(&event.keystroke);
+            }
             PanelCommand::OpenFilter => self.open_filter(None),
             PanelCommand::SettleFilter => self.settle_filter(),
             PanelCommand::Leave => self.leave(cx),
@@ -2254,13 +2261,12 @@ impl SettingsPanelView {
         self.activate(window, cx);
     }
 
-    fn leave_row(&mut self, step: isize, cx: &mut Context<Self>) {
-        self.commit_edit(cx);
-        self.walk_selection(step);
-    }
-
-    pub(super) fn walk_selection(&mut self, step: isize) {
-        if self.nav_guard.swallow(NavAxis::Vertical, step as f64) {
+    pub(super) fn walk_selection(&mut self, keystroke: &Keystroke) {
+        let Some(step) = ListStep::of(keystroke) else {
+            return;
+        };
+        let direction = step.direction() as f64;
+        if self.nav_guard.swallow(NavAxis::Vertical, direction) {
             return;
         }
         self.step_selection(step);
@@ -3417,21 +3423,18 @@ impl SettingsPanelView {
 
     /// Moves to the next visible row, or scrolls the body when the selection is
     /// already at that end, so a tall last row is readable without a mouse.
-    fn step_selection(&mut self, direction: isize) {
-        if self.step_inline_slot(direction) {
-            return;
-        }
-        let visible = self.selectable_rows();
+    fn step_selection(&mut self, step: ListStep) {
+        let lines = self.selectable_lines();
         let selected = self.level().selected;
-        let next = adjacent_visible_row(&visible, selected, direction);
-        if next == selected {
+        let here = (selected, self.selected_inline_offset(selected));
+        let page = self.level().body_scroll.page(lines.len());
+        let Some(next) = step.walk(&lines, here, page).filter(|next| *next != here) else {
             self.level()
                 .body_scroll
-                .nudge(direction, px(super::PANEL_ROW_HEIGHT * 3.0));
+                .push(step, px(super::PANEL_ROW_HEIGHT * 3.0));
             return;
-        }
-        self.level_mut().selected = next;
-        self.enter_inline_row(direction);
+        };
+        self.enter_line(next);
         self.sync_scroll();
     }
 
@@ -4719,6 +4722,13 @@ impl SettingsPanelView {
         for (label, members) in pane.groups() {
             entries.push(settings_device_kind(label, self.kit).into_any_element());
             for index in members {
+                if index == pane.selected {
+                    self.device_scroll.follow(
+                        Some(entries.len()),
+                        Some(entries.len() - 1),
+                        px(crate::scrollbar::OVERFLOW_FADE_HEIGHT),
+                    );
+                }
                 let device = &pane.devices[index];
                 let light = match device.presence {
                     Presence::Live => DeviceLight::Live,
@@ -4760,7 +4770,7 @@ impl SettingsPanelView {
             .child(
                 div()
                     .id("settings-device-list")
-                    .track_scroll(&self.device_scroll)
+                    .track_scroll(self.device_scroll.handle())
                     .size_full()
                     .py(px(qol_theme::SPACE_INSET))
                     .flex()
@@ -4771,7 +4781,7 @@ impl SettingsPanelView {
             .child(self.kit.scroll_cue(
                 "settings-devices-bar",
                 crate::scrollbar::ScrollSource::Handle {
-                    handle: self.device_scroll.clone(),
+                    handle: self.device_scroll.handle().clone(),
                     children,
                 },
                 self.kit.grounds.rail,
@@ -6215,12 +6225,12 @@ fn list_header_height(row: &Row) -> f32 {
 mod tests {
     use super::{
         absent_when_null, action_dispatch_plan, action_refresh_payload, action_shows_spinner,
-        action_value_label, adjacent_visible_row, apply_runtime_query, binary_state_label,
-        clamp_selected, closes_window, color_display, complete_action, crumb_labels, crumb_level,
-        due_query_indices, escape_step, field_id_unit, flip_stored, focus_level, format_number,
-        header_is_redundant, list_fit_updates, live_card_level, live_card_sync,
-        live_card_sync_back, live_number_dispatch_plan, number_drag_effect, number_finish_plan,
-        number_unit, opens_a_card, opens_a_page, page_min_size, parsed_color, parsed_number,
+        action_value_label, apply_runtime_query, binary_state_label, clamp_selected, closes_window,
+        color_display, complete_action, crumb_labels, crumb_level, due_query_indices, escape_step,
+        field_id_unit, flip_stored, focus_level, format_number, header_is_redundant,
+        list_fit_updates, live_card_level, live_card_sync, live_card_sync_back,
+        live_number_dispatch_plan, number_drag_effect, number_finish_plan, number_unit,
+        opens_a_card, opens_a_page, page_min_size, parsed_color, parsed_number,
         pending_edit_on_scrub, pointer_keys, pop_level, push_level, query_is_due, rail_child_index,
         rail_group_breaks, refits_to_page, release_slider_dispatch, row_body_height,
         row_description, row_opens, schedule_slider_generation, slider_fraction,
@@ -6231,6 +6241,7 @@ mod tests {
         SettingsDestination, TransitionAction, TransitionTracker,
     };
     use crate::gamepad::GamepadMonitor;
+    use crate::list_keys::ListStep;
     use crate::phantom_nav::{NavAxis, PhantomNavGuard};
     use crate::scroll_list::ScrollList;
     use crate::settings_panel::components::{NumberCue, SLIDER_WIDTH};
@@ -6951,8 +6962,8 @@ default = "visible"
         let rows = rows_from_resolved(&resolved, 0);
         let visible = visible_row_indices(&rows);
 
-        assert_eq!(adjacent_visible_row(&visible, 0, 1), 2);
-        assert_eq!(adjacent_visible_row(&visible, 2, -1), 0);
+        assert_eq!(ListStep::Down.walk(&visible, 0, 1), Some(2));
+        assert_eq!(ListStep::Up.walk(&visible, 2, 1), Some(0));
     }
 
     #[test]
@@ -8293,8 +8304,8 @@ active_value_from = "active"
     #[test]
     fn inactive_inputs_require_enter_before_control_keys_take_effect() {
         let cases = [
-            ("up", Some(Intent::Up)),
-            ("down", Some(Intent::Down)),
+            ("up", None),
+            ("down", None),
             ("tab", Some(Intent::Tab)),
             ("left", None),
             ("right", None),

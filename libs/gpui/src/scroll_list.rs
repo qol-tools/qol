@@ -1,5 +1,7 @@
 use gpui::ScrollHandle;
 
+use crate::list_keys::ListStep;
+
 /// Keeps a gpui-native scrolling container following a keyboard selection.
 ///
 /// A container that scrolls itself with `overflow_y_scroll` has no idea which
@@ -75,6 +77,19 @@ pub fn overflows(handle: &ScrollHandle) -> bool {
     handle.max_offset().height > gpui::px(0.)
 }
 
+pub fn page_of(handle: &ScrollHandle, count: usize) -> usize {
+    let view = handle.bounds().size.height.to_f64();
+    page_rows(view, view + handle.max_offset().height.to_f64(), count)
+}
+
+pub fn page_rows(view: f64, content: f64, count: usize) -> usize {
+    if view <= 0.0 {
+        return 1;
+    }
+    let shown = (count as f64 * view / content).floor() as usize;
+    shown.saturating_sub(1).max(1)
+}
+
 pub fn scroll_handle_by(handle: &ScrollHandle, delta: gpui::Pixels) {
     let mut offset = handle.offset();
     offset.y = clamp_offset_y(offset.y - delta, handle.max_offset().height);
@@ -126,6 +141,16 @@ impl SelectionScroll {
         offset.y = next;
         self.handle.set_offset(offset);
         true
+    }
+
+    pub fn push(&self, step: ListStep, line: gpui::Pixels) -> bool {
+        let view = self.handle.bounds().size.height;
+        let whole = self.handle.max_offset().height;
+        self.nudge(step.direction(), step.reach(line, view, whole))
+    }
+
+    pub fn page(&self, count: usize) -> usize {
+        page_of(&self.handle, count)
     }
 
     pub fn painted_offset_y(&self) -> gpui::Pixels {
@@ -259,6 +284,11 @@ impl ScrollList {
         }
     }
 
+    pub fn step(&mut self, step: ListStep, count: usize) {
+        let page = self.max_visible.saturating_sub(1);
+        self.selected = step.along(count, self.selected, page);
+    }
+
     pub fn scroll_steps(&mut self, steps: i32, count: usize) {
         self.scroll_offset = shift_window(self.scroll_offset, steps, count, self.max_visible);
     }
@@ -333,6 +363,19 @@ pub fn wheel_rows(delta: &gpui::ScrollDelta, row_height: f32) -> isize {
 mod tests {
     use super::*;
     use gpui::px;
+
+    #[test]
+    fn a_page_is_what_the_view_shows_less_the_row_that_stays() {
+        for (label, view, content, count, page) in [
+            ("a tenth of the rows", 100.0, 1000.0, 100, 9),
+            ("everything fits", 400.0, 400.0, 8, 7),
+            ("one tall row", 50.0, 1000.0, 4, 1),
+            ("not painted yet", 0.0, 0.0, 30, 1),
+            ("no rows", 400.0, 400.0, 0, 1),
+        ] {
+            assert_eq!(page_rows(view, content, count), page, "{label}");
+        }
+    }
 
     #[test]
     fn a_nudge_steps_the_offset_and_stops_at_either_end() {

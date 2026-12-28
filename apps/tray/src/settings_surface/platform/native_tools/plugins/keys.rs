@@ -2,6 +2,7 @@ use std::sync::LazyLock;
 
 use qol_gpui::key::Key;
 use qol_gpui::keymap::{Binding, Hint, Keymap};
+use qol_gpui::list_keys;
 use qol_gpui::{HintLabel, Word};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,7 +83,7 @@ const TABLE: &[Binding<Command, Moment>] = &[
     Binding {
         id: "move",
         action: Some(Command::Move),
-        keys: &["Down", "Up"],
+        keys: list_keys::ALL,
         shown: Some(Key::UP_DOWN),
         hint: Some(Hint::new(Word::MOVE, 1)),
         when: listing,
@@ -165,8 +166,9 @@ mod tests {
         assert_eq!(press("space", &now), Some(Command::Activate));
         assert_eq!(press("delete", &now), Some(Command::Delete));
         assert_eq!(press("backspace", &now), Some(Command::Delete));
-        assert_eq!(press("down", &now), Some(Command::Move));
-        assert_eq!(press("up", &now), Some(Command::Move));
+        for key in ["up", "down", "pageup", "pagedown", "home", "end"] {
+            assert_eq!(press(key, &now), Some(Command::Move), "{key}");
+        }
     }
 
     #[test]

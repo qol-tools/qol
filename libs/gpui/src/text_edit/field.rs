@@ -435,7 +435,7 @@ impl TextField {
             }
             _ => (0, self.char_len(), Span::Line),
         };
-        self.held = Some(Held { start, end, unit });
+        self.held = (!self.is_empty()).then_some(Held { start, end, unit });
         self.select_between(start, if extends { press.edge } else { end });
     }
 
@@ -1209,6 +1209,19 @@ mod tests {
         });
         cx.simulate_click(point(px(200.0), px(18.0)), Modifiers::none());
         view.read_with(cx, |view, _| assert_eq!(view.field.cursor(), 0));
+    }
+
+    #[gpui::test]
+    fn a_press_in_an_empty_box_holds_nothing_for_the_text_typed_after_it(cx: &mut TestAppContext) {
+        let (view, cx) = typed_box(cx, "", 20);
+        press(&view, cx, 0.0, 1, Modifiers::none());
+        view.update(cx, |view, cx| {
+            view.field.paste("file name");
+            cx.notify();
+        });
+        cx.run_until_parked();
+        drag(&view, cx, 3.0);
+        assert_eq!(selected(&view, cx), None);
     }
 
     fn letter(view: &Entity<Typed>, cx: &mut VisualTestContext, letters: f32) -> Point<Pixels> {

@@ -42,6 +42,7 @@ use gpui::{
 use qol_conventions::image_viewer::OpenRequest;
 use qol_gpui::icon::icon;
 use qol_gpui::kit::kit;
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::number_slider::CompactSlider;
 use qol_gpui::surface::{DragGestureState, SurfaceDismisser};
@@ -395,18 +396,16 @@ impl ExplorerView {
 
     fn menu_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
         match keystroke.key.as_str() {
-            "up" | "down" => {
-                if let Some(menu) = &mut self.menu {
-                    menu.step(keystroke.key == "down");
-                }
-            }
             "enter" | "space" => {
                 let command = self.menu.take().and_then(|menu| menu.selected_command());
                 if let Some(command) = command {
                     self.run_command(command, cx);
                 }
             }
-            _ => self.menu = None,
+            _ => match (ListStep::of(keystroke), &mut self.menu) {
+                (Some(step), Some(menu)) => menu.step(step),
+                _ => self.menu = None,
+            },
         }
         cx.stop_propagation();
         cx.notify();
@@ -604,13 +603,13 @@ impl ExplorerView {
     }
 
     fn filter_yields(keystroke: &Keystroke) -> bool {
+        let action = keys::action(keystroke, false);
+        if matches!(action, Action::Cursor(Step::List(_))) {
+            return ListStep::beside_text(keystroke).is_some();
+        }
         matches!(
-            keys::action(keystroke, false),
-            Action::Cursor(Step::Up | Step::Down | Step::PageUp | Step::PageDown)
-                | Action::Open
-                | Action::Sort(_)
-                | Action::ToggleHidden
-                | Action::Settings
+            action,
+            Action::Open | Action::Sort(_) | Action::ToggleHidden | Action::Settings
         )
     }
 
