@@ -588,16 +588,12 @@ pub fn rail_item_label(label: impl Into<SharedString>, active: bool, kit: Kit) -
         .child(label.into())
 }
 
-pub fn settings_message(text: impl Into<SharedString>, danger: bool, kit: Kit) -> gpui::Div {
-    if danger {
-        settings_message_frame(kit.palette.danger).child(kit.notice(
-            crate::kit::NoticeTone::Invalid,
-            text,
-            None,
-        ))
-    } else {
-        kit.empty(text, None)
-    }
+pub fn settings_failure(text: impl Into<SharedString>, kit: Kit) -> gpui::Div {
+    settings_message_frame(kit.palette.danger).child(kit.notice(
+        crate::kit::NoticeTone::Invalid,
+        text,
+        None,
+    ))
 }
 
 fn settings_message_frame(color: u32) -> gpui::Div {
@@ -636,7 +632,7 @@ pub fn settings_connection_spinner(
     Busy::ring(id, rgb(kit.connection_hue(level)))
 }
 
-/// Busy recipe sharing the settings_message frame for in-progress work.
+/// Busy recipe sharing the settings_failure frame for in-progress work.
 pub fn settings_busy_message(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,

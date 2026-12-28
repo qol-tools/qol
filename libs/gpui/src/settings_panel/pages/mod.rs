@@ -23,7 +23,7 @@ use crate::scrollbar::{ScrollSource, OVERFLOW_FADE_HEIGHT};
 use crate::surface::SurfaceDismisser;
 
 use super::components::{
-    qr_block, qr_heights, settings_busy_message, settings_destroy_label_group, settings_message,
+    qr_block, qr_heights, settings_busy_message, settings_destroy_label_group, settings_failure,
     settings_page, settings_row_lit, settings_row_pointable, settings_tag,
     settings_tagged_label_group, settings_value_group, QrBlock, RowGround, SettingsFeature,
     SettingsFeedback, SettingsTick, SettingsToggle,
@@ -1045,7 +1045,7 @@ impl Render for PagesView {
         let body = match (&self.pages, &self.failure) {
             (Some(_), _) => self.render_deck(focused, cx),
             (None, Some(failure)) => settings_page()
-                .child(settings_message(failure.clone(), true, kit()))
+                .child(settings_failure(failure.clone(), kit()))
                 .into_any_element(),
             (None, None) if self.opened.elapsed() >= qol_theme::WAIT_BEFORE_BUSY => settings_page()
                 .child(settings_busy_message(

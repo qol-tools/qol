@@ -118,7 +118,7 @@ fn header(
 
 fn empty_state() -> impl IntoElement {
     qol_gpui::kit::kit().empty(
-        "No sessions running",
+        qol_runtime::no("sessions running"),
         Some("Sessions you start will appear here.".into()),
     )
 }

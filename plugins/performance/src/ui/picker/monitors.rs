@@ -1,10 +1,11 @@
 use gpui::SharedString;
 use qol_gpui::source_grid::{GroupLayout, SourceGroup, SourceTile, TileRect};
+use qol_runtime::no;
 use qol_windowing::snapshot::SnapshotTarget;
 use qol_windowing::{DisplaySnapshot, MonitorBounds};
 
 pub(super) const GROUP_TITLE: &str = "Screens";
-pub(super) const GROUP_EMPTY: &str = "No screen is connected";
+pub(super) const GROUP_EMPTY: &str = "screens connected";
 pub(super) const PRIMARY_CAPTION: &str = "Primary";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,7 +94,7 @@ pub(super) fn group(rows: &[MonitorRow]) -> SourceGroup {
         title: GROUP_TITLE.into(),
         layout: GroupLayout::Arranged,
         tiles: rows.iter().map(tile).collect(),
-        empty: GROUP_EMPTY.into(),
+        empty: no(GROUP_EMPTY),
     }
 }
 

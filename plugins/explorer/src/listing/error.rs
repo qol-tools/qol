@@ -57,7 +57,7 @@ impl fmt::Display for FailureReason {
 
 impl fmt::Display for ListingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.failure().fmt(f)
+        fmt::Display::fmt(&self.failure(), f)
     }
 }
 

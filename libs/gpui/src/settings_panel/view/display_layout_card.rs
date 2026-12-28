@@ -6,14 +6,14 @@ use std::rc::Rc;
 use crate::list_keys::ListStep;
 use gpui::*;
 use qol_config::contract::resolve_slider_action;
+use qol_runtime::no;
 
 use super::super::commit::{self, Phase, Settle, Step, Writing, SETTLE_AFTER};
 use super::super::components::{
     display_layout_ghost, display_layout_stage, display_layout_tile, settings_action_spinner,
     settings_action_word, settings_busy_message, settings_description, settings_label_group,
-    settings_message, settings_tag, settings_tagged_label_group, ChoiceArt, DisplayLayoutTile,
-    RowGround, SettingsFeedback, SettingsHint, SettingsRow, SettingsValueTone, SettingsWell,
-    TileArt,
+    settings_tag, settings_tagged_label_group, ChoiceArt, DisplayLayoutTile, RowGround,
+    SettingsFeedback, SettingsHint, SettingsRow, SettingsValueTone, SettingsWell, TileArt,
 };
 use super::super::display_layout::{
     mode_label, nudge_step, Display, DisplayLayoutState, ModeOption, Rect, Written,
@@ -755,7 +755,7 @@ impl SettingsPanelView {
                 ));
             }
             None => {
-                stage = stage.child(settings_message("No displays detected", false, palette));
+                stage = stage.child(palette.empty(no("displays detected"), None));
             }
         }
         let mut stage_row = div()

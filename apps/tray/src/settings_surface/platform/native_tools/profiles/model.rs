@@ -5,6 +5,7 @@ use qol_gpui::format_ago;
 use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::{Launch, SettingsAnswer, SettingsQuestion};
 use qol_gpui::settings_panel::SettingsValueTone;
+use qol_runtime::no;
 use serde_json::Value as Json;
 
 use super::data::{
@@ -364,7 +365,7 @@ pub(super) fn backup_rows(backups: Option<&[Backup]>) -> Vec<Row> {
         return vec![
             Row::header("backups", "saved before sync replaces anything"),
             Row::new(
-                "No backups yet",
+                no("backups"),
                 "One is saved before sync replaces anything",
                 None,
             ),
@@ -676,7 +677,7 @@ fn backups_row(sync: &SyncStatus) -> Row {
     if sync.backup_count == 0 {
         return Row::new(
             "Backups",
-            "None yet. One is saved before sync replaces anything.",
+            "One is saved before sync replaces anything",
             None,
         )
         .value(Value::Text("0".to_string(), SettingsValueTone::Muted));
@@ -736,7 +737,7 @@ pub(super) fn letter_arts(profiles: &[Profile]) -> Vec<String> {
 
 fn plugins_text(count: usize) -> String {
     match count {
-        0 => "Nothing set up yet".to_string(),
+        0 => no("plugins set up").into(),
         1 => "1 plugin set up".to_string(),
         count => format!("{count} plugins set up"),
     }

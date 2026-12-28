@@ -252,7 +252,7 @@ fn permission_additions_preserve_unavailable_grants_and_freeze_the_displayed_aut
         assert_eq!(
             presented
                 .iter()
-                .any(|row| row.label == "Nothing to allow yet"),
+                .any(|row| row.label == "No permissions to allow"),
             catalog.is_some()
         );
     }

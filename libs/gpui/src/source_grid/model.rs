@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use gpui::{RenderImage, SharedString};
+use qol_runtime::Absent;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TileRect {
@@ -46,7 +47,7 @@ pub struct SourceGroup {
     pub title: SharedString,
     pub layout: GroupLayout,
     pub tiles: Vec<SourceTile>,
-    pub empty: SharedString,
+    pub empty: Absent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -6,6 +6,8 @@ use gpui::{
     Entity, Focusable, Modifiers, RenderImage, SharedString, TestAppContext, VisualTestContext,
 };
 
+use qol_runtime::no;
+
 use super::{GridEvent, GroupLayout, SourceGrid, SourceGroup, SourceTile, TileRect};
 
 fn id(text: &str) -> SharedString {
@@ -38,7 +40,7 @@ fn group(layout: GroupLayout, tiles: Vec<SourceTile>) -> SourceGroup {
         title: "group".into(),
         layout,
         tiles,
-        empty: "nothing here".into(),
+        empty: no("tiles"),
     }
 }
 

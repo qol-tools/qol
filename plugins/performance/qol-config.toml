@@ -27,7 +27,7 @@ section = "apps"
 query = "apps"
 row_label = "{name}"
 row_subtitle = "{state_text}"
-empty_message = "Start a supported app to see it here."
+empty_message = "No supported apps running. Start one to see it here."
 
 [field.apps.row_toggle]
 action = "turn_on"

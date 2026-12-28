@@ -6,6 +6,7 @@ use super::Sheet;
 use crate::session::{Act, Session};
 use crate::updates::{Run, RunBy};
 use qol_config::text::{format_duration, plural};
+use qol_runtime::no;
 
 const SHOWN: usize = 8;
 
@@ -37,7 +38,7 @@ fn page(session: &Session, now: NaiveDateTime) -> Sheet {
     let mut sheet = Sheet::new("last", "history");
     sheet.group("history", "what installed lately, newest first.");
     if session.host.runs.is_empty() {
-        sheet.row(Row::new("none", "No run yet").value("nothing in the log"));
+        sheet.row(Row::new("none", no("installs")).value("nothing in the log"));
     }
     for (index, run) in session.host.runs.iter().take(SHOWN).enumerate() {
         let id = format!("run:{index}");

@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, KeyDownEvent};
 
 use super::super::components::{
-    settings_message, settings_tile_rows, tile_arts, tile_layout, ChoiceArt, ChooseKey,
+    settings_failure, settings_tile_rows, tile_arts, tile_layout, ChoiceArt, ChooseKey,
     ChooseMoment, SettingsGroupHeader, SettingsTile, TileArt,
 };
 use super::super::rows::{
@@ -12,7 +12,7 @@ use super::super::rows::{
 use super::super::{CustomHints, SettingsDestination};
 use super::{Level, LevelHeader, SettingsPanelView};
 use crate::pictures::PictureContext;
-use qol_runtime::could_not;
+use qol_runtime::{could_not, no};
 
 const LABEL_DETAIL_SEPARATOR: &str = " \u{00b7} ";
 
@@ -435,8 +435,8 @@ impl SettingsPanelView {
         );
         if tiles.is_empty() {
             let message = match self.choose_unavailable() {
-                Some(failure) => settings_message(failure, true, self.kit),
-                None => settings_message("Nothing to choose from", false, self.kit),
+                Some(failure) => settings_failure(failure, self.kit),
+                None => self.kit.empty(no("choices"), None),
             };
             items.push(message.into_any_element());
             return items;

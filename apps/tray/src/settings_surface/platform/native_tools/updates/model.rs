@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 
 use qol_config::text::{capitalised, format_ago, plural};
 use qol_connection_health::ConnectionHealth;
+use qol_runtime::no;
 use serde::Deserialize;
 
 use super::pull_request_build::{self, Job};
@@ -185,7 +186,7 @@ pub(super) fn plugins_row(snapshot: &UpdatesSnapshot) -> PluginsRow {
             .count()
     };
     let description = if plugins.is_empty() {
-        "No plugins installed".to_string()
+        no("plugins installed").into()
     } else {
         plural(plugins.len(), "plugin", "plugins")
     };

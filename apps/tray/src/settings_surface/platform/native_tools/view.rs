@@ -14,7 +14,7 @@ use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::{
     settings_busy_message, settings_description, settings_label, settings_label_group,
-    settings_message, settings_page, settings_tag, settings_tagged_label_group, settings_tile_rows,
+    settings_page, settings_tag, settings_tagged_label_group, settings_tile_rows,
     settings_value_group, tile_arts, tile_layout, ChoiceArt, ChooseKey, ChooseMoment, QuestionKey,
     RowGround, SettingsGroupHeader, SettingsKeyCombination, SettingsQuestion, SettingsRow,
     SettingsTextField, SettingsTile, SettingsToggle, SettingsValueTone, SettingsWell, TileArt,
@@ -28,7 +28,7 @@ use qol_gpui::settings_panel::{
 use qol_gpui::surface::SurfaceDismisser;
 use qol_gpui::text_edit::{self, TextField, TextPress};
 
-use qol_runtime::{could_not, CouldNot};
+use qol_runtime::{could_not, no, Absent, CouldNot};
 
 use crate::hotkeys::HotkeyBinding;
 use crate::shortcuts::model::Shortcut;
@@ -1074,10 +1074,6 @@ impl NativeToolsView {
         settings_page().child(body)
     }
 
-    fn render_message(&self, message: &str, danger: bool) -> AnyElement {
-        settings_message(message.to_string(), danger, qol_gpui::kit::kit()).into_any_element()
-    }
-
     fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex_1()
@@ -1123,7 +1119,11 @@ impl NativeToolsView {
             });
         }
         if self.item_count() == 0 {
-            rows.push(self.render_message(self.empty_message(), false));
+            rows.push(
+                qol_gpui::kit::kit()
+                    .empty(self.nothing_added(), None)
+                    .into_any_element(),
+            );
         }
         self.scroll()
             .scroller(
@@ -1136,10 +1136,10 @@ impl NativeToolsView {
             .into_any_element()
     }
 
-    fn empty_message(&self) -> &'static str {
+    fn nothing_added(&self) -> Absent {
         match self.tool {
-            ToolKind::Shortcuts => "No shortcuts yet.",
-            ToolKind::Hotkeys => "No hotkeys yet.",
+            ToolKind::Shortcuts => no("shortcuts"),
+            ToolKind::Hotkeys => no("hotkeys"),
         }
     }
 

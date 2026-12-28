@@ -1,4 +1,5 @@
 use qol_config::text::format_duration;
+use qol_runtime::no;
 use serde_json::{json, Value};
 
 use super::input::display_hex;
@@ -201,14 +202,17 @@ fn find_lead(phase: PairingPhase) -> Value {
 
 fn find_empty(phase: PairingPhase) -> Value {
     let (title, detail) = match phase {
-        PairingPhase::NoDongle => ("No dongle", "Plug in your light dongle to find lights."),
+        PairingPhase::NoDongle => (
+            no("dongle").to_string(),
+            "Plug in your light dongle to find lights.",
+        ),
         PairingPhase::Searching(_) => (
-            "Looking for lights",
+            "Looking for lights".to_string(),
             "Reset your light to pairing mode, it shows up here.",
         ),
-        PairingPhase::Fresh => ("Nothing here yet", "Search to pair a new light."),
+        PairingPhase::Fresh => (no("new lights").into(), "Search to pair a new light."),
         PairingPhase::Ended => (
-            "Nothing joined",
+            no("new lights found").into(),
             "Check the light is in pairing mode and close to the dongle, then search again.",
         ),
     };

@@ -22,7 +22,7 @@ use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::scrollbar::ScrollSource;
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text_edit::{self, EditKey, TextField, TextFieldElement, TextPress};
-use qol_runtime::{could_not, CouldNot};
+use qol_runtime::{could_not, no, CouldNot};
 
 pub const WINDOW_TITLE: &str = "Remove App";
 pub const WINDOW_WIDTH: f32 = 460.0;
@@ -437,7 +437,7 @@ impl RemoveAppView {
         let counter = format!("{} / {}", self.matches.len(), self.apps.len());
         if self.matches.is_empty() {
             let told = if self.query.is_empty() {
-                kit.empty("No installed apps found", None)
+                kit.empty(no("installed apps found"), None)
             } else {
                 kit.nothing_matches(self.query.text())
             };

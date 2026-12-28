@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 
 use qol_config::pages::{Row, Tone};
 use qol_config::text::{format_bytes, plural};
+use qol_runtime::no;
 
 use super::restart::with_error;
 use super::settings::press_auto;
@@ -59,7 +60,7 @@ pub(super) fn pages(session: &Session) -> Vec<Sheet> {
         Some(survey) => {
             let list = listed(survey);
             if list.is_empty() {
-                sheet.row(Row::new("nothing", "Nothing to remove"));
+                sheet.row(Row::new("nothing", no("leftovers")));
             }
             let all: Vec<&Found> = list
                 .iter()

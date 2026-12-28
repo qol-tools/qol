@@ -11,7 +11,7 @@ use qol_peers::enrollment::{EnrollmentRejection, ExportedInvitation, OutboundEnr
 use qol_peers::pointz::{PointzDevice, PointzPlugin, PointzTransport};
 use qol_peers::{AuthorityLifetime, AuthorityStatus, PeerId};
 use qol_plugin_api::operations::OperationKey;
-use qol_runtime::could_not;
+use qol_runtime::{could_not, no};
 
 #[cfg(test)]
 #[path = "model_tests.rs"]
@@ -424,7 +424,7 @@ fn linked_rows(snapshot: &Snapshot, expected: ExpectedAuthority) -> Vec<Row> {
     )];
     if snapshot.peers.is_empty() {
         rows.push(Row::new(
-            "No linked devices yet",
+            no("linked devices"),
             "Link one from the nearby list",
             None,
         ));
@@ -544,7 +544,7 @@ fn linked_card(
     }
     if catalog.is_some_and(|operations| operations.is_empty()) {
         rows.push(Row::new(
-            "Nothing to allow yet",
+            no("permissions to allow"),
             "Existing permissions are retained.",
             None,
         ));
@@ -777,7 +777,7 @@ fn phone_rows(
     }
     if phones.is_empty() {
         rows.push(Row::new(
-            "No paired phones",
+            no("paired phones"),
             "Pair a phone from PointZerver settings",
             None,
         ));

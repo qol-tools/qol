@@ -12,6 +12,7 @@ pub mod protocol;
 pub mod local_ipc;
 pub mod peer_cred;
 
+mod absent;
 mod client;
 mod could_not;
 pub mod plugin_config;
@@ -24,6 +25,7 @@ pub use display::x11 as xrandr;
 pub use foreground_probe::{foreground_probe, handed_label, rival_label, ForegroundProbe};
 pub use pane_field::PaneField;
 
+pub use absent::{no, Absent};
 pub use client::{Notification, PlatformStateClient, Subscription};
 pub use could_not::{could_not, CouldNot, Refusal};
 pub use types::{CursorPos, MonitorBounds, PlatformState, WindowBounds};

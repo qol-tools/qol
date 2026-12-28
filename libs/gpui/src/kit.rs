@@ -6,6 +6,7 @@ use gpui::{
 };
 use qol_connection_health::Level;
 use qol_hotkeys::chord::Cap;
+use qol_runtime::{Absent, CouldNot};
 use qol_theme::{Ground, Grounds, SystemPalette, ThemeMode, WashPalette};
 
 use crate::icon::{icon, Icon};
@@ -483,7 +484,18 @@ impl Kit {
             )
     }
 
-    pub fn empty(&self, title: impl Into<SharedString>, detail: Option<SharedString>) -> Div {
+    pub fn empty(&self, absent: Absent, detail: Option<SharedString>) -> Div {
+        self.told(absent.to_string(), detail)
+    }
+
+    pub fn could_not(&self, failure: &CouldNot) -> Div {
+        self.told(
+            failure.title().to_string(),
+            Some(failure.detail().to_string().into()),
+        )
+    }
+
+    fn told(&self, title: impl Into<SharedString>, detail: Option<SharedString>) -> Div {
         let pane = self.grounds.pane;
         div()
             .flex_1()
@@ -513,7 +525,7 @@ impl Kit {
     }
 
     pub fn nothing_matches(&self, typed: &str) -> Div {
-        self.empty(format!("Nothing matches \u{201c}{typed}\u{201d}"), None)
+        self.told(format!("Nothing matches \u{201c}{typed}\u{201d}"), None)
             .debug_selector(|| NOTHING_MATCHES.to_string())
     }
 
@@ -1446,7 +1458,7 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().w(px(200.0)).h(px(qol_theme::HEIGHT_BAND)).child(
                 Kit::new(ThemeMode::Dark, DARK_SYSTEM)
-                    .empty(self.0, None)
+                    .told(self.0, None)
                     .debug_selector(|| "block".to_string())
                     .child(div().debug_selector(|| "end".to_string())),
             )

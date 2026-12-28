@@ -14,6 +14,7 @@ use qol_gpui::theme::{
     translucent, Alpha, Ground, TextStyle, HEIGHT_INLINE, LINE, OPACITY_DISABLED, OPACITY_REST,
     SPACE_CELL, SPACE_GUTTER, SPACE_INSET, SPACE_STACK,
 };
+use qol_runtime::no;
 
 use super::drag;
 use super::grid::{Layout, ACROSS};
@@ -38,16 +39,9 @@ pub(super) fn render(view: &ExplorerView, cx: &mut Context<ExplorerView>) -> imp
     let listing = view.browser.listing();
     let loading = *listing.state() == ListingState::Loading;
     let body = match listing.state() {
-        ListingState::Failed(error) => {
-            let failure = error.failure();
-            kit.empty(
-                failure.title().to_string(),
-                Some(failure.detail().to_string().into()),
-            )
-            .into_any_element()
-        }
+        ListingState::Failed(error) => kit.could_not(&error.failure()).into_any_element(),
         ListingState::Done if listing.shows_empty(view.browser.shows_hidden()) => {
-            kit.empty("This folder is empty", None).into_any_element()
+            kit.empty(no("files here"), None).into_any_element()
         }
         ListingState::Done | ListingState::Loading => match view.browser.unmatched_filter() {
             Some(typed) => kit.nothing_matches(typed).into_any_element(),

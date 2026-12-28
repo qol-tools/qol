@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use qol_config::text::{capitalised, format_ago, format_duration};
+use qol_runtime::no;
 
 use super::{
     low_energy_identifier, BackendCapabilities, DeviceActionState, DeviceInfo, DeviceIntent,
@@ -228,14 +229,17 @@ fn lead(phase: SearchPhase) -> serde_json::Value {
 
 fn empty_copy(phase: SearchPhase) -> serde_json::Value {
     let (title, detail) = match phase {
-        SearchPhase::Off => ("Bluetooth is off", "Turn it on to find devices."),
+        SearchPhase::Off => (
+            "Bluetooth is off".to_string(),
+            "Turn it on to find devices.",
+        ),
         SearchPhase::Searching(_) => (
-            "Looking for devices",
+            "Looking for devices".to_string(),
             "Put yours in pairing mode, it shows up here.",
         ),
-        SearchPhase::Fresh => ("Nothing here yet", "Search to find devices nearby."),
+        SearchPhase::Fresh => (no("devices").into(), "Search to find devices nearby."),
         SearchPhase::Ended(_) => (
-            "Nothing found",
+            no("devices found").into(),
             "Check the device is in pairing mode and close by, then search again.",
         ),
     };
@@ -463,13 +467,7 @@ mod tests {
                 "Looking for devices",
                 None,
             ),
-            (
-                DiscoveryState::default(),
-                true,
-                &[][..],
-                "Nothing here yet",
-                None,
-            ),
+            (DiscoveryState::default(), true, &[][..], "No devices", None),
             (
                 DiscoveryState::default(),
                 false,
@@ -488,7 +486,7 @@ mod tests {
                 ended,
                 true,
                 std::slice::from_ref(&phone),
-                "Nothing found",
+                "No devices found",
                 Some("1 found"),
             ),
         ];
