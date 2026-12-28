@@ -434,12 +434,12 @@ impl RemoveAppView {
             .collect();
         let counter = format!("{} / {}", self.matches.len(), self.apps.len());
         if self.matches.is_empty() {
-            let title = if self.query.is_empty() {
-                "No installed apps found".to_string()
+            let told = if self.query.is_empty() {
+                kit.empty("No installed apps found", None)
             } else {
-                format!("No apps match \"{}\"", self.query.text())
+                kit.nothing_matches(self.query.text())
             };
-            rows.push(kit.empty(title, None).into_any_element());
+            rows.push(told.into_any_element());
         }
         div()
             .flex()

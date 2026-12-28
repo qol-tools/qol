@@ -318,6 +318,12 @@ impl Browser {
         self.filter.is_some()
     }
 
+    pub fn unmatched_filter(&self) -> Option<&str> {
+        let typed = self.filter_text();
+        let searched = *self.listing.state() == ListingState::Done && !typed.is_empty();
+        (searched && self.rows.is_empty()).then_some(typed)
+    }
+
     fn filter_text(&self) -> &str {
         self.filter.as_ref().map_or("", TextField::text)
     }

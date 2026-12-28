@@ -84,6 +84,7 @@ pub struct FlowSession {
     pub entry: FlowEntry,
     pub rows: Vec<FlowRow>,
     pub verdict: FlowVerdict,
+    pub searched: String,
     pub generation: u64,
     pub pending: bool,
     pub in_flight: bool,
@@ -163,6 +164,7 @@ impl LauncherState {
             entry,
             rows: Vec::new(),
             verdict: FlowVerdict::Answered,
+            searched: String::new(),
             generation: 0,
             pending: false,
             in_flight: false,
@@ -312,6 +314,19 @@ impl LauncherState {
             .as_ref()
             .map(|session| session.verdict)
             .unwrap_or(FlowVerdict::Answered)
+    }
+
+    pub fn unmatched(&self, result_count: usize, searchable: bool) -> Option<&str> {
+        let typed = self.query.text();
+        if result_count > 0 || typed.trim().is_empty() {
+            return None;
+        }
+        let Some(session) = &self.flow else {
+            return searchable.then_some(typed);
+        };
+        let told =
+            session.entry.panel == FlowPanel::Preview || session.verdict == FlowVerdict::NoMemory;
+        (told && !session.searched.trim().is_empty()).then_some(session.searched.as_str())
     }
 
     pub fn cycle_mode(&mut self, _reverse: bool) {
@@ -556,6 +571,44 @@ mod tests {
             enter: Default::default(),
             panel: Default::default(),
             detail: None,
+        }
+    }
+
+    #[test]
+    fn a_search_without_a_result_is_told_with_its_word() {
+        let mut state = LauncherState::new();
+        assert_eq!(state.unmatched(0, true), None);
+        state.query = TextField::with_text("  ");
+        assert_eq!(state.unmatched(0, true), None);
+        state.query = TextField::with_text("zzq");
+        assert_eq!(state.unmatched(0, true), Some("zzq"));
+        assert_eq!(state.unmatched(0, false), None, "nothing is loaded yet");
+        assert_eq!(state.unmatched(1, true), None);
+    }
+
+    #[test]
+    fn a_flow_tells_the_word_it_searched_and_not_the_one_being_typed() {
+        let answered = FlowVerdict::Answered;
+        let no_memory = FlowVerdict::NoMemory;
+        for (panel, verdict, searched, expected) in [
+            (FlowPanel::None, answered, "zzq", None),
+            (FlowPanel::None, no_memory, "zzq", Some("zzq")),
+            (FlowPanel::Preview, answered, "", None),
+            (FlowPanel::Preview, answered, "zzq", Some("zzq")),
+        ] {
+            let mut state = LauncherState::new();
+            state.enter_flow(FlowEntry {
+                panel,
+                ..flow_entry("flow")
+            });
+            state.query = TextField::with_text("zzqx");
+            let session = state.flow.as_mut().unwrap();
+            session.verdict = verdict;
+            session.searched = searched.to_string();
+            assert_eq!(state.unmatched(0, true), expected, "{panel:?} {verdict:?}");
+            assert_eq!(state.unmatched(1, true), None);
+            state.query.clear();
+            assert_eq!(state.unmatched(0, true), None);
         }
     }
 

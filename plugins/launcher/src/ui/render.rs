@@ -20,7 +20,7 @@ use super::layout::{
     content_width, header_window_height, list_gap, rows_that_fit, window_height_for,
     window_height_for_detail, window_height_for_preview, window_height_for_trail,
     window_height_with_panel, APP_CARD_MIN, APP_GAP, FILES_PANEL_MIN, FILE_CARD_MAX, FILE_INSET,
-    FLOW_ROW_HEIGHT, HEADER_HEIGHT, LIST_PAD_Y, PANEL_GAP, WINDOW_WIDTH,
+    FLOW_ROW_HEIGHT, HEADER_HEIGHT, LIST_PAD_Y, PANEL_GAP, UNMATCHED_HEIGHT, WINDOW_WIDTH,
 };
 use super::sizing;
 use super::state::PanelItem;
@@ -175,6 +175,10 @@ impl Render for LauncherView {
             self.store.result_count()
         };
         self.state.sync_result_window(result_count);
+        let unmatched = self
+            .state
+            .unmatched(result_count, self.store.searchable(self.state.mode))
+            .map(str::to_owned);
         let trail_focus = self.state.flow_trail_focus();
         let visible_range = self.state.scroll_list.visible_range(result_count);
         let visible = visible_range.len();
@@ -243,7 +247,7 @@ impl Render for LauncherView {
                         })
                         .map_or(qol_gpui::trail::motion::ROW_H, |_| view::CARD_HEIGHT),
                 )
-            } else if flow_verdict == FlowVerdict::NoMemory {
+            } else if unmatched.is_some() {
                 window_height_for(1, FLOW_ROW_HEIGHT)
             } else {
                 window_height_for(0, FLOW_ROW_HEIGHT)
@@ -251,13 +255,13 @@ impl Render for LauncherView {
         } else if let Some((_, height)) = sized {
             height
         } else {
-            self.transitions.value(
-                WINDOW_KEY,
-                Prop::Height,
-                window_height_with_panel(&row_heights, list_gap(self.state.mode), panel_height),
-                Motion::SETTLE,
-                now,
-            )
+            let settled = if unmatched.is_some() {
+                header_window_height() + UNMATCHED_HEIGHT
+            } else {
+                window_height_with_panel(&row_heights, list_gap(self.state.mode), panel_height)
+            };
+            self.transitions
+                .value(WINDOW_KEY, Prop::Height, settled, Motion::SETTLE, now)
         };
         if flow_active {
             self.transitions.retain(|key| key != WINDOW_KEY);
@@ -455,23 +459,22 @@ impl Render for LauncherView {
                         ))
                     }
                 })
-                .when(
-                    flow_active
-                        && !flow_preview
-                        && result_count == 0
-                        && flow_verdict == FlowVerdict::NoMemory,
-                    |root| {
-                        root.child(
-                            div()
-                                .id("launcher-results")
-                                .h(px(results_height))
-                                .w_full()
-                                .overflow_hidden()
-                                .bg(view::bg_color())
-                                .child(view::flow_empty_state(&kit)),
-                        )
-                    },
-                )
+                .when_some(unmatched.filter(|_| !flow_preview), |root, typed| {
+                    root.child(
+                        div()
+                            .id("launcher-results")
+                            .h(px(results_height))
+                            .w_full()
+                            .overflow_hidden()
+                            .bg(view::bg_color())
+                            .child(
+                                div()
+                                    .h(px(sized.map_or(UNMATCHED_HEIGHT, |_| results_height)))
+                                    .w_full()
+                                    .child(kit.nothing_matches(&typed)),
+                            ),
+                    )
+                })
                 .when_some(flow_now, |root, now| {
                     let title = flow_entry
                         .as_ref()

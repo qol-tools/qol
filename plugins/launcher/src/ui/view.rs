@@ -658,10 +658,6 @@ fn vague_fence(kit: &qol_gpui::kit::Kit, checking: bool) -> Div {
         .child(div().flex_1().h(px(1.0)).bg(rgb(kit.palette.border_subtle)))
 }
 
-pub fn flow_empty_state(kit: &qol_gpui::kit::Kit) -> Div {
-    kit.empty("Nothing in memory about this.", None)
-}
-
 pub fn detail_body(
     kit: &qol_gpui::kit::Kit,
     row: &FlowRow,

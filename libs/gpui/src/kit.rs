@@ -73,6 +73,7 @@ pub enum NoticeTone {
 pub const CHIP_HEIGHT: f32 = 22.0;
 pub const KEY_CHIP_HEIGHT: f32 = 20.0;
 pub const CHIP_COUNT_HEIGHT: f32 = 16.0;
+pub(crate) const NOTHING_MATCHES: &str = "nothing matches";
 
 pub enum Chip {
     Key(Key),
@@ -495,6 +496,7 @@ impl Kit {
             .px(px(qol_theme::SPACE_GUTTER))
             .child(
                 div()
+                    .max_w_full()
                     .text(TextStyle::Name)
                     .text_color(rgb(pane.ink))
                     .child(title.into()),
@@ -502,11 +504,17 @@ impl Kit {
             .when_some(detail, |block, detail| {
                 block.child(
                     div()
+                        .max_w_full()
                         .text(TextStyle::Detail)
                         .text_color(rgb(pane.soft))
                         .child(detail),
                 )
             })
+    }
+
+    pub fn nothing_matches(&self, typed: &str) -> Div {
+        self.empty(format!("Nothing matches \u{201c}{typed}\u{201d}"), None)
+            .debug_selector(|| NOTHING_MATCHES.to_string())
     }
 
     pub fn keycap_inked(&self, key: Key, ink: u32) -> Div {
@@ -1430,6 +1438,33 @@ mod tests {
             path_label("/a/b/c/"),
             ("/a/".to_string(), "b/c".to_string())
         );
+    }
+
+    struct Unmatched(&'static str);
+
+    impl Render for Unmatched {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(200.0)).h(px(qol_theme::HEIGHT_BAND)).child(
+                Kit::new(ThemeMode::Dark, DARK_SYSTEM)
+                    .empty(self.0, None)
+                    .debug_selector(|| "block".to_string())
+                    .child(div().debug_selector(|| "end".to_string())),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_title_in_an_empty_list_stays_on_one_line(cx: &mut TestAppContext) {
+        let mut ends = Vec::new();
+        for title in [
+            "short",
+            "a title that is a great deal longer than the list is wide",
+        ] {
+            let (_, cx) = cx.add_window_view(move |_, _| Unmatched(title));
+            assert_eq!(cx.debug_bounds("block").unwrap().size.width, px(200.0));
+            ends.push(cx.debug_bounds("end").unwrap().origin.y);
+        }
+        assert_eq!(ends[0], ends[1]);
     }
 
     type Drawn = Rc<RefCell<HashMap<&'static str, Hsla>>>;

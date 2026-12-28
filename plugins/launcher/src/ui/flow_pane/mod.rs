@@ -71,12 +71,14 @@ impl LauncherView {
         let selected = self.state.scroll_list.selected;
         let shown = rows.get(selected);
         let detail = shown.map_or(Detail::Inline, |row| detail_of(session, row));
+        let unmatched = self.state.unmatched(rows.len(), true);
         let cards: Vec<AnyElement> = rows
             .iter()
             .enumerate()
             .map(|(index, row)| {
                 card(row, entry, focused && index == selected, index, cx).into_any_element()
             })
+            .chain(unmatched.map(|typed| kit.nothing_matches(typed).into_any_element()))
             .collect();
         results
             .flex()

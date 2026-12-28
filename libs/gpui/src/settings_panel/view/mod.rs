@@ -20,7 +20,7 @@ mod subpages;
 use crate::word::Word;
 pub(super) use carried::Carried;
 use keys::{PanelCommand, Scene, PANEL_KEYS};
-use list_card::{SLIDER_DISPATCH_INTERVAL, SLIDER_HOLD_DURATION};
+use list_card::{FinderEmpty, SLIDER_DISPATCH_INTERVAL, SLIDER_HOLD_DURATION};
 use slider_flights::SliderFlights;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -37,8 +37,8 @@ use super::components::{
     one_line, paint_settings_selection, qr_code_display, rail_caption, rail_caption_height,
     rail_item_label, settings_accent_dot, settings_action_spinner, settings_action_word,
     settings_block_header, settings_destroy_label_group, settings_error_line,
-    settings_finder_empty, settings_page, settings_query_spinner, settings_rail_item,
-    settings_row_lit, settings_row_pointable, settings_swatch, settings_tag,
+    settings_finder_empty, settings_finder_unmatched, settings_page, settings_query_spinner,
+    settings_rail_item, settings_row_lit, settings_row_pointable, settings_swatch, settings_tag,
     settings_tagged_label_group, settings_value_text, ChoiceArt, RowGround, SettingsFeedback,
     SettingsGroupHeader, SettingsHintBar, SettingsQuestion, SettingsRow, SettingsToggle,
     SettingsValueTone, SettingsWell, SliderFlavor,
@@ -829,6 +829,11 @@ impl SettingsPanelView {
             return None;
         }
         Some(needle)
+    }
+
+    fn unmatched_search(&self) -> Option<&str> {
+        let searched = self.filtering() && self.finder().is_none();
+        (searched && self.current_visible_rows().is_empty()).then(|| self.filter.text().trim())
     }
 
     fn section_filtered_rows(&self, index: usize) -> Vec<usize> {
@@ -4632,15 +4637,19 @@ impl SettingsPanelView {
                     items.push(self.render_row(index, cx).into_any_element());
                 }
                 if let Some(body) = finder.filter(|_| empty) {
-                    items.push(
-                        settings_finder_empty(
-                            body.empty_title.clone(),
-                            body.empty_detail.clone().map(SharedString::from),
+                    let told = match &body.empty {
+                        FinderEmpty::Unmatched(typed) => settings_finder_unmatched(typed, self.kit),
+                        FinderEmpty::Told(title, detail) => settings_finder_empty(
+                            title.clone(),
+                            detail.clone().map(SharedString::from),
                             self.kit,
-                        )
-                        .into_any_element(),
-                    );
+                        ),
+                    };
+                    items.push(told.into_any_element());
                 }
+            }
+            if let Some(typed) = self.unmatched_search() {
+                items.push(self.kit.nothing_matches(typed).into_any_element());
             }
         }
         items

@@ -91,6 +91,14 @@ pub fn settings_finder_empty(
         })
 }
 
+pub fn settings_finder_unmatched(typed: &str, kit: Kit) -> gpui::Div {
+    div()
+        .flex_none()
+        .w_full()
+        .h(px(FINDER_EMPTY_HEIGHT))
+        .child(kit.nothing_matches(typed))
+}
+
 #[derive(IntoElement)]
 pub struct SettingsFinderLead {
     id: ElementId,

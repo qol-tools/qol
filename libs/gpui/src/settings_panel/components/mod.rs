@@ -44,8 +44,8 @@ pub use display_layout_tile::{
 pub use feature::SettingsFeature;
 pub use feedback::SettingsFeedback;
 pub use finder::{
-    settings_finder_empty, settings_search_mark, settings_signal_bars, FinderPickEnd,
-    SettingsFinderLead, SettingsFinderPick, FINDER_MARK_SMALL,
+    settings_finder_empty, settings_finder_unmatched, settings_search_mark, settings_signal_bars,
+    FinderPickEnd, SettingsFinderLead, SettingsFinderPick, FINDER_MARK_SMALL,
 };
 pub use group_header::SettingsGroupHeader;
 pub use hint_bar::{hint_tone_color, HintTone, SettingsHint, SettingsHintBar};

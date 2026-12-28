@@ -6,6 +6,7 @@ pub const FILES_VISIBLE: usize = 5;
 pub const HEADER_HEIGHT: f32 = 52.0;
 pub const FLOW_ROW_HEIGHT: f32 = 44.0;
 pub const LIST_PAD_Y: f32 = SPACE_SNUG;
+pub const UNMATCHED_HEIGHT: f32 = FLOW_ROW_HEIGHT + 2.0 * LIST_PAD_Y;
 pub const APP_CARD_MIN: f32 = 60.0;
 pub const APP_CARD_MAX: f32 = 70.0;
 pub const APP_GAP: f32 = SPACE_INSET;

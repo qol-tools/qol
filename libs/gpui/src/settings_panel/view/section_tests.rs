@@ -7,6 +7,7 @@ use gpui::{
 
 use super::tests::{rows, source_section};
 use super::{SettingsPanelState, SettingsPanelView};
+use crate::kit::NOTHING_MATCHES;
 use crate::settings_panel::{section_pointer, SettingsPanel, SettingsRuntime, SourceState};
 use crate::surface::SurfaceDismisser;
 
@@ -132,4 +133,25 @@ fn the_selected_rows_section_is_lit_once_the_mouse_is_over_none(cx: &mut TestApp
         modifiers: Modifiers::default(),
     });
     assert_eq!(lit(cx), ["appearance"], "out of the window");
+}
+
+#[gpui::test]
+fn a_search_that_finds_no_row_says_so(cx: &mut TestAppContext) {
+    let (view, cx) = opened_with(state(), cx);
+    assert!(cx.debug_bounds(NOTHING_MATCHES).is_none());
+
+    cx.simulate_keystrokes("z z q");
+    cx.run_until_parked();
+    let told = view.read_with(cx, |view, _| view.unmatched_search().map(str::to_owned));
+    assert_eq!(told.as_deref(), Some("zzq"));
+    let told = cx.debug_bounds(NOTHING_MATCHES).expect("the text is drawn");
+    assert!(
+        told.size.width > px(200.0) && told.size.height > px(100.0),
+        "{told:?}"
+    );
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    let told = view.read_with(cx, |view, _| view.unmatched_search().map(str::to_owned));
+    assert_eq!(told, None);
 }

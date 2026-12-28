@@ -35,8 +35,12 @@ const FINDER_SIGNAL_BARS: u64 = 4;
 
 pub(super) struct FinderBody {
     pub(super) summary: Option<(String, bool)>,
-    pub(super) empty_title: String,
-    pub(super) empty_detail: Option<String>,
+    pub(super) empty: FinderEmpty,
+}
+
+pub(super) enum FinderEmpty {
+    Unmatched(String),
+    Told(String, Option<String>),
 }
 
 impl SettingsPanelView {
@@ -390,23 +394,15 @@ impl SettingsPanelView {
                 .clone()
                 .map(|summary| (summary, state == MarkState::Live))
         };
-        let (empty_title, empty_detail) = if filtering && !items.is_empty() && shown == 0 {
-            (
-                format!("Nothing matches \u{201c}{typed}\u{201d}"),
-                Some("esc clears the filter.".to_string()),
-            )
+        let empty = if filtering && !items.is_empty() && shown == 0 {
+            FinderEmpty::Unmatched(typed.to_string())
         } else {
-            finder
-                .empty
-                .as_ref()
-                .map(|empty| (empty.title.clone(), empty.detail.clone()))
-                .unwrap_or_else(|| (finder.items_label.clone(), None))
+            finder.empty.as_ref().map_or_else(
+                || FinderEmpty::Told(finder.items_label.clone(), None),
+                |empty| FinderEmpty::Told(empty.title.clone(), empty.detail.clone()),
+            )
         };
-        Some(FinderBody {
-            summary,
-            empty_title,
-            empty_detail,
-        })
+        Some(FinderBody { summary, empty })
     }
 
     fn render_finder_row(

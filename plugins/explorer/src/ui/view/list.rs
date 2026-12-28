@@ -42,7 +42,10 @@ pub(super) fn render(view: &ExplorerView, cx: &mut Context<ExplorerView>) -> imp
         ListingState::Done if listing.shows_empty(view.browser.shows_hidden()) => {
             kit.empty("This folder is empty", None).into_any_element()
         }
-        ListingState::Done | ListingState::Loading => rows(view, kit, cx),
+        ListingState::Done | ListingState::Loading => match view.browser.unmatched_filter() {
+            Some(typed) => kit.nothing_matches(typed).into_any_element(),
+            None => rows(view, kit, cx),
+        },
     };
     div()
         .relative()

@@ -442,6 +442,7 @@ impl LauncherView {
         let generation = flow.generation;
         let epoch = flow.epoch;
         let entry = flow.entry.clone();
+        let searched = text.clone();
         flow.in_flight = true;
         trace::flow(self, "queried");
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -481,6 +482,11 @@ impl LauncherView {
                     }
                     session.rows = rows;
                     session.verdict = verdict;
+                    session.searched = if failure.is_none() {
+                        searched
+                    } else {
+                        String::new()
+                    };
                     session.status = status;
                     session.pending = false;
                     if session.rows.is_empty() {

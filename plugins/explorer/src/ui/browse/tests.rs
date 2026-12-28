@@ -1765,6 +1765,20 @@ fn the_filter_narrows_names_ignoring_case_and_accents_and_counts_what_it_hides()
 }
 
 #[test]
+fn a_filter_that_hides_every_name_is_told_with_its_word() {
+    let temp = filterable_folder();
+    let mut browser = opened(temp.path());
+    browser.open_filter();
+    assert_eq!(browser.unmatched_filter(), None);
+    type_filter(&mut browser, "photo");
+    assert_eq!(browser.unmatched_filter(), None);
+    type_filter(&mut browser, "x");
+    assert_eq!(browser.unmatched_filter(), Some("photox"));
+    browser.close_filter();
+    assert_eq!(browser.unmatched_filter(), None);
+}
+
+#[test]
 fn closing_the_filter_clears_it_and_shows_every_row_again() {
     let temp = filterable_folder();
     let mut browser = opened(temp.path());
