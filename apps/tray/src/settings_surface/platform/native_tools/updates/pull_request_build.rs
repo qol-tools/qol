@@ -112,7 +112,7 @@ pub(super) fn busy_summary(snapshot: &UpdatesSnapshot) -> Option<Summary> {
     })
 }
 
-pub(super) const NEWER_CHECKS: &str = "qol looks for a newer build every 10 minutes";
+pub(super) const NEWER_CHECKS: &str = "qol looks for a newer build every 10 min";
 
 pub(super) fn newer_summary(trial: &Trial) -> Option<Summary> {
     let newer = trial.newer.as_ref()?;

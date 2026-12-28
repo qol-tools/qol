@@ -1356,7 +1356,7 @@ fn old_kernels_switch_through_tasks_on_the_cleanup_page() {
     );
     assert_eq!(
         detail(&pages, "cleanup", "kernels"),
-        "Weekly and 3 hours after each startup. Also removes other packages nothing needs."
+        "Weekly and 3 h after each startup. Also removes other packages nothing needs."
     );
     assert_eq!(
         detail(&pages, "cleanup", "by_hand"),

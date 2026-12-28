@@ -585,7 +585,7 @@ fn check_row(snapshot: &UpdatesSnapshot) -> TargetRow {
             .last_success_secs
             .map(|secs| format!("Last good check {}", format_ago(secs)))
     } else if snapshot.checks_enabled {
-        Some("qol checks by itself every 5 hours".to_string())
+        Some("qol checks by itself every 5 h".to_string())
     } else {
         None
     };
@@ -1508,7 +1508,7 @@ mod tests {
         assert_eq!(check.tone, ValueTone::Muted);
         assert_eq!(
             check.description,
-            Some("qol checks by itself every 5 hours".into())
+            Some("qol checks by itself every 5 h".into())
         );
         assert_eq!(check.action_label, Some(Word::CHECK_NOW));
 
