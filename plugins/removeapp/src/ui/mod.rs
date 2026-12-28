@@ -20,7 +20,7 @@ use crate::core::{
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::scrollbar::ScrollSource;
 use qol_gpui::surface::PanelDragArea;
-use qol_gpui::text_edit::{self, TextField, TextFieldElement, TextPress};
+use qol_gpui::text_edit::{self, EditKey, TextField, TextFieldElement, TextPress};
 
 pub const WINDOW_TITLE: &str = "Remove App";
 pub const WINDOW_WIDTH: f32 = 460.0;
@@ -344,56 +344,13 @@ impl RemoveAppView {
     }
 
     fn on_query_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
-        let key = ev.keystroke.key.as_str();
-        let span = text_edit::span(&ev.keystroke.modifiers);
-        let shift = ev.keystroke.modifiers.shift;
-        let secondary = ev.keystroke.modifiers.secondary();
-        match key {
-            "backspace" if ev.keystroke.modifiers.platform => {}
-            "backspace" => {
-                self.query.backspace(span);
+        match text_edit::apply_edit_key(&mut self.query, &ev.keystroke, cx) {
+            EditKey::Changed => {
                 self.refilter();
                 cx.notify();
             }
-            "delete" => {
-                if self.query.delete_forward(span) {
-                    self.refilter();
-                }
-                cx.notify();
-            }
-            "left" => {
-                self.query.move_left(shift, span);
-                cx.notify();
-            }
-            "right" => {
-                self.query.move_right(shift, span);
-                cx.notify();
-            }
-            "home" => {
-                self.query.move_home(shift);
-                cx.notify();
-            }
-            "end" => {
-                self.query.move_end(shift);
-                cx.notify();
-            }
-            "a" if secondary => {
-                self.query.select_all();
-                cx.notify();
-            }
-            "space" => {
-                self.query.insert_char(' ');
-                self.refilter();
-                cx.notify();
-            }
-            k if is_typed_char(k) => {
-                if let Some(ch) = k.chars().next() {
-                    self.query.insert_char(ch);
-                    self.refilter();
-                }
-                cx.notify();
-            }
-            _ => {}
+            EditKey::Handled => cx.notify(),
+            EditKey::Ignored => {}
         }
     }
 
@@ -911,13 +868,6 @@ fn clear_of_resize_edge(cue: impl IntoElement) -> gpui::Div {
         .left_0()
         .right(px(qol_gpui::resize_frame::EDGE_BAND))
         .child(cue)
-}
-
-fn is_typed_char(key: &str) -> bool {
-    key.chars().count() == 1
-        && key
-            .chars()
-            .all(|c| c.is_alphanumeric() || "-_.".contains(c))
 }
 
 fn primary_action(guards: Option<&Guards>) -> PrimaryAction {

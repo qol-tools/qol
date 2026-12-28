@@ -1,10 +1,13 @@
+use gpui::{Keystroke, Modifiers};
+
 use super::super::components::SLIDER_WIDTH;
 use super::edit::number_key;
-use super::numbers::SCRUB_SLOP;
+use super::numbers::{number_limit, SCRUB_SLOP};
 use super::{
     edit_key, shown_value, stop_number, stop_reading, CompactSlider, EditAnswer, NumberEdit,
     NumberKey, NumberRelease, NumberSlider, NumberSpec, Scrub, SliderKey,
 };
+use crate::text_edit::{Clipboard, EditKey, MemoryClipboard};
 
 const HOLD: NumberSpec = NumberSpec {
     value: 1000.0,
@@ -17,14 +20,42 @@ fn step(direction: f64, coarse: bool) -> NumberKey {
     NumberKey::Step { direction, coarse }
 }
 
-fn typed(text: &str) -> NumberKey {
-    NumberKey::Type(text.to_string())
+fn key(name: &str) -> Keystroke {
+    Keystroke {
+        modifiers: Modifiers::default(),
+        key: name.to_string(),
+        key_char: None,
+    }
+    .with_simulated_ime()
+}
+
+fn chord(name: &str) -> Keystroke {
+    Keystroke {
+        modifiers: Modifiers::secondary_key(),
+        key: name.to_string(),
+        key_char: None,
+    }
 }
 
 fn edit_at(text: &str) -> NumberEdit {
     let mut edit = NumberEdit::with_text("");
-    edit.insert(text);
+    edit.type_key(&chord("v"), &MemoryClipboard::holding(text), None);
     edit
+}
+
+fn type_all(edit: &mut NumberEdit, keys: &[&str], number: &NumberSpec) {
+    for name in keys {
+        edit.type_key(&key(name), &MemoryClipboard::default(), Some(number));
+    }
+}
+
+fn span(min: f64, max: f64) -> NumberSpec {
+    NumberSpec {
+        value: 0.0,
+        min: Some(min),
+        max: Some(max),
+        step: None,
+    }
 }
 
 #[test]
@@ -99,9 +130,7 @@ fn typing_replaces_the_selected_number_and_previews_it() {
     ];
     for (keys, text, value, capped) in cases {
         let mut edit = NumberEdit::begin(HOLD.value);
-        for key in keys {
-            edit.press(&typed(key), &HOLD);
-        }
+        type_all(&mut edit, keys, &HOLD);
         assert_eq!(edit.text(), text, "{keys:?}");
         assert_eq!(edit.value(&HOLD), value, "{keys:?}");
         assert_eq!(edit.capped(), capped, "{keys:?}");
@@ -118,24 +147,26 @@ fn typing_glows_only_when_the_preview_moves() {
         ("300", "0", true),
         ("3000", "0", false),
     ];
-    for (start, key, glows) in cases {
+    for (start, name, glows) in cases {
         let mut edit = edit_at(start);
-        assert_eq!(edit.press(&typed(key), &HOLD), glows, "{start} + {key}");
+        assert_eq!(
+            edit_key(&mut edit, &key(name), &MemoryClipboard::default(), &HOLD),
+            EditAnswer::Typing { changed: glows },
+            "{start} + {name}"
+        );
     }
 }
 
 #[test]
 fn erasing_drops_a_digit_and_clears_the_cap() {
     let mut edit = NumberEdit::begin(HOLD.value);
-    for key in ["9", "9", "9", "9"] {
-        edit.press(&typed(key), &HOLD);
-    }
+    type_all(&mut edit, &["9", "9", "9", "9"], &HOLD);
     assert!(edit.capped());
-    assert!(edit.press(&NumberKey::Erase, &HOLD));
+    type_all(&mut edit, &["backspace"], &HOLD);
     assert_eq!(edit.text(), "300");
     assert!(!edit.capped());
     let mut selected = NumberEdit::begin(1500.0);
-    assert!(selected.press(&NumberKey::Erase, &HOLD));
+    type_all(&mut selected, &["backspace"], &HOLD);
     assert_eq!(selected.text(), "");
     assert_eq!(selected.value(&HOLD), None);
     assert_eq!(selected.preview(&HOLD), HOLD.value);
@@ -146,12 +177,137 @@ fn typing_replaces_the_selected_number() {
     let mut edit = NumberEdit::begin(1500.0);
     assert!(edit.selects_all());
     assert_eq!(edit.text(), "1500");
-    edit.press(&typed("2"), &HOLD);
+    type_all(&mut edit, &["x"], &HOLD);
+    assert!(edit.selects_all(), "a refused key keeps the selection");
+    type_all(&mut edit, &["2"], &HOLD);
     assert!(!edit.selects_all());
     assert_eq!(edit.text(), "2");
     edit.select_all();
     assert!(edit.selects_all());
     assert_eq!(edit.clone().into_text(), "2");
+}
+
+#[test]
+fn typing_never_passes_the_highest_and_takes_only_number_characters() {
+    let volume = span(0.0, 100.0);
+    let offset = span(-50.0, 50.0);
+    let below = span(-100.0, -10.0);
+    let cases = [
+        ("", &volume, "45", "45"),
+        ("45", &volume, "0", "100"),
+        ("10", &volume, "0", "100"),
+        ("1", &volume, "a", "1"),
+        ("1", &volume, "-", "1"),
+        ("", &offset, "-", "-"),
+        ("-", &offset, "7", "-7"),
+        ("4", &offset, "9", "49"),
+        ("5", &offset, "1", "50"),
+        ("2", &volume, ".", "2."),
+        ("-", &below, "5", "-5"),
+        ("-5", &below, "0", "-50"),
+        ("", &below, "5", "-10"),
+    ];
+    for (start, number, typed, expected) in cases {
+        let mut edit = edit_at(start);
+        for ch in typed.chars() {
+            type_all(&mut edit, &[&ch.to_string()], number);
+        }
+        assert_eq!(edit.text(), expected, "{start:?} + {typed:?}");
+    }
+}
+
+#[test]
+fn a_capped_value_names_the_highest_until_the_text_changes() {
+    let number = span(0.0, 90.0);
+    let limit =
+        |edit: &NumberEdit| number_limit(edit.text(), edit.capped(), number.min, number.max);
+    let mut edit = NumberEdit::begin(45.0);
+    type_all(&mut edit, &["9", "0", "0"], &number);
+    assert_eq!(edit.text(), "90");
+    assert_eq!(limit(&edit).as_deref(), Some("max 90"));
+    type_all(&mut edit, &["x"], &number);
+    assert_eq!(limit(&edit).as_deref(), Some("max 90"));
+    type_all(&mut edit, &["backspace"], &number);
+    assert_eq!(edit.text(), "9");
+    assert_eq!(limit(&edit), None);
+}
+
+#[test]
+fn a_number_box_copies_cuts_and_pastes() {
+    let clipboard = MemoryClipboard::default();
+    let mut edit = NumberEdit::begin(1500.0);
+    let press = |edit: &mut NumberEdit, name: &str, clipboard: &MemoryClipboard| {
+        edit_key(edit, &chord(name), clipboard, &HOLD)
+    };
+    press(&mut edit, "c", &clipboard);
+    assert_eq!(clipboard.read().as_deref(), Some("1500"));
+    assert_eq!(edit.text(), "1500");
+    press(&mut edit, "x", &clipboard);
+    assert_eq!(edit.text(), "");
+    press(&mut edit, "v", &clipboard);
+    assert_eq!(edit.text(), "1500");
+    for (pasted, text) in [
+        ("9000", "3000"),
+        ("12 px", "1500"),
+        ("-4", "1500"),
+        ("250", "250"),
+    ] {
+        let mut edit = NumberEdit::begin(1500.0);
+        press(&mut edit, "v", &MemoryClipboard::holding(pasted));
+        assert_eq!(edit.text(), text, "{pasted}");
+    }
+}
+
+#[test]
+fn undo_and_redo_cross_typing_steps_and_the_cap() {
+    let clipboard = MemoryClipboard::default();
+    let mut edit = NumberEdit::begin(HOLD.value);
+    type_all(&mut edit, &["9", "9", "9", "9"], &HOLD);
+    assert_eq!(edit.text(), "3000");
+    edit.press(&step(-1.0, false), &HOLD);
+    assert_eq!(edit.text(), "2950");
+    for (name, text, capped) in [
+        ("z", "3000", false),
+        ("z", "1000", false),
+        ("z", "1000", false),
+        ("y", "3000", false),
+        ("y", "2950", false),
+    ] {
+        edit_key(&mut edit, &chord(name), &clipboard, &HOLD);
+        assert_eq!(edit.text(), text, "{name}");
+        assert_eq!(edit.capped(), capped, "{name}");
+    }
+}
+
+#[test]
+fn a_text_edit_takes_every_editing_key() {
+    let clipboard = MemoryClipboard::default();
+    let mut edit = NumberEdit::with_text("ab");
+    let mut press = |keystroke: &Keystroke| {
+        let outcome = edit.type_key(keystroke, &clipboard, None);
+        (outcome, edit.text().to_string())
+    };
+    let cases = [
+        (key("f5"), EditKey::Ignored, "ab"),
+        (key("c"), EditKey::Changed, "c"),
+        (key("d"), EditKey::Changed, "cd"),
+        (key("left"), EditKey::Handled, "cd"),
+        (key("x"), EditKey::Changed, "cxd"),
+        (key("delete"), EditKey::Changed, "cx"),
+        (key("home"), EditKey::Handled, "cx"),
+        (key("backspace"), EditKey::Handled, "cx"),
+        (chord("a"), EditKey::Handled, "cx"),
+        (chord("x"), EditKey::Changed, ""),
+        (chord("v"), EditKey::Changed, "cx"),
+        (chord("z"), EditKey::Changed, ""),
+    ];
+    for (keystroke, outcome, text) in cases {
+        assert_eq!(
+            press(&keystroke),
+            (outcome, text.to_string()),
+            "{keystroke:?}"
+        );
+    }
 }
 
 #[test]
@@ -175,27 +331,27 @@ fn applying_reads_the_typed_value_and_restoring_keeps_the_old_one() {
 #[test]
 fn keys_map_to_number_keys() {
     let cases = [
-        ("left", None, false, Some(step(-1.0, false))),
-        ("right", None, false, Some(step(1.0, false))),
-        ("left", None, true, Some(step(-1.0, true))),
-        ("right", None, true, Some(step(1.0, true))),
-        ("home", None, false, Some(NumberKey::Lowest)),
-        ("end", None, true, Some(NumberKey::Highest)),
-        ("enter", None, false, Some(NumberKey::Apply)),
-        ("return", None, false, Some(NumberKey::Apply)),
-        ("escape", None, false, Some(NumberKey::Restore)),
-        ("esc", None, false, Some(NumberKey::Restore)),
-        ("backspace", None, false, Some(NumberKey::Erase)),
-        ("delete", None, false, Some(NumberKey::Erase)),
-        ("5", Some("5"), false, Some(typed("5"))),
-        (".", Some("."), false, Some(typed("."))),
-        ("up", None, false, None),
-        ("down", None, false, None),
-        ("tab", None, false, None),
-        ("space", Some(""), false, None),
+        ("left", false, Some(step(-1.0, false))),
+        ("right", false, Some(step(1.0, false))),
+        ("left", true, Some(step(-1.0, true))),
+        ("right", true, Some(step(1.0, true))),
+        ("home", false, Some(NumberKey::Lowest)),
+        ("end", true, Some(NumberKey::Highest)),
+        ("enter", false, Some(NumberKey::Apply)),
+        ("return", false, Some(NumberKey::Apply)),
+        ("escape", false, Some(NumberKey::Restore)),
+        ("esc", false, Some(NumberKey::Restore)),
+        ("backspace", false, None),
+        ("delete", false, None),
+        ("5", false, None),
+        (".", false, None),
+        ("up", false, None),
+        ("down", false, None),
+        ("tab", false, None),
+        ("space", false, None),
     ];
-    for (key, key_char, shift, expected) in cases {
-        assert_eq!(number_key(key, key_char, shift), expected, "{key}");
+    for (name, shift, expected) in cases {
+        assert_eq!(number_key(name, shift), expected, "{name}");
     }
 }
 
@@ -393,26 +549,27 @@ fn a_stop_number_spans_every_stop_one_step_apart() {
 
 #[test]
 fn an_open_edit_answers_every_key_once() {
-    let cases: [(&str, Option<&str>, EditAnswer); 6] = [
-        ("2", Some("2"), EditAnswer::Typing { changed: true }),
-        ("a", Some("a"), EditAnswer::Typing { changed: false }),
-        ("right", None, EditAnswer::Typing { changed: true }),
-        ("enter", None, EditAnswer::Apply(Some(1000.0))),
-        ("escape", None, EditAnswer::Restore),
-        ("tab", None, EditAnswer::Leave(Some(1000.0))),
+    let clipboard = MemoryClipboard::default();
+    let cases: [(&str, EditAnswer); 6] = [
+        ("2", EditAnswer::Typing { changed: true }),
+        ("a", EditAnswer::Typing { changed: false }),
+        ("right", EditAnswer::Typing { changed: true }),
+        ("enter", EditAnswer::Apply(Some(1000.0))),
+        ("escape", EditAnswer::Restore),
+        ("tab", EditAnswer::Leave(Some(1000.0))),
     ];
-    for (key, key_char, expected) in cases {
+    for (name, expected) in cases {
         let mut edit = NumberEdit::begin(HOLD.value);
         assert_eq!(
-            edit_key(&mut edit, key, key_char, false, &HOLD),
+            edit_key(&mut edit, &key(name), &clipboard, &HOLD),
             expected,
-            "{key}"
+            "{name}"
         );
     }
     let mut edit = NumberEdit::begin(HOLD.value);
-    edit_key(&mut edit, "right", None, false, &HOLD);
+    edit_key(&mut edit, &key("right"), &clipboard, &HOLD);
     assert_eq!(
-        edit_key(&mut edit, "enter", None, false, &HOLD),
+        edit_key(&mut edit, &key("enter"), &clipboard, &HOLD),
         EditAnswer::Apply(Some(1050.0))
     );
 }
@@ -428,9 +585,8 @@ fn pressed(slider: &mut CompactSlider<usize>, at: usize, keys: &[&str]) -> Slide
         held: false,
         commit: None,
     };
-    for key in keys {
-        let key_char = (key.chars().count() == 1).then_some(*key);
-        answer = slider.key(&at, key, key_char, false, &HOLD);
+    for name in keys {
+        answer = slider.key(&at, &key(name), &MemoryClipboard::default(), &HOLD);
     }
     answer
 }

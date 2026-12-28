@@ -773,13 +773,13 @@ mod tests {
         };
         let secondary = Modifiers::secondary_key();
         assert_eq!(
-            LauncherState::new().apply_key("enter", &shift, 1),
+            LauncherState::new().press_key("enter", &shift, 1),
             InputEffect::OpenFolder
         );
         let mut in_list = LauncherState::new();
         in_list.list_focused = true;
         assert_eq!(
-            in_list.apply_key("right", &secondary, 1),
+            in_list.press_key("right", &secondary, 1),
             InputEffect::BoostUp
         );
     }

@@ -17,12 +17,6 @@ enum CopyPart {
     Name,
 }
 
-enum ClipboardShortcut {
-    Copy,
-    Cut,
-    Paste,
-}
-
 impl LauncherView {
     pub(super) fn handle_key(
         &mut self,
@@ -40,7 +34,7 @@ impl LauncherView {
         let key = event.keystroke.key.as_str();
         let secondary = event.keystroke.modifiers.secondary();
 
-        if self.handle_clipboard_shortcut(key, secondary, cx) {
+        if secondary && key == "c" && self.copy_chosen(cx) {
             return;
         }
         let flow_active = self.state.flow.is_some();
@@ -57,9 +51,7 @@ impl LauncherView {
             self.store.result_count()
         };
         let selected_before = self.state.scroll_list.selected;
-        let effect = self
-            .state
-            .apply_key(key, &event.keystroke.modifiers, result_count);
+        let effect = self.state.apply_key(&event.keystroke, cx, result_count);
         trace::input(
             self,
             key,
@@ -107,30 +99,17 @@ impl LauncherView {
         }
     }
 
-    fn handle_clipboard_shortcut(
-        &mut self,
-        key: &str,
-        secondary: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(shortcut) = Self::clipboard_shortcut(key, secondary) else {
+    fn copy_chosen(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.state.flow.is_some() || !self.state.list_focused {
             return false;
-        };
-        let in_results = self.state.flow.is_none() && self.state.list_focused;
-        if in_results && matches!(shortcut, ClipboardShortcut::Copy) {
-            let copied = match self.state.mode {
-                SearchMode::Files => {
-                    self.copy_chosen_file(CopyPart::Path, cx);
-                    true
-                }
-                SearchMode::Apps => self.copy_chosen_app_path(cx),
-            };
-            if copied {
-                return true;
-            }
         }
-        self.apply_clipboard_shortcut(shortcut, cx);
-        true
+        match self.state.mode {
+            SearchMode::Files => {
+                self.copy_chosen_file(CopyPart::Path, cx);
+                true
+            }
+            SearchMode::Apps => self.copy_chosen_app_path(cx),
+        }
     }
 
     fn copy_chosen_file(&mut self, part: CopyPart, cx: &mut Context<Self>) {
@@ -239,55 +218,6 @@ impl LauncherView {
             Cue::Loosest
         };
         self.show_cue(cue, Vec::new(), cx);
-    }
-
-    fn clipboard_shortcut(key: &str, secondary: bool) -> Option<ClipboardShortcut> {
-        if !secondary {
-            return None;
-        }
-        match key {
-            "c" => Some(ClipboardShortcut::Copy),
-            "x" => Some(ClipboardShortcut::Cut),
-            "v" => Some(ClipboardShortcut::Paste),
-            _ => None,
-        }
-    }
-
-    fn apply_clipboard_shortcut(&mut self, shortcut: ClipboardShortcut, cx: &mut Context<Self>) {
-        match shortcut {
-            ClipboardShortcut::Copy => self.copy_selection(cx),
-            ClipboardShortcut::Cut => self.cut_selection(cx),
-            ClipboardShortcut::Paste => self.paste_from_clipboard(cx),
-        }
-    }
-
-    fn copy_selection(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = self.state.query.selection_text() else {
-            return;
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-    }
-
-    fn cut_selection(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = self.state.query.cut_selection() else {
-            return;
-        };
-        self.state.clear_launch_error();
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.state.reset_results_position();
-        cx.notify();
-    }
-
-    fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-            return;
-        };
-        match self.state.apply_paste(&text) {
-            InputEffect::QueryChanged | InputEffect::FlowQueryChanged => {
-                self.dispatch_query_change(cx)
-            }
-            _ => {}
-        }
     }
 
     pub(super) fn dispatch_query_change(&mut self, cx: &mut Context<Self>) {

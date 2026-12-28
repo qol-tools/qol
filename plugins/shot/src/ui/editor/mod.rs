@@ -1571,6 +1571,7 @@ mod tests {
         Annotation, LineAnnotation, NormalizedPoint, PenStroke, TextAnnotation,
     };
     use crate::config::CopyCommand;
+    use qol_gpui::text_edit::TextField;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -1634,7 +1635,7 @@ mod tests {
 
     fn typed(text: &str) -> ActiveText {
         let mut active = ActiveText::new(NormalizedPoint { x: 0.0, y: 0.0 }, 0xff0000, 0.1);
-        active.field.insert_str(text);
+        active.field = TextField::with_text(text);
         active
     }
 
@@ -1655,9 +1656,9 @@ mod tests {
     fn up_and_down_keep_the_column_and_delete_at_the_end_joins_the_next_line() {
         let mut active = typed("first");
         active.break_line();
-        active.field.insert_str("second line");
+        active.field = TextField::with_text("second line");
         active.break_line();
-        active.field.insert_str("ab");
+        active.field = TextField::with_text("ab");
         assert_eq!(active.text(), "first\nsecond line\nab");
         assert!(active.move_line(-1));
         assert_eq!((active.field_line(), active.field.cursor()), (1, 2));

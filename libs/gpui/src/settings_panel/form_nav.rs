@@ -29,28 +29,16 @@ pub(crate) fn plain_stroke(keystroke: &Keystroke) -> Keystroke {
     stroke
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Intent {
     Up,
     Down,
     Tab,
     Activate,
-    CommitEdit,
-    Backspace,
-    Insert(String),
     Close,
-    CancelEdit,
 }
 
-pub fn intent(key: &str, key_char: Option<&str>, editing: bool) -> Option<Intent> {
-    if editing {
-        return match key {
-            "enter" | "return" => Some(Intent::CommitEdit),
-            "escape" => Some(Intent::CancelEdit),
-            "backspace" => Some(Intent::Backspace),
-            _ => key_char.map(|ch| Intent::Insert(ch.to_string())),
-        };
-    }
+pub fn intent(key: &str) -> Option<Intent> {
     match key {
         "up" => Some(Intent::Up),
         "down" => Some(Intent::Down),

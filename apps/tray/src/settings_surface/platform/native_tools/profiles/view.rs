@@ -956,7 +956,7 @@ impl CustomSettingsBreadcrumbs for ProfilesView {
 }
 
 fn direction(keystroke: &Keystroke) -> isize {
-    let up = matches!(intent(&keystroke.key, None, false), Some(Intent::Up));
+    let up = matches!(intent(&keystroke.key), Some(Intent::Up));
     if up || keystroke.modifiers.shift {
         -1
     } else {

@@ -1,9 +1,10 @@
+use gpui::Keystroke;
 use qol_config::contract::NumberConstraints;
 
 use super::numbers::{
     format_number, number_preview, parsed_number, stepped_number, NumberSpec, COARSE_STEP,
 };
-use crate::text_edit::{Span, TextField, TextPress};
+use crate::text_edit::{apply_edit_key, Clipboard, EditKey, TextField, TextPress};
 
 #[derive(Clone, Debug)]
 pub struct NumberEdit {
@@ -16,8 +17,6 @@ pub enum NumberKey {
     Step { direction: f64, coarse: bool },
     Lowest,
     Highest,
-    Type(String),
-    Erase,
     Apply,
     Restore,
 }
@@ -32,22 +31,30 @@ pub enum EditAnswer {
 
 pub fn edit_key(
     edit: &mut NumberEdit,
-    key: &str,
-    key_char: Option<&str>,
-    coarse: bool,
+    keystroke: &Keystroke,
+    clipboard: &dyn Clipboard,
     number: &NumberSpec,
 ) -> EditAnswer {
-    match number_key(key, key_char, coarse) {
-        Some(NumberKey::Apply) => EditAnswer::Apply(edit.value(number)),
-        Some(NumberKey::Restore) => EditAnswer::Restore,
-        Some(pressed) => EditAnswer::Typing {
-            changed: edit.press(&pressed, number),
+    match number_key(&keystroke.key, keystroke.modifiers.shift) {
+        Some(NumberKey::Apply) => return EditAnswer::Apply(edit.value(number)),
+        Some(NumberKey::Restore) => return EditAnswer::Restore,
+        Some(pressed) => {
+            return EditAnswer::Typing {
+                changed: edit.press(&pressed, number),
+            }
+        }
+        None => {}
+    }
+    let before = edit.preview(number);
+    match edit.type_key(keystroke, clipboard, Some(number)) {
+        EditKey::Changed | EditKey::Handled => EditAnswer::Typing {
+            changed: edit.preview(number) != before,
         },
-        None => EditAnswer::Leave(edit.value(number)),
+        EditKey::Ignored => EditAnswer::Leave(edit.value(number)),
     }
 }
 
-pub fn number_key(key: &str, key_char: Option<&str>, coarse: bool) -> Option<NumberKey> {
+pub fn number_key(key: &str, coarse: bool) -> Option<NumberKey> {
     if let Some(direction) = horizontal_step_direction(key) {
         return Some(NumberKey::Step { direction, coarse });
     }
@@ -56,10 +63,7 @@ pub fn number_key(key: &str, key_char: Option<&str>, coarse: bool) -> Option<Num
         "end" => Some(NumberKey::Highest),
         "enter" | "return" => Some(NumberKey::Apply),
         "escape" | "esc" => Some(NumberKey::Restore),
-        "backspace" | "delete" => Some(NumberKey::Erase),
-        _ => key_char
-            .filter(|typed| !typed.is_empty())
-            .map(|typed| NumberKey::Type(typed.to_string())),
+        _ => None,
     }
 }
 
@@ -113,12 +117,27 @@ impl NumberEdit {
         self.field.press_text(press);
     }
 
-    pub fn insert(&mut self, typed: &str) {
-        self.field.insert_str(typed);
-    }
-
-    pub fn erase(&mut self) {
-        erase_typed(&mut self.field, &mut self.capped);
+    pub fn type_key(
+        &mut self,
+        keystroke: &Keystroke,
+        clipboard: &dyn Clipboard,
+        number: Option<&NumberSpec>,
+    ) -> EditKey {
+        let before = self.field.clone();
+        let outcome = apply_edit_key(&mut self.field, keystroke, clipboard);
+        let Some(number) = number.filter(|_| outcome == EditKey::Changed) else {
+            return outcome;
+        };
+        let bounds = number.constraints();
+        if strays(self.text(), &bounds) > strays(before.text(), &bounds) {
+            self.field = before;
+            return EditKey::Handled;
+        }
+        self.capped = passes_highest(self.text(), &bounds);
+        if self.capped {
+            self.field.retype(format_number(bounds.highest()));
+        }
+        EditKey::Changed
     }
 
     pub fn preview(&self, number: &NumberSpec) -> f64 {
@@ -151,21 +170,6 @@ impl NumberEdit {
             }
             NumberKey::Lowest => self.reach(number.min, number),
             NumberKey::Highest => self.reach(number.max, number),
-            NumberKey::Type(typed) => {
-                let before = self.preview(number);
-                type_number(
-                    &mut self.field,
-                    &mut self.capped,
-                    typed,
-                    &number.constraints(),
-                );
-                self.preview(number) != before
-            }
-            NumberKey::Erase => {
-                let before = self.preview(number);
-                self.erase();
-                self.preview(number) != before
-            }
             NumberKey::Apply | NumberKey::Restore => false,
         }
     }
@@ -180,38 +184,20 @@ impl NumberEdit {
     }
 
     fn replace(&mut self, text: String) -> bool {
-        let changed = self.field.text() != text;
-        self.field.set_text(text);
         self.capped = false;
-        changed
+        self.field.replace(text)
     }
 }
 
-pub(in crate::settings_panel) fn type_number(
-    edit: &mut TextField,
-    capped: &mut bool,
-    typed: &str,
-    bounds: &NumberConstraints,
-) {
+fn strays(text: &str, bounds: &NumberConstraints) -> usize {
     let signed = bounds.lowest() < 0.0;
-    if !typed
-        .chars()
-        .all(|ch| ch.is_ascii_digit() || ch == '.' || (signed && ch == '-'))
-    {
-        return;
-    }
-    edit.insert_str(typed);
-    *capped = edit
-        .text()
-        .trim()
-        .parse::<f64>()
-        .is_ok_and(|value| value > bounds.highest() && value.is_sign_positive());
-    if *capped {
-        edit.set_text(format_number(bounds.highest()));
-    }
+    text.chars()
+        .filter(|ch| !(ch.is_ascii_digit() || *ch == '.' || (signed && *ch == '-')))
+        .count()
 }
 
-pub(in crate::settings_panel) fn erase_typed(edit: &mut TextField, capped: &mut bool) {
-    edit.backspace(Span::Char);
-    *capped = false;
+fn passes_highest(text: &str, bounds: &NumberConstraints) -> bool {
+    text.trim()
+        .parse::<f64>()
+        .is_ok_and(|value| value > bounds.highest() && value.is_sign_positive())
 }

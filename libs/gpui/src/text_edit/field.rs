@@ -320,7 +320,7 @@ impl TextField {
         *self = Self::default();
     }
 
-    pub fn undo(&mut self) -> bool {
+    pub(super) fn undo(&mut self) -> bool {
         let Some(earlier) = self.history.undone.pop() else {
             return false;
         };
@@ -330,13 +330,30 @@ impl TextField {
         true
     }
 
-    pub fn redo(&mut self) -> bool {
+    pub(super) fn redo(&mut self) -> bool {
         let Some(later) = self.history.redone.pop() else {
             return false;
         };
         let now = self.snapshot();
         self.history.undone.push(now);
         self.restore(later);
+        true
+    }
+
+    pub(crate) fn retype(&mut self, text: impl Into<String>) {
+        let typed = Self::with_text(text);
+        self.text = typed.text;
+        self.cursor = typed.cursor;
+        self.anchor = None;
+    }
+
+    pub(crate) fn replace(&mut self, text: impl Into<String>) -> bool {
+        let before = self.snapshot();
+        self.retype(text);
+        if self.text == before.text {
+            return false;
+        }
+        self.remember(before, false);
         true
     }
 
@@ -452,7 +469,7 @@ impl TextField {
         }
     }
 
-    pub fn selection_text(&self) -> Option<String> {
+    pub(super) fn selection_text(&self) -> Option<String> {
         let (start, end) = self.selected_range()?;
         let start_byte = char_to_byte(&self.text, start);
         let end_byte = char_to_byte(&self.text, end);
@@ -464,18 +481,7 @@ impl TextField {
         self.cursor = self.char_len();
     }
 
-    pub fn insert_char(&mut self, ch: char) {
-        if ch.is_control() {
-            return;
-        }
-        self.delete_selection();
-        let index = char_to_byte(&self.text, self.cursor);
-        self.text.insert(index, ch);
-        self.cursor += 1;
-        self.anchor = None;
-    }
-
-    pub fn insert_str(&mut self, text: &str) {
+    pub(crate) fn insert_str(&mut self, text: &str) {
         let text = single_line(text);
         if text.is_empty() {
             return;
@@ -487,7 +493,7 @@ impl TextField {
         self.anchor = None;
     }
 
-    pub fn paste(&mut self, text: &str) -> bool {
+    pub(super) fn paste(&mut self, text: &str) -> bool {
         let text = single_line(text);
         if text.is_empty() {
             return false;
@@ -508,13 +514,13 @@ impl TextField {
         true
     }
 
-    pub fn cut_selection(&mut self) -> Option<String> {
+    pub(super) fn cut_selection(&mut self) -> Option<String> {
         let selected = self.selection_text()?;
         self.delete_selection();
         Some(selected)
     }
 
-    pub fn backspace(&mut self, span: Span) -> bool {
+    pub(crate) fn backspace(&mut self, span: Span) -> bool {
         if self.delete_selection() {
             return true;
         }
@@ -522,7 +528,7 @@ impl TextField {
         self.delete_chars(start, self.cursor)
     }
 
-    pub fn delete_forward(&mut self, span: Span) -> bool {
+    pub(super) fn delete_forward(&mut self, span: Span) -> bool {
         if self.delete_selection() {
             return true;
         }
@@ -530,25 +536,25 @@ impl TextField {
         self.delete_chars(self.cursor, end)
     }
 
-    pub fn move_left(&mut self, selecting: bool, span: Span) {
+    pub(super) fn move_left(&mut self, selecting: bool, span: Span) {
         let previous = self.cursor;
         self.cursor = self.span_start(span);
         self.update_selection_anchor(selecting, previous);
     }
 
-    pub fn move_right(&mut self, selecting: bool, span: Span) {
+    pub(super) fn move_right(&mut self, selecting: bool, span: Span) {
         let previous = self.cursor;
         self.cursor = self.span_end(span);
         self.update_selection_anchor(selecting, previous);
     }
 
-    pub fn move_home(&mut self, selecting: bool) {
+    pub(super) fn move_home(&mut self, selecting: bool) {
         let previous = self.cursor;
         self.cursor = 0;
         self.update_selection_anchor(selecting, previous);
     }
 
-    pub fn move_end(&mut self, selecting: bool) {
+    pub(super) fn move_end(&mut self, selecting: bool) {
         let previous = self.cursor;
         self.cursor = self.char_len();
         self.update_selection_anchor(selecting, previous);
@@ -874,7 +880,7 @@ mod tests {
         let mut field = field("qol memory", 10);
         field.select_all();
         assert_eq!(field.selected_range(), Some((0, 10)));
-        field.insert_char('x');
+        field.insert_str("x");
         assert_eq!(field.text(), "x");
         assert_eq!(field.cursor(), 1);
         assert_eq!(field.selected_range(), None);
@@ -923,7 +929,7 @@ mod tests {
     #[test]
     fn insertion_rejects_control_characters() {
         let mut field = field("qol", 1);
-        field.insert_char('\t');
+        field.insert_str("\t");
         assert_eq!(field.text(), "qol");
         assert_eq!(field.cursor(), 1);
 

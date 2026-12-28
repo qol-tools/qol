@@ -163,19 +163,19 @@ mod tests {
     fn enter_copies_and_chorded_row_actions_fire_from_the_field() {
         let mut state = clipboard_state(2);
         assert_eq!(
-            state.apply_key("enter", &mods(false, false), 2),
+            state.press_key("enter", &mods(false, false), 2),
             InputEffect::FlowActivate
         );
         assert_eq!(
-            state.apply_key("enter", &mods(false, true), 2),
+            state.press_key("enter", &mods(false, true), 2),
             InputEffect::FlowRowAction(0)
         );
         assert_eq!(
-            state.apply_key("p", &mods(true, false), 2),
+            state.press_key("p", &mods(true, false), 2),
             InputEffect::FlowRowAction(1)
         );
         assert_eq!(
-            state.apply_key("p", &mods(true, false), 0),
+            state.press_key("p", &mods(true, false), 0),
             InputEffect::Ignore
         );
     }
@@ -184,28 +184,28 @@ mod tests {
     fn plain_keys_edit_the_field_until_the_list_has_focus() {
         let mut state = clipboard_state(2);
         state.query = qol_gpui::text_edit::TextField::with_text("ab");
-        state.query.move_home(false);
+        state.press_key("home", &Modifiers::none(), 2);
         assert_eq!(
-            state.apply_key("delete", &mods(false, false), 2),
+            state.press_key("delete", &mods(false, false), 2),
             InputEffect::FlowQueryChanged
         );
         assert_eq!(
-            state.apply_key("space", &mods(false, false), 2),
+            state.press_key("space", &mods(false, false), 2),
             InputEffect::FlowQueryChanged
         );
         assert_eq!(state.query.text(), " b");
 
         assert_eq!(
-            state.apply_key("down", &mods(false, false), 2),
+            state.press_key("down", &mods(false, false), 2),
             InputEffect::Navigate
         );
         assert!(state.list_focused);
         assert_eq!(
-            state.apply_key("delete", &mods(false, false), 2),
+            state.press_key("delete", &mods(false, false), 2),
             InputEffect::FlowRowAction(2)
         );
         assert_eq!(
-            state.apply_key("x", &mods(false, false), 2),
+            state.press_key("x", &mods(false, false), 2),
             InputEffect::FlowQueryChanged
         );
         assert!(!state.list_focused);
@@ -214,31 +214,31 @@ mod tests {
     #[test]
     fn space_opens_the_sheet_and_esc_or_space_close_it() {
         let mut state = clipboard_state(2);
-        state.apply_key("down", &mods(false, false), 2);
+        state.press_key("down", &mods(false, false), 2);
         assert_eq!(
-            state.apply_key("space", &mods(false, false), 2),
+            state.press_key("space", &mods(false, false), 2),
             InputEffect::FlowSheet
         );
         assert!(state.toggle_flow_sheet());
         assert_eq!(
-            state.apply_key("down", &mods(false, false), 2),
+            state.press_key("down", &mods(false, false), 2),
             InputEffect::Navigate
         );
         assert_eq!(state.scroll_list.selected, 1);
         assert_eq!(
-            state.apply_key("p", &mods(true, false), 2),
+            state.press_key("p", &mods(true, false), 2),
             InputEffect::Ignore
         );
         assert_eq!(
-            state.apply_key("enter", &mods(false, false), 2),
+            state.press_key("enter", &mods(false, false), 2),
             InputEffect::FlowActivate
         );
         assert_eq!(
-            state.apply_key("escape", &mods(false, false), 2),
+            state.press_key("escape", &mods(false, false), 2),
             InputEffect::FlowSheet
         );
         assert_eq!(
-            state.apply_key("space", &mods(false, false), 2),
+            state.press_key("space", &mods(false, false), 2),
             InputEffect::FlowSheet
         );
     }
@@ -246,15 +246,15 @@ mod tests {
     #[test]
     fn up_from_the_first_card_returns_to_the_field_and_esc_leaves_the_flow() {
         let mut state = clipboard_state(2);
-        state.apply_key("down", &mods(false, false), 2);
+        state.press_key("down", &mods(false, false), 2);
         assert!(state.list_focused);
         assert_eq!(
-            state.apply_key("up", &mods(false, false), 2),
+            state.press_key("up", &mods(false, false), 2),
             InputEffect::Navigate
         );
         assert!(!state.list_focused);
         assert_eq!(
-            state.apply_key("escape", &mods(false, false), 2),
+            state.press_key("escape", &mods(false, false), 2),
             InputEffect::FlowExit
         );
     }

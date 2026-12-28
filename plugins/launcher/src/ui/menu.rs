@@ -531,7 +531,7 @@ mod tests {
                 .any(|(name, _)| *name == label));
             let mut state = LauncherState::new();
             state.list_focused = true;
-            assert_eq!(state.apply_key(key, &modifiers, 1), effect, "{label}");
+            assert_eq!(state.press_key(key, &modifiers, 1), effect, "{label}");
         }
     }
 

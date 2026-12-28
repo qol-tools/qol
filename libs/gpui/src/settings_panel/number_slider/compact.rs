@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use gpui::{Context, Div, ElementId, ParentElement, SharedString};
+use gpui::{Context, Div, ElementId, Keystroke, ParentElement, SharedString};
 
 use super::{
     compact_track, edit_key, fade_glow, EditAnswer, NumberEdit, NumberRelease, NumberSlider,
@@ -8,6 +8,7 @@ use super::{
 };
 use crate::kit::kit;
 use crate::settings_panel::components::RowGround;
+use crate::text_edit::Clipboard;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SliderChange {
@@ -127,9 +128,8 @@ impl<K: Clone + PartialEq + 'static> CompactSlider<K> {
     pub fn key(
         &mut self,
         at: &K,
-        key: &str,
-        key_char: Option<&str>,
-        coarse: bool,
+        keystroke: &Keystroke,
+        clipboard: &dyn Clipboard,
         number: &NumberSpec,
     ) -> SliderKey {
         if !self.editing(at) {
@@ -139,7 +139,7 @@ impl<K: Clone + PartialEq + 'static> CompactSlider<K> {
         let Some((_, edit)) = self.edit.as_mut() else {
             return SliderKey::PASSED;
         };
-        match edit_key(edit, key, key_char, coarse, number) {
+        match edit_key(edit, keystroke, clipboard, number) {
             EditAnswer::Typing { changed } => {
                 if changed {
                     self.glow.set(Some(self.slider.light(())));

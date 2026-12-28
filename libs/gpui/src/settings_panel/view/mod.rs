@@ -2300,7 +2300,7 @@ impl SettingsPanelView {
             return;
         }
         if self.level().active_control.is_some() {
-            self.type_in_edit(key, key_char, cx);
+            self.type_in_edit(&event.keystroke, cx);
             return;
         }
         let seed = bare_filter_seed(key, key_char);
@@ -2311,14 +2311,19 @@ impl SettingsPanelView {
         cx.notify();
     }
 
-    fn type_in_edit(&mut self, key: &str, key_char: Option<&str>, cx: &mut Context<Self>) {
+    fn type_in_edit(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
         let before = self.selected_number_preview();
         let number = self.selected_number_spec();
         let Some(ActiveControl::Edit(edit)) = self.level_mut().active_control.as_mut() else {
             return;
         };
-        if !type_into(edit, key, key_char, number.as_ref()) {
-            return;
+        match edit.type_key(keystroke, cx, number.as_ref()) {
+            EditKey::Ignored => return,
+            EditKey::Handled => {
+                cx.notify();
+                return;
+            }
+            EditKey::Changed => {}
         }
         self.stream_edit();
         if before.is_some() && before != self.selected_number_preview() {
@@ -5998,28 +6003,6 @@ fn panel_stroke(keystroke: &Keystroke) -> Keystroke {
     stroke
 }
 
-fn type_into(
-    edit: &mut NumberEdit,
-    key: &str,
-    key_char: Option<&str>,
-    number: Option<&NumberSpec>,
-) -> bool {
-    if key == "backspace" {
-        edit.erase();
-        return true;
-    }
-    let Some(typed) = key_char else {
-        return false;
-    };
-    match number {
-        Some(number) => {
-            edit.press(&NumberKey::Type(typed.to_string()), number);
-        }
-        None => edit.insert(typed),
-    }
-    true
-}
-
 fn bare_filter_seed(key: &str, key_char: Option<&str>) -> Option<String> {
     if matches!(
         key,
@@ -6252,9 +6235,7 @@ mod tests {
     use crate::scroll_list::ScrollList;
     use crate::settings_panel::components::{NumberCue, SLIDER_WIDTH};
     use crate::settings_panel::form_nav::{intent, Intent};
-    use crate::settings_panel::number_slider::edit::{
-        erase_typed, horizontal_step_direction, type_number,
-    };
+    use crate::settings_panel::number_slider::edit::horizontal_step_direction;
     use crate::settings_panel::number_slider::numbers::{
         coarse_drag, next_settle, number_cue, number_limit, number_preview, number_release,
         pressed_slider, stepped_number, widest_number, NumberSettle, SliderPress, SCRUB_SLOP,
@@ -6265,8 +6246,6 @@ mod tests {
         SliderHold,
     };
     use crate::settings_panel::PanelSourceGroup;
-    use crate::text_edit::{Span, TextField};
-    use qol_config::contract::NumberConstraints;
 
     #[test]
     fn only_a_bare_cmd_w_closes_the_window() {
@@ -6555,23 +6534,6 @@ mod tests {
         assert_eq!(typed("/", "/", false), "/");
         assert_eq!(typed("7", "/", false), "/");
         assert_eq!(typed("7", "/", true), "7", "shift is held for a character");
-    }
-
-    #[test]
-    fn typing_in_an_edit_takes_text_and_backspace_only() {
-        let mut edit = super::NumberEdit::with_text("ab");
-        assert!(!super::type_into(&mut edit, "f5", None, None));
-        assert_eq!(edit.text(), "ab");
-        for typed in ["c", "d"] {
-            assert!(super::type_into(&mut edit, typed, Some(typed), None));
-        }
-        assert_eq!(
-            edit.text(),
-            "cd",
-            "the first key replaces the selected text"
-        );
-        assert!(super::type_into(&mut edit, "backspace", None, None));
-        assert_eq!(edit.text(), "c");
     }
 
     #[test]
@@ -6996,9 +6958,9 @@ default = "visible"
     #[test]
     fn escape_is_the_only_key_that_goes_back() {
         for key in ["left", "right", "up", "down"] {
-            assert_ne!(intent(key, None, false), Some(Intent::Close), "key: {key}");
+            assert_ne!(intent(key), Some(Intent::Close), "key: {key}");
         }
-        assert_eq!(intent("escape", None, false), Some(Intent::Close));
+        assert_eq!(intent("escape"), Some(Intent::Close));
     }
 
     #[test]
@@ -7614,37 +7576,6 @@ active_value_from = "active"
     }
 
     #[test]
-    fn a_typed_value_capped_at_the_max_names_the_max_until_the_text_changes() {
-        let bounds = NumberConstraints {
-            min: Some(0.0),
-            max: Some(90.0),
-            step: None,
-        };
-        let mut edit = TextField::with_text("45");
-        edit.select_all();
-        let mut capped = false;
-        for typed in ["9", "0", "0"] {
-            type_number(&mut edit, &mut capped, typed, &bounds);
-        }
-        assert_eq!(edit.text(), "90");
-        assert_eq!(
-            number_limit(edit.text(), capped, bounds.min, bounds.max).as_deref(),
-            Some("max 90")
-        );
-        type_number(&mut edit, &mut capped, "x", &bounds);
-        assert_eq!(
-            number_limit(edit.text(), capped, bounds.min, bounds.max).as_deref(),
-            Some("max 90")
-        );
-        erase_typed(&mut edit, &mut capped);
-        assert_eq!(edit.text(), "9");
-        assert_eq!(
-            number_limit(edit.text(), capped, bounds.min, bounds.max),
-            None
-        );
-    }
-
-    #[test]
     fn a_typed_value_under_the_min_names_the_min() {
         let cases = [
             ("-5", Some(0.0), Some(128.0), Some("min 0")),
@@ -7835,71 +7766,6 @@ active_value_from = "active"
                 "edit: {edit:?}"
             );
         }
-    }
-
-    #[test]
-    fn typing_a_number_never_passes_the_max_and_takes_only_number_characters() {
-        let volume = NumberConstraints {
-            min: Some(0.0),
-            max: Some(100.0),
-            step: Some(5.0),
-        };
-        let offset = NumberConstraints {
-            min: Some(-50.0),
-            max: Some(50.0),
-            step: None,
-        };
-        let below = NumberConstraints {
-            min: Some(-100.0),
-            max: Some(-10.0),
-            step: None,
-        };
-        let cases = [
-            ("", &volume, "45", "45"),
-            ("45", &volume, "0", "100"),
-            ("10", &volume, "0", "100"),
-            ("1", &volume, "a", "1"),
-            ("1", &volume, "-", "1"),
-            ("", &offset, "-", "-"),
-            ("-", &offset, "7", "-7"),
-            ("4", &offset, "9", "49"),
-            ("5", &offset, "1", "50"),
-            ("2", &volume, ".", "2."),
-            ("-", &below, "5", "-5"),
-            ("-5", &below, "0", "-50"),
-            ("", &below, "5", "-10"),
-        ];
-        for (start, bounds, typed, expected) in cases {
-            let mut edit = TextField::with_text(start);
-            type_number(&mut edit, &mut false, typed, bounds);
-            assert_eq!(edit.text(), expected, "{start:?} + {typed:?}");
-        }
-    }
-
-    #[test]
-    fn a_fresh_edit_is_selected_so_the_first_key_replaces_it() {
-        let volume = NumberConstraints {
-            min: Some(0.0),
-            max: Some(100.0),
-            step: Some(5.0),
-        };
-        let mut edit = TextField::with_text("65");
-        edit.select_all();
-        assert_eq!(edit.selected_range(), Some((0, 2)));
-        type_number(&mut edit, &mut false, "3", &volume);
-        assert_eq!(edit.text(), "3");
-        assert_eq!(edit.selected_range(), None);
-
-        let mut edit = TextField::with_text("65");
-        edit.select_all();
-        type_number(&mut edit, &mut false, "x", &volume);
-        assert_eq!(edit.text(), "65");
-        assert!(edit.selected_range().is_some());
-
-        let mut edit = TextField::with_text("65");
-        edit.select_all();
-        edit.backspace(Span::Char);
-        assert_eq!(edit.text(), "");
     }
 
     #[test]
@@ -8427,49 +8293,32 @@ active_value_from = "active"
     #[test]
     fn inactive_inputs_require_enter_before_control_keys_take_effect() {
         let cases = [
-            ("up", None, false, Some(Intent::Up)),
-            ("down", None, false, Some(Intent::Down)),
-            ("tab", Some("\t"), false, Some(Intent::Tab)),
-            ("left", None, false, None),
-            ("right", None, false, None),
-            ("space", None, false, Some(Intent::Activate)),
-            ("5", Some("5"), false, None),
-            ("-", Some("-"), false, None),
-            (".", Some("."), false, None),
-            ("a", Some("a"), false, None),
-            ("enter", None, false, Some(Intent::Activate)),
-            ("return", None, false, Some(Intent::Activate)),
-            ("escape", None, false, Some(Intent::Close)),
-            ("enter", None, true, Some(Intent::CommitEdit)),
-            ("return", None, true, Some(Intent::CommitEdit)),
-            ("escape", None, true, Some(Intent::CancelEdit)),
-            ("backspace", None, true, Some(Intent::Backspace)),
-            ("a", Some("a"), true, Some(Intent::Insert("a".into()))),
+            ("up", Some(Intent::Up)),
+            ("down", Some(Intent::Down)),
+            ("tab", Some(Intent::Tab)),
+            ("left", None),
+            ("right", None),
+            ("space", Some(Intent::Activate)),
+            ("5", None),
+            ("-", None),
+            (".", None),
+            ("a", None),
+            ("enter", Some(Intent::Activate)),
+            ("return", Some(Intent::Activate)),
+            ("escape", Some(Intent::Close)),
         ];
-        for (key, ch, editing, expected) in cases {
-            assert_eq!(
-                intent(key, ch, editing),
-                expected,
-                "key {key} editing {editing}"
-            );
+        for (key, expected) in cases {
+            assert_eq!(intent(key), expected, "key {key}");
         }
     }
 
     #[test]
     fn only_enter_and_space_activate_a_row() {
-        assert_eq!(intent("space", None, false), Some(Intent::Activate));
-        assert_eq!(intent("enter", None, false), Some(Intent::Activate));
-        assert_eq!(intent("right", None, false), None);
-        assert_eq!(intent("left", None, false), None);
-        assert_eq!(intent("tab", Some("\t"), false), Some(Intent::Tab));
-        assert_eq!(
-            intent("tab", Some("\t"), true),
-            Some(Intent::Insert("\t".into()))
-        );
-        assert_eq!(
-            intent("space", Some(" "), true),
-            Some(Intent::Insert(" ".into()))
-        );
+        assert_eq!(intent("space"), Some(Intent::Activate));
+        assert_eq!(intent("enter"), Some(Intent::Activate));
+        assert_eq!(intent("right"), None);
+        assert_eq!(intent("left"), None);
+        assert_eq!(intent("tab"), Some(Intent::Tab));
     }
 
     #[test]

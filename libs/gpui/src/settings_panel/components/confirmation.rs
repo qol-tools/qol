@@ -48,7 +48,7 @@ impl SettingsConfirmation {
         if held {
             return None;
         }
-        match intent(key, None, false) {
+        match intent(key) {
             Some(Intent::Activate) => return Some(self.selected),
             Some(Intent::Close) => return Some(Cancel),
             Some(Intent::Tab) => {

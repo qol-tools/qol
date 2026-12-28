@@ -778,7 +778,7 @@ impl NativeToolsView {
             Command::Activate => self.activate_editor_field(cx),
             Command::NextText => self.select_editor_field(self.editor_selected() + 1),
             Command::MoveField | Command::FinishHold | Command::StepHold | Command::CancelHold => {
-                self.on_form_key(keystroke)
+                self.on_form_key(keystroke, cx)
             }
             Command::CancelCapture => {
                 self.cancel_capture();
@@ -793,7 +793,7 @@ impl NativeToolsView {
         match now {
             Moment::Recording => self.record_chord(keystroke),
             Moment::Editor(Field::Text { .. }) => self.type_text(keystroke, cx),
-            Moment::Editor(Field::HoldEditing) => self.on_form_key(keystroke),
+            Moment::Editor(Field::HoldEditing) => self.on_form_key(keystroke, cx),
             Moment::Editor(Field::Toggle | Field::Choose { .. } | Field::Record | Field::Hold)
             | Moment::List { .. }
             | Moment::Waiting => {}
@@ -811,7 +811,7 @@ impl NativeToolsView {
         }
     }
 
-    fn on_form_key(&mut self, keystroke: &Keystroke) {
+    fn on_form_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
         let fields = self.editor_field_count();
         let key = keystroke.key.as_str();
         let shift = keystroke.modifiers.shift;
@@ -820,8 +820,7 @@ impl NativeToolsView {
                 navigate_form_key(&mut draft.selected, fields, key, shift);
             }
             Mode::Hotkey(draft) => {
-                let key_char = keystroke.key_char.as_deref();
-                hotkey_form_key(draft, &mut self.hold, key, key_char, shift);
+                hotkey_form_key(draft, &mut self.hold, keystroke, cx);
             }
             Mode::List => {}
         }
@@ -2376,12 +2375,12 @@ fn hold_changed(
 fn hotkey_form_key(
     draft: &mut HotkeyDraft,
     hold: &mut CompactSlider,
-    key: &str,
-    key_char: Option<&str>,
-    shift: bool,
+    keystroke: &Keystroke,
+    clipboard: &dyn text_edit::Clipboard,
 ) -> HoldKey {
     let mut selected = draft.selected;
-    if navigate_form_key(&mut selected, HOTKEY_FIELDS, key, shift) {
+    let shift = keystroke.modifiers.shift;
+    if navigate_form_key(&mut selected, HOTKEY_FIELDS, &keystroke.key, shift) {
         draft.commit_hold_edit(hold);
         draft.selected = selected;
         return HoldKey::Held;
@@ -2389,12 +2388,12 @@ fn hotkey_form_key(
     if draft.selected != HOLD_FIELD {
         return HoldKey::Passed;
     }
-    draft.hold_key(hold, key, key_char, shift)
+    draft.hold_key(hold, keystroke, clipboard)
 }
 
 fn navigate_form_key(selected: &mut usize, count: usize, key: &str, shift: bool) -> bool {
     let visible = (0..count).collect::<Vec<_>>();
-    match intent(key, None, false) {
+    match intent(key) {
         Some(Intent::Up) => *selected = adjacent_visible_row(&visible, *selected, -1),
         Some(Intent::Down) => *selected = adjacent_visible_row(&visible, *selected, 1),
         Some(Intent::Tab) => {
@@ -2545,7 +2544,9 @@ mod breadcrumb_tests {
 
 #[cfg(test)]
 mod hotkey_field_tests {
+    use gpui::Keystroke;
     use qol_gpui::settings_panel::number_slider::CompactSlider;
+    use qol_gpui::text_edit::MemoryClipboard;
 
     use super::{
         hotkey_detail, hotkey_form_key, navigate_form_key, HoldKey, HotkeyDraft, HOLD_FIELD,
@@ -2595,8 +2596,12 @@ mod hotkey_field_tests {
     }
 
     fn editor_key(draft: &mut HotkeyDraft, hold: &mut CompactSlider, key: &str) -> HoldKey {
-        let key_char = (key.chars().count() == 1).then_some(key);
-        hotkey_form_key(draft, hold, key, key_char, false)
+        let keystroke = Keystroke {
+            key: key.to_string(),
+            ..Keystroke::default()
+        }
+        .with_simulated_ime();
+        hotkey_form_key(draft, hold, &keystroke, &MemoryClipboard::default())
     }
 
     #[test]

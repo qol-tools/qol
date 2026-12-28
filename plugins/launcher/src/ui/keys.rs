@@ -326,7 +326,7 @@ mod tests {
     }
 
     fn press(state: &mut LauncherState, key: &str, rows: usize) -> InputEffect {
-        state.apply_key(key, &Modifiers::none(), rows)
+        state.press_key(key, &Modifiers::none(), rows)
     }
 
     #[test]
@@ -370,7 +370,7 @@ mod tests {
             labels(&[Word::COPY, Word::SCROLL, Word::BACK])
         );
         assert_eq!(
-            state.apply_key("down", &Modifiers::secondary_key(), ROWS),
+            state.press_key("down", &Modifiers::secondary_key(), ROWS),
             InputEffect::FlowDetailScrollDown
         );
     }
