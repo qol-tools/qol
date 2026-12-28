@@ -13,7 +13,7 @@ use crate::kit::Kit;
 use crate::scroll_list::SelectionScroll;
 use crate::scrollbar::OVERFLOW_FADE_HEIGHT;
 use crate::text::{laid_out_width, shaped_width, TextStyled};
-use crate::text_edit::{visible_char_count, PlaceCaret, TextFieldElement, CARET_WIDTH};
+use crate::text_edit::{visible_char_count, OnTextPress, TextFieldElement, TextPress, CARET_WIDTH};
 
 mod path_edit;
 
@@ -39,7 +39,7 @@ struct SuggestionScroll {
 struct Editing {
     edit: PathEdit,
     width: f32,
-    on_caret: PlaceCaret,
+    on_press: OnTextPress,
 }
 
 #[derive(IntoElement)]
@@ -118,12 +118,12 @@ impl CrumbTrail {
         mut self,
         edit: &PathEdit,
         width: f32,
-        on_caret: impl Fn(&usize, &mut Window, &mut App) + 'static,
+        on_press: impl Fn(&TextPress, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.editing = Some(Editing {
             edit: edit.clone(),
             width,
-            on_caret: Box::new(on_caret),
+            on_press: Box::new(on_press),
         });
         self
     }
@@ -408,7 +408,7 @@ fn path_field(
     let Editing {
         edit,
         width,
-        on_caret,
+        on_press,
     } = editing;
     let scroll = window.use_keyed_state(
         ElementId::NamedChild(Box::new(id.clone()), "suggestions".into()),
@@ -424,7 +424,7 @@ fn path_field(
         .with_marks()
         .measure(|shown| shaped_width(window, shown, font(qol_theme::font_mono()), size))
         .on(pane)
-        .render(on_caret, |text| {
+        .render(on_press, |text| {
             div()
                 .flex()
                 .items_center()

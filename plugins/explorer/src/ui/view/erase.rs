@@ -4,7 +4,7 @@ use gpui::{
 };
 use qol_gpui::kit::kit;
 use qol_gpui::text::TextStyled;
-use qol_gpui::text_edit::{self, TextField};
+use qol_gpui::text_edit::{self, TextField, TextPress};
 use qol_gpui::theme::{TextStyle, SPACE_GUTTER, SPACE_PAD, SPACE_TIGHT};
 
 use super::clash::buttons;
@@ -48,8 +48,8 @@ pub(super) fn render(
                 .child(filter::render(
                     &view.erase_word,
                     ERASE_WORD,
-                    cx.listener(|view, index: &usize, _window, cx| {
-                        view.erase_word.place_caret(*index);
+                    cx.listener(|view, press: &TextPress, _window, cx| {
+                        view.erase_word.press_text(press);
                         cx.notify();
                     }),
                     window,

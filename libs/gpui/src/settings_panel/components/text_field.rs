@@ -6,7 +6,9 @@ use qol_theme::TextStyle;
 use crate::key::Key;
 use crate::kit::{Chip, Kit};
 use crate::settings_panel::PANEL_FILTER_HEIGHT;
-use crate::text_edit::{visible_char_count, PlaceCaret, TextField, TextFieldElement, CARET_WIDTH};
+use crate::text_edit::{
+    visible_char_count, OnTextPress, TextField, TextFieldElement, TextPress, CARET_WIDTH,
+};
 
 use super::{RowGround, FIELD_MAX_WIDTH, TEXT_FIELD_MIN_WIDTH};
 
@@ -16,7 +18,7 @@ pub struct SettingsFilterField {
     room: f32,
     open: bool,
     kit: Kit,
-    on_caret: PlaceCaret,
+    on_press: OnTextPress,
 }
 
 impl SettingsFilterField {
@@ -25,14 +27,14 @@ impl SettingsFilterField {
         room: f32,
         open: bool,
         kit: Kit,
-        on_caret: impl Fn(&usize, &mut Window, &mut App) + 'static,
+        on_press: impl Fn(&TextPress, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             filter,
             room,
             open,
             kit,
-            on_caret: Box::new(on_caret),
+            on_press: Box::new(on_press),
         }
     }
 }
@@ -44,7 +46,7 @@ impl RenderOnce for SettingsFilterField {
             room,
             open,
             kit,
-            on_caret,
+            on_press,
         } = self;
         let pane = kit.grounds.pane;
         let advance = crate::text::shaped_width(
@@ -66,7 +68,7 @@ impl RenderOnce for SettingsFilterField {
             .on(pane)
             .focused(open)
             .placeholder("Filter settings")
-            .render(on_caret, |text| {
+            .render(on_press, |text| {
                 div()
                     .flex_none()
                     .flex()
@@ -101,7 +103,7 @@ pub struct SettingsTextField {
     empty: bool,
     row: RowGround,
     kit: Kit,
-    live: Option<(TextField, PlaceCaret)>,
+    live: Option<(TextField, OnTextPress)>,
     placeholder: Option<SharedString>,
     width: Option<f32>,
 }
@@ -123,14 +125,14 @@ impl SettingsTextField {
         field: TextField,
         row: RowGround,
         kit: Kit,
-        on_caret: impl Fn(&usize, &mut Window, &mut App) + 'static,
+        on_press: impl Fn(&TextPress, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             text: field.text().to_owned().into(),
             empty: field.is_empty(),
             row,
             kit,
-            live: Some((field, Box::new(on_caret))),
+            live: Some((field, Box::new(on_press))),
             placeholder: None,
             width: None,
         }
@@ -194,7 +196,7 @@ impl RenderOnce for SettingsTextField {
                     .child(content),
             )
         };
-        let Some((field, on_caret)) = live else {
+        let Some((field, on_press)) = live else {
             let hint = placeholder.filter(|_| empty);
             let truncated = hint.is_none();
             let content = hint.unwrap_or(text).into_any_element();
@@ -212,7 +214,7 @@ impl RenderOnce for SettingsTextField {
             Some(hint) => element.placeholder(hint),
             None => element,
         };
-        element.render(on_caret, |text| {
+        element.render(on_press, |text| {
             let content = div().w_full().truncate().child(text).into_any_element();
             shell(Some(width), false, content)
         })

@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::TryRecvError;
 
 use gpui::{Keystroke, Modifiers};
-use qol_gpui::text_edit::{Clipboard, MemoryClipboard};
+use qol_gpui::text_edit::{Clipboard, MemoryClipboard, TextPress};
 use qol_gpui::{PathEdit, PathKey};
 
 use super::ops::{hand_over, MoveRecord, MoveState, Stepping, UndoAsk, UndoRun, Work};
@@ -235,9 +235,9 @@ impl Browser {
         self.ops.rename.as_ref().map(|renaming| &renaming.edit)
     }
 
-    pub fn place_rename_caret(&mut self, index: usize) {
+    pub fn press_rename(&mut self, press: &TextPress) {
         if let Some(renaming) = self.ops.rename.as_mut() {
-            renaming.edit.place_caret(index);
+            renaming.edit.press_text(press);
         }
     }
 

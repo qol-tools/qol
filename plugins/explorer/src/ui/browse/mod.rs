@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use gpui::Keystroke;
-use qol_gpui::text_edit::{apply_edit_key, Clipboard, EditKey, TextField};
+use qol_gpui::text_edit::{apply_edit_key, Clipboard, EditKey, TextField, TextPress};
 use qol_gpui::{PathEdit, PathKey};
 use qol_watch::WatchError;
 
@@ -308,9 +308,9 @@ impl Browser {
         self.filter.as_ref()
     }
 
-    pub fn place_filter_caret(&mut self, index: usize) {
+    pub fn press_filter(&mut self, press: &TextPress) {
         if let Some(field) = self.filter.as_mut() {
-            field.place_caret(index);
+            field.press_text(press);
         }
     }
 
@@ -849,12 +849,10 @@ impl Browser {
         self.submit_path(scroll)
     }
 
-    pub fn place_caret(&mut self, index: usize) -> bool {
-        let Some(field) = self.path.as_mut() else {
-            return false;
-        };
-        field.place_caret(index);
-        true
+    pub fn press_path(&mut self, press: &TextPress) {
+        if let Some(field) = self.path.as_mut() {
+            field.press_text(press);
+        }
     }
 
     fn submit_path(&mut self, scroll: f32) -> PathStep {

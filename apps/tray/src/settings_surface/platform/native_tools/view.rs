@@ -25,7 +25,7 @@ use qol_gpui::settings_panel::{
     CustomSettingsBreadcrumbs, EscapeStep, Intent, SettingsDestination,
 };
 use qol_gpui::surface::SurfaceDismisser;
-use qol_gpui::text_edit::{self, TextField};
+use qol_gpui::text_edit::{self, TextField, TextPress};
 
 use crate::hotkeys::HotkeyBinding;
 use crate::shortcuts::model::Shortcut;
@@ -1569,11 +1569,11 @@ impl NativeToolsView {
         let kit = qol_gpui::kit::kit();
         let row = RowGround::of(selected, self.body_focused);
         let field = if selected {
-            let on_caret = cx.listener(|this, index: &usize, _, cx| {
-                this.editor_text.place_caret(*index);
+            let on_press = cx.listener(|this, press: &TextPress, _, cx| {
+                this.editor_text.press_text(press);
                 cx.notify();
             });
-            SettingsTextField::live(self.editor_text.clone(), row, kit, on_caret)
+            SettingsTextField::live(self.editor_text.clone(), row, kit, on_press)
                 .placeholder(placeholder)
         } else {
             SettingsTextField::new(value.to_owned(), value.is_empty(), row, kit)

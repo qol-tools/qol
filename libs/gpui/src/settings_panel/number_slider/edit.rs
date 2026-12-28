@@ -3,7 +3,7 @@ use qol_config::contract::NumberConstraints;
 use super::numbers::{
     format_number, number_preview, parsed_number, stepped_number, NumberSpec, COARSE_STEP,
 };
-use crate::text_edit::{Span, TextField};
+use crate::text_edit::{Span, TextField, TextPress};
 
 #[derive(Clone, Debug)]
 pub struct NumberEdit {
@@ -109,8 +109,8 @@ impl NumberEdit {
         &self.field
     }
 
-    pub fn place_caret(&mut self, index: usize) {
-        self.field.place_caret(index);
+    pub fn press_text(&mut self, press: &TextPress) {
+        self.field.press_text(press);
     }
 
     pub fn insert(&mut self, typed: &str) {

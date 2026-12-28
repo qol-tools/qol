@@ -1,7 +1,9 @@
 use gpui::{div, px, rgb, rgba, AnyElement, App, IntoElement, ParentElement, Styled, Window};
 use qol_gpui::kit::kit;
 use qol_gpui::text::{laid_out_width, TextStyled};
-use qol_gpui::text_edit::{visible_char_count, TextField, TextFieldElement, CARET_WIDTH};
+use qol_gpui::text_edit::{
+    visible_char_count, TextField, TextFieldElement, TextPress, CARET_WIDTH,
+};
 use qol_gpui::theme::{TextStyle, HEIGHT_CONTROL, RADIUS_CONTROL, SPACE_CELL};
 
 pub(super) const WIDTH: f32 = 200.0;
@@ -10,7 +12,7 @@ const STYLE: TextStyle = TextStyle::ListName;
 pub(super) fn render(
     field: &TextField,
     placeholder: &'static str,
-    on_caret: impl Fn(&usize, &mut Window, &mut App) + 'static,
+    on_press: impl Fn(&TextPress, &mut Window, &mut App) + 'static,
     window: &mut Window,
 ) -> AnyElement {
     let kit = kit();
@@ -22,7 +24,7 @@ pub(super) fn render(
         .measure(|shown| laid_out_width(window, shown, STYLE))
         .on(pane)
         .placeholder(placeholder)
-        .render(on_caret, |text| {
+        .render(on_press, |text| {
             let shell = div()
                 .flex_none()
                 .w(px(WIDTH))

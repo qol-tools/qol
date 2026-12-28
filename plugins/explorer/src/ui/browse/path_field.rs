@@ -3,7 +3,7 @@ use std::path::{is_separator, Path, PathBuf, MAIN_SEPARATOR};
 
 use futures::channel::mpsc::UnboundedSender;
 use gpui::Keystroke;
-use qol_gpui::text_edit::{marked, Clipboard};
+use qol_gpui::text_edit::{marked, Clipboard, TextPress};
 use qol_gpui::{PathEdit, PathKey};
 
 use super::watch::FolderWatch;
@@ -62,8 +62,8 @@ impl PathField {
         self.edit.pick(index)
     }
 
-    pub(super) fn place_caret(&mut self, index: usize) {
-        self.edit.place_caret(index);
+    pub(super) fn press_text(&mut self, press: &TextPress) {
+        self.edit.press_text(press);
     }
 
     pub(super) fn folder(&self, home: &Path) -> Result<PathBuf, ListingError> {

@@ -870,20 +870,6 @@ fn a_path_with_stray_spaces_around_it_still_goes_there() {
 }
 
 #[test]
-fn a_click_in_the_path_field_puts_the_caret_there() {
-    let temp = abc_folder();
-    let mut browser = opened(temp.path());
-    assert!(!browser.place_caret(1));
-    browser.edit_path();
-    assert!(browser.place_caret(1));
-    type_text(&mut browser, "x");
-    assert_eq!(
-        browser.path_edit().unwrap().text(),
-        format!("~x{MAIN_SEPARATOR}")
-    );
-}
-
-#[test]
 fn backspacing_to_the_folder_level_makes_enter_go_to_the_typed_folder() {
     let temp = tempfile::tempdir().unwrap();
     let inner = make_folder(temp.path(), "inner");

@@ -1119,12 +1119,6 @@ impl ExplorerView {
         }
     }
 
-    fn place_caret(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.browser.place_caret(index) {
-            cx.notify();
-        }
-    }
-
     fn stepped(&self, step: PathStep) -> bool {
         match step {
             PathStep::Stay { changed } => changed,

@@ -20,7 +20,7 @@ use crate::core::{
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::scrollbar::ScrollSource;
 use qol_gpui::surface::PanelDragArea;
-use qol_gpui::text_edit::{self, TextField, TextFieldElement};
+use qol_gpui::text_edit::{self, TextField, TextFieldElement, TextPress};
 
 pub const WINDOW_TITLE: &str = "Remove App";
 pub const WINDOW_WIDTH: f32 = 460.0;
@@ -559,8 +559,8 @@ impl RemoveAppView {
                     .on(kit.grounds.pane)
                     .placeholder("Search installed apps")
                     .render(
-                        cx.listener(|this, index: &usize, _, cx| {
-                            this.query.place_caret(*index);
+                        cx.listener(|this, press: &TextPress, _, cx| {
+                            this.query.press_text(press);
                             cx.notify();
                         }),
                         |text| {

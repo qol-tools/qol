@@ -82,7 +82,7 @@ use crate::phantom_nav::{NavAxis, PhantomNavGuard};
 use crate::pictures::PictureContext;
 use crate::status_indicator::StatusIndicator;
 use crate::surface::{DragGestureState, PanelDragArea, SurfaceDismisser};
-use crate::text_edit::{self, EditKey, TextField};
+use crate::text_edit::{self, EditKey, TextField, TextPress};
 
 type QueryResult = Result<serde_json::Value, String>;
 type SampledQueryResults = std::sync::Arc<qol_sync::Mutex<Vec<(String, QueryResult)>>>;
@@ -3809,9 +3809,9 @@ impl SettingsPanelView {
                 );
         }
         if let Some(edit) = self.typed_edit(index) {
-            let on_caret = cx.listener(|this, index: &usize, _, cx| {
+            let on_press = cx.listener(|this, press: &TextPress, _, cx| {
                 if let Some(ActiveControl::Edit(edit)) = this.level_mut().active_control.as_mut() {
-                    edit.place_caret(*index);
+                    edit.press_text(press);
                 }
                 cx.notify();
             });
@@ -3823,7 +3823,7 @@ impl SettingsPanelView {
                     edit.field().clone(),
                     row,
                     self.kit,
-                    on_caret,
+                    on_press,
                 ));
         }
         let value = settings_value_text(
@@ -5084,9 +5084,9 @@ impl SettingsPanelView {
             room,
             self.filter_open,
             self.kit,
-            cx.listener(|this, index: &usize, _, cx| {
-                this.filter_open = true;
-                this.filter.place_caret(*index);
+            cx.listener(|this, press: &TextPress, _, cx| {
+                this.filter_open |= press.starts();
+                this.filter.press_text(press);
                 cx.notify();
             }),
         ))

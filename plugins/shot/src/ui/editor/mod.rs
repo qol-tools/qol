@@ -13,7 +13,7 @@ use qol_gpui::kit::next_selectable;
 use qol_gpui::monitor::{ActiveMonitor, MonitorTracker};
 use qol_gpui::picture::fit::fit_within;
 use qol_gpui::surface::{window_keys, OpenedSurface, Surface, SurfaceDismisser, WindowMemory};
-use qol_gpui::text_edit::{self, TextField};
+use qol_gpui::text_edit::{self, TextField, TextPress};
 use qol_plugin_daemon::notification::send_notification;
 
 use crate::capture::actions::ShotAction;
@@ -309,17 +309,26 @@ impl ActiveText {
     }
 
     fn focus_line(&mut self, line: usize, column: usize) {
-        if line != self.field_line() {
-            let mut lines = std::mem::take(&mut self.above);
-            lines.push(std::mem::take(&mut self.field).into_text());
-            lines.append(&mut self.below);
-            let line = line.min(lines.len() - 1);
-            self.below = lines.split_off(line + 1);
-            let current = lines.pop().unwrap_or_default();
-            self.above = lines;
-            self.field = TextField::with_text(current);
-        }
+        self.take_line(line);
         self.field.place_caret(column);
+    }
+
+    fn take_line(&mut self, line: usize) {
+        let left = self.field_line();
+        if line == left {
+            return;
+        }
+        let mut lines = std::mem::take(&mut self.above);
+        lines.push(std::mem::take(&mut self.field).into_text());
+        lines.append(&mut self.below);
+        let line = line.min(lines.len() - 1);
+        self.below = lines.split_off(line + 1);
+        let current = lines.pop().unwrap_or_default();
+        self.above = lines;
+        self.field = TextField::with_text(current);
+        if line > left {
+            self.field.set_cursor(0);
+        }
     }
 }
 
@@ -1072,11 +1081,12 @@ impl EditorView {
         self.set_tool(self.tool.after_use(), cx);
     }
 
-    fn place_text_cursor(&mut self, line: usize, cursor: usize, cx: &mut Context<Self>) {
+    fn press_text(&mut self, line: usize, press: &TextPress, cx: &mut Context<Self>) {
         let Some(active) = self.active_text.as_mut() else {
             return;
         };
-        active.focus_line(line, cursor);
+        active.take_line(line);
+        active.field.press_text(press);
         cx.notify();
     }
 

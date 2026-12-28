@@ -2,7 +2,7 @@ use super::feedback::Feedback;
 use super::layout::{visible_rows, PREVIEW_ROWS};
 use crate::discovery::search::{Fuzziness, SearchMode};
 use crate::flow::{FlowEntry, FlowRow, FlowVerdict};
-use qol_gpui::text_edit::TextField;
+use qol_gpui::text_edit::{TextField, TextPress};
 use qol_plugin_api::launcher_flows::{Badge, FlowDetail, FlowPanel};
 use std::time::{Duration, Instant};
 
@@ -335,9 +335,11 @@ impl LauncherState {
         self.launch_error = None;
     }
 
-    pub fn place_caret(&mut self, index: usize) {
-        self.list_focused = false;
-        self.query.place_caret(index);
+    pub fn press_text(&mut self, press: &TextPress) {
+        if press.starts() {
+            self.list_focused = false;
+        }
+        self.query.press_text(press);
     }
 
     pub fn reset_results_position(&mut self) {

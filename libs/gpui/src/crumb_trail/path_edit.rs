@@ -2,7 +2,7 @@ use std::path::{is_separator, MAIN_SEPARATOR};
 
 use gpui::Keystroke;
 
-use crate::text_edit::{apply_edit_key, Clipboard, EditKey, TextField};
+use crate::text_edit::{apply_edit_key, Clipboard, EditKey, TextField, TextPress};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathKey {
@@ -88,6 +88,10 @@ impl PathEdit {
 
     pub fn place_caret(&mut self, index: usize) {
         self.field.place_caret(index);
+    }
+
+    pub fn press_text(&mut self, press: &TextPress) {
+        self.field.press_text(press);
     }
 
     pub fn select_next(&mut self) -> bool {

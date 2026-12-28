@@ -8,7 +8,7 @@ use qol_gpui::icon::{icon, mark, Icon};
 use qol_gpui::kit::Chip;
 use qol_gpui::text::shaped_width;
 use qol_gpui::text::{cased, TextStyled};
-use qol_gpui::text_edit::{self, TextField, TextFieldElement, CARET_WIDTH};
+use qol_gpui::text_edit::{self, TextField, TextFieldElement, TextPress, CARET_WIDTH};
 use qol_gpui::theme::{
     translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_THUMB,
     RADIUS_TIGHT, SPACE_CELL, SPACE_GUTTER, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_TIGHT,
@@ -90,8 +90,8 @@ pub fn search_bar(
         .as_ref()
         .map(|(feedback, _)| feedback.id("launcher-chip-fade"));
     let line = spoken.map(|(feedback, text)| (text, feedback.id("launcher-line")));
-    let on_caret = cx.listener(|this, index: &usize, _, cx| {
-        this.state.place_caret(*index);
+    let on_press = cx.listener(|this, press: &TextPress, _, cx| {
+        this.state.press_text(press);
         cx.notify();
     });
     div()
@@ -109,7 +109,7 @@ pub fn search_bar(
                 .on(pane)
                 .focused(!status.list_focused)
                 .placeholder(placeholder.to_owned())
-                .render(on_caret, |text| {
+                .render(on_press, |text| {
                     div()
                         .flex_1()
                         .h_full()

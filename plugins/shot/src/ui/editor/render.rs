@@ -3,7 +3,7 @@ use gpui::prelude::FluentBuilder;
 use qol_gpui::kit::{action_row_width, row_circle_state, ActionCircleGround, ActionCircleSize};
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text::TextStyled;
-use qol_gpui::text_edit::{typed_line, TextFieldElement, CARET_WIDTH};
+use qol_gpui::text_edit::{typed_line, TextFieldElement, TextPress, CARET_WIDTH};
 use qol_gpui::theme::TextStyle;
 use qol_gpui::theme::{
     ACTION_CIRCLE_SIZE, HEIGHT_HINT_BAR, HEIGHT_INLINE, LINE, SPACE_GUTTER, SPACE_PAD,
@@ -54,12 +54,12 @@ impl EditorView {
         let mut rows = div().flex().flex_col();
         for (index, line) in active.lines().enumerate() {
             let row = |text: Div| div().h(px(line_height)).whitespace_nowrap().child(text);
-            let on_caret = cx.listener(move |this, column: &usize, _window, cx| {
-                this.place_text_cursor(index, *column, cx)
+            let on_press = cx.listener(move |this, press: &TextPress, _window, cx| {
+                this.press_text(index, press, cx)
             });
             rows = rows.child(match field.take_if(|_| index == field_line) {
-                Some(field) => field.render(on_caret, row),
-                None => typed_line(line, on_caret, row),
+                Some(field) => field.render(on_press, row),
+                None => typed_line(line, on_press, row),
             });
         }
         Some(

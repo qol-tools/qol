@@ -24,7 +24,7 @@ use qol_gpui::settings_panel::{
     CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
     EscapeStep, Intent, SettingsDestination, SettingsGroupHeader, SettingsRow,
 };
-use qol_gpui::text_edit::{self, TextField};
+use qol_gpui::text_edit::{self, TextField, TextPress};
 
 use super::data::{self, Backup, GitHubConnect, Review, Side, Snapshot};
 use super::keys::{Command, Moment, KEYS};
@@ -800,8 +800,8 @@ impl ProfilesView {
                 self.field.clone(),
                 ground,
                 kit,
-                cx.listener(|view, index: &usize, _, cx| {
-                    view.field.place_caret(*index);
+                cx.listener(|view, press: &TextPress, _, cx| {
+                    view.field.press_text(press);
                     cx.notify();
                 }),
             )),

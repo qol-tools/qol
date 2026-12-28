@@ -11,6 +11,7 @@ use qol_gpui::kit::{kit, Kit};
 use qol_gpui::settings_panel::components::settings_band_bar;
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text::{laid_out_width, TextStyled};
+use qol_gpui::text_edit::TextPress;
 use qol_gpui::theme::{TextStyle, HEIGHT_INLINE, LINE, SPACE_GUTTER, SPACE_TIGHT};
 use qol_gpui::CrumbTrail;
 
@@ -118,7 +119,10 @@ pub(super) fn render(
             crumb_trail = crumb_trail.editing(
                 edit,
                 width,
-                cx.listener(|view, index: &usize, _window, cx| view.place_caret(*index, cx)),
+                cx.listener(|view, press: &TextPress, _window, cx| {
+                    view.browser.press_path(press);
+                    cx.notify();
+                }),
             );
             band
         }
@@ -126,11 +130,11 @@ pub(super) fn render(
     };
     let trail = targets::trail(div().flex_1().min_w_0(), spans, cx);
     let filter_field = filtering.map(|field| {
-        let on_caret = cx.listener(|view: &mut ExplorerView, index: &usize, _window, cx| {
-            view.browser.place_filter_caret(*index);
+        let on_press = cx.listener(|view: &mut ExplorerView, press: &TextPress, _window, cx| {
+            view.browser.press_filter(press);
             cx.notify();
         });
-        filter::render(field, "Filter names", on_caret, window)
+        filter::render(field, "Filter names", on_press, window)
     });
     let browsing = editing.is_none();
     band.when(browsing, |band| {
