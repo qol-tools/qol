@@ -5,6 +5,8 @@ use std::time::Duration;
 use qol_conventions::api_routes;
 use qol_runtime::local_http::{Client, Method, Session};
 
+use qol_runtime::could_not;
+
 use super::failure::{ACTION_FAILED, LOAD_FAILED};
 
 #[derive(serde::Deserialize)]
@@ -40,7 +42,7 @@ pub(super) fn query(base: &str, query: &str) -> Result<serde_json::Value, String
     #[cfg(debug_assertions)]
     let started = std::time::Instant::now();
     let (status, body) =
-        tray_http_session(Method::Get, &route, None).map_err(|error| error.to_string())?;
+        tray_http_session(Method::Get, &route, None).map_err(|error| load_failed(query, &error))?;
     #[cfg(debug_assertions)]
     qol_runtime::probe!(
         "SURFACE_ACTIVATION",
@@ -56,10 +58,15 @@ pub(super) fn query_with_input(
     input: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     let route = format!("{base}/queries/{query}");
-    let body = serde_json::to_string(input).map_err(|error| error.to_string())?;
-    let (status, answer) =
-        tray_http_session(Method::Post, &route, Some(&body)).map_err(|error| error.to_string())?;
+    let body = input.to_string();
+    let (status, answer) = tray_http_session(Method::Post, &route, Some(&body))
+        .map_err(|error| load_failed(query, &error))?;
     query_answer(query, status, &answer)
+}
+
+fn load_failed(query: &str, error: &dyn std::fmt::Display) -> String {
+    log::warn!("query `{query}` failed: {error:#}");
+    LOAD_FAILED.to_string()
 }
 
 fn query_answer(query: &str, status: u16, body: &str) -> Result<serde_json::Value, String> {
@@ -67,8 +74,7 @@ fn query_answer(query: &str, status: u16, body: &str) -> Result<serde_json::Valu
         log::debug!("query `{query}` failed with HTTP {status}: {body}");
         return Err(LOAD_FAILED.to_string());
     }
-    serde_json::from_str(body)
-        .map_err(|error| format!("query `{query}` returned invalid JSON: {error}"))
+    serde_json::from_str(body).map_err(|error| load_failed(query, &error))
 }
 
 pub(super) fn run_action(
@@ -77,11 +83,11 @@ pub(super) fn run_action(
     input: &serde_json::Value,
 ) -> Result<Option<serde_json::Value>, String> {
     let route = format!("{base}/actions/{action}");
-    let body = serde_json::to_string(input).map_err(|error| error.to_string())?;
-    let (status, response) =
-        tray_http(Method::Post, &route, Some(&body)).map_err(|error| error.to_string())?;
+    let body = input.to_string();
+    let (status, response) = tray_http(Method::Post, &route, Some(&body))
+        .map_err(|error| action_failed(action, &error))?;
     if (200..300).contains(&status) {
-        return action_result_data(&response);
+        return action_result_data(action, &response);
     }
     log::warn!("action `{action}` failed with HTTP {status}: {response}");
     if status == 409 {
@@ -89,15 +95,20 @@ pub(super) fn run_action(
             .ok()
             .and_then(|result| result.message)
         {
-            return Err(message);
+            return Err(could_not("do that").because(&message).into());
         }
     }
     Err(ACTION_FAILED.to_string())
 }
 
-fn action_result_data(response: &str) -> Result<Option<serde_json::Value>, String> {
-    let result: ActionResult = serde_json::from_str(response)
-        .map_err(|error| format!("action returned invalid JSON: {error}"))?;
+fn action_failed(action: &str, error: &dyn std::fmt::Display) -> String {
+    log::warn!("action `{action}` failed: {error:#}");
+    ACTION_FAILED.to_string()
+}
+
+fn action_result_data(action: &str, response: &str) -> Result<Option<serde_json::Value>, String> {
+    let result: ActionResult =
+        serde_json::from_str(response).map_err(|error| action_failed(action, &error))?;
     Ok(result.data)
 }
 
@@ -148,6 +159,11 @@ fn over_stored_file(
     serde_json::Value::Object(stored)
 }
 
+fn save_failed(base: &str, error: &dyn std::fmt::Display) -> String {
+    log::error!("[{base}] settings save failed: {error:#}");
+    could_not("save the settings").to_string()
+}
+
 pub(super) fn save_values(
     base: &str,
     path: Option<&Path>,
@@ -157,8 +173,7 @@ pub(super) fn save_values(
     let body = match serde_json::to_string(changed) {
         Ok(body) => body,
         Err(error) => {
-            log::error!("[{base}] settings serialize failed: {error:#}");
-            return Err(format!("settings serialize failed: {error:#}"));
+            return Err(save_failed(base, &error));
         }
     };
     let tray_error = match tray_http(Method::Put, &api_routes::config_route(base), Some(&body)) {
@@ -174,13 +189,9 @@ pub(super) fn save_values(
                 "SETTINGS_PERSIST",
                 "panel={base} transport=tray outcome=rejected status={status}"
             );
-            log::error!(
-                "[{base}] settings save rejected by tray ({status}): {}",
-                payload.trim()
-            );
-            return Err(format!(
-                "settings save rejected by tray ({status}): {}",
-                payload.trim()
+            return Err(save_failed(
+                base,
+                &format!("rejected by tray ({status}): {}", payload.trim()),
             ));
         }
         Err(error) => {
@@ -193,15 +204,12 @@ pub(super) fn save_values(
         }
     };
     let Some(path) = path else {
-        return Err(format!(
-            "tray unreachable, no local path to save: {tray_error:#}"
-        ));
+        return Err(save_failed(base, &tray_error));
     };
     let file_body = match serde_json::to_string(&over_stored_file(path, changed, all)) {
         Ok(body) => body,
         Err(error) => {
-            log::error!("[{base}] settings serialize failed: {error:#}");
-            return Err(format!("settings serialize failed: {error:#}"));
+            return Err(save_failed(base, &error));
         }
     };
     let written = path
@@ -213,8 +221,7 @@ pub(super) fn save_values(
             "SETTINGS_PERSIST",
             "panel={base} transport=file outcome=failed"
         );
-        log::error!("[{base}] settings save failed: {error:#}");
-        return Err(format!("settings save failed: {error:#}"));
+        return Err(save_failed(base, &error));
     }
     qol_runtime::probe!(
         "SETTINGS_PERSIST",
@@ -287,14 +294,16 @@ mod tests {
             ),
         ];
         for (response, expected) in cases {
-            assert_eq!(action_result_data(response).unwrap(), expected);
+            assert_eq!(action_result_data("dark", response).unwrap(), expected);
         }
     }
 
     #[test]
     fn action_result_rejects_invalid_json() {
-        let error = action_result_data("not json").unwrap_err();
-        assert!(error.starts_with("action returned invalid JSON:"));
+        assert_eq!(
+            action_result_data("dark", "not json").unwrap_err(),
+            super::ACTION_FAILED
+        );
     }
 
     static DIR_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -359,10 +368,7 @@ mod tests {
                 &serde_json::json!({}),
             )
             .unwrap_err();
-            assert!(
-                error.starts_with("tray unreachable, no local path to save:"),
-                "unexpected error: {error}"
-            );
+            assert_eq!(error, "Could not save the settings. Try again.");
         });
     }
 
@@ -377,10 +383,7 @@ mod tests {
                 &serde_json::json!({}),
             )
             .unwrap_err();
-            assert!(
-                error.starts_with("settings save failed:"),
-                "unexpected error: {error}"
-            );
+            assert_eq!(error, "Could not save the settings. Try again.");
             let _ = std::fs::remove_dir_all(&dir);
         });
     }

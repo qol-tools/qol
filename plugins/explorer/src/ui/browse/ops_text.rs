@@ -983,9 +983,9 @@ pub(super) fn done_detail(outcome: &Outcome) -> String {
         text.push_str(outcome.kept);
     }
     if outcome.failures > 0 {
-        let word = past(outcome.verb);
         text.push_str(&format!(
-            " {} could not be {word}.",
+            " Could not {} {}.",
+            verb_noun(outcome.verb),
             qol_gpui::plural(outcome.failures, "item", "items")
         ));
     }

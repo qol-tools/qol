@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Context, Result};
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 use qol_sync::{Condvar, Mutex};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -215,10 +216,7 @@ fn prepare_screenshot_rect(selected: Rect) -> Result<Rect> {
     };
     let rect = geometry::prepare_screenshot_rect(selected, &monitors, fallback_bounds);
     if rect.w <= 0 || rect.h <= 0 {
-        send_notification(
-            "Screenshot failed",
-            &format!("Invalid area: {}x{}", rect.w, rect.h),
-        );
+        send_failure(&could_not("take the screenshot").because("Select a larger area"));
         return Err(anyhow!("invalid screenshot area {}x{}", rect.w, rect.h));
     }
 

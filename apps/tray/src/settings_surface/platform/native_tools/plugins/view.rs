@@ -24,6 +24,8 @@ use qol_gpui::settings_panel::{
 };
 use qol_gpui::text_edit::{self, TextField, TextPress};
 
+use qol_runtime::{could_not, CouldNot};
+
 use super::data;
 use super::keys::{Command, Moment, KEYS};
 use super::model::{self, Enter, Level, NewInstalls, Row, RowAction, RowKind, Snapshot, Visit};
@@ -188,7 +190,7 @@ impl PluginsView {
                     }
                     view.settle(&action, result.is_ok());
                     if let Err(error) = result {
-                        view.fail(format!("{error:#}"), cx);
+                        view.fail(could_not(action.attempt()).caused_by(&error), cx);
                     }
                     cx.notify();
                 });
@@ -210,8 +212,8 @@ impl PluginsView {
         }
     }
 
-    fn fail(&self, message: String, cx: &mut Context<Self>) {
-        (self.notify)(CustomPanelNoticeTone::Failure, message, cx);
+    fn fail(&self, failure: CouldNot, cx: &mut Context<Self>) {
+        (self.notify)(CustomPanelNoticeTone::Failure, failure.into(), cx);
     }
 
     fn activate(&mut self, cx: &mut Context<Self>) {

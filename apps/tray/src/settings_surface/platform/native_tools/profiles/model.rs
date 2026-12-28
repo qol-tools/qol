@@ -463,7 +463,7 @@ fn status_row(sync: &SyncStatus, syncing: bool, now: i64) -> Row {
     }
     match sync.health {
         Health::Error => Row::new(
-            "Sync failed",
+            "Could not sync",
             sync.last_error
                 .clone()
                 .unwrap_or_else(|| "The last sync stopped with an error".to_string()),
@@ -1068,7 +1068,7 @@ mod tests {
         snapshot.sync.health = Health::Error;
         snapshot.sync.last_error = Some("GitHub refused the push".to_string());
         let rows = main_rows(&page(&snapshot));
-        assert_eq!(rows[3].label, "Sync failed");
+        assert_eq!(rows[3].label, "Could not sync");
         assert_eq!(rows[3].dot, Some(Dot::Danger));
         assert_eq!(rows[3].action, Some(Action::Sync));
         snapshot.sync.health = Health::Attention;

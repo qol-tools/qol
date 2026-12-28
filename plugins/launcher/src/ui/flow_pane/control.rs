@@ -1,6 +1,7 @@
 use gpui::{AppContext as _, AsyncApp, ClipboardItem, Context, WeakEntity, Window};
 use qol_config::contract::RowActionSpec;
 use qol_plugin_api::launcher_flows::FlowEnter;
+use qol_runtime::could_not;
 
 use super::super::trace;
 use super::super::LauncherView;
@@ -94,8 +95,8 @@ impl LauncherView {
             return;
         };
         let finished = finishes_flow(action);
-        if let Err(message) = crate::app::host::run_row_action(&flow.entry, action, row) {
-            self.state.set_launch_error(message);
+        if let Err(failure) = crate::app::host::run_row_action(&flow.entry, action, row) {
+            self.state.set_launch_error(failure);
             cx.notify();
             return;
         }
@@ -134,17 +135,19 @@ impl LauncherView {
                 Ok(())
             }
             (None, Some(action)) => crate::app::host::run_row_action(&flow.entry, action, row),
-            (None, None) if row.spec.masked => Err(format!(
-                "{} declares no copy row action for a hidden row",
-                flow.entry.title
-            )),
+            (None, None) if row.spec.masked => {
+                Err(could_not("copy the hidden text").logged(format!(
+                    "{} declares no copy row action for a hidden row",
+                    flow.entry.title
+                )))
+            }
             (None, None) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(row.title.clone()));
                 Ok(())
             }
         };
-        if let Err(message) = copied {
-            self.state.set_launch_error(message);
+        if let Err(failure) = copied {
+            self.state.set_launch_error(failure);
             cx.notify();
             return;
         }
@@ -164,8 +167,8 @@ impl LauncherView {
             return;
         };
         let action = enter_action(&flow.entry, id);
-        if let Err(message) = crate::app::host::run_row_action(&flow.entry, &action, row) {
-            self.state.set_launch_error(message);
+        if let Err(failure) = crate::app::host::run_row_action(&flow.entry, &action, row) {
+            self.state.set_launch_error(failure);
             cx.notify();
             return;
         }

@@ -5,6 +5,7 @@ use crate::flow::{FlowEntry, FlowRow, FlowVerdict};
 use qol_gpui::list_keys::ListStep;
 use qol_gpui::text_edit::{TextField, TextPress};
 use qol_plugin_api::launcher_flows::{Badge, FlowDetail, FlowPanel};
+use qol_runtime::CouldNot;
 use std::time::{Duration, Instant};
 
 const NAV_FAST_WINDOW: Duration = Duration::from_millis(95);
@@ -351,8 +352,8 @@ impl LauncherState {
         self.fuzziness != before
     }
 
-    pub fn set_launch_error(&mut self, error: String) {
-        self.launch_error = Some(error);
+    pub fn set_launch_error(&mut self, failure: CouldNot) {
+        self.launch_error = Some(failure.into());
     }
 
     pub fn clear_launch_error(&mut self) {
@@ -662,7 +663,7 @@ mod tests {
     fn enter_flow_clears_query_and_exit_flow_clears_session() {
         let mut state = LauncherState::new();
         state.query = TextField::with_text("leftover");
-        state.set_launch_error("stale".to_string());
+        state.set_launch_error(qol_runtime::could_not("open the file"));
 
         state.enter_flow(flow_entry("qol memory"));
         assert!(state.flow.is_some());

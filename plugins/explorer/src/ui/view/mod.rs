@@ -1303,9 +1303,8 @@ fn rail_width(window_width: f32) -> f32 {
 fn save_settings_keys(keys: &serde_json::Value) -> Result<(), String> {
     let id = qol_config::plugin_id_from_env(PLUGIN_ID);
     qol_plugin_api::host_exec::save_plugin_config_keys(&id, keys).map_err(|error| {
-        let error = error.to_string();
         log::warn!("[explorer] settings were not saved: {error}");
-        error
+        error.to_string()
     })
 }
 

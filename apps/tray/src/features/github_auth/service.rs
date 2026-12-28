@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Result};
+use qol_runtime::{could_not, Refusal};
 use qol_sync::Mutex;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -116,7 +117,7 @@ impl GitHubAuthService {
                 return GitHubAuthSessionResponse {
                     state: GitHubAuthSessionState::Failed,
                     login: None,
-                    error: Some("GitHub auth session was not found".to_string()),
+                    error: Some(could_not("sign in to GitHub").into()),
                 };
             };
             if !matches!(session.status, AuthSessionStatus::Pending) {
@@ -139,7 +140,7 @@ impl GitHubAuthService {
                         error: None,
                     },
                     Err(error) => {
-                        let message = error.to_string();
+                        let message = sign_in_failed(&error);
                         self.mark_failed(session_id, &message);
                         GitHubAuthSessionResponse {
                             state: GitHubAuthSessionState::Failed,
@@ -149,7 +150,8 @@ impl GitHubAuthService {
                     }
                 }
             }
-            DeviceFlowResult::Failed(message) => {
+            DeviceFlowResult::Failed(error) => {
+                let message = sign_in_failed(&error);
                 self.mark_failed(session_id, &message);
                 GitHubAuthSessionResponse {
                     state: GitHubAuthSessionState::Failed,
@@ -185,24 +187,26 @@ impl GitHubAuthService {
             .await
         {
             Ok(response) => response,
-            Err(error) => return DeviceFlowResult::Failed(error.to_string()),
+            Err(error) => return DeviceFlowResult::Failed(error.into()),
         };
 
         let body: TokenResponse = match response.json().await {
             Ok(body) => body,
-            Err(error) => return DeviceFlowResult::Failed(error.to_string()),
+            Err(error) => return DeviceFlowResult::Failed(error.into()),
         };
 
         if let Some(error) = &body.error {
             return match error.as_str() {
                 "authorization_pending" | "slow_down" => DeviceFlowResult::Pending,
                 "expired_token" => {
-                    DeviceFlowResult::Failed("GitHub authorization expired".to_string())
+                    DeviceFlowResult::Failed(Refusal::new("The code expired. Try again.").into())
                 }
                 "access_denied" => {
-                    DeviceFlowResult::Failed("GitHub authorization was denied".to_string())
+                    DeviceFlowResult::Failed(Refusal::new("GitHub says you declined it.").into())
                 }
-                _ => DeviceFlowResult::Failed(format!("GitHub authorization failed: {error}")),
+                _ => DeviceFlowResult::Failed(anyhow::anyhow!(
+                    "GitHub authorization failed: {error}"
+                )),
             };
         }
 
@@ -211,7 +215,9 @@ impl GitHubAuthService {
                 access_token,
                 scopes: parse_scopes(body.scope.as_deref()),
             }),
-            None => DeviceFlowResult::Failed("GitHub did not return an access token".to_string()),
+            None => {
+                DeviceFlowResult::Failed(anyhow::anyhow!("GitHub did not return an access token"))
+            }
         }
     }
 
@@ -272,10 +278,14 @@ impl GitHubAuthService {
     }
 }
 
+fn sign_in_failed(error: &anyhow::Error) -> String {
+    could_not("sign in to GitHub").caused_by(error).into()
+}
+
 enum DeviceFlowResult {
     Pending,
     Authorized(OAuthAccessToken),
-    Failed(String),
+    Failed(anyhow::Error),
 }
 
 #[derive(Debug, Clone)]

@@ -38,7 +38,14 @@ pub(super) fn render(view: &ExplorerView, cx: &mut Context<ExplorerView>) -> imp
     let listing = view.browser.listing();
     let loading = *listing.state() == ListingState::Loading;
     let body = match listing.state() {
-        ListingState::Failed(error) => kit.empty(error.to_string(), None).into_any_element(),
+        ListingState::Failed(error) => {
+            let failure = error.failure();
+            kit.empty(
+                failure.title().to_string(),
+                Some(failure.detail().to_string().into()),
+            )
+            .into_any_element()
+        }
         ListingState::Done if listing.shows_empty(view.browser.shows_hidden()) => {
             kit.empty("This folder is empty", None).into_any_element()
         }

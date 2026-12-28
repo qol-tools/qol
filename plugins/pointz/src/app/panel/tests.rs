@@ -154,7 +154,9 @@ fn the_switch_turns_pointzerver_off_and_on() {
     let reply = press(&broken, &mut memory, "main", "server", &[], Some(true));
     assert_eq!(
         reply.notice,
-        Some(Notice::Failure("PointZerver could not start".into()))
+        Some(Notice::Failure(
+            "Could not start PointZerver. Try again.".into()
+        ))
     );
 }
 
@@ -220,7 +222,7 @@ fn leaving_the_card_stops_pairing_and_a_refused_pairing_says_so() {
     assert_eq!(
         reply.notice,
         Some(Notice::Failure(
-            "PointZerver could not start pairing".into()
+            "Could not start pairing. Try again.".into()
         ))
     );
 }
@@ -253,7 +255,7 @@ fn removing_a_phone_goes_back_with_the_focus_on_its_neighbour() {
     assert_eq!(
         reply.notice,
         Some(Notice::Failure(
-            "PointZerver could not remove Galaxy S24".into()
+            "Could not remove Galaxy S24. Try again.".into()
         ))
     );
 }

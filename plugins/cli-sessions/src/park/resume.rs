@@ -7,6 +7,7 @@ use std::path::Path;
 
 use qol_agent_launch::account::LaneExecCommand;
 use qol_agent_launch::cap::SpawnCapConfig;
+use qol_runtime::Refusal;
 use qol_sessions_engine::resume::{resume_launch, ResumePoint};
 use qol_terminal_sessions::cli::{CliLaunchProgram, CliSessionInterpreter, CliToolId};
 use qol_terminal_sessions::park::ParkRecord;
@@ -43,7 +44,10 @@ pub fn resume(
     };
     let cwd = PathBuf::from(&record.cwd);
     if !cwd.is_dir() {
-        bail!("the parked directory `{}` no longer exists", record.cwd);
+        bail!(Refusal::new(format!(
+            "its folder {} no longer exists",
+            record.cwd
+        )));
     }
     let held = terminals
         .snapshot()
@@ -54,10 +58,7 @@ pub fn resume(
             facts.spawn_identity.as_ref().map(|tagged| &tagged.key) == Some(&identity.key)
         });
     if held {
-        bail!(
-            "`{}` is already held by a live session; continue there",
-            identity.key
-        );
+        bail!(Refusal::new("this session is already open"));
     }
     let request = SpawnRequest {
         identity,

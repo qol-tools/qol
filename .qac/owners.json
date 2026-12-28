@@ -356,7 +356,7 @@
     "use": "qol_gpui::settings_panel::failure::{LOAD_FAILED, ACTION_FAILED}, shown through CustomPanelContext::notify; a page never words a failure of its own",
     "scope": "production",
     "const_texts": true,
-    "prefixes": ["Not sure it worked", "That did not work", "Could not load this page"]
+    "prefixes": ["Not sure it worked", "Could not do that", "Could not load this page"]
   },
   "page notices": {
     "owner": "libs/gpui/src/settings_panel/",

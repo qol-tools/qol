@@ -22,7 +22,7 @@ static UPDATED_FROM: OnceLock<String> = OnceLock::new();
 pub(crate) const CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60 * 60);
 const OFFLINE_RETRY: Duration = Duration::from_secs(60);
 pub(crate) const UPDATE_ALREADY_RUNNING: &str = "An update is already running";
-pub(crate) const UPDATE_FAILED: &str = "The update could not be installed";
+pub(crate) const UPDATE_FAILED: &str = "Could not install the update";
 const UPDATE_UNFINISHED: &str =
     "The update takes unusually long and may still finish; your current version keeps running";
 
@@ -567,12 +567,12 @@ mod tests {
             (
                 "index unavailable",
                 Err(anyhow::anyhow!("offline")),
-                Err("The update could not be installed"),
+                Err("Could not install the update"),
             ),
             (
                 "index signature refused",
                 Err(anyhow::anyhow!("the index signature does not verify")),
-                Err("The update could not be installed"),
+                Err("Could not install the update"),
             ),
         ];
         for (case, indexed, expected) in cases {
@@ -861,7 +861,7 @@ mod tests {
             ),
             (
                 "Failed to replace /usr/bin/qol-tray",
-                "The update could not be installed",
+                "Could not install the update",
             ),
         ];
         for (text, expected) in cases {

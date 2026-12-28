@@ -1,6 +1,8 @@
 use std::time::Duration;
 
+use qol_gpui::HintLabel;
 use qol_plugin_api::launcher_flows::{FlowDetail, FlowEntry, FlowPanel};
+use qol_runtime::{could_not, CouldNot};
 
 use crate::flow::{
     parse_preview_rows, parse_rows, parse_status, parse_verdict, render_action_input, FlowFetch,
@@ -64,13 +66,16 @@ pub fn run_row_action(
     entry: &FlowEntry,
     action: &qol_config::contract::RowActionSpec,
     row: &FlowRow,
-) -> Result<(), String> {
+) -> Result<(), CouldNot> {
     let body = render_action_input(action, row).to_string();
     let route = qol_conventions::api_routes::plugin_action(&entry.plugin_id, &action.action);
-    let (status, response) = qol_plugin_api::host_exec::post_to_daemon(&route, &body)
-        .map_err(|error| error.to_string())?;
-    if !(200..300).contains(&status) {
-        return Err(format!("host {status}: {response}"));
+    let failure = could_not(match &action.label {
+        Some(label) => HintLabel::from_plugin(label).text().to_string(),
+        None => format!("run {} in {}", action.action, entry.title),
+    });
+    match qol_plugin_api::host_exec::post_to_daemon(&route, &body) {
+        Ok((200..300, _)) => Ok(()),
+        Ok((status, response)) => Err(failure.logged(format!("host {status}: {response}"))),
+        Err(error) => Err(failure.logged(error)),
     }
-    Ok(())
 }

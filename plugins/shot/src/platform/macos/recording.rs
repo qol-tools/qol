@@ -19,7 +19,8 @@ use super::system::{
     capture_work_dir, ensure_capture_work_dir, move_file, open_path, output_format_label,
     path_extension_is, paths_match, signal_process, wait_for_process_exit,
 };
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 
 #[derive(Debug, Clone)]
 struct DisplayCaptureSegment {
@@ -609,9 +610,10 @@ fn finalization_fallback(
     );
     let native_file = fallback_recording_file(session, capture_file);
     let reveal_file = relocate_fallback_recording(&native_file, output_file);
-    send_notification(
-        "Recording conversion failed",
-        &format!("Saved native recording instead. {}", error),
+    send_failure(
+        &could_not("convert the recording")
+            .caused_by(&error)
+            .because("Saved the unconverted recording instead"),
     );
     reveal_file
 }

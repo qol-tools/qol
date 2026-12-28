@@ -246,7 +246,7 @@ fn permission_additions_preserve_unavailable_grants_and_freeze_the_displayed_aut
         assert_eq!(
             presented
                 .iter()
-                .any(|row| row.label == "Permissions could not be loaded"),
+                .any(|row| row.label == "Could not load the permissions"),
             catalog.is_none()
         );
         assert_eq!(

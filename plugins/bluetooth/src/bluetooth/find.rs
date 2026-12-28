@@ -147,7 +147,7 @@ fn nearby_item(
         (action.status.clone(), "accent", kind_line)
     } else if failed {
         (
-            "Couldn't pair".to_string(),
+            "Could not pair".to_string(),
             "danger",
             format!("Put {} in pairing mode, then try again", device.alias),
         )
@@ -559,7 +559,7 @@ mod tests {
             (
                 &lift,
                 Some(&refused),
-                "Couldn't pair",
+                "Could not pair",
                 "Put LIFT in pairing mode, then try again",
                 false,
                 true,

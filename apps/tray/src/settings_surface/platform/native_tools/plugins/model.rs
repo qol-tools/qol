@@ -64,6 +64,18 @@ pub(super) enum RowAction {
     RemoveSource(String),
 }
 
+impl RowAction {
+    pub(super) fn attempt(&self) -> String {
+        match self {
+            Self::Install(id) => format!("install {id}"),
+            Self::Cancel(id) => format!("cancel the install of {id}"),
+            Self::Remove(id) => format!("remove {id}"),
+            Self::AddSource(repo) => format!("add {repo}"),
+            Self::RemoveSource(repo) => format!("remove {repo}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Enter {
     OpenSources,
@@ -335,7 +347,7 @@ fn installed_row(plugin: &CatalogPlugin, visit: &Visit<'_>) -> Row {
         .affordance(Word::REMOVE)
         .delete(RowAction::Remove(id), Word::REMOVE),
         PluginState::Failed => Row::item(&plugin.name, plugin.error.clone())
-            .value("Install failed", SettingsValueTone::Danger)
+            .value("Could not install", SettingsValueTone::Danger)
             .affordance(Word::RETRY)
             .enter(Enter::Run(RowAction::Install(id)), Word::RETRY),
         PluginState::Installed | PluginState::NotInstalled => {
@@ -566,7 +578,7 @@ mod tests {
             ),
             (
                 "Controllers",
-                "Install failed",
+                "Could not install",
                 SettingsValueTone::Danger,
                 false,
                 Some(Word::RETRY),

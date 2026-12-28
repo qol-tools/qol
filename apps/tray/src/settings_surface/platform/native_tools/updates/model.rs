@@ -93,6 +93,21 @@ pub(super) enum RowAction {
     KeepTray,
 }
 
+impl RowAction {
+    pub(super) fn attempt(&self) -> String {
+        match self {
+            Self::Check => "check for updates".to_string(),
+            Self::Update(_) | Self::UpdateAll => "update".to_string(),
+            Self::StopUpdates => "stop the updates".to_string(),
+            Self::TryPullRequest(number) | Self::TryWithTray(number) => {
+                format!("get pull request #{number}")
+            }
+            Self::EndTry => "put the installed version back".to_string(),
+            Self::KeepTray => "keep the installed version".to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SummaryDot {
     Danger,
@@ -278,7 +293,7 @@ fn active_row(plugin: &UpdateTarget) -> TargetRow {
             row.spinner = true;
         }
         TargetState::Failed => {
-            row.value = "Update failed".to_string();
+            row.value = "Could not update".to_string();
             row.tone = ValueTone::Danger;
             row.description = plugin.error.clone();
             row.action = Some(RowAction::Update(plugin.id.clone()));
@@ -377,7 +392,7 @@ fn version_row(host: &UpdateTarget) -> TargetRow {
             row.spinner = true;
         }
         TargetState::Failed => {
-            row.value = "Update failed".to_string();
+            row.value = "Could not update".to_string();
             row.tone = ValueTone::Danger;
             row.description = host.error.clone();
             row.action = Some(RowAction::Update(host.id.clone()));
@@ -506,7 +521,7 @@ pub(super) fn summary(snapshot: &UpdatesSnapshot) -> Summary {
         return Summary {
             dot: Some(SummaryDot::Warning),
             busy: false,
-            label: "Couldn't check for updates".to_string(),
+            label: "Could not check for updates".to_string(),
             description: format!("{error}."),
             action: check_action(snapshot),
             action_label: Some(check_label(snapshot)),
@@ -1155,7 +1170,7 @@ mod tests {
             target("lights", "Lights", TargetState::Queued),
         ]);
         let rows = plugin_card_rows(&snapshot, &BTreeSet::new());
-        assert_eq!(rows[0].value, "Update failed");
+        assert_eq!(rows[0].value, "Could not update");
         assert_eq!(rows[0].action, Some(RowAction::Update("bt".into())));
         assert_eq!(rows[0].action_label, Some(Word::RETRY));
         assert_eq!(rows[1].value, "1.0.0 \u{2192} 1.1.0");
@@ -1202,7 +1217,7 @@ mod tests {
         offline.check_error = Some("No connection to GitHub".to_string());
         let failed = summary(&offline);
         assert_eq!(failed.dot, Some(SummaryDot::Warning));
-        assert_eq!(failed.label, "Couldn't check for updates");
+        assert_eq!(failed.label, "Could not check for updates");
         assert_eq!(failed.description, "No connection to GitHub.");
         assert_eq!(failed.action, Some(RowAction::Check));
         assert_eq!(failed.action_label, Some(Word::RETRY));
@@ -1344,7 +1359,7 @@ mod tests {
         assert_eq!(one_waiting.action_label, Some(Word::UPDATE_ALL));
 
         let offline = UpdatesSnapshot {
-            check_error: Some("Couldn't reach GitHub".to_string()),
+            check_error: Some("No connection to GitHub".to_string()),
             ..waiting.clone()
         };
         assert_eq!(summary(&offline).action_label, Some(Word::UPDATE_ALL));
@@ -1399,7 +1414,7 @@ mod tests {
         let mut failed = target("qol-tray", "qol-tray", TargetState::Failed);
         failed.error = Some("The download stopped".to_string());
         let failed = host_row(&failed, None);
-        assert_eq!(failed.value, "Update failed");
+        assert_eq!(failed.value, "Could not update");
         assert_eq!(failed.tone, ValueTone::Danger);
         assert_eq!(failed.description.as_deref(), Some("The download stopped"));
         assert_eq!(failed.action_label, Some(Word::RETRY));
@@ -1441,7 +1456,7 @@ mod tests {
         disabled.last_checked_secs = None;
         disabled.check_error = Some("No connection to GitHub".to_string());
         let row = summary(&disabled);
-        assert_eq!(row.label, "Couldn't check for updates");
+        assert_eq!(row.label, "Could not check for updates");
         assert_eq!(row.action, Some(RowAction::Check));
         assert_eq!(row.action_label, Some(Word::RETRY));
         let check = check_row(&disabled);
@@ -1473,7 +1488,7 @@ mod tests {
         assert_eq!(row.action, Some(RowAction::Check));
 
         let failed = UpdatesSnapshot {
-            check_error: Some("Couldn't reach GitHub".to_string()),
+            check_error: Some("No connection to GitHub".to_string()),
             last_success_secs: Some(3 * 86_400),
             ..snapshot(
                 target("qol-tray", "qol-tray", TargetState::Unchecked),
@@ -1481,8 +1496,8 @@ mod tests {
             )
         };
         let row = summary(&failed);
-        assert_eq!(row.label, "Couldn't check for updates");
-        assert_eq!(row.description, "Couldn't reach GitHub.");
+        assert_eq!(row.label, "Could not check for updates");
+        assert_eq!(row.description, "No connection to GitHub.");
         let check = check_row(&failed);
         assert_eq!(check.value, "2 min ago");
         assert_eq!(check.description, Some("Last good check 3 days ago".into()));

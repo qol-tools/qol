@@ -1,6 +1,6 @@
 use qol_gpui::Icon;
 use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -14,7 +14,8 @@ use qol_gpui::monitor::{ActiveMonitor, MonitorTracker};
 use qol_gpui::picture::fit::fit_within;
 use qol_gpui::surface::{window_keys, OpenedSurface, Surface, SurfaceDismisser, WindowMemory};
 use qol_gpui::text_edit::{self, TextField, TextPress};
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::{send_failure, send_notification};
+use qol_runtime::could_not;
 
 use crate::capture::actions::ShotAction;
 use crate::capture::annotation::{
@@ -591,7 +592,6 @@ pub(crate) fn load(
     })
 }
 
-const OPEN_FAILED_TOAST: &str = "Could not open screenshot editor";
 const EDITOR_BUSY_TOAST: &str = "Finish or close the current edit first";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -622,7 +622,7 @@ pub(crate) async fn open_from(
         .await;
     let document = match loaded {
         Ok(document) => document,
-        Err(error) => return report_open_failure("load-error", &path, error),
+        Err(error) => return report_open_failure("load-error", error),
     };
     match cx.update(|cx| open(document, &tracker, fallback_monitor, cx)) {
         Ok(Ok(EditorOpen::Opened)) => true,
@@ -631,15 +631,14 @@ pub(crate) async fn open_from(
             send_notification(EDITOR_BUSY_TOAST, &path.display().to_string());
             false
         }
-        Ok(Err(error)) => report_open_failure("window-error", &path, error),
-        Err(error) => report_open_failure("app-gone", &path, error),
+        Ok(Err(error)) => report_open_failure("window-error", error),
+        Err(error) => report_open_failure("app-gone", error),
     }
 }
 
-fn report_open_failure(result: &str, path: &Path, error: anyhow::Error) -> bool {
+fn report_open_failure(result: &str, error: anyhow::Error) -> bool {
     qol_runtime::probe!("SHOT_EDIT", "phase=open result={result}");
-    log::warn!("screenshot editor open failed: {error:#}");
-    send_notification(OPEN_FAILED_TOAST, &path.display().to_string());
+    send_failure(&could_not("open the screenshot editor").caused_by(&error));
     false
 }
 

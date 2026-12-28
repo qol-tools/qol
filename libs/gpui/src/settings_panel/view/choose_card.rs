@@ -12,6 +12,7 @@ use super::super::rows::{
 use super::super::{CustomHints, SettingsDestination};
 use super::{Level, LevelHeader, SettingsPanelView};
 use crate::pictures::PictureContext;
+use qol_runtime::could_not;
 
 const LABEL_DETAIL_SEPARATOR: &str = " \u{00b7} ";
 
@@ -323,7 +324,7 @@ impl SettingsPanelView {
         let destination = match SettingsDestination::new(label.as_str()) {
             Ok(destination) => destination,
             Err(error) => {
-                self.save_error = Some(format!("{error}"));
+                self.save_error = Some(could_not("open this setting").logged(error).into());
                 return;
             }
         };

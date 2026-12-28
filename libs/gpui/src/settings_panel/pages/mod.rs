@@ -14,6 +14,7 @@ use qol_config::contract::PagesSpec;
 use qol_config::pages::{
     Control, Enter, Go, Notice, Page, Pages, Press, PressReply, Row, Stack, Tone,
 };
+use qol_runtime::could_not;
 
 use crate::deck;
 use crate::kit::kit;
@@ -229,7 +230,9 @@ impl PagesView {
         } else if self.failure.is_none() {
             (self.notify)(
                 CustomPanelNoticeTone::Failure,
-                "That page went away before it opened".to_string(),
+                could_not("open that page")
+                    .because("it went away before it opened")
+                    .into(),
                 cx,
             );
         }
@@ -316,10 +319,9 @@ impl PagesView {
     ) {
         let reply = result.and_then(|value| match value {
             Some(value) => serde_json::from_value::<PressReply>(value).map_err(|error| {
-                format!(
-                    "{} answered in a way qol cannot read: {error}",
-                    self.heading
-                )
+                could_not(format!("read the answer from {}", self.heading))
+                    .logged(error)
+                    .into()
             }),
             None => Ok(PressReply::default()),
         });
@@ -962,14 +964,17 @@ impl PagesView {
     }
 }
 
+fn unreadable(problem: impl std::fmt::Display) -> String {
+    could_not("show this plugin's settings")
+        .logged(problem)
+        .because("the plugin sent pages qol does not understand")
+        .into()
+}
+
 fn read_pages(value: serde_json::Value) -> Result<Pages, String> {
-    let pages: Pages = serde_json::from_value(value)
-        .map_err(|error| format!("the plugin sent pages qol cannot read: {error}"))?;
+    let pages: Pages = serde_json::from_value(value).map_err(unreadable)?;
     match pages.problems().into_iter().next() {
-        Some(problem) => {
-            log::warn!("the plugin sent broken pages: {problem}");
-            Err("This plugin's settings could not be shown.".to_string())
-        }
+        Some(problem) => Err(unreadable(problem)),
         None => Ok(pages),
     }
 }

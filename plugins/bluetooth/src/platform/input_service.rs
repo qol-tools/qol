@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use qol_runtime::{could_not, CouldNot};
 
 const JOURNAL_FILE: &str = "disabled-input-services.json";
 const PERIPHERAL_MAJOR_CLASS: u32 = 0x05;
@@ -97,10 +98,10 @@ pub(super) fn restore(
     journal: &Journal,
     paired: impl Fn(&str) -> bool,
     mut enable: impl FnMut(&str) -> Result<()>,
-) -> Vec<String> {
+) -> Vec<CouldNot> {
     let addresses = match journal.addresses() {
         Ok(addresses) => addresses,
-        Err(error) => return vec![format!("{error:#}")],
+        Err(error) => return vec![could_not("turn Bluetooth input back on").caused_by(&error)],
     };
     let mut failures = Vec::new();
     for address in addresses {
@@ -110,9 +111,13 @@ pub(super) fn restore(
         }
         match enable(&address) {
             Ok(()) => forget(journal, &address),
-            Err(error) => failures.push(format!(
-                "qol turned off the input service of {address} and Windows could not turn it back on ({error:#}); tick its keyboard and mouse driver in Devices and Printers"
-            )),
+            Err(error) => failures.push(
+                could_not(format!(
+                    "turn the keyboard and mouse input of {address} back on"
+                ))
+                .caused_by(&error)
+                .because("Tick its keyboard and mouse driver in Devices and Printers."),
+            ),
         }
     }
     failures
@@ -270,8 +275,12 @@ mod tests {
         );
         assert_eq!(*enabled.borrow(), [MOUSE, KEYBOARD]);
         assert_eq!(failures.len(), 1);
-        assert!(failures[0].contains(KEYBOARD), "{}", failures[0]);
-        assert!(failures[0].contains("error 5"), "{}", failures[0]);
+        assert!(failures[0].title().contains(KEYBOARD), "{}", failures[0]);
+        assert!(
+            !failures[0].to_string().contains("error 5"),
+            "{}",
+            failures[0]
+        );
         assert_eq!(journal.addresses().unwrap(), [KEYBOARD]);
     }
 
@@ -292,7 +301,8 @@ mod tests {
         );
         assert_eq!(*enabled.borrow(), [MOUSE]);
         assert_eq!(failures.len(), 1);
-        assert!(failures[0].contains(MOUSE), "{}", failures[0]);
+        assert!(failures[0].title().contains(MOUSE), "{}", failures[0]);
+        assert!(!failures[0].to_string().contains("1168"), "{}", failures[0]);
         assert_eq!(journal.addresses().unwrap(), [MOUSE]);
     }
 
@@ -305,7 +315,7 @@ mod tests {
         let failures = restore(&journal, |_| true, |_| Ok(()));
         assert_eq!(failures.len(), 1);
         assert!(
-            failures[0].contains("not a Bluetooth journal"),
+            !failures[0].to_string().contains("journal"),
             "{}",
             failures[0]
         );

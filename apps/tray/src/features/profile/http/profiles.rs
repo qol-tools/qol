@@ -16,7 +16,7 @@ struct CreateProfileRequest {
 pub(crate) async fn list_profiles() -> Response {
     match tokio::task::spawn_blocking(registry::profile_summaries).await {
         Ok(Ok(profiles)) => Json(profiles).into_response(),
-        Ok(Err(error)) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")).into_response(),
+        Ok(Err(error)) => super::failed_response(&error),
         Err(error) => {
             log::error!("list_profiles join error: {}", error);
             (StatusCode::INTERNAL_SERVER_ERROR, "profile list join error").into_response()
@@ -36,7 +36,7 @@ pub(crate) async fn create_profile(body: Bytes) -> Response {
     .await;
     match created {
         Ok(Ok(profiles)) => Json(profiles).into_response(),
-        Ok(Err(error)) => (StatusCode::BAD_REQUEST, format!("{error:#}")).into_response(),
+        Ok(Err(error)) => super::failed_response(&error),
         Err(error) => {
             log::error!("create_profile join error: {}", error);
             (
@@ -65,7 +65,7 @@ pub(crate) async fn record_choice(body: Bytes) -> Response {
     };
     match recorded {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")).into_response(),
+        Err(error) => super::failed_response(&error),
     }
 }
 
@@ -84,6 +84,6 @@ pub(crate) async fn adopt_profile(
     };
     match state.github_connect.adopt(request.profile.as_deref()) {
         Ok(connect) => Json(connect).into_response(),
-        Err(error) => (StatusCode::BAD_REQUEST, format!("{error:#}")).into_response(),
+        Err(error) => super::failed_response(&error),
     }
 }

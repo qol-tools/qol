@@ -155,7 +155,7 @@ pub(super) fn resolve(conflicts: &[Conflict], picks: &[Side]) -> anyhow::Result<
         SYNC_TIMEOUT,
     )?;
     if let Some(error) = result["status"]["last_error"].as_str() {
-        anyhow::bail!("{error}");
+        return Err(qol_runtime::Refusal::new(error).into());
     }
     match result["status"]["conflict_count"].as_u64() {
         Some(count) if count > 0 => review().map(Some),

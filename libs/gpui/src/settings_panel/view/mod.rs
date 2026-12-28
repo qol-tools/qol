@@ -28,6 +28,7 @@ use std::rc::Rc;
 use futures::StreamExt as _;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use qol_runtime::could_not;
 
 use super::components::{
     floating_card, rail_scrim_layer, settings_band_bar, settings_card, settings_filter_overlay,
@@ -2936,7 +2937,7 @@ impl SettingsPanelView {
         match SettingsDestination::new(label) {
             Ok(destination) => Some(destination),
             Err(error) => {
-                self.save_error = Some(format!("{error}"));
+                self.save_error = Some(could_not("open this setting").logged(error).into());
                 cx.notify();
                 None
             }

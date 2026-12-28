@@ -24,6 +24,8 @@ use qol_gpui::settings_panel::{
 };
 use qol_gpui::surface::SurfaceDismisser;
 
+use qol_runtime::could_not;
+
 use super::data;
 use super::keys::{Command, Moment, Reach, KEYS};
 use super::model::{
@@ -411,7 +413,7 @@ impl UpdatesView {
             }
             TryStep::Failed(message) => {
                 self.updating = None;
-                self.fail(&message, cx);
+                self.fail(message, cx);
             }
             TryStep::Over => self.updating = None,
         }
@@ -580,7 +582,11 @@ impl UpdatesView {
                 let builds = async_cx
                     .background_spawn(async { data::load_builds() })
                     .await
-                    .map_err(|error| format!("{error:#}"));
+                    .map_err(|error| {
+                        could_not("list the pull request builds")
+                            .caused_by(&error)
+                            .into()
+                    });
                 let _ = this.update(&mut async_cx, |view, cx| {
                     if view.transition.step() != step {
                         return;
@@ -589,7 +595,7 @@ impl UpdatesView {
                         return;
                     };
                     if let Err(message) = &builds {
-                        view.fail(message, cx);
+                        view.fail(String::clone(message), cx);
                     }
                     if let Some(loaded) = card.builds_mut() {
                         loaded.builds = Some(builds);
@@ -787,6 +793,7 @@ impl UpdatesView {
                 None => return,
             },
         };
+        let attempt = action.attempt();
         self.pending = true;
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut async_cx = cx.clone();
@@ -806,11 +813,11 @@ impl UpdatesView {
                         });
                     }
                     Err(error) => {
-                        let message = format!("{error:#}");
+                        let failure = could_not(attempt).caused_by(&error);
                         let _ = this.update(&mut async_cx, |view, cx| {
                             view.pending = false;
                             view.stop_trying();
-                            view.fail(&message, cx);
+                            view.fail(failure.into(), cx);
                             cx.notify();
                         });
                     }
@@ -830,8 +837,8 @@ impl UpdatesView {
         }
     }
 
-    fn fail(&self, message: &str, cx: &mut Context<Self>) {
-        (self.notify)(CustomPanelNoticeTone::Failure, message.to_string(), cx);
+    fn fail(&self, message: String, cx: &mut Context<Self>) {
+        (self.notify)(CustomPanelNoticeTone::Failure, message, cx);
     }
 
     fn go_back(&self, window: &mut Window, cx: &mut App) {

@@ -11,6 +11,7 @@ use qol_peers::enrollment::{EnrollmentRejection, ExportedInvitation, OutboundEnr
 use qol_peers::pointz::{PointzDevice, PointzPlugin, PointzTransport};
 use qol_peers::{AuthorityLifetime, AuthorityStatus, PeerId};
 use qol_plugin_api::operations::OperationKey;
+use qol_runtime::could_not;
 
 #[cfg(test)]
 #[path = "model_tests.rs"]
@@ -138,7 +139,7 @@ pub(super) fn rows(
     };
     let Some(authority) = &snapshot.status.authority else {
         let detail = match snapshot.status.lifecycle {
-            Lifecycle::Unavailable { error } => format!("Linking could not start: {error}"),
+            Lifecycle::Unavailable { .. } => String::from(could_not("start linking")),
             _ => "Links this computer to your other devices".into(),
         };
         let row = match snapshot.status.lifecycle {
@@ -536,7 +537,7 @@ fn linked_card(
     }
     if catalog.is_none() {
         rows.push(Row::new(
-            "Permissions could not be loaded",
+            "Could not load the permissions",
             "Refresh to retry. Existing permissions are retained.",
             None,
         ));
@@ -813,7 +814,7 @@ fn failure_detail(error: EnrollmentFailure) -> &'static str {
         EnrollmentFailure::Rejected(EnrollmentRejection::Capacity)
         | EnrollmentFailure::Capacity => "It is busy with other requests. Retry in a moment.",
         EnrollmentFailure::Abandoned => "Cancelled here",
-        _ => "Linking failed. Retry to start again.",
+        _ => "Could not link. Retry to start again.",
     }
 }
 

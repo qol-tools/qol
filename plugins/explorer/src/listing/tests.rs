@@ -233,7 +233,10 @@ fn a_failure_note_marks_control_characters_in_the_folder() {
         folder: PathBuf::from("/tmp/new\nline"),
         reason: FailureReason::Missing,
     };
-    assert_eq!(error.to_string(), "/tmp/new\u{FFFD}line does not exist");
+    assert_eq!(
+        error.to_string(),
+        "Could not open /tmp/new\u{FFFD}line. It does not exist."
+    );
 }
 
 #[test]
@@ -390,19 +393,19 @@ fn errors_say_why_the_folder_cannot_be_read() {
     let cases = [
         (
             FailureReason::Permission,
-            "No permission to read /data/ai/ollama/blobs",
+            "Could not open /data/ai/ollama/blobs. You do not have permission.",
         ),
         (
             FailureReason::Missing,
-            "/data/ai/ollama/blobs does not exist",
+            "Could not open /data/ai/ollama/blobs. It does not exist.",
         ),
         (
             FailureReason::NotAFolder,
-            "/data/ai/ollama/blobs is not a folder",
+            "Could not open /data/ai/ollama/blobs. It is not a folder.",
         ),
         (
             FailureReason::Other("busy".into()),
-            "Could not read /data/ai/ollama/blobs: busy",
+            "Could not open /data/ai/ollama/blobs. Try again.",
         ),
     ];
     for (reason, message) in cases {

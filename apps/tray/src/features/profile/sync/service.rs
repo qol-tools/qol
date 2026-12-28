@@ -9,6 +9,7 @@ use qol_profile_sync::{
     SyncActionResult, SyncBackupEntry, SyncBackupPreview, SyncConnectRequest, SyncIncident,
     SyncIncidentKind, SyncLock, SyncPaths, SyncStateFile, SyncStatus, SyncToggles,
 };
+use qol_runtime::{could_not, Refusal};
 use qol_sync::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -512,7 +513,7 @@ impl SyncService {
         let state = self.snapshot_state();
         let target = load_sync_target().ok().flatten();
         Ok(SyncActionResult {
-            message: format!("Sync failed: {error:#}"),
+            message: could_not("sync").caused_by(&error).into(),
             applied_remote: false,
             status: self.build_status_with(&state, target.as_ref()),
         })
@@ -524,12 +525,13 @@ impl SyncService {
         target: Option<&SyncTarget>,
     ) -> Result<SyncActionResult> {
         let mut state = self.state.lock();
-        state.last_error = Some(format!("{error:#}"));
+        let failure = could_not("sync").caused_by(&error);
+        state.last_error = Some(failure.detail().to_string());
         save_state_file(&sync_paths()?, &state)?;
         let saved = state.clone();
         drop(state);
         Ok(SyncActionResult {
-            message: format!("Sync failed: {error:#}"),
+            message: failure.into(),
             applied_remote: false,
             status: self.build_status_with(&saved, target),
         })
@@ -596,7 +598,7 @@ pub(crate) fn has_github_access() -> bool {
 fn require_github_token() -> Result<String> {
     let token = crate::features::github_auth::oauth_access_token()
         .or_else(crate::credentials::github_bearer_token)
-        .context("GitHub account is not connected")?;
+        .ok_or_else(|| Refusal::new("GitHub account is not connected"))?;
     crate::features::auth::ensure_scope(crate::features::auth::Scope::GitHub(
         crate::features::auth::GitHubScope::Repo,
     ))?;

@@ -389,7 +389,7 @@ impl ViewerView {
             .flex()
             .items_center()
             .justify_center()
-            .child(kit.notice(NoticeTone::Quiet, "This picture could not be opened", None))
+            .child(kit.notice(NoticeTone::Quiet, "Could not open this picture", None))
             .into_any_element()
     }
 

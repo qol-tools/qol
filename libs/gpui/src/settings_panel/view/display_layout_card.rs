@@ -918,7 +918,7 @@ impl SettingsPanelView {
                 primary_body.child(SettingsFeedback::new("This display overlaps another", true));
         }
         if let Some(error) = staged.error() {
-            primary_body = primary_body.child(SettingsFeedback::new(error.to_string(), true));
+            primary_body = primary_body.child(SettingsFeedback::new(error.to_owned(), true));
         }
         let slider = staged.bindings().slider.clone();
         let brightness_ground = RowGround::of(
@@ -1046,7 +1046,7 @@ pub(super) const DISPLAY_LAYOUT_STAGE_ROW: usize = 0;
 pub(super) const DISPLAY_LAYOUT_BRIGHTNESS_ROW: usize = 1;
 pub(super) const DISPLAY_LAYOUT_RESOLUTION_ROW: usize = 2;
 pub(super) const DISPLAY_LAYOUT_PRIMARY_ROW: usize = 3;
-const UNWRITABLE_ARRANGEMENT: &str = "This arrangement cannot be written";
+const UNWRITABLE_ARRANGEMENT: &str = "Could not write this arrangement";
 const RESOLUTION_LABEL: &str = "Resolution and refresh";
 const RESOLUTION_CARD_DESCRIPTION: &str = "Size and refresh for this display.";
 

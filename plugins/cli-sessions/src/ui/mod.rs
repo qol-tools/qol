@@ -450,13 +450,9 @@ fn open_park_async(park: String, cx: &mut Context<SessionsView>) {
     cx.background_spawn(async move {
         match crate::park::open(&park) {
             Ok(outcome) => log::info!("[cli-sessions] {outcome}"),
-            Err(error) => {
-                log::warn!("[cli-sessions] opening park {park} failed: {error:#}");
-                qol_plugin_daemon::notification::send_notification(
-                    "CLI Sessions",
-                    &format!("{error:#}"),
-                );
-            }
+            Err(error) => qol_plugin_daemon::notification::send_failure(
+                &qol_runtime::could_not("open the session").caused_by(&error),
+            ),
         }
     })
     .detach();

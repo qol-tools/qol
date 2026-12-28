@@ -2546,7 +2546,7 @@ when = "can_pair"
             working,
         };
         let pairing = serde_json::json!({ "badge": "Pairing", "action_pending": true });
-        let failed = serde_json::json!({ "badge": "Couldn't pair", "badge_tone": "danger" });
+        let failed = serde_json::json!({ "badge": "Could not pair", "badge_tone": "danger" });
         let paired = serde_json::json!({ "badge": "Paired", "badge_tone": "success" });
         let cases = [
             (
@@ -2568,7 +2568,7 @@ when = "can_pair"
             (
                 failed,
                 false,
-                word("Couldn't pair", SettingsValueTone::Danger, false),
+                word("Could not pair", SettingsValueTone::Danger, false),
             ),
             (
                 paired,

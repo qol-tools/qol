@@ -22,6 +22,7 @@ use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::scrollbar::ScrollSource;
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text_edit::{self, EditKey, TextField, TextFieldElement, TextPress};
+use qol_runtime::{could_not, CouldNot};
 
 pub const WINDOW_TITLE: &str = "Remove App";
 pub const WINDOW_WIDTH: f32 = 460.0;
@@ -66,7 +67,7 @@ pub struct RemoveAppView {
     disposal: Disposal,
     plan: Option<RemovalPlan>,
     outcome: Option<RemovalOutcome>,
-    error: Option<String>,
+    error: Option<CouldNot>,
     guards: Option<Guards>,
     package_index: Option<PackageIndex>,
     sizes: std::collections::HashMap<std::path::PathBuf, u64>,
@@ -294,7 +295,8 @@ impl RemoveAppView {
             }
             Err(error) => {
                 self.outcome = None;
-                self.error = Some(error.to_string());
+                let app = self.plan.as_ref().map_or("the app", |plan| &plan.app.name);
+                self.error = Some(could_not(format!("remove {app}")).caused_by(&error));
             }
         }
         self.mode = Mode::Done;
@@ -776,8 +778,8 @@ impl RemoveAppView {
         let notice = if let Some(error) = &self.error {
             kit.notice(
                 NoticeTone::Invalid,
-                "Removal failed",
-                Some(error.clone().into_any_element()),
+                error.title().to_string(),
+                Some(error.detail().to_string().into_any_element()),
             )
         } else {
             let Some(outcome) = &self.outcome else {

@@ -28,6 +28,8 @@ use qol_gpui::settings_panel::{
 use qol_gpui::surface::SurfaceDismisser;
 use qol_gpui::text_edit::{self, TextField, TextPress};
 
+use qol_runtime::{could_not, CouldNot};
+
 use crate::hotkeys::HotkeyBinding;
 use crate::shortcuts::model::Shortcut;
 
@@ -200,7 +202,7 @@ impl NativeToolsView {
                                 view.open_add();
                             }
                         }
-                        Err(error) => view.fail(&format!("{error:#}"), cx),
+                        Err(error) => view.fail(could_not("load this page").caused_by(&error), cx),
                     }
                     cx.notify();
                 });
@@ -259,8 +261,8 @@ impl NativeToolsView {
         (self.notify)(CustomPanelNoticeTone::Success, message.to_string(), cx);
     }
 
-    fn fail(&self, message: &str, cx: &mut Context<Self>) {
-        (self.notify)(CustomPanelNoticeTone::Failure, message.to_string(), cx);
+    fn fail(&self, failure: CouldNot, cx: &mut Context<Self>) {
+        (self.notify)(CustomPanelNoticeTone::Failure, failure.into(), cx);
     }
 
     fn open_add(&mut self) {
@@ -375,7 +377,10 @@ impl NativeToolsView {
             return;
         };
         if shortcut_is_managed(shortcut) {
-            self.fail("Plugin-managed shortcuts cannot be deleted here", cx);
+            self.fail(
+                could_not("delete the shortcut").because("Its plugin manages it."),
+                cx,
+            );
             return;
         }
         let id = shortcut.id.clone();
@@ -394,7 +399,9 @@ impl NativeToolsView {
                             view.sync_lists();
                             view.report("Shortcut deleted", cx);
                         }
-                        Err(error) => view.fail(&format!("{error:#}"), cx),
+                        Err(error) => {
+                            view.fail(could_not("delete the shortcut").caused_by(&error), cx)
+                        }
                     }
                     cx.notify();
                 });
@@ -430,7 +437,9 @@ impl NativeToolsView {
                             view.sync_lists();
                             view.report("Hotkey deleted", cx);
                         }
-                        Err(error) => view.fail(&format!("{error:#}"), cx),
+                        Err(error) => {
+                            view.fail(could_not("delete the hotkey").caused_by(&error), cx)
+                        }
                     }
                     cx.notify();
                 });
@@ -461,7 +470,9 @@ impl NativeToolsView {
                     view.pending = false;
                     match result {
                         Ok(()) => view.report("Shortcut launched", cx),
-                        Err(error) => view.fail(&format!("{error:#}"), cx),
+                        Err(error) => {
+                            view.fail(could_not("run the shortcut").caused_by(&error), cx)
+                        }
                     }
                     cx.notify();
                 });
@@ -527,7 +538,7 @@ impl NativeToolsView {
                         }
                         Err(error) => {
                             view.question_busy(false);
-                            view.fail(&format!("{error:#}"), cx);
+                            view.fail(could_not("save the shortcut").caused_by(&error), cx);
                         }
                     }
                     cx.notify();
@@ -595,7 +606,7 @@ impl NativeToolsView {
                         }
                         Err(error) => {
                             view.question_busy(false);
-                            view.fail(&format!("{error:#}"), cx);
+                            view.fail(could_not("save the hotkey").caused_by(&error), cx);
                         }
                     }
                     cx.notify();
@@ -640,13 +651,12 @@ impl NativeToolsView {
                         Ok(_) => {
                             draft.recording = false;
                             draft.capture_session = None;
-                            view.fail(crate::hotkeys::capture::RECORDING_UNAVAILABLE, cx);
+                            view.fail(crate::hotkeys::capture::recording_unavailable(), cx);
                         }
                         Err(error) => {
                             draft.recording = false;
                             draft.capture_session = None;
-                            let message = format!("{error:#}");
-                            view.fail(&message, cx);
+                            view.fail(could_not("record the key").caused_by(&error), cx);
                         }
                     }
                     cx.notify();

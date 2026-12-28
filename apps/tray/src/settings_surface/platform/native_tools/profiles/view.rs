@@ -27,6 +27,8 @@ use qol_gpui::settings_panel::{
 };
 use qol_gpui::text_edit::{self, TextField, TextPress};
 
+use qol_runtime::could_not;
+
 use super::data::{self, Backup, GitHubConnect, Review, Side, Snapshot};
 use super::keys::{Command, Moment, KEYS};
 use super::model::{self, Action, ChoiceAnswer, Dot, Level, Page, Row, Value};
@@ -223,6 +225,7 @@ impl ProfilesView {
 
     fn run<T: Send + 'static>(
         &mut self,
+        attempt: &'static str,
         work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
         done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
@@ -244,9 +247,11 @@ impl ProfilesView {
                     }
                     match result {
                         Ok(value) => done(view, value, cx),
-                        Err(error) => {
-                            view.tell(CustomPanelNoticeTone::Failure, format!("{error:#}"), cx)
-                        }
+                        Err(error) => view.tell(
+                            CustomPanelNoticeTone::Failure,
+                            could_not(attempt).caused_by(&error).into(),
+                            cx,
+                        ),
                     }
                     cx.notify();
                 });
@@ -316,6 +321,7 @@ impl ProfilesView {
         match action {
             Action::OpenProfiles => self.open_profiles(),
             Action::Use(name) if self.choosing() => self.run(
+                "use this profile",
                 move || data::adopt(Some(&name)),
                 |view, (), cx| {
                     view.leave(cx);
@@ -324,11 +330,17 @@ impl ProfilesView {
                 },
                 cx,
             ),
-            Action::InstallPlugins => self.run(|| data::adopt(None), |_, (), _| {}, cx),
+            Action::InstallPlugins => self.run(
+                "install the plugins",
+                || data::adopt(None),
+                |_, (), _| {},
+                cx,
+            ),
             Action::Use(name) => {
                 let was = self.active_name().unwrap_or_default();
                 let target = name.clone();
                 self.run(
+                    "use this profile",
                     move || data::use_profile(&target),
                     move |view, (), cx| {
                         view.note = Some(format!("Switched from {was} just now"));
@@ -342,11 +354,12 @@ impl ProfilesView {
             Action::NewProfile => self.new_profile(cx),
             Action::Sync => {
                 self.syncing = true;
-                self.run(data::sync_now, |_, (), _| {}, cx);
+                self.run("sync", data::sync_now, |_, (), _| {}, cx);
             }
             Action::Connect => {
                 self.raised.retain(|level| *level != Level::Profiles);
                 self.run(
+                    "connect to GitHub",
                     data::connect_github,
                     |_, connect, cx| {
                         if let GitHubConnect::Waiting { user_code, .. } = connect {
@@ -375,11 +388,13 @@ impl ProfilesView {
                 pull_on_launch,
                 push_on_change,
             } => self.run(
+                "change automatic sync",
                 move || data::set_auto_sync(pull_on_launch, push_on_change),
                 |_, (), _| {},
                 cx,
             ),
             Action::Disconnect => self.run(
+                "disconnect from GitHub",
                 data::disconnect,
                 |view, (), cx| {
                     view.tell(
@@ -396,6 +411,7 @@ impl ProfilesView {
                 self.picks.clear();
                 self.enter(Level::Review, 1);
                 self.run(
+                    "load the differences",
                     data::review,
                     |view, review, _| {
                         view.picks = model::default_picks(&review.conflicts);
@@ -417,14 +433,18 @@ impl ProfilesView {
                 self.backups = None;
                 self.enter(Level::Backups, 1);
                 self.run(
+                    "load the backups",
                     data::backups,
                     |view, backups, _| view.backups = Some(backups),
                     cx,
                 );
             }
-            Action::LaunchBackup(file_name) => {
-                self.run(move || data::open_backup(&file_name), |_, (), _| {}, cx)
-            }
+            Action::LaunchBackup(file_name) => self.run(
+                "open the backup",
+                move || data::open_backup(&file_name),
+                |_, (), _| {},
+                cx,
+            ),
             Action::Export => self.export(window, cx),
             Action::Import => self.import(cx),
         }
@@ -444,6 +464,7 @@ impl ProfilesView {
         let conflicts = review.conflicts.clone();
         let picks = self.picks.clone();
         self.run(
+            "save your picks",
             move || data::resolve(&conflicts, &picks),
             |view, review, cx| match review {
                 Some(review) => {
@@ -480,6 +501,7 @@ impl ProfilesView {
         let name = self.field.text().trim().to_owned();
         let created = name.clone();
         self.run(
+            "make the profile",
             move || data::create_profile(&name),
             move |view, (), cx| {
                 view.naming = false;
@@ -521,6 +543,7 @@ impl ProfilesView {
                 let _ = this.update(&mut cx, |view, cx| {
                     let shown = path.display().to_string();
                     view.run(
+                        "save the file",
                         move || data::export_to(&path),
                         move |view, (), cx| {
                             view.tell(CustomPanelNoticeTone::Success, format!("Saved {shown}"), cx)
@@ -551,6 +574,7 @@ impl ProfilesView {
                 };
                 let _ = this.update(&mut cx, |view, cx| {
                     view.run(
+                        "import the file",
                         move || data::import_from(&path),
                         |view, (), cx| {
                             view.tell(

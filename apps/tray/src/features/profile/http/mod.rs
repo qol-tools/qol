@@ -68,6 +68,14 @@ fn parse_json_body<T: DeserializeOwned>(body: Bytes) -> Result<T, Box<Response>>
     serde_json::from_slice(&body).map_err(|_| Box::new(invalid_json_response()))
 }
 
+fn failed_response(error: &anyhow::Error) -> Response {
+    log::error!("[profile] {error:#}");
+    match qol_runtime::Refusal::within(error.as_ref()) {
+        Some(refusal) => (StatusCode::BAD_REQUEST, refusal.to_string()).into_response(),
+        None => (StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")).into_response(),
+    }
+}
+
 fn invalid_json_response() -> Response {
     (StatusCode::BAD_REQUEST, "Invalid JSON").into_response()
 }
@@ -83,6 +91,19 @@ mod tests {
     #[derive(serde::Deserialize)]
     struct Payload {
         value: String,
+    }
+
+    #[test]
+    fn only_a_reason_written_for_people_is_a_bad_request() {
+        let taken = anyhow::Error::from(qol_runtime::Refusal::new("work already exists."));
+        assert_eq!(
+            failed_response(&taken.context("copying")).status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            failed_response(&anyhow::anyhow!("os error 13")).status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 
     #[test]

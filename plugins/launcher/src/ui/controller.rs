@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{px, size, AppContext as _, AsyncApp, ClipboardItem, Context, KeyDownEvent, WeakEntity};
+use qol_runtime::could_not;
 
 use super::feedback::{Copied, Cue, Feedback, Placed};
 use super::input::InputEffect;
@@ -302,8 +303,7 @@ impl LauncherView {
         let launch_result = crate::launch::launch_item(&item);
         trace::launch(self, "sent", started);
         if let Err(error) = launch_result {
-            log::warn!("launch error: {error}");
-            self.state.set_launch_error(error.to_string());
+            self.state.set_launch_error(error.failure());
             cx.notify();
             return;
         }
@@ -341,7 +341,7 @@ impl LauncherView {
         if !path.exists() {
             trace::open_folder(source, "missing", "");
             self.state
-                .set_launch_error("Selected item no longer exists".to_owned());
+                .set_launch_error(could_not("open the folder").because("It no longer exists"));
             cx.notify();
             return;
         }
@@ -360,9 +360,8 @@ impl LauncherView {
             }
             Err(error) => {
                 trace::open_folder(source, "error", &error.to_string());
-                log::warn!("could not open containing folder: {error}");
                 self.state
-                    .set_launch_error("Could not open the folder.".to_string());
+                    .set_launch_error(could_not("open the folder").logged(error));
                 cx.notify();
             }
         }
@@ -381,9 +380,8 @@ impl LauncherView {
         match qol_apps::desktop_integration::open_with_default_app(url) {
             Ok(()) => self.hide_to_ghost("website", window),
             Err(error) => {
-                log::warn!("could not open {url}: {error}");
                 self.state
-                    .set_launch_error(format!("Could not open {url}."));
+                    .set_launch_error(could_not(format!("open {url}")).logged(error));
                 cx.notify();
             }
         }
@@ -469,7 +467,9 @@ impl LauncherView {
                             Vec::new(),
                             crate::flow::FlowVerdict::Answered,
                             None,
-                            Some(message),
+                            Some(
+                                could_not(format!("load {}", session.entry.title)).logged(message),
+                            ),
                         ),
                     };
                     if verdict == crate::flow::FlowVerdict::Checking {
@@ -499,8 +499,8 @@ impl LauncherView {
                         view.state.list_focused = false;
                     }
                     view.state.sync_result_window(count);
-                    if let Some(message) = failure {
-                        view.state.set_launch_error(message);
+                    if let Some(failure) = failure {
+                        view.state.set_launch_error(failure);
                     }
                     trace::flow(view, "rows");
                     cx.notify();
@@ -590,10 +590,10 @@ impl LauncherView {
             return;
         }
         if !entry.row_actions.is_empty() {
-            if let Err(message) =
+            if let Err(failure) =
                 crate::app::host::run_row_action(entry, &entry.row_actions[0], row)
             {
-                self.state.set_launch_error(message);
+                self.state.set_launch_error(failure);
                 cx.notify();
                 return;
             }

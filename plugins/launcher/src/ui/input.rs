@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn query_and_mode_changes_clear_launch_errors() {
         let mut state = LauncherState::new();
-        state.set_launch_error("failed".to_string());
+        state.set_launch_error(qol_runtime::could_not("open the file"));
 
         assert_eq!(
             state.press_key("x", &mods(false, false, false, false), 0),
@@ -399,7 +399,7 @@ mod tests {
         );
         assert!(state.launch_error.is_none());
 
-        state.set_launch_error("failed again".to_string());
+        state.set_launch_error(qol_runtime::could_not("open the file"));
         assert_eq!(
             state.press_key("tab", &mods(false, false, false, false), 0),
             InputEffect::QueryChanged

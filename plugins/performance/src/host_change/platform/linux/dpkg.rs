@@ -41,7 +41,10 @@ fn run(program: &str, args: &[&str]) -> Result<(bool, String), String> {
         .output()
         .map_err(|error| match error.kind() {
             io::ErrorKind::NotFound => NO_DPKG.to_string(),
-            _ => format!("Could not run {program}: {error}"),
+            _ => {
+                log::warn!("cannot run {program}: {error}");
+                format!("qol cannot run {program} to check the launcher.")
+            }
         })?;
     Ok((
         output.status.success(),
