@@ -322,8 +322,13 @@ impl SettingsPanelView {
             );
             if level_entries_len(level) == 0 {
                 content.push(
-                    settings_tag("Empty", SettingsValueTone::Muted, ground, self.kit)
-                        .into_any_element(),
+                    settings_tag(
+                        count_label(0, &card.item_label),
+                        SettingsValueTone::Muted,
+                        ground,
+                        self.kit,
+                    )
+                    .into_any_element(),
                 );
             }
             return content;

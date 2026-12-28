@@ -5,6 +5,7 @@ use qol_config::contract::{
 use qol_config::normalized::{ResolvedConfig, ResolvedField, ResolvedSection, ResolvedShowWhen};
 use qol_config::object_array::item_schema;
 use qol_config::placement::Spot;
+use qol_runtime::no;
 
 use super::display_layout::{DisplayLayoutBindings, DisplayLayoutState};
 use super::object_array_row::ObjectArrayState;
@@ -1815,7 +1816,7 @@ pub(super) fn inline_empty_text(control: &RowControl) -> String {
     } else if !actions.answered {
         "Loading".to_string()
     } else {
-        empty_message.clone().unwrap_or_else(|| "None".to_string())
+        empty_message.clone().unwrap_or_else(|| no("items").into())
     }
 }
 

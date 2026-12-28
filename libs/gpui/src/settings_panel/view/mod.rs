@@ -49,6 +49,7 @@ use super::components::{
 };
 use super::devices::Presence;
 use super::display_layout::DisplayLayoutState;
+use super::entry_form::count_label;
 use super::form_nav::{escape_step, plain_stroke, EscapeStep};
 use super::number_slider::numbers::{
     format_number, parsed_number, pending_edit_on_scrub, slider_fraction, PendingEdit,
@@ -3561,10 +3562,11 @@ impl SettingsPanelView {
             RowControl::Text(value) => {
                 text_or_placeholder(value, self.level_rows()[index].placeholder.as_deref())
             }
-            RowControl::TextList(values) => text_or_placeholder(
-                &values.join(", "),
-                self.level_rows()[index].placeholder.as_deref(),
-            ),
+            RowControl::TextList(values) if values.is_empty() => self.level_rows()[index]
+                .placeholder
+                .clone()
+                .unwrap_or_else(|| self.count_text(index, 0)),
+            RowControl::TextList(values) => values.join(", "),
             RowControl::Color(value) => color_display(value),
             RowControl::Action {
                 active_action,
@@ -3621,7 +3623,7 @@ impl SettingsPanelView {
                     format!("{visible}/{}", items.len())
                 }
             }
-            RowControl::ObjectArray(state) => item_count_label(state.entries.len()),
+            RowControl::ObjectArray(state) => self.count_text(index, state.entries.len()),
             RowControl::DisplayLayout(state) => format!("{} connected", state.displays().len()),
             RowControl::Gamepad { monitor, .. } => monitor
                 .selected()
@@ -3883,6 +3885,16 @@ impl SettingsPanelView {
         div().child(SettingsToggle::new(active, row, self.kit))
     }
 
+    fn count_text(&self, index: usize, count: usize) -> String {
+        let row = &self.level_rows()[index];
+        let noun = self
+            .sources
+            .get(row.source)
+            .and_then(|source| source.copy.get(&row.id))
+            .and_then(|copy| copy.item_label.as_deref());
+        count_label(count, noun.unwrap_or("item"))
+    }
+
     fn row_tag(&self, index: usize, ground: RowGround) -> Option<Div> {
         let row = &self.level_rows()[index];
         let status = matches!(row.control, RowControl::Status { .. });
@@ -3901,10 +3913,9 @@ impl SettingsPanelView {
             RowControl::Status { tone, .. } => {
                 (self.display_value(index), list_card::value_tone(*tone))
             }
-            RowControl::TextList(values) => (
-                format!("{} {}", values.len(), plural(values.len(), "item")),
-                SettingsValueTone::Normal,
-            ),
+            RowControl::TextList(values) => {
+                (self.count_text(index, values.len()), self.value_tone(index))
+            }
             _ => return None,
         };
         (!text.is_empty()).then(|| settings_tag(text, tone, ground, self.kit))
@@ -5558,14 +5569,6 @@ fn binary_state_tone(active: bool) -> SettingsValueTone {
     }
 }
 
-fn item_count_label(count: usize) -> String {
-    match count {
-        0 => "none".to_string(),
-        1 => "1 item".to_string(),
-        _ => format!("{count} items"),
-    }
-}
-
 fn complete_action(stack: &mut [Level], source: usize, id: &str, failure: Option<String>) {
     let Some(root) = stack.first_mut() else {
         return;
@@ -6202,14 +6205,6 @@ fn crumb_labels(heading: &str, plugin: Option<String>, parents: Vec<String>) -> 
     labels
 }
 
-fn plural(count: usize, noun: &str) -> String {
-    if count == 1 {
-        noun.to_string()
-    } else {
-        format!("{noun}s")
-    }
-}
-
 fn header_is_redundant(title: &str, labels: &[&str]) -> bool {
     if labels.len() != 1 {
         return false;
@@ -6787,13 +6782,6 @@ mod tests {
             Some(2),
             "a dropped head above shifts the head that is revealed"
         );
-    }
-
-    #[test]
-    fn counts_name_their_noun_in_the_right_number() {
-        assert_eq!(super::plural(1, "setting"), "setting");
-        assert_eq!(super::plural(0, "setting"), "settings");
-        assert_eq!(super::plural(13, "item"), "items");
     }
 
     pub(super) fn list_row() -> Row {
