@@ -721,7 +721,7 @@ fn an_update_page_warns_then_installs_skips_or_never_updates() {
     let urllib3 = page(&pages, "update:apt:urllib3");
     let rows: Vec<&str> = urllib3.rows().map(|row| row.id.as_str()).collect();
     assert_eq!(rows, ["install", "skip", "never"]);
-    assert_eq!(value(&pages, "update:apt:urllib3", "install"), "96 kB");
+    assert_eq!(value(&pages, "update:apt:urllib3", "install"), "96 KB");
     assert_eq!(label(&pages, "update:apt:urllib3", "skip"), "Skip 2.0.7");
     assert!(page(&pages, "update:flatpak:gl-nvidia")
         .row("skip")

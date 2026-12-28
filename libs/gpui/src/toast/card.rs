@@ -1,10 +1,11 @@
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{prelude::FluentBuilder, *};
 use qol_theme::{Ground, TextStyle};
 
 use super::{RowId, SlabSnapshotRow, Toast, ToastTone};
+use crate::format_age;
 use crate::kit::Kit;
 use crate::text::{cased, TextStyled};
 
@@ -60,15 +61,6 @@ fn tone_ground(tone: ToastTone, kit: Kit) -> Ground {
         ToastTone::Danger => kit.grounds.invalid,
         ToastTone::Warning => kit.grounds.attention,
         ToastTone::Neutral | ToastTone::Info | ToastTone::Success => kit.grounds.pane,
-    }
-}
-
-pub(super) fn age_label(age: Duration) -> String {
-    let minutes = age.as_secs() / 60;
-    match minutes {
-        0 => "now".to_string(),
-        1..=59 => format!("{minutes} min"),
-        _ => format!("{} h", minutes / 60),
     }
 }
 
@@ -228,7 +220,7 @@ pub(super) fn lone(row: &SlabSnapshotRow, host: Option<Host>, now: Instant) -> D
                 scale: 1.0,
                 content: 1.0,
                 interactive: host.is_some(),
-                age: age_label(now.saturating_duration_since(row.created)),
+                age: format_age(now.saturating_duration_since(row.created).as_secs()),
                 full_text: None,
             },
             kit,
@@ -744,11 +736,9 @@ pub(super) fn card_id(id: RowId) -> (&'static str, u64) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::{
-        age_label, body_height, detail_words, extra_height, fit_height, framed_height, line_of,
-        tone_ground, words_height, DETAIL_LINES,
+        body_height, detail_words, extra_height, fit_height, framed_height, line_of, tone_ground,
+        words_height, DETAIL_LINES,
     };
     use crate::toast::pile::GROWTH_MAX;
     use crate::toast::{Toast, ToastLayout, ToastTone};
@@ -848,19 +838,5 @@ mod tests {
             assert_eq!(tone_ground(tone, kit), kit.grounds.pane);
         }
         assert_ne!(kit.grounds.invalid.mark, kit.palette.accent);
-    }
-
-    #[test]
-    fn ages_read_now_then_minutes_then_hours() {
-        let cases = [
-            (0, "now"),
-            (59, "now"),
-            (60, "1 min"),
-            (3599, "59 min"),
-            (7200, "2 h"),
-        ];
-        for (seconds, expected) in cases {
-            assert_eq!(age_label(Duration::from_secs(seconds)), expected);
-        }
     }
 }

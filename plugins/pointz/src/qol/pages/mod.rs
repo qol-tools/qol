@@ -1,5 +1,6 @@
 use chrono::{DateTime, Local, TimeDelta};
 use qol_config::pages::{Group, Page, Pages, Row};
+use qol_config::text::format_duration;
 
 use crate::config::ServerConfig;
 
@@ -232,7 +233,10 @@ fn pair(pairing: &Pairing) -> Page {
         .row(
             Row::new("code", "Code")
                 .value(spaced(&pairing.code))
-                .detail(format!("Runs out in {} s", pairing.seconds)),
+                .detail(format!(
+                    "Runs out in {}",
+                    format_duration(pairing.seconds.into())
+                )),
         ),
     )
 }

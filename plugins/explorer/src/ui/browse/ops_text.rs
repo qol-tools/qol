@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use qol_gpui::format_bytes;
+use qol_gpui::{format_bytes, format_duration};
 
 use super::ops::{Held, MoveState};
 use crate::ops::history::{
@@ -104,11 +104,12 @@ pub(super) fn time_left(done: u64, total: u64, elapsed: Duration) -> Option<Stri
     }
     let rate = done as f64 / elapsed.as_secs_f64();
     let seconds = ((total - done) as f64 / rate).ceil() as u64;
-    Some(if seconds < 60 {
-        format!("{seconds} s left")
+    let shown = if seconds < 60 {
+        seconds
     } else {
-        format!("{} min left", seconds.div_ceil(60))
-    })
+        seconds.next_multiple_of(60)
+    };
+    Some(format!("{} left", format_duration(shown)))
 }
 
 pub(super) fn running_progress(

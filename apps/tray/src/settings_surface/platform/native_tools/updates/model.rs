@@ -1,7 +1,7 @@
 use qol_gpui::Word;
 use std::collections::BTreeSet;
 
-use qol_config::text::plural;
+use qol_config::text::{capitalised, format_ago, plural};
 use qol_connection_health::ConnectionHealth;
 use serde::Deserialize;
 
@@ -577,13 +577,13 @@ fn check_row(snapshot: &UpdatesSnapshot) -> TargetRow {
     let failed = snapshot.check_error.is_some() && !snapshot.checking;
     let value = match (snapshot.checking, snapshot.last_checked_secs) {
         (true, _) => "Checking".to_string(),
-        (false, Some(secs)) => format!("{} ago", long_age(secs)),
+        (false, Some(secs)) => capitalised(&format_ago(secs)),
         (false, None) => "Never".to_string(),
     };
     let description = if failed {
         snapshot
             .last_success_secs
-            .map(|secs| format!("Last good check {} ago", long_age(secs)))
+            .map(|secs| format!("Last good check {}", format_ago(secs)))
     } else if snapshot.checks_enabled {
         Some("qol checks by itself every 5 hours".to_string())
     } else {
@@ -644,20 +644,6 @@ fn unchecked_names(snapshot: &UpdatesSnapshot) -> String {
         names.push(plural(plugins, "plugin", "plugins"));
     }
     join_names(&names)
-}
-
-pub(in super::super) fn long_age(secs: u64) -> String {
-    if secs < 60 {
-        "less than a minute".to_string()
-    } else if secs < 3600 {
-        let minutes = secs / 60;
-        plural(minutes as usize, "minute", "minutes")
-    } else if secs < 2 * 86_400 {
-        let hours = secs / 3600;
-        plural(hours as usize, "hour", "hours")
-    } else {
-        plural((secs / 86_400) as usize, "day", "days")
-    }
 }
 
 pub(super) fn join_names(names: &[String]) -> String {
@@ -727,9 +713,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::{
-        can_check, check_row, host_row, join_names, long_age, page, plugin_card_rows, plugins_row,
-        summary, RowAction, SummaryDot, TargetState, Trial, UpdateTarget, UpdatesSnapshot,
-        ValueTone,
+        can_check, check_row, host_row, join_names, page, plugin_card_rows, plugins_row, summary,
+        RowAction, SummaryDot, TargetState, Trial, UpdateTarget, UpdatesSnapshot, ValueTone,
     };
 
     #[test]
@@ -939,22 +924,6 @@ mod tests {
         );
         during.trial = Some(trying());
         assert_eq!(summary(&during).label, "Updating plugins");
-    }
-
-    #[test]
-    fn long_age_spells_out_the_unit_for_descriptions() {
-        let cases = [
-            (30, "less than a minute"),
-            (60, "1 minute"),
-            (720, "12 minutes"),
-            (3600, "1 hour"),
-            (21_600, "6 hours"),
-            (86_400, "24 hours"),
-            (4 * 86_400, "4 days"),
-        ];
-        for (secs, expected) in cases {
-            assert_eq!(long_age(secs), expected, "secs={secs}");
-        }
     }
 
     #[test]
@@ -1478,10 +1447,7 @@ mod tests {
         let check = check_row(&disabled);
         assert_eq!(check.name, "Last checked");
         assert_eq!(check.value, "Never");
-        assert_eq!(
-            check.description,
-            Some("Last good check 2 minutes ago".into())
-        );
+        assert_eq!(check.description, Some("Last good check 2 min ago".into()));
         assert_eq!(check.action, Some(RowAction::Check));
         assert_eq!(check.action_label, Some(Word::RETRY));
 
@@ -1518,7 +1484,7 @@ mod tests {
         assert_eq!(row.label, "Couldn't check for updates");
         assert_eq!(row.description, "Couldn't reach GitHub.");
         let check = check_row(&failed);
-        assert_eq!(check.value, "2 minutes ago");
+        assert_eq!(check.value, "2 min ago");
         assert_eq!(check.description, Some("Last good check 3 days ago".into()));
         assert_eq!(check.action_label, Some(Word::RETRY));
 
@@ -1584,7 +1550,7 @@ mod tests {
             vec![target("cli", "CLI Sessions", TargetState::Updating)],
         );
         let check = check_row(&updating);
-        assert_eq!(check.value, "2 minutes ago");
+        assert_eq!(check.value, "2 min ago");
         assert_eq!(check.action, None);
         assert_eq!(check.action_label, None);
     }

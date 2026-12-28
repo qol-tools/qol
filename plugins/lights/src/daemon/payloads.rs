@@ -1,3 +1,4 @@
+use qol_config::text::format_duration;
 use serde_json::{json, Value};
 
 use super::input::display_hex;
@@ -167,7 +168,10 @@ fn find_lead(phase: PairingPhase) -> Value {
         PairingPhase::Searching(left) => (
             "active",
             "Searching for lights",
-            format!("{} s left", (left.as_secs_f32().ceil() as u64).max(1)),
+            format!(
+                "{} left",
+                format_duration((left.as_secs_f32().ceil() as u64).max(1))
+            ),
         ),
         PairingPhase::Fresh => ("rest", "Search for lights", "Not searched yet".to_string()),
         PairingPhase::Ended => (
@@ -179,8 +183,8 @@ fn find_lead(phase: PairingPhase) -> Value {
     let description = match phase {
         PairingPhase::NoDongle => "needs the light dongle.".to_string(),
         _ => format!(
-            "lets new lights join for up to {} seconds.",
-            PAIRING_WINDOW.as_secs()
+            "lets new lights join for up to {}.",
+            format_duration(PAIRING_WINDOW.as_secs())
         ),
     };
     json!({

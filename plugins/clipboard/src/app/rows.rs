@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use qol_config::text::{format_age, format_ago, format_bytes};
 use qol_plugin_api::launcher_flows::{thumb_url, Badge, FlowRow, FlowRows, Tag, Tone};
 
 use crate::history::{swatch, Clip, ClipKind, Store};
@@ -109,8 +110,12 @@ fn subtitle(clip: &Clip, now: u64) -> String {
     if let Some(app) = app(clip) {
         parts.push(app);
     }
-    parts.push(age(now.saturating_sub(clip.copied_at_ms)));
+    parts.push(format_age(seconds_since(clip, now)));
     parts.join(" · ")
+}
+
+fn seconds_since(clip: &Clip, now: u64) -> u64 {
+    now.saturating_sub(clip.copied_at_ms) / 1000
 }
 
 fn app(clip: &Clip) -> Option<String> {
@@ -173,10 +178,7 @@ fn facts(clip: &Clip, now: u64) -> Vec<(String, String)> {
             app(clip).unwrap_or_else(|| "Unknown app".to_string()),
         ),
         (SIZE_FACT.to_string(), size(clip)),
-        (
-            "Copied".to_string(),
-            copied(now.saturating_sub(clip.copied_at_ms)),
-        ),
+        ("Copied".to_string(), format_ago(seconds_since(clip, now))),
     ]
 }
 
@@ -189,7 +191,7 @@ pub fn size(clip: &Clip) -> String {
             "{} × {} · PNG · {}",
             image.width,
             image.height,
-            bytes(clip.bytes)
+            format_bytes(clip.bytes)
         );
     }
     let text = clip.text.as_deref().unwrap_or_default();
@@ -202,7 +204,11 @@ pub fn size(clip: &Clip) -> String {
     }
     let lines = text.lines().count();
     if lines > 1 {
-        return format!("{} · {}", count(lines, "line", "lines"), bytes(clip.bytes));
+        return format!(
+            "{} · {}",
+            count(lines, "line", "lines"),
+            format_bytes(clip.bytes)
+        );
     }
     count(text.chars().count(), "character", "characters")
 }
@@ -225,35 +231,6 @@ fn thousands(n: u64) -> String {
         grouped.push(digit);
     }
     grouped
-}
-
-pub fn bytes(n: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = 1024 * KB;
-    if n < KB {
-        return format!("{n} B");
-    }
-    if n < MB {
-        return format!("{} KB", (n + KB / 2) / KB);
-    }
-    format!("{:.1} MB", n as f64 / MB as f64)
-}
-
-pub fn age(elapsed_ms: u64) -> String {
-    let seconds = elapsed_ms / 1000;
-    match seconds {
-        0..=59 => format!("{seconds} s"),
-        60..=3_599 => format!("{} min", seconds / 60),
-        3_600..=86_399 => format!("{} h", seconds / 3_600),
-        _ => format!("{} d", seconds / 86_400),
-    }
-}
-
-fn copied(elapsed_ms: u64) -> String {
-    if elapsed_ms < 5_000 {
-        return "just now".to_string();
-    }
-    format!("{} ago", age(elapsed_ms))
 }
 
 #[cfg(test)]
@@ -325,7 +302,7 @@ mod tests {
     fn the_size_fact_carries_the_count() {
         let long = "let x = 1;\n".repeat(1_284);
         let mut code = clip(ClipKind::Code, &long, 0);
-        code.bytes = 48 * 1024;
+        code.bytes = 48_000;
         let cases = [
             (code, "1,284 lines · 48 KB"),
             (clip(ClipKind::Text, &"a".repeat(612), 0), "612 characters"),
@@ -348,7 +325,7 @@ mod tests {
                 width: 856,
                 height: 626,
             }),
-            bytes: 13 * 1024,
+            bytes: 13_000,
             ..clip(ClipKind::Image, "", 0)
         };
         let row = row(&image, &context(&store));
@@ -379,7 +356,7 @@ mod tests {
         assert!(row.masked);
         assert_eq!(row.title, "••••••••");
         assert!(!row.title.contains("hunter2"));
-        assert_eq!(row.subtitle.as_deref(), Some("Secret · KeePassXC · 8 s"));
+        assert_eq!(row.subtitle.as_deref(), Some("Secret · KeePassXC · now"));
         assert_eq!(
             row.badge,
             Some(Badge {
@@ -448,25 +425,10 @@ mod tests {
     }
 
     #[test]
-    fn formatting_tables() {
-        let ages = [
-            (0, "0 s"),
-            (59_999, "59 s"),
-            (120_000, "2 min"),
-            (3 * 3_600_000, "3 h"),
-            (2 * 86_400_000, "2 d"),
-        ];
-        for (elapsed, label) in ages {
-            assert_eq!(age(elapsed), label);
-        }
-        let sizes = [(612, "612 B"), (49_152, "48 KB"), (1_572_864, "1.5 MB")];
-        for (n, label) in sizes {
-            assert_eq!(bytes(n), label);
-        }
+    fn counts_group_their_thousands() {
         assert_eq!(thousands(1_284), "1,284");
         assert_eq!(thousands(1_000_000), "1,000,000");
         assert_eq!(thousands(999), "999");
-        assert_eq!(copied(1_000), "just now");
     }
 
     #[test]
@@ -500,7 +462,7 @@ mod tests {
         assert_eq!(row.title, "l1");
         assert_eq!(row.copy, None);
         assert_eq!(row.preview, None);
-        assert_eq!(fact(&row, "Size"), "1,284 lines · 6 KB");
+        assert_eq!(fact(&row, "Size"), "1,284 lines · 6.6 KB");
     }
 
     #[test]

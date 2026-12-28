@@ -19,7 +19,10 @@ pub fn saving() -> SettingsHint {
 }
 
 pub fn settling() -> SettingsHint {
-    SettingsHint::busy(format!("writes in {} s", SETTLE_AFTER.as_secs()))
+    SettingsHint::busy(format!(
+        "writes in {}",
+        crate::format_duration(SETTLE_AFTER.as_secs())
+    ))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

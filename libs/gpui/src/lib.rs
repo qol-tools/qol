@@ -57,7 +57,7 @@ pub mod word;
 pub use action_mark::ActionMark;
 pub use busy::Busy;
 pub use crumb_trail::{CrumbTrail, PathEdit, PathKey};
-pub use format::{format_bytes, plural};
+pub use format::{format_age, format_ago, format_bytes, format_duration, plural};
 pub use icon::Icon;
 pub use key::Key;
 pub use search_mark::{MarkState, SearchMark};

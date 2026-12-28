@@ -1,12 +1,12 @@
 use qol_gpui::Word;
 use std::collections::BTreeMap;
 
+use qol_gpui::format_ago;
 use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::{Launch, SettingsAnswer, SettingsQuestion};
 use qol_gpui::settings_panel::SettingsValueTone;
 use serde_json::Value as Json;
 
-use super::super::updates::model::long_age;
 use super::data::{
     Backup, Conflict, GitHubConnect, Health, Profile, ProfileChoice, Review, Side, Snapshot,
     SyncStatus,
@@ -708,11 +708,7 @@ fn synced_label(sync: &SyncStatus, now: i64) -> String {
         return "Synced".to_string();
     };
     let secs = now.saturating_sub(at.timestamp()).max(0) as u64;
-    if secs < 60 {
-        "Synced just now".to_string()
-    } else {
-        format!("Synced {} ago", long_age(secs))
-    }
+    format!("Synced {}", format_ago(secs))
 }
 
 fn repo_text(sync: &SyncStatus) -> String {
@@ -965,7 +961,7 @@ mod tests {
                 "profile",
                 "Profile",
                 "sync",
-                "Synced 4 minutes ago",
+                "Synced 4 min ago",
                 "Sync on start",
                 "Sync after changes",
                 "Stop syncing",

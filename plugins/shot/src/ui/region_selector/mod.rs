@@ -1026,7 +1026,10 @@ impl RegionSelector {
         let estimate = capture_estimate(chip, selection_global_rect(&state), &state.displays);
         let headroom = space::headroom(&estimate, chip.free_bytes);
         let text = match headroom.seconds {
-            Some(seconds) => format!("{label} · {free} free · ~{}", format_duration(seconds)),
+            Some(seconds) => format!(
+                "{label} · {free} free · ~{}",
+                qol_gpui::format_duration(seconds)
+            ),
             None => format!("{label} · {free} free"),
         };
         (text, headroom.level)
@@ -1448,16 +1451,6 @@ fn kind_label(kind: CaptureKind) -> &'static str {
     }
 }
 
-fn format_duration(seconds: u64) -> String {
-    if seconds >= 3_600 {
-        format!("{} h {} min", seconds / 3_600, (seconds % 3_600) / 60)
-    } else if seconds >= 60 {
-        format!("{} min", seconds / 60)
-    } else {
-        format!("{} sec", seconds)
-    }
-}
-
 fn backdrop_segments(
     window_size: Size<Pixels>,
     selection: Option<Bounds<Pixels>>,
@@ -1525,10 +1518,9 @@ fn selected_rect(origin: Point<Pixels>, start: Point<Pixels>, end: Point<Pixels>
 #[cfg(test)]
 mod tests {
     use super::{
-        backdrop_segments, capture_estimate, format_duration, kind_label, local_from_global,
-        selected_rect, selection_bounds_in_window, selection_global_rect, shift_rect,
-        top_stack_area, ChipModel, DetectedTarget, DetectedTargetRole, HoverTarget, SelectionState,
-        CHIP_H, CHIP_TOP, CHIP_W,
+        backdrop_segments, capture_estimate, kind_label, local_from_global, selected_rect,
+        selection_bounds_in_window, selection_global_rect, shift_rect, top_stack_area, ChipModel,
+        DetectedTarget, DetectedTargetRole, HoverTarget, SelectionState, CHIP_H, CHIP_TOP, CHIP_W,
     };
     use crate::capture::space::{CaptureKind, DisplayScale, Quality};
     use crate::Rect;
@@ -1701,20 +1693,6 @@ mod tests {
     fn displays_without_dead_zones_keep_the_chip_and_guide_where_they_were() {
         let monitor = Bounds::new(point(px(0.0), px(0.0)), size(px(2560.0), px(1440.0)));
         assert_eq!(top_stack_area(monitor, &[]), monitor);
-    }
-
-    #[test]
-    fn format_duration_steps_through_sec_min_hours() {
-        let cases = [
-            (45, "45 sec"),
-            (60, "1 min"),
-            (540, "9 min"),
-            (3_600, "1 h 0 min"),
-            (15_135, "4 h 12 min"),
-        ];
-        for (seconds, expected) in cases {
-            assert_eq!(format_duration(seconds), expected, "seconds: {seconds}");
-        }
     }
 
     #[test]

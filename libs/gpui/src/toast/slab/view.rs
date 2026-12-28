@@ -8,6 +8,7 @@ use super::super::card;
 use super::super::shape::InputShape;
 use super::super::{pile, RowId, SlabSnapshotRow, Tick, AGE_TICK};
 use super::SlabPresenter;
+use crate::format_age;
 use crate::popup_window::{EscapeGrab, InputEvent, PointerOnWindow};
 use crate::surface::SurfaceDismisser;
 use crate::text::TextStyled as _;
@@ -476,7 +477,9 @@ impl Render for SlabToastView {
                                 scale: frame.scale,
                                 content: frame.content,
                                 interactive: false,
-                                age: card::age_label(now.saturating_duration_since(row.created)),
+                                age: format_age(
+                                    now.saturating_duration_since(row.created).as_secs(),
+                                ),
                                 full_text: ghost.full_text,
                             },
                             kit,
@@ -523,7 +526,7 @@ impl Render for SlabToastView {
                             scale: frame.scale,
                             content: frame.content,
                             interactive,
-                            age: card::age_label(now.saturating_duration_since(row.created)),
+                            age: format_age(now.saturating_duration_since(row.created).as_secs()),
                             full_text: full_text[index],
                         },
                         kit,

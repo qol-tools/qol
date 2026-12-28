@@ -27,19 +27,6 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn format_elapsed(since: u64) -> String {
-    let secs = now_secs().saturating_sub(since);
-    if secs < 5 {
-        "now".to_string()
-    } else if secs < 60 {
-        format!("{secs}s")
-    } else if secs < 3600 {
-        format!("{}m", secs / 60)
-    } else {
-        format!("{}h", secs / 3600)
-    }
-}
-
 fn is_idle(status: Status) -> bool {
     status.definition().idle
 }
@@ -366,7 +353,9 @@ fn session_row(
                         .flex_none()
                         .text(TextStyle::Code)
                         .text_color(rgb(kit.palette.text_muted))
-                        .child(format_elapsed(s.last_activity)),
+                        .child(qol_gpui::format_age(
+                            now_secs().saturating_sub(s.last_activity),
+                        )),
                 ),
         )
         .when(!selected, |row| row.child(kit.row_separator()))

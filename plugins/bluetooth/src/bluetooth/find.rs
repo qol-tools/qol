@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use qol_config::text::{capitalised, format_ago, format_duration};
+
 use super::{
     low_energy_identifier, BackendCapabilities, DeviceActionState, DeviceInfo, DeviceIntent,
     DiscoveryState, Pairing, SEARCH_WINDOW, SYSTEM_BLUETOOTH_SETTINGS,
@@ -11,8 +13,6 @@ const UNKNOWN_KIND: &str = "Unknown kind";
 const LOW_ENERGY: &str = "Bluetooth LE";
 const HID_UUID: &str = "00001812-0000-1000-8000-00805f9b34fb";
 const AUDIO_SINK_UUID: &str = "0000110b-0000-1000-8000-00805f9b34fb";
-const MINUTE: u64 = 60;
-const HOUR: u64 = 60 * MINUTE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchPhase {
@@ -195,16 +195,23 @@ fn lead(phase: SearchPhase) -> serde_json::Value {
         SearchPhase::Searching(left) => (
             "active",
             "Searching nearby",
-            format!("{} s left", (left.as_secs_f32().ceil() as u64).max(1)),
+            format!(
+                "{} left",
+                format_duration((left.as_secs_f32().ceil() as u64).max(1))
+            ),
         ),
         SearchPhase::Fresh => ("rest", "Search nearby", "Not searched yet".to_string()),
-        SearchPhase::Ended(ago) => ("rest", "Search finished", since(ago)),
+        SearchPhase::Ended(ago) => (
+            "rest",
+            "Search finished",
+            capitalised(&format_ago(ago.as_secs())),
+        ),
     };
     let description = match phase {
         SearchPhase::Off => "needs bluetooth on.".to_string(),
         _ => format!(
-            "finds devices for up to {} seconds.",
-            SEARCH_WINDOW.as_secs()
+            "finds devices for up to {}.",
+            format_duration(SEARCH_WINDOW.as_secs())
         ),
     };
     serde_json::json!({
@@ -233,14 +240,6 @@ fn empty_copy(phase: SearchPhase) -> serde_json::Value {
         ),
     };
     serde_json::json!({ "detail": detail, "title": title })
-}
-
-fn since(ago: Duration) -> String {
-    match ago.as_secs() {
-        seconds if seconds < MINUTE => "Just now".to_string(),
-        seconds if seconds < HOUR => format!("{} min ago", seconds / MINUTE),
-        seconds => format!("{} h ago", seconds / HOUR),
-    }
 }
 
 fn icon_kind(icon: &str) -> Option<&'static str> {
@@ -443,7 +442,7 @@ mod tests {
                 assert_eq!(lead[flag], flag == verb, "{label}: {flag}");
             }
             let description = if powered {
-                "finds devices for up to 60 seconds."
+                "finds devices for up to 1 min."
             } else {
                 "needs bluetooth on."
             };
