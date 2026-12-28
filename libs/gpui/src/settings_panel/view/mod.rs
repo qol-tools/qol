@@ -867,9 +867,14 @@ impl SettingsPanelView {
         self.resync_scroll();
     }
 
+    fn clear_typed_filter(&mut self) {
+        self.filter.step_back();
+        self.refilter();
+    }
+
     fn close_filter(&mut self) {
         self.filter_open = false;
-        self.set_panel_filter("");
+        self.clear_typed_filter();
         if self.sources.len() > 1 && self.finder().is_none() {
             self.set_source_menu(true);
         }
@@ -2277,8 +2282,8 @@ impl SettingsPanelView {
             self.leave_device();
             return;
         }
-        if !self.filter_open && self.filtering() && self.finder().is_some() {
-            self.set_panel_filter("");
+        if !self.filter_open && self.filtering() {
+            self.clear_typed_filter();
             return;
         }
         match escape_step(self.stack.len() - 1, self.filter_open, self.can_ascend()) {
@@ -2368,6 +2373,7 @@ impl SettingsPanelView {
         let preview = wheel.hex();
         let preview_parent = cx.weak_entity();
         let commit_parent = preview_parent.clone();
+        let leave_parent = preview_parent.clone();
         let Some(popup) = ColorWheelPopup::open(
             wheel,
             self.wheel_style(),
@@ -2383,6 +2389,12 @@ impl SettingsPanelView {
                 move |value, cx| {
                     let _ = commit_parent.update(cx, |parent, cx| {
                         parent.commit_wheel(generation, value, cx);
+                    });
+                },
+                move |cx| {
+                    let _ = leave_parent.update(cx, |parent, cx| {
+                        parent.end_wheel(generation);
+                        cx.notify();
                     });
                 },
             ),
@@ -2421,16 +2433,27 @@ impl SettingsPanelView {
         cx.notify();
     }
 
-    fn commit_wheel(&mut self, generation: u64, value: String, cx: &mut Context<Self>) {
+    fn end_wheel(&mut self, generation: u64) -> Option<usize> {
         let Some(ActiveControl::Wheel(wheel)) = self.level().active_control.as_ref() else {
-            return;
+            return None;
         };
         if wheel.generation != generation {
-            return;
+            return None;
         }
-        let row_index = wheel.row;
+        let row = wheel.row;
         self.level_mut().active_control = None;
-        let streams = row_streams(self.level_rows(), row_index);
+        if row_streams(self.level_rows(), row) {
+            if let Some(stream) = self.stream_for(row) {
+                stream.close();
+            }
+        }
+        Some(row)
+    }
+
+    fn commit_wheel(&mut self, generation: u64, value: String, cx: &mut Context<Self>) {
+        let Some(row_index) = self.end_wheel(generation) else {
+            return;
+        };
         let action = row_action(self.level_rows(), row_index);
         let Some(row) = self.level_rows_mut().get_mut(row_index) else {
             return;
@@ -2439,11 +2462,6 @@ impl SettingsPanelView {
             return;
         };
         *row_value = value;
-        if streams {
-            if let Some(stream) = self.stream_for(row_index) {
-                stream.close();
-            }
-        }
         self.persist();
         if let Some(action) = action {
             self.dispatch_row_action(row_index, &action, serde_json::Value::Null, cx);

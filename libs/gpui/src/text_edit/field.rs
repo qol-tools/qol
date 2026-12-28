@@ -320,6 +320,14 @@ impl TextField {
         *self = Self::default();
     }
 
+    pub fn step_back(&mut self) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        self.clear();
+        true
+    }
+
     pub(super) fn undo(&mut self) -> bool {
         let Some(earlier) = self.history.undone.pop() else {
             return false;
@@ -864,6 +872,14 @@ mod tests {
         let mut field = TextField::with_text(text);
         field.set_cursor(cursor);
         field
+    }
+
+    #[test]
+    fn a_step_back_clears_typed_text_once() {
+        let mut field = TextField::with_text("qol memory");
+        assert!(field.step_back());
+        assert!(field.is_empty());
+        assert!(!field.step_back());
     }
 
     #[test]

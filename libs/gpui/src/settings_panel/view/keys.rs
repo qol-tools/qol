@@ -151,18 +151,6 @@ fn takes_filter(now: &PanelMoment) -> bool {
     now.takes_filter
 }
 
-fn wheel_leaves_to_search(now: &PanelMoment) -> bool {
-    on_wheel(now) && now.leaving == Leaving::Search
-}
-
-fn wheel_leaves_to_panel(now: &PanelMoment) -> bool {
-    on_wheel(now) && now.leaving == Leaving::Close
-}
-
-fn wheel_leaves_to_card(now: &PanelMoment) -> bool {
-    on_wheel(now) && now.leaving == Leaving::Back
-}
-
 fn steps_number(now: &PanelMoment) -> bool {
     now.number && (on_edit(now) || on_body(now))
 }
@@ -305,28 +293,12 @@ const PANEL_TABLE: &[Binding<PanelCommand, PanelMoment>] = &[
         when: on_wheel,
     },
     Binding {
-        id: "leave_wheel_to_search",
+        id: "leave_wheel",
         action: Some(PanelCommand::LeaveWheel),
         keys: &["Escape"],
         shown: None,
-        hint: Some(Hint::new(Word::BACK, 1)),
-        when: wheel_leaves_to_search,
-    },
-    Binding {
-        id: "leave_wheel_to_panel",
-        action: Some(PanelCommand::LeaveWheel),
-        keys: &["Escape"],
-        shown: None,
-        hint: Some(Hint::pinned(Word::CLOSE)),
-        when: wheel_leaves_to_panel,
-    },
-    Binding {
-        id: "leave_wheel_to_card",
-        action: Some(PanelCommand::LeaveWheel),
-        keys: &["Escape"],
-        shown: None,
-        hint: Some(Hint::pinned(Word::BACK)),
-        when: wheel_leaves_to_card,
+        hint: Some(Hint::pinned(Word::CANCEL)),
+        when: on_wheel,
     },
     Binding {
         id: "commit_edit",
@@ -719,7 +691,7 @@ mod tests {
             named(&[
                 (Key::ENTER, Word::CHOOSE),
                 (Key::UP_DOWN, Word::MOVE),
-                (Key::ESC, Word::CLOSE),
+                (Key::ESC, Word::CANCEL),
             ])
         );
         assert_eq!(pressed(&wheel, "/"), None);

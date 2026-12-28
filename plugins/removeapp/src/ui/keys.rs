@@ -15,6 +15,7 @@ pub(super) enum Command {
     Primary,
     ToggleDisposal,
     Continue,
+    Leave,
     Quit,
 }
 
@@ -34,7 +35,12 @@ impl qol_gpui::keymap::Command<Moment> for Command {
             Self::QuitApp => now.running,
             Self::Primary => now.primary != PrimaryAction::Blocked,
             Self::ToggleDisposal => now.primary == PrimaryAction::Remove,
-            Self::Step | Self::Back | Self::TrashAnyway | Self::Continue | Self::Quit => true,
+            Self::Step
+            | Self::Back
+            | Self::TrashAnyway
+            | Self::Continue
+            | Self::Leave
+            | Self::Quit => true,
         }
     }
 }
@@ -93,7 +99,7 @@ pub(super) const KEYS: &[Binding<Command, Moment>] = &[
     },
     Binding {
         id: "leave",
-        action: Some(Command::Quit),
+        action: Some(Command::Leave),
         keys: &["Escape"],
         shown: None,
         hint: None,
@@ -268,6 +274,13 @@ mod tests {
         for key in ["home", "end"] {
             assert_eq!(press(key, &picking), None, "{key}");
         }
+    }
+
+    #[test]
+    fn escape_steps_back_in_the_list_and_closes_the_done_screen() {
+        assert_eq!(press("escape", &at(Mode::Picking)), Some(Command::Leave));
+        assert_eq!(press("escape", &at(Mode::Confirming)), Some(Command::Back));
+        assert_eq!(press("escape", &at(Mode::Done)), Some(Command::Quit));
     }
 
     #[test]

@@ -26,20 +26,24 @@ pub struct WheelStyle {
 }
 
 type WheelCallback = Box<dyn FnMut(String, &mut App)>;
+type WheelLeft = Box<dyn FnMut(&mut App)>;
 
 pub struct WheelCallbacks {
     preview: WheelCallback,
     commit: WheelCallback,
+    leave: WheelLeft,
 }
 
 impl WheelCallbacks {
     pub fn new(
         preview: impl FnMut(String, &mut App) + 'static,
         commit: impl FnMut(String, &mut App) + 'static,
+        leave: impl FnMut(&mut App) + 'static,
     ) -> Self {
         Self {
             preview: Box::new(preview),
             commit: Box::new(commit),
+            leave: Box::new(leave),
         }
     }
 }
@@ -49,13 +53,16 @@ pub struct ColorWheelPopup {
     style: WheelStyle,
     on_preview: WheelCallback,
     on_commit: WheelCallback,
+    on_leave: WheelLeft,
     parent_window: AnyWindowHandle,
     parent_focus: FocusHandle,
     focus_handle: FocusHandle,
+    previewed: bool,
     finished: bool,
 }
 
 pub struct ColorWheel {
+    opened: String,
     hue: f64,
     sat: f64,
     image: Arc<RenderImage>,
@@ -110,9 +117,11 @@ impl ColorWheelPopup {
                 style,
                 on_preview: callbacks.preview,
                 on_commit: callbacks.commit,
+                on_leave: callbacks.leave,
                 parent_window: parent_handle,
                 parent_focus,
                 focus_handle: cx.focus_handle(),
+                previewed: false,
                 finished: false,
             });
             view.update(cx, |view, cx| view.observe_blur(window, cx));
@@ -145,10 +154,10 @@ impl ColorWheelPopup {
         match intent {
             WheelIntent::Nudge(dx, dy) => {
                 self.wheel.nudge(f64::from(dx), f64::from(dy), fast);
-                (self.on_preview)(self.wheel.hex(), cx);
-                cx.notify();
+                self.preview(cx);
             }
             WheelIntent::Commit => self.finish(window, cx),
+            WheelIntent::Leave => self.leave(window, cx),
         }
     }
 
@@ -161,9 +170,8 @@ impl ColorWheelPopup {
         if !self.wheel.begin_drag(event.position) {
             return;
         }
-        (self.on_preview)(self.wheel.hex(), cx);
+        self.preview(cx);
         cx.stop_propagation();
-        cx.notify();
     }
 
     fn on_mouse_move(
@@ -175,8 +183,7 @@ impl ColorWheelPopup {
         if !event.dragging() || !self.wheel.drag_to(event.position) {
             return;
         }
-        (self.on_preview)(self.wheel.hex(), cx);
-        cx.notify();
+        self.preview(cx);
     }
 
     fn on_mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -187,12 +194,34 @@ impl ColorWheelPopup {
         self.finish(window, cx);
     }
 
+    fn preview(&mut self, cx: &mut Context<Self>) {
+        self.previewed = true;
+        (self.on_preview)(self.wheel.hex(), cx);
+        cx.notify();
+    }
+
     fn finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.finished {
             return;
         }
         self.finished = true;
         (self.on_commit)(self.wheel.hex(), cx);
+        self.hand_back(window, cx);
+    }
+
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        if self.previewed {
+            (self.on_preview)(self.wheel.opened.clone(), cx);
+        }
+        (self.on_leave)(cx);
+        self.hand_back(window, cx);
+    }
+
+    fn hand_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.remove_window();
         let parent_window = self.parent_window;
         let parent_focus = self.parent_focus.clone();
@@ -242,6 +271,7 @@ impl ColorWheel {
     pub fn open(current: &str) -> Self {
         let (hue, sat) = hex_to_hue_sat(current);
         Self {
+            opened: current.to_owned(),
             hue,
             sat,
             image: disc_image(1.0),
@@ -388,6 +418,7 @@ impl ColorWheel {
 enum WheelIntent {
     Nudge(i8, i8),
     Commit,
+    Leave,
 }
 
 fn wheel_intent(key: &str) -> Option<WheelIntent> {
@@ -396,7 +427,8 @@ fn wheel_intent(key: &str) -> Option<WheelIntent> {
         "right" => Some(WheelIntent::Nudge(1, 0)),
         "up" => Some(WheelIntent::Nudge(0, -1)),
         "down" => Some(WheelIntent::Nudge(0, 1)),
-        "enter" | "return" | "escape" => Some(WheelIntent::Commit),
+        "enter" | "return" => Some(WheelIntent::Commit),
+        "escape" => Some(WheelIntent::Leave),
         _ => None,
     }
 }
@@ -535,13 +567,68 @@ fn disc_image(scale: f32) -> Arc<RenderImage> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{Focusable, TestAppContext};
     use proptest::prelude::*;
 
     use super::{
         disc_bgra, disc_pixels, hex_to_hue_sat, hue_sat_from_pointer, hue_sat_to_hex, nudged,
-        pointer_hits_disc, wheel_intent, ColorWheel, WheelIntent, DISC_RADIUS, NUDGE_STEP,
-        NUDGE_STEP_FAST,
+        pointer_hits_disc, wheel_intent, ColorWheel, ColorWheelPopup, WheelIntent, WheelStyle,
+        DISC_RADIUS, NUDGE_STEP, NUDGE_STEP_FAST,
     };
+
+    const DARK: &str = "#203040";
+
+    fn told_after(keys: &str, cx: &mut TestAppContext) -> Vec<String> {
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let (previews, commits, leaves) = (told.clone(), told.clone(), told.clone());
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let focus_handle = cx.focus_handle();
+            let mut view = ColorWheelPopup {
+                wheel: ColorWheel::open(DARK),
+                style: WheelStyle {
+                    bg: 0,
+                    border: 0,
+                    thumb_border: 0,
+                },
+                on_preview: Box::new(move |hex, _| previews.borrow_mut().push(hex)),
+                on_commit: Box::new(move |hex, _| commits.borrow_mut().push(format!("keep {hex}"))),
+                on_leave: Box::new(move |_| leaves.borrow_mut().push("leave".into())),
+                parent_window: window.window_handle(),
+                parent_focus: focus_handle.clone(),
+                focus_handle,
+                previewed: false,
+                finished: false,
+            };
+            view.observe_blur(window, cx);
+            view
+        });
+        cx.update(|window, cx| window.focus(&view.focus_handle(cx)));
+        cx.simulate_keystrokes(keys);
+        let told = told.borrow().clone();
+        told
+    }
+
+    #[gpui::test]
+    fn escape_puts_the_opened_color_back_and_keeps_nothing(cx: &mut TestAppContext) {
+        let told = told_after("right escape", cx);
+        assert_eq!(told.len(), 3);
+        assert_ne!(told[0], DARK);
+        assert_eq!(told[1..], [DARK.to_string(), "leave".to_string()]);
+    }
+
+    #[gpui::test]
+    fn escape_before_a_change_only_leaves(cx: &mut TestAppContext) {
+        assert_eq!(told_after("escape", cx), ["leave"]);
+    }
+
+    #[gpui::test]
+    fn enter_keeps_the_color_last_shown(cx: &mut TestAppContext) {
+        let told = told_after("right enter", cx);
+        assert_eq!(told[1..], [format!("keep {}", told[0])]);
+    }
 
     #[test]
     fn hue_sat_hex_round_trips_primary_colors() {
@@ -611,7 +698,7 @@ mod tests {
     }
 
     #[test]
-    fn wheel_intent_maps_cartesian_movement_and_commit_keys() {
+    fn wheel_intent_maps_cartesian_movement_and_the_keys_that_end_it() {
         let cases = [
             ("left", Some(WheelIntent::Nudge(-1, 0))),
             ("right", Some(WheelIntent::Nudge(1, 0))),
@@ -619,7 +706,7 @@ mod tests {
             ("down", Some(WheelIntent::Nudge(0, 1))),
             ("enter", Some(WheelIntent::Commit)),
             ("return", Some(WheelIntent::Commit)),
-            ("escape", Some(WheelIntent::Commit)),
+            ("escape", Some(WheelIntent::Leave)),
             ("space", None),
         ];
         for (key, expected) in cases {

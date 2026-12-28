@@ -65,13 +65,8 @@ impl LauncherState {
             return self.step_results(step, result_count);
         }
         match key {
-            "escape" | "esc" if self.query.is_empty() || !self.escape_clears_text => {
-                InputEffect::Dismiss
-            }
             "escape" | "esc" => {
-                self.query.clear();
-                self.clear_launch_error();
-                InputEffect::QueryChanged
+                self.step_back_from(InputEffect::QueryChanged, InputEffect::Dismiss)
             }
             "up" if secondary => InputEffect::Tune {
                 narrower: true,
@@ -197,8 +192,19 @@ impl LauncherState {
             FlowCommand::ScrollDown => InputEffect::FlowDetailScrollDown,
             FlowCommand::ScrollUp => InputEffect::FlowDetailScrollUp,
             FlowCommand::CloseDetail => InputEffect::FlowDetailClose,
-            FlowCommand::Exit => InputEffect::FlowExit,
+            FlowCommand::Exit => {
+                self.step_back_from(InputEffect::FlowQueryChanged, InputEffect::FlowExit)
+            }
         }
+    }
+
+    fn step_back_from(&mut self, cleared: InputEffect, left: InputEffect) -> InputEffect {
+        if !self.escape_clears_text || !self.query.step_back() {
+            return left;
+        }
+        self.list_focused = false;
+        self.clear_launch_error();
+        cleared
     }
 
     fn step_flow(&mut self, step: ListStep, now: &FlowMoment) {
@@ -879,6 +885,23 @@ mod tests {
 
         state.exit_flow();
         assert!(state.flow.is_none());
+    }
+
+    #[test]
+    fn escape_in_a_flow_clears_the_query_before_leaving_it() {
+        let plain = mods(false, false, false, false);
+        for (clears, first) in [
+            (true, InputEffect::FlowQueryChanged),
+            (false, InputEffect::FlowExit),
+        ] {
+            let mut state = LauncherState::new();
+            state.escape_clears_text = clears;
+            state.enter_flow(flow_entry("qol memory"));
+            state.query = text_edit::TextField::with_text("seed");
+            assert_eq!(state.press_key("escape", &plain, 3), first);
+            assert_eq!(state.query.is_empty(), clears);
+            assert_eq!(state.press_key("escape", &plain, 3), InputEffect::FlowExit);
+        }
     }
 
     #[test]

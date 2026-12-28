@@ -385,9 +385,18 @@ impl RemoveAppView {
             },
             Command::ToggleDisposal => self.toggle_disposal(),
             Command::Continue => self.continue_picking(cx),
+            Command::Leave => self.leave(cx),
             Command::Quit => cx.quit(),
         }
         cx.notify();
+    }
+
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        if self.query.step_back() {
+            self.refilter();
+            return;
+        }
+        cx.quit();
     }
 
     fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

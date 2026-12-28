@@ -367,6 +367,10 @@ mod tests {
         let left = moment(&view, cx);
         assert_eq!(left.scene, Scene::Body);
         assert_eq!(left.leaving, Leaving::Search);
+
+        cx.simulate_keystrokes("escape");
+        assert!(view.read_with(cx, |view, _| view.filter.is_empty()));
+        assert_eq!(moment(&view, cx).leaving, Leaving::Close);
     }
 
     #[gpui::test]

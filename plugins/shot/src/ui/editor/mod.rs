@@ -1247,6 +1247,7 @@ impl EditorView {
         let wheel = ColorWheel::open(&format!("#{:06x}", self.pen_color));
         let preview_parent = cx.weak_entity();
         let commit_parent = preview_parent.clone();
+        let leave_parent = preview_parent.clone();
         let kit = qol_gpui::kit::kit();
         let Some(popup) = ColorWheelPopup::open(
             wheel,
@@ -1269,6 +1270,11 @@ impl EditorView {
                         parent.commit_color(generation, &value, cx);
                     });
                 },
+                move |cx| {
+                    let _ = leave_parent.update(cx, |parent, cx| {
+                        parent.leave_color(generation, cx);
+                    });
+                },
             ),
             cx,
         ) else {
@@ -1289,6 +1295,12 @@ impl EditorView {
             self.pen_color = color;
             cx.notify();
         }
+    }
+
+    fn leave_color(&mut self, generation: u64, cx: &mut Context<Self>) {
+        self.active_wheel
+            .take_if(|active| active.generation == generation);
+        cx.notify();
     }
 
     fn commit_color(&mut self, generation: u64, value: &str, cx: &mut Context<Self>) {
