@@ -12084,6 +12084,7 @@ dependencies = [
  "strum 0.26.3",
  "subtle",
  "syn 2.0.118",
+ "syn 3.0.6",
  "thiserror 2.0.18",
  "time",
  "tokio",
@@ -12125,7 +12126,7 @@ dependencies = [
  "zeroize",
  "zvariant",
  "zvariant_derive",
- "zvariant_utils 3.4.0",
+ "zvariant_utils",
 ]
 
 [[package]]
@@ -12389,7 +12390,7 @@ dependencies = [
  "syn 3.0.6",
  "zbus_names",
  "zvariant",
- "zvariant_utils 4.2.0",
+ "zvariant_utils",
 ]
 
 [[package]]
@@ -12712,7 +12713,7 @@ dependencies = [
  "winnow 1.0.3",
  "zcheapstr",
  "zvariant_derive",
- "zvariant_utils 4.2.0",
+ "zvariant_utils",
 ]
 
 [[package]]
@@ -12725,20 +12726,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.6",
- "zvariant_utils 4.2.0",
-]
-
-[[package]]
-name = "zvariant_utils"
-version = "3.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e8535915cfa75547e559d8c68e8139909a4aeee076831e4ef7fc59d8172c4d6"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde",
- "syn 2.0.118",
- "winnow 1.0.3",
+ "zvariant_utils",
 ]
 
 [[package]]

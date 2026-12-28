@@ -121,7 +121,7 @@ simd-adler32 = { version = "0.3" }
 slab = { version = "0.4" }
 smallvec = { version = "1", default-features = false, features = ["const_new", "union"] }
 subtle = { version = "2" }
-syn = { version = "2", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
+syn-f595c2ba2a3f28df = { package = "syn", version = "2", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
 time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "test-util"] }
 toml = { version = "0.9", features = ["preserve_order"] }
@@ -172,7 +172,7 @@ rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", 
 smallvec = { version = "1", default-features = false, features = ["write"] }
 stable_deref_trait = { version = "1" }
 strum = { version = "0.26", features = ["derive"] }
-syn = { version = "2", features = ["extra-traits", "fold", "full", "visit", "visit-mut"] }
+syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit-mut"] }
 thiserror = { version = "2" }
 tokio = { version = "1", default-features = false, features = ["signal"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
@@ -192,7 +192,7 @@ yoke = { version = "0.8", features = ["derive"] }
 zbus = { version = "5", features = ["p2p", "url"] }
 zerofrom = { version = "0.1", default-features = false, features = ["alloc", "derive"] }
 zvariant = { version = "5", features = ["enumflags2", "gvariant", "url", "uuid"] }
-zvariant_utils = { version = "3", features = ["gvariant"] }
+zvariant_utils = { version = "4", features = ["gvariant"] }
 
 [target.x86_64-unknown-linux-gnu.build-dependencies]
 ahash = { version = "0.8", features = ["compile-time-rng", "serde"] }
@@ -229,6 +229,7 @@ rustix = { version = "1", features = ["event", "net", "pipe", "process", "shm", 
 smallvec = { version = "1", default-features = false, features = ["write"] }
 stable_deref_trait = { version = "1" }
 strum = { version = "0.26", features = ["derive"] }
+syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["extra-traits", "fold", "full", "visit-mut"] }
 thiserror = { version = "2" }
 tokio = { version = "1", default-features = false, features = ["signal"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
@@ -250,7 +251,7 @@ zbus_macros = { version = "5", features = ["blocking-api", "gvariant"] }
 zerofrom = { version = "0.1", default-features = false, features = ["alloc", "derive"] }
 zvariant = { version = "5", features = ["enumflags2", "gvariant", "url", "uuid"] }
 zvariant_derive = { version = "5", features = ["gvariant"] }
-zvariant_utils = { version = "3", features = ["gvariant"] }
+zvariant_utils = { version = "4", features = ["gvariant"] }
 
 [target.aarch64-apple-darwin.dependencies]
 arrayvec = { version = "0.7" }
