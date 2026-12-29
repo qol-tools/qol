@@ -19,6 +19,7 @@ struct CoreConfigResponse {
     animations: &'static str,
     profile: String,
     residency: bool,
+    hold_driver_updates: bool,
     try_pull_request_builds: bool,
 }
 
@@ -36,6 +37,7 @@ fn current_config() -> CoreConfigResponse {
         animations: crate::features::theme::current_animations().key(),
         profile: crate::paths::active_profile_name(),
         residency: qol_host_fixes::residency::HostResidency::current().is_resident(),
+        hold_driver_updates: crate::features::profile::driver_hold::enabled().unwrap_or(true),
         try_pull_request_builds: crate::features::profile::pull_request_builds::enabled(),
     }
 }
@@ -82,6 +84,8 @@ fn dispatch_field(state: &AppState, field: &str, value: &serde_json::Value) -> H
             &as_str(field, value)?,
         ),
         "residency" => set_residency(as_bool(field, value)?),
+        "hold_driver_updates" => crate::features::profile::driver_hold::set(as_bool(field, value)?)
+            .inspect(|()| follow_driver_hold()),
         "try_pull_request_builds" => {
             crate::features::profile::pull_request_builds::set(as_bool(field, value)?)
         }
@@ -97,8 +101,15 @@ fn set_residency(resident: bool) -> anyhow::Result<()> {
         qol_host_fixes::residency::HostResidency::Portable
     };
     crate::features::resident_policy::apply_residency(value)?;
+    follow_driver_hold();
     log::info!("core settings: residency set to {}", value.as_str());
     Ok(())
+}
+
+fn follow_driver_hold() {
+    crate::features::resident_policy::driver_hold::spawn_follow(
+        qol_host_fixes::heal::Trigger::UserRequested,
+    );
 }
 
 fn as_str(field: &str, value: &serde_json::Value) -> HttpResult<String> {

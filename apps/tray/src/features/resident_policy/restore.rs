@@ -37,8 +37,18 @@ impl RestoreReport {
     }
 }
 
-pub fn restore_all() -> RestoreReport {
-    restore_all_with(&ResidentPolicy::ALL, restore_one)
+pub(super) fn restore_unprompted() -> RestoreReport {
+    restore_all_with(&unprompted(), restore_one)
+}
+
+fn unprompted() -> Vec<ResidentPolicy> {
+    ResidentPolicy::ALL
+        .into_iter()
+        .filter(|policy| match policy {
+            ResidentPolicy::UdevUaccess => true,
+            ResidentPolicy::NvidiaDriverVersionPin => false,
+        })
+        .collect()
 }
 
 fn restore_one(policy: &ResidentPolicy) -> Result<RestoreOutcome> {
@@ -50,7 +60,7 @@ fn restore_one(policy: &ResidentPolicy) -> Result<RestoreOutcome> {
     }
 }
 
-fn is_platform_unsupported(error: &anyhow::Error) -> bool {
+pub(super) fn is_platform_unsupported(error: &anyhow::Error) -> bool {
     matches!(
         error.downcast_ref::<PolicyError>(),
         Some(PolicyError::PlatformUnsupported { .. })
@@ -124,6 +134,11 @@ mod tests {
             .iter()
             .map(|policy| policy.id())
             .collect()
+    }
+
+    #[test]
+    fn the_driver_pin_is_left_to_the_hold_that_can_ask_for_a_password() {
+        assert_eq!(unprompted(), vec![ResidentPolicy::UdevUaccess]);
     }
 
     #[test]
@@ -335,7 +350,7 @@ mod tests {
         };
         write_journal_durable(&udev).unwrap();
 
-        let report = restore_all();
+        let report = restore_all_with(&ResidentPolicy::ALL, restore_one);
         assert!(report.succeeded(), "{report:?}");
         assert_eq!(
             report.entries(),

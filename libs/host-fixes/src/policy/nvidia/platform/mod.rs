@@ -10,6 +10,7 @@ pub trait NvidiaPolicyBackend {
     fn join(policy: &ResidentPolicy, owner: &ResidencyOwnerId) -> Result<()>;
     fn transfer(policy: &ResidentPolicy, new_owner: &ResidencyOwnerId) -> Result<()>;
     fn run_resident_policy_cli(args: &[String]) -> Result<i32>;
+    fn has_driver_packages() -> Result<bool>;
     fn crash_point(point: &str) -> Result<()>;
     fn expected_fingerprint_owner() -> Option<(u32, u32)>;
     fn remove_staged_for_zero_mutation(_payload: &NvidiaPayload) -> Result<()> {

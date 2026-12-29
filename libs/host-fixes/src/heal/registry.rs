@@ -4,6 +4,7 @@ pub const REGISTERED_IDS: &[&str] = &[
     "autostart.boot_selection",
     "desktop.app_icons",
     "bluetooth.orphaned_autostart",
+    "updates.driver_hold",
 ];
 
 #[cfg(test)]

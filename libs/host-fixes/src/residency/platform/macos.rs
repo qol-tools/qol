@@ -1,4 +1,5 @@
 use anyhow::{bail, Context, Result};
+use std::path::PathBuf;
 
 pub(crate) fn device_id() -> Result<String> {
     let raw = std::process::Command::new("ioreg")
@@ -11,6 +12,10 @@ pub(crate) fn device_id() -> Result<String> {
     let output = String::from_utf8_lossy(&raw.stdout);
     let uuid = parse_platform_uuid(&output).context("failed to parse IOPlatformUUID")?;
     Ok(derive_device_id(&uuid))
+}
+
+pub(crate) fn requester_config_root() -> Option<PathBuf> {
+    None
 }
 
 fn derive_device_id(source: &str) -> String {

@@ -1,11 +1,13 @@
 pub mod choice;
 pub mod core;
+pub(crate) mod driver_hold;
 pub(crate) mod host;
 pub(crate) mod http;
 pub(crate) mod pull_request_builds;
 pub mod registry;
 pub mod scope_store;
 mod startup;
+mod switch_file;
 pub mod sync;
 
 use anyhow::Context;

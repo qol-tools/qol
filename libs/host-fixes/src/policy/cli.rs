@@ -1,5 +1,6 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
+use super::managed::Lineage;
 use super::nvidia::{PolicyStatusView, NVIDIA_POLICY_ID};
 use super::{ResidencyOwnerId, ResidentPolicy};
 use anyhow::{anyhow, bail, Result};
@@ -45,6 +46,7 @@ pub fn print_help() {
     println!();
     println!("USAGE:");
     println!("    qol-tray resident-policy status                 Read-only state (no elevation)");
+    println!("    qol-tray resident-policy check                  Can this program turn it on");
     println!("    qol-tray resident-policy help                   This message (no elevation)");
     println!("    qol-tray resident-policy enable                 Adopt the NVIDIA policy");
     println!("    qol-tray resident-policy disable [--owner <id>] Release this owner's state");
@@ -53,17 +55,44 @@ pub fn print_help() {
     println!("    qol-tray resident-policy residency --resident   Mark THIS device resident");
     println!("    qol-tray resident-policy residency --portable   Mark THIS device portable");
     println!();
-    println!("Mutations require elevation (pkexec) and root. Status is read-only and");
-    println!("never elevates. The residency toggle writes the per-device status into the");
-    println!("active profile and never elevates. Only the fixed nvidia-driver-version-pin");
-    println!("policy is known.");
+    println!("Mutations require elevation (pkexec) and root. Status and check are read-only");
+    println!("and never elevate. The residency toggle writes the per-device status into the");
+    println!("active profile, then asks for your password when the policy has to change.");
+    println!("Only the fixed nvidia-driver-version-pin policy is known.");
     println!("Activation succeeds only from a managed install; raw and portable artifacts");
-    println!("cannot create resident state.");
+    println!("cannot create resident state. A qol-tray installed for one user goes through");
+    println!("the helper of the installed qol-tray .deb package.");
+    println!();
+    println!("The setting Hold NVIDIA driver updates owns this policy. On a resident device");
+    println!("qol-tray compares the two at startup, after a profile change and when the");
+    println!("setting changes, and asks for your password when they differ. enable and");
+    println!("disable change that setting too.");
+}
+
+pub const READY: &str = "ready";
+pub const REFUSED: &str = "refused: ";
+
+pub fn print_readiness(lineage: Result<Option<Lineage>>) -> i32 {
+    match lineage {
+        Ok(Some(_)) => {
+            println!("{READY}");
+            0
+        }
+        Ok(None) => {
+            println!("{REFUSED}this program is not the installed qol-tray package");
+            1
+        }
+        Err(error) => {
+            println!("{REFUSED}{error:#}");
+            1
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResidentCommand {
     Status,
+    Check,
     Help,
     Enable,
     Disable { owner: Option<ResidencyOwnerId> },
@@ -76,6 +105,7 @@ impl ResidentCommand {
     pub fn operation(&self) -> &'static str {
         match self {
             Self::Status => "status",
+            Self::Check => "check",
             Self::Help => "help",
             Self::Enable => "enable",
             Self::Disable { .. } => "disable",
@@ -89,7 +119,7 @@ impl ResidentCommand {
         match self {
             Self::Disable { owner } => owner.as_ref(),
             Self::Join { owner } | Self::Transfer { owner } => Some(owner),
-            Self::Status | Self::Help | Self::Enable | Self::Residency { .. } => None,
+            Self::Status | Self::Check | Self::Help | Self::Enable | Self::Residency { .. } => None,
         }
     }
 }
@@ -202,7 +232,7 @@ pub fn parse_args(args: &[String]) -> Result<ParsedCommand> {
         bail!("the hidden route does not accept the `residency` operation");
     }
     match operation {
-        "status" | "enable" | "residency" => {
+        "status" | "check" | "enable" | "residency" => {
             if owner_seen {
                 bail!("--owner is not valid for `{operation}`");
             }
@@ -212,6 +242,7 @@ pub fn parse_args(args: &[String]) -> Result<ParsedCommand> {
     }
     let command = match operation {
         "status" => ResidentCommand::Status,
+        "check" => ResidentCommand::Check,
         "enable" => ResidentCommand::Enable,
         "disable" => ResidentCommand::Disable { owner: owner_value },
         "join" => {
@@ -276,6 +307,16 @@ mod tests {
         assert_eq!(parsed.command, ResidentCommand::Status);
         let parsed = parse(&["status"]).unwrap();
         assert_eq!(parsed.command, ResidentCommand::Status);
+    }
+
+    #[test]
+    fn check_takes_no_owner_and_answers_with_an_exit_code() {
+        assert_eq!(parse(&["check"]).unwrap().command, ResidentCommand::Check);
+        assert!(parse(&["check", "--owner", "owner-a"]).is_err());
+        let lineage = Lineage("qol-resident-deb".to_string());
+        assert_eq!(print_readiness(Ok(Some(lineage))), 0);
+        assert_eq!(print_readiness(Ok(None)), 1);
+        assert_eq!(print_readiness(Err(anyhow!("dpkg is missing"))), 1);
     }
 
     #[test]
