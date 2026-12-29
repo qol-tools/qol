@@ -1,0 +1,215 @@
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use qol_terminal_sessions::cli::CliLaunchProgram;
+
+const GROUPS: &str = "/sys/fs/cgroup";
+const PROCESSES: &str = "cgroup.procs";
+const LIMIT: &str = "cpu.max";
+const UNLIMITED: &str = "max";
+const SLICE: &str = "qol-switchboard.slice";
+const OWN_QUOTA: &str = "CPUQuota=100%";
+const SEND_BACK_EVERY: Duration = Duration::from_millis(250);
+
+pub struct OwnCores {
+    limited: PathBuf,
+}
+
+impl OwnCores {
+    pub fn beside_a_limit() -> Option<Self> {
+        let limited = group_of("self")?;
+        if !is_limited(&limited, Path::new(GROUPS)) {
+            return None;
+        }
+        crate::cap::probe_scope(&scope_args()).then_some(Self { limited })
+    }
+
+    pub fn wrap(&self, launch: &CliLaunchProgram) -> CliLaunchProgram {
+        let mut args = scope_args();
+        args.push("--".to_owned());
+        args.push(launch.program.clone());
+        args.extend(launch.args.iter().cloned());
+        CliLaunchProgram {
+            program: "systemd-run".to_owned(),
+            args,
+            env: launch.env.clone(),
+        }
+    }
+
+    pub fn keep(self, pid: u32) -> Keeper {
+        let (stop, stopped) = channel::<()>();
+        let sender = std::thread::spawn(move || {
+            let mut own = None;
+            loop {
+                let wait = stopped.recv_timeout(SEND_BACK_EVERY);
+                own = own.or_else(|| group_of(&pid.to_string()).filter(|group| is_own(group)));
+                if let Some(own) = &own {
+                    send_back(own, &self.limited, pid);
+                }
+                if wait != Err(RecvTimeoutError::Timeout) {
+                    return;
+                }
+            }
+        });
+        Keeper {
+            stop: Some(stop),
+            sender: Some(sender),
+        }
+    }
+}
+
+pub struct Keeper {
+    stop: Option<Sender<()>>,
+    sender: Option<JoinHandle<()>>,
+}
+
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(sender) = self.sender.take() {
+            let _ = sender.join();
+        }
+    }
+}
+
+fn scope_args() -> Vec<String> {
+    vec![
+        "--user".to_owned(),
+        "--scope".to_owned(),
+        "--quiet".to_owned(),
+        format!("--slice={SLICE}"),
+        "-p".to_owned(),
+        OWN_QUOTA.to_owned(),
+    ]
+}
+
+fn group_of(process: &str) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(format!("/proc/{process}/cgroup")).ok()?;
+    group_in(&text, Path::new(GROUPS))
+}
+
+fn group_in(text: &str, groups: &Path) -> Option<PathBuf> {
+    let path = text.lines().find_map(|line| line.strip_prefix("0::/"))?;
+    Some(groups.join(path))
+}
+
+fn is_own(group: &Path) -> bool {
+    group.parent().is_some_and(|slice| slice.ends_with(SLICE))
+}
+
+fn is_limited(group: &Path, groups: &Path) -> bool {
+    group
+        .ancestors()
+        .take_while(|ancestor| *ancestor != groups)
+        .filter_map(|ancestor| std::fs::read_to_string(ancestor.join(LIMIT)).ok())
+        .any(|limit| {
+            limit
+                .split_whitespace()
+                .next()
+                .is_some_and(|quota| quota != UNLIMITED)
+        })
+}
+
+fn send_back(own: &Path, limited: &Path, stays: u32) {
+    let Ok(processes) = std::fs::read_to_string(own.join(PROCESSES)) else {
+        return;
+    };
+    let stays = stays.to_string();
+    for process in processes.lines().filter(|process| *process != stays) {
+        if let Err(error) = std::fs::write(limited.join(PROCESSES), process) {
+            log::debug!("process {process} stays in the switchboard's own limit: {error}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_on_the_group_or_on_any_group_above_it_counts() {
+        let root = tempfile::tempdir().unwrap();
+        let slice = root.path().join("agents.slice");
+        let window = slice.join("window.scope");
+        std::fs::create_dir_all(&window).unwrap();
+        assert!(!is_limited(&window, root.path()));
+
+        for (outer, inner, limited) in [
+            ("max 100000\n", "max 100000\n", false),
+            ("280000 100000\n", "max 100000\n", true),
+            ("max 100000\n", "50000 100000\n", true),
+        ] {
+            std::fs::write(slice.join(LIMIT), outer).unwrap();
+            std::fs::write(window.join(LIMIT), inner).unwrap();
+            assert_eq!(is_limited(&window, root.path()), limited, "{outer} {inner}");
+        }
+    }
+
+    #[test]
+    fn the_group_of_a_process_is_read_from_the_unified_line() {
+        let groups = Path::new("/groups");
+        assert_eq!(
+            group_in("1:name=systemd:/old\n0::/a.slice/b.scope\n", groups),
+            Some(PathBuf::from("/groups/a.slice/b.scope"))
+        );
+        assert_eq!(group_in("1:name=systemd:/old\n", groups), None);
+    }
+
+    #[test]
+    fn only_a_scope_right_under_the_switchboard_slice_is_its_own() {
+        assert!(is_own(Path::new(
+            "/g/qol.slice/qol-switchboard.slice/run-1.scope"
+        )));
+        assert!(!is_own(Path::new("/g/agents.slice/kitty-1.scope")));
+        assert!(!is_own(Path::new("/g/qol.slice/qol-switchboard.slice")));
+    }
+
+    #[test]
+    fn everything_but_the_switchboard_goes_back_under_the_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let own = root.path().join("own");
+        let limited = root.path().join("limited");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::create_dir_all(&limited).unwrap();
+
+        std::fs::write(own.join(PROCESSES), "41\n").unwrap();
+        send_back(&own, &limited, 41);
+        assert!(!limited.join(PROCESSES).exists());
+
+        std::fs::write(own.join(PROCESSES), "41\n412\n").unwrap();
+        send_back(&own, &limited, 41);
+        assert_eq!(
+            std::fs::read_to_string(limited.join(PROCESSES)).unwrap(),
+            "412"
+        );
+    }
+
+    #[test]
+    fn the_switchboard_starts_in_a_scope_with_one_core_of_its_own() {
+        let own = OwnCores {
+            limited: PathBuf::from("/g/agents.slice/kitty-1.scope"),
+        };
+        let mut launch = CliLaunchProgram::new("claude");
+        launch.args = vec!["--model".to_owned(), "sonnet".to_owned()];
+        launch.env = vec![("KEY".to_owned(), "value".to_owned())];
+
+        let wrapped = own.wrap(&launch);
+
+        assert_eq!(wrapped.program, "systemd-run");
+        assert_eq!(
+            wrapped.args.join(" "),
+            "--user --scope --quiet --slice=qol-switchboard.slice -p CPUQuota=100% -- claude --model sonnet"
+        );
+        assert_eq!(wrapped.env, launch.env);
+    }
+
+    #[test]
+    fn the_keeper_stops_when_it_is_dropped() {
+        let own = OwnCores {
+            limited: PathBuf::from("/nonexistent"),
+        };
+        drop(own.keep(std::process::id()));
+    }
+}

@@ -1,18 +1,23 @@
 mod journal;
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, Context, Result};
 use qol_terminal_sessions::cli::{CliChordBinder, CliSessionInterpreter, CliToolId};
 use qol_terminal_sessions::{Chord, ChordCommand, TerminalSessionService};
+use serde_json::{json, Value};
 
 use self::journal::{Host, Record};
 
 pub(super) const RELEASE: &str = "release-chords";
 const BETWEEN_KEYS: &str = " ";
-const WANTED: [(&str, &str); 2] = [("xx", "close-fork"), ("xc", "interrupt-fork")];
+const WANTED: [(&str, &str); 3] = [
+    ("xx", "close-fork"),
+    ("xc", "interrupt-fork"),
+    ("xp", "park"),
+];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Bound {
@@ -21,18 +26,18 @@ pub(super) struct Bound {
 }
 
 impl Bound {
-    pub(super) fn handoff(&self) -> String {
+    pub(super) fn handoff(&self) -> Value {
         let chords = self
             .chords
             .iter()
             .map(|bound| {
-                serde_json::json!({
+                json!({
                     "keys": bound.chord.spelled(BETWEEN_KEYS),
                     "command": bound.command,
                 })
             })
             .collect::<Vec<_>>();
-        serde_json::json!({ "launch": self.launch, "chords": chords }).to_string()
+        json!({ "launch": self.launch, "chords": chords })
     }
 }
 
@@ -73,14 +78,14 @@ fn bind(
     tool: &CliToolId,
     home: &Path,
     launch: &str,
+    wanted: &[ChordCommand],
 ) -> Result<Binding> {
-    let wanted = wanted();
     let _lock = host.lock()?;
     let mut warnings = host.take_over(launch);
     let file = binder.file(home);
     let current = journal::read(&file)?;
     let planned = binder
-        .bind(current.as_deref(), &wanted)
+        .bind(current.as_deref(), wanted)
         .with_context(|| format!("{} is left as it is", file.display()))?;
     warnings.extend(planned.taken.iter().map(|taken| {
         format!(
@@ -105,9 +110,11 @@ fn bind(
             warnings,
         });
     };
-    let recorded = planned.added.iter().try_for_each(|added| {
-        host.claim(Record::new(launch, tool, &file, current.is_none(), added))
-    });
+    let is_ours = current.is_none() || host.made(&file);
+    let recorded = planned
+        .added
+        .iter()
+        .try_for_each(|added| host.claim(Record::new(launch, tool, &file, is_ours, added)));
     let written = match recorded {
         Ok(()) => journal::write(&file, text),
         Err(error) if host.keeps_what_it_binds() => {
@@ -148,7 +155,70 @@ fn bind_on_this_host(
     let binder = interpreter
         .chord_binder_for(&tool)
         .with_context(|| format!("{tool} has no key chords file qol can write"))?;
-    bind(&Host::system()?, binder, &tool, home, launch)
+    bind(&Host::system()?, binder, &tool, home, launch, &wanted())
+}
+
+fn held_in(binder: &dyn CliChordBinder, home: &Path) -> Result<Vec<ChordCommand>> {
+    let wanted = wanted();
+    let current = journal::read(&binder.file(home))?;
+    let planned = binder.bind(current.as_deref(), &wanted)?;
+    Ok(wanted
+        .into_iter()
+        .filter(|chord| !planned.added.contains(chord))
+        .filter(|chord| !planned.taken.iter().any(|taken| taken.wanted == *chord))
+        .collect())
+}
+
+fn launch_in(handoff: &str) -> Option<String> {
+    serde_json::from_str::<Value>(handoff)
+        .ok()?
+        .get("launch")?
+        .as_str()
+        .filter(|launch| !launch.is_empty())
+        .map(str::to_owned)
+}
+
+pub(super) struct Running {
+    tool: &'static str,
+    home: PathBuf,
+    launch: String,
+}
+
+impl Running {
+    pub(super) fn from_env(tool: &'static str, home: PathBuf) -> Option<Self> {
+        let launch = launch_in(&std::env::var(super::CHORDS_ENV).ok()?)?;
+        Some(Self { tool, home, launch })
+    }
+
+    pub(super) fn bind_new(&self, warn: &mut dyn FnMut(String)) {
+        let interpreter = CliSessionInterpreter::system();
+        let bound = bind_launch(
+            &interpreter,
+            self.tool,
+            &self.home,
+            self.launch.clone(),
+            warn,
+        );
+        match crate::service() {
+            Ok(terminals) => pass(&terminals, &bound, warn),
+            Err(error) => warn(format!(
+                "the terminal may keep the switchboard's key chords for itself: {error:#}"
+            )),
+        }
+    }
+
+    pub(super) fn held(&self) -> Result<Bound> {
+        let tool = CliToolId::new(self.tool.to_owned())
+            .map_err(|error| anyhow!("invalid tool `{}`: {error}", self.tool))?;
+        let interpreter = CliSessionInterpreter::system();
+        let binder = interpreter
+            .chord_binder_for(&tool)
+            .with_context(|| format!("{tool} has no key chords file qol can write"))?;
+        Ok(Bound {
+            launch: self.launch.clone(),
+            chords: held_in(binder, &self.home)?,
+        })
+    }
 }
 
 pub(super) fn bind_for(
@@ -157,7 +227,16 @@ pub(super) fn bind_for(
     home: &Path,
     warn: &mut dyn FnMut(String),
 ) -> Bound {
-    let launch = launch_id();
+    bind_launch(interpreter, tool, home, launch_id(), warn)
+}
+
+fn bind_launch(
+    interpreter: &CliSessionInterpreter,
+    tool: &str,
+    home: &Path,
+    launch: String,
+    warn: &mut dyn FnMut(String),
+) -> Bound {
     let chords = match bind_on_this_host(interpreter, tool, home, &launch) {
         Ok(binding) => {
             for warning in binding.warnings {
@@ -260,12 +339,11 @@ pub(super) fn run_release(args: &[OsString], warn: &mut dyn FnMut(String)) -> Re
 #[cfg(test)]
 mod tests {
     use qol_host_session::Residency;
-    use serde_json::{json, Value};
 
     use super::*;
 
     const TOOL: &str = "claude";
-    const OURS: &str = r#"{"bindings":[{"context":"Chat","bindings":{"ctrl+x ctrl+x":"command:close-fork","ctrl+x ctrl+c":"command:interrupt-fork"}}]}"#;
+    const OURS: &str = r#"{"bindings":[{"context":"Chat","bindings":{"ctrl+x ctrl+x":"command:close-fork","ctrl+x ctrl+c":"command:interrupt-fork","ctrl+x ctrl+p":"command:park"}}]}"#;
 
     struct Rig {
         dir: tempfile::TempDir,
@@ -293,6 +371,10 @@ mod tests {
         }
 
         fn bind(&self, host: &Host, launch: &str) -> Binding {
+            self.bind_only(host, launch, &wanted())
+        }
+
+        fn bind_only(&self, host: &Host, launch: &str, wanted: &[ChordCommand]) -> Binding {
             let binder = self.interpreter.chord_binder_for(&self.tool).unwrap();
             bind(
                 host,
@@ -300,8 +382,14 @@ mod tests {
                 &self.tool,
                 &self.dir.path().join("home"),
                 launch,
+                wanted,
             )
             .unwrap()
+        }
+
+        fn held(&self) -> Vec<ChordCommand> {
+            let binder = self.interpreter.chord_binder_for(&self.tool).unwrap();
+            held_in(binder, &self.dir.path().join("home")).unwrap()
         }
 
         fn chat(&self) -> Value {
@@ -311,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn a_portable_host_gets_both_chords_and_loses_them_when_that_launch_is_released() {
+    fn a_portable_host_gets_every_chord_and_loses_them_when_that_launch_is_released() {
         let rig = Rig::new();
         let host = rig.host(Residency::Portable);
 
@@ -324,6 +412,7 @@ mod tests {
             json!({
                 "ctrl+x ctrl+x": "command:close-fork",
                 "ctrl+x ctrl+c": "command:interrupt-fork",
+                "ctrl+x ctrl+p": "command:park",
             })
         );
 
@@ -336,6 +425,53 @@ mod tests {
     }
 
     #[test]
+    fn a_new_build_adds_its_chord_to_the_running_launch_and_the_release_takes_out_all() {
+        let rig = Rig::new();
+        let host = rig.host(Residency::Portable);
+        let all = wanted();
+        let earlier = &all[..2];
+        rig.bind_only(&host, "live", earlier);
+        assert_eq!(rig.held(), earlier);
+
+        let binding = rig.bind(&host, "live");
+
+        assert!(binding.warnings.is_empty(), "{:?}", binding.warnings);
+        assert_eq!(binding.bound, wanted());
+        assert_eq!(rig.held(), wanted());
+        assert_eq!(rig.chat()["ctrl+x ctrl+p"], json!("command:park"));
+
+        assert!(host.release("live").is_empty());
+        assert!(!rig.file().exists());
+    }
+
+    #[test]
+    fn a_chord_the_user_gave_away_is_not_held_and_reading_writes_nothing() {
+        let rig = Rig::new();
+        assert!(rig.held().is_empty());
+        assert!(!rig.file().exists());
+        let own = r#"{"bindings":[{"context":"Chat","bindings":{"ctrl+x ctrl+x":"command:close-fork","ctrl+x ctrl+p":"chat:stash"}}]}"#;
+        std::fs::write(rig.file(), own).unwrap();
+
+        assert_eq!(rig.held(), wanted()[..1]);
+        assert_eq!(std::fs::read_to_string(rig.file()).unwrap(), own);
+    }
+
+    #[test]
+    fn only_a_handoff_with_a_launch_names_a_running_switchboard() {
+        let bound = Bound {
+            launch: "9f-1a".to_owned(),
+            chords: wanted(),
+        };
+        assert_eq!(
+            launch_in(&bound.handoff().to_string()).as_deref(),
+            Some("9f-1a")
+        );
+        for handoff in ["", "[]", "{}", r#"{"launch":""}"#, r#"{"launch":7}"#] {
+            assert_eq!(launch_in(handoff), None, "{handoff}");
+        }
+    }
+
+    #[test]
     fn a_resident_host_keeps_the_chords_after_a_release() {
         let rig = Rig::new();
         let host = rig.host(Residency::Resident);
@@ -343,7 +479,7 @@ mod tests {
         assert_eq!(rig.bind(&host, "first").bound, wanted());
         assert!(host.release("first").is_empty());
 
-        assert_eq!(rig.chat().as_object().unwrap().len(), 2);
+        assert_eq!(rig.chat().as_object().unwrap().len(), 3);
         assert_eq!(rig.bind(&host, "second").bound, wanted());
     }
 
@@ -361,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chord_the_user_gave_away_is_reported_and_only_the_other_is_bound() {
+    fn a_chord_the_user_gave_away_is_reported_and_only_the_others_are_bound() {
         let rig = Rig::new();
         let host = rig.host(Residency::Portable);
         std::fs::write(
@@ -372,7 +508,8 @@ mod tests {
 
         let binding = rig.bind(&host, "first");
 
-        assert_eq!(binding.bound, wanted()[..1]);
+        let [close, _, park] = <[ChordCommand; 3]>::try_from(wanted()).unwrap();
+        assert_eq!(binding.bound, [close, park]);
         assert_eq!(binding.warnings.len(), 1);
         assert!(
             binding.warnings[0].ends_with(
@@ -396,7 +533,7 @@ mod tests {
 
         assert_eq!(rig.bind(&host, "second").bound, wanted());
         assert!(host.release("first").is_empty());
-        assert_eq!(rig.chat().as_object().unwrap().len(), 2);
+        assert_eq!(rig.chat().as_object().unwrap().len(), 3);
 
         assert!(host.release("second").is_empty());
         assert!(!rig.file().exists());
@@ -411,7 +548,7 @@ mod tests {
 
         assert!(host.hand_back("failed").is_empty());
         assert!(host.release("failed").is_empty());
-        assert_eq!(rig.chat().as_object().unwrap().len(), 2);
+        assert_eq!(rig.chat().as_object().unwrap().len(), 3);
 
         assert!(host.release("live").is_empty());
         assert!(!rig.file().exists());
@@ -441,6 +578,7 @@ mod tests {
             &rig.tool,
             &rig.dir.path().join("home"),
             "first",
+            &wanted(),
         )
         .err()
         .unwrap();
@@ -459,14 +597,15 @@ mod tests {
             chords: wanted(),
         };
         assert_eq!(
-            serde_json::from_str::<Value>(&bound.handoff()).unwrap(),
+            bound.handoff(),
             json!({ "launch": "9f-1a", "chords": [
                 { "keys": "ctrl+x ctrl+x", "command": "close-fork" },
                 { "keys": "ctrl+x ctrl+c", "command": "interrupt-fork" },
+                { "keys": "ctrl+x ctrl+p", "command": "park" },
             ] })
         );
         assert_eq!(
-            serde_json::from_str::<Value>(&Bound::default().handoff()).unwrap(),
+            Bound::default().handoff(),
             json!({ "launch": "", "chords": [] })
         );
     }

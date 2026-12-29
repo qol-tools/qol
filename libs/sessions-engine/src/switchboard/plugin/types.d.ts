@@ -22,6 +22,7 @@ export type Entry = {
   resumedFrom?: string
   isStoppedByUser?: boolean
   isClosed?: true
+  isParked?: true
   isInterrupted?: boolean
   isRunOver?: true
   key?: string
