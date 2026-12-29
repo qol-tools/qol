@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { afterSpace, backAtRestart, clearedList, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, nextWaiting, tabHint, tabbedKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
+import { afterSpace, backAtRestart, clearedList, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, nextWaiting, tabHint, tabbedKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, restingWord, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -6288,7 +6288,7 @@ test('parking a fork ends its needs you and leaves it, through its later reports
   await write(' asking-fork ')
   const ui = await $.ui.mount(unfocused)
   expect((await boardLines(ui)).find(line => line.startsWith('─── writing to'))).toBe(titled('writing to  ● asking-fork', 'parked · unpark'))
-  await ui.press({ key: 'park-a8' })
+  await ui.press({ key: 'title-park-a8' })
   await settle()
   expect(row('a8').isParked).toBeUndefined()
   expect(needYouCount(rows())).toBe(1)
@@ -6303,6 +6303,21 @@ test('parking a fork ends its needs you and leaves it, through its later reports
 
   await spawn($, 'k1', 'asking-fork-docs: docs', 'a8')
   expect((await typed($, ' asking-fork-docs /park')).drop).toBe('asking-fork-docs asks the fork that started it and never you, so there is nothing to park.')
+})
+
+test('a fork a restart cut cannot be parked, and a parked one reads parked wherever its state is drawn', async ($, on) => {
+  const store = new Map<string, unknown>([['cuts-healed-2', true], ['board:switchboard-session', [{ agentId: 'c1', name: 'cut-fork: cut', project: '/work', at: 1, isWorking: false, kind: 'note', isInterrupted: true, headline: '', report: '' }]]])
+  engine(on, [], [], [], store)
+  on('clock.after', () => new Promise(() => {}))
+  on('agent.list', () => ({ value: [] }))
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect((await typed($, ' cut-fork /park')).drop).toBe('cut-fork was stopped mid-turn by a restart, so it cannot be parked: write to it to continue it, or close it.')
+  expect((store.get('board:switchboard-session') as any[]).find(one => one.agentId === 'c1').isParked).toBeUndefined()
+  const parked = { agentId: 'p1', name: 'p1', at: 1, kind: 'ask', isParked: true } as any
+  expect(restingWord(parked, [parked])).toBe('parked')
+  const asking = { agentId: 'p1', name: 'p1', at: 1, kind: 'ask' } as any
+  expect(restingWord(asking, [asking])).toBe('ask')
 })
 
 test('a cleared fork leaves the board for its fresh start, which links back to it, and no other row changes', () => {

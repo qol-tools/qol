@@ -1090,7 +1090,7 @@ export const workingTail = (done: Doing): string => {
   return now === undefined ? '…' : ` · ${now}${so === '' ? '' : ` · ${so.charAt(0).toLowerCase()}${so.slice(1)}`}`
 }
 
-export const restingWord = (entry: Entry): string => (isCut(entry) ? 'stopped mid-turn' : entry.kind === undefined || entry.kind === 'note' ? 'idle' : entry.kind)
+export const restingWord = (entry: Entry, list: Entry[]): string => (isCut(entry) ? 'stopped mid-turn' : isParked(list, entry) ? PARKED_WORD : entry.kind === undefined || entry.kind === 'note' ? 'idle' : entry.kind)
 
 export const doneSoFar = (done: Doing): string => {
   const said = ACTION_KINDS.flatMap(kind => (done.counts[kind] === undefined ? [] : [ACTION_WORDS[kind](done.counts[kind])])).join(', ')
@@ -3767,6 +3767,7 @@ const parkFork = async ($: EngineInterface, agentId: string): Promise<string> =>
     const now = await boardNow($)
     return `${name} is no longer parked${now.some(one => one.agentId === agentId && needsYou(now, one)) ? ' and needs you again' : ''}.`
   }
+  if (isCut(entry)) return `${name} was stopped mid-turn by a restart, so it cannot be parked: write to it to continue it, or close it.`
   await change($, rows => rows.map(one => (one.agentId === agentId ? { ...one, isParked: true as const } : one)))
   await stepOut($, entry)
   return `Parked ${name}${entry.isWorking ? ' once its turn ends' : ''}: it stays open and stops asking for you until you write to it or run /${PARK} on it again.`
@@ -5555,7 +5556,7 @@ export const register: Register = on => {
       )
       const isChatHere = (await read($, rowsCapped)) && (await read($, writingTo)) === shown?.agentId && saidFor === shown?.agentId
       await read($, focusDoing)
-      const doingNow = !isChatHere || shown === undefined ? undefined : shown.isWorking ? `● working${workingTail(doing.get(shown.agentId) ?? NOTHING_DONE)}` : `○ ${restingWord(shown)}`
+      const doingNow = !isChatHere || shown === undefined ? undefined : shown.isWorking ? `● working${workingTail(doing.get(shown.agentId) ?? NOTHING_DONE)}` : `○ ${restingWord(shown, await boardSeen($))}`
       const spare = BAND_SPARE + (doingNow === undefined ? 0 : 1)
       const said = isChatHere ? chatTail(await read($, writingSaid), e.props.maxRows - spare - answerRows.length, e.props.bodyColumns) : []
       if (said.length === 0 && answerRows.length === 0) return writing
@@ -5610,11 +5611,12 @@ export const register: Register = on => {
       swapFor = id
       $.clock.after(FOCUS_SWAP_MS, () => void showFocus($, one => (one.id === id ? { ...one, prevId: '' } : one)).catch(() => {}))
     }
-    const entry = (await boardSeen($)).find(one => one.agentId === shown.agentId)
+    const list = await boardSeen($)
+    const entry = list.find(one => one.agentId === shown.agentId)
     await read($, focusDoing)
     const activity = doing.get(shown.agentId) ?? NOTHING_DONE
     const working = (await looksOf($)).get(WORKING_STATE)
-    const state = entry === undefined ? '' : ` · ${entry.isWorking ? 'working' : isCut(entry) ? 'stopped mid-turn' : (entry.kind ?? 'note')} · ${age((await $.clock.now()) - entry.at)}`
+    const state = entry === undefined ? '' : ` · ${entry.isWorking ? 'working' : restingWord(entry, list)} · ${age((await $.clock.now()) - entry.at)}`
     return (
       <Box flexDirection="column" paddingX={2} paddingY={1}>
         <Text dimColor>{`── ${shown.key}${state} ──`}</Text>
@@ -5636,7 +5638,7 @@ export const register: Register = on => {
                 <Text dimColor>{workingTail(activity)}</Text>
               </Text>
             ) : (
-              <Text dimColor wrap="truncate">{`○ ${restingWord(entry)}`}</Text>
+              <Text dimColor wrap="truncate">{`○ ${restingWord(entry, list)}`}</Text>
             )}
           </Box>
         )}
@@ -6981,7 +6983,7 @@ export const register: Register = on => {
             )}
             {parkWord !== undefined && <Text dimColor>{'· '}</Text>}
             {parkWord !== undefined && (
-              <Button key={`park-${entry.agentId}`} plain dimColor {...(isFocused ? { hotkey: PARK_KEY } : {})} onPress={park(entry)}>
+              <Button key={`title-park-${entry.agentId}`} plain dimColor {...(isFocused ? { hotkey: PARK_KEY } : {})} onPress={park(entry)}>
                 {parkWord}
               </Button>
             )}
