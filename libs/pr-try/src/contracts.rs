@@ -11,19 +11,13 @@ pub(crate) struct Swap<'a> {
     pub(crate) build: &'a Path,
     pub(crate) installed: &'a Path,
     pub(crate) backups: &'a Path,
-    pub(crate) carried: &'a [String],
+    pub(crate) carried: Option<&'a [String]>,
     pub(crate) plugin_toml: bool,
 }
 
 pub(crate) fn replace(swap: &Swap<'_>) -> Result<()> {
-    for name in CONTRACT_FILES {
-        let target = swap.installed.join(name);
-        remember(&target, &swap.backups.join(name))?;
-        if swap.carried.iter().any(|carried| carried == name) {
-            swap_in(&swap.build.join(name), &target)?;
-        } else {
-            remove(&target)?;
-        }
+    if let Some(carried) = swap.carried {
+        replace_settings(swap, carried)?;
     }
     if !swap.plugin_toml {
         return Ok(());
@@ -31,6 +25,19 @@ pub(crate) fn replace(swap: &Swap<'_>) -> Result<()> {
     let target = swap.installed.join(PLUGIN_TOML);
     remember(&target, &swap.backups.join(PLUGIN_TOML))?;
     swap_in(&swap.build.join(PLUGIN_TOML), &target)
+}
+
+fn replace_settings(swap: &Swap<'_>, carried: &[String]) -> Result<()> {
+    for name in CONTRACT_FILES {
+        let target = swap.installed.join(name);
+        remember(&target, &swap.backups.join(name))?;
+        if carried.iter().any(|carried| carried == name) {
+            swap_in(&swap.build.join(name), &target)?;
+        } else {
+            remove(&target)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn restore(installed: &Path, backups: &Path) -> Result<()> {
@@ -110,19 +117,21 @@ mod tests {
         }
 
         fn replace(&self, carried: &[&str]) {
-            self.replace_with(carried, false);
+            self.replace_with(Some(carried), false);
         }
 
-        fn replace_with(&self, carried: &[&str], plugin_toml: bool) {
-            let carried = carried
-                .iter()
-                .map(|name| name.to_string())
-                .collect::<Vec<_>>();
+        fn replace_with(&self, carried: Option<&[&str]>, plugin_toml: bool) {
+            let carried = carried.map(|names| {
+                names
+                    .iter()
+                    .map(|name| name.to_string())
+                    .collect::<Vec<_>>()
+            });
             replace(&Swap {
                 build: &self.build,
                 installed: &self.installed,
                 backups: &self.backups,
-                carried: &carried,
+                carried: carried.as_deref(),
                 plugin_toml,
             })
             .unwrap();
@@ -196,14 +205,16 @@ mod tests {
         let fixture = Fixture::new();
         fs::write(fixture.installed.join(PLUGIN_TOML), "installed").unwrap();
         fs::write(fixture.build.join(PLUGIN_TOML), "pull request").unwrap();
-        fixture.replace(&[]);
+        fs::write(fixture.build.join(PAGE), "page").unwrap();
+        fixture.replace(&[PAGE]);
         assert_eq!(fixture.installed(PLUGIN_TOML).as_deref(), Some("installed"));
-        fixture.replace_with(&[], true);
-        fixture.replace_with(&[], true);
+        fixture.replace_with(None, true);
+        fixture.replace_with(None, true);
         assert_eq!(
             fixture.installed(PLUGIN_TOML).as_deref(),
             Some("pull request")
         );
+        assert_eq!(fixture.installed(PAGE).as_deref(), Some("page"));
         fixture.restore();
         assert_eq!(fixture.installed(PLUGIN_TOML).as_deref(), Some("installed"));
         assert_eq!(fixture.backups_left(), 0);

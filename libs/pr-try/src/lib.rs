@@ -234,15 +234,13 @@ pub fn try_build(
         };
         let listed_before = plugin_toml(&target);
         install::replace(&swap, &mut state, &places.state)?;
-        if let Some(carried) = &plugin.contract_files {
-            contracts::replace(&contracts::Swap {
-                build: &dir.join("plugins").join(&plugin.tag),
-                installed: folder(&target)?,
-                backups: folder(&backup)?,
-                carried,
-                plugin_toml: plugin.plugin_toml,
-            })?;
-        }
+        contracts::replace(&contracts::Swap {
+            build: &build_dir,
+            installed: folder(&target)?,
+            backups: folder(&backup)?,
+            carried: plugin.contract_files.as_deref(),
+            plugin_toml: plugin.plugin_toml,
+        })?;
         if let Some(starts) = tray_starts {
             host.say(&format!(
                 "  {} {}: installed; {starts}",
