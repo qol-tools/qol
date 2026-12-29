@@ -81,7 +81,7 @@ default = false
 [field.hold_driver_updates]
 type = "boolean"
 label = "Hold NVIDIA driver updates"
-description = "An NVIDIA driver update breaks graphics until you restart. This keeps the installed driver, and asks for your password once per PC. New drivers wait until you turn it off, security fixes included. Needs the qol-tray .deb package."
+description = "Keeps the installed driver, so security fixes wait too. Asks for your password once per PC."
 section = "host"
 platforms = ["linux"]
 default = true
