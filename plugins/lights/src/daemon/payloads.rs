@@ -1,3 +1,5 @@
+use qol_config::text::format_duration;
+use qol_runtime::no;
 use serde_json::{json, Value};
 
 use super::input::display_hex;
@@ -167,7 +169,10 @@ fn find_lead(phase: PairingPhase) -> Value {
         PairingPhase::Searching(left) => (
             "active",
             "Searching for lights",
-            format!("{} s left", (left.as_secs_f32().ceil() as u64).max(1)),
+            format!(
+                "{} left",
+                format_duration((left.as_secs_f32().ceil() as u64).max(1))
+            ),
         ),
         PairingPhase::Fresh => ("rest", "Search for lights", "Not searched yet".to_string()),
         PairingPhase::Ended => (
@@ -179,8 +184,8 @@ fn find_lead(phase: PairingPhase) -> Value {
     let description = match phase {
         PairingPhase::NoDongle => "needs the light dongle.".to_string(),
         _ => format!(
-            "lets new lights join for up to {} seconds.",
-            PAIRING_WINDOW.as_secs()
+            "lets new lights join for up to {}.",
+            format_duration(PAIRING_WINDOW.as_secs())
         ),
     };
     json!({
@@ -197,14 +202,17 @@ fn find_lead(phase: PairingPhase) -> Value {
 
 fn find_empty(phase: PairingPhase) -> Value {
     let (title, detail) = match phase {
-        PairingPhase::NoDongle => ("No dongle", "Plug in your light dongle to find lights."),
+        PairingPhase::NoDongle => (
+            no("dongle").to_string(),
+            "Plug in your light dongle to find lights.",
+        ),
         PairingPhase::Searching(_) => (
-            "Looking for lights",
+            "Looking for lights".to_string(),
             "Reset your light to pairing mode, it shows up here.",
         ),
-        PairingPhase::Fresh => ("Nothing here yet", "Search to pair a new light."),
+        PairingPhase::Fresh => (no("new lights").into(), "Search to pair a new light."),
         PairingPhase::Ended => (
-            "Nothing joined",
+            no("new lights found").into(),
             "Check the light is in pairing mode and close to the dongle, then search again.",
         ),
     };

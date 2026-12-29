@@ -1,3 +1,4 @@
+use super::keys::{PickerMoment, FOOTER, HEADER};
 use crate::capture::LiveFrame;
 use crate::config::{capitalize_first, ActionMode, LabelConfig, PreviewIconPosition};
 use crate::discovery::WindowInfo;
@@ -7,11 +8,9 @@ use crate::picker::{AltTabApp, IconMap, LiveFrameMap, PreviewMap};
 use crate::rendering::RenderingFlow;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use qol_gpui::hint_bar::{fit_hints, BarItem, HintDescriptor};
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::TextStyle;
-use qol_gpui::theme::{runtime_theme, PickerSurfacePalette, SystemPalette, SPACE_GUTTER};
-use qol_gpui::Key;
+use qol_gpui::theme::{runtime_theme, solid, PickerSurfacePalette, SystemPalette, SPACE_GUTTER};
 #[cfg(debug_assertions)]
 use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
@@ -125,6 +124,7 @@ impl Render for AltTabApp {
             d.card_padding,
             d.dynamic_card_scale,
         );
+        let now = PickerMoment::of(d);
         let snap = RenderSnap {
             selected_index: d.selected_index,
             visible,
@@ -187,10 +187,10 @@ impl Render for AltTabApp {
                     .on_click(|_, _, cx| cx.stop_propagation())
             })
             .when(!snap.transparent_bg && snap.show_debug_overlay, |s| {
-                s.child(header_bar(&snap))
+                s.child(header_bar(&snap, &now))
             })
             .child(grid)
-            .when(snap.show_hotkey_hints, |s| s.child(hint_bar(panel_w)));
+            .when(snap.show_hotkey_hints, |s| s.child(hint_bar(&now, panel_w)));
 
         let root = div()
             .id("alt-tab-backdrop")
@@ -269,41 +269,31 @@ fn probe_rendered_front(
     }
 }
 
-fn hint_bar(available_width: f32) -> Div {
-    let kit = qol_gpui::kit::kit();
-    let items = [
-        BarItem::Hint(HintDescriptor::new(Key::TAB.alt(), "next", 3)),
-        BarItem::Hint(HintDescriptor::new(Key::TAB.alt().shift(), "previous", 2)),
-        BarItem::Hint(HintDescriptor::new(Key::letter('w'), "close window", 1)),
-    ];
-    let mut bar = kit
+fn hint_bar(now: &PickerMoment, available_width: f32) -> Div {
+    let bar = qol_gpui::kit::kit()
         .hint_bar()
         .justify_center()
         .gap(px(qol_gpui::theme::SPACE_GUTTER));
-    for item in fit_hints(available_width, &items) {
-        if let BarItem::Hint(hint) = item {
-            bar = bar.child(kit.hint(hint.key, hint.label));
-        }
-    }
-    bar
+    FOOTER.legend_in(bar, now, available_width)
 }
 
-fn header_bar(snap: &RenderSnap) -> Div {
+fn header_bar(snap: &RenderSnap, now: &PickerMoment) -> Div {
     let kit = qol_gpui::kit::kit();
     kit.heading("alt tab", Some("live window grid".into()))
         .border_b_1()
         .border_color(rgb(snap.system.border_subtle))
         .bg(rgb(snap.palette.header_bg))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(SPACE_GUTTER))
-                .text_color(rgb(snap.palette.header_right_text))
-                .text(TextStyle::Hint)
-                .child(kit.hint(Key::ARROWS, "navigate"))
-                .child(kit.hint(Key::ENTER, "switch"))
-                .child(kit.hint(Key::ESC, "close")),
+            HEADER.legend_in(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_GUTTER))
+                    .text_color(rgb(snap.palette.header_right_text))
+                    .text(TextStyle::Hint),
+                now,
+                f32::MAX,
+            ),
         )
 }
 
@@ -386,7 +376,6 @@ fn render_card(i: usize, win: &WindowInfo, context: &CardRenderContext<'_>) -> D
                 .w(px(stepped.card_width))
                 .h(px(stepped.card_height))
                 .p(px(stepped.card_padding))
-                .when(snap.visible, |el| el.cursor_pointer())
                 .map(|el| card_bg(el, is_selected, snap))
                 .when(!is_selected, |el| el.opacity(snap.unselected_card_opacity))
                 .child(render_preview(win, context, &stepped))
@@ -395,25 +384,20 @@ fn render_card(i: usize, win: &WindowInfo, context: &CardRenderContext<'_>) -> D
 }
 
 fn card_bg(el: Stateful<Div>, selected: bool, snap: &RenderSnap) -> Stateful<Div> {
-    let system = &snap.system;
-    if selected {
-        return if snap.transparent_bg {
-            el.bg(rgba(snap.palette.card_selected_rgba))
-        } else {
-            el.bg(rgb(snap.palette.card_selected_bg))
-        };
-    }
-    let base = el.border_1().border_color(rgb(system.border_subtle));
-    if snap.transparent_bg {
-        return base.bg(rgba(snap.palette.card_bg_rgba));
-    }
+    let palette = &snap.palette;
+    let fill = match (selected, snap.transparent_bg) {
+        (true, true) => palette.card_selected_rgba,
+        (true, false) => solid(palette.card_selected_bg),
+        (false, true) => palette.card_bg_rgba,
+        (false, false) => solid(palette.card_bg),
+    };
+    let el = el.bg(rgba(fill)).when(!selected, |el| {
+        el.border_1().border_color(rgb(snap.system.border_subtle))
+    });
     if !snap.visible {
-        return base.bg(rgb(snap.palette.card_bg));
+        return el;
     }
-    qol_gpui::kit::kit().pointable(
-        base.bg(rgb(snap.palette.card_bg)),
-        rgb(snap.palette.card_hover_bg),
-    )
+    qol_gpui::kit::kit().pointable(el)
 }
 
 fn render_preview(win: &WindowInfo, context: &CardRenderContext<'_>, metrics: &CardMetrics) -> Div {

@@ -1,8 +1,9 @@
 use super::*;
+use gpui::prelude::FluentBuilder;
 use qol_gpui::kit::{action_row_width, row_circle_state, ActionCircleGround, ActionCircleSize};
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text::TextStyled;
-use qol_gpui::text_edit::{ShownText, TextFieldElement, CARET_WIDTH};
+use qol_gpui::text_edit::{typed_line, TextFieldElement, TextPress, CARET_WIDTH};
 use qol_gpui::theme::TextStyle;
 use qol_gpui::theme::{
     ACTION_CIRCLE_SIZE, HEIGHT_HINT_BAR, HEIGHT_INLINE, LINE, SPACE_GUTTER, SPACE_PAD,
@@ -18,7 +19,6 @@ impl EditorView {
             group = group.child(
                 kit.segment(tool.label(), tool == self.tool)
                     .id(("shot-editor-tool", index))
-                    .cursor(CursorStyle::PointingHand)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.set_tool(tool, cx)
@@ -42,26 +42,26 @@ impl EditorView {
         let left = active.origin.x * image.0;
         let top = active.origin.y * image.1;
         let line_height = font_px * qol_theme::text::LINE_TEXT;
-        let mut field = TextFieldElement::fit(&active.field, image.0 - left - CARET_WIDTH, advance)
-            .with_marks()
-            .measure(|shown| {
-                qol_gpui::text::shaped_width(window, shown, annotation_font(), font_px)
-            })
-            .on_picture(active.color, line_height);
-        let shown = field.shown_text();
-        let mut field = Some(field.render());
+        let mut field = Some(
+            TextFieldElement::fit(&active.field, image.0 - left - CARET_WIDTH, advance)
+                .with_marks()
+                .measure(|shown| {
+                    qol_gpui::text::shaped_width(window, shown, annotation_font(), font_px)
+                })
+                .on_picture(active.color, line_height),
+        );
         let field_line = active.field_line();
-        let lines: Vec<String> = active.lines().map(str::to_string).collect();
         let mut rows = div().flex().flex_col();
-        for (index, line) in lines.iter().enumerate() {
-            let row = div().h(px(line_height)).whitespace_nowrap();
+        for (index, line) in active.lines().enumerate() {
+            let row = |text: Div| div().h(px(line_height)).whitespace_nowrap().child(text);
+            let on_press = cx.listener(move |this, press: &TextPress, _window, cx| {
+                this.press_text(index, press, cx)
+            });
             rows = rows.child(match field.take_if(|_| index == field_line) {
-                Some(field) => row.child(field),
-                None => row.child(SharedString::from(line.clone())),
+                Some(field) => field.render(on_press, row),
+                None => typed_line(line, on_press, row),
             });
         }
-        let text_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
-        let measured = text_bounds.clone();
         Some(
             div()
                 .id("shot-editor-active-text")
@@ -72,37 +72,7 @@ impl EditorView {
                 .text_color(rgb(active.color))
                 .rounded(px(qol_theme::RADIUS_TIGHT))
                 .bg(rgba(kit.washes.fill_hover.packed()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        let Some(bounds) = text_bounds.get() else {
-                            return;
-                        };
-                        let x = f32::from(event.position.x - bounds.origin.x);
-                        let y = f32::from(event.position.y - bounds.origin.y);
-                        let line = ((y / line_height).max(0.0) as usize)
-                            .min(lines.len().saturating_sub(1));
-                        let measure = |prefix: &str| {
-                            qol_gpui::text::shaped_width(window, prefix, annotation_font(), font_px)
-                        };
-                        let cursor = if line == field_line {
-                            shown.caret_at(x, measure)
-                        } else {
-                            ShownText::whole(lines[line].clone()).caret_at(x, measure)
-                        };
-                        this.place_text_cursor(line, cursor, cx);
-                    }),
-                )
-                .child(rows)
-                .child(
-                    canvas(
-                        move |bounds, _, _| measured.set(Some(bounds)),
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .inset_0(),
-                ),
+                .child(rows),
         )
     }
 
@@ -119,14 +89,10 @@ impl EditorView {
             (display.1 - 2.0 * LINE).max(1.0),
         );
         let active_text = self.render_active_text(image, window, cx);
+        let kit = qol_gpui::kit::kit();
         let image_bounds = self.image_bounds.clone();
         let text_cache = self.text_cache.clone();
         let painted_text = self.text_cache.clone();
-        let cursor = match self.tool {
-            EditorTool::Select => CursorStyle::Arrow,
-            EditorTool::Pen => CursorStyle::Crosshair,
-            EditorTool::Text => CursorStyle::IBeam,
-        };
         let mut canvas_view = div()
             .id("shot-editor-canvas")
             .relative()
@@ -135,8 +101,12 @@ impl EditorView {
             .h(px(display.1))
             .overflow_hidden()
             .border(px(LINE))
-            .border_color(rgb(qol_gpui::kit::kit().palette.border_subtle))
-            .cursor(cursor)
+            .border_color(rgb(kit.palette.border_subtle))
+            .map(|canvas| match self.tool {
+                EditorTool::Select => kit.unpressable(canvas),
+                EditorTool::Pen => canvas.cursor(CursorStyle::Crosshair),
+                EditorTool::Text => kit.typable(canvas),
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_canvas_press))
             .on_mouse_move(cx.listener(Self::extend_stroke))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_stroke))
@@ -209,7 +179,6 @@ impl EditorView {
             .relative();
         if enabled {
             circle = circle
-                .cursor(CursorStyle::PointingHand)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.activate_control(control, window, cx)

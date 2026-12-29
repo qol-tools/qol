@@ -1,11 +1,13 @@
+use qol_gpui::Word;
 use std::collections::BTreeMap;
 
+use qol_gpui::format_ago;
 use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::{Launch, SettingsAnswer, SettingsQuestion};
 use qol_gpui::settings_panel::SettingsValueTone;
+use qol_runtime::no;
 use serde_json::Value as Json;
 
-use super::super::updates::model::long_age;
 use super::data::{
     Backup, Conflict, GitHubConnect, Health, Profile, ProfileChoice, Review, Side, Snapshot,
     SyncStatus,
@@ -41,13 +43,13 @@ pub(super) fn profile_question() -> SettingsQuestion<ChoiceAnswer> {
         ChoiceAnswer::Existing,
         "Use my existing profile",
         "Sign in to GitHub, pick your profile and install its plugins",
-        "sign in",
+        Word::SIGN_IN,
     ))
     .answer(SettingsAnswer::new(
         ChoiceAnswer::Fresh,
         "Start fresh",
         "Keep what this computer has. You can sign in later on this page.",
-        "start",
+        Word::START,
     ))
 }
 
@@ -132,7 +134,7 @@ pub(super) struct Row {
     pub(super) dot: Option<Dot>,
     pub(super) spinner: bool,
     pub(super) value: Value,
-    pub(super) verb: Option<&'static str>,
+    pub(super) verb: Option<Word>,
     pub(super) opens: bool,
     pub(super) launch: Option<Launch>,
     pub(super) chip_when_selected: bool,
@@ -169,13 +171,13 @@ impl Row {
         self
     }
 
-    fn verb(mut self, verb: &'static str) -> Self {
+    fn verb(mut self, verb: Word) -> Self {
         self.verb = Some(verb);
         self
     }
 
     fn opens(mut self) -> Self {
-        self.verb = Some("open");
+        self.verb = Some(Word::OPEN);
         self.opens = true;
         self
     }
@@ -187,10 +189,10 @@ impl Row {
 
     fn toggle(self, on: bool) -> Self {
         self.value(Value::Toggle(on))
-            .verb(if on { "turn off" } else { "turn on" })
+            .verb(if on { Word::TURN_OFF } else { Word::TURN_ON })
     }
 
-    fn chip(self, verb: &'static str) -> Self {
+    fn chip(self, verb: Word) -> Self {
         self.value(Value::Chip).verb(verb)
     }
 
@@ -271,7 +273,7 @@ pub(super) fn main_rows(page: &Page<'_>) -> Vec<Row> {
                 "Your setup stays here and on GitHub",
                 Some(Action::Disconnect),
             )
-            .chip("disconnect"),
+            .chip(Word::DISCONNECT),
         );
     }
     rows.push(Row::header("this computer", "stays here"));
@@ -282,7 +284,7 @@ pub(super) fn main_rows(page: &Page<'_>) -> Vec<Row> {
             "Every setting, hotkey and plugin in one file",
             Some(Action::Export),
         )
-        .chip("export"),
+        .chip(Word::EXPORT),
     );
     rows.push(
         Row::new(
@@ -290,7 +292,7 @@ pub(super) fn main_rows(page: &Page<'_>) -> Vec<Row> {
             "Replace this setup with a saved one",
             Some(Action::Import),
         )
-        .chip("import"),
+        .chip(Word::IMPORT),
     );
     rows
 }
@@ -315,7 +317,7 @@ pub(super) fn profile_rows(page: &Page<'_>) -> Vec<Row> {
                 plugins,
                 Some(Action::Use(profile.name.clone())),
             )
-            .verb("use here")
+            .verb(Word::USE_HERE)
             .when_selected()
         };
         rows.push(row.value(Value::Choice {
@@ -342,14 +344,14 @@ pub(super) fn profile_rows(page: &Page<'_>) -> Vec<Row> {
             Some(Action::NewProfile),
         )
         .value(Value::Name)
-        .verb("create")
+        .verb(Word::CREATE)
     } else {
         Row::new(
             "New profile",
             "A new set of settings",
             Some(Action::NewProfile),
         )
-        .chip("new")
+        .chip(Word::NEW)
         .when_selected()
     });
     rows
@@ -363,7 +365,7 @@ pub(super) fn backup_rows(backups: Option<&[Backup]>) -> Vec<Row> {
         return vec![
             Row::header("backups", "saved before sync replaces anything"),
             Row::new(
-                "No backups yet",
+                no("backups"),
                 "One is saved before sync replaces anything",
                 None,
             ),
@@ -383,7 +385,7 @@ pub(super) fn backup_rows(backups: Option<&[Backup]>) -> Vec<Row> {
             qol_gpui::format::format_bytes(backup.size_bytes),
             SettingsValueTone::Muted,
         ))
-        .verb("open")
+        .verb(Word::OPEN)
         .launches(Launch::file(&backup.file_name, backup.opens_with.clone()))
     }));
     rows
@@ -407,7 +409,7 @@ fn status_row(sync: &SyncStatus, syncing: bool, now: i64) -> Row {
                 Some(Action::VisitGitHub),
             )
             .dot(Dot::Warning)
-            .verb("open github")
+            .verb(Word::OPEN_GITHUB)
             .launches(Launch::link())
         }
         GitHubConnect::Connecting => {
@@ -425,7 +427,7 @@ fn status_row(sync: &SyncStatus, syncing: bool, now: i64) -> Row {
                 Some(Action::OpenProfiles),
             )
             .dot(Dot::Warning)
-            .chip("pick")
+            .chip(Word::CHOOSE)
         }
         GitHubConnect::Installing => {
             return Row::new(
@@ -442,7 +444,7 @@ fn status_row(sync: &SyncStatus, syncing: bool, now: i64) -> Row {
                 Some(Action::InstallPlugins),
             )
             .dot(Dot::Danger)
-            .chip("retry")
+            .chip(Word::RETRY)
         }
         GitHubConnect::Idle | GitHubConnect::Failed { .. } => {}
     }
@@ -458,18 +460,18 @@ fn status_row(sync: &SyncStatus, syncing: bool, now: i64) -> Row {
             )
             .dot(Dot::Idle),
         }
-        .chip("connect");
+        .chip(Word::CONNECT);
     }
     match sync.health {
         Health::Error => Row::new(
-            "Sync failed",
+            "Could not sync",
             sync.last_error
                 .clone()
                 .unwrap_or_else(|| "The last sync stopped with an error".to_string()),
             Some(Action::Sync),
         )
         .dot(Dot::Danger)
-        .chip("sync"),
+        .chip(Word::SYNC),
         Health::Attention if sync.conflict_count > 0 => Row::new(
             "Sync is waiting on you",
             match sync.conflict_count {
@@ -482,7 +484,7 @@ fn status_row(sync: &SyncStatus, syncing: bool, now: i64) -> Row {
             Some(Action::OpenReview),
         )
         .dot(Dot::Warning)
-        .chip("review"),
+        .chip(Word::REVIEW),
         Health::Attention => Row::new(
             "Sync needs attention",
             sync.incident
@@ -492,11 +494,11 @@ fn status_row(sync: &SyncStatus, syncing: bool, now: i64) -> Row {
             Some(Action::OpenBackups),
         )
         .dot(Dot::Warning)
-        .chip("backups"),
+        .chip(Word::BACKUPS),
         Health::Healthy | Health::NotConfigured => {
             Row::new(synced_label(sync, now), repo_text(sync), Some(Action::Sync))
                 .dot(Dot::Success)
-                .chip("sync")
+                .chip(Word::SYNC)
         }
     }
 }
@@ -563,7 +565,7 @@ pub(super) fn review_rows(review: Option<&Review>, picks: &[Side]) -> Vec<Row> {
                 .to_string(),
                 SettingsValueTone::Normal,
             ))
-            .verb("switch"),
+            .verb(Word::SWITCH),
         );
     }
     rows.push(
@@ -675,7 +677,7 @@ fn backups_row(sync: &SyncStatus) -> Row {
     if sync.backup_count == 0 {
         return Row::new(
             "Backups",
-            "None yet. One is saved before sync replaces anything.",
+            "One is saved before sync replaces anything",
             None,
         )
         .value(Value::Text("0".to_string(), SettingsValueTone::Muted));
@@ -707,11 +709,7 @@ fn synced_label(sync: &SyncStatus, now: i64) -> String {
         return "Synced".to_string();
     };
     let secs = now.saturating_sub(at.timestamp()).max(0) as u64;
-    if secs < 60 {
-        "Synced just now".to_string()
-    } else {
-        format!("Synced {} ago", long_age(secs))
-    }
+    format!("Synced {}", format_ago(secs))
 }
 
 fn repo_text(sync: &SyncStatus) -> String {
@@ -739,7 +737,7 @@ pub(super) fn letter_arts(profiles: &[Profile]) -> Vec<String> {
 
 fn plugins_text(count: usize) -> String {
     match count {
-        0 => "Nothing set up yet".to_string(),
+        0 => no("plugins set up").into(),
         1 => "1 plugin set up".to_string(),
         count => format!("{count} plugins set up"),
     }
@@ -916,7 +914,7 @@ mod tests {
                 GitHubConnect::Choosing,
                 "Signed in",
                 Some(Action::OpenProfiles),
-                Some("pick"),
+                Some(Word::CHOOSE),
             ),
             (GitHubConnect::Installing, "Installing plugins", None, None),
             (
@@ -925,7 +923,7 @@ mod tests {
                 },
                 "Some plugins are missing",
                 Some(Action::InstallPlugins),
-                Some("retry"),
+                Some(Word::RETRY),
             ),
         ];
         for (connect, label, action, verb) in cases {
@@ -964,7 +962,7 @@ mod tests {
                 "profile",
                 "Profile",
                 "sync",
-                "Synced 4 minutes ago",
+                "Synced 4 min ago",
                 "Sync on start",
                 "Sync after changes",
                 "Stop syncing",
@@ -1027,7 +1025,7 @@ mod tests {
         assert!(!labels(&rows).contains(&"Stop syncing"));
         assert_eq!(rows[3].label, "Not syncing");
         assert_eq!(rows[3].action, Some(Action::Connect));
-        assert_eq!(rows[3].verb, Some("connect"));
+        assert_eq!(rows[3].verb, Some(Word::CONNECT));
     }
 
     #[test]
@@ -1071,7 +1069,7 @@ mod tests {
         snapshot.sync.health = Health::Error;
         snapshot.sync.last_error = Some("GitHub refused the push".to_string());
         let rows = main_rows(&page(&snapshot));
-        assert_eq!(rows[3].label, "Sync failed");
+        assert_eq!(rows[3].label, "Could not sync");
         assert_eq!(rows[3].dot, Some(Dot::Danger));
         assert_eq!(rows[3].action, Some(Action::Sync));
         snapshot.sync.health = Health::Attention;
@@ -1098,7 +1096,7 @@ mod tests {
             "1 setting changed here and on another computer. Pick which to keep."
         );
         assert_eq!(rows[3].action, Some(Action::OpenReview));
-        assert_eq!(rows[3].verb, Some("review"));
+        assert_eq!(rows[3].verb, Some(Word::REVIEW));
     }
 
     fn removeapp_conflict() -> Conflict {
@@ -1155,7 +1153,7 @@ mod tests {
             Value::Text("keep GitHub's".to_string(), SettingsValueTone::Normal)
         );
         assert_eq!(rows[1].action, Some(Action::Pick(0)));
-        assert_eq!(rows[1].verb, Some("switch"));
+        assert_eq!(rows[1].verb, Some(Word::SWITCH));
         assert_eq!(rows[2].detail, "This computer 0.9 (newer) · GitHub 0.75");
         assert_eq!(rows[3].action, Some(Action::Resolve));
         assert_eq!(rows[3].verb, Some(words::USE_PICKS));
@@ -1220,7 +1218,7 @@ mod tests {
         assert_eq!(rows[1].action, None);
         assert_eq!(rows[2].detail, "1 plugin set up");
         assert_eq!(rows[2].action, Some(Action::Use("work".to_string())));
-        assert_eq!(rows[2].verb, Some("use here"));
+        assert_eq!(rows[2].verb, Some(Word::USE_HERE));
         assert_eq!(rows[3].value, Value::Chip);
     }
 

@@ -6,25 +6,28 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::{
     canvas, div, AnyElement, App, AsyncApp, Bounds, Context, Div, FocusHandle, Focusable,
-    KeyDownEvent, Pixels, Render, Subscription, WeakEntity, Window,
+    KeyDownEvent, Keystroke, Pixels, Render, Subscription, WeakEntity, Window,
 };
 use qol_gpui::deck;
-use qol_gpui::key::Key;
 use qol_gpui::kit::kit;
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
     settings_label, settings_label_group, settings_page, settings_value_group, RowGround,
-    SettingsHint, SettingsTextField,
+    SettingsTextField,
 };
 use qol_gpui::settings_panel::{
-    adjacent_visible_row, escape_step, intent, settings_action_spinner, settings_action_word,
-    settings_busy_message, settings_list, settings_rows, settings_tag, CustomHints,
-    CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
-    EscapeStep, Intent, SettingsDestination, SettingsGroupHeader, SettingsRow,
+    escape_step, settings_action_spinner, settings_action_word, settings_busy_message,
+    settings_list, settings_rows, settings_tag, CustomHints, CustomPanelCallback,
+    CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs, EscapeStep,
+    SettingsDestination, SettingsGroupHeader, SettingsRow,
 };
-use qol_gpui::text_edit::{self, TextField};
+use qol_gpui::text_edit::{self, TextField, TextPress};
+
+use qol_runtime::{could_not, CouldNot};
 
 use super::data;
+use super::keys::{Command, Moment, KEYS};
 use super::model::{self, Enter, Level, NewInstalls, Row, RowAction, RowKind, Snapshot, Visit};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -187,7 +190,7 @@ impl PluginsView {
                     }
                     view.settle(&action, result.is_ok());
                     if let Err(error) = result {
-                        view.fail(format!("{error:#}"), cx);
+                        view.fail(could_not(action.attempt()).caused_by(&error), cx);
                     }
                     cx.notify();
                 });
@@ -209,8 +212,8 @@ impl PluginsView {
         }
     }
 
-    fn fail(&self, message: String, cx: &mut Context<Self>) {
-        (self.notify)(CustomPanelNoticeTone::Failure, message, cx);
+    fn fail(&self, failure: CouldNot, cx: &mut Context<Self>) {
+        (self.notify)(CustomPanelNoticeTone::Failure, failure.into(), cx);
     }
 
     fn activate(&mut self, cx: &mut Context<Self>) {
@@ -313,13 +316,14 @@ impl PluginsView {
             .collect()
     }
 
-    fn move_selection(&mut self, direction: isize) {
+    fn move_selection(&mut self, step: ListStep) {
         let rows = self.rows();
         let navigable = Self::navigable(&rows);
-        if navigable.is_empty() {
+        let page = self.scroll(self.level).page(navigable.len());
+        let Some(next) = step.walk(&navigable, self.selected, page) else {
             return;
-        }
-        self.selected = adjacent_visible_row(&navigable, self.selected, direction);
+        };
+        self.selected = next;
         self.reveal();
     }
 
@@ -353,26 +357,46 @@ impl PluginsView {
         cx.notify();
     }
 
+    fn moment(&self) -> Moment {
+        if self.naming {
+            return Moment::Naming {
+                adding: self.adding,
+            };
+        }
+        list_moment(&self.rows(), self.selected)
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let key = event.keystroke.key.as_str();
-        match intent(key, event.keystroke.key_char.as_deref(), self.naming) {
-            Some(Intent::CancelEdit) => self.stop_naming(),
-            Some(Intent::CommitEdit) => self.commit_source(cx),
-            _ if self.naming => {
+        match KEYS.action(&event.keystroke, &self.moment()) {
+            Some(command) => self.obey(command, &event.keystroke, window, cx),
+            None if self.naming => {
                 text_edit::apply_edit_key(&mut self.field, &event.keystroke, cx);
             }
-            Some(Intent::Close) => {
-                self.escape(window, cx);
-                return;
-            }
-            Some(Intent::Up) => self.move_selection(-1),
-            Some(Intent::Down) => self.move_selection(1),
-            Some(Intent::Activate) => self.activate(cx),
-            _ if matches!(key, "backspace" | "delete") => self.delete(cx),
-            _ => return,
+            None => return,
         }
         cx.notify();
+    }
+
+    fn obey(
+        &mut self,
+        command: Command,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            Command::Move => {
+                if let Some(step) = ListStep::bound(keystroke) {
+                    self.move_selection(step);
+                }
+            }
+            Command::Activate => self.activate(cx),
+            Command::Delete => self.delete(cx),
+            Command::AddSource => self.commit_source(cx),
+            Command::CancelName => self.stop_naming(),
+            Command::Back => self.escape(window, cx),
+        }
     }
 
     fn render_row(
@@ -417,7 +441,15 @@ impl PluginsView {
                     self.adding
                         .then(|| settings_action_spinner(("plugins-adding", index), kit)),
                 )
-                .child(SettingsTextField::live(self.field.clone(), ground, kit));
+                .child(SettingsTextField::live(
+                    self.field.clone(),
+                    ground,
+                    kit,
+                    cx.listener(|view, press: &TextPress, _, cx| {
+                        view.field.press_text(press);
+                        cx.notify();
+                    }),
+                ));
         } else {
             values = values
                 .children(
@@ -436,6 +468,7 @@ impl PluginsView {
         SettingsRow::setting(("plugins-row", index), kit)
             .selected(selected, focused)
             .opens(row.opens())
+            .only_selects(row.enter.is_none())
             .on_click(on_click)
             .child(settings_label_group(
                 row.label.clone(),
@@ -497,29 +530,20 @@ impl CustomSettingsBreadcrumbs for PluginsView {
     }
 
     fn settings_hints(&self) -> Option<CustomHints> {
-        if self.naming {
-            return Some(CustomHints {
-                left: vec![
-                    SettingsHint::new(Key::ENTER, "add"),
-                    SettingsHint::new(Key::TYPE, "owner/repo"),
-                ],
-                right: vec![SettingsHint::new(Key::ESC, "cancel")],
-            });
-        }
-        let rows = self.rows();
-        let row = rows.get(self.selected);
-        let mut left = Vec::new();
-        if let Some((_, verb)) = row.and_then(|row| row.enter.as_ref()) {
-            left.push(SettingsHint::new(Key::ENTER, *verb));
-        }
-        if let Some((_, verb)) = row.and_then(|row| row.delete.as_ref()) {
-            left.push(SettingsHint::new(Key::DELETE, *verb));
-        }
-        left.push(SettingsHint::new(Key::UP_DOWN, "move"));
-        Some(CustomHints {
-            left,
-            right: Vec::new(),
-        })
+        Some(KEYS.settings_hints(&self.moment()))
+    }
+}
+
+fn list_moment(rows: &[Row], selected: usize) -> Moment {
+    let row = rows.get(selected);
+    Moment::List {
+        rows: PluginsView::navigable(rows).len(),
+        enter: row
+            .and_then(|row| row.enter.as_ref())
+            .map(|(_, verb)| *verb),
+        delete: row
+            .and_then(|row| row.delete.as_ref())
+            .map(|(_, verb)| *verb),
     }
 }
 

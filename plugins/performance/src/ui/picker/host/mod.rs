@@ -8,6 +8,7 @@ use qol_gpui::monitor::{ActiveMonitor, MonitorTracker};
 use qol_gpui::monitor_frame::MonitorOutline;
 use qol_gpui::surface::{window_keys, OpenedSurface, Surface, WindowMemory};
 use qol_gpui::window::MonitorKey;
+use qol_runtime::could_not;
 
 use super::{mark, prepare, PickerInit, PickerView, Prepared, Report};
 use crate::picker_link::{cli, Command, OpenRequest};
@@ -15,6 +16,8 @@ use crate::PLUGIN_ID;
 
 mod requests;
 use requests::Requests;
+
+const OPEN_LIST: &str = "open the list of screens and windows";
 
 pub fn run() -> ExitCode {
     let (commands, incoming) = mpsc::channel();
@@ -100,7 +103,7 @@ impl Host {
         let prepared = match prepare(types, preselect.as_deref(), trace) {
             Ok(prepared) => prepared,
             Err(error) => {
-                self.requests.fail(id, error.to_string());
+                self.requests.fail(id, could_not(OPEN_LIST).logged(error));
                 return;
             }
         };
@@ -163,7 +166,9 @@ impl Host {
                 mark(trace, "surface_opened");
                 cx.activate(true);
             }
-            Err(error) => self.requests.fail(id, format!("{error:#}")),
+            Err(error) => self
+                .requests
+                .fail(id, could_not(OPEN_LIST).caused_by(&error)),
         }
     }
 

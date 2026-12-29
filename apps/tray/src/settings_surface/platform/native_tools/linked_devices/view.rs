@@ -1,29 +1,29 @@
 use super::super::data::{request_json, REQUEST_TIMEOUT};
+use super::keys::{Command, Moment, KEYS};
 use super::model::{self, Action, Control, Row, NAME_RULE};
 use super::snapshot::{self, Snapshot};
 use crate::features::linked_devices::settings::{self, CatalogOperation, Failure, InvitationInfo};
 use gpui::prelude::*;
 use gpui::{
     div, AnyElement, App, AsyncApp, ClipboardItem, Context, Div, FocusHandle, Focusable,
-    KeyDownEvent, Render, WeakEntity, Window,
+    KeyDownEvent, Keystroke, Render, WeakEntity, Window,
 };
 use qol_gpui::deck;
-use qol_gpui::key::Key;
 use qol_gpui::kit::kit;
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::SelectionScroll;
-use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::{
-    settings_label_group, settings_page, settings_value_group, RowGround, SettingsHint,
+    settings_label_group, settings_page, settings_value_group, RowGround, SettingsTextField,
     SettingsToggle,
 };
 use qol_gpui::settings_panel::failure::{ACTION_FAILED, LOAD_FAILED};
 use qol_gpui::settings_panel::{
-    adjacent_visible_row, escape_step, intent, settings_action_spinner, settings_action_word,
-    settings_busy_message, settings_list, settings_rows, settings_tag, CustomHints,
-    CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
-    EscapeStep, Intent, SettingsDestination, SettingsGroupHeader, SettingsRow, SettingsValueTone,
+    escape_step, settings_action_spinner, settings_action_word, settings_busy_message,
+    settings_list, settings_rows, settings_tag, CustomHints, CustomPanelCallback,
+    CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs, EscapeStep,
+    SettingsDestination, SettingsGroupHeader, SettingsRow,
 };
-use qol_gpui::text_edit::{self, TextField};
+use qol_gpui::text_edit::{self, TextField, TextPress};
 use qol_peers::admin::{Request, Response};
 use qol_peers::enrollment::ExportedInvitation;
 use qol_peers::PeerId;
@@ -466,13 +466,14 @@ impl LinkedDevicesView {
             .collect()
     }
 
-    fn move_selection(&mut self, direction: isize) {
+    fn move_selection(&mut self, step: ListStep) {
         let rows = self.rows();
         let navigable = Self::navigable(&rows);
-        if navigable.is_empty() {
+        let page = self.scroll(self.open.is_some()).page(navigable.len());
+        let Some(next) = step.walk(&navigable, self.selected, page) else {
             return;
-        }
-        self.selected = adjacent_visible_row(&navigable, self.selected, direction);
+        };
+        self.selected = next;
         self.scroll(self.open.is_some()).reveal(self.selected);
     }
 
@@ -508,57 +509,62 @@ impl LinkedDevicesView {
         }
     }
 
+    fn moment(&self) -> Moment {
+        match self.editing {
+            Editing::Name => Moment::Naming {
+                pending: self.pending,
+            },
+            Editing::None => list_moment(&self.rows(), self.selected, self.pending),
+        }
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let key = event.keystroke.key.as_str();
-        let editing = !matches!(self.editing, Editing::None);
-        if !editing && matches!(key, "backspace" | "delete") {
-            if let Some((_, action)) = self
-                .rows()
-                .get(self.selected)
-                .and_then(|row| row.remove.clone())
-            {
-                self.activate(action, cx);
-                cx.notify();
-            }
-            return;
+        let now = self.moment();
+        match KEYS.action(&event.keystroke, &now) {
+            Some(command) => self.obey(command, &event.keystroke, window, cx),
+            None if matches!(now, Moment::Naming { .. }) => self.type_name(&event.keystroke, cx),
+            None => return,
         }
-        match intent(key, event.keystroke.key_char.as_deref(), editing) {
-            Some(Intent::CancelEdit) => {
+        cx.notify();
+    }
+
+    fn obey(
+        &mut self,
+        command: Command,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            Command::Move => {
+                if let Some(step) = ListStep::bound(keystroke) {
+                    self.move_selection(step);
+                }
+            }
+            Command::Activate => self.act(|row| row.action.clone(), cx),
+            Command::Remove => self.act(|row| row.remove.clone().map(|(_, action)| action), cx),
+            Command::FinishName => self.finish_edit(cx),
+            Command::CancelName => {
                 self.editing = Editing::None;
                 self.field.clear();
             }
-            Some(Intent::CommitEdit) => self.finish_edit(cx),
-            _ if editing => {
-                let mut next = self.field.clone();
-                text_edit::apply_edit_key(&mut next, &event.keystroke, cx);
-                if next.text().len() <= qol_peers::MAX_NAME_BYTES {
-                    self.field = next;
-                }
-            }
-            Some(Intent::Close) => {
-                self.escape(window, cx);
-                return;
-            }
-            Some(Intent::Up) => self.move_selection(-1),
-            Some(Intent::Down) => self.move_selection(1),
-            Some(Intent::Tab) => self.move_selection(if event.keystroke.modifiers.shift {
-                -1
-            } else {
-                1
-            }),
-            Some(Intent::Activate) => {
-                if let Some(action) = self
-                    .rows()
-                    .get(self.selected)
-                    .and_then(|row| row.action.clone())
-                {
-                    self.activate(action, cx);
-                }
-            }
-            _ => return,
+            Command::Back => self.escape(window, cx),
         }
-        cx.notify();
+    }
+
+    fn act(&mut self, action: fn(&Row) -> Option<Action>, cx: &mut Context<Self>) {
+        if let Some(action) = self.rows().get(self.selected).and_then(action) {
+            self.activate(action, cx);
+        }
+    }
+
+    fn type_name(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        let mut next = self.field.clone();
+        text_edit::apply_edit_key(&mut next, keystroke, cx);
+        if next.text().len() <= qol_peers::MAX_NAME_BYTES {
+            self.field = next;
+        }
     }
 
     fn render_row(
@@ -591,11 +597,14 @@ impl LinkedDevicesView {
             values = values.child(settings_action_spinner((spinner_id, index), kit));
         }
         values = match &row.control {
-            _ if editing_name => values.child(settings_tag(
-                format!("{}_", self.field.text()),
-                SettingsValueTone::Normal,
+            _ if editing_name => values.child(SettingsTextField::live(
+                self.field.clone(),
                 ground,
                 kit,
+                cx.listener(|view, press: &TextPress, _, cx| {
+                    view.field.press_text(press);
+                    cx.notify();
+                }),
             )),
             Control::Value(text, tone) => {
                 values.child(settings_tag(text.clone(), *tone, ground, kit))
@@ -611,6 +620,7 @@ impl LinkedDevicesView {
         SettingsRow::setting((row_id, index), kit)
             .selected(selected, focused)
             .opens(row.opens)
+            .only_selects(action.is_none())
             .on_click(cx.listener(move |view, _, _, cx| {
                 if !matches!(view.editing, Editing::None) {
                     return;
@@ -709,28 +719,20 @@ impl CustomSettingsBreadcrumbs for LinkedDevicesView {
     }
 
     fn settings_hints(&self) -> Option<CustomHints> {
-        if !matches!(self.editing, Editing::None) {
-            return Some(CustomHints {
-                left: vec![words::confirm(), SettingsHint::new(Key::TYPE, "edit")],
-                right: vec![words::cancel()],
-            });
-        }
-        let mut left = Vec::new();
-        if let Some(verb) = self.rows().get(self.selected).and_then(|row| row.verb) {
-            left.push(SettingsHint::new(Key::ENTER, verb));
-        }
-        if let Some((verb, _)) = self
-            .rows()
-            .get(self.selected)
+        Some(KEYS.settings_hints(&self.moment()))
+    }
+}
+
+fn list_moment(rows: &[Row], selected: usize, pending: bool) -> Moment {
+    let row = rows.get(selected).filter(|_| !pending);
+    Moment::List {
+        rows: LinkedDevicesView::navigable(rows).len(),
+        enter: row
+            .filter(|row| row.action.is_some())
+            .and_then(|row| row.verb),
+        remove: row
             .and_then(|row| row.remove.as_ref())
-        {
-            left.push(SettingsHint::new(Key::BACKSPACE, *verb));
-        }
-        left.push(SettingsHint::new(Key::UP_DOWN, "move"));
-        Some(CustomHints {
-            left,
-            right: Vec::new(),
-        })
+            .map(|(verb, _)| *verb),
     }
 }
 
@@ -838,4 +840,27 @@ fn load(request: Option<Request>) -> tokio::sync::oneshot::Receiver<Loaded> {
         let _ = sender.send((response, snapshot, catalog.ok()));
     });
     receiver
+}
+
+#[cfg(test)]
+mod tests {
+    use qol_gpui::Word;
+
+    use super::{list_moment, model, Moment};
+
+    #[test]
+    fn the_refresh_row_offers_nothing_while_it_loads() {
+        let rows = model::rows(None, None, None);
+        for (pending, enter) in [(false, Some(Word::REFRESH)), (true, None)] {
+            assert_eq!(
+                list_moment(&rows, 1, pending),
+                Moment::List {
+                    rows: 1,
+                    enter,
+                    remove: None,
+                },
+                "pending: {pending}"
+            );
+        }
+    }
 }

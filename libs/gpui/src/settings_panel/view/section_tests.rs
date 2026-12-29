@@ -1,19 +1,20 @@
 use std::rc::Rc;
 
 use gpui::{
-    point, px, Modifiers, MouseExitEvent, Pixels, Point, SharedString, TestAppContext,
+    point, px, Entity, Modifiers, MouseExitEvent, Pixels, Point, SharedString, TestAppContext,
     VisualTestContext,
 };
 
 use super::tests::{rows, source_section};
 use super::{SettingsPanelState, SettingsPanelView};
+use crate::kit::NOTHING_MATCHES;
 use crate::settings_panel::{section_pointer, SettingsPanel, SettingsRuntime, SourceState};
 use crate::surface::SurfaceDismisser;
 
 const FIRST: &str = "section appearance";
 const SECOND: &str = "section testing";
 
-fn state() -> SettingsPanelState {
+pub(super) fn state() -> SettingsPanelState {
     SettingsPanelState {
         rows: rows(&[false, false, false, false]),
         sections: vec![
@@ -39,11 +40,14 @@ fn state() -> SettingsPanelState {
     }
 }
 
-fn opened(cx: &mut TestAppContext) -> &mut VisualTestContext {
+pub(super) fn opened_with(
+    state: SettingsPanelState,
+    cx: &mut TestAppContext,
+) -> (Entity<SettingsPanelView>, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| {
         SettingsPanelView::new(
             SettingsPanel::single("beta".to_string(), String::new(), "beta".to_string()),
-            state(),
+            state,
             SurfaceDismisser::detached(),
             Vec::new(),
             Rc::new(|_, _, _| {}),
@@ -52,7 +56,11 @@ fn opened(cx: &mut TestAppContext) -> &mut VisualTestContext {
     });
     cx.update(|window, cx| view.read(cx).take_focus(window));
     cx.run_until_parked();
-    cx
+    (view, cx)
+}
+
+fn opened(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    opened_with(state(), cx).1
 }
 
 fn lit(cx: &mut VisualTestContext) -> Vec<SharedString> {
@@ -125,4 +133,25 @@ fn the_selected_rows_section_is_lit_once_the_mouse_is_over_none(cx: &mut TestApp
         modifiers: Modifiers::default(),
     });
     assert_eq!(lit(cx), ["appearance"], "out of the window");
+}
+
+#[gpui::test]
+fn a_search_that_finds_no_row_says_so(cx: &mut TestAppContext) {
+    let (view, cx) = opened_with(state(), cx);
+    assert!(cx.debug_bounds(NOTHING_MATCHES).is_none());
+
+    cx.simulate_keystrokes("z z q");
+    cx.run_until_parked();
+    let told = view.read_with(cx, |view, _| view.unmatched_search().map(str::to_owned));
+    assert_eq!(told.as_deref(), Some("zzq"));
+    let told = cx.debug_bounds(NOTHING_MATCHES).expect("the text is drawn");
+    assert!(
+        told.size.width > px(200.0) && told.size.height > px(100.0),
+        "{told:?}"
+    );
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    let told = view.read_with(cx, |view, _| view.unmatched_search().map(str::to_owned));
+    assert_eq!(told, None);
 }

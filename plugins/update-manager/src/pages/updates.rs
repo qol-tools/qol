@@ -3,11 +3,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use qol_config::pages::{Go, Row, Tone};
 
 use super::restart::with_error;
-use super::words::{cap, join, size, title};
+use super::words::{cap, join, title};
 use super::Sheet;
 use crate::session::{position, Act, Op, Session};
 use crate::updates::{Held, Update};
-use qol_config::text::plural;
+use qol_config::text::{format_bytes, plural};
 
 pub(super) const WAITING: &str = "waiting";
 
@@ -313,7 +313,7 @@ fn one(session: &Session, update: &Update) -> Sheet {
         sheet.row(Row::new("state", "Waits for the install that is running"));
     } else {
         let value = match update.bytes() {
-            Some(bytes) if update.count() == 1 => size(bytes),
+            Some(bytes) if update.count() == 1 => format_bytes(bytes),
             _ => plural(update.count(), update.unit.one(), update.unit.many()),
         };
         sheet.press(
@@ -361,7 +361,7 @@ fn packages(update: &Update) -> Vec<Sheet> {
             let row = Row::new(format!("package:{index}"), package.name.as_str())
                 .detail(package.detail.as_str());
             match package.bytes {
-                Some(bytes) => row.value(size(bytes)),
+                Some(bytes) => row.value(format_bytes(bytes)),
                 None => row,
             }
         })

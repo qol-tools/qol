@@ -47,7 +47,7 @@ fn tile_ground(tile: &DisplayLayoutTile, kit: Kit) -> Ground {
 }
 
 pub fn display_layout_stage(kit: Kit, height: f32) -> gpui::Div {
-    div()
+    kit.lit(div())
         .relative()
         .w_full()
         .h(px(height))
@@ -77,7 +77,8 @@ pub fn display_layout_tile(
 ) -> gpui::Stateful<gpui::Div> {
     let style = display_layout_tile_style(tile, kit);
     let ground = tile_ground(tile, kit);
-    let mut cell = div()
+    let mut cell = kit
+        .lit(div())
         .id(("settings-display-layout-tile", index))
         .absolute()
         .left(px(tile.left))

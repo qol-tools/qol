@@ -1,4 +1,4 @@
-use qol_gpui::key::Key;
+use qol_gpui::Word;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -10,21 +10,24 @@ use qol_connection_health::Level;
 use qol_gpui::deck;
 use qol_gpui::kit::kit;
 use qol_gpui::kit::Kit;
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
     settings_action_spinner, settings_label, settings_label_group, settings_page,
     settings_value_group, QuestionKey, RowGround, SettingsHint, SettingsQuestion, DIMMED_OPACITY,
 };
 use qol_gpui::settings_panel::{
-    adjacent_visible_row, escape_step, intent, settings_action_word, settings_busy_message,
-    settings_connection_spinner, settings_description, settings_list, settings_rows, settings_tag,
-    CustomHints, CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier,
-    CustomSettingsBreadcrumbs, EscapeStep, Intent, SettingsDestination, SettingsGroupHeader,
-    SettingsRow, SettingsValueTone,
+    escape_step, settings_action_word, settings_busy_message, settings_connection_spinner,
+    settings_description, settings_list, settings_rows, settings_tag, CustomHints,
+    CustomPanelCallback, CustomPanelNoticeTone, CustomPanelNotifier, CustomSettingsBreadcrumbs,
+    EscapeStep, SettingsDestination, SettingsGroupHeader, SettingsRow, SettingsValueTone,
 };
 use qol_gpui::surface::SurfaceDismisser;
 
+use qol_runtime::could_not;
+
 use super::data;
+use super::keys::{Command, Moment, Reach, KEYS};
 use super::model::{
     can_check, page, plugin_card_rows, PluginsRow, RowAction, Summary, SummaryDot, TargetRow,
     TargetState, UpdatesSnapshot, ValueTone,
@@ -200,11 +203,11 @@ impl PageRow {
         })
     }
 
-    fn action_label(&self) -> Option<&'static str> {
+    fn action_label(&self) -> Option<Word> {
         match self {
             PageRow::Header { .. } => None,
-            PageRow::Plugins(_) => Some("open"),
-            PageRow::PullRequestBuild(build) => build.opens.then_some("open"),
+            PageRow::Plugins(_) => Some(Word::OPEN),
+            PageRow::PullRequestBuild(build) => build.opens.then_some(Word::OPEN),
             PageRow::Summary(summary) => summary.action.as_ref().and(summary.action_label),
             PageRow::Check(target) | PageRow::Host(target) => {
                 target.action.as_ref().and(target.action_label)
@@ -410,7 +413,7 @@ impl UpdatesView {
             }
             TryStep::Failed(message) => {
                 self.updating = None;
-                self.fail(&message, cx);
+                self.fail(message, cx);
             }
             TryStep::Over => self.updating = None,
         }
@@ -442,11 +445,11 @@ impl UpdatesView {
         });
     }
 
-    fn on_question_key(&mut self, key: &str, key_char: Option<&str>, cx: &mut Context<Self>) {
+    fn on_question_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
         let Some(question) = self.card.as_mut().and_then(Card::question_mut) else {
             return;
         };
-        match question.on_key(key, key_char) {
+        match question.on_key(keystroke) {
             QuestionKey::Answer(answer) => self.answer_question(answer, cx),
             QuestionKey::Back => self.keep_tray(false, cx),
             QuestionKey::Moved | QuestionKey::Held => {}
@@ -579,7 +582,11 @@ impl UpdatesView {
                 let builds = async_cx
                     .background_spawn(async { data::load_builds() })
                     .await
-                    .map_err(|error| format!("{error:#}"));
+                    .map_err(|error| {
+                        could_not("list the pull request builds")
+                            .caused_by(&error)
+                            .into()
+                    });
                 let _ = this.update(&mut async_cx, |view, cx| {
                     if view.transition.step() != step {
                         return;
@@ -588,7 +595,7 @@ impl UpdatesView {
                         return;
                     };
                     if let Err(message) = &builds {
-                        view.fail(message, cx);
+                        view.fail(String::clone(message), cx);
                     }
                     if let Some(loaded) = card.builds_mut() {
                         loaded.builds = Some(builds);
@@ -650,7 +657,7 @@ impl UpdatesView {
         })
     }
 
-    fn move_card(&mut self, direction: isize) {
+    fn move_card(&mut self, step: ListStep) {
         let Some(card) = &self.card else {
             return;
         };
@@ -658,8 +665,7 @@ impl UpdatesView {
         let Some(card) = self.card.as_mut().filter(|card| card.ready() && total > 0) else {
             return;
         };
-        let indices = (0..total).collect::<Vec<_>>();
-        card.selected = adjacent_visible_row(&indices, card.selected, direction);
+        card.selected = step.along(total, card.selected, card.scroll.page(total));
         card.scroll.reveal(card.selected);
     }
 
@@ -720,17 +726,17 @@ impl UpdatesView {
         self.select_position(&navigable, position);
     }
 
-    fn move_selection(&mut self, direction: isize) {
+    fn move_selection(&mut self, step: ListStep) {
         let rows = self.page_rows();
         let navigable = navigable(&rows);
-        if navigable.is_empty() {
-            return;
-        }
         let indices = navigable
             .iter()
             .map(|(index, _)| *index)
             .collect::<Vec<_>>();
-        let next = adjacent_visible_row(&indices, self.selected, direction);
+        let page = self.scroll.page(indices.len());
+        let Some(next) = step.walk(&indices, self.selected, page) else {
+            return;
+        };
         let position = indices.iter().position(|index| *index == next).unwrap_or(0);
         self.select_position(&navigable, position);
         self.scroll.reveal(self.selected);
@@ -787,6 +793,7 @@ impl UpdatesView {
                 None => return,
             },
         };
+        let attempt = action.attempt();
         self.pending = true;
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut async_cx = cx.clone();
@@ -806,11 +813,11 @@ impl UpdatesView {
                         });
                     }
                     Err(error) => {
-                        let message = format!("{error:#}");
+                        let failure = could_not(attempt).caused_by(&error);
                         let _ = this.update(&mut async_cx, |view, cx| {
                             view.pending = false;
                             view.stop_trying();
-                            view.fail(&message, cx);
+                            view.fail(failure.into(), cx);
                             cx.notify();
                         });
                     }
@@ -830,8 +837,8 @@ impl UpdatesView {
         }
     }
 
-    fn fail(&self, message: &str, cx: &mut Context<Self>) {
-        (self.notify)(CustomPanelNoticeTone::Failure, message.to_string(), cx);
+    fn fail(&self, message: String, cx: &mut Context<Self>) {
+        (self.notify)(CustomPanelNoticeTone::Failure, message, cx);
     }
 
     fn go_back(&self, window: &mut Window, cx: &mut App) {
@@ -854,46 +861,73 @@ impl UpdatesView {
         }
     }
 
+    fn moment(&self) -> Moment {
+        let Some(card) = &self.card else {
+            let checks = self.snapshot.as_ref().is_some_and(can_check);
+            return page_moment(&self.page_rows(), self.selected, checks, self.pending);
+        };
+        if !card.ready() {
+            return Moment::default();
+        }
+        match &card.kind {
+            CardKind::Builds(_) => {
+                builds_moment(&self.card_rows(card), card.selected, self.pending)
+            }
+            CardKind::Plugins => plugins_moment(&self.plugin_rows(), card.selected, self.pending),
+        }
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let key = event.keystroke.key.as_str();
         if self
             .card
             .as_ref()
             .is_some_and(|card| card.question().is_some())
         {
-            self.on_question_key(key, event.keystroke.key_char.as_deref(), cx);
+            self.on_question_key(&event.keystroke, cx);
             cx.notify();
             return;
         }
-        if matches!(key, "escape" | "esc") {
-            self.escape(window, cx);
-            cx.notify();
+        let Some(command) = KEYS.action(&event.keystroke, &self.moment()) else {
             return;
-        }
-        if self.card.is_some() {
-            match intent(key, None, false) {
-                Some(Intent::Up) => self.move_card(-1),
-                Some(Intent::Down) => self.move_card(1),
-                Some(Intent::Activate) => self.choose(cx),
-                _ => return,
+        };
+        match command {
+            Command::Move => {
+                if let Some(step) = ListStep::bound(&event.keystroke) {
+                    self.step(step);
+                }
             }
-            cx.notify();
-            return;
-        }
-        if key == "c" && !event.keystroke.modifiers.modified() {
-            if self.snapshot.as_ref().is_some_and(can_check) {
-                self.run_action(RowAction::Check, cx);
-            }
-            return;
-        }
-        match intent(key, None, false) {
-            Some(Intent::Up) => self.move_selection(-1),
-            Some(Intent::Down) => self.move_selection(1),
-            Some(Intent::Activate) => self.activate(cx),
-            _ => return,
+            Command::Activate => self.enter(cx),
+            Command::Check => self.run_action(RowAction::Check, cx),
+            Command::Back => self.escape(window, cx),
         }
         cx.notify();
+    }
+
+    fn question_hints(&self, question: &SettingsQuestion<TrayAnswer>) -> CustomHints {
+        if self.pending && !question.busy() {
+            return CustomHints {
+                left: Vec::new(),
+                right: Vec::new(),
+            };
+        }
+        question.hints()
+    }
+
+    fn step(&mut self, step: ListStep) {
+        if self.card.is_some() {
+            self.move_card(step);
+            return;
+        }
+        self.move_selection(step);
+    }
+
+    fn enter(&mut self, cx: &mut Context<Self>) {
+        if self.card.is_some() {
+            self.choose(cx);
+            return;
+        }
+        self.activate(cx);
     }
 
     fn render_body(&self, rows: &[PageRow], cx: &mut Context<Self>) -> AnyElement {
@@ -1152,6 +1186,7 @@ impl UpdatesView {
             .selected(selected, self.body_focused)
             .attention(build.attention)
             .opens(build.opens)
+            .only_selects(!build.opens)
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.standard_click() {
                     this.select_row(index, Selection::PullRequestBuild, cx);
@@ -1243,6 +1278,7 @@ impl UpdatesView {
         let ground = RowGround::of(self.selected == index, self.body_focused);
         let row = SettingsRow::setting(("updates-summary", index), kit)
             .selected(self.selected == index, self.body_focused)
+            .only_selects(summary.action_label.is_none())
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.standard_click() {
                     this.select_row(index, Selection::Summary, cx);
@@ -1280,7 +1316,7 @@ impl UpdatesView {
                 settings_value_group().children(summary.action_label.map(|verb| {
                     settings_action_word(
                         ("updates-summary-action", index),
-                        verb.to_lowercase(),
+                        verb,
                         false,
                         ground,
                         kit,
@@ -1326,6 +1362,7 @@ impl UpdatesView {
         let row = SettingsRow::setting((ids.row, index), kit)
             .selected(selected, focused)
             .attention(target.attention)
+            .only_selects(target.action_label.is_none())
             .on_click(on_click);
         row.child(settings_label_group(
             target.name.clone(),
@@ -1345,14 +1382,8 @@ impl UpdatesView {
                     kit,
                 ))
                 .children(target.action_label.map(|verb| {
-                    settings_action_word(
-                        (ids.action, index),
-                        verb.to_lowercase(),
-                        false,
-                        ground,
-                        kit,
-                    )
-                    .when(target.dimmed(), |control| control.opacity(DIMMED_OPACITY))
+                    settings_action_word((ids.action, index), verb, false, ground, kit)
+                        .when(target.dimmed(), |control| control.opacity(DIMMED_OPACITY))
                 })),
         )
         .into_any_element()
@@ -1387,54 +1418,15 @@ impl CustomSettingsBreadcrumbs for UpdatesView {
 
     fn settings_hints(&self) -> Option<CustomHints> {
         if let Some(question) = self.card.as_ref().and_then(Card::question) {
-            return Some(question.hints());
+            return Some(self.question_hints(question));
         }
+        let mut hints = KEYS.settings_hints(&self.moment());
         if let Some(number) = self.card.as_ref().and_then(Card::trying) {
-            return Some(CustomHints {
-                left: vec![SettingsHint::busy(format!("getting #{number}"))],
-                right: vec![SettingsHint::new(Key::ESC, "back")],
-            });
+            hints
+                .left
+                .push(SettingsHint::busy(format!("getting #{number}")));
         }
-        if let Some(card) = &self.card {
-            let mut left = Vec::new();
-            let verb: Option<String> = match &card.kind {
-                CardKind::Builds(builds) => self
-                    .card_rows(card)
-                    .get(card.selected)
-                    .and_then(|row| row.verb)
-                    .filter(|_| builds.builds.is_some())
-                    .map(str::to_string),
-                CardKind::Plugins => self
-                    .plugin_rows()
-                    .get(card.selected)
-                    .filter(|row| row.action.is_some())
-                    .and_then(|row| row.action_label)
-                    .map(str::to_lowercase),
-            };
-            if let Some(verb) = verb {
-                left.push(SettingsHint::new(Key::ENTER, verb));
-            }
-            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
-            return Some(CustomHints {
-                left,
-                right: Vec::new(),
-            });
-        }
-        let rows = self.page_rows();
-        let mut left = Vec::new();
-        let selected = rows.get(self.selected);
-        if let Some(label) = selected.and_then(PageRow::action_label) {
-            left.push(SettingsHint::new(Key::ENTER, label.to_lowercase()));
-        }
-        let enter_checks = selected.and_then(PageRow::action) == Some(&RowAction::Check);
-        if !enter_checks && self.snapshot.as_ref().is_some_and(can_check) {
-            left.push(SettingsHint::new(Key::letter('c'), "check now"));
-        }
-        left.push(SettingsHint::new(Key::UP_DOWN, "move"));
-        Some(CustomHints {
-            left,
-            right: Vec::new(),
-        })
+        Some(hints)
     }
 }
 
@@ -1490,6 +1482,63 @@ impl Render for UpdatesView {
     }
 }
 
+fn page_moment(rows: &[PageRow], selected: usize, checks: bool, pending: bool) -> Moment {
+    let row = rows.get(selected);
+    Moment {
+        rows: navigable(rows).len(),
+        enter: row.map_or(Reach::Dead, |row| page_enter(row, pending)),
+        check: check_reach(row, checks && !pending),
+    }
+}
+
+fn page_enter(row: &PageRow, pending: bool) -> Reach {
+    let opens = matches!(row, PageRow::Plugins(_) | PageRow::PullRequestBuild(_));
+    if pending && !opens {
+        return Reach::Dead;
+    }
+    match row.action_label() {
+        Some(word) => Reach::Says(word),
+        None if row.action().is_some() => Reach::Quiet,
+        None => Reach::Dead,
+    }
+}
+
+fn check_reach(row: Option<&PageRow>, works: bool) -> Reach {
+    if !works {
+        return Reach::Dead;
+    }
+    if row.and_then(PageRow::action) == Some(&RowAction::Check) {
+        return Reach::Quiet;
+    }
+    Reach::Says(Word::CHECK_NOW)
+}
+
+fn builds_moment(rows: &[CardRow], selected: usize, pending: bool) -> Moment {
+    let verb = rows.get(selected).and_then(|row| row.verb);
+    Moment {
+        rows: rows.len(),
+        enter: match verb {
+            _ if pending => Reach::Dead,
+            Some(word) => Reach::Says(word),
+            None => Reach::Quiet,
+        },
+        check: Reach::Dead,
+    }
+}
+
+fn plugins_moment(rows: &[TargetRow], selected: usize, pending: bool) -> Moment {
+    let row = rows
+        .get(selected)
+        .filter(|row| !pending && row.action.is_some());
+    Moment {
+        rows: rows.len(),
+        enter: row.map_or(Reach::Dead, |row| {
+            row.action_label.map_or(Reach::Quiet, Reach::Says)
+        }),
+        check: Reach::Dead,
+    }
+}
+
 fn has_update_work(state: TargetState) -> bool {
     matches!(
         state,
@@ -1533,7 +1582,11 @@ fn value_tone(tone: ValueTone) -> SettingsValueTone {
 #[cfg(test)]
 mod tests {
     use super::super::model::{Summary, TargetRow, TargetState, UpdatesSnapshot, ValueTone};
-    use super::{has_update_work, navigable, nearest_navigable, rows_for, PageRow, Selection};
+    use super::{
+        builds_moment, has_update_work, navigable, nearest_navigable, page_moment, plugins_moment,
+        rows_for, CardRow, Moment, PageRow, Reach, RowAction, Selection,
+    };
+    use qol_gpui::Word;
 
     fn target_json(id: &str, state: &str) -> String {
         format!(
@@ -1620,7 +1673,7 @@ mod tests {
             .iter()
             .find(|row| matches!(row, PageRow::Plugins(_)))
             .unwrap();
-        assert_eq!(row.action_label(), Some("open"));
+        assert_eq!(row.action_label(), Some(Word::OPEN));
         assert_eq!(row.action(), None);
     }
 
@@ -1665,12 +1718,76 @@ mod tests {
     #[test]
     fn a_dimmed_button_shows_but_offers_no_enter_hint() {
         let dimmed = TargetRow {
-            action_label: Some("Check now"),
+            action_label: Some(Word::CHECK_NOW),
             ..target()
         };
         assert!(dimmed.dimmed());
-        assert_eq!(PageRow::Check(dimmed).action_label(), None);
+        assert_eq!(PageRow::Check(dimmed.clone()).action_label(), None);
         assert!(!target().dimmed());
+        let now = page_moment(&[PageRow::Check(dimmed)], 0, false, false);
+        assert_eq!((now.rows, now.enter), (1, Reach::Dead));
+    }
+
+    fn checking() -> TargetRow {
+        TargetRow {
+            action: Some(RowAction::Check),
+            action_label: Some(Word::CHECK_NOW),
+            ..target()
+        }
+    }
+
+    #[test]
+    fn a_pending_page_only_opens_cards() {
+        let rows = rows_for(&snapshot(true));
+        let at = |wanted: Selection| {
+            rows.iter()
+                .position(|row| row.selection() == Some(wanted.clone()))
+                .unwrap()
+        };
+        let plugins = page_moment(&rows, at(Selection::Plugins), true, true);
+        assert_eq!(plugins.enter, Reach::Says(Word::OPEN));
+        assert_eq!(plugins.check, Reach::Dead);
+        let check = [PageRow::Check(checking())];
+        assert_eq!(page_moment(&check, 0, true, true).enter, Reach::Dead);
+        assert_eq!(page_moment(&[], 0, false, false), Moment::default());
+    }
+
+    #[test]
+    fn the_check_key_stays_quiet_where_enter_already_checks() {
+        let rows = [PageRow::Check(checking()), PageRow::Host(target())];
+        let on_check = page_moment(&rows, 0, true, false);
+        assert_eq!(on_check.enter, Reach::Says(Word::CHECK_NOW));
+        assert_eq!(on_check.check, Reach::Quiet);
+        let on_host = page_moment(&rows, 1, true, false);
+        assert_eq!(on_host.enter, Reach::Dead);
+        assert_eq!(on_host.check, Reach::Says(Word::CHECK_NOW));
+        assert_eq!(page_moment(&rows, 1, false, false).check, Reach::Dead);
+    }
+
+    #[test]
+    fn a_card_row_says_what_enter_does_until_it_is_pending() {
+        let build = |verb: Option<Word>| CardRow {
+            label: "#1".to_string(),
+            detail: String::new(),
+            running: verb.is_none(),
+            action: verb.map(|_| RowAction::TryPullRequest(1)),
+            verb,
+        };
+        let builds = [build(None), build(Some(Word::TRY))];
+        assert_eq!(builds_moment(&builds, 0, false).enter, Reach::Quiet);
+        assert_eq!(
+            builds_moment(&builds, 1, false).enter,
+            Reach::Says(Word::TRY)
+        );
+        assert_eq!(builds_moment(&builds, 1, true).enter, Reach::Dead);
+        let plugins = [checking(), target()];
+        assert_eq!(
+            plugins_moment(&plugins, 0, false).enter,
+            Reach::Says(Word::CHECK_NOW)
+        );
+        assert_eq!(plugins_moment(&plugins, 0, true).enter, Reach::Dead);
+        assert_eq!(plugins_moment(&plugins, 1, false).enter, Reach::Dead);
+        assert_eq!(plugins_moment(&[], 0, false), Moment::default());
     }
 
     #[test]

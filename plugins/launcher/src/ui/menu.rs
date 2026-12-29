@@ -5,6 +5,8 @@ use super::trace;
 use super::LauncherView;
 use crate::discovery::search::{ResultSource, SearchMode};
 use qol_gpui::icon::{icon, Icon};
+use qol_gpui::list_keys::ListStep;
+use qol_gpui::scroll_list::page_of;
 use qol_gpui::text::{cased, TextStyled};
 use qol_gpui::theme::TextStyle;
 use qol_gpui::Key;
@@ -82,6 +84,7 @@ const HELP_SEARCH_RIGHT_ROWS: HelpRows = &[
     ("Lower rank in list", &[Key::LEFT.secondary()]),
     ("Narrow", &[Key::UP.secondary()]),
     ("Broaden", &[Key::DOWN.secondary()]),
+    ("Jump a page", &[Key::PAGE_UP, Key::PAGE_DOWN]),
 ];
 
 const HELP_QUERY_ROWS: HelpRows = &[
@@ -104,6 +107,7 @@ const HELP_QUERY_ROWS: HelpRows = &[
 const HELP_FLOW_LEFT_ROWS: HelpRows = &[
     ("Flow results", &[]),
     ("Move through results", &[Key::UP, Key::DOWN]),
+    ("Jump a page", &[Key::PAGE_UP, Key::PAGE_DOWN]),
     ("Open detail", &[Key::ENTER]),
     ("Dislike result", &[Key::letter('x').alt()]),
     ("Back to search", &[Key::ESC]),
@@ -213,13 +217,10 @@ impl LauncherView {
             self.menu_kind = None;
             return false;
         }
-        if matches!(key, "up" | "down") {
-            let len = self.available_options().len();
-            self.menu_selected = if key == "down" {
-                (self.menu_selected + 1) % len
-            } else {
-                (self.menu_selected + len - 1) % len
-            };
+        if let Some(step) = ListStep::of(&event.keystroke) {
+            let count = self.available_options().len();
+            let page = page_of(&self.menu_scroll, count);
+            self.menu_selected = step.along(count, self.menu_selected, page);
             cx.notify();
             return true;
         }
@@ -432,7 +433,6 @@ fn option_row(
         None,
         selected,
     )
-    .cursor_pointer()
     .child(mark)
     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
         this.activate_option(action, cx);
@@ -532,7 +532,7 @@ mod tests {
                 .any(|(name, _)| *name == label));
             let mut state = LauncherState::new();
             state.list_focused = true;
-            assert_eq!(state.apply_key(key, &modifiers, 1), effect, "{label}");
+            assert_eq!(state.press_key(key, &modifiers, 1), effect, "{label}");
         }
     }
 

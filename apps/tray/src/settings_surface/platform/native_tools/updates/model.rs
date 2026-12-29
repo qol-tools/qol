@@ -1,7 +1,9 @@
+use qol_gpui::Word;
 use std::collections::BTreeSet;
 
-use qol_config::text::plural;
+use qol_config::text::{capitalised, format_ago, plural};
 use qol_connection_health::ConnectionHealth;
+use qol_runtime::no;
 use serde::Deserialize;
 
 use super::pull_request_build::{self, Job};
@@ -92,6 +94,21 @@ pub(super) enum RowAction {
     KeepTray,
 }
 
+impl RowAction {
+    pub(super) fn attempt(&self) -> String {
+        match self {
+            Self::Check => "check for updates".to_string(),
+            Self::Update(_) | Self::UpdateAll => "update".to_string(),
+            Self::StopUpdates => "stop the updates".to_string(),
+            Self::TryPullRequest(number) | Self::TryWithTray(number) => {
+                format!("get pull request #{number}")
+            }
+            Self::EndTry => "put the installed version back".to_string(),
+            Self::KeepTray => "keep the installed version".to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SummaryDot {
     Danger,
@@ -106,7 +123,7 @@ pub(super) struct Summary {
     pub(super) label: String,
     pub(super) description: String,
     pub(super) action: Option<RowAction>,
-    pub(super) action_label: Option<&'static str>,
+    pub(super) action_label: Option<Word>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,7 +134,7 @@ pub(super) struct TargetRow {
     pub(super) tone: ValueTone,
     pub(super) description: Option<String>,
     pub(super) action: Option<RowAction>,
-    pub(super) action_label: Option<&'static str>,
+    pub(super) action_label: Option<Word>,
     pub(super) attention: bool,
     pub(super) spinner: bool,
 }
@@ -169,7 +186,7 @@ pub(super) fn plugins_row(snapshot: &UpdatesSnapshot) -> PluginsRow {
             .count()
     };
     let description = if plugins.is_empty() {
-        "No plugins installed".to_string()
+        no("plugins installed").into()
     } else {
         plural(plugins.len(), "plugin", "plugins")
     };
@@ -264,7 +281,7 @@ fn active_row(plugin: &UpdateTarget) -> TargetRow {
             row.value = version_jump(&plugin.current, plugin.latest.as_deref());
             row.tone = ValueTone::Attention;
             row.action = Some(RowAction::Update(plugin.id.clone()));
-            row.action_label = Some("Update");
+            row.action_label = Some(Word::UPDATE);
             row.attention = true;
         }
         TargetState::Queued => {
@@ -277,11 +294,11 @@ fn active_row(plugin: &UpdateTarget) -> TargetRow {
             row.spinner = true;
         }
         TargetState::Failed => {
-            row.value = "Update failed".to_string();
+            row.value = "Could not update".to_string();
             row.tone = ValueTone::Danger;
             row.description = plugin.error.clone();
             row.action = Some(RowAction::Update(plugin.id.clone()));
-            row.action_label = Some("Retry");
+            row.action_label = Some(Word::RETRY);
             row.attention = true;
         }
         _ => {}
@@ -361,7 +378,7 @@ fn version_row(host: &UpdateTarget) -> TargetRow {
             row.tone = ValueTone::Attention;
             row.description = Some("Restarts qol to finish".to_string());
             row.action = Some(RowAction::Update(host.id.clone()));
-            row.action_label = Some("Update");
+            row.action_label = Some(Word::UPDATE);
             row.attention = true;
         }
         TargetState::Queued => {
@@ -376,11 +393,11 @@ fn version_row(host: &UpdateTarget) -> TargetRow {
             row.spinner = true;
         }
         TargetState::Failed => {
-            row.value = "Update failed".to_string();
+            row.value = "Could not update".to_string();
             row.tone = ValueTone::Danger;
             row.description = host.error.clone();
             row.action = Some(RowAction::Update(host.id.clone()));
-            row.action_label = Some("Retry");
+            row.action_label = Some(Word::RETRY);
             row.attention = true;
         }
         TargetState::DevBuild => {
@@ -427,7 +444,7 @@ pub(super) fn summary(snapshot: &UpdatesSnapshot) -> Summary {
             .to_string(),
             description,
             action: plugins_queued.then_some(RowAction::StopUpdates),
-            action_label: Some("Stop"),
+            action_label: Some(Word::CANCEL),
         };
     }
     if let Some(summary) = pull_request_build::busy_summary(snapshot) {
@@ -477,9 +494,9 @@ pub(super) fn summary(snapshot: &UpdatesSnapshot) -> Summary {
             ),
         };
         let verb = if available_count > 0 {
-            "Update all"
+            Word::UPDATE_ALL
         } else {
-            "Retry all"
+            Word::RETRY_ALL
         };
         return Summary {
             dot: Some(dot),
@@ -505,7 +522,7 @@ pub(super) fn summary(snapshot: &UpdatesSnapshot) -> Summary {
         return Summary {
             dot: Some(SummaryDot::Warning),
             busy: false,
-            label: "Couldn't check for updates".to_string(),
+            label: "Could not check for updates".to_string(),
             description: format!("{error}."),
             action: check_action(snapshot),
             action_label: Some(check_label(snapshot)),
@@ -554,7 +571,7 @@ fn check_row(snapshot: &UpdatesSnapshot) -> TargetRow {
             },
             tone: ValueTone::Muted,
             description: Some(pull_request_build::NEWER_CHECKS.to_string()),
-            action_label: Some("Check now"),
+            action_label: Some(Word::CHECK_NOW),
             action,
             attention: false,
             spinner: snapshot.checking,
@@ -568,7 +585,7 @@ fn check_row(snapshot: &UpdatesSnapshot) -> TargetRow {
             tone: ValueTone::Muted,
             description: Some(pull_request_build::checks_resume(snapshot).to_string()),
             action: None,
-            action_label: Some("Check now"),
+            action_label: Some(Word::CHECK_NOW),
             attention: false,
             spinner: false,
         };
@@ -576,15 +593,15 @@ fn check_row(snapshot: &UpdatesSnapshot) -> TargetRow {
     let failed = snapshot.check_error.is_some() && !snapshot.checking;
     let value = match (snapshot.checking, snapshot.last_checked_secs) {
         (true, _) => "Checking".to_string(),
-        (false, Some(secs)) => format!("{} ago", long_age(secs)),
+        (false, Some(secs)) => capitalised(&format_ago(secs)),
         (false, None) => "Never".to_string(),
     };
     let description = if failed {
         snapshot
             .last_success_secs
-            .map(|secs| format!("Last good check {} ago", long_age(secs)))
+            .map(|secs| format!("Last good check {}", format_ago(secs)))
     } else if snapshot.checks_enabled {
-        Some("qol checks by itself every 5 hours".to_string())
+        Some("qol checks by itself every 5 h".to_string())
     } else {
         None
     };
@@ -621,11 +638,11 @@ fn check_action(snapshot: &UpdatesSnapshot) -> Option<RowAction> {
     can_check(snapshot).then_some(RowAction::Check)
 }
 
-fn check_label(snapshot: &UpdatesSnapshot) -> &'static str {
+fn check_label(snapshot: &UpdatesSnapshot) -> Word {
     if snapshot.check_error.is_some() {
-        "Try again"
+        Word::RETRY
     } else {
-        "Check now"
+        Word::CHECK_NOW
     }
 }
 
@@ -643,20 +660,6 @@ fn unchecked_names(snapshot: &UpdatesSnapshot) -> String {
         names.push(plural(plugins, "plugin", "plugins"));
     }
     join_names(&names)
-}
-
-pub(in super::super) fn long_age(secs: u64) -> String {
-    if secs < 60 {
-        "less than a minute".to_string()
-    } else if secs < 3600 {
-        let minutes = secs / 60;
-        plural(minutes as usize, "minute", "minutes")
-    } else if secs < 2 * 86_400 {
-        let hours = secs / 3600;
-        plural(hours as usize, "hour", "hours")
-    } else {
-        plural((secs / 86_400) as usize, "day", "days")
-    }
 }
 
 pub(super) fn join_names(names: &[String]) -> String {
@@ -722,12 +725,12 @@ fn download_value(progress: Option<f64>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use qol_gpui::Word;
     use std::collections::BTreeSet;
 
     use super::{
-        can_check, check_row, host_row, join_names, long_age, page, plugin_card_rows, plugins_row,
-        summary, RowAction, SummaryDot, TargetState, Trial, UpdateTarget, UpdatesSnapshot,
-        ValueTone,
+        can_check, check_row, host_row, join_names, page, plugin_card_rows, plugins_row, summary,
+        RowAction, SummaryDot, TargetState, Trial, UpdateTarget, UpdatesSnapshot, ValueTone,
     };
 
     #[test]
@@ -843,7 +846,7 @@ mod tests {
             assert_eq!(status.label, label, "tray={tray} newer={newer:?}");
             if update.is_some() {
                 assert_eq!(status.action, update, "tray={tray}");
-                assert_eq!(status.action_label, Some("Update"));
+                assert_eq!(status.action_label, Some(Word::UPDATE));
                 assert_eq!(status.dot, Some(SummaryDot::Warning));
             } else {
                 assert_eq!(status.action, Some(RowAction::Check));
@@ -882,7 +885,7 @@ mod tests {
         assert_eq!(check.name, "Checks");
         assert_eq!(check.value, "Paused");
         assert_eq!(check.action, None);
-        assert_eq!(check.action_label, Some("Check now"));
+        assert_eq!(check.action_label, Some(Word::CHECK_NOW));
         assert!(check.dimmed());
         assert!(!can_check(&during));
 
@@ -937,22 +940,6 @@ mod tests {
         );
         during.trial = Some(trying());
         assert_eq!(summary(&during).label, "Updating plugins");
-    }
-
-    #[test]
-    fn long_age_spells_out_the_unit_for_descriptions() {
-        let cases = [
-            (30, "less than a minute"),
-            (60, "1 minute"),
-            (720, "12 minutes"),
-            (3600, "1 hour"),
-            (21_600, "6 hours"),
-            (86_400, "24 hours"),
-            (4 * 86_400, "4 days"),
-        ];
-        for (secs, expected) in cases {
-            assert_eq!(long_age(secs), expected, "secs={secs}");
-        }
     }
 
     #[test]
@@ -1184,13 +1171,13 @@ mod tests {
             target("lights", "Lights", TargetState::Queued),
         ]);
         let rows = plugin_card_rows(&snapshot, &BTreeSet::new());
-        assert_eq!(rows[0].value, "Update failed");
+        assert_eq!(rows[0].value, "Could not update");
         assert_eq!(rows[0].action, Some(RowAction::Update("bt".into())));
-        assert_eq!(rows[0].action_label, Some("Retry"));
+        assert_eq!(rows[0].action_label, Some(Word::RETRY));
         assert_eq!(rows[1].value, "1.0.0 \u{2192} 1.1.0");
         assert_eq!(rows[1].tone, ValueTone::Attention);
         assert_eq!(rows[1].action, Some(RowAction::Update("cli".into())));
-        assert_eq!(rows[1].action_label, Some("Update"));
+        assert_eq!(rows[1].action_label, Some(Word::UPDATE));
         assert!(rows[1].attention);
         assert_eq!(rows[2].value, "Waiting");
     }
@@ -1231,10 +1218,10 @@ mod tests {
         offline.check_error = Some("No connection to GitHub".to_string());
         let failed = summary(&offline);
         assert_eq!(failed.dot, Some(SummaryDot::Warning));
-        assert_eq!(failed.label, "Couldn't check for updates");
+        assert_eq!(failed.label, "Could not check for updates");
         assert_eq!(failed.description, "No connection to GitHub.");
         assert_eq!(failed.action, Some(RowAction::Check));
-        assert_eq!(failed.action_label, Some("Try again"));
+        assert_eq!(failed.action_label, Some(Word::RETRY));
 
         offline.checking = true;
         let checking = summary(&offline);
@@ -1253,7 +1240,7 @@ mod tests {
         assert_eq!(fresh.label, "Not checked yet");
         assert_eq!(fresh.description, "qol-tray.");
         assert_eq!(fresh.action, Some(RowAction::Check));
-        assert_eq!(fresh.action_label, Some("Check now"));
+        assert_eq!(fresh.action_label, Some(Word::CHECK_NOW));
 
         let plugin_only = snapshot(
             target("qol-tray", "qol-tray", TargetState::UpToDate),
@@ -1280,7 +1267,7 @@ mod tests {
         assert_eq!(busy.label, "Updating qol-tray");
         assert_eq!(busy.description, "qol restarts when the download is done");
         assert_eq!(busy.action, None);
-        assert_eq!(busy.action_label, Some("Stop"));
+        assert_eq!(busy.action_label, Some(Word::CANCEL));
         assert!(busy.dimmed());
 
         let mut host_running = snapshot(
@@ -1304,7 +1291,7 @@ mod tests {
         assert_eq!(busy.label, "Updating plugins");
         assert_eq!(busy.description, "CLI Sessions and Launcher");
         assert_eq!(busy.action, Some(RowAction::StopUpdates));
-        assert_eq!(busy.action_label, Some("Stop"));
+        assert_eq!(busy.action_label, Some(Word::CANCEL));
 
         let last_plugin_running = snapshot(
             target("qol-tray", "qol-tray", TargetState::UpToDate),
@@ -1326,7 +1313,7 @@ mod tests {
         assert_eq!(failed_summary.label, "2 updates failed");
         assert_eq!(failed_summary.description, "qol-tray and Bluetooth.");
         assert_eq!(failed_summary.action, Some(RowAction::UpdateAll));
-        assert_eq!(failed_summary.action_label, Some("Retry all"));
+        assert_eq!(failed_summary.action_label, Some(Word::RETRY_ALL));
 
         let waiting = snapshot(
             target("qol-tray", "qol-tray", TargetState::Available),
@@ -1337,7 +1324,7 @@ mod tests {
         assert_eq!(waiting_summary.label, "2 updates waiting");
         assert_eq!(waiting_summary.description, "qol-tray and CLI Sessions.");
         assert_eq!(waiting_summary.action, Some(RowAction::UpdateAll));
-        assert_eq!(waiting_summary.action_label, Some("Update all"));
+        assert_eq!(waiting_summary.action_label, Some(Word::UPDATE_ALL));
 
         let current = snapshot(
             target("qol-tray", "qol-tray", TargetState::UpToDate),
@@ -1348,7 +1335,7 @@ mod tests {
         assert_eq!(current_summary.label, "Everything is up to date");
         assert_eq!(current_summary.description, "qol-tray 1.0.0 and 1 plugin.");
         assert_eq!(current_summary.action, Some(RowAction::Check));
-        assert_eq!(current_summary.action_label, Some("Check now"));
+        assert_eq!(current_summary.action_label, Some(Word::CHECK_NOW));
     }
 
     #[test]
@@ -1361,7 +1348,7 @@ mod tests {
         assert_eq!(one_failed.label, "1 update failed");
         assert_eq!(one_failed.description, "Bluetooth.");
         assert_eq!(one_failed.action, Some(RowAction::UpdateAll));
-        assert_eq!(one_failed.action_label, Some("Retry all"));
+        assert_eq!(one_failed.action_label, Some(Word::RETRY_ALL));
 
         let waiting = snapshot(
             target("qol-tray", "qol-tray", TargetState::UpToDate),
@@ -1370,14 +1357,14 @@ mod tests {
         let one_waiting = summary(&waiting);
         assert_eq!(one_waiting.label, "1 update waiting");
         assert_eq!(one_waiting.action, Some(RowAction::UpdateAll));
-        assert_eq!(one_waiting.action_label, Some("Update all"));
+        assert_eq!(one_waiting.action_label, Some(Word::UPDATE_ALL));
 
         let offline = UpdatesSnapshot {
-            check_error: Some("Couldn't reach GitHub".to_string()),
+            check_error: Some("No connection to GitHub".to_string()),
             ..waiting.clone()
         };
-        assert_eq!(summary(&offline).action_label, Some("Update all"));
-        assert_eq!(check_row(&offline).action_label, Some("Try again"));
+        assert_eq!(summary(&offline).action_label, Some(Word::UPDATE_ALL));
+        assert_eq!(check_row(&offline).action_label, Some(Word::RETRY));
 
         let mixed = snapshot(
             target("qol-tray", "qol-tray", TargetState::UpToDate),
@@ -1390,7 +1377,7 @@ mod tests {
         assert_eq!(mixed.label, "1 update failed");
         assert_eq!(mixed.description, "Bluetooth failed, CLI Sessions waiting.");
         assert_eq!(mixed.action, Some(RowAction::UpdateAll));
-        assert_eq!(mixed.action_label, Some("Update all"));
+        assert_eq!(mixed.action_label, Some(Word::UPDATE_ALL));
     }
 
     #[test]
@@ -1428,10 +1415,10 @@ mod tests {
         let mut failed = target("qol-tray", "qol-tray", TargetState::Failed);
         failed.error = Some("The download stopped".to_string());
         let failed = host_row(&failed, None);
-        assert_eq!(failed.value, "Update failed");
+        assert_eq!(failed.value, "Could not update");
         assert_eq!(failed.tone, ValueTone::Danger);
         assert_eq!(failed.description.as_deref(), Some("The download stopped"));
-        assert_eq!(failed.action_label, Some("Retry"));
+        assert_eq!(failed.action_label, Some(Word::RETRY));
 
         let dev = host_row(&target("qol-tray", "qol-tray", TargetState::DevBuild), None);
         assert_eq!(dev.value, "Development build");
@@ -1470,18 +1457,15 @@ mod tests {
         disabled.last_checked_secs = None;
         disabled.check_error = Some("No connection to GitHub".to_string());
         let row = summary(&disabled);
-        assert_eq!(row.label, "Couldn't check for updates");
+        assert_eq!(row.label, "Could not check for updates");
         assert_eq!(row.action, Some(RowAction::Check));
-        assert_eq!(row.action_label, Some("Try again"));
+        assert_eq!(row.action_label, Some(Word::RETRY));
         let check = check_row(&disabled);
         assert_eq!(check.name, "Last checked");
         assert_eq!(check.value, "Never");
-        assert_eq!(
-            check.description,
-            Some("Last good check 2 minutes ago".into())
-        );
+        assert_eq!(check.description, Some("Last good check 2 min ago".into()));
         assert_eq!(check.action, Some(RowAction::Check));
-        assert_eq!(check.action_label, Some("Try again"));
+        assert_eq!(check.action_label, Some(Word::RETRY));
 
         disabled.check_error = None;
         disabled.plugins = vec![
@@ -1492,11 +1476,11 @@ mod tests {
         assert_eq!(row.label, "2 updates waiting");
         assert_eq!(row.description, "CLI Sessions and Lights.");
         assert_eq!(row.action, Some(RowAction::UpdateAll));
-        assert_eq!(row.action_label, Some("Update all"));
+        assert_eq!(row.action_label, Some(Word::UPDATE_ALL));
         let check = check_row(&disabled);
         assert_eq!(check.description, None);
         assert_eq!(check.action, Some(RowAction::Check));
-        assert_eq!(check.action_label, Some("Check now"));
+        assert_eq!(check.action_label, Some(Word::CHECK_NOW));
 
         disabled.plugins = vec![target("cli", "CLI Sessions", TargetState::UpToDate)];
         let row = summary(&disabled);
@@ -1505,7 +1489,7 @@ mod tests {
         assert_eq!(row.action, Some(RowAction::Check));
 
         let failed = UpdatesSnapshot {
-            check_error: Some("Couldn't reach GitHub".to_string()),
+            check_error: Some("No connection to GitHub".to_string()),
             last_success_secs: Some(3 * 86_400),
             ..snapshot(
                 target("qol-tray", "qol-tray", TargetState::Unchecked),
@@ -1513,12 +1497,12 @@ mod tests {
             )
         };
         let row = summary(&failed);
-        assert_eq!(row.label, "Couldn't check for updates");
-        assert_eq!(row.description, "Couldn't reach GitHub.");
+        assert_eq!(row.label, "Could not check for updates");
+        assert_eq!(row.description, "No connection to GitHub.");
         let check = check_row(&failed);
-        assert_eq!(check.value, "2 minutes ago");
+        assert_eq!(check.value, "2 min ago");
         assert_eq!(check.description, Some("Last good check 3 days ago".into()));
-        assert_eq!(check.action_label, Some("Try again"));
+        assert_eq!(check.action_label, Some(Word::RETRY));
 
         let never_succeeded = UpdatesSnapshot {
             last_success_secs: None,
@@ -1540,9 +1524,9 @@ mod tests {
         assert_eq!(check.tone, ValueTone::Muted);
         assert_eq!(
             check.description,
-            Some("qol checks by itself every 5 hours".into())
+            Some("qol checks by itself every 5 h".into())
         );
-        assert_eq!(check.action_label, Some("Check now"));
+        assert_eq!(check.action_label, Some(Word::CHECK_NOW));
 
         let rechecking = UpdatesSnapshot {
             checking: true,
@@ -1582,7 +1566,7 @@ mod tests {
             vec![target("cli", "CLI Sessions", TargetState::Updating)],
         );
         let check = check_row(&updating);
-        assert_eq!(check.value, "2 minutes ago");
+        assert_eq!(check.value, "2 min ago");
         assert_eq!(check.action, None);
         assert_eq!(check.action_label, None);
     }

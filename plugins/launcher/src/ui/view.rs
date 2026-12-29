@@ -3,27 +3,29 @@ use std::sync::OnceLock;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use qol_gpui::hint_bar::estimated_chip_width;
 use qol_gpui::icon::{icon, mark, Icon};
 use qol_gpui::kit::Chip;
 use qol_gpui::text::shaped_width;
 use qol_gpui::text::{cased, TextStyled};
-use qol_gpui::text_edit::{self, TextField, TextFieldElement, CARET_WIDTH};
+use qol_gpui::text_edit::{self, TextField, TextFieldElement, TextPress, CARET_WIDTH};
 use qol_gpui::theme::{
     translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_CONTROL, RADIUS_THUMB,
-    RADIUS_TIGHT, SPACE_CELL, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_TIGHT, TEXT_BODY,
-    TEXT_MICRO,
+    RADIUS_TIGHT, SPACE_CELL, SPACE_GUTTER, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_TIGHT,
+    TEXT_BODY, TEXT_MICRO,
 };
 use qol_gpui::trail::{Trail, TrailItem};
 use qol_gpui::Key;
 use qol_plugin_api::launcher_marks;
 
 use super::feedback::{self, Feedback};
+use super::keys::{FlowMoment, FLOW_KEYS};
 use super::layout::{FLOW_ROW_HEIGHT, HEADER_HEIGHT};
 use super::sizing::AppCardSize;
 use super::state::TrailFocus;
 use super::LauncherView;
 use crate::discovery::search::SearchMode;
-use crate::flow::{host_of, lead_of, sources_of, FlowEntry, FlowRow, FlowVerdict};
+use crate::flow::{host_of, lead_of, sources_of, FlowRow, FlowVerdict};
 
 pub const CARD_HEIGHT: f32 = 116.0;
 // The card is a filled box in a trail slot whose rows start one PAD_TOP down,
@@ -88,6 +90,10 @@ pub fn search_bar(
         .as_ref()
         .map(|(feedback, _)| feedback.id("launcher-chip-fade"));
     let line = spoken.map(|(feedback, text)| (text, feedback.id("launcher-line")));
+    let on_press = cx.listener(|this, press: &TextPress, _, cx| {
+        this.state.press_text(press);
+        cx.notify();
+    });
     div()
         .h(px(HEADER_HEIGHT))
         .w_full()
@@ -99,103 +105,106 @@ pub fn search_bar(
         .px(px(SPACE_INSET))
         .bg(rgb(pane.bg))
         .child(
-            div()
-                .flex_1()
-                .h_full()
-                .min_w(px(0.0))
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(SPACE_INSET))
-                .pl(px(SPACE_CELL))
-                .pr(px(SPACE_INSET))
-                .rounded(px(RADIUS_CARD))
-                .bg(rgba(translucent(pane.ink, FIELD_FILL_ALPHA)))
-                .border(px(LINE))
-                .border_color(rgba(kit.washes.hairline_strong.packed()))
-                .when(!status.list_focused, |field| {
-                    field.children(kit.focus_ring(pane, RADIUS_CARD, LINE))
-                })
-                .child(icon(Icon::Prompt, TEXT_BODY, kit.palette.accent_ink))
-                .child(
+            TextFieldElement::new(field, visible, mono_advance)
+                .on(pane)
+                .focused(!status.list_focused)
+                .placeholder(placeholder.to_owned())
+                .render(on_press, |text| {
                     div()
                         .flex_1()
+                        .h_full()
                         .min_w(px(0.0))
-                        .overflow_hidden()
+                        .relative()
                         .flex()
-                        .flex_col()
-                        .justify_center()
+                        .items_center()
+                        .gap(px(SPACE_INSET))
+                        .pl(px(SPACE_CELL))
+                        .pr(px(SPACE_INSET))
+                        .rounded(px(RADIUS_CARD))
+                        .bg(rgba(translucent(pane.ink, FIELD_FILL_ALPHA)))
+                        .border(px(LINE))
+                        .border_color(rgba(kit.washes.hairline_strong.packed()))
+                        .when(!status.list_focused, |field| {
+                            field.children(kit.focus_ring(pane, RADIUS_CARD, LINE))
+                        })
+                        .child(icon(Icon::Prompt, TEXT_BODY, kit.palette.accent_ink))
                         .child(
                             div()
-                                .h(px(18.))
+                                .flex_1()
+                                .min_w(px(0.0))
                                 .overflow_hidden()
-                                .text(TextStyle::Code)
-                                .text_color(rgb(pane.ink))
                                 .flex()
-                                .items_center()
+                                .flex_col()
+                                .justify_center()
                                 .child(
-                                    TextFieldElement::new(field, visible, mono_advance)
-                                        .on(pane)
-                                        .focused(!status.list_focused)
-                                        .placeholder(placeholder.to_owned())
-                                        .render(),
-                                ),
-                        )
-                        .when_some(launch_error, |field, error| {
-                            field.child(
-                                div()
-                                    .text(TextStyle::Detail)
-                                    .text_color(rgb(kit.palette.warning_ink))
-                                    .line_clamp(1)
-                                    .child(error.to_owned()),
-                            )
-                        }),
-                )
-                .when(status.pending, |bar| {
-                    bar.child(
-                        qol_gpui::Busy::ring("flow-pending", rgb(kit.palette.accent_ink))
-                            .size(px(TEXT_BODY)),
-                    )
-                })
-                .when_some(status.mode, |bar, mode| {
-                    let chip = mode_chip(mode, status.panel_active, cx);
-                    match chip_fade {
-                        Some(id) => bar.child(chip.with_animation(
-                            id,
-                            feedback::held(feedback::LINE_HOLD),
-                            |chip, delta| {
-                                chip.opacity(
-                                    1.0 - feedback::fade_in_hold_fade(feedback::LINE_HOLD, delta),
+                                    div()
+                                        .h(px(18.))
+                                        .overflow_hidden()
+                                        .text(TextStyle::Code)
+                                        .text_color(rgb(pane.ink))
+                                        .flex()
+                                        .items_center()
+                                        .child(text),
                                 )
-                            },
-                        )),
-                        None => bar.child(chip),
-                    }
-                })
-                .when_some(status.flow_chip, |bar, chip| bar.child(flow_chip(chip)))
-                .when_some(line, |bar, (text, id)| {
-                    bar.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .right(px(SPACE_INSET))
-                            .flex()
-                            .items_center()
-                            .text(TextStyle::Detail)
-                            .text_color(rgb(pane.spoken()))
-                            .child(text)
-                            .with_animation(
-                                id,
-                                feedback::held(feedback::LINE_HOLD),
-                                |line, delta| {
-                                    line.opacity(feedback::fade_in_hold_fade(
-                                        feedback::LINE_HOLD,
-                                        delta,
-                                    ))
-                                },
-                            ),
-                    )
+                                .when_some(launch_error, |field, error| {
+                                    field.child(
+                                        div()
+                                            .text(TextStyle::Detail)
+                                            .text_color(rgb(kit.palette.warning_ink))
+                                            .line_clamp(1)
+                                            .child(error.to_owned()),
+                                    )
+                                }),
+                        )
+                        .when(status.pending, |bar| {
+                            bar.child(
+                                qol_gpui::Busy::ring("flow-pending", rgb(kit.palette.accent_ink))
+                                    .size(px(TEXT_BODY)),
+                            )
+                        })
+                        .when_some(status.mode, |bar, mode| {
+                            let chip = mode_chip(mode, status.panel_active, cx);
+                            match chip_fade {
+                                Some(id) => bar.child(chip.with_animation(
+                                    id,
+                                    feedback::held(feedback::LINE_HOLD),
+                                    |chip, delta| {
+                                        chip.opacity(
+                                            1.0 - feedback::fade_in_hold_fade(
+                                                feedback::LINE_HOLD,
+                                                delta,
+                                            ),
+                                        )
+                                    },
+                                )),
+                                None => bar.child(chip),
+                            }
+                        })
+                        .when_some(status.flow_chip, |bar, chip| bar.child(flow_chip(chip)))
+                        .when_some(line, |bar, (text, id)| {
+                            bar.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .right(px(SPACE_INSET))
+                                    .flex()
+                                    .items_center()
+                                    .text(TextStyle::Detail)
+                                    .text_color(rgb(pane.spoken()))
+                                    .child(text)
+                                    .with_animation(
+                                        id,
+                                        feedback::held(feedback::LINE_HOLD),
+                                        |line, delta| {
+                                            line.opacity(feedback::fade_in_hold_fade(
+                                                feedback::LINE_HOLD,
+                                                delta,
+                                            ))
+                                        },
+                                    ),
+                            )
+                        })
                 }),
         )
 }
@@ -249,9 +258,9 @@ fn mode_chip(
     cx: &mut Context<LauncherView>,
 ) -> Stateful<Div> {
     let (ink, key_ink) = chip_inks();
-    chip_frame(ink)
+    let kit = qol_gpui::kit::kit();
+    kit.pointable(chip_frame(ink))
         .id("launcher-search-mode")
-        .cursor_pointer()
         .child(icon(
             match mode {
                 SearchMode::Apps => Icon::Grid,
@@ -264,6 +273,7 @@ fn mode_chip(
         .when(!panel_active, |chip| {
             chip.child(chip_key(Key::TAB, key_ink))
         })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.set_search_mode(this.state.mode.next(), cx);
         }))
@@ -281,6 +291,7 @@ pub struct AppCard<'a> {
     pub summary: Option<&'a str>,
     pub art: Option<&'a Path>,
     pub chosen: bool,
+    pub clickable: bool,
     pub lit: f32,
     pub cue: f32,
     pub size: AppCardSize,
@@ -290,6 +301,7 @@ pub struct AppCard<'a> {
 pub fn app_card(card: AppCard<'_>) -> Div {
     let kit = qol_gpui::kit::kit();
     let pane = kit.grounds.pane;
+    let fill = kit.palette.lit_card(card.lit);
     let mine = card
         .feedback
         .filter(|feedback| feedback.is_about(card.name));
@@ -307,8 +319,9 @@ pub fn app_card(card: AppCard<'_>) -> Div {
         .items_center()
         .gap(px(SPACE_CELL))
         .rounded(px(RADIUS_CARD))
-        .bg(rgb(kit.palette.lit_card(card.lit)))
+        .bg(rgb(fill))
         .map(|frame| kit.raised(frame, 1.0 - card.lit))
+        .when(card.clickable, |frame| kit.pointable(frame))
         .child(tile(
             card.name,
             card.art,
@@ -645,10 +658,6 @@ fn vague_fence(kit: &qol_gpui::kit::Kit, checking: bool) -> Div {
         .child(div().flex_1().h(px(1.0)).bg(rgb(kit.palette.border_subtle)))
 }
 
-pub fn flow_empty_state(kit: &qol_gpui::kit::Kit) -> Div {
-    kit.empty("Nothing in memory about this.", None)
-}
-
 pub fn detail_body(
     kit: &qol_gpui::kit::Kit,
     row: &FlowRow,
@@ -716,28 +725,14 @@ pub fn detail_body(
         ))
 }
 
-pub fn hint_bar_flow(entry: &FlowEntry) -> Div {
+pub(super) fn hint_bar_flow(now: &FlowMoment, title: Option<SharedString>, width: f32) -> Div {
     let kit = qol_gpui::kit::kit();
-    let enter_label = entry
-        .row_actions
-        .first()
-        .and_then(|action| action.label.as_deref())
-        .unwrap_or("copy");
-    kit.hint_bar()
-        .child(kit.hint(Key::ENTER, enter_label.to_owned()))
-        .child(kit.hint(Key::DOWN, "back in time"))
-        .child(kit.hint(Key::UP, "forward"))
-        .child(kit.hint(Key::ESC, "back"))
-        .child(kit.chip(Chip::Tag(entry.title.clone().into()), kit.grounds.pane))
-        .child(div().flex_1())
-}
-
-pub fn hint_bar_detail() -> Div {
-    let kit = qol_gpui::kit::kit();
-    kit.hint_bar()
-        .child(kit.hint(Key::ENTER, "copy"))
-        .child(kit.hint(Key::UP_DOWN, "scroll"))
-        .child(kit.hint(Key::ESC, "back"))
+    let chip_width = title
+        .as_deref()
+        .map_or(0.0, |title| estimated_chip_width(title) + SPACE_GUTTER);
+    FLOW_KEYS
+        .legend_in(kit.hint_bar(), now, width - chip_width)
+        .children(title.map(|title| kit.chip(Chip::Tag(title), kit.grounds.pane)))
         .child(div().flex_1())
 }
 
@@ -774,13 +769,13 @@ mod tests {
         };
         let secondary = Modifiers::secondary_key();
         assert_eq!(
-            LauncherState::new().apply_key("enter", &shift, 1),
+            LauncherState::new().press_key("enter", &shift, 1),
             InputEffect::OpenFolder
         );
         let mut in_list = LauncherState::new();
         in_list.list_focused = true;
         assert_eq!(
-            in_list.apply_key("right", &secondary, 1),
+            in_list.press_key("right", &secondary, 1),
             InputEffect::BoostUp
         );
     }

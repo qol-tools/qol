@@ -3,7 +3,9 @@ use gpui::{
     ParentElement, RenderOnce, Styled, Window,
 };
 use qol_gpui::text::{laid_out_width, TextStyled};
-use qol_gpui::text_edit::{visible_char_count, TextField, TextFieldElement};
+use qol_gpui::text_edit::{
+    visible_char_count, OnTextPress, TextField, TextFieldElement, TextPress,
+};
 use qol_gpui::theme::{Ground, TextStyle, SPACE_CELL, SPACE_GUTTER};
 
 use super::list::NAME_MAX_WIDTH;
@@ -15,6 +17,7 @@ pub(super) struct RenameLabel {
     pub available: f32,
     pub style: TextStyle,
     pub ground: Ground,
+    pub on_press: OnTextPress,
 }
 
 impl RenameLabel {
@@ -23,12 +26,14 @@ impl RenameLabel {
         available: f32,
         style: TextStyle,
         ground: Ground,
+        on_press: impl Fn(&TextPress, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             field,
             available,
             style,
             ground,
+            on_press: Box::new(on_press),
         }
     }
 }
@@ -41,9 +46,9 @@ impl RenderOnce for RenameLabel {
             .with_marks()
             .measure(|shown| laid_out_width(window, shown, self.style))
             .on(self.ground)
-            .render()
-            .text(self.style)
-            .text_color(rgb(self.ground.ink))
+            .render(self.on_press, |text| {
+                text.text(self.style).text_color(rgb(self.ground.ink))
+            })
     }
 }
 
@@ -65,7 +70,11 @@ impl ExplorerView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let field = self.browser.rename_field()?.field().clone();
-        let label = RenameLabel::on_ground(field, available, style, ground);
+        let on_press = cx.listener(|view, press: &TextPress, _window, cx| {
+            view.browser.press_rename(press);
+            cx.notify();
+        });
+        let label = RenameLabel::on_ground(field, available, style, ground, on_press);
         let outside = cx.listener(|view, _: &MouseDownEvent, _window, cx| {
             view.commit_rename(cx);
         });

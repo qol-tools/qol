@@ -1,17 +1,18 @@
-use crate::key::Key;
+use crate::word::Word;
 use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, KeyDownEvent};
 
 use super::super::components::{
-    choose_hints, choose_step, settings_message, settings_tile_rows, tile_arts, tile_layout,
-    ChoiceArt, SettingsGroupHeader, SettingsHint, SettingsTile, TileArt,
+    settings_failure, settings_tile_rows, tile_arts, tile_layout, ChoiceArt, ChooseKey,
+    ChooseMoment, SettingsGroupHeader, SettingsTile, TileArt,
 };
 use super::super::rows::{
     row_query_names, Row, RowControl, RowQueryState, RowSection, SelectOption,
 };
-use super::super::SettingsDestination;
+use super::super::{CustomHints, SettingsDestination};
 use super::{Level, LevelHeader, SettingsPanelView};
 use crate::pictures::PictureContext;
+use qol_runtime::{could_not, no};
 
 const LABEL_DETAIL_SEPARATOR: &str = " \u{00b7} ";
 
@@ -152,11 +153,11 @@ pub(super) fn multi_select_art(options: &[SelectOption], selected: &[bool]) -> C
     }
 }
 
-pub(super) fn choose_enter_label(multi: bool, highlighted_saved: bool) -> &'static str {
+pub(super) fn choose_enter_label(multi: bool, highlighted_saved: bool) -> Word {
     match (multi, highlighted_saved) {
-        (false, _) => "choose",
-        (true, true) => "untick",
-        (true, false) => "tick",
+        (false, _) => Word::CHOOSE,
+        (true, true) => Word::UNTICK,
+        (true, false) => Word::TICK,
     }
 }
 
@@ -323,7 +324,7 @@ impl SettingsPanelView {
         let destination = match SettingsDestination::new(label.as_str()) {
             Ok(destination) => destination,
             Err(error) => {
-                self.save_error = Some(format!("{error}"));
+                self.save_error = Some(could_not("open this setting").logged(error).into());
                 return;
             }
         };
@@ -368,35 +369,46 @@ impl SettingsPanelView {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        let key = event.keystroke.key.as_str();
         let Some((tiles, highlighted)) = self.choose_card_tiles() else {
             return false;
         };
         if tiles.is_empty() {
             return false;
         }
-        let per_row = tile_layout(tiles.len()).per_row;
-        match key {
-            "left" | "right" | "up" | "down" => {
-                if let Some(next) = choose_step(highlighted, tiles.len(), per_row, key) {
-                    let value = tiles[next].value.clone();
-                    let top = self.stack.len() - 1;
-                    if let Some(state) = self.stack[top].choose.as_mut() {
-                        state.highlighted = value;
-                    }
-                    self.sync_scroll();
-                    cx.notify();
+        match self
+            .choose_moment(&tiles, highlighted)
+            .on_key(&event.keystroke)
+        {
+            ChooseKey::Moved(next) => {
+                let value = tiles[next].value.clone();
+                let top = self.stack.len() - 1;
+                if let Some(state) = self.stack[top].choose.as_mut() {
+                    state.highlighted = value;
                 }
+                self.sync_scroll();
+                cx.notify();
                 true
             }
-            "enter" | "return" | "space" => {
-                let tile = &tiles[highlighted];
-                if !matches!(tile.art, TileArt::Waiting) && tile.value.is_some() {
-                    self.choose_tile(highlighted, cx);
-                }
+            ChooseKey::Choose => {
+                self.choose_tile(highlighted, cx);
                 true
             }
-            _ => false,
+            ChooseKey::Back => false,
+            ChooseKey::Held => matches!(
+                event.keystroke.key.as_str(),
+                "left" | "right" | "up" | "down" | "enter" | "space"
+            ),
+        }
+    }
+
+    fn choose_moment(&self, tiles: &[ChooseTile], highlighted: usize) -> ChooseMoment {
+        let ready = tiles
+            .get(highlighted)
+            .filter(|tile| !matches!(tile.art, TileArt::Waiting) && tile.value.is_some());
+        ChooseMoment {
+            highlighted,
+            count: tiles.len(),
+            enter: ready.map(|tile| choose_enter_label(self.choose_is_multi(), tile.saved)),
         }
     }
 
@@ -423,8 +435,8 @@ impl SettingsPanelView {
         );
         if tiles.is_empty() {
             let message = match self.choose_unavailable() {
-                Some(failure) => settings_message(failure, true, self.kit),
-                None => settings_message("Nothing to choose from", false, self.kit),
+                Some(failure) => settings_failure(failure, self.kit),
+                None => self.kit.empty(no("choices"), None),
             };
             items.push(message.into_any_element());
             return items;
@@ -464,19 +476,9 @@ impl SettingsPanelView {
         Some(1 + highlighted / per_row)
     }
 
-    pub(super) fn choose_hints(&self) -> Vec<SettingsHint> {
-        let tiles = self.choose_card_tiles();
-        let count = tiles.as_ref().map_or(0, |(tiles, _)| tiles.len());
-        let multi = self.choose_is_multi();
-        let saved = tiles
-            .as_ref()
-            .and_then(|(tiles, highlighted)| tiles.get(*highlighted))
-            .is_some_and(|tile| tile.saved);
-        let mut hints = choose_hints(count);
-        if let Some(first) = hints.first_mut() {
-            *first = SettingsHint::new(Key::ENTER, choose_enter_label(multi, saved));
-        }
-        hints
+    pub(super) fn choose_hints(&self) -> CustomHints {
+        let (tiles, highlighted) = self.choose_card_tiles().unwrap_or_default();
+        self.choose_moment(&tiles, highlighted).hints()
     }
 }
 
@@ -488,6 +490,7 @@ mod tests {
     };
     use crate::settings_panel::components::{ChoiceArt, TileArt};
     use crate::settings_panel::rows::{LiveQuery, RowControl, SelectLive, SelectOption};
+    use crate::word::Word;
 
     fn managed_devices() -> Vec<SelectOption> {
         vec![
@@ -644,9 +647,9 @@ mod tests {
 
     #[test]
     fn choose_enter_label_ticks_or_unticks_a_multi_select() {
-        assert_eq!(choose_enter_label(false, false), "choose");
-        assert_eq!(choose_enter_label(false, true), "choose");
-        assert_eq!(choose_enter_label(true, false), "tick");
-        assert_eq!(choose_enter_label(true, true), "untick");
+        assert_eq!(choose_enter_label(false, false), Word::CHOOSE);
+        assert_eq!(choose_enter_label(false, true), Word::CHOOSE);
+        assert_eq!(choose_enter_label(true, false), Word::TICK);
+        assert_eq!(choose_enter_label(true, true), Word::UNTICK);
     }
 }

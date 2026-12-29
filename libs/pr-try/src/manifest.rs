@@ -39,19 +39,19 @@ pub(crate) fn read(path: &Path) -> Result<Manifest> {
 impl Manifest {
     pub(crate) fn check(&self, number: u64, head: &str, target: &str) -> Result<()> {
         if self.schema != SCHEMA {
-            bail!(
+            refuse!(
                 "build manifest schema {} is not {SCHEMA}; update qol",
                 self.schema
             );
         }
         if self.pull_request != number {
-            bail!(
+            refuse!(
                 "the build is for pull request #{}, not #{number}",
                 self.pull_request
             );
         }
         if self.head_sha != head {
-            bail!(
+            refuse!(
                 "the build is of {}, but the pull request is at {head}; wait for its new build",
                 self.head_sha
             );

@@ -33,15 +33,16 @@ use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use futures::StreamExt;
 use gpui::{
-    div, point, px, rgb, AnyElement, AnyWindowHandle, AsyncApp, AsyncWindowContext, ClickEvent,
-    Context, ElementId, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
-    KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement,
-    Pixels, Point, Render, ScrollDelta, ScrollHandle, Styled, Subscription,
-    UniformListScrollHandle, WeakEntity, Window,
+    div, point, px, AnyElement, AnyWindowHandle, AsyncApp, AsyncWindowContext, ClickEvent, Context,
+    ElementId, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
+    Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
+    Render, ScrollDelta, ScrollHandle, Styled, Subscription, UniformListScrollHandle, WeakEntity,
+    Window,
 };
 use qol_conventions::image_viewer::OpenRequest;
 use qol_gpui::icon::icon;
 use qol_gpui::kit::kit;
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::number_slider::CompactSlider;
 use qol_gpui::surface::{DragGestureState, SurfaceDismisser};
@@ -395,18 +396,16 @@ impl ExplorerView {
 
     fn menu_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
         match keystroke.key.as_str() {
-            "up" | "down" => {
-                if let Some(menu) = &mut self.menu {
-                    menu.step(keystroke.key == "down");
-                }
-            }
             "enter" | "space" => {
                 let command = self.menu.take().and_then(|menu| menu.selected_command());
                 if let Some(command) = command {
                     self.run_command(command, cx);
                 }
             }
-            _ => self.menu = None,
+            _ => match (ListStep::of(keystroke), &mut self.menu) {
+                (Some(step), Some(menu)) => menu.step(step),
+                _ => self.menu = None,
+            },
         }
         cx.stop_propagation();
         cx.notify();
@@ -604,13 +603,13 @@ impl ExplorerView {
     }
 
     fn filter_yields(keystroke: &Keystroke) -> bool {
+        let action = keys::action(keystroke, false);
+        if matches!(action, Action::Cursor(Step::List(_))) {
+            return ListStep::beside_text(keystroke).is_some();
+        }
         matches!(
-            keys::action(keystroke, false),
-            Action::Cursor(Step::Up | Step::Down | Step::PageUp | Step::PageDown)
-                | Action::Open
-                | Action::Sort(_)
-                | Action::ToggleHidden
-                | Action::Settings
+            action,
+            Action::Open | Action::Sort(_) | Action::ToggleHidden | Action::Settings
         )
     }
 
@@ -1119,12 +1118,6 @@ impl ExplorerView {
         }
     }
 
-    fn place_caret(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.browser.place_caret(index) {
-            cx.notify();
-        }
-    }
-
     fn stepped(&self, step: PathStep) -> bool {
         match step {
             PathStep::Stay { changed } => changed,
@@ -1286,8 +1279,7 @@ pub(super) fn more_button(
                 .items_center()
                 .justify_center()
                 .rounded(px(RADIUS_CONTROL))
-                .child(icon(Icon::More, TextStyle::Name.spec().size, ground.ink)),
-            rgb(ground.lift),
+                .child(icon(Icon::More, TextStyle::Name.spec().size, ground.soft)),
         )
         .on_mouse_down(
             MouseButton::Left,
@@ -1311,9 +1303,8 @@ fn rail_width(window_width: f32) -> f32 {
 fn save_settings_keys(keys: &serde_json::Value) -> Result<(), String> {
     let id = qol_config::plugin_id_from_env(PLUGIN_ID);
     qol_plugin_api::host_exec::save_plugin_config_keys(&id, keys).map_err(|error| {
-        let error = error.to_string();
         log::warn!("[explorer] settings were not saved: {error}");
-        error
+        error.to_string()
     })
 }
 

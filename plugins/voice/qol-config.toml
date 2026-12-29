@@ -40,7 +40,7 @@ section = "session"
 query = "session_transcripts"
 row_label = "{text}"
 row_subtitle = "{detail}"
-empty_message = "Speak while Voice is listening to see your transcript."
+empty_message = "No transcript. Speak while Voice is listening to see it."
 card_description = "What the session hears right now."
 
 [section.audio]

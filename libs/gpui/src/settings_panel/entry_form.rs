@@ -1,5 +1,6 @@
 use qol_config::contract::FieldDefault;
 use qol_config::object_array::{pretty_label, ItemFieldKind};
+use qol_runtime::no;
 
 use super::components::SettingsQuestion;
 use super::object_array_row::{
@@ -432,9 +433,16 @@ fn form_output(fields: &[FormField], value_form: bool) -> FormOutput {
 
 pub(super) fn count_label(count: usize, noun: &str) -> String {
     match count {
-        0 => "Empty".to_string(),
+        0 => no(plural(noun)).into(),
         1 => format!("1 {noun}"),
-        count => format!("{count} {noun}s"),
+        count => format!("{count} {}", plural(noun)),
+    }
+}
+
+fn plural(noun: &str) -> String {
+    match noun.strip_suffix('y') {
+        Some(stem) if !stem.ends_with(['a', 'e', 'i', 'o', 'u']) => format!("{stem}ies"),
+        _ => format!("{noun}s"),
     }
 }
 
@@ -652,9 +660,11 @@ mod tests {
 
     #[test]
     fn labels_count_items_and_choose_their_article() {
-        assert_eq!(count_label(0, "path"), "Empty");
+        assert_eq!(count_label(0, "path"), "No paths");
         assert_eq!(count_label(1, "path"), "1 path");
         assert_eq!(count_label(3, "path"), "3 paths");
+        assert_eq!(count_label(0, "entry"), "No entries");
+        assert_eq!(count_label(2, "key"), "2 keys");
         assert_eq!(with_article("application"), "an application");
         assert_eq!(with_article("key rule"), "a key rule");
         assert_eq!(with_article("Item"), "an Item");

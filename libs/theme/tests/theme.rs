@@ -111,10 +111,6 @@ fn picker_surface_palette_themed_none_uses_system_roles() {
     let system = DARK_SYSTEM;
     let palette = PickerSurfacePalette::themed(system, None, 1.0);
     assert_eq!(palette.card_bg, system.surface_raised);
-    assert_eq!(
-        palette.card_hover_bg,
-        qol_theme::lift(system.surface_raised, system.text_primary)
-    );
     assert_eq!(palette.card_selected_bg, qol_theme::band_fill(system));
     assert_eq!(palette.card_selected_border, qol_theme::band_fill(system));
     assert_eq!(
@@ -138,10 +134,6 @@ fn picker_surface_palette_themed_override_mixes_toward_text_primary() {
     let card = 0x203040u32;
     let palette = PickerSurfacePalette::themed(system, Some(card), 0.85);
     assert_eq!(palette.card_bg, card);
-    assert_eq!(
-        palette.card_hover_bg,
-        qol_theme::lift(card, system.text_primary)
-    );
     assert_eq!(
         palette.card_selected_bg,
         mix_rgb(card, system.text_primary, 0.13)
@@ -1737,7 +1729,6 @@ fn settings_grounds_resolve_the_locked_roles() {
     assert_eq!(dark.band.bg, 0x464a79);
     assert_eq!(dark.band.soft, 0xd4d4db);
     assert_eq!(dark.band.faint, 0xb8b9c8);
-    assert_eq!(dark.band_hover.bg, 0x545783);
 
     assert_eq!(
         dark.band.well,
@@ -1785,7 +1776,6 @@ fn settings_ground_text_clears_its_floor_in_every_accent() {
                 ("pane", grounds.pane),
                 ("rail", grounds.rail),
                 ("band", grounds.band),
-                ("band_hover", grounds.band_hover),
                 ("menu", grounds.menu),
                 ("attention", grounds.attention),
                 ("invalid", grounds.invalid),
@@ -2042,11 +2032,11 @@ fn no_surface_draws_a_coloured_side_line() {
 
 const HOVER_OWNERS: [&str; 2] = [
     "libs/gpui/src/kit.rs",
-    "libs/gpui/src/settings_panel/components/",
+    "libs/gpui/src/settings_panel/components/choice_value.rs",
 ];
 
 #[test]
-fn every_hover_is_the_kit_pointable_lift() {
+fn every_hover_lights_words_through_the_kit() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut problems = Vec::new();
     for (relative, path) in surface_sources(&workspace) {
@@ -2063,7 +2053,7 @@ fn every_hover_is_the_kit_pointable_lift() {
     }
     assert!(
         problems.is_empty(),
-        "Pointing at something lifts its ground through kit.pointable; windows never style a hover themselves.\n{}",
+        "Pointing at something lights its words and icons through kit.pointable or kit.lit, and never draws or changes a box; nothing styles a hover itself.\n{}",
         problems.join("\n")
     );
 }
@@ -2536,16 +2526,6 @@ fn the_depth_ladders_hold_their_approved_values() {
     assert_eq!(qol_theme::SHADE_RECESS, 0x0000_000d);
     assert_eq!(qol_theme::SHADE_WELL, 0x0000_0017);
     assert_eq!(qol_theme::SHADE_PICTURE, 0x0000_0029);
-    assert_eq!(qol_theme::ACTION_CIRCLE_HOVER_HALO, 6.0);
-    for (theme, system) in [
-        (ThemeMode::Light, LIGHT_SYSTEM),
-        (ThemeMode::Dark, DARK_SYSTEM),
-    ] {
-        let grounds = Grounds::from_theme(theme, system);
-        for ground in [grounds.pane, grounds.band, grounds.band_hover] {
-            assert_eq!(ground.well_lift, css_rgba_milli(ground.ink, 130));
-        }
-    }
     assert_eq!(qol_theme::LINE, 1.0);
     assert_eq!(qol_theme::FOCUS_RING_EDGE, 1.5);
     assert_eq!(qol_theme::STATUS_DOT, 7.0);
@@ -2594,7 +2574,6 @@ fn every_lit_level_segment_clears_the_unlit_well_on_every_ground() {
                 ("pane", grounds.pane),
                 ("rail", grounds.rail),
                 ("band", grounds.band),
-                ("band hover", grounds.band_hover),
                 ("menu", grounds.menu),
                 ("attention", grounds.attention),
                 ("invalid", grounds.invalid),

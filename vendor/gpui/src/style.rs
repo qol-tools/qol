@@ -260,6 +260,9 @@ pub struct Style {
     /// The opacity of this element
     pub opacity: Option<f32>,
 
+    #[allow(missing_docs)]
+    pub relight: Option<Relight>,
+
     /// The grid columns of this element
     /// Equivalent to the Tailwind `grid-cols-<number>`
     pub grid_cols: Option<u16>,
@@ -314,6 +317,22 @@ pub struct BoxShadow {
     pub blur_radius: Pixels,
     /// How much should the shadow spread?
     pub spread_radius: Pixels,
+}
+
+#[allow(missing_docs)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Relight {
+    pub tones: Vec<(Hsla, Hsla)>,
+}
+
+impl Relight {
+    #[allow(missing_docs)]
+    pub fn of(&self, color: Hsla) -> Hsla {
+        self.tones
+            .iter()
+            .find(|(rest, _)| (rest.h, rest.s, rest.l) == (color.h, color.s, color.l))
+            .map_or(color, |(_, lit)| Hsla { a: color.a, ..*lit })
+    }
 }
 
 /// How to handle whitespace in text
@@ -769,6 +788,7 @@ impl Default for Style {
             text: TextStyleRefinement::default(),
             mouse_cursor: None,
             opacity: None,
+            relight: None,
             grid_rows: None,
             grid_cols: None,
             grid_location: None,

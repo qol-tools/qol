@@ -1,6 +1,7 @@
 use crate::text::TextStyled;
+use crate::word::HintLabel;
 use gpui::prelude::*;
-use gpui::{div, px, rgb, rgba, ElementId, Rgba, SharedString};
+use gpui::{div, px, rgb, rgba, ElementId, SharedString};
 use qol_theme::TextStyle;
 
 use crate::busy::Busy;
@@ -43,8 +44,8 @@ pub use display_layout_tile::{
 pub use feature::SettingsFeature;
 pub use feedback::SettingsFeedback;
 pub use finder::{
-    settings_finder_empty, settings_search_mark, settings_signal_bars, FinderPickEnd,
-    SettingsFinderLead, SettingsFinderPick, FINDER_MARK_SMALL,
+    settings_finder_empty, settings_finder_unmatched, settings_search_mark, settings_signal_bars,
+    FinderPickEnd, SettingsFinderLead, SettingsFinderPick, FINDER_MARK_SMALL,
 };
 pub use group_header::SettingsGroupHeader;
 pub use hint_bar::{hint_tone_color, HintTone, SettingsHint, SettingsHintBar};
@@ -58,9 +59,9 @@ pub use placement_preview::{
 pub(super) use qr_code::{qr_block, qr_code_display, qr_heights, QrBlock};
 pub use question::{QuestionKey, SettingsAnswer, SettingsQuestion};
 pub use row::{settings_row_shade, SettingsRow};
-pub use text_field::SettingsTextField;
+pub use text_field::{SettingsFilterField, SettingsTextField};
 pub use tile::{
-    choose_hints, choose_step, settings_tile_rows, tile_arts, tile_grid_gap, tile_layout,
+    settings_tile_rows, tile_arts, tile_grid_gap, tile_layout, ChooseKey, ChooseMoment,
     SettingsTick, SettingsTile, TileArt, TileLayout, TILE_HEIGHT,
 };
 pub use toggle::SettingsToggle;
@@ -101,36 +102,11 @@ impl RowGround {
             Self::Band => kit.grounds.band,
         }
     }
-
-    pub fn hover(self, kit: Kit) -> Option<Ground> {
-        match self {
-            Self::Pane => None,
-            Self::Band => Some(kit.grounds.band_hover),
-        }
-    }
-}
-
-fn ground_text<E: InteractiveElement + Styled>(element: E, rest: Rgba, hover: Option<Rgba>) -> E {
-    let element = element.text_color(rest);
-    match hover {
-        Some(color) => {
-            element.group_hover(SETTINGS_ROW_GROUP, move |style| style.text_color(color))
-        }
-        None => element,
-    }
 }
 
 pub fn settings_selected_text(text: gpui::Div, kit: Kit) -> gpui::Div {
     let (bg, ink) = kit.grounds.selected_text(kit.grounds.pane);
     text.bg(rgb(bg)).text_color(rgb(ink))
-}
-
-fn ground_bg<E: InteractiveElement + Styled>(element: E, rest: Rgba, hover: Option<Rgba>) -> E {
-    let element = element.bg(rest);
-    match hover {
-        Some(color) => element.group_hover(SETTINGS_ROW_GROUP, move |style| style.bg(color)),
-        None => element,
-    }
 }
 
 const MASTHEAD_RULE_HEIGHT: f32 = 1.0;
@@ -153,12 +129,30 @@ pub fn paint_settings_selection<E: Styled>(row: E, kit: Kit) -> E {
         .bg(rgb(kit.grounds.band.bg))
 }
 
-pub fn paint_rail_selection<E: Styled>(row: E, kit: Kit, focused: bool) -> E {
-    row.bg(rgb(if focused {
+pub fn settings_row_pointable<E: InteractiveElement + Styled>(row: E, kit: Kit) -> E {
+    kit.pressable(settings_row_lit(row, kit))
+}
+
+pub fn settings_row_lit<E: InteractiveElement + Styled>(row: E, kit: Kit) -> E {
+    kit.lit(row.group(SETTINGS_ROW_GROUP))
+}
+
+pub fn settings_rail_item<E: InteractiveElement + Styled>(
+    item: E,
+    chosen: bool,
+    focused: bool,
+    kit: Kit,
+) -> E {
+    let item = kit.pointable(item);
+    if !chosen {
+        return item;
+    }
+    let fill = if focused {
         kit.grounds.band.bg
     } else {
         qol_theme::band_rest_fill(kit.palette)
-    }))
+    };
+    item.bg(rgb(fill))
 }
 
 fn paint_settings_attention<E: Styled + ParentElement>(row: E, kit: Kit) -> E {
@@ -207,15 +201,14 @@ pub fn settings_list_subheader(text: impl Into<SharedString>, kit: Kit) -> gpui:
 
 pub fn settings_description(text: impl Into<SharedString>, row: RowGround, kit: Kit) -> gpui::Div {
     let ground = row.rest(kit);
-    let (rest, hover) = match row {
-        RowGround::Pane => (ground.faint, None),
-        RowGround::Band => (ground.soft, row.hover(kit).map(|hover| hover.soft)),
+    let ink = match row {
+        RowGround::Pane => ground.faint,
+        RowGround::Band => ground.soft,
     };
-    ground_text(
-        div().text(TextStyle::Detail).child(text.into()),
-        rgb(rest),
-        hover.map(rgb),
-    )
+    div()
+        .text(TextStyle::Detail)
+        .child(text.into())
+        .text_color(rgb(ink))
 }
 
 /// The header line of a block row (a list or an entry array drawn as a card):
@@ -253,19 +246,16 @@ pub fn settings_value_group() -> gpui::Div {
 
 pub fn settings_mono_label(text: impl Into<SharedString>, row: RowGround, kit: Kit) -> gpui::Div {
     let ground = row.rest(kit);
-    let (rest, hover) = match row {
-        RowGround::Pane => (ground.soft, None),
-        RowGround::Band => (ground.ink, row.hover(kit).map(|hover| hover.ink)),
+    let ink = match row {
+        RowGround::Pane => ground.soft,
+        RowGround::Band => ground.ink,
     };
-    ground_text(
-        div()
-            .flex_1()
-            .min_w_0()
-            .text(TextStyle::Code)
-            .child(text.into()),
-        rgb(rest),
-        hover.map(rgb),
-    )
+    div()
+        .flex_1()
+        .min_w_0()
+        .text(TextStyle::Code)
+        .child(text.into())
+        .text_color(rgb(ink))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -285,22 +275,15 @@ pub fn settings_value_text(
 ) -> gpui::Div {
     let value = kit.value(text);
     let ground = row.rest(kit);
-    let hover = row.hover(kit);
     match tone {
-        SettingsValueTone::Normal => {
-            let (rest, hover) = match row {
-                RowGround::Pane => (ground.soft, None),
-                RowGround::Band => (ground.ink, hover.map(|hover| hover.ink)),
-            };
-            ground_text(value, rgb(rest), hover.map(rgb))
-        }
-        SettingsValueTone::Muted => {
-            let (rest, hover) = match row {
-                RowGround::Pane => (ground.faint, None),
-                RowGround::Band => (ground.soft, hover.map(|hover| hover.soft)),
-            };
-            ground_text(value, rgb(rest), hover.map(rgb))
-        }
+        SettingsValueTone::Normal => value.text_color(rgb(match row {
+            RowGround::Pane => ground.soft,
+            RowGround::Band => ground.ink,
+        })),
+        SettingsValueTone::Muted => value.text_color(rgb(match row {
+            RowGround::Pane => ground.faint,
+            RowGround::Band => ground.soft,
+        })),
         SettingsValueTone::Attention => value.text_color(rgb(kit.palette.warning_ink)),
         SettingsValueTone::Danger => value.text_color(rgb(kit.palette.danger)),
         SettingsValueTone::Success => value.text_color(rgb(kit.palette.success)),
@@ -311,7 +294,7 @@ const ACTION_MARK_SIZE: f32 = 14.0;
 
 pub fn settings_action_word(
     id: impl Into<ElementId>,
-    verb: impl Into<SharedString>,
+    verb: impl Into<HintLabel>,
     busy: bool,
     row: RowGround,
     kit: Kit,
@@ -325,7 +308,12 @@ pub fn settings_action_word(
         .when(busy, |end| {
             end.child(action_mark_frame().child(settings_action_spinner(id, kit).size(px(12.))))
         })
-        .child(settings_tag(verb, SettingsValueTone::Normal, row, kit))
+        .child(settings_tag(
+            verb.into(),
+            SettingsValueTone::Normal,
+            row,
+            kit,
+        ))
 }
 
 fn action_mark_frame() -> gpui::Div {
@@ -535,46 +523,6 @@ pub fn settings_band_bar(height: f32, kit: Kit) -> gpui::Div {
         .bg(rgb(kit.grounds.rail.bg))
 }
 
-pub fn settings_filter_field(filter: &str, height: f32, open: bool, kit: Kit) -> gpui::Div {
-    let pane = kit.grounds.pane;
-    let empty = filter.is_empty();
-    let text = if empty {
-        "Filter settings".to_string()
-    } else {
-        filter.to_string()
-    };
-    let field = div()
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(qol_theme::SPACE_INSET))
-        .h(px(height))
-        .px(px(qol_theme::SPACE_PAD))
-        .rounded(px(qol_theme::RADIUS_WELL))
-        .bg(rgba(kit.washes.fill_resting.packed()))
-        .border(px(qol_theme::LINE))
-        .border_color(rgba(kit.washes.hairline.packed()))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text(TextStyle::Code)
-                .text_color(rgb(if empty { pane.faint } else { pane.ink }))
-                .child(text),
-        );
-    if open {
-        return field.bg(rgb(pane.bg)).border_color(rgb(pane.mark)).child(
-            div()
-                .flex_none()
-                .w(px(qol_theme::FOCUS_RING_EDGE))
-                .h(px(qol_theme::SPACE_PAD))
-                .bg(rgb(pane.mark)),
-        );
-    }
-    field.child(kit.chip(crate::kit::Chip::Key(crate::key::Key::symbol('/')), pane))
-}
-
 pub fn settings_filter_overlay(kit: Kit) -> gpui::Div {
     div()
         .absolute()
@@ -640,16 +588,12 @@ pub fn rail_item_label(label: impl Into<SharedString>, active: bool, kit: Kit) -
         .child(label.into())
 }
 
-pub fn settings_message(text: impl Into<SharedString>, danger: bool, kit: Kit) -> gpui::Div {
-    if danger {
-        settings_message_frame(kit.palette.danger).child(kit.notice(
-            crate::kit::NoticeTone::Invalid,
-            text,
-            None,
-        ))
-    } else {
-        kit.empty(text, None)
-    }
+pub fn settings_failure(text: impl Into<SharedString>, kit: Kit) -> gpui::Div {
+    settings_message_frame(kit.palette.danger).child(kit.notice(
+        crate::kit::NoticeTone::Invalid,
+        text,
+        None,
+    ))
 }
 
 fn settings_message_frame(color: u32) -> gpui::Div {
@@ -688,7 +632,7 @@ pub fn settings_connection_spinner(
     Busy::ring(id, rgb(kit.connection_hue(level)))
 }
 
-/// Busy recipe sharing the settings_message frame for in-progress work.
+/// Busy recipe sharing the settings_failure frame for in-progress work.
 pub fn settings_busy_message(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,

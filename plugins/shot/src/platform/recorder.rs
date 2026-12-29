@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Result};
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::{send_failure, send_notification};
+use qol_runtime::could_not;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -71,7 +72,7 @@ pub fn await_capture_file(session: &CaptureSession, capture_file: &Path) -> Opti
             "SHOT_RECORD_FINALIZE",
             "stage=failed reason=empty-capture removed=true"
         );
-        send_notification("Recording failed", "No video frames were produced");
+        send_failure(&could_not("save the recording").because("No picture was recorded"));
         return None;
     }
     send_notification(

@@ -10,7 +10,7 @@ use crate::{
     LineLayoutIndex, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent,
     MouseMoveEvent, MouseUpEvent, Path, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
     PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, PromptButton, PromptLevel, Quad,
-    Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
+    Relight, Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
     SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow,
     SharedString, Size, StrikethroughStyle, Style, SubscriberSet, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task, TextStyle, TextStyleRefinement,
@@ -901,6 +901,7 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    relight: Option<Relight>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
@@ -1345,6 +1346,7 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
+            relight: None,
             requested_autoscroll: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -2596,6 +2598,28 @@ impl Window {
         result
     }
 
+    pub(crate) fn with_relight<R>(
+        &mut self,
+        relight: Option<Relight>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let Some(relight) = relight else {
+            return f(self);
+        };
+
+        let previous = self.relight.replace(relight);
+        let result = f(self);
+        self.relight = previous;
+        result
+    }
+
+    #[allow(missing_docs)]
+    pub fn relit(&self, color: Hsla) -> Hsla {
+        self.relight
+            .as_ref()
+            .map_or(color, |relight| relight.of(color))
+    }
+
     /// Perform prepaint on child elements in a "retryable" manner, so that any side effects
     /// of prepaints can be discarded before prepainting again. This is used to support autoscroll
     /// where we need to prepaint children to detect the autoscroll bounds, then adjust the
@@ -3012,7 +3036,8 @@ impl Window {
         let content_mask = self.content_mask();
         let opacity = self.element_opacity();
         path.content_mask = content_mask;
-        let color: Background = color.into();
+        let mut color: Background = color.into();
+        color.solid = self.relit(color.solid);
         path.color = color.opacity(opacity);
         self.next_frame
             .scene
@@ -3048,7 +3073,9 @@ impl Window {
             pad: 0,
             bounds: bounds.scale(scale_factor),
             content_mask: content_mask.scale(scale_factor),
-            color: style.color.unwrap_or_default().opacity(element_opacity),
+            color: self
+                .relit(style.color.unwrap_or_default())
+                .opacity(element_opacity),
             thickness: style.thickness.scale(scale_factor),
             wavy: if style.wavy { 1 } else { 0 },
         });
@@ -3080,7 +3107,9 @@ impl Window {
             bounds: bounds.scale(scale_factor),
             content_mask: content_mask.scale(scale_factor),
             thickness: style.thickness.scale(scale_factor),
-            color: style.color.unwrap_or_default().opacity(opacity),
+            color: self
+                .relit(style.color.unwrap_or_default())
+                .opacity(opacity),
             wavy: 0,
         });
     }
@@ -3139,7 +3168,7 @@ impl Window {
                 pad: 0,
                 bounds,
                 content_mask,
-                color: color.opacity(element_opacity),
+                color: self.relit(color).opacity(element_opacity),
                 tile,
                 transformation: TransformationMatrix::unit(),
             });
@@ -3262,7 +3291,7 @@ impl Window {
                 .map_origin(|origin| origin.round())
                 .map_size(|size| size.ceil()),
             content_mask,
-            color: color.opacity(element_opacity),
+            color: self.relit(color).opacity(element_opacity),
             tile,
             transformation,
         });

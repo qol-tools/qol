@@ -8,6 +8,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use qol_runtime::Refusal;
 use wait_timeout::ChildExt;
 
 use crate::core::guards::{
@@ -290,7 +291,7 @@ impl Platform {
                 "apt preflight failed: {}",
                 sanitize_stderr(&simulation.stderr, STDERR_CAP)
             );
-            anyhow::bail!(PREFLIGHT_FAILED);
+            anyhow::bail!(Refusal::new(PREFLIGHT_FAILED));
         }
         ensure_apt_removes_only_target(&simulation.stdout, package.id())?;
 
@@ -321,7 +322,7 @@ impl Platform {
         };
         if flatpak_id(app).as_deref() != Some(package.id()) {
             log::warn!("Flatpak ownership changed for {}", app.path.display());
-            anyhow::bail!(OWNERSHIP_CHANGED)
+            anyhow::bail!(Refusal::new(OWNERSHIP_CHANGED))
         }
         let info = run_command(
             flatpak,
@@ -333,7 +334,9 @@ impl Platform {
                 "cannot confirm Flatpak ownership: {}",
                 sanitize_stderr(&info.stderr, STDERR_CAP)
             );
-            anyhow::bail!("Could not confirm this app is still installed.")
+            anyhow::bail!(Refusal::new(
+                "qol cannot tell whether it is still installed"
+            ))
         }
         log::debug!(
             "[{PLUGIN_ID}] package-remove manager=flatpak id={} scope={scope}",
@@ -527,7 +530,7 @@ impl AppPlatform for Platform {
             PackageManager::Apt => self.uninstall_apt(app, package),
             PackageManager::Flatpak => self.uninstall_flatpak(app, package),
             PackageManager::Homebrew | PackageManager::Windows | PackageManager::MicrosoftStore => {
-                anyhow::bail!("This app cannot be uninstalled here.")
+                anyhow::bail!(Refusal::new("Use your software manager to remove it"))
             }
         }
     }
@@ -593,7 +596,7 @@ fn ensure_success(manager: &str, output: Output) -> Result<()> {
             "{manager} uninstall failed: {}",
             sanitize_stderr(&output.stderr, STDERR_CAP)
         );
-        anyhow::bail!("The app could not be uninstalled.")
+        anyhow::bail!("{manager} did not uninstall the app")
     }
 }
 
@@ -678,7 +681,7 @@ fn ensure_dpkg_owns_launcher(dpkg_query: &Path, launcher: &Path, package: &str) 
         return Ok(());
     }
     log::warn!("dpkg ownership changed for {}", launcher.display());
-    anyhow::bail!(OWNERSHIP_CHANGED)
+    anyhow::bail!(Refusal::new(OWNERSHIP_CHANGED))
 }
 
 fn ensure_apt_package_is_removable(dpkg_query: &Path, package: &str) -> Result<()> {
@@ -697,7 +700,7 @@ fn ensure_apt_package_is_removable(dpkg_query: &Path, package: &str) -> Result<(
             "cannot inspect apt package {package}: {}",
             sanitize_stderr(&output.stderr, STDERR_CAP)
         );
-        anyhow::bail!("Could not check {package}. Try again.");
+        anyhow::bail!(Refusal::new(format!("Could not check {package}")));
     }
     let text = String::from_utf8_lossy(&output.stdout);
     let mut fields = text.trim().split('\t');
@@ -705,11 +708,11 @@ fn ensure_apt_package_is_removable(dpkg_query: &Path, package: &str) -> Result<(
     let essential = fields.next().unwrap_or_default();
     let priority = fields.next().unwrap_or_default();
     if !status.starts_with("ii") {
-        anyhow::bail!("{package} is no longer installed.")
+        anyhow::bail!(Refusal::new(format!("{package} is no longer installed")))
     }
     if essential == "yes" || matches!(priority, "required" | "important") {
         log::warn!("refusing to remove protected apt package {package} ({priority})");
-        anyhow::bail!("{package} is part of the system and cannot be removed.")
+        anyhow::bail!(Refusal::new(format!("{package} is part of the system")))
     }
     Ok(())
 }
@@ -734,12 +737,12 @@ fn ensure_apt_removes_only_target(raw: &[u8], target: &str) -> Result<()> {
     }
     if removals.is_empty() {
         log::warn!("apt preflight did not plan removal of {target}");
-        anyhow::bail!(PREFLIGHT_FAILED)
+        anyhow::bail!(Refusal::new(PREFLIGHT_FAILED))
     }
-    anyhow::bail!(
-        "Removing this app would also remove {}. Use your software manager to review it.",
+    anyhow::bail!(Refusal::new(format!(
+        "Removing this app would also remove {}. Use your software manager to review it",
         removals.into_iter().collect::<Vec<_>>().join(", ")
-    )
+    )))
 }
 
 fn package_base(package: &str) -> &str {

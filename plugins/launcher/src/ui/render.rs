@@ -15,11 +15,12 @@ use super::about::{self, About};
 use super::details::Want;
 use super::feedback::{self, Copied, Cue, Feedback, Placed};
 use super::files::{self, FileCard, Panel};
+use super::keys::FlowMoment;
 use super::layout::{
     content_width, header_window_height, list_gap, rows_that_fit, window_height_for,
     window_height_for_detail, window_height_for_preview, window_height_for_trail,
     window_height_with_panel, APP_CARD_MIN, APP_GAP, FILES_PANEL_MIN, FILE_CARD_MAX, FILE_INSET,
-    FLOW_ROW_HEIGHT, HEADER_HEIGHT, LIST_PAD_Y, PANEL_GAP, WINDOW_WIDTH,
+    FLOW_ROW_HEIGHT, HEADER_HEIGHT, LIST_PAD_Y, PANEL_GAP, UNMATCHED_HEIGHT, WINDOW_WIDTH,
 };
 use super::sizing;
 use super::state::PanelItem;
@@ -174,6 +175,10 @@ impl Render for LauncherView {
             self.store.result_count()
         };
         self.state.sync_result_window(result_count);
+        let unmatched = self
+            .state
+            .unmatched(result_count, self.store.searchable(self.state.mode))
+            .map(str::to_owned);
         let trail_focus = self.state.flow_trail_focus();
         let visible_range = self.state.scroll_list.visible_range(result_count);
         let visible = visible_range.len();
@@ -242,7 +247,7 @@ impl Render for LauncherView {
                         })
                         .map_or(qol_gpui::trail::motion::ROW_H, |_| view::CARD_HEIGHT),
                 )
-            } else if flow_verdict == FlowVerdict::NoMemory {
+            } else if unmatched.is_some() {
                 window_height_for(1, FLOW_ROW_HEIGHT)
             } else {
                 window_height_for(0, FLOW_ROW_HEIGHT)
@@ -250,13 +255,13 @@ impl Render for LauncherView {
         } else if let Some((_, height)) = sized {
             height
         } else {
-            self.transitions.value(
-                WINDOW_KEY,
-                Prop::Height,
-                window_height_with_panel(&row_heights, list_gap(self.state.mode), panel_height),
-                Motion::SETTLE,
-                now,
-            )
+            let settled = if unmatched.is_some() {
+                header_window_height() + UNMATCHED_HEIGHT
+            } else {
+                window_height_with_panel(&row_heights, list_gap(self.state.mode), panel_height)
+            };
+            self.transitions
+                .value(WINDOW_KEY, Prop::Height, settled, Motion::SETTLE, now)
         };
         if flow_active {
             self.transitions.retain(|key| key != WINDOW_KEY);
@@ -339,6 +344,10 @@ impl Render for LauncherView {
             .flow
             .as_ref()
             .is_some_and(|session| session.pending);
+        if detail_ready {
+            self.follow_detail_overflow(window, cx);
+        }
+        let flow_now = FlowMoment::of(&self.state, result_count).filter(|_| !flow_preview);
         let menu = self.menu_kind.map(|_| self.menu_overlay(cx));
         let launcher =
             kit.window()
@@ -450,29 +459,28 @@ impl Render for LauncherView {
                         ))
                     }
                 })
-                .when(
-                    flow_active
-                        && !flow_preview
-                        && result_count == 0
-                        && flow_verdict == FlowVerdict::NoMemory,
-                    |root| {
-                        root.child(
-                            div()
-                                .id("launcher-results")
-                                .h(px(results_height))
-                                .w_full()
-                                .overflow_hidden()
-                                .bg(view::bg_color())
-                                .child(view::flow_empty_state(&kit)),
-                        )
-                    },
-                )
-                .when(flow_active && !flow_preview, |root| {
-                    root.child(if detail_ready {
-                        view::hint_bar_detail()
-                    } else {
-                        view::hint_bar_flow(flow_entry.as_ref().expect("active flow has an entry"))
-                    })
+                .when_some(unmatched.filter(|_| !flow_preview), |root, typed| {
+                    root.child(
+                        div()
+                            .id("launcher-results")
+                            .h(px(results_height))
+                            .w_full()
+                            .overflow_hidden()
+                            .bg(view::bg_color())
+                            .child(
+                                div()
+                                    .h(px(sized.map_or(UNMATCHED_HEIGHT, |_| results_height)))
+                                    .w_full()
+                                    .child(kit.nothing_matches(&typed)),
+                            ),
+                    )
+                })
+                .when_some(flow_now, |root, now| {
+                    let title = flow_entry
+                        .as_ref()
+                        .filter(|_| !detail_ready)
+                        .map(|entry| entry.title.clone().into());
+                    root.child(view::hint_bar_flow(&now, title, width))
                 })
                 .when_some(menu, |root, menu| root.child(menu))
                 .when(!flow_active, |root| root.child(self.sizing.zones()));
@@ -541,6 +549,19 @@ struct Look<'a> {
 }
 
 impl LauncherView {
+    fn follow_detail_overflow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.detail_overflows = self.detail_overflows();
+        cx.on_next_frame(window, |this, _, cx| {
+            if this.detail_overflows() != this.state.detail_overflows {
+                cx.notify();
+            }
+        });
+    }
+
+    fn detail_overflows(&self) -> bool {
+        qol_gpui::scroll_list::overflows(&self.detail_scroll)
+    }
+
     fn step_trail(
         &mut self,
         event: &ScrollWheelEvent,
@@ -963,6 +984,7 @@ impl LauncherView {
                     summary,
                     art,
                     chosen: look.chosen,
+                    clickable: look.index.is_some(),
                     lit: look.lit,
                     cue: look.cue,
                     size,
@@ -974,10 +996,10 @@ impl LauncherView {
         let Some(index) = look.index else {
             return (card, height);
         };
-        let card = div()
+        let card = qol_gpui::kit::kit()
+            .pressable(div())
             .id(("launcher-card", index))
             .size_full()
-            .cursor_pointer()
             .on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
                 this.state.scroll_list.selected = index;
                 this.state.list_focused = true;

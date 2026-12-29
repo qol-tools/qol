@@ -131,7 +131,7 @@ detached = true
 query = "presets"
 row_label = "{name}"
 row_subtitle = "{detail}"
-empty_message = "No presets saved."
+empty_message = "No presets saved"
 card_description = "looks a hotkey switches to."
 
 [[field.presets.row_controls]]

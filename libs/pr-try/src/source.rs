@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use qol_conventions::pr_try::{short_sha, ListedBuild};
 use std::path::Path;
 
@@ -57,12 +57,12 @@ pub trait Source {
 
 pub(crate) fn trusted(pull: PullRequest, repo: &str, number: u64) -> Result<PullRequest> {
     if pull.from_fork {
-        bail!(
+        refuse!(
             "pull request #{number} comes from a fork, so its build is code from outside {repo}; only branches of {repo} are tried"
         );
     }
     if pull.head_sha.is_empty() {
-        bail!("pull request #{number} has no head commit");
+        refuse!("pull request #{number} has no head commit");
     }
     Ok(pull)
 }
@@ -85,7 +85,7 @@ fn latest_run(
         .filter(|run| run.head_branch == branch)
         .collect();
     if runs.is_empty() {
-        bail!("no live test run of {branch} exists for {head} yet");
+        refuse!("no live test run of {branch} exists for {head} yet");
     }
     let mut usable = None;
     for (index, run) in runs.iter().enumerate() {
@@ -99,19 +99,19 @@ fn latest_run(
     }
     let newest = runs.swap_remove(0);
     if newest.status == COMPLETED && newest.conclusion == SUCCESS {
-        bail!(
+        refuse!(
             "the live test run for {head} built nothing for this machine: `{BUILD_JOB}` did not run, since no changed file is on .github/live-test-paths: {}",
             newest.url
         );
     }
     if newest.status != COMPLETED {
-        bail!(
+        refuse!(
             "the live test run for {head} is still {}; try again when `{BUILD_JOB}` finishes: {}",
             newest.status,
             newest.url
         );
     }
-    bail!(
+    refuse!(
         "the live test run for {head} ended {} before this machine's build finished: {}",
         newest.conclusion,
         newest.url

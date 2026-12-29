@@ -1,9 +1,12 @@
+use super::keys::{
+    file_stroke, flow_stroke, FileCommand, FileMoment, FlowCommand, FlowMoment, FILE_KEYS,
+    FLOW_KEYS,
+};
 use super::state::{EdgeHit, LauncherState, NavDirection, PanelItem};
 use crate::discovery::search::SearchMode;
-use gpui::Modifiers;
-use qol_gpui::text_edit;
-#[cfg(test)]
-use qol_gpui::text_edit::Span;
+use gpui::Keystroke;
+use qol_gpui::list_keys::ListStep;
+use qol_gpui::text_edit::{apply_edit_key, Clipboard, EditKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputEffect {
@@ -33,37 +36,37 @@ pub enum InputEffect {
 impl LauncherState {
     pub fn apply_key(
         &mut self,
-        key: &str,
-        modifiers: &Modifiers,
+        keystroke: &Keystroke,
+        clipboard: &dyn Clipboard,
         result_count: usize,
     ) -> InputEffect {
-        if self.flow_preview() {
-            return self.apply_preview_key(key, modifiers, result_count);
+        if let Some(now) = FlowMoment::of(self, result_count) {
+            return self.apply_flow_key(keystroke, clipboard, &now);
         }
-        if self.flow.is_some() {
-            return self.apply_flow_key(key, modifiers, result_count);
-        }
+        let key = keystroke.key.as_str();
+        let modifiers = &keystroke.modifiers;
         let secondary = modifiers.secondary();
-        let control = modifiers.control;
         let shift = modifiers.shift;
         let alt = modifiers.alt;
-        let span = text_edit::span(modifiers);
         let boost = (secondary || alt) && !shift && (self.list_focused || self.query.is_empty());
         #[cfg(debug_assertions)]
         if matches!(key, "left" | "right") {
             log::debug!(
-                "key={key:?} secondary={secondary} control={control} shift={shift} alt={alt}"
+                "key={key:?} secondary={secondary} control={} shift={shift} alt={alt}",
+                modifiers.control
             );
         }
         let in_panel = self.mode == SearchMode::Files && self.list_focused;
+        let stroke = file_stroke(key, modifiers);
+        if let Some(command) = FILE_KEYS.action(&stroke, &FileMoment { choosing: in_panel }) {
+            return self.step_panel(command);
+        }
+        if let Some(step) = ListStep::beside_text(keystroke).filter(|_| !secondary) {
+            return self.step_results(step, result_count);
+        }
         match key {
-            "escape" | "esc" if self.query.is_empty() || !self.escape_clears_text => {
-                InputEffect::Dismiss
-            }
             "escape" | "esc" => {
-                self.query.clear();
-                self.clear_launch_error();
-                InputEffect::QueryChanged
+                self.step_back_from(InputEffect::QueryChanged, InputEffect::Dismiss)
             }
             "up" if secondary => InputEffect::Tune {
                 narrower: true,
@@ -73,61 +76,12 @@ impl LauncherState {
                 narrower: false,
                 changed: self.increase_fuzziness(),
             },
-            "tab" if in_panel => {
-                self.panel = self.panel.step(shift);
-                InputEffect::Navigate
-            }
             "tab" => {
                 self.cycle_mode(shift);
                 InputEffect::QueryChanged
             }
             "left" if boost => InputEffect::BoostDown,
             "right" if boost => InputEffect::BoostUp,
-            "left" => {
-                self.list_focused = false;
-                self.query.move_left(shift, span);
-                InputEffect::Navigate
-            }
-            "right" => {
-                self.list_focused = false;
-                self.query.move_right(shift, span);
-                InputEffect::Navigate
-            }
-            "home" => {
-                self.list_focused = false;
-                self.query.move_home(shift);
-                InputEffect::Navigate
-            }
-            "end" => {
-                self.list_focused = false;
-                self.query.move_end(shift);
-                InputEffect::Navigate
-            }
-            "up" if !secondary => {
-                if self.is_phantom_reversal(NavDirection::Up) {
-                    return InputEffect::Ignore;
-                }
-                if self.list_focused && self.scroll_list.selected == 0 {
-                    self.list_focused = false;
-                    return InputEffect::Navigate;
-                }
-                self.move_up();
-                InputEffect::Navigate
-            }
-            "down" if !secondary => {
-                if self.is_phantom_reversal(NavDirection::Down) {
-                    return InputEffect::Ignore;
-                }
-                if !self.list_focused {
-                    if result_count > 0 {
-                        self.list_focused = true;
-                        self.register_nav(NavDirection::Down);
-                    }
-                    return InputEffect::Navigate;
-                }
-                self.move_down(result_count);
-                InputEffect::Navigate
-            }
             "enter" if shift && !secondary && !alt => InputEffect::OpenFolder,
             "enter" if in_panel && !secondary && !alt => match self.panel {
                 PanelItem::Open => InputEffect::Launch,
@@ -136,182 +90,157 @@ impl LauncherState {
                 PanelItem::CopyName => InputEffect::CopyName,
             },
             "enter" => InputEffect::Launch,
-            "backspace" => {
-                if self.query.backspace(span) {
-                    self.clear_launch_error();
-                    InputEffect::QueryChanged
-                } else {
+            _ => match self.edit_query(keystroke, clipboard) {
+                EditKey::Changed => InputEffect::QueryChanged,
+                EditKey::Handled => {
+                    self.list_focused &= !moves_caret(keystroke);
                     InputEffect::Navigate
                 }
-            }
-            "delete" => {
-                if self.query.delete_forward(span) {
-                    self.clear_launch_error();
-                    InputEffect::QueryChanged
-                } else {
-                    InputEffect::Navigate
-                }
-            }
-            "a" if secondary => {
-                self.list_focused = false;
-                self.query.select_all();
-                InputEffect::Navigate
-            }
-            "space" if !secondary && !control => {
-                self.query.insert_char(' ');
-                self.clear_launch_error();
-                InputEffect::QueryChanged
-            }
-            _ => {
-                if secondary || control || alt {
-                    return InputEffect::Ignore;
-                }
-                let Some(ch) = key_to_input_char(key, shift) else {
-                    return InputEffect::Ignore;
-                };
-                self.query.insert_char(ch);
-                self.clear_launch_error();
-                InputEffect::QueryChanged
-            }
+                EditKey::Ignored => InputEffect::Ignore,
+            },
         }
     }
 
-    pub(in crate::ui) fn apply_flow_key(
-        &mut self,
-        key: &str,
-        modifiers: &Modifiers,
-        result_count: usize,
-    ) -> InputEffect {
-        if self.flow_detail_open() {
-            return match key {
-                "escape" | "esc" => InputEffect::FlowDetailClose,
-                "enter" => InputEffect::FlowActivate,
-                "up" => InputEffect::FlowDetailScrollUp,
-                "down" => InputEffect::FlowDetailScrollDown,
-                _ => InputEffect::Ignore,
-            };
-        }
-        let secondary = modifiers.secondary();
-        let control = modifiers.control;
-        let shift = modifiers.shift;
-        let alt = modifiers.alt;
-        let span = text_edit::span(modifiers);
-        if let Some(index) = self.keyed_row_action(key, modifiers, result_count) {
-            return InputEffect::FlowRowAction(index);
-        }
-        match key {
-            "escape" | "esc" => InputEffect::FlowExit,
-            "enter" => self.flow_enter_effect(),
-            "up" if !secondary => {
-                self.move_up();
-                InputEffect::Navigate
-            }
-            "down" if !secondary => {
-                self.move_down(result_count);
-                InputEffect::Navigate
-            }
-            "left" => {
-                self.query.move_left(shift, span);
-                InputEffect::Navigate
-            }
-            "right" => {
-                self.query.move_right(shift, span);
-                InputEffect::Navigate
-            }
-            "home" => {
-                self.query.move_home(shift);
-                InputEffect::Navigate
-            }
-            "end" => {
-                self.query.move_end(shift);
-                InputEffect::Navigate
-            }
-            "backspace" => {
-                if self.query.backspace(span) {
-                    self.clear_launch_error();
-                    InputEffect::FlowQueryChanged
-                } else {
-                    InputEffect::Navigate
-                }
-            }
-            "delete" => {
-                if self.query.delete_forward(span) {
-                    self.clear_launch_error();
-                    InputEffect::FlowQueryChanged
-                } else {
-                    InputEffect::Navigate
-                }
-            }
-            "x" if alt => InputEffect::FlowDislike,
-            "a" if secondary => {
-                self.query.select_all();
-                InputEffect::Navigate
-            }
-            "space" if !secondary && !control => {
-                self.query.insert_char(' ');
-                self.clear_launch_error();
-                InputEffect::FlowQueryChanged
-            }
-            _ => {
-                if secondary || control || alt {
-                    return InputEffect::Ignore;
-                }
-                let Some(ch) = key_to_input_char(key, shift) else {
-                    return InputEffect::Ignore;
-                };
-                self.query.insert_char(ch);
-                self.clear_launch_error();
-                InputEffect::FlowQueryChanged
-            }
-        }
-    }
-
-    pub fn apply_paste(&mut self, text: &str) -> InputEffect {
-        if !self.query.paste(text) {
+    fn step_results(&mut self, step: ListStep, result_count: usize) -> InputEffect {
+        if self.is_phantom_reversal(NavDirection::of(step)) {
             return InputEffect::Ignore;
         }
-        self.clear_launch_error();
-        if self.flow.is_some() {
-            InputEffect::FlowQueryChanged
-        } else {
-            InputEffect::QueryChanged
+        if self.list_focused && step.back() && self.scroll_list.selected == 0 {
+            self.list_focused = false;
+            return InputEffect::Navigate;
         }
+        if !self.list_focused && !step.back() {
+            self.enter_list(step, result_count);
+            return InputEffect::Navigate;
+        }
+        self.step_selection(step, result_count);
+        InputEffect::Navigate
     }
 
-    pub(in crate::ui) fn move_up(&mut self) {
-        if self.scroll_list.selected == 0 {
-            self.previous_selected = None;
-            self.register_nav(NavDirection::Up);
-            self.edge_hit = Some(EdgeHit::Top);
-            self.reveal_flow_selection();
-            return;
-        }
-
-        self.previous_selected = Some(self.scroll_list.selected);
-        self.scroll_list.move_up();
-        self.register_nav(NavDirection::Up);
-        self.edge_hit = None;
-        self.reveal_flow_selection();
-    }
-
-    pub(in crate::ui) fn move_down(&mut self, result_count: usize) {
+    fn enter_list(&mut self, step: ListStep, result_count: usize) {
         if result_count == 0 {
             return;
         }
-
-        let max = result_count.saturating_sub(1);
-        if self.scroll_list.selected >= max {
-            self.previous_selected = None;
-            self.register_nav(NavDirection::Down);
-            self.edge_hit = Some(EdgeHit::Bottom);
-            self.reveal_flow_selection();
+        self.list_focused = true;
+        if step.reach(false, true, true) {
+            self.step_selection(step, result_count);
             return;
         }
+        self.register_nav(NavDirection::of(step));
+        self.reveal_flow_selection();
+    }
 
-        self.previous_selected = Some(self.scroll_list.selected);
-        self.scroll_list.move_down(result_count);
-        self.register_nav(NavDirection::Down);
-        self.edge_hit = None;
+    fn edit_query(&mut self, keystroke: &Keystroke, clipboard: &dyn Clipboard) -> EditKey {
+        let outcome = apply_edit_key(&mut self.query, keystroke, clipboard);
+        if outcome == EditKey::Changed {
+            self.clear_launch_error();
+        }
+        outcome
+    }
+
+    fn apply_flow_key(
+        &mut self,
+        keystroke: &Keystroke,
+        clipboard: &dyn Clipboard,
+        now: &FlowMoment,
+    ) -> InputEffect {
+        let key = keystroke.key.as_str();
+        let modifiers = &keystroke.modifiers;
+        let row_action = now
+            .lists()
+            .then(|| self.keyed_row_action(key, modifiers, now.rows))
+            .flatten();
+        if let Some(index) = row_action {
+            return InputEffect::FlowRowAction(index);
+        }
+        let stroke = flow_stroke(keystroke, now);
+        if let Some(command) = FLOW_KEYS.action(&stroke, now) {
+            return self.run_flow(command, keystroke, now);
+        }
+        if !now.lists() {
+            return InputEffect::Ignore;
+        }
+        if key == "x" && modifiers.alt {
+            return InputEffect::FlowDislike;
+        }
+        match self.edit_query(keystroke, clipboard) {
+            EditKey::Changed => {
+                self.list_focused = false;
+                InputEffect::FlowQueryChanged
+            }
+            EditKey::Handled => InputEffect::Navigate,
+            EditKey::Ignored => InputEffect::Ignore,
+        }
+    }
+
+    fn run_flow(
+        &mut self,
+        command: FlowCommand,
+        keystroke: &Keystroke,
+        now: &FlowMoment,
+    ) -> InputEffect {
+        match command {
+            FlowCommand::Enter => self.flow_enter_effect(),
+            FlowCommand::Activate => InputEffect::FlowActivate,
+            FlowCommand::OpenSheet | FlowCommand::CloseSheet => InputEffect::FlowSheet,
+            FlowCommand::Down | FlowCommand::Up => {
+                if let Some(step) = ListStep::of(keystroke) {
+                    self.step_flow(step, now);
+                }
+                InputEffect::Navigate
+            }
+            FlowCommand::ScrollDown => InputEffect::FlowDetailScrollDown,
+            FlowCommand::ScrollUp => InputEffect::FlowDetailScrollUp,
+            FlowCommand::CloseDetail => InputEffect::FlowDetailClose,
+            FlowCommand::Exit => {
+                self.step_back_from(InputEffect::FlowQueryChanged, InputEffect::FlowExit)
+            }
+        }
+    }
+
+    fn step_back_from(&mut self, cleared: InputEffect, left: InputEffect) -> InputEffect {
+        if !self.escape_clears_text || !self.query.step_back() {
+            return left;
+        }
+        self.list_focused = false;
+        self.clear_launch_error();
+        cleared
+    }
+
+    fn step_flow(&mut self, step: ListStep, now: &FlowMoment) {
+        if step.back() && now.leaves_list() {
+            self.list_focused = false;
+            return;
+        }
+        if !step.back() && now.enters_list() {
+            self.enter_list(step, now.rows);
+            return;
+        }
+        self.step_selection(step, now.rows);
+    }
+
+    fn step_panel(&mut self, command: FileCommand) -> InputEffect {
+        self.panel = match command {
+            FileCommand::NextChoice => self.panel.step(false),
+            FileCommand::PreviousChoice => self.panel.step(true),
+        };
+        InputEffect::Navigate
+    }
+
+    pub(in crate::ui) fn step_selection(&mut self, step: ListStep, result_count: usize) {
+        if result_count == 0 {
+            return;
+        }
+        let from = self.scroll_list.selected;
+        self.scroll_list.step(step, result_count);
+        let moved = self.scroll_list.selected != from;
+        self.previous_selected = moved.then_some(from);
+        self.edge_hit = (!moved).then_some(if step.back() {
+            EdgeHit::Top
+        } else {
+            EdgeHit::Bottom
+        });
+        self.register_nav(NavDirection::of(step));
         self.reveal_flow_selection();
     }
 
@@ -322,15 +251,31 @@ impl LauncherState {
     }
 }
 
-pub fn key_to_input_char(key: &str, shift: bool) -> Option<char> {
-    if key.chars().count() != 1 {
-        return None;
+fn moves_caret(keystroke: &Keystroke) -> bool {
+    match keystroke.key.as_str() {
+        "left" | "right" | "home" | "end" => true,
+        "a" => keystroke.modifiers.secondary(),
+        _ => false,
     }
-    let ch = key
-        .chars()
-        .next()
-        .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_' || *c == '.')?;
-    Some(if shift { ch.to_ascii_uppercase() } else { ch })
+}
+
+#[cfg(test)]
+impl LauncherState {
+    pub(in crate::ui) fn press_key(
+        &mut self,
+        key: &str,
+        modifiers: &gpui::Modifiers,
+        result_count: usize,
+    ) -> InputEffect {
+        let keystroke = Keystroke {
+            modifiers: *modifiers,
+            key: key.to_string(),
+            key_char: None,
+        }
+        .with_simulated_ime();
+        let clipboard = qol_gpui::text_edit::MemoryClipboard::default();
+        self.apply_key(&keystroke, &clipboard, result_count)
+    }
 }
 
 #[cfg(test)]
@@ -338,6 +283,8 @@ mod tests {
     use super::*;
     use crate::discovery::search::Fuzziness;
     use crate::flow::FlowEntry;
+    use gpui::Modifiers;
+    use qol_gpui::text_edit::{self, MemoryClipboard, Span};
 
     fn mods(secondary: bool, control: bool, shift: bool, alt: bool) -> Modifiers {
         let mut modifiers = if secondary {
@@ -366,20 +313,29 @@ mod tests {
             } else {
                 ch.to_string()
             };
-            state.apply_key(&key, &mods(false, false, false, false), 0);
+            state.press_key(&key, &mods(false, false, false, false), 0);
         }
         state
+    }
+
+    fn paste(state: &mut LauncherState, text: &str) -> InputEffect {
+        let keystroke = Keystroke {
+            modifiers: Modifiers::secondary_key(),
+            key: "v".to_string(),
+            key_char: None,
+        };
+        state.apply_key(&keystroke, &MemoryClipboard::holding(text), 0)
     }
 
     #[test]
     fn shift_enter_requests_containing_folder() {
         let mut state = LauncherState::new();
         assert_eq!(
-            state.apply_key("enter", &mods(false, false, true, false), 1),
+            state.press_key("enter", &mods(false, false, true, false), 1),
             InputEffect::OpenFolder
         );
         assert_eq!(
-            state.apply_key("enter", &Modifiers::none(), 1),
+            state.press_key("enter", &Modifiers::none(), 1),
             InputEffect::Launch
         );
     }
@@ -395,7 +351,7 @@ mod tests {
         ] {
             let mut state = typed(query);
             state.query.set_cursor(cursor);
-            let effect = state.apply_key("backspace", &word(), 0);
+            let effect = state.press_key("backspace", &word(), 0);
             assert_eq!(state.query.text(), expect_query, "{query:?} at {cursor}");
             assert_eq!(state.query.cursor(), expect_cursor, "{query:?} at {cursor}");
             let changed = query != expect_query;
@@ -413,7 +369,7 @@ mod tests {
         ] {
             let mut state = typed(query);
             state.query.set_cursor(cursor);
-            state.apply_key("delete", &word(), 0);
+            state.press_key("delete", &word(), 0);
             assert_eq!(state.query.text(), expect_query, "{query:?} at {cursor}");
             assert_eq!(state.query.cursor(), cursor);
         }
@@ -423,10 +379,10 @@ mod tests {
     fn word_backspace_deletes_a_word_in_flow_mode() {
         let mut state = LauncherState::new();
         state.enter_flow(flow_entry("qol memory"));
-        state.apply_key("m", &mods(false, false, false, false), 3);
-        state.apply_key("e", &mods(false, false, false, false), 3);
+        state.press_key("m", &mods(false, false, false, false), 3);
+        state.press_key("e", &mods(false, false, false, false), 3);
         assert_eq!(
-            state.apply_key("backspace", &word(), 3),
+            state.press_key("backspace", &word(), 3),
             InputEffect::FlowQueryChanged
         );
         assert!(state.query.is_empty());
@@ -435,17 +391,17 @@ mod tests {
     #[test]
     fn query_and_mode_changes_clear_launch_errors() {
         let mut state = LauncherState::new();
-        state.set_launch_error("failed".to_string());
+        state.set_launch_error(qol_runtime::could_not("open the file"));
 
         assert_eq!(
-            state.apply_key("x", &mods(false, false, false, false), 0),
+            state.press_key("x", &mods(false, false, false, false), 0),
             InputEffect::QueryChanged
         );
         assert!(state.launch_error.is_none());
 
-        state.set_launch_error("failed again".to_string());
+        state.set_launch_error(qol_runtime::could_not("open the file"));
         assert_eq!(
-            state.apply_key("tab", &mods(false, false, false, false), 0),
+            state.press_key("tab", &mods(false, false, false, false), 0),
             InputEffect::QueryChanged
         );
         assert!(state.launch_error.is_none());
@@ -456,27 +412,27 @@ mod tests {
         let plain = Modifiers::none();
         let shift = mods(false, false, true, false);
         let mut state = typed("re");
-        assert_eq!(state.apply_key("tab", &plain, 3), InputEffect::QueryChanged);
+        assert_eq!(state.press_key("tab", &plain, 3), InputEffect::QueryChanged);
         assert_eq!(state.mode, SearchMode::Files);
 
-        state.apply_key("down", &plain, 3);
+        state.press_key("down", &plain, 3);
         assert!(state.list_focused);
-        assert_eq!(state.apply_key("tab", &plain, 3), InputEffect::Navigate);
-        assert_eq!(state.apply_key("tab", &plain, 3), InputEffect::Navigate);
+        assert_eq!(state.press_key("tab", &plain, 3), InputEffect::Navigate);
+        assert_eq!(state.press_key("tab", &plain, 3), InputEffect::Navigate);
         assert_eq!(state.panel, PanelItem::CopyPath);
         assert_eq!(state.mode, SearchMode::Files);
-        assert_eq!(state.apply_key("tab", &shift, 3), InputEffect::Navigate);
+        assert_eq!(state.press_key("tab", &shift, 3), InputEffect::Navigate);
         assert_eq!(state.panel, PanelItem::OpenFolder);
-        assert_eq!(state.apply_key("tab", &plain, 3), InputEffect::Navigate);
+        assert_eq!(state.press_key("tab", &plain, 3), InputEffect::Navigate);
 
         state.last_nav_at = None;
-        state.apply_key("down", &plain, 3);
+        state.press_key("down", &plain, 3);
         assert_eq!(
             state.panel,
             PanelItem::CopyPath,
             "moving the chosen file keeps the panel choice"
         );
-        state.apply_key("x", &plain, 3);
+        state.press_key("x", &plain, 3);
         state.reset_results_position();
         assert_eq!(
             state.panel,
@@ -484,7 +440,7 @@ mod tests {
             "typing keeps the panel choice"
         );
         assert!(!state.list_focused);
-        assert_eq!(state.apply_key("tab", &plain, 3), InputEffect::QueryChanged);
+        assert_eq!(state.press_key("tab", &plain, 3), InputEffect::QueryChanged);
         assert_eq!(state.mode, SearchMode::Apps);
     }
 
@@ -501,10 +457,10 @@ mod tests {
             (PanelItem::CopyName, InputEffect::CopyName),
         ] {
             state.panel = item;
-            assert_eq!(state.apply_key("enter", &plain, 3), effect, "{item:?}");
+            assert_eq!(state.press_key("enter", &plain, 3), effect, "{item:?}");
         }
         state.list_focused = false;
-        assert_eq!(state.apply_key("enter", &plain, 3), InputEffect::Launch);
+        assert_eq!(state.press_key("enter", &plain, 3), InputEffect::Launch);
     }
 
     #[test]
@@ -512,11 +468,11 @@ mod tests {
         let plain = Modifiers::none();
         let mut state = typed("term");
         assert_eq!(
-            state.apply_key("escape", &plain, 3),
+            state.press_key("escape", &plain, 3),
             InputEffect::QueryChanged
         );
         assert!(state.query.is_empty());
-        assert_eq!(state.apply_key("escape", &plain, 3), InputEffect::Dismiss);
+        assert_eq!(state.press_key("escape", &plain, 3), InputEffect::Dismiss);
     }
 
     #[test]
@@ -524,7 +480,7 @@ mod tests {
         let mut state = typed("term");
         state.escape_clears_text = false;
         assert_eq!(
-            state.apply_key("escape", &Modifiers::none(), 3),
+            state.press_key("escape", &Modifiers::none(), 3),
             InputEffect::Dismiss
         );
     }
@@ -537,14 +493,14 @@ mod tests {
             ..word()
         };
         assert_eq!(
-            state.apply_key("left", &select_word, 0),
+            state.press_key("left", &select_word, 0),
             InputEffect::Navigate
         );
         assert_eq!(state.query.cursor(), 4);
         assert_eq!(state.query.selected_range(), Some((4, 10)));
-        state.apply_key("left", &select_word, 0);
+        state.press_key("left", &select_word, 0);
         assert_eq!(state.query.cursor(), 0);
-        state.apply_key("right", &select_word, 0);
+        state.press_key("right", &select_word, 0);
         assert_eq!(state.query.cursor(), 3);
         assert_eq!(state.query.selected_range(), Some((3, 10)));
     }
@@ -554,18 +510,18 @@ mod tests {
         let mut state = LauncherState::new();
         state.enter_flow(flow_entry("qol memory"));
         for key in ["a", "b", "space", "c"] {
-            state.apply_key(key, &mods(false, false, false, false), 3);
+            state.press_key(key, &mods(false, false, false, false), 3);
         }
         let select_word = Modifiers {
             shift: true,
             ..word()
         };
         assert_eq!(
-            state.apply_key("left", &select_word, 3),
+            state.press_key("left", &select_word, 3),
             InputEffect::Navigate
         );
         assert_eq!(state.query.cursor(), 3);
-        state.apply_key("left", &select_word, 3);
+        state.press_key("left", &select_word, 3);
         assert_eq!(state.query.cursor(), 0);
         assert_eq!(state.query.selected_range(), Some((0, 4)));
     }
@@ -580,13 +536,13 @@ mod tests {
             let mut state = typed("rank");
             state.list_focused = true;
             assert_eq!(
-                state.apply_key("right", &modifiers, 0),
+                state.press_key("right", &modifiers, 0),
                 InputEffect::BoostUp,
                 "{modifiers:?}"
             );
             assert_eq!(state.query.cursor(), 4, "{modifiers:?}");
             assert_eq!(
-                state.apply_key("left", &modifiers, 0),
+                state.press_key("left", &modifiers, 0),
                 InputEffect::BoostDown,
                 "{modifiers:?}"
             );
@@ -600,12 +556,12 @@ mod tests {
             let mut state = LauncherState::new();
             assert!(!state.list_focused);
             assert_eq!(
-                state.apply_key("right", &modifiers, 3),
+                state.press_key("right", &modifiers, 3),
                 InputEffect::BoostUp,
                 "{modifiers:?}"
             );
             assert_eq!(
-                state.apply_key("left", &modifiers, 3),
+                state.press_key("left", &modifiers, 3),
                 InputEffect::BoostDown,
                 "{modifiers:?}"
             );
@@ -615,9 +571,9 @@ mod tests {
     #[test]
     fn word_arrows_jump_words_while_the_search_box_has_focus() {
         let mut state = typed("qol memory");
-        assert_eq!(state.apply_key("left", &word(), 3), InputEffect::Navigate);
+        assert_eq!(state.press_key("left", &word(), 3), InputEffect::Navigate);
         assert_eq!(state.query.cursor(), 4);
-        assert_eq!(state.apply_key("right", &word(), 3), InputEffect::Navigate);
+        assert_eq!(state.press_key("right", &word(), 3), InputEffect::Navigate);
         assert_eq!(state.query.cursor(), 10);
     }
 
@@ -628,33 +584,33 @@ mod tests {
         let mut state = typed("rank");
         assert!(!state.list_focused);
 
-        state.apply_key("down", &plain, 3);
+        state.press_key("down", &plain, 3);
         assert!(state.list_focused);
         assert_eq!(
             state.scroll_list.selected, 0,
             "the first down enters the list on the first result"
         );
-        state.apply_key("down", &plain, 3);
+        state.press_key("down", &plain, 3);
         assert_eq!(state.scroll_list.selected, 1);
         assert_eq!(
-            state.apply_key("right", &secondary, 3),
+            state.press_key("right", &secondary, 3),
             InputEffect::BoostUp
         );
 
         state.last_nav_at = None;
-        state.apply_key("up", &plain, 3);
+        state.press_key("up", &plain, 3);
         assert!(state.list_focused, "row 1 to row 0 stays in the list");
         assert_eq!(state.scroll_list.selected, 0);
 
         state.last_nav_at = None;
-        assert_eq!(state.apply_key("up", &plain, 3), InputEffect::Navigate);
+        assert_eq!(state.press_key("up", &plain, 3), InputEffect::Navigate);
         assert!(
             !state.list_focused,
             "up from the top row goes to the search box"
         );
         assert_eq!(state.scroll_list.selected, 0);
         assert_ne!(
-            state.apply_key("right", &secondary, 3),
+            state.press_key("right", &secondary, 3),
             InputEffect::BoostUp
         );
     }
@@ -663,7 +619,7 @@ mod tests {
     fn caret_keys_and_new_results_hand_focus_back_to_the_search_box() {
         let mut state = typed("rank");
         state.list_focused = true;
-        state.apply_key("left", &Modifiers::none(), 3);
+        state.press_key("left", &Modifiers::none(), 3);
         assert!(!state.list_focused);
 
         state.list_focused = true;
@@ -674,7 +630,7 @@ mod tests {
     #[test]
     fn down_with_no_results_keeps_focus_in_the_search_box() {
         let mut state = typed("zzz");
-        state.apply_key("down", &Modifiers::none(), 0);
+        state.press_key("down", &Modifiers::none(), 0);
         assert!(!state.list_focused);
     }
 
@@ -684,13 +640,13 @@ mod tests {
         state.list_focused = true;
 
         assert_eq!(
-            state.apply_key("down", &mods(false, false, false, false), 7),
+            state.press_key("down", &mods(false, false, false, false), 7),
             InputEffect::Navigate
         );
         assert_eq!(state.scroll_list.selected, 1);
 
         assert_eq!(
-            state.apply_key("up", &mods(false, false, false, false), 7),
+            state.press_key("up", &mods(false, false, false, false), 7),
             InputEffect::Ignore,
             "an up arriving within the phantom window must not move"
         );
@@ -706,12 +662,12 @@ mod tests {
 
         let mut state = LauncherState::new();
         state.list_focused = true;
-        state.apply_key("down", &mods(false, false, false, false), 7);
+        state.press_key("down", &mods(false, false, false, false), 7);
         assert_eq!(state.scroll_list.selected, 1);
 
         state.last_nav_at = Some(Instant::now() - Duration::from_millis(250));
         assert_eq!(
-            state.apply_key("up", &mods(false, false, false, false), 7),
+            state.press_key("up", &mods(false, false, false, false), 7),
             InputEffect::Navigate,
             "a human-paced reversal is real navigation"
         );
@@ -725,7 +681,7 @@ mod tests {
         let cases = [1usize, 2, 3, 4];
         for expected in cases {
             assert_eq!(
-                state.apply_key("down", &mods(false, false, false, false), 7),
+                state.press_key("down", &mods(false, false, false, false), 7),
                 InputEffect::Navigate,
                 "down #{expected} must navigate"
             );
@@ -774,7 +730,7 @@ mod tests {
         );
 
         state.list_focused = true;
-        let effect = state.apply_key("down", &mods(false, false, false, false), result_count);
+        let effect = state.press_key("down", &mods(false, false, false, false), result_count);
         assert_eq!(effect, InputEffect::Navigate);
         assert_eq!(
             state.scroll_list.selected, 1,
@@ -789,14 +745,14 @@ mod tests {
         state.query.set_cursor(1);
 
         assert_eq!(
-            state.apply_key("a", &mods(true, false, false, false), 0),
+            state.press_key("a", &mods(true, false, false, false), 0),
             InputEffect::Navigate
         );
         assert_eq!(state.query.selected_range(), Some((0, 3)));
 
         assert_eq!(state.fuzziness, Fuzziness::Balanced);
         assert_eq!(
-            state.apply_key("down", &mods(true, false, false, false), 0),
+            state.press_key("down", &mods(true, false, false, false), 0),
             InputEffect::Tune {
                 narrower: false,
                 changed: true
@@ -804,7 +760,7 @@ mod tests {
         );
         assert_eq!(state.fuzziness, Fuzziness::Loose);
         assert_eq!(
-            state.apply_key("down", &mods(true, false, false, false), 0),
+            state.press_key("down", &mods(true, false, false, false), 0),
             InputEffect::Tune {
                 narrower: false,
                 changed: false
@@ -832,19 +788,65 @@ mod tests {
         state.enter_flow(flow_entry("qol memory"));
 
         assert_eq!(
-            state.apply_paste("recent bug findings in qol-monorepo"),
+            paste(&mut state, "recent bug findings in qol-monorepo"),
             InputEffect::FlowQueryChanged
         );
         assert_eq!(state.query.text(), "recent bug findings in qol-monorepo");
     }
 
     #[test]
-    fn pasting_outside_a_flow_reports_a_query_change_and_a_rejected_paste_is_ignored() {
+    fn pasting_outside_a_flow_reports_a_query_change_and_an_empty_paste_changes_nothing() {
         let mut state = LauncherState::new();
 
-        assert_eq!(state.apply_paste("firefox"), InputEffect::QueryChanged);
+        assert_eq!(paste(&mut state, "firefox"), InputEffect::QueryChanged);
         assert_eq!(state.query.text(), "firefox");
-        assert_eq!(state.apply_paste(""), InputEffect::Ignore);
+        assert_eq!(paste(&mut state, ""), InputEffect::Navigate);
+        assert_eq!(state.query.text(), "firefox");
+    }
+
+    #[test]
+    fn undo_and_redo_walk_the_query_in_and_out_of_a_flow() {
+        for (flow, changed) in [
+            (false, InputEffect::QueryChanged),
+            (true, InputEffect::FlowQueryChanged),
+        ] {
+            let mut state = LauncherState::new();
+            if flow {
+                state.enter_flow(flow_entry("qol memory"));
+            }
+            for key in ["f", "i", "r", "e"] {
+                state.press_key(key, &Modifiers::none(), 0);
+            }
+            let secondary = Modifiers::secondary_key();
+            assert_eq!(state.press_key("z", &secondary, 0), changed);
+            assert_eq!(state.query.text(), "");
+            assert_eq!(
+                state.press_key("z", &secondary, 0),
+                InputEffect::Navigate,
+                "nothing is left to undo"
+            );
+            assert_eq!(state.press_key("y", &secondary, 0), changed);
+            assert_eq!(state.query.text(), "fire");
+        }
+    }
+
+    #[test]
+    fn a_cut_query_leaves_the_text_on_the_clipboard() {
+        let mut state = typed("firefox");
+        let clipboard = MemoryClipboard::default();
+        let press = |state: &mut LauncherState, key: &str| {
+            let keystroke = Keystroke {
+                modifiers: Modifiers::secondary_key(),
+                key: key.to_string(),
+                key_char: None,
+            };
+            state.apply_key(&keystroke, &clipboard, 0)
+        };
+        press(&mut state, "a");
+        assert_eq!(press(&mut state, "x"), InputEffect::QueryChanged);
+        assert!(state.query.is_empty());
+        assert_eq!(clipboard.read().as_deref(), Some("firefox"));
+        assert_eq!(press(&mut state, "v"), InputEffect::QueryChanged);
         assert_eq!(state.query.text(), "firefox");
     }
 
@@ -854,12 +856,12 @@ mod tests {
         state.enter_flow(flow_entry("qol memory"));
 
         assert_eq!(
-            state.apply_key("x", &mods(false, false, false, true), 3),
+            state.press_key("x", &mods(false, false, false, true), 3),
             InputEffect::FlowDislike
         );
 
         assert_eq!(
-            state.apply_key("x", &mods(false, false, false, false), 3),
+            state.press_key("x", &mods(false, false, false, false), 3),
             InputEffect::FlowQueryChanged
         );
         assert_eq!(state.query.text(), "x");
@@ -871,13 +873,13 @@ mod tests {
         state.enter_flow(flow_entry("qol memory"));
 
         assert_eq!(
-            state.apply_key("escape", &mods(false, false, false, false), 3),
+            state.press_key("escape", &mods(false, false, false, false), 3),
             InputEffect::FlowExit
         );
 
         state.enter_flow(flow_entry("qol memory"));
         assert_eq!(
-            state.apply_key("enter", &mods(false, false, false, false), 3),
+            state.press_key("enter", &mods(false, false, false, false), 3),
             InputEffect::FlowDetail
         );
 
@@ -886,33 +888,51 @@ mod tests {
     }
 
     #[test]
+    fn escape_in_a_flow_clears_the_query_before_leaving_it() {
+        let plain = mods(false, false, false, false);
+        for (clears, first) in [
+            (true, InputEffect::FlowQueryChanged),
+            (false, InputEffect::FlowExit),
+        ] {
+            let mut state = LauncherState::new();
+            state.escape_clears_text = clears;
+            state.enter_flow(flow_entry("qol memory"));
+            state.query = text_edit::TextField::with_text("seed");
+            assert_eq!(state.press_key("escape", &plain, 3), first);
+            assert_eq!(state.query.is_empty(), clears);
+            assert_eq!(state.press_key("escape", &plain, 3), InputEffect::FlowExit);
+        }
+    }
+
+    #[test]
     fn open_detail_routes_keys_and_shields_the_query() {
         let mut state = LauncherState::new();
         state.enter_flow(flow_entry("qol memory"));
         state.query = text_edit::TextField::with_text("seed");
+        state.detail_overflows = true;
         assert!(state.open_flow_detail());
 
         assert_eq!(
-            state.apply_key("escape", &mods(false, false, false, false), 3),
+            state.press_key("escape", &mods(false, false, false, false), 3),
             InputEffect::FlowDetailClose
         );
         assert_eq!(
-            state.apply_key("enter", &mods(false, false, false, false), 3),
+            state.press_key("enter", &mods(false, false, false, false), 3),
             InputEffect::FlowActivate
         );
         assert_eq!(
-            state.apply_key("x", &mods(false, false, false, false), 3),
+            state.press_key("x", &mods(false, false, false, false), 3),
             InputEffect::Ignore
         );
         assert_eq!(state.query.text(), "seed");
         assert_eq!(state.query.cursor(), 4);
 
         assert_eq!(
-            state.apply_key("down", &mods(false, false, false, false), 3),
+            state.press_key("down", &mods(false, false, false, false), 3),
             InputEffect::FlowDetailScrollDown
         );
         assert_eq!(
-            state.apply_key("up", &mods(false, false, false, false), 3),
+            state.press_key("up", &mods(false, false, false, false), 3),
             InputEffect::FlowDetailScrollUp
         );
         assert_eq!(
@@ -922,17 +942,66 @@ mod tests {
     }
 
     #[test]
+    fn page_keys_jump_a_page_and_stop_at_both_ends() {
+        let plain = Modifiers::none();
+        let count = 50;
+        let mut state = typed("re");
+        let page = state.scroll_list.max_visible - 1;
+        for (key, selected, focused) in [
+            ("pagedown", page, true),
+            ("pagedown", page * 2, true),
+            ("pageup", page, true),
+            ("pageup", 0, true),
+            ("pageup", 0, false),
+        ] {
+            state.last_nav_at = None;
+            assert_eq!(state.press_key(key, &plain, count), InputEffect::Navigate);
+            assert_eq!(state.scroll_list.selected, selected, "{key}");
+            assert_eq!(state.list_focused, focused, "{key}");
+        }
+        for _ in 0..count {
+            state.press_key("pagedown", &plain, count);
+        }
+        assert_eq!(state.scroll_list.selected, count - 1);
+        assert_eq!(state.edge_hit, Some(EdgeHit::Bottom));
+        assert_eq!(
+            state.press_key("home", &plain, count),
+            InputEffect::Navigate
+        );
+        assert_eq!(state.scroll_list.selected, count - 1);
+        assert!(!state.list_focused, "home goes to the start of the search");
+    }
+
+    #[test]
+    fn only_a_key_that_moves_the_caret_leaves_the_list() {
+        let secondary = Modifiers::secondary_key();
+        let plain = Modifiers::none();
+        for (key, modifiers, stays) in [
+            ("c", secondary, true),
+            ("x", secondary, true),
+            ("a", secondary, false),
+            ("left", plain, false),
+            ("end", plain, false),
+        ] {
+            let mut state = typed("re");
+            state.press_key("down", &plain, 3);
+            state.press_key(key, &modifiers, 3);
+            assert_eq!(state.list_focused, stays, "{key}");
+        }
+    }
+
+    #[test]
     fn flow_tab_is_ignored() {
         let mut state = LauncherState::new();
         state.enter_flow(flow_entry("qol memory"));
 
         assert_eq!(
-            state.apply_key("tab", &mods(false, false, false, false), 3),
+            state.press_key("tab", &mods(false, false, false, false), 3),
             InputEffect::Ignore
         );
         for modifiers in boost_modifiers() {
             assert_eq!(
-                state.apply_key("right", &modifiers, 3),
+                state.press_key("right", &modifiers, 3),
                 InputEffect::Navigate,
                 "{modifiers:?} moves the caret, flows have no ranking"
             );
@@ -947,38 +1016,38 @@ mod tests {
         state.enter_flow(flow_entry("qol memory"));
 
         assert_eq!(
-            state.apply_key("m", &mods(false, false, false, false), 3),
+            state.press_key("m", &mods(false, false, false, false), 3),
             InputEffect::FlowQueryChanged
         );
         assert_eq!(state.query.text(), "m");
 
         assert_eq!(
-            state.apply_key("space", &mods(false, false, false, false), 3),
+            state.press_key("space", &mods(false, false, false, false), 3),
             InputEffect::FlowQueryChanged
         );
         assert_eq!(state.query.text(), "m ");
 
         assert_eq!(
-            state.apply_key("backspace", &mods(false, false, false, false), 3),
+            state.press_key("backspace", &mods(false, false, false, false), 3),
             InputEffect::FlowQueryChanged
         );
         assert_eq!(state.query.text(), "m");
 
         assert_eq!(
-            state.apply_key("backspace", &mods(false, false, false, false), 3),
+            state.press_key("backspace", &mods(false, false, false, false), 3),
             InputEffect::FlowQueryChanged
         );
         assert!(state.query.is_empty());
 
         assert_eq!(
-            state.apply_key("backspace", &mods(false, false, false, false), 3),
+            state.press_key("backspace", &mods(false, false, false, false), 3),
             InputEffect::Navigate
         );
         assert!(state.query.is_empty());
 
         assert_eq!(
-            state.apply_key("up", &mods(false, false, false, false), 3),
-            InputEffect::Navigate
+            state.press_key("up", &mods(false, false, false, false), 3),
+            InputEffect::Ignore
         );
         assert_eq!(state.scroll_list.selected, 0);
     }

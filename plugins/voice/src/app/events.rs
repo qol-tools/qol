@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
+use qol_config::text::format_duration;
 use serde::{Deserialize, Serialize};
 
 use crate::turn::{Observation, SessionId, TurnId};
@@ -161,7 +162,7 @@ fn transcript_observation(event: &SessionEvent) -> Option<((SessionId, TurnId), 
 }
 
 fn elapsed_label(milliseconds: u64) -> String {
-    format!("{:.1}s", milliseconds as f64 / 1000.0)
+    format_duration(milliseconds / 1000)
 }
 
 #[cfg(test)]
@@ -215,13 +216,13 @@ mod tests {
                 TranscriptItem {
                     id: "1-2".into(),
                     text: "next".into(),
-                    detail: "Transcribing · 2.4s".into(),
+                    detail: "Transcribing · 2 s".into(),
                     accent: "accent",
                 },
                 TranscriptItem {
                     id: "1-1".into(),
                     text: "hello".into(),
-                    detail: "1.6s".into(),
+                    detail: "1 s".into(),
                     accent: "success",
                 },
             ]
@@ -232,13 +233,13 @@ mod tests {
                 {
                     "id": "1-2",
                     "text": "next",
-                    "detail": "Transcribing · 2.4s",
+                    "detail": "Transcribing · 2 s",
                     "accent": "accent"
                 },
                 {
                     "id": "1-1",
                     "text": "hello",
-                    "detail": "1.6s",
+                    "detail": "1 s",
                     "accent": "success"
                 }
             ])

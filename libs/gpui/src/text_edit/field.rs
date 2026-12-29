@@ -1,10 +1,14 @@
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{div, px, rgb, rgba, Div, HighlightStyle, Hsla, SharedString, StyledText};
+use gpui::{
+    canvas, div, px, rgb, rgba, App, DispatchPhase, Div, HighlightStyle, Hsla, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, StyledText, TextLayout, Window,
+};
 use qol_theme::{translucent, Alpha, Ground};
 
-use super::{word_end_after, word_start_before, Span};
+use super::{word_around, word_end_after, word_start_before, Span};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextField {
@@ -12,6 +16,36 @@ pub struct TextField {
     cursor: usize,
     anchor: Option<usize>,
     history: History,
+    held: Option<Held>,
+    seen: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Held {
+    start: usize,
+    end: usize,
+    unit: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    Press { clicks: usize, extends: bool },
+    Drag,
+    Release,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextPress {
+    edge: usize,
+    letter: usize,
+    seen: usize,
+    act: Act,
+}
+
+impl TextPress {
+    pub fn starts(&self) -> bool {
+        matches!(self.act, Act::Press { .. })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,8 +73,11 @@ pub const CARET_WIDTH: f32 = 2.0;
 const CARET_HEIGHT: f32 = 16.0;
 const CARET_TOP: f32 = 1.0;
 const FIT_SLACK: f32 = 0.5;
+const PULL_ROOM: f32 = qol_theme::SPACE_INSET;
 
 type Measure<'a> = Box<dyn FnMut(&str) -> f32 + 'a>;
+pub type OnTextPress = Box<dyn Fn(&TextPress, &mut Window, &mut App)>;
+type SharedPress = Rc<dyn Fn(&TextPress, &mut Window, &mut App)>;
 
 pub struct TextFieldElement<'a> {
     field: &'a TextField,
@@ -56,39 +93,133 @@ pub struct TextFieldElement<'a> {
     hint: Option<Hsla>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ShownText {
+#[derive(Clone)]
+struct ShownLine {
     start: usize,
     text: String,
+    layout: TextLayout,
 }
 
-impl ShownText {
-    pub fn whole(text: impl Into<String>) -> Self {
-        Self {
-            start: 0,
-            text: text.into(),
+impl ShownLine {
+    fn press(&self, x: f32, act: Act) -> TextPress {
+        let edges: Vec<f32> = self
+            .text
+            .char_indices()
+            .map(|(index, _)| index)
+            .chain([self.text.len()])
+            .map_while(|index| self.layout.position_for_index(index))
+            .map(|edge| f32::from(edge.x))
+            .collect();
+        let edge = if act == Act::Drag {
+            pulled(&edges, x, self.start)
+        } else {
+            self.start + nearest(edges.iter().copied(), x)
+        };
+        TextPress {
+            edge,
+            letter: self.start + edges.iter().rposition(|edge| *edge <= x).unwrap_or(0),
+            seen: self.start,
+            act,
         }
     }
+}
 
-    pub fn start(&self) -> usize {
-        self.start
+fn pulled(edges: &[f32], x: f32, start: usize) -> usize {
+    let (Some(first), Some(last)) = (edges.first(), edges.last()) else {
+        return start;
+    };
+    if x < first - PULL_ROOM {
+        return start.saturating_sub(1);
     }
-
-    pub fn text(&self) -> &str {
-        &self.text
+    if x > last + PULL_ROOM {
+        return start + edges.len();
     }
+    start + nearest(edges.iter().copied(), x)
+}
 
-    pub fn caret_at(&self, x: f32, mut measure: impl FnMut(&str) -> f32) -> usize {
-        let mut before = 0.0;
-        for (offset, (index, letter)) in self.text.char_indices().enumerate() {
-            let after = measure(&self.text[..index + letter.len_utf8()]);
-            if x < (before + after) / 2.0 {
-                return self.start + offset;
+fn nearest(edges: impl Iterator<Item = f32>, x: f32) -> usize {
+    edges
+        .map(|edge| (edge - x).abs())
+        .enumerate()
+        .fold((0, f32::INFINITY), |best, (index, distance)| {
+            if distance <= best.1 {
+                (index, distance)
+            } else {
+                best
             }
-            before = after;
-        }
-        self.start + self.text.chars().count()
-    }
+        })
+        .0
+}
+
+fn typed_into<E: Styled + InteractiveElement>(
+    element: E,
+    shown: Option<ShownLine>,
+    on_press: SharedPress,
+) -> E {
+    crate::kit::kit().typable(element).on_mouse_down(
+        MouseButton::Left,
+        move |event: &MouseDownEvent, window, cx| {
+            cx.stop_propagation();
+            let act = Act::Press {
+                clicks: event.click_count,
+                extends: event.modifiers.shift,
+            };
+            let press = match &shown {
+                Some(shown) => shown.press(f32::from(event.position.x), act),
+                None => TextPress {
+                    edge: 0,
+                    letter: 0,
+                    seen: 0,
+                    act,
+                },
+            };
+            on_press(&press, window, cx);
+        },
+    )
+}
+
+fn held_line(shown: ShownLine, on_press: SharedPress) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let released = shown.clone();
+            let on_release = on_press.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let act = if event.dragging() {
+                    Act::Drag
+                } else {
+                    Act::Release
+                };
+                on_press(&shown.press(f32::from(event.position.x), act), window, cx);
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    let press = released.press(f32::from(event.position.x), Act::Release);
+                    on_release(&press, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+pub fn typed_line<E: Styled + InteractiveElement>(
+    text: impl Into<String>,
+    on_press: impl Fn(&TextPress, &mut Window, &mut App) + 'static,
+    shell: impl FnOnce(Div) -> E,
+) -> E {
+    let text = text.into();
+    let styled = StyledText::new(SharedString::from(text.clone()));
+    let shown = ShownLine {
+        start: 0,
+        text,
+        layout: styled.layout().clone(),
+    };
+    typed_into(shell(div().child(styled)), Some(shown), Rc::new(on_press))
 }
 
 pub fn visible_char_count(available_px: f32, advance_px: f32) -> usize {
@@ -169,8 +300,7 @@ impl TextField {
         Self {
             text,
             cursor,
-            anchor: None,
-            history: History::default(),
+            ..Self::default()
         }
     }
 
@@ -183,20 +313,22 @@ impl TextField {
     }
 
     pub fn set_text(&mut self, text: impl Into<String>) {
-        self.text = single_line(&text.into());
-        self.cursor = self.text.chars().count();
-        self.anchor = None;
-        self.history = History::default();
+        *self = Self::with_text(text);
     }
 
     pub fn clear(&mut self) {
-        self.text.clear();
-        self.cursor = 0;
-        self.anchor = None;
-        self.history = History::default();
+        *self = Self::default();
     }
 
-    pub fn undo(&mut self) -> bool {
+    pub fn step_back(&mut self) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        self.clear();
+        true
+    }
+
+    pub(super) fn undo(&mut self) -> bool {
         let Some(earlier) = self.history.undone.pop() else {
             return false;
         };
@@ -206,13 +338,30 @@ impl TextField {
         true
     }
 
-    pub fn redo(&mut self) -> bool {
+    pub(super) fn redo(&mut self) -> bool {
         let Some(later) = self.history.redone.pop() else {
             return false;
         };
         let now = self.snapshot();
         self.history.undone.push(now);
         self.restore(later);
+        true
+    }
+
+    pub(crate) fn retype(&mut self, text: impl Into<String>) {
+        let typed = Self::with_text(text);
+        self.text = typed.text;
+        self.cursor = typed.cursor;
+        self.anchor = None;
+    }
+
+    pub(crate) fn replace(&mut self, text: impl Into<String>) -> bool {
+        let before = self.snapshot();
+        self.retype(text);
+        if self.text == before.text {
+            return false;
+        }
+        self.remember(before, false);
         true
     }
 
@@ -267,6 +416,58 @@ impl TextField {
         self.anchor = None;
     }
 
+    pub fn place_caret(&mut self, index: usize) {
+        self.clear_selection();
+        self.set_cursor(index);
+        self.end_typing();
+    }
+
+    pub fn press_text(&mut self, press: &TextPress) {
+        self.seen = Some(press.seen);
+        match press.act {
+            Act::Press { clicks, extends } => self.take_hold(press, clicks, extends),
+            Act::Drag => self.pull(press),
+            Act::Release => self.held = None,
+        }
+    }
+
+    fn take_hold(&mut self, press: &TextPress, clicks: usize, extends: bool) {
+        self.end_typing();
+        let from = self.anchor.unwrap_or(self.cursor);
+        let (start, end, unit) = match clicks {
+            _ if extends => (from, from, Span::Char),
+            0 | 1 => (press.edge, press.edge, Span::Char),
+            2 => {
+                let (start, end) = word_around(&self.text, press.letter);
+                (start, end, Span::Word)
+            }
+            _ => (0, self.char_len(), Span::Line),
+        };
+        self.held = (!self.is_empty()).then_some(Held { start, end, unit });
+        self.select_between(start, if extends { press.edge } else { end });
+    }
+
+    fn pull(&mut self, press: &TextPress) {
+        let Some(held) = self.held else {
+            return;
+        };
+        let (start, end) = match held.unit {
+            Span::Char => (press.edge, press.edge),
+            Span::Word => word_around(&self.text, press.letter),
+            Span::Line => (0, self.char_len()),
+        };
+        if start < held.start {
+            self.select_between(held.end, start);
+            return;
+        }
+        self.select_between(held.start, end.max(held.end));
+    }
+
+    fn select_between(&mut self, anchor: usize, cursor: usize) {
+        self.set_cursor(cursor);
+        self.anchor = Some(anchor.min(self.char_len())).filter(|anchor| *anchor != self.cursor);
+    }
+
     pub fn selected_range(&self) -> Option<(usize, usize)> {
         let anchor = self.anchor?;
         if anchor == self.cursor {
@@ -276,7 +477,7 @@ impl TextField {
         }
     }
 
-    pub fn selection_text(&self) -> Option<String> {
+    pub(super) fn selection_text(&self) -> Option<String> {
         let (start, end) = self.selected_range()?;
         let start_byte = char_to_byte(&self.text, start);
         let end_byte = char_to_byte(&self.text, end);
@@ -288,18 +489,7 @@ impl TextField {
         self.cursor = self.char_len();
     }
 
-    pub fn insert_char(&mut self, ch: char) {
-        if ch.is_control() {
-            return;
-        }
-        self.delete_selection();
-        let index = char_to_byte(&self.text, self.cursor);
-        self.text.insert(index, ch);
-        self.cursor += 1;
-        self.anchor = None;
-    }
-
-    pub fn insert_str(&mut self, text: &str) {
+    pub(crate) fn insert_str(&mut self, text: &str) {
         let text = single_line(text);
         if text.is_empty() {
             return;
@@ -311,7 +501,7 @@ impl TextField {
         self.anchor = None;
     }
 
-    pub fn paste(&mut self, text: &str) -> bool {
+    pub(super) fn paste(&mut self, text: &str) -> bool {
         let text = single_line(text);
         if text.is_empty() {
             return false;
@@ -332,13 +522,13 @@ impl TextField {
         true
     }
 
-    pub fn cut_selection(&mut self) -> Option<String> {
+    pub(super) fn cut_selection(&mut self) -> Option<String> {
         let selected = self.selection_text()?;
         self.delete_selection();
         Some(selected)
     }
 
-    pub fn backspace(&mut self, span: Span) -> bool {
+    pub(crate) fn backspace(&mut self, span: Span) -> bool {
         if self.delete_selection() {
             return true;
         }
@@ -346,7 +536,7 @@ impl TextField {
         self.delete_chars(start, self.cursor)
     }
 
-    pub fn delete_forward(&mut self, span: Span) -> bool {
+    pub(super) fn delete_forward(&mut self, span: Span) -> bool {
         if self.delete_selection() {
             return true;
         }
@@ -354,25 +544,25 @@ impl TextField {
         self.delete_chars(self.cursor, end)
     }
 
-    pub fn move_left(&mut self, selecting: bool, span: Span) {
+    pub(super) fn move_left(&mut self, selecting: bool, span: Span) {
         let previous = self.cursor;
         self.cursor = self.span_start(span);
         self.update_selection_anchor(selecting, previous);
     }
 
-    pub fn move_right(&mut self, selecting: bool, span: Span) {
+    pub(super) fn move_right(&mut self, selecting: bool, span: Span) {
         let previous = self.cursor;
         self.cursor = self.span_end(span);
         self.update_selection_anchor(selecting, previous);
     }
 
-    pub fn move_home(&mut self, selecting: bool) {
+    pub(super) fn move_home(&mut self, selecting: bool) {
         let previous = self.cursor;
         self.cursor = 0;
         self.update_selection_anchor(selecting, previous);
     }
 
-    pub fn move_end(&mut self, selecting: bool) {
+    pub(super) fn move_end(&mut self, selecting: bool) {
         let previous = self.cursor;
         self.cursor = self.char_len();
         self.update_selection_anchor(selecting, previous);
@@ -383,12 +573,40 @@ impl TextField {
         let view_start = if char_count <= visible {
             0
         } else {
-            self.cursor
-                .saturating_sub(visible.saturating_sub(2))
+            self.seen_start(visible)
+                .unwrap_or_else(|| self.cursor.saturating_sub(visible.saturating_sub(2)))
                 .min(char_count.saturating_sub(visible))
         };
         let view_end = (view_start + visible).min(char_count);
         (view_start, view_end)
+    }
+
+    fn seen_start(&self, visible: usize) -> Option<usize> {
+        let seen = self.seen?;
+        Some(seen.clamp(self.cursor.saturating_sub(visible), self.cursor))
+    }
+
+    fn seen_within(
+        &self,
+        seen: usize,
+        visible: usize,
+        budget: f32,
+        mut width: impl FnMut(usize, usize) -> f32,
+    ) -> (usize, usize) {
+        let count = self.char_len();
+        let mut start = seen;
+        let mut end = (start + visible).min(count);
+        while end > self.cursor && width(start, end) > budget {
+            end -= 1;
+        }
+        while start < end && width(start, end) > budget {
+            start += 1;
+        }
+        while end == count && start > 0 && end - start < visible && width(start - 1, end) <= budget
+        {
+            start -= 1;
+        }
+        (start, end)
     }
 
     fn window_within(
@@ -397,6 +615,9 @@ impl TextField {
         budget: f32,
         mut width: impl FnMut(usize, usize) -> f32,
     ) -> (usize, usize) {
+        if let Some(seen) = self.seen_start(visible) {
+            return self.seen_within(seen, visible, budget, width);
+        }
         let (mut start, mut end) = self.visible_window(visible);
         while end > start && width(start, end) > budget {
             if self.cursor - start > end - self.cursor {
@@ -528,14 +749,11 @@ impl<'a> TextFieldElement<'a> {
         self
     }
 
-    pub fn shown_text(&mut self) -> ShownText {
+    fn shown_text(&mut self) -> (usize, String) {
         let mut measure = self.measure.take();
         let (start, end) = self.window(measure.as_mut());
         self.measure = measure;
-        ShownText {
-            start,
-            text: self.shown(start, end),
-        }
+        (start, self.shown(start, end))
     }
 
     fn window(&self, measure: Option<&mut Measure<'a>>) -> (usize, usize) {
@@ -559,7 +777,20 @@ impl<'a> TextFieldElement<'a> {
         }
     }
 
-    pub fn render(mut self) -> Div {
+    pub fn render<E: Styled + InteractiveElement>(
+        self,
+        on_press: impl Fn(&TextPress, &mut Window, &mut App) + 'static,
+        shell: impl FnOnce(Div) -> E,
+    ) -> E {
+        let on_press: SharedPress = Rc::new(on_press);
+        let held = self.field.held.is_some();
+        let (row, shown) = self.row();
+        let watched = shown.clone().filter(|_| held);
+        let row = row.children(watched.map(|shown| held_line(shown, on_press.clone())));
+        typed_into(shell(row), shown, on_press)
+    }
+
+    fn row(mut self) -> (Div, Option<ShownLine>) {
         let caret = self
             .caret
             .filter(|_| self.focused && self.field.selected_range().is_none());
@@ -574,18 +805,16 @@ impl<'a> TextFieldElement<'a> {
             if let Some(caret) = caret {
                 row = row.child(caret_element(caret, 0.0));
             }
-            return row;
+            return (row, None);
         }
 
-        let mut measure = self.measure.take();
-        let (view_start, view_end) = self.window(measure.as_mut());
-        let windowed = self.shown(view_start, view_end);
+        let (view_start, windowed) = self.shown_text();
+        let width = windowed.chars().count();
 
         let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
         if let (Some((background, foreground)), Some((selection_start, selection_end))) =
             (self.selection, self.field.selected_range())
         {
-            let width = view_end - view_start;
             let adjusted_start = selection_start.saturating_sub(view_start).min(width);
             let adjusted_end = selection_end.saturating_sub(view_start).min(width);
             let start = char_to_byte(&windowed, adjusted_start);
@@ -603,34 +832,54 @@ impl<'a> TextFieldElement<'a> {
         }
 
         let caret_x = caret.map(|_| {
-            let offset = self
-                .field
-                .cursor()
-                .saturating_sub(view_start)
-                .min(view_end - view_start);
-            match measure.as_mut() {
+            let offset = self.field.cursor().saturating_sub(view_start).min(width);
+            match self.measure.as_mut() {
                 Some(measure) => measure(&windowed[..char_to_byte(&windowed, offset)]),
                 None => offset as f32 * self.advance,
             }
         });
-        let styled = StyledText::new(SharedString::from(windowed)).with_highlights(highlights);
+        let styled =
+            StyledText::new(SharedString::from(windowed.clone())).with_highlights(highlights);
+        let shown = ShownLine {
+            start: view_start,
+            text: windowed,
+            layout: styled.layout().clone(),
+        };
         let mut row = div().relative().child(styled);
         if let (Some(caret), Some(x)) = (caret, caret_x) {
             row = row.child(caret_element(caret, x));
         }
-        row
+        (row, Some(shown))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{marked, single_line, visible_char_count, TextField, TextFieldElement};
+    use gpui::prelude::*;
+    use gpui::{
+        div, point, px, Context, Entity, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+        Pixels, Point, TestAppContext, VisualTestContext, Window,
+    };
+    use qol_theme::TextStyle;
+
+    use super::{
+        marked, nearest, single_line, visible_char_count, TextField, TextFieldElement, TextPress,
+    };
+    use crate::text::{laid_out_width, TextStyled};
     use crate::text_edit::Span;
 
     fn field(text: &str, cursor: usize) -> TextField {
         let mut field = TextField::with_text(text);
         field.set_cursor(cursor);
         field
+    }
+
+    #[test]
+    fn a_step_back_clears_typed_text_once() {
+        let mut field = TextField::with_text("qol memory");
+        assert!(field.step_back());
+        assert!(field.is_empty());
+        assert!(!field.step_back());
     }
 
     #[test]
@@ -647,7 +896,7 @@ mod tests {
         let mut field = field("qol memory", 10);
         field.select_all();
         assert_eq!(field.selected_range(), Some((0, 10)));
-        field.insert_char('x');
+        field.insert_str("x");
         assert_eq!(field.text(), "x");
         assert_eq!(field.cursor(), 1);
         assert_eq!(field.selected_range(), None);
@@ -696,7 +945,7 @@ mod tests {
     #[test]
     fn insertion_rejects_control_characters() {
         let mut field = field("qol", 1);
-        field.insert_char('\t');
+        field.insert_str("\t");
         assert_eq!(field.text(), "qol");
         assert_eq!(field.cursor(), 1);
 
@@ -883,12 +1132,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_lands_on_the_nearest_boundary_of_the_shown_text() {
-        let field = field("iWn", 0);
-        let shown = TextFieldElement::new(&field, 25, 10.0)
-            .measure(table_width)
-            .shown_text();
-        assert_eq!((shown.start(), shown.text()), (0, "iWn"));
+    fn a_click_lands_on_the_nearest_edge_between_letters() {
         for (x, expect) in [
             (-5.0, 0),
             (1.9, 0),
@@ -899,70 +1143,325 @@ mod tests {
             (27.0, 3),
             (500.0, 3),
         ] {
-            assert_eq!(shown.caret_at(x, table_width), expect, "x={x}");
+            let edges = [0.0, 4.0, 22.0, 32.0].into_iter();
+            assert_eq!(nearest(edges, x), expect, "x={x}");
         }
+        assert_eq!(nearest(std::iter::empty(), 4.0), 0);
+    }
+
+    #[test]
+    fn placing_the_caret_drops_the_selection_and_stays_inside_the_text() {
+        for (index, expect) in [(0, 0), (3, 3), (99, 7)] {
+            let mut field = TextField::with_text("placing");
+            field.select_all();
+            field.place_caret(index);
+            assert_eq!(field.cursor(), expect);
+            assert_eq!(field.selected_range(), None);
+        }
+    }
+
+    struct Typed {
+        field: TextField,
+        visible: usize,
+    }
+
+    const PADDING: f32 = 12.0;
+
+    impl Render for Typed {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let advance = laid_out_width(window, "0", TextStyle::Code);
+            TextFieldElement::new(&self.field, self.visible, advance).render(
+                cx.listener(|view, press: &TextPress, _, cx| {
+                    view.field.press_text(press);
+                    cx.notify();
+                }),
+                |text| {
+                    div()
+                        .w(px(400.0))
+                        .h(px(36.0))
+                        .px(px(PADDING))
+                        .text(TextStyle::Code)
+                        .child(text)
+                },
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_click_in_the_box_places_the_caret_at_the_letter_under_it(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Typed {
+            field: field("placing", 7),
+            visible: 20,
+        });
+        let advance = cx.update(|window, _| laid_out_width(window, "p", TextStyle::Code));
+        for (x, expect) in [
+            (1.0, 0),
+            (PADDING + 3.1 * advance, 3),
+            (PADDING + 4.9 * advance, 5),
+            (390.0, 7),
+        ] {
+            cx.simulate_click(point(px(x), px(18.0)), Modifiers::none());
+            view.read_with(cx, |view, _| {
+                assert_eq!(view.field.cursor(), expect, "x={x}")
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn a_click_in_scrolled_text_counts_the_letters_scrolled_away(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Typed {
+            field: field(&"n".repeat(60), 60),
+            visible: 10,
+        });
+        cx.simulate_click(point(px(1.0), px(18.0)), Modifiers::none());
+        view.read_with(cx, |view, _| assert_eq!(view.field.cursor(), 50));
+    }
+
+    #[gpui::test]
+    fn a_click_in_an_empty_box_keeps_the_caret_at_the_start(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Typed {
+            field: TextField::new(),
+            visible: 10,
+        });
+        cx.simulate_click(point(px(200.0), px(18.0)), Modifiers::none());
+        view.read_with(cx, |view, _| assert_eq!(view.field.cursor(), 0));
+    }
+
+    #[gpui::test]
+    fn a_press_in_an_empty_box_holds_nothing_for_the_text_typed_after_it(cx: &mut TestAppContext) {
+        let (view, cx) = typed_box(cx, "", 20);
+        press(&view, cx, 0.0, 1, Modifiers::none());
+        view.update(cx, |view, cx| {
+            view.field.paste("file name");
+            cx.notify();
+        });
+        cx.run_until_parked();
+        drag(&view, cx, 3.0);
+        assert_eq!(selected(&view, cx), None);
+    }
+
+    fn letter(view: &Entity<Typed>, cx: &mut VisualTestContext, letters: f32) -> Point<Pixels> {
+        let shown: Vec<char> = view.read_with(cx, |view, _| {
+            let (start, end) = view.field.visible_window(view.visible);
+            view.field.text().chars().take(end).skip(start).collect()
+        });
+        let whole = (letters.max(0.0) as usize).min(shown.len());
+        let before: String = shown[..whole].iter().collect();
+        let next = shown.get(whole).map_or("n".to_string(), char::to_string);
+        let part = letters - whole as f32;
+        let x = cx.update(|window, _| {
+            laid_out_width(window, &before, TextStyle::Code)
+                + part * laid_out_width(window, &next, TextStyle::Code)
+        });
+        point(px(PADDING + x), px(18.0))
+    }
+
+    fn press(
+        view: &Entity<Typed>,
+        cx: &mut VisualTestContext,
+        letters: f32,
+        click_count: usize,
+        modifiers: Modifiers,
+    ) {
+        let position = letter(view, cx, letters);
+        cx.simulate_event(MouseDownEvent {
+            position,
+            modifiers,
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+    }
+
+    fn drag(view: &Entity<Typed>, cx: &mut VisualTestContext, letters: f32) {
+        let position = letter(view, cx, letters);
+        cx.simulate_event(MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::none(),
+        });
+    }
+
+    fn let_go(view: &Entity<Typed>, cx: &mut VisualTestContext, letters: f32) {
+        let position = letter(view, cx, letters);
+        cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::none());
+    }
+
+    fn selected(view: &Entity<Typed>, cx: &mut VisualTestContext) -> Option<String> {
+        view.read_with(cx, |view, _| view.field.selection_text())
+    }
+
+    fn typed_box<'a>(
+        cx: &'a mut TestAppContext,
+        text: &str,
+        visible: usize,
+    ) -> (Entity<Typed>, &'a mut VisualTestContext) {
+        let field = TextField::with_text(text);
+        cx.add_window_view(|_, _| Typed { field, visible })
+    }
+
+    #[gpui::test]
+    fn a_drag_selects_both_ways_and_stops_when_the_button_is_let_go(cx: &mut TestAppContext) {
+        let (view, cx) = typed_box(cx, "my file name", 20);
+        press(&view, cx, 3.1, 1, Modifiers::none());
+        drag(&view, cx, 6.9);
+        assert_eq!(selected(&view, cx).as_deref(), Some("file"));
+        drag(&view, cx, 1.1);
+        assert_eq!(selected(&view, cx).as_deref(), Some("y "));
+        let_go(&view, cx, 1.1);
+        drag(&view, cx, 9.0);
+        assert_eq!(selected(&view, cx).as_deref(), Some("y "));
+    }
+
+    #[gpui::test]
+    fn a_move_without_the_button_ends_the_drag(cx: &mut TestAppContext) {
+        let (view, cx) = typed_box(cx, "my file name", 20);
+        press(&view, cx, 3.1, 1, Modifiers::none());
+        let away = letter(&view, cx, 5.0);
+        cx.simulate_mouse_move(away, None, Modifiers::none());
+        drag(&view, cx, 9.0);
+        assert_eq!(selected(&view, cx), None);
+    }
+
+    #[gpui::test]
+    fn more_clicks_take_the_word_then_the_line(cx: &mut TestAppContext) {
+        let (view, cx) = typed_box(cx, "my file.name", 20);
+        for (clicks, letters, expect) in [
+            (2, 3.1, Some("file")),
+            (2, 6.6, Some("file")),
+            (2, 7.5, Some(".")),
+            (2, 20.0, Some("name")),
+            (3, 4.0, Some("my file.name")),
+            (1, 4.0, None),
+        ] {
+            press(&view, cx, letters, clicks, Modifiers::none());
+            let_go(&view, cx, letters);
+            assert_eq!(
+                selected(&view, cx).as_deref(),
+                expect,
+                "{clicks} clicks at {letters}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_drag_after_a_double_click_goes_on_by_words(cx: &mut TestAppContext) {
+        let (view, cx) = typed_box(cx, "one two three", 20);
+        press(&view, cx, 5.0, 2, Modifiers::none());
+        drag(&view, cx, 9.5);
+        assert_eq!(selected(&view, cx).as_deref(), Some("two three"));
+        drag(&view, cx, 1.5);
+        assert_eq!(selected(&view, cx).as_deref(), Some("one two"));
+        drag(&view, cx, 5.0);
+        assert_eq!(selected(&view, cx).as_deref(), Some("two"));
+    }
+
+    #[gpui::test]
+    fn a_shift_click_selects_from_the_cursor_and_moves_only_that_end(cx: &mut TestAppContext) {
+        let (view, cx) = typed_box(cx, "one two three", 20);
+        press(&view, cx, 4.1, 1, Modifiers::none());
+        let_go(&view, cx, 4.1);
+        for (letters, expect) in [(7.1, "two"), (13.0, "two three"), (0.0, "one ")] {
+            press(&view, cx, letters, 1, Modifiers::shift());
+            let_go(&view, cx, letters);
+            assert_eq!(selected(&view, cx).as_deref(), Some(expect), "{letters}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_click_and_a_drag_keep_scrolled_text_where_it_is(cx: &mut TestAppContext) {
+        let (view, cx) = typed_box(cx, &"abcdefghij".repeat(3), 10);
+        press(&view, cx, 2.1, 1, Modifiers::none());
+        drag(&view, cx, 5.1);
+        assert_eq!(selected(&view, cx).as_deref(), Some("cde"));
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.field.visible_window(10), (20, 30));
+        });
+    }
+
+    #[gpui::test]
+    fn a_drag_past_the_edge_scrolls_the_text(cx: &mut TestAppContext) {
+        let (view, cx) = typed_box(cx, &"abcdefghij".repeat(3), 10);
+        press(&view, cx, 2.1, 1, Modifiers::none());
+        for _ in 0..4 {
+            drag(&view, cx, -1.4);
+        }
+        assert_eq!(selected(&view, cx).as_deref(), Some("ghijab"));
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.field.visible_window(10), (16, 26));
+        });
+    }
+
+    #[test]
+    fn a_measured_field_keeps_its_start_while_the_cursor_moves_inside_it() {
+        let mut field = field(&"nWi".repeat(10), 30);
+        let start = |field: &TextField| {
+            TextFieldElement::fit(field, 60.0, 10.0)
+                .measure(table_width)
+                .shown_text()
+        };
+        let (seen, text) = start(&field);
+        field.seen = Some(seen);
+        for cursor in seen..=30 {
+            field.set_cursor(cursor);
+            assert_eq!(start(&field), (seen, text.clone()), "cursor {cursor}");
+        }
+        field.set_cursor(seen - 1);
+        assert_eq!(start(&field).0, seen - 1);
     }
 
     #[test]
     fn a_fitted_field_scrolls_to_keep_the_caret_inside_its_width() {
         let field = field(&"nWi".repeat(10), 30);
-        let shown = TextFieldElement::fit(&field, 30.0, 10.0)
+        let (start, text) = TextFieldElement::fit(&field, 30.0, 10.0)
             .measure(table_width)
             .shown_text();
-        assert_eq!((shown.start(), shown.text()), (28, "Wi"));
-        assert!(table_width(shown.text()) <= 30.0);
-        assert_eq!(shown.caret_at(0.0, table_width), 28);
-        assert_eq!(shown.caret_at(15.0, table_width), 29);
-        assert_eq!(shown.caret_at(30.0, table_width), 30);
+        assert_eq!((start, text.as_str()), (28, "Wi"));
+        assert!(table_width(&text) <= 30.0);
     }
 
     #[test]
     fn a_fitted_field_scrolls_to_a_caret_in_the_middle() {
         let field = field(&"nWi".repeat(10), 15);
-        let shown = TextFieldElement::fit(&field, 40.0, 10.0)
+        let (start, text) = TextFieldElement::fit(&field, 40.0, 10.0)
             .measure(table_width)
             .shown_text();
-        assert!(shown.start() < 15 && 15 <= shown.start() + shown.text().chars().count());
-        assert!(table_width(shown.text()) <= 40.0, "{shown:?}");
-        let caret_x = table_width(&shown.text()[..15 - shown.start()]);
-        assert_eq!(shown.caret_at(caret_x, table_width), 15);
+        assert!(start < 15 && 15 <= start + text.chars().count());
+        assert!(table_width(&text) <= 40.0, "{text:?}");
     }
 
     #[test]
     fn a_fitted_field_narrower_than_eight_letters_shows_fewer_letters() {
         let field = field(&"n".repeat(20), 20);
-        let fitted = TextFieldElement::fit(&field, 25.0, 10.0)
+        let (start, text) = TextFieldElement::fit(&field, 25.0, 10.0)
             .measure(table_width)
             .shown_text();
-        assert_eq!((fitted.start(), fitted.text()), (18, "nn"));
-        let floored = TextFieldElement::new(&field, visible_char_count(25.0, 10.0), 10.0)
+        assert_eq!((start, text.as_str()), (18, "nn"));
+        let (_, floored) = TextFieldElement::new(&field, visible_char_count(25.0, 10.0), 10.0)
             .measure(table_width)
             .shown_text();
-        assert!(table_width(floored.text()) > 25.0, "{floored:?}");
+        assert!(table_width(&floored) > 25.0, "{floored:?}");
     }
 
     #[test]
     fn a_letter_wider_than_the_whole_field_leaves_only_the_caret() {
         let field = field("nW", 2);
-        let shown = TextFieldElement::fit(&field, 12.0, 10.0)
+        let (start, text) = TextFieldElement::fit(&field, 12.0, 10.0)
             .measure(table_width)
             .shown_text();
-        assert_eq!((shown.start(), shown.text()), (2, ""));
-        assert_eq!(shown.caret_at(5.0, table_width), 2);
-        let none = TextFieldElement::fit(&field, 0.0, 10.0).shown_text();
-        assert_eq!(none.text(), "");
+        assert_eq!((start, text.as_str()), (2, ""));
+        let (_, none) = TextFieldElement::fit(&field, 0.0, 10.0).shown_text();
+        assert_eq!(none, "");
     }
 
     #[test]
-    fn marked_letters_are_measured_as_drawn() {
+    fn marked_letters_are_shown_as_drawn() {
         let field = field("n\u{202E}n", 3);
-        let shown = TextFieldElement::new(&field, 25, 10.0)
+        let (_, text) = TextFieldElement::new(&field, 25, 10.0)
             .with_marks()
             .measure(table_width)
             .shown_text();
-        assert_eq!(shown.text(), "n\u{FFFD}n");
-        assert_eq!(shown.caret_at(11.0, table_width), 1);
-        assert_eq!(shown.caret_at(17.0, table_width), 2);
+        assert_eq!(text, "n\u{FFFD}n");
     }
 
     #[test]

@@ -721,7 +721,7 @@ fn an_update_page_warns_then_installs_skips_or_never_updates() {
     let urllib3 = page(&pages, "update:apt:urllib3");
     let rows: Vec<&str> = urllib3.rows().map(|row| row.id.as_str()).collect();
     assert_eq!(rows, ["install", "skip", "never"]);
-    assert_eq!(value(&pages, "update:apt:urllib3", "install"), "96 kB");
+    assert_eq!(value(&pages, "update:apt:urllib3", "install"), "96 KB");
     assert_eq!(label(&pages, "update:apt:urllib3", "skip"), "Skip 2.0.7");
     assert!(page(&pages, "update:flatpak:gl-nvidia")
         .row("skip")
@@ -1356,7 +1356,7 @@ fn old_kernels_switch_through_tasks_on_the_cleanup_page() {
     );
     assert_eq!(
         detail(&pages, "cleanup", "kernels"),
-        "Weekly and 3 hours after each startup. Also removes other packages nothing needs."
+        "Weekly and 3 h after each startup. Also removes other packages nothing needs."
     );
     assert_eq!(
         detail(&pages, "cleanup", "by_hand"),

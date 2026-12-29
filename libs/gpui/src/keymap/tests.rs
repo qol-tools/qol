@@ -1,3 +1,4 @@
+use crate::word::Word;
 use std::collections::BTreeMap;
 
 use gpui::{Keystroke, Modifiers};
@@ -47,7 +48,7 @@ const TABLE: &[Binding<Act, Mode>] = &[
         action: Some(Act::Pick),
         keys: &["S"],
         shown: None,
-        hint: Some(Hint::new("pick", 2)),
+        hint: Some(Hint::new(Word::CHOOSE, 2)),
         when: always,
     },
     Binding {
@@ -55,7 +56,7 @@ const TABLE: &[Binding<Act, Mode>] = &[
         action: Some(Act::Draw),
         keys: &["D", "Secondary+D"],
         shown: None,
-        hint: Some(Hint::new("draw", 1)),
+        hint: Some(Hint::new(Word::DRAW, 1)),
         when: always,
     },
     Binding {
@@ -63,7 +64,7 @@ const TABLE: &[Binding<Act, Mode>] = &[
         action: Some(Act::Erase),
         keys: &["E"],
         shown: None,
-        hint: Some(Hint::new("erase", 1)),
+        hint: Some(Hint::new(Word::REMOVE, 1)),
         when: always,
     },
     Binding {
@@ -71,7 +72,7 @@ const TABLE: &[Binding<Act, Mode>] = &[
         action: None,
         keys: &[],
         shown: Some(Key::DRAG),
-        hint: Some(Hint::new("move", 0)),
+        hint: Some(Hint::new(Word::MOVE, 0)),
         when: selected,
     },
     Binding {
@@ -79,7 +80,7 @@ const TABLE: &[Binding<Act, Mode>] = &[
         action: Some(Act::Deselect),
         keys: &["Escape"],
         shown: None,
-        hint: Some(Hint::pinned("deselect")),
+        hint: Some(Hint::pinned(Word::BACK)),
         when: selected,
     },
     Binding {
@@ -87,7 +88,7 @@ const TABLE: &[Binding<Act, Mode>] = &[
         action: Some(Act::Close),
         keys: &["Escape"],
         shown: None,
-        hint: Some(Hint::pinned("close")),
+        hint: Some(Hint::pinned(Word::CLOSE)),
         when: idle,
     },
 ];
@@ -139,16 +140,23 @@ fn the_legend_shows_only_the_rows_live_in_the_mode() {
     assert_eq!(
         keymap.legend(&MODES[0]),
         vec![
-            BarItem::Hint(HintDescriptor::new(Key::letter('s'), "pick", 2)),
-            BarItem::Hint(HintDescriptor::new(Key::letter('d'), "draw", 1)),
+            BarItem::Hint(HintDescriptor::new(Key::letter('s'), Word::CHOOSE, 2)),
+            BarItem::Hint(HintDescriptor::new(Key::letter('d'), Word::DRAW, 1)),
             BarItem::Spacer,
-            BarItem::Hint(HintDescriptor::pinned(Key::ESC, "close")),
+            BarItem::Hint(HintDescriptor::pinned(Key::ESC, Word::CLOSE)),
         ]
     );
     let selected = keymap.legend(&MODES[1]);
-    assert!(selected.contains(&BarItem::Hint(HintDescriptor::new(Key::DRAG, "move", 0))));
-    assert!(selected.contains(&BarItem::Hint(HintDescriptor::pinned(Key::ESC, "deselect"))));
-    assert!(!selected.contains(&BarItem::Hint(HintDescriptor::pinned(Key::ESC, "close"))));
+    assert!(selected.contains(&BarItem::Hint(HintDescriptor::new(
+        Key::DRAG,
+        Word::MOVE,
+        0
+    ))));
+    assert!(selected.contains(&BarItem::Hint(HintDescriptor::pinned(Key::ESC, Word::BACK))));
+    assert!(!selected.contains(&BarItem::Hint(HintDescriptor::pinned(
+        Key::ESC,
+        Word::CLOSE
+    ))));
 }
 
 #[test]
@@ -158,10 +166,9 @@ fn a_disabled_command_neither_answers_its_key_nor_shows_its_hint() {
     assert_eq!(keymap.action(&erase, &MODES[0]), None);
     assert_eq!(keymap.action(&erase, &MODES[1]), Some(Act::Erase));
     let shows_erase = |mode: &Mode| {
-        keymap
-            .legend(mode)
-            .iter()
-            .any(|item| matches!(item, BarItem::Hint(hint) if hint.label == "erase"))
+        keymap.legend(mode).iter().any(
+            |item| matches!(item, BarItem::Hint(hint) if hint.label.text() == Word::REMOVE.text()),
+        )
     };
     assert!(!shows_erase(&MODES[0]));
     assert!(shows_erase(&MODES[1]));
@@ -178,7 +185,7 @@ fn a_chosen_key_replaces_the_default_in_keys_and_legend() {
     assert_eq!(keymap.action(&stroke("s", Modifiers::none()), &mode), None);
     assert_eq!(
         keymap.legend(&mode)[0],
-        BarItem::Hint(HintDescriptor::new(Key::letter('v'), "pick", 2))
+        BarItem::Hint(HintDescriptor::new(Key::letter('v'), Word::CHOOSE, 2))
     );
 }
 
@@ -187,10 +194,9 @@ fn an_empty_choice_unbinds_and_hides_the_row() {
     let keymap = Keymap::new(TABLE, &chosen(&[("pick", &[])]));
     let mode = MODES[0];
     assert_eq!(keymap.action(&stroke("s", Modifiers::none()), &mode), None);
-    assert!(keymap
-        .legend(&mode)
-        .iter()
-        .all(|item| !matches!(item, BarItem::Hint(hint) if hint.label == "pick")));
+    assert!(keymap.legend(&mode).iter().all(
+        |item| !matches!(item, BarItem::Hint(hint) if hint.label.text() == Word::CHOOSE.text())
+    ));
 }
 
 #[test]
@@ -215,7 +221,7 @@ const PAIR: &[Binding<Act, Mode>] = &[
         action: Some(Act::Pick),
         keys: &["Left"],
         shown: Some(Key::LEFT_RIGHT),
-        hint: Some(Hint::new("move", 2)),
+        hint: Some(Hint::new(Word::MOVE, 2)),
         when: always,
     },
     Binding {
@@ -244,7 +250,7 @@ fn a_shared_legend_key_stands_only_while_every_row_that_shows_it_keeps_its_keys(
     for (picks, expected) in cases {
         let legend = Keymap::new(PAIR, &chosen(picks)).legend(&MODES[0]);
         let expected: Vec<_> = expected
-            .map(|key| BarItem::Hint(HintDescriptor::new(key, "move", 2)))
+            .map(|key| BarItem::Hint(HintDescriptor::new(key, Word::MOVE, 2)))
             .into_iter()
             .collect();
         assert_eq!(legend, expected, "{picks:?}");

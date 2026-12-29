@@ -1,11 +1,12 @@
 use chrono::NaiveDateTime;
 use qol_config::pages::{Row, Tone};
 
-use super::words::{heading, minutes};
+use super::words::{heading, took};
 use super::Sheet;
 use crate::session::{Act, Session};
 use crate::updates::{Run, RunBy};
-use qol_config::text::plural;
+use qol_config::text::{format_duration, plural};
+use qol_runtime::no;
 
 const SHOWN: usize = 8;
 
@@ -37,7 +38,7 @@ fn page(session: &Session, now: NaiveDateTime) -> Sheet {
     let mut sheet = Sheet::new("last", "history");
     sheet.group("history", "what installed lately, newest first.");
     if session.host.runs.is_empty() {
-        sheet.row(Row::new("none", "No run yet").value("nothing in the log"));
+        sheet.row(Row::new("none", no("installs")).value("nothing in the log"));
     }
     for (index, run) in session.host.runs.iter().take(SHOWN).enumerate() {
         let id = format!("run:{index}");
@@ -92,13 +93,14 @@ fn one(index: usize, run: &Run, now: NaiveDateTime) -> Sheet {
                 .tone(Tone::Attention),
         );
     }
-    let took = Row::new("took", "Took");
+    let length = Row::new("took", "Took");
     sheet.row(match run.end {
-        Some(end) => took.value(minutes(run.start, end)),
-        None => took.value("still going"),
+        Some(end) => length.value(took(run.start, end)),
+        None => length.value("still going"),
     });
-    if let Some(after) = run.after_startup {
-        sheet.row(Row::new("startup", "After startup").value(format!("{after} min")));
+    if let Some(minutes) = run.after_startup {
+        let after = format_duration(minutes.max(0) as u64 * 60);
+        sheet.row(Row::new("startup", "After startup").value(after));
     }
     sheet
 }

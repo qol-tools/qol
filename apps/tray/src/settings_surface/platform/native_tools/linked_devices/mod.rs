@@ -1,3 +1,4 @@
+mod keys;
 mod model;
 mod snapshot;
 mod view;

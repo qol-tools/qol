@@ -12,7 +12,7 @@ pub(crate) use linux::{make_runnable, prepare_plugin, prepare_tray, tray_binary}
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{make_runnable, prepare_plugin, prepare_tray, tray_binary};
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use qol_platform::Os;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -67,7 +67,7 @@ fn build_for(os: Option<Os>, arch: &str) -> Result<&'static Build> {
         .collect::<Vec<_>>()
         .join(" and ");
     let here = os.map_or("this OS", Os::label);
-    bail!("pull request builds are made for {made} only, not {here} {arch}")
+    refuse!("pull request builds are made for {made} only, not {here} {arch}")
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]

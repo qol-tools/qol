@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{Keystroke, Modifiers};
+use qol_gpui::list_keys::ListStep;
 
 use crate::listing::SortBy;
 
@@ -89,12 +90,7 @@ pub fn once_per_press(action: Action) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
-    Up,
-    Down,
-    PageUp,
-    PageDown,
-    Home,
-    End,
+    List(ListStep),
     Left,
     Right,
 }
@@ -170,21 +166,16 @@ pub fn action(keystroke: &Keystroke, path_open: bool) -> Action {
     if let Some(resize) = resize(keystroke.key.as_str(), chord) {
         return Action::Resize(resize);
     }
+    if let Some(step) = ListStep::of(keystroke).map(Step::List) {
+        match chord {
+            (false, false, false) => return Action::Cursor(step),
+            (false, false, true) => return Action::Range(step),
+            _ => {}
+        }
+    }
     match (keystroke.key.as_str(), chord) {
-        ("up", (false, false, false)) => Action::Cursor(Step::Up),
-        ("down", (false, false, false)) => Action::Cursor(Step::Down),
-        ("pageup", (false, false, false)) => Action::Cursor(Step::PageUp),
-        ("pagedown", (false, false, false)) => Action::Cursor(Step::PageDown),
-        ("home", (false, false, false)) => Action::Cursor(Step::Home),
-        ("end", (false, false, false)) => Action::Cursor(Step::End),
         ("left", (false, false, false)) => Action::Cursor(Step::Left),
         ("right", (false, false, false)) => Action::Cursor(Step::Right),
-        ("up", (false, false, true)) => Action::Range(Step::Up),
-        ("down", (false, false, true)) => Action::Range(Step::Down),
-        ("pageup", (false, false, true)) => Action::Range(Step::PageUp),
-        ("pagedown", (false, false, true)) => Action::Range(Step::PageDown),
-        ("home", (false, false, true)) => Action::Range(Step::Home),
-        ("end", (false, false, true)) => Action::Range(Step::End),
         ("left", (false, false, true)) => Action::Range(Step::Left),
         ("right", (false, false, true)) => Action::Range(Step::Right),
         ("enter", (false, false, false)) => Action::Open,
@@ -310,6 +301,7 @@ fn typed(keystroke: &Keystroke) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use gpui::{Keystroke, Modifiers};
+    use qol_gpui::list_keys::ListStep;
 
     use std::time::{Duration, Instant};
 
@@ -355,21 +347,42 @@ mod tests {
     #[test]
     fn every_browse_binding_maps_to_its_action() {
         let cases = [
-            (plain("up"), Action::Cursor(Step::Up)),
-            (plain("down"), Action::Cursor(Step::Down)),
-            (key("up", shift(), None), Action::Range(Step::Up)),
-            (key("down", shift(), None), Action::Range(Step::Down)),
-            (plain("pageup"), Action::Cursor(Step::PageUp)),
-            (plain("pagedown"), Action::Cursor(Step::PageDown)),
-            (plain("home"), Action::Cursor(Step::Home)),
-            (plain("end"), Action::Cursor(Step::End)),
-            (key("pageup", shift(), None), Action::Range(Step::PageUp)),
+            (plain("up"), Action::Cursor(Step::List(ListStep::Up))),
+            (plain("down"), Action::Cursor(Step::List(ListStep::Down))),
+            (
+                key("up", shift(), None),
+                Action::Range(Step::List(ListStep::Up)),
+            ),
+            (
+                key("down", shift(), None),
+                Action::Range(Step::List(ListStep::Down)),
+            ),
+            (
+                plain("pageup"),
+                Action::Cursor(Step::List(ListStep::PageUp)),
+            ),
+            (
+                plain("pagedown"),
+                Action::Cursor(Step::List(ListStep::PageDown)),
+            ),
+            (plain("home"), Action::Cursor(Step::List(ListStep::First))),
+            (plain("end"), Action::Cursor(Step::List(ListStep::Last))),
+            (
+                key("pageup", shift(), None),
+                Action::Range(Step::List(ListStep::PageUp)),
+            ),
             (
                 key("pagedown", shift(), None),
-                Action::Range(Step::PageDown),
+                Action::Range(Step::List(ListStep::PageDown)),
             ),
-            (key("home", shift(), None), Action::Range(Step::Home)),
-            (key("end", shift(), None), Action::Range(Step::End)),
+            (
+                key("home", shift(), None),
+                Action::Range(Step::List(ListStep::First)),
+            ),
+            (
+                key("end", shift(), None),
+                Action::Range(Step::List(ListStep::Last)),
+            ),
             (plain("left"), Action::Cursor(Step::Left)),
             (plain("right"), Action::Cursor(Step::Right)),
             (key("left", shift(), None), Action::Range(Step::Left)),
@@ -640,8 +653,8 @@ mod tests {
     #[test]
     fn keys_on_rows_wait_for_an_arriving_folder_and_everything_waits_behind_them() {
         let on_rows = [
-            Action::Cursor(Step::Down),
-            Action::Range(Step::End),
+            Action::Cursor(Step::List(ListStep::Down)),
+            Action::Range(Step::List(ListStep::Last)),
             Action::Open,
             Action::Jump('f'),
             Action::Pick,
@@ -790,8 +803,8 @@ mod tests {
             assert!(once_per_press(action), "{action:?}");
         }
         for action in [
-            Action::Cursor(Step::Down),
-            Action::Range(Step::Up),
+            Action::Cursor(Step::List(ListStep::Down)),
+            Action::Range(Step::List(ListStep::Up)),
             Action::Up,
             Action::Back,
             Action::Forward,
@@ -825,7 +838,11 @@ mod tests {
             assert!(leaves(action), "{action:?}");
             assert!(!waits(action, true, true, true), "{action:?}");
         }
-        for action in [Action::Open, Action::Cursor(Step::Down), Action::Unpick] {
+        for action in [
+            Action::Open,
+            Action::Cursor(Step::List(ListStep::Down)),
+            Action::Unpick,
+        ] {
             assert!(!leaves(action), "{action:?}");
             assert!(waits(action, true, true, true), "{action:?}");
         }

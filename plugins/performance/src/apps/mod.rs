@@ -61,13 +61,13 @@ fn remembered_in(dir: &Path) -> Vec<AppRow> {
 
 pub(crate) fn save_launcher(app: &AppRow, launcher: Option<&Path>) -> Result<(), String> {
     let _turn = REFRESH.lock();
-    let dir = platform::store_dir().ok_or("no plugin state folder")?;
+    let dir = platform::store_dir().ok_or_else(|| unsaved("no plugin state folder"))?;
     save_launcher_in(&dir, app, launcher)
 }
 
 fn save_launcher_in(dir: &Path, app: &AppRow, launcher: Option<&Path>) -> Result<(), String> {
     let path = dir.join(LAUNCHERS);
-    let mut saved = store::load(&path).map_err(|error| error.to_string())?;
+    let mut saved = store::load(&path).map_err(unsaved)?;
     if let Some(known) = saved.iter().find(|known| {
         known.id == app.id && launcher.is_some_and(|target| target != Path::new(&known.command))
     }) {
@@ -81,12 +81,16 @@ fn save_launcher_in(dir: &Path, app: &AppRow, launcher: Option<&Path>) -> Result
         let mut pinned = app.clone();
         pinned.command = target
             .to_str()
-            .ok_or("launcher path is not valid text")?
+            .ok_or_else(|| unsaved("launcher path is not valid text"))?
             .to_owned();
         saved.push(pinned);
     }
-    qol_fs::atomic_write_durable(&path, store::render(&saved).as_bytes())
-        .map_err(|error| format!("cannot save the launcher for {}: {error}", app.name))
+    qol_fs::atomic_write_durable(&path, store::render(&saved).as_bytes()).map_err(unsaved)
+}
+
+fn unsaved(error: impl fmt::Display) -> String {
+    log::warn!("cannot save the list of apps: {error}");
+    "qol cannot save its list of apps. Try again.".to_string()
 }
 
 pub fn refresh(changed: impl Fn(&AppRow) -> bool) -> Result<Vec<AppRow>, CensusError> {

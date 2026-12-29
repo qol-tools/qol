@@ -9,6 +9,7 @@ use qol_gpui::text::TextStyled;
 use qol_gpui::theme::{
     clear, TextStyle, HEIGHT_INLINE, LINE, SPACE_CELL, SPACE_GUTTER, SPACE_PAD, SPACE_STACK,
 };
+use qol_runtime::no;
 
 use super::{ExplorerView, BAND};
 use crate::ui::browse::{MoveRecord, MoveState};
@@ -22,7 +23,7 @@ pub(super) fn render(view: &ExplorerView) -> AnyElement {
     let records = view.browser.moves();
     let body = if records.is_empty() {
         kit.empty(
-            "No moves yet",
+            no("moves"),
             Some("Copies and moves you start today are listed here".into()),
         )
         .into_any_element()

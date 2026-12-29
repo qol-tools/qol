@@ -10,7 +10,7 @@ use qol_gpui::motion;
 use qol_gpui::scrollbar::ScrollSource;
 use qol_gpui::settings_panel::components::rail_caption;
 use qol_gpui::text::TextStyled;
-use qol_gpui::text_edit::TextField;
+use qol_gpui::text_edit::{TextField, TextPress};
 use qol_gpui::theme::{
     Motion, TextStyle, HEIGHT_CONTROL, HEIGHT_INLINE, OPACITY_DISABLED, SPACE_CELL, SPACE_GUTTER,
     SPACE_INSET, SPACE_TIGHT,
@@ -227,7 +227,13 @@ fn render_row(
                 } else {
                     0.0
                 };
-            RenameLabel::on_ground(field, rail_width - taken, TextStyle::Name, ground)
+            let on_press = cx.listener(|view, press: &TextPress, _window, cx| {
+                if let Some(renaming) = &mut view.renaming {
+                    renaming.field.press_text(press);
+                }
+                cx.notify();
+            });
+            RenameLabel::on_ground(field, rail_width - taken, TextStyle::Name, ground, on_press)
                 .into_any_element()
         }
         None => row.label.into_any_element(),
@@ -300,6 +306,5 @@ fn render_row(
     if current {
         return kit.highlight(element, true).into_any_element();
     }
-    kit.pointable(element, rgb(kit.grounds.rail.lift))
-        .into_any_element()
+    kit.pointable(element).into_any_element()
 }

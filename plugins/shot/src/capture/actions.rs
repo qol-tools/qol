@@ -1,5 +1,6 @@
 use anyhow::Result;
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -46,11 +47,11 @@ impl ShotAction {
         }
     }
 
-    pub fn error_message(self) -> &'static str {
+    pub fn attempt(self) -> &'static str {
         match self {
-            ShotAction::Copy => "Could not copy screenshot",
-            ShotAction::CopyPath => "Could not copy screenshot path",
-            ShotAction::OpenFolder => "Could not open screenshot folder",
+            ShotAction::Copy => "copy the screenshot",
+            ShotAction::CopyPath => "copy the screenshot path",
+            ShotAction::OpenFolder => "open the screenshot folder",
         }
     }
 }
@@ -90,8 +91,7 @@ pub(crate) fn perform_when_file_ready(
         started.elapsed().as_millis()
     );
     if let Err(error) = &result {
-        log::warn!("{surface} action failed: {error:#}");
-        send_notification(action.error_message(), &error.to_string());
+        send_failure(&could_not(action.attempt()).caused_by(error));
     }
     result
 }

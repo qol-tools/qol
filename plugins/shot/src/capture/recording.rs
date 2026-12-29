@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Context, Result};
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -234,10 +235,10 @@ fn start_recording(selected: Rect, config: &Config, feedback: StartedFeedback) -
     } else {
         let _ = platform::stop_capture(&session);
         remove_state_file();
-        send_notification(
-            "Recording failed",
-            &format!("Check {}", platform::capture_log_path().display()),
-        );
+        send_failure(&could_not("start the recording").logged(format!(
+            "the capture process left at once, see {}",
+            platform::capture_log_path().display()
+        )));
         return Err(anyhow!("capture process exited immediately"));
     }
 
@@ -270,13 +271,10 @@ fn prepare_recording_rect(selected: Rect) -> Result<Rect> {
     let rect = geometry::prepare_recording_rect(selected, &monitors, fallback_bounds);
     let even = geometry::even_dimensions(rect);
     if even.w < MIN_RECORDING_DIMENSION_PX || even.h < MIN_RECORDING_DIMENSION_PX {
-        send_notification(
-            "Recording failed",
-            &format!(
-                "Selected area is too small: {}x{} (minimum {}x{})",
-                even.w, even.h, MIN_RECORDING_DIMENSION_PX, MIN_RECORDING_DIMENSION_PX
-            ),
-        );
+        send_failure(&could_not("start the recording").because(format!(
+            "The area must be at least {MIN_RECORDING_DIMENSION_PX} by \
+             {MIN_RECORDING_DIMENSION_PX} pixels"
+        )));
         qol_runtime::probe!(
             "SHOT_RECORD_RECT",
             "selected={} result=rejected reason=too-small prepared={} minimum={}x{}",
@@ -315,7 +313,7 @@ fn stop_capture_processes(state: &platform::CaptureSession, config: &Config) -> 
             state.pid_list()
         );
         if platform::session_alive(state) {
-            send_notification("Recording failed", "Could not stop capture process");
+            send_failure(&could_not("stop the recording"));
             return Err(error).context("capture process is still running after stop request");
         }
     }

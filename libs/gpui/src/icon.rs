@@ -1,4 +1,4 @@
-use gpui::{div, img, px, App, Div, IntoElement, ParentElement, RenderOnce, Styled, Window};
+use gpui::{canvas, px, rgb, App, Corners, Hsla, IntoElement, RenderOnce, Rgba, Styled, Window};
 use qol_hotkeys::chord::Glyph;
 use qol_theme::Mark;
 
@@ -198,13 +198,12 @@ pub fn icon(icon: Icon, size: f32, ink: u32) -> IconView {
 }
 
 impl RenderOnce for IconView {
-    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         tinted(
-            self.icon.name(),
-            &self.icon.markup(),
+            self.icon.name().to_owned(),
+            self.icon.markup(),
             self.size,
             self.ink,
-            window,
         )
     }
 }
@@ -221,9 +220,9 @@ pub fn mark(mark: Mark, size: f32, line: u32) -> MarkView {
 }
 
 impl RenderOnce for MarkView {
-    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let name = format!("mark-{}", self.mark.name());
-        tinted(&name, self.mark.markup(), self.size, self.line, window)
+        tinted(name, self.mark.markup().to_owned(), self.size, self.line)
     }
 }
 
@@ -245,18 +244,30 @@ pub fn svg(name: impl Into<String>, markup: impl Into<String>, size: f32, ink: u
 }
 
 impl RenderOnce for SvgView {
-    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        tinted(&self.name, &self.markup, self.size, self.ink, window)
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        tinted(self.name, self.markup, self.size, self.ink)
     }
 }
 
-fn tinted(name: &str, markup: &str, size: f32, ink: u32, window: &Window) -> Div {
-    let size_px = (size * window.scale_factor()).round() as u32;
-    let image = crate::pictures::icon(name, markup, ink, size_px);
-    div()
-        .flex_none()
-        .size(px(size))
-        .children(image.map(|image| img(image).size(px(size))))
+fn tinted(name: String, markup: String, size: f32, ink: u32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let size_px = (size * window.scale_factor()).round() as u32;
+            let ink = named(window.relit(rgb(ink).into()));
+            if let Some(image) = crate::pictures::icon(&name, &markup, ink, size_px) {
+                let _ = window.paint_image(bounds, Corners::default(), image, 0, false);
+            }
+        },
+    )
+    .flex_none()
+    .size(px(size))
+}
+
+fn named(color: Hsla) -> u32 {
+    let Rgba { r, g, b, .. } = color.into();
+    let channel = |value: f32| (value * 255.0).round() as u8;
+    qol_color::rgb24(channel(r), channel(g), channel(b))
 }
 
 #[cfg(test)]

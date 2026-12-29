@@ -1,4 +1,4 @@
-use axum::{extract::State, http::StatusCode, response::IntoResponse, response::Response, Json};
+use axum::{extract::State, response::IntoResponse, response::Response, Json};
 
 pub(crate) async fn export_config(
     State(state): State<super::ProfileHttpState>,
@@ -10,7 +10,7 @@ pub(crate) async fn export_config(
     );
     match bundle {
         Ok(bundle) => Json(bundle).into_response(),
-        Err(error) => export_server_error(error),
+        Err(error) => super::failed_response(&error),
     }
 }
 
@@ -35,7 +35,7 @@ async fn import_bundle(
 ) -> Result<crate::features::profile::core::ApplyProfileResult, Box<Response>> {
     let result = crate::features::profile::core::apply_import_bundle(&state.plugins_dir, &bundle)
         .await
-        .map_err(|error| Box::new(import_server_error(error)))?;
+        .map_err(|error| Box::new(super::failed_response(&error)))?;
     crate::features::profile::host::apply_profile(&state.plugin_manager, &state.daemon);
     Ok(result)
 }
@@ -52,22 +52,6 @@ fn export_plugins(
         &stored,
     )
     .plugins
-}
-
-fn export_server_error(error: anyhow::Error) -> Response {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        format!("Failed to export profile: {error:#}"),
-    )
-        .into_response()
-}
-
-fn import_server_error(error: anyhow::Error) -> Response {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        format!("Failed to import profile: {error:#}"),
-    )
-        .into_response()
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+mod keys;
 mod model;
 
 use std::collections::HashMap;
@@ -13,25 +14,28 @@ use qol_config::contract::PagesSpec;
 use qol_config::pages::{
     Control, Enter, Go, Notice, Page, Pages, Press, PressReply, Row, Stack, Tone,
 };
+use qol_runtime::could_not;
 
 use crate::deck;
-use crate::key::Key;
 use crate::kit::kit;
+use crate::list_keys::ListStep;
 use crate::scrollbar::{ScrollSource, OVERFLOW_FADE_HEIGHT};
 use crate::surface::SurfaceDismisser;
 
 use super::components::{
-    qr_block, qr_heights, settings_busy_message, settings_destroy_label_group, settings_message,
-    settings_page, settings_tag, settings_tagged_label_group, settings_value_group, HintTone,
-    QrBlock, RowGround, SettingsFeature, SettingsFeedback, SettingsHint, SettingsTick,
-    SettingsToggle,
+    qr_block, qr_heights, settings_busy_message, settings_destroy_label_group, settings_failure,
+    settings_page, settings_row_lit, settings_row_pointable, settings_tag,
+    settings_tagged_label_group, settings_value_group, QrBlock, RowGround, SettingsFeature,
+    SettingsFeedback, SettingsTick, SettingsToggle,
 };
+use super::form_nav::plain_stroke;
 use super::{
-    escape_step, intent, settings_action_spinner, settings_action_word, CustomHints,
-    CustomPanelCallback, CustomPanelContext, CustomPanelFactory, CustomPanelNoticeTone,
-    CustomPanelNotifier, CustomPanelView, CustomSettingsBreadcrumbs, EscapeStep, Intent,
-    SettingsDestination, SettingsGroupHeader, SettingsRow, SettingsRuntime, SettingsValueTone,
+    escape_step, settings_action_spinner, settings_action_word, CustomHints, CustomPanelCallback,
+    CustomPanelContext, CustomPanelFactory, CustomPanelNoticeTone, CustomPanelNotifier,
+    CustomPanelView, CustomSettingsBreadcrumbs, EscapeStep, SettingsDestination,
+    SettingsGroupHeader, SettingsRow, SettingsRuntime, SettingsValueTone,
 };
+use keys::{Command, Leaving, Moment};
 use model::{Item, Moved, Place};
 
 const ANIMATION: &str = "settings-pages-card";
@@ -226,7 +230,9 @@ impl PagesView {
         } else if self.failure.is_none() {
             (self.notify)(
                 CustomPanelNoticeTone::Failure,
-                "That page went away before it opened".to_string(),
+                could_not("open that page")
+                    .because("it went away before it opened")
+                    .into(),
                 cx,
             );
         }
@@ -313,10 +319,9 @@ impl PagesView {
     ) {
         let reply = result.and_then(|value| match value {
             Some(value) => serde_json::from_value::<PressReply>(value).map_err(|error| {
-                format!(
-                    "{} answered in a way qol cannot read: {error}",
-                    self.heading
-                )
+                could_not(format!("read the answer from {}", self.heading))
+                    .logged(error)
+                    .into()
             }),
             None => Ok(PressReply::default()),
         });
@@ -424,12 +429,8 @@ impl PagesView {
         })
     }
 
-    fn front_leave_label(&self) -> Option<String> {
-        if self.stack.len() < 2 {
-            return None;
-        }
-        let (_, page) = self.front()?;
-        page.leave.as_ref().map(|leave| leave.label.clone())
+    fn front_page_leaves(&self) -> bool {
+        self.front().is_some_and(|(_, page)| page.leave.is_some())
     }
 
     fn front(&self) -> Option<(&Place, &Page)> {
@@ -486,17 +487,17 @@ impl PagesView {
         }
     }
 
-    fn move_selection(&mut self, direction: isize) {
+    fn move_selection(&mut self, step: ListStep) {
         let Some((place, page)) = self.front() else {
             return;
         };
         let current = place.index;
-        match model::step(page, current, direction) {
+        match model::step(page, place, step) {
             Some(next) if next != current => self.select(next),
             _ => {
                 place
                     .scroll
-                    .nudge(direction, px(qol_theme::HEIGHT_SETTING_ROW * 3.0));
+                    .push(step, px(qol_theme::HEIGHT_SETTING_ROW * 3.0));
             }
         }
     }
@@ -522,17 +523,16 @@ impl PagesView {
         }
     }
 
-    fn switch(&mut self, on: bool, cx: &mut Context<Self>) -> bool {
+    fn switch(&mut self, on: bool, cx: &mut Context<Self>) {
         let Some((page, row)) = self.selected_row() else {
-            return false;
+            return;
         };
         let Some(Control::Feature { on: now, .. }) = row.control else {
-            return false;
+            return;
         };
         if now != on {
             self.press(page, row.id, Some(on), cx);
         }
-        true
     }
 
     fn click(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -569,35 +569,102 @@ impl PagesView {
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        let key = event.keystroke.key.as_str();
-        if matches!(key, "left" | "right") && !event.keystroke.modifiers.modified() {
-            self.asking = None;
-            if self.switch(key == "right", cx) {
-                cx.notify();
-            }
-            return;
-        }
-        let wanted = intent(key, event.keystroke.key_char.as_deref(), false);
-        if !matches!(wanted, Some(Intent::Activate | Intent::Close)) && self.asking.take().is_some()
+        let stroke = plain_stroke(&event.keystroke);
+        let modified = event.keystroke.modifiers.modified();
+        let command = keys::KEYS
+            .action(&stroke, &self.moment())
+            .filter(|command| !modified || !matches!(command, Command::Off | Command::On));
+        if !matches!(command, Some(Command::Enter | Command::Escape))
+            && self.asking.take().is_some()
         {
             cx.notify();
         }
-        match wanted {
-            Some(Intent::Close) => {
+        match command {
+            Some(Command::Off) => self.switch(false, cx),
+            Some(Command::On) => self.switch(true, cx),
+            Some(Command::Enter) => self.activate(cx),
+            Some(Command::Step) => {
+                if let Some(step) = ListStep::bound(&stroke) {
+                    self.move_selection(step);
+                }
+            }
+            Some(Command::Escape) => {
                 self.escape(window, cx);
                 return;
             }
-            Some(Intent::Up) => self.move_selection(-1),
-            Some(Intent::Down) => self.move_selection(1),
-            Some(Intent::Tab) => self.move_selection(if event.keystroke.modifiers.shift {
-                -1
-            } else {
-                1
-            }),
-            Some(Intent::Activate) => self.activate(cx),
-            _ => return,
+            None => return,
         }
         cx.notify();
+    }
+
+    fn moment(&self) -> Moment {
+        let selected = self.selected_row();
+        let asking = selected
+            .as_ref()
+            .is_some_and(|(page, row)| self.asks_about(page, row));
+        let row = selected.as_ref().map(|(_, row)| row);
+        let control = row.and_then(|row| row.control.as_ref());
+        let feature = match control {
+            Some(Control::Feature { on, .. }) => Some(*on),
+            Some(
+                Control::Toggle(_)
+                | Control::Button(_)
+                | Control::Check
+                | Control::Destroy { .. }
+                | Control::Qr(_),
+            )
+            | None => None,
+        };
+        Moment {
+            page: self.front().is_some(),
+            feature,
+            pressing: self.pressing.is_some(),
+            enter: row.and_then(|row| model::enter_label(row, asking, self.enter_waits(row))),
+            asking,
+            moves: !matches!(control, Some(Control::Qr(_))) && self.selection_moves(),
+            leaving: self.leaving(),
+        }
+    }
+
+    fn asks_about(&self, page: &str, row: &Row) -> bool {
+        matches!(row.control, Some(Control::Destroy { .. }))
+            && self
+                .asking
+                .as_ref()
+                .is_some_and(|(asked_page, asked_row)| asked_page == page && *asked_row == row.id)
+    }
+
+    fn enter_waits(&self, row: &Row) -> bool {
+        match &row.enter {
+            Some(Enter::Press) => self.pressing.is_some(),
+            Some(Enter::Open(page) | Enter::Replace(page)) => {
+                let loaded = self
+                    .pages
+                    .as_ref()
+                    .is_some_and(|pages| pages.page(page).is_some());
+                !loaded && (self.visiting || self.pressing.is_some())
+            }
+            Some(Enter::Back) => self.stack.len() < 2,
+            None => true,
+        }
+    }
+
+    fn selection_moves(&self) -> bool {
+        self.front()
+            .is_some_and(|(place, page)| model::moves(page, place.index))
+    }
+
+    fn leaving(&self) -> Leaving {
+        if self.asking.is_some() {
+            return Leaving::Cancel;
+        }
+        if self.stack.len() < 2 {
+            return Leaving::Close;
+        }
+        if self.front_page_leaves() {
+            return Leaving::Cancel;
+        }
+        Leaving::Back
     }
 
     fn render_row(
@@ -693,6 +760,7 @@ impl PagesView {
             .destroys(destroys)
             .attention(row.attention)
             .dimmed(row.dim)
+            .only_selects(model::enter_verb(row).is_none())
             .on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)))
             .clickable(front)
             .child(label)
@@ -737,6 +805,11 @@ impl PagesView {
         );
         let block = block.relative();
         if front {
+            let block = if model::enter_verb(row).is_some() {
+                settings_row_pointable(block, kit())
+            } else {
+                settings_row_lit(block, kit())
+            };
             block
                 .id(("settings-pages-qr", index))
                 .on_click(cx.listener(move |view, _, _, cx| view.click(index, cx)))
@@ -891,14 +964,17 @@ impl PagesView {
     }
 }
 
+fn unreadable(problem: impl std::fmt::Display) -> String {
+    could_not("show this plugin's settings")
+        .logged(problem)
+        .because("the plugin sent pages qol does not understand")
+        .into()
+}
+
 fn read_pages(value: serde_json::Value) -> Result<Pages, String> {
-    let pages: Pages = serde_json::from_value(value)
-        .map_err(|error| format!("the plugin sent pages qol cannot read: {error}"))?;
+    let pages: Pages = serde_json::from_value(value).map_err(unreadable)?;
     match pages.problems().into_iter().next() {
-        Some(problem) => {
-            log::warn!("the plugin sent broken pages: {problem}");
-            Err("This plugin's settings could not be shown.".to_string())
-        }
+        Some(problem) => Err(unreadable(problem)),
         None => Ok(pages),
     }
 }
@@ -927,45 +1003,7 @@ impl CustomSettingsBreadcrumbs for PagesView {
     }
 
     fn settings_hints(&self) -> Option<CustomHints> {
-        let selected = self.selected_row();
-        let mut left = Vec::new();
-        if let Some((page, row)) = selected.as_ref() {
-            if let Some(Control::Destroy { ask, .. }) = &row.control {
-                let asked = (page.clone(), row.id.clone());
-                if self.asking.as_ref() == Some(&asked) {
-                    return Some(CustomHints {
-                        left: vec![
-                            SettingsHint::new(Key::ENTER, ask.clone()).tone(HintTone::Discard),
-                            SettingsHint::new(Key::UP_DOWN, "move"),
-                        ],
-                        right: vec![SettingsHint::new(Key::ESC, "keep it")],
-                    });
-                }
-            }
-        }
-        let row = selected.map(|(_, row)| row);
-        if let Some(Control::Feature { .. }) = row.as_ref().and_then(|row| row.control.as_ref()) {
-            left.push(SettingsHint::new(Key::LEFT, "off"));
-            left.push(SettingsHint::new(Key::RIGHT, "on"));
-        }
-        if let Some(verb) = row.as_ref().and_then(model::enter_verb) {
-            left.push(SettingsHint::new(Key::ENTER, verb));
-        }
-        if !matches!(
-            row.as_ref().and_then(|row| row.control.as_ref()),
-            Some(Control::Qr(_))
-        ) {
-            left.push(SettingsHint::new(Key::UP_DOWN, "move"));
-        }
-        let escape = match self.front_leave_label() {
-            Some(label) => label,
-            None if self.stack.len() > 1 => "back".to_string(),
-            None => "close".to_string(),
-        };
-        Some(CustomHints {
-            left,
-            right: vec![SettingsHint::new(Key::ESC, escape)],
-        })
+        Some(keys::KEYS.settings_hints(&self.moment()))
     }
 }
 
@@ -1007,7 +1045,7 @@ impl Render for PagesView {
         let body = match (&self.pages, &self.failure) {
             (Some(_), _) => self.render_deck(focused, cx),
             (None, Some(failure)) => settings_page()
-                .child(settings_message(failure.clone(), true, kit()))
+                .child(settings_failure(failure.clone(), kit()))
                 .into_any_element(),
             (None, None) if self.opened.elapsed() >= qol_theme::WAIT_BEFORE_BUSY => settings_page()
                 .child(settings_busy_message(

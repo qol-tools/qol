@@ -1,14 +1,12 @@
 use std::time::SystemTime;
 
 use gpui::{Context, Keystroke, ScrollStrategy};
+use qol_gpui::list_keys::ListStep;
+use qol_gpui::scroll_list::page_of;
 
 use super::ExplorerView;
 use crate::ops::{Clash, Resolve, Room, Stamp, Survey};
 use crate::ui::browse::{copy_only_note, label_of, short_note};
-
-const MINUTE: u64 = 60;
-const HOUR: u64 = 60 * MINUTE;
-const DAY: u64 = 24 * HOUR;
 
 pub(super) fn choices(clash: &Clash, undo: bool) -> Vec<(Resolve, &'static str)> {
     if undo {
@@ -55,26 +53,7 @@ pub(super) fn when(modified: SystemTime, now: SystemTime) -> String {
     let age = now
         .duration_since(modified)
         .map_or(0, |elapsed| elapsed.as_secs());
-    if age < MINUTE {
-        return "just now".to_string();
-    }
-    if age < HOUR {
-        return format!("{} min ago", age / MINUTE);
-    }
-    if age < DAY {
-        return format!("{} h ago", age / HOUR);
-    }
-    if age < 2 * DAY {
-        return "yesterday".to_string();
-    }
-    if age < 30 * DAY {
-        return format!("{} days ago", age / DAY);
-    }
-    if age < 365 * DAY {
-        let months = (age / (30 * DAY)) as usize;
-        return qol_gpui::plural(months, "month ago", "months ago");
-    }
-    qol_gpui::plural((age / (365 * DAY)) as usize, "year ago", "years ago")
+    qol_gpui::format_ago(age)
 }
 
 pub(super) fn stamp_label(stamp: &Stamp, newer: bool, now: SystemTime) -> String {
@@ -173,13 +152,20 @@ impl ExplorerView {
         cx.notify();
     }
 
+    fn step_clash(&mut self, step: ListStep, cx: &mut Context<Self>) {
+        let count = self
+            .browser
+            .surveyed()
+            .map_or(0, |survey| survey.clashes.len());
+        let page = page_of(&self.clash_scroll.0.borrow().base_handle, count);
+        self.select_clash(step.along(count, self.clash_row, page), cx);
+    }
+
     pub(super) fn clash_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
         let shift = keystroke.modifiers.shift;
         match keystroke.key.as_str() {
             "escape" => self.cancel_clash(cx),
             "enter" => self.apply_clash(cx),
-            "up" => self.select_clash(self.clash_row.saturating_sub(1), cx),
-            "down" => self.select_clash(self.clash_row + 1, cx),
             "left" | "right" => {
                 let forward = keystroke.key == "right";
                 let undo = self.browser.undo_asking();
@@ -197,7 +183,11 @@ impl ExplorerView {
                     }
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(step) = ListStep::of(keystroke) {
+                    self.step_clash(step, cx);
+                }
+            }
         }
         cx.stop_propagation();
         cx.notify();
@@ -348,7 +338,7 @@ mod tests {
             (5, "just now"),
             (300, "5 min ago"),
             (7_200, "2 h ago"),
-            (100_000, "yesterday"),
+            (100_000, "1 day ago"),
             (5 * 86_400, "5 days ago"),
         ];
         for (seconds, expected) in cases {

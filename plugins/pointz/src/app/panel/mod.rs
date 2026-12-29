@@ -3,6 +3,7 @@ use qol_config::pages::{Go, Notice, Press, PressReply, Stack};
 use qol_peers::admin::{PageCursor, PointzRequest, PointzStatus, Response};
 use qol_peers::pointz::{PointzSocket, PointzTransport};
 use qol_plugin_daemon::daemon::ReadResult;
+use qol_runtime::could_not;
 use qol_sync::Mutex;
 use serde::Serialize;
 
@@ -62,9 +63,9 @@ fn answer_press<C>(
         Act::Serve(on) => {
             if !tray.serve(on) {
                 let failure = if on {
-                    "PointZerver could not start"
+                    could_not("start PointZerver")
                 } else {
-                    "PointZerver could not stop"
+                    could_not("stop PointZerver")
                 };
                 reply.notice = Some(Notice::Failure(failure.into()));
             }
@@ -78,9 +79,7 @@ fn answer_press<C>(
                 reply.go = Some(Go::Open(PAIR.into()));
                 press.open.push(PAIR.into());
             } else {
-                reply.notice = Some(Notice::Failure(
-                    "PointZerver could not start pairing".into(),
-                ));
+                reply.notice = Some(Notice::Failure(could_not("start pairing").into()));
             }
         }
         Act::Stop => {
@@ -93,9 +92,7 @@ fn answer_press<C>(
                 reply.go = Some(Go::Back);
             } else {
                 let name = pages::name_of(&before.phones, &id).unwrap_or("the phone");
-                reply.notice = Some(Notice::Failure(format!(
-                    "PointZerver could not remove {name}"
-                )));
+                reply.notice = Some(Notice::Failure(could_not(format!("remove {name}")).into()));
             }
         }
         Act::Nothing => {}
@@ -117,7 +114,7 @@ fn current(tray: &impl Tray, memory: &mut Memory, open: &[String]) -> Snapshot {
 fn payload<C, T: Serialize>(value: &T) -> ReadResult<C> {
     match serde_json::to_value(value) {
         Ok(data) => ReadResult::HandledWithData(data),
-        Err(error) => ReadResult::Error(format!("failed to encode the answer: {error}")),
+        Err(error) => ReadResult::Error(could_not("read PointZerver").logged(error).into()),
     }
 }
 

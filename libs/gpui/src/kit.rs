@@ -1,10 +1,12 @@
+use crate::word::HintLabel;
 use gpui::prelude::*;
 use gpui::{
     div, linear_color_stop, linear_gradient, point, px, rgb, rgba, Background, BoxShadow, Div,
-    ElementId, Rgba, SharedString, Stateful,
+    ElementId, Hsla, Rgba, SharedString, Stateful,
 };
 use qol_connection_health::Level;
 use qol_hotkeys::chord::Cap;
+use qol_runtime::{Absent, CouldNot};
 use qol_theme::{Ground, Grounds, SystemPalette, ThemeMode, WashPalette};
 
 use crate::icon::{icon, Icon};
@@ -59,8 +61,6 @@ pub enum ActionCircleGround {
     Picture,
 }
 
-const ACTION_CIRCLE_GROUP: &str = "action-circle";
-
 pub const SECTION_MARK_WIDTH: f32 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +74,7 @@ pub enum NoticeTone {
 pub const CHIP_HEIGHT: f32 = 22.0;
 pub const KEY_CHIP_HEIGHT: f32 = 20.0;
 pub const CHIP_COUNT_HEIGHT: f32 = 16.0;
+pub(crate) const NOTHING_MATCHES: &str = "nothing matches";
 
 pub enum Chip {
     Key(Key),
@@ -280,18 +281,35 @@ impl Kit {
             .rounded_none()
     }
 
-    pub fn pointable<E: Styled + InteractiveElement>(&self, element: E, lift: Rgba) -> E {
-        element.hover(move |style| style.bg(lift))
+    pub fn pointable<E: Styled + InteractiveElement>(&self, element: E) -> E {
+        self.lit(self.pressable(element))
     }
 
-    pub fn revealed_by<E: Styled + InteractiveElement>(
-        &self,
-        element: E,
-        group: &'static str,
-    ) -> E {
+    pub fn pressable<E: Styled>(&self, element: E) -> E {
+        element.cursor(gpui::CursorStyle::PointingHand)
+    }
+
+    pub fn typable<E: Styled>(&self, element: E) -> E {
+        element.cursor(gpui::CursorStyle::IBeam)
+    }
+
+    pub fn unpressable<E: Styled>(&self, element: E) -> E {
+        element.cursor(gpui::CursorStyle::Arrow)
+    }
+
+    pub fn lit<E: Styled + InteractiveElement>(&self, element: E) -> E {
+        let tones = self.lit_tones();
         element
-            .opacity(0.0)
-            .group_hover(group, |style| style.opacity(1.0))
+            .relight(Vec::new())
+            .hover(move |style| style.relight(tones))
+    }
+
+    fn lit_tones(&self) -> Vec<(Hsla, Hsla)> {
+        self.grounds
+            .word_tones(self.palette)
+            .into_iter()
+            .map(|(rest, lit)| (rgb(rest).into(), rgb(lit).into()))
+            .collect()
     }
 
     pub fn highlight_ground(&self, selected: bool) -> Ground {
@@ -303,10 +321,11 @@ impl Kit {
     }
 
     pub fn highlight<E: Styled + InteractiveElement>(&self, row: E, selected: bool) -> E {
-        let row = self.pointable(
-            row.rounded_none(),
-            rgb(self.highlight_ground(selected).lift),
-        );
+        self.pressable(self.highlight_pick(row, selected))
+    }
+
+    pub fn highlight_pick<E: Styled + InteractiveElement>(&self, row: E, selected: bool) -> E {
+        let row = self.lit(row.rounded_none());
         if selected {
             row.bg(rgb(self.grounds.band.bg))
         } else {
@@ -465,7 +484,18 @@ impl Kit {
             )
     }
 
-    pub fn empty(&self, title: impl Into<SharedString>, detail: Option<SharedString>) -> Div {
+    pub fn empty(&self, absent: Absent, detail: Option<SharedString>) -> Div {
+        self.told(absent.to_string(), detail)
+    }
+
+    pub fn could_not(&self, failure: &CouldNot) -> Div {
+        self.told(
+            failure.title().to_string(),
+            Some(failure.detail().to_string().into()),
+        )
+    }
+
+    fn told(&self, title: impl Into<SharedString>, detail: Option<SharedString>) -> Div {
         let pane = self.grounds.pane;
         div()
             .flex_1()
@@ -478,6 +508,7 @@ impl Kit {
             .px(px(qol_theme::SPACE_GUTTER))
             .child(
                 div()
+                    .max_w_full()
                     .text(TextStyle::Name)
                     .text_color(rgb(pane.ink))
                     .child(title.into()),
@@ -485,11 +516,17 @@ impl Kit {
             .when_some(detail, |block, detail| {
                 block.child(
                     div()
+                        .max_w_full()
                         .text(TextStyle::Detail)
                         .text_color(rgb(pane.soft))
                         .child(detail),
                 )
             })
+    }
+
+    pub fn nothing_matches(&self, typed: &str) -> Div {
+        self.told(format!("Nothing matches \u{201c}{typed}\u{201d}"), None)
+            .debug_selector(|| NOTHING_MATCHES.to_string())
     }
 
     pub fn keycap_inked(&self, key: Key, ink: u32) -> Div {
@@ -594,17 +631,21 @@ impl Kit {
             .text_color(rgb(self.grounds.pane.faint))
     }
 
-    pub fn hint(&self, key: Key, label: impl Into<SharedString>) -> Div {
+    pub fn hint(&self, key: Key, label: impl Into<HintLabel>) -> Div {
+        self.hint_labelled(key, label.into().into())
+    }
+
+    pub(crate) fn hint_labelled(&self, key: Key, label: SharedString) -> Div {
         div()
             .flex_none()
             .flex()
             .items_center()
             .gap(px(qol_theme::SPACE_SNUG))
-            .child(self.chip(Chip::Key(key), self.grounds.pane))
-            .child(label.into())
+            .child(self.keycap_inked(key, self.grounds.pane.soft))
+            .child(label)
     }
 
-    pub fn hint_keys(&self, keys: &[Key], label: impl Into<SharedString>) -> Div {
+    pub fn hint_keys(&self, keys: &[Key], label: impl Into<HintLabel>) -> Div {
         div()
             .flex_none()
             .flex()
@@ -614,7 +655,7 @@ impl Kit {
                 keys.iter()
                     .map(|key| self.chip(Chip::Key(*key), self.grounds.pane)),
             )
-            .child(label.into())
+            .child(SharedString::from(label.into()))
     }
 
     pub fn hint_readout(&self) -> Div {
@@ -648,11 +689,14 @@ impl Kit {
         &self,
         id: impl Into<gpui::ElementId>,
         key: Key,
-        label: impl Into<SharedString>,
+        label: impl Into<HintLabel>,
         on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
         self.hint_press(
-            self.hint(key, label).px(px(qol_theme::SPACE_SNUG)),
+            div()
+                .flex_none()
+                .px(px(qol_theme::SPACE_SNUG))
+                .child(self.hint(key, label)),
             id,
             move |event, window, cx| {
                 if event.click_count() <= 1 {
@@ -668,16 +712,12 @@ impl Kit {
         id: impl Into<gpui::ElementId>,
         on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
-        self.pointable(
-            part.id(id)
-                .cursor(gpui::CursorStyle::PointingHand)
-                .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-                .on_click(on_click),
-            rgba(self.washes.fill_hover.packed()),
-        )
+        self.pointable(part.id(id))
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(on_click)
     }
 
     pub fn letter_tile(&self, name: &str) -> Div {
@@ -754,6 +794,11 @@ impl Kit {
         selected: bool,
     ) -> Stateful<Div> {
         let ground = self.highlight_ground(selected);
+        let (name_ink, key_ink) = if selected {
+            (ground.ink, ground.soft)
+        } else {
+            (ground.soft, ground.faint)
+        };
         let row = div()
             .id(id)
             .flex_none()
@@ -763,11 +808,9 @@ impl Kit {
             .items_center()
             .gap(px(qol_theme::SPACE_CELL))
             .text(TextStyle::ListName)
-            .text_color(rgb(ground.ink))
+            .text_color(rgb(name_ink))
             .child(div().flex_1().min_w_0().child(name.into()))
-            .when_some(key, |row, key| {
-                row.child(self.key_name(&[key], ground.soft))
-            });
+            .when_some(key, |row, key| row.child(self.key_name(&[key], key_ink)));
         self.highlight(row, selected)
     }
 
@@ -791,16 +834,14 @@ impl Kit {
     }
 
     pub fn button_ghost(&self, text: impl Into<SharedString>) -> Div {
-        self.lifted_well(self.button_base(text))
-            .text_color(rgb(self.palette.text_primary))
+        self.pointable_well(self.button_base(text))
+            .text_color(rgb(self.palette.text_secondary))
     }
 
     pub fn button_solid(&self, text: impl Into<SharedString>) -> Div {
-        let cast = self.washes.cast.rgb;
-        self.button_base(text)
+        self.pointable(self.button_base(text))
             .bg(rgb(self.palette.solid_fill))
-            .text_color(rgb(self.palette.solid_ink))
-            .hover(move |style| style.shadow(raised_shadow(cast)))
+            .text_color(rgb(self.palette.solid_soft()))
     }
 
     pub fn button_inked(&self, ground: Ground) -> Div {
@@ -814,21 +855,17 @@ impl Kit {
             .rounded(px(qol_theme::RADIUS_CONTROL))
             .bg(rgb(ground.mark))
             .text(TextStyle::ListName)
-            .text_color(rgb(ground.on_mark))
+            .text_color(rgb(ground.on_mark_soft()))
     }
 
-    fn lifted_well(&self, control: Div) -> Div {
-        let hover = rgba(translucent(self.palette.text_primary, Alpha::Tint));
-        control
+    fn pointable_well(&self, control: Div) -> Div {
+        self.pointable(control)
             .bg(rgba(self.grounds.pane.well.packed()))
-            .hover(move |style| style.bg(hover))
     }
 
     pub fn window_control(&self, icon: WindowControlIcon) -> Div {
         let ink = rgb(self.palette.text_secondary);
-        let hover = rgba(self.washes.fill_hover.packed());
-        div()
-            .group("window-control")
+        self.pointable(div())
             .flex_none()
             .size(px(qol_theme::HEIGHT_INLINE))
             .flex()
@@ -842,8 +879,6 @@ impl Kit {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(qol_theme::RADIUS_TIGHT))
-                    .group_hover("window-control", move |style| style.bg(hover))
                     .child(
                         gpui::canvas(
                             |_, _, _| (),
@@ -897,26 +932,17 @@ impl Kit {
     pub fn action_ink(&self, state: ActionCircleState) -> u32 {
         match state {
             ActionCircleState::Resting | ActionCircleState::Disabled => self.palette.text_secondary,
-            ActionCircleState::Primary => self.palette.solid_ink,
+            ActionCircleState::Primary => self.palette.solid_soft(),
             ActionCircleState::Armed => self.palette.accent_ink,
         }
     }
 
     pub fn action_icon(&self, glyph: Icon, state: ActionCircleState) -> Div {
         let size = qol_theme::TEXT_BODY;
-        let resting = div().child(icon(glyph, size, self.action_ink(state)));
-        let frame = div().flex_none().relative().size(px(size));
-        if state != ActionCircleState::Resting {
-            return frame.child(resting);
-        }
-        let hovered =
-            div()
-                .absolute()
-                .inset_0()
-                .child(icon(glyph, size, self.palette.text_primary));
-        frame
-            .child(resting.group_hover(ACTION_CIRCLE_GROUP, |style| style.opacity(0.0)))
-            .child(self.revealed_by(hovered, ACTION_CIRCLE_GROUP))
+        div()
+            .flex_none()
+            .size(px(size))
+            .child(icon(glyph, size, self.action_ink(state)))
     }
 
     pub fn action_circle(
@@ -926,7 +952,6 @@ impl Kit {
         ground: ActionCircleGround,
     ) -> Div {
         let circle = div()
-            .group(ACTION_CIRCLE_GROUP)
             .flex_none()
             .w(px(size.px()))
             .h(px(size.px()))
@@ -935,26 +960,18 @@ impl Kit {
             .items_center()
             .justify_center();
         match (state, ground) {
-            (ActionCircleState::Resting, ActionCircleGround::Pane) => self.lifted_well(circle),
+            (ActionCircleState::Resting, ActionCircleGround::Pane) => self.pointable_well(circle),
             (ActionCircleState::Resting, ActionCircleGround::Picture) => {
-                self.pointable(self.picture_disc(circle), rgb(self.grounds.menu.lift))
+                self.pointable(self.picture_disc(circle))
             }
-            (ActionCircleState::Primary, _) => {
-                let mut hovered = vec![BoxShadow {
-                    color: rgba(self.grounds.pane.halo.packed()).into(),
-                    offset: point(px(0.0), px(0.0)),
-                    blur_radius: px(0.0),
-                    spread_radius: px(qol_theme::ACTION_CIRCLE_HOVER_HALO),
-                }];
-                hovered.extend(float_shadow(self.palette.text_primary));
-                circle
-                    .bg(rgb(self.palette.accent))
-                    .border(px(qol_theme::LINE))
-                    .border_color(rgb(self.palette.border_subtle))
-                    .shadow(float_shadow(self.palette.text_primary))
-                    .hover(move |style| style.shadow(hovered))
-            }
-            (ActionCircleState::Armed, _) => circle
+            (ActionCircleState::Primary, _) => self
+                .pointable(circle)
+                .bg(rgb(self.palette.accent))
+                .border(px(qol_theme::LINE))
+                .border_color(rgb(self.palette.border_subtle))
+                .shadow(float_shadow(self.palette.text_primary)),
+            (ActionCircleState::Armed, _) => self
+                .pointable(circle)
                 .bg(rgb(self.palette.accent_fill))
                 .border(px(qol_theme::LINE))
                 .border_color(rgb(self.palette.accent))
@@ -984,7 +1001,8 @@ impl Kit {
     }
 
     pub fn segment(&self, label: impl Into<SharedString>, active: bool) -> Div {
-        let segment = div()
+        let segment = self
+            .pointable(div())
             .px(px(qol_theme::SPACE_CELL))
             .py(px(qol_theme::SPACE_STACK))
             .rounded(px(qol_theme::RADIUS_TIGHT))
@@ -995,11 +1013,7 @@ impl Kit {
                 .bg(rgb(self.grounds.band.bg))
                 .text_color(rgb(self.palette.text_primary))
         } else {
-            let hover = rgba(self.washes.fill_hover.packed());
-            let ink = rgb(self.palette.text_primary);
-            segment
-                .text_color(rgb(self.grounds.pane.faint))
-                .hover(move |style| style.bg(hover).text_color(ink))
+            segment.text_color(rgb(self.grounds.pane.faint))
         }
     }
 
@@ -1181,8 +1195,27 @@ mod tests {
         RAIL_SCRIM_START,
     };
     use super::{focus_ring_bands, Kit};
-    use gpui::{px, rgb, rgba, Fill, Hsla, SharedString, Styled};
+    use gpui::prelude::*;
+    use gpui::{
+        canvas, div, point, px, rgb, rgba, Context, CursorStyle, Fill, Hsla, Modifiers,
+        SharedString, TestAppContext, Window,
+    };
     use qol_theme::{status_look, StatusTone, ThemeMode, DARK_SYSTEM, LIGHT_SYSTEM};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    #[test]
+    fn each_pointer_says_what_the_mouse_does_there() {
+        let kit = Kit::new(ThemeMode::Dark, DARK_SYSTEM);
+        for (mut element, shape) in [
+            (kit.pressable(div()), CursorStyle::PointingHand),
+            (kit.unpressable(div()), CursorStyle::Arrow),
+            (kit.typable(div()), CursorStyle::IBeam),
+        ] {
+            assert_eq!(element.style().mouse_cursor, Some(shape));
+        }
+    }
 
     #[test]
     fn a_circle_over_a_picture_keeps_an_opaque_edged_disc() {
@@ -1417,5 +1450,98 @@ mod tests {
             path_label("/a/b/c/"),
             ("/a/".to_string(), "b/c".to_string())
         );
+    }
+
+    struct Unmatched(&'static str);
+
+    impl Render for Unmatched {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(200.0)).h(px(qol_theme::HEIGHT_BAND)).child(
+                Kit::new(ThemeMode::Dark, DARK_SYSTEM)
+                    .told(self.0, None)
+                    .debug_selector(|| "block".to_string())
+                    .child(div().debug_selector(|| "end".to_string())),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_title_in_an_empty_list_stays_on_one_line(cx: &mut TestAppContext) {
+        let mut ends = Vec::new();
+        for title in [
+            "short",
+            "a title that is a great deal longer than the list is wide",
+        ] {
+            let (_, cx) = cx.add_window_view(move |_, _| Unmatched(title));
+            assert_eq!(cx.debug_bounds("block").unwrap().size.width, px(200.0));
+            ends.push(cx.debug_bounds("end").unwrap().origin.y);
+        }
+        assert_eq!(ends[0], ends[1]);
+    }
+
+    type Drawn = Rc<RefCell<HashMap<&'static str, Hsla>>>;
+
+    struct Nested {
+        kit: Kit,
+        drawn: Drawn,
+    }
+
+    impl Nested {
+        fn word(&self, name: &'static str) -> impl IntoElement {
+            let drawn = self.drawn.clone();
+            let soft: Hsla = rgb(self.kit.grounds.pane.soft).into();
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    drawn
+                        .borrow_mut()
+                        .insert(name, window.relit(soft.alpha(0.5)));
+                },
+            )
+            .size(px(40.0))
+        }
+    }
+
+    impl Render for Nested {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let button = self
+                .kit
+                .pointable(div().id("button"))
+                .child(self.word("button"));
+            div().size_full().child(self.word("outside")).child(
+                self.kit
+                    .pointable(div().id("row").flex())
+                    .child(self.word("row"))
+                    .child(button),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn pointing_lights_the_words_of_what_a_click_would_press(cx: &mut TestAppContext) {
+        let kit = Kit::new(ThemeMode::Dark, DARK_SYSTEM);
+        let drawn = Drawn::default();
+        let sink = drawn.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Nested { kit, drawn: sink });
+        for (x, y, lit) in [
+            (20.0, 20.0, vec![]),
+            (20.0, 60.0, vec!["row"]),
+            (60.0, 60.0, vec!["row", "button"]),
+            (20.0, 20.0, vec![]),
+        ] {
+            cx.simulate_mouse_move(point(px(x), px(y)), None, Modifiers::default());
+            for name in ["outside", "row", "button"] {
+                let tone = if lit.contains(&name) {
+                    kit.grounds.pane.ink
+                } else {
+                    kit.grounds.pane.soft
+                };
+                assert_eq!(
+                    drawn.borrow()[name],
+                    Hsla::from(rgb(tone)).alpha(0.5),
+                    "{name} with the pointer at {x}, {y}"
+                );
+            }
+        }
     }
 }

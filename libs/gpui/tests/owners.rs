@@ -399,10 +399,10 @@ fn the_apply_step_guards_the_retired_words_and_every_word_the_module_owns() {
         );
     }
     for owned in [
-        words::CONFIRM,
+        words::CONFIRM.text(),
         words::SAVE_QUESTION_TITLE,
         words::SAVE_ANSWER,
-        words::SAVE_VERB,
+        words::SAVE_VERB.text(),
         words::DISCARD_ANSWER,
     ] {
         assert!(

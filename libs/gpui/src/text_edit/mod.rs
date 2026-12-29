@@ -10,8 +10,8 @@ mod platform;
 
 pub(crate) use field::caret_bar;
 pub use field::{
-    marked, needs_mark, single_line, visible_char_count, ShownText, TextField, TextFieldElement,
-    CARET_WIDTH,
+    marked, needs_mark, single_line, typed_line, visible_char_count, OnTextPress, TextField,
+    TextFieldElement, TextPress, CARET_WIDTH,
 };
 
 use std::cell::RefCell;
@@ -233,10 +233,27 @@ pub fn word_end_after(text: &str, cursor: usize) -> usize {
     idx
 }
 
+fn word_around(text: &str, letter: usize) -> (usize, usize) {
+    let kinds: Vec<_> = text
+        .chars()
+        .map(|ch| (is_word_char(ch), ch.is_whitespace()))
+        .collect();
+    let letter = letter.min(kinds.len().saturating_sub(1));
+    let Some(under) = kinds.get(letter) else {
+        return (0, 0);
+    };
+    let before = kinds[..letter].iter().rev();
+    let after = kinds[letter..].iter();
+    (
+        letter - before.take_while(|kind| *kind == under).count(),
+        letter + after.take_while(|kind| *kind == under).count(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_edit_key, span, word_end_after, word_start_before, Clipboard, EditKey,
+        apply_edit_key, span, word_around, word_end_after, word_start_before, Clipboard, EditKey,
         MemoryClipboard, Span, TextField,
     };
     use gpui::{Keystroke, Modifiers};
@@ -479,6 +496,21 @@ mod tests {
                 expect,
                 "{text:?} at {cursor}"
             );
+        }
+    }
+
+    #[test]
+    fn the_word_around_a_letter_is_its_run_of_one_kind() {
+        for (text, letter, expect) in [
+            ("qol memory", 0, (0, 3)),
+            ("qol memory", 2, (0, 3)),
+            ("qol  memory", 3, (3, 5)),
+            ("a --b", 3, (2, 4)),
+            ("héllo wörld", 7, (6, 11)),
+            ("qol", 99, (0, 3)),
+            ("", 0, (0, 0)),
+        ] {
+            assert_eq!(word_around(text, letter), expect, "{text:?} at {letter}");
         }
     }
 

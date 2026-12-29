@@ -339,9 +339,9 @@ pub fn render(kit: Kit, card: Div, frame: DeckFrame) -> Div {
                     .children(mark);
                     if let Some(on_sliver) = on_sliver.as_ref() {
                         let on_sliver = on_sliver.clone();
-                        let stub = stub
+                        let stub = kit
+                            .pressable(stub)
                             .id(("settings-deck-sliver", index))
-                            .cursor_pointer()
                             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                 on_sliver(index, window, cx)
                             });

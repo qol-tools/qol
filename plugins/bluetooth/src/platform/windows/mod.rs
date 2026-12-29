@@ -4,7 +4,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use qol_audio::bluetooth::BluetoothEndpoint;
 use qol_headless::DoctorCheckResult;
 use qol_platform::native::wide::from_wide;
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::send_failure;
 use qol_runtime::protocol::DaemonRequest;
 use windows::core::{Owned, GUID, HRESULT, PCWSTR};
 use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
@@ -498,8 +498,7 @@ fn restore_input_services() {
             .is_none_or(|paired| paired.iter().any(|known| known == address))
     };
     for failure in input_service::restore(&journal, still_paired, enable_journaled_input_service) {
-        log::warn!("{failure}");
-        send_notification("Bluetooth", &failure);
+        send_failure(&failure);
     }
 }
 

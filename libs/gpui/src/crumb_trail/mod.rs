@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     anchored, canvas, deferred, div, font, px, relative, rgb, rgba, AnyElement, App, Bounds, Div,
-    ElementId, MouseButton, Pixels, Rgba, SharedString, Window,
+    ElementId, Pixels, Rgba, SharedString, Stateful, Window,
 };
 use qol_theme::{translucent, Alpha, TextStyle};
 
@@ -13,7 +13,7 @@ use crate::kit::Kit;
 use crate::scroll_list::SelectionScroll;
 use crate::scrollbar::OVERFLOW_FADE_HEIGHT;
 use crate::text::{laid_out_width, shaped_width, TextStyled};
-use crate::text_edit::{visible_char_count, TextFieldElement, CARET_WIDTH};
+use crate::text_edit::{visible_char_count, OnTextPress, TextFieldElement, TextPress, CARET_WIDTH};
 
 mod path_edit;
 
@@ -39,6 +39,7 @@ struct SuggestionScroll {
 struct Editing {
     edit: PathEdit,
     width: f32,
+    on_press: OnTextPress,
 }
 
 #[derive(IntoElement)]
@@ -50,7 +51,6 @@ pub struct CrumbTrail {
     on_crumb: Option<CrumbClick>,
     on_edit: Option<EditRequest>,
     on_suggestion: Option<CrumbClick>,
-    on_caret: Option<CrumbClick>,
     folds: Option<Folds>,
     kit: Kit,
 }
@@ -74,7 +74,6 @@ impl CrumbTrail {
             on_crumb: None,
             on_edit: None,
             on_suggestion: None,
-            on_caret: None,
             folds: None,
             kit,
         }
@@ -98,11 +97,6 @@ impl CrumbTrail {
         self
     }
 
-    pub fn on_caret(mut self, on_caret: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
-        self.on_caret = Some(Rc::new(on_caret));
-        self
-    }
-
     pub fn folds(
         mut self,
         open: bool,
@@ -120,10 +114,16 @@ impl CrumbTrail {
         self
     }
 
-    pub fn editing(mut self, edit: &PathEdit, width: f32) -> Self {
+    pub fn editing(
+        mut self,
+        edit: &PathEdit,
+        width: f32,
+        on_press: impl Fn(&TextPress, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.editing = Some(Editing {
             edit: edit.clone(),
             width,
+            on_press: Box::new(on_press),
         });
         self
     }
@@ -139,23 +139,11 @@ impl RenderOnce for CrumbTrail {
             on_crumb,
             on_edit,
             on_suggestion,
-            on_caret,
             folds,
             kit,
         } = self;
         match editing {
-            Some(Editing { edit, width }) => path_field(
-                &id,
-                &edit,
-                width,
-                Handlers {
-                    on_suggestion,
-                    on_caret,
-                },
-                kit,
-                window,
-                cx,
-            ),
+            Some(editing) => path_field(&id, editing, on_suggestion, kit, window, cx),
             None => {
                 let folded = fit.map_or(0..0, |width| folded_run(&crumbs, width, window));
                 let hidden: Vec<(usize, SharedString)> = folded
@@ -163,7 +151,7 @@ impl RenderOnce for CrumbTrail {
                     .filter_map(|index| Some((index, crumbs.get(index)?.clone())))
                     .collect();
                 let mark = fold_mark(&id, hidden, on_crumb.clone(), folds, kit, window, cx);
-                read_only(id, crumbs, folded, mark, on_crumb, on_edit, kit)
+                read_only(id, crumbs, folded, mark, Targets { on_crumb, on_edit }, kit)
             }
         }
     }
@@ -213,19 +201,23 @@ fn separator(color: Rgba) -> AnyElement {
         .into_any_element()
 }
 
+struct Targets {
+    on_crumb: Option<CrumbClick>,
+    on_edit: Option<EditRequest>,
+}
+
 fn read_only(
     id: ElementId,
     crumbs: Vec<SharedString>,
     folded: Range<usize>,
     mark: AnyElement,
-    on_crumb: Option<CrumbClick>,
-    on_edit: Option<EditRequest>,
+    targets: Targets,
     kit: Kit,
 ) -> AnyElement {
+    let Targets { on_crumb, on_edit } = targets;
     let last = crumbs.len().saturating_sub(1);
     let divider = rgba(translucent(kit.grounds.pane.faint, Alpha::Veil));
     let mut children = Vec::with_capacity(crumbs.len() * 2);
-    let faint = rgb(kit.grounds.pane.faint);
     let mut mark = Some(mark);
     for (index, label) in crumbs.into_iter().enumerate() {
         if folded.contains(&index) {
@@ -238,18 +230,28 @@ fn read_only(
         if index > 0 {
             children.push(separator(divider));
         }
-        let crumb = if index == last {
-            div().min_w_0().text_color(rgb(kit.grounds.pane.ink))
-        } else {
-            div()
-                .flex_none()
-                .max_w(px(CRUMB_MAX_WIDTH))
-                .text_color(faint)
-        };
-        let crumb = crumb.child(label);
-        children.push(match &on_crumb {
-            Some(on_crumb) => clickable_crumb(crumb, index, on_crumb.clone()),
-            None => crumb.into_any_element(),
+        if index == last {
+            children.push(
+                div()
+                    .min_w_0()
+                    .text_color(rgb(kit.grounds.pane.ink))
+                    .child(label)
+                    .into_any_element(),
+            );
+            continue;
+        }
+        let crumb = div().flex_none().max_w(px(CRUMB_MAX_WIDTH));
+        children.push(match on_crumb.clone() {
+            Some(on_crumb) => word_target(crumb, index, label, kit)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    on_crumb(index, window, cx);
+                })
+                .into_any_element(),
+            None => crumb
+                .text_color(rgb(kit.grounds.pane.faint))
+                .child(label)
+                .into_any_element(),
         });
     }
     let trail = kit.crumb_row().children(children);
@@ -258,9 +260,8 @@ fn read_only(
     }
     let trail = trail.id(id);
     match on_edit {
-        Some(on_edit) => trail
-            .flex_1()
-            .cursor_text()
+        Some(on_edit) => kit
+            .typable(trail.flex_1())
             .on_click(move |_, window, cx| on_edit(window, cx))
             .into_any_element(),
         None => trail.into_any_element(),
@@ -279,16 +280,15 @@ fn fold_mark(
     let mark = div()
         .relative()
         .flex_none()
-        .text_color(rgb(kit.grounds.pane.faint))
-        .child("…");
+        .text_color(rgb(kit.grounds.pane.faint));
     let (Some(Folds { open, on_toggle }), Some(on_crumb)) = (folds, on_crumb) else {
-        return mark.into_any_element();
+        return mark.child("…").into_any_element();
     };
     if hidden.is_empty() {
         if open {
             window.defer(cx, move |window, cx| on_toggle(false, window, cx));
         }
-        return mark.into_any_element();
+        return mark.child("…").into_any_element();
     }
     let scroll = window.use_keyed_state(
         ElementId::NamedChild(Box::new(id.clone()), "folds".into()),
@@ -313,8 +313,14 @@ fn fold_mark(
             kit,
         )
     });
-    mark.id("folds")
-        .cursor_pointer()
+    let press = word_target(div(), "folds", "…".into(), kit).on_click(move |_, window, cx| {
+        cx.stop_propagation();
+        if !open {
+            reset.read(cx).rewind();
+        }
+        toggle(!open, window, cx);
+    });
+    mark.child(press)
         .child(
             canvas(
                 move |bounds, _, _| measured.set(Some(bounds)),
@@ -323,13 +329,6 @@ fn fold_mark(
             .absolute()
             .inset_0(),
         )
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            if !open {
-                reset.read(cx).rewind();
-            }
-            toggle(!open, window, cx);
-        })
         .when_some(menu, |mark, menu| {
             mark.child(
                 div()
@@ -383,35 +382,34 @@ fn fold_menu(
         })
 }
 
-fn clickable_crumb(crumb: Div, index: usize, on_crumb: CrumbClick) -> AnyElement {
-    crumb
-        .id(index)
-        .cursor_pointer()
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            on_crumb(index, window, cx);
-        })
-        .into_any_element()
+fn word_target(
+    element: Div,
+    id: impl Into<ElementId>,
+    label: SharedString,
+    kit: Kit,
+) -> Stateful<Div> {
+    kit.pointable(element.id(id))
+        .text_color(rgb(kit.grounds.pane.faint))
+        .child(label)
 }
 
 fn menu_list() -> Div {
     div().max_h(px(MENU_HEIGHT)).flex().flex_col()
 }
 
-struct Handlers {
-    on_suggestion: Option<CrumbClick>,
-    on_caret: Option<CrumbClick>,
-}
-
 fn path_field(
     id: &ElementId,
-    edit: &PathEdit,
-    width: f32,
-    handlers: Handlers,
+    editing: Editing,
+    on_suggestion: Option<CrumbClick>,
     kit: Kit,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let Editing {
+        edit,
+        width,
+        on_press,
+    } = editing;
     let scroll = window.use_keyed_state(
         ElementId::NamedChild(Box::new(id.clone()), "suggestions".into()),
         cx,
@@ -420,55 +418,25 @@ fn path_field(
     let pane = kit.grounds.pane;
     let size = TextStyle::Code.spec().size;
     let mono = font(qol_theme::font_mono());
-    let advance = shaped_width(window, "0", mono.clone(), size);
+    let advance = shaped_width(window, "0", mono, size);
     let visible = visible_char_count(width - 2.0 * qol_theme::SPACE_CELL - CARET_WIDTH, advance);
-    let mut text = TextFieldElement::new(edit.field(), visible, advance)
+    let field = TextFieldElement::new(edit.field(), visible, advance)
         .with_marks()
         .measure(|shown| shaped_width(window, shown, font(qol_theme::font_mono()), size))
-        .on(pane);
-    let shown = text.shown_text();
-    let text = text.render();
-    let text_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
-    let measured = text_bounds.clone();
-    let text = div()
-        .relative()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .child(text)
-        .child(
-            canvas(
-                move |bounds, _, _| measured.set(Some(bounds)),
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        );
-    let field = div()
-        .flex()
-        .items_center()
-        .w(px(width))
-        .h(px(qol_theme::HEIGHT_CONTROL))
-        .px(px(qol_theme::SPACE_CELL))
-        .rounded(px(qol_theme::RADIUS_CONTROL))
-        .bg(rgba(pane.well.packed()))
-        .map(|field| kit.ringed(field, pane, qol_theme::RADIUS_CONTROL))
-        .text(TextStyle::Code)
-        .text_color(rgb(pane.ink))
-        .child(text)
-        .when_some(handlers.on_caret, |field, on_caret| {
-            field
-                .cursor_text()
-                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    let Some(bounds) = text_bounds.get() else {
-                        return;
-                    };
-                    cx.stop_propagation();
-                    let x = f32::from(event.position.x - bounds.origin.x);
-                    let index = shown
-                        .caret_at(x, |prefix| shaped_width(window, prefix, mono.clone(), size));
-                    on_caret(index, window, cx);
-                })
+        .on(pane)
+        .render(on_press, |text| {
+            div()
+                .flex()
+                .items_center()
+                .w(px(width))
+                .h(px(qol_theme::HEIGHT_CONTROL))
+                .px(px(qol_theme::SPACE_CELL))
+                .rounded(px(qol_theme::RADIUS_CONTROL))
+                .bg(rgba(pane.well.packed()))
+                .map(|field| kit.ringed(field, pane, qol_theme::RADIUS_CONTROL))
+                .text(TextStyle::Code)
+                .text_color(rgb(pane.ink))
+                .child(div().flex_1().min_w_0().overflow_hidden().child(text))
         });
     div()
         .relative()
@@ -476,7 +444,7 @@ fn path_field(
         .w(px(width))
         .child(field)
         .when_some(
-            suggestion_menu(edit, width, handlers.on_suggestion, scroll.read(cx), kit),
+            suggestion_menu(&edit, width, on_suggestion, scroll.read(cx), kit),
             |slot, menu| {
                 slot.child(
                     div()
@@ -548,7 +516,7 @@ fn menu_row(
                 on_click(index, window, cx);
             })
             .into_any_element(),
-        None => row.into_any_element(),
+        None => kit.unpressable(row).into_any_element(),
     }
 }
 
@@ -558,11 +526,12 @@ mod tests {
     use std::rc::Rc;
 
     use gpui::prelude::*;
-    use gpui::{div, Context, TestAppContext, Window};
-    use qol_theme::{ThemeMode, LIGHT_SYSTEM};
+    use gpui::{div, point, px, Context, Modifiers, TestAppContext, Window};
+    use qol_theme::{TextStyle, ThemeMode, LIGHT_SYSTEM};
 
     use super::{fold, CrumbTrail};
     use crate::kit::Kit;
+    use crate::text::laid_out_width;
 
     struct OpenFolds {
         fit: f32,
@@ -592,6 +561,57 @@ mod tests {
             let seen = closed.clone();
             cx.add_window_view(|_, _| OpenFolds { fit, closed: seen });
             assert_eq!(closed.get(), closes, "fit {fit}");
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Press {
+        Crumb(usize),
+        Edit,
+    }
+
+    struct Band {
+        pressed: Rc<Cell<Option<Press>>>,
+    }
+
+    impl Render for Band {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let picked = self.pressed.clone();
+            let edited = self.pressed.clone();
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .w(px(600.0))
+                .child(
+                    CrumbTrail::new("trail", LABELS, Kit::new(ThemeMode::Light, LIGHT_SYSTEM))
+                        .on_crumb(move |index, _, _| picked.set(Some(Press::Crumb(index))))
+                        .on_edit(move |_, _| edited.set(Some(Press::Edit))),
+                )
+        }
+    }
+
+    const LABELS: [&str; 2] = ["qol settings", "notifications"];
+
+    #[gpui::test]
+    fn an_earlier_crumb_takes_a_click_on_its_whole_word_and_the_last_leaves_it_to_the_band(
+        cx: &mut TestAppContext,
+    ) {
+        let pressed = Rc::new(Cell::new(None));
+        let seen = pressed.clone();
+        let (_, cx) = cx.add_window_view(|_, _| Band { pressed: seen });
+        let [first, last] = cx.update(|window, _| {
+            LABELS.map(|label| laid_out_width(window, label, TextStyle::Heading))
+        });
+        for (at, expected) in [
+            (1.0, Press::Crumb(0)),
+            (first - 1.0, Press::Crumb(0)),
+            (first + last, Press::Edit),
+        ] {
+            pressed.set(None);
+            cx.simulate_click(point(px(at), px(10.0)), Modifiers::none());
+            assert_eq!(pressed.get(), Some(expected), "at {at}");
         }
     }
 

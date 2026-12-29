@@ -48,6 +48,7 @@ pub fn next_group(current: usize, count: usize, backwards: bool) -> usize {
 #[cfg(test)]
 mod tests {
     use gpui::SharedString;
+    use qol_runtime::no;
 
     use super::{first, index_of, initial, next_group, reconcile};
     use crate::source_grid::model::{GroupLayout, SourceGroup, SourceTile};
@@ -69,7 +70,7 @@ mod tests {
             title: "group".into(),
             layout: GroupLayout::Grid,
             tiles: ids.iter().map(|id| tile(id)).collect(),
-            empty: "nothing".into(),
+            empty: no("tiles"),
         }
     }
 

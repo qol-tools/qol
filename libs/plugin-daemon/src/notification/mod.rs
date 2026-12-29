@@ -11,7 +11,7 @@ pub use qol_runtime::protocol::{NotificationLayout, NotificationLevel, Notificat
 pub use qol_runtime::Notification;
 
 use qol_runtime::protocol::DaemonRequest;
-use qol_runtime::PlatformStateClient;
+use qol_runtime::{CouldNot, PlatformStateClient};
 
 /// Delivers a notification through [`send`]: the tray host over the runtime
 /// state socket when one is reachable, else the platform notifier
@@ -31,6 +31,13 @@ pub fn send_notification_with_layout(
     send(&Notification {
         layout,
         ..Notification::new(title, message)
+    });
+}
+
+pub fn send_failure(failure: &CouldNot) {
+    send(&Notification {
+        level: NotificationLevel::Warn,
+        ..Notification::new(failure.title(), failure.detail())
     });
 }
 

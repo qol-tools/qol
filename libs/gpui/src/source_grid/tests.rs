@@ -6,6 +6,8 @@ use gpui::{
     Entity, Focusable, Modifiers, RenderImage, SharedString, TestAppContext, VisualTestContext,
 };
 
+use qol_runtime::no;
+
 use super::{GridEvent, GroupLayout, SourceGrid, SourceGroup, SourceTile, TileRect};
 
 fn id(text: &str) -> SharedString {
@@ -38,7 +40,7 @@ fn group(layout: GroupLayout, tiles: Vec<SourceTile>) -> SourceGroup {
         title: "group".into(),
         layout,
         tiles,
-        empty: "nothing here".into(),
+        empty: no("tiles"),
     }
 }
 
@@ -354,6 +356,22 @@ fn an_empty_group_has_no_selection_and_enter_does_nothing(cx: &mut TestAppContex
     cx.simulate_keystrokes("enter down");
     assert!(events.borrow().is_empty());
     assert_eq!(chosen(&grid, cx), None);
+}
+
+#[gpui::test]
+fn an_empty_group_offers_to_cancel_but_not_to_share(cx: &mut TestAppContext) {
+    let (_grid, cx) = open(cx, vec![group(GroupLayout::Grid, Vec::new())], None);
+    assert!(cx.debug_bounds("qol-source-grid-cancel").is_some());
+    assert!(cx.debug_bounds("qol-source-grid-share").is_none());
+}
+
+#[gpui::test]
+fn a_lone_tile_has_nowhere_to_move(cx: &mut TestAppContext) {
+    for (count, expected) in [(1, false), (2, true)] {
+        let (grid, view) = open(cx, vec![windows_group(count)], None);
+        let can_move = grid.read_with(view, |grid, _| grid.can_move());
+        assert_eq!(can_move, expected, "{count} tiles");
+    }
 }
 
 #[test]

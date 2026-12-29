@@ -1,7 +1,6 @@
 use gpui::prelude::*;
 use gpui::{
-    div, px, rgba, AnyElement, App, ClickEvent, CursorStyle, ElementId, MouseButton, RenderOnce,
-    Window,
+    div, px, rgba, AnyElement, App, ClickEvent, ElementId, MouseButton, RenderOnce, Window,
 };
 
 use crate::kit::Kit;
@@ -53,14 +52,13 @@ impl RenderOnce for SettingsFeature {
             Some((id, handler)) => div()
                 .id(id)
                 .flex_none()
-                .cursor(CursorStyle::PointingHand)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |event, window, cx| {
                     if event.standard_click() {
                         handler(event, window, cx);
                     }
                 })
-                .child(switch)
+                .child(switch.pointable())
                 .into_any_element(),
             None => switch.into_any_element(),
         };

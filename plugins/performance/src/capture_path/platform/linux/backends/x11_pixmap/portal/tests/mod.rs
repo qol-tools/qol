@@ -493,7 +493,7 @@ fn portal() -> Portal {
     let (server_end, client_end) = UnixStream::pair().unwrap();
     let guid = Guid::generate();
     let server = thread::spawn(move || {
-        Builder::unix_stream(server_end)
+        Builder::async_io_unix_stream(server_end)
             .server(guid)
             .unwrap()
             .p2p()
@@ -502,7 +502,10 @@ fn portal() -> Portal {
             .build()
             .unwrap()
     });
-    let client = Builder::unix_stream(client_end).p2p().build().unwrap();
+    let client = Builder::async_io_unix_stream(client_end)
+        .p2p()
+        .build()
+        .unwrap();
     let server = server.join().unwrap();
     supervisor.attach(server.clone());
     Portal {

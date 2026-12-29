@@ -2,6 +2,8 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use qol_runtime::{could_not, CouldNot};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FailureReason {
     Permission,
@@ -22,9 +24,23 @@ impl ListingError {
             io::ErrorKind::PermissionDenied => FailureReason::Permission,
             io::ErrorKind::NotFound => FailureReason::Missing,
             io::ErrorKind::NotADirectory => FailureReason::NotAFolder,
-            _ => FailureReason::Other(error.to_string()),
+            _ => {
+                log::warn!("cannot list {}: {error}", folder.display());
+                FailureReason::Other(error.to_string())
+            }
         };
         Self { folder, reason }
+    }
+
+    pub fn failure(&self) -> CouldNot {
+        let folder = super::display_name(self.folder.as_os_str());
+        let failure = could_not(format!("open {folder}"));
+        match &self.reason {
+            FailureReason::Permission => failure.because("You do not have permission"),
+            FailureReason::Missing => failure.because("It does not exist"),
+            FailureReason::NotAFolder => failure.because("It is not a folder"),
+            FailureReason::Other(_) => failure,
+        }
     }
 }
 
@@ -41,13 +57,7 @@ impl fmt::Display for FailureReason {
 
 impl fmt::Display for ListingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let folder = super::display_name(self.folder.as_os_str());
-        match &self.reason {
-            FailureReason::Permission => write!(f, "No permission to read {folder}"),
-            FailureReason::Missing => write!(f, "{folder} does not exist"),
-            FailureReason::NotAFolder => write!(f, "{folder} is not a folder"),
-            FailureReason::Other(message) => write!(f, "Could not read {folder}: {message}"),
-        }
+        fmt::Display::fmt(&self.failure(), f)
     }
 }
 

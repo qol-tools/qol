@@ -3,6 +3,7 @@ use std::path::{Component, Path};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use qol_gpui::icon::{icon, Icon};
+use qol_gpui::keymap::Offer;
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::{
     hues, translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_TIGHT, SHADE_RECESS,
@@ -10,6 +11,7 @@ use qol_gpui::theme::{
 };
 use qol_gpui::Key;
 
+use super::keys::{FileCommand, FileMoment, FILE_KEYS};
 use super::layout::PANEL_WIDTH;
 use super::sizing::FileCardSize;
 use super::state::PanelItem;
@@ -95,6 +97,7 @@ pub fn file_card(
     let kit = qol_gpui::kit::kit();
     let pane = kit.grounds.pane;
     let index = card.index;
+    let fill = kit.palette.lit_card(card.lit);
     let label = path_label(
         card.path,
         home,
@@ -115,8 +118,9 @@ pub fn file_card(
         .justify_center()
         .gap(px(SPACE_SNUG))
         .rounded(px(RADIUS_CARD))
-        .bg(rgb(kit.palette.lit_card(card.lit)))
+        .bg(rgb(fill))
         .map(|frame| kit.raised(frame, 1.0 - card.lit))
+        .when(index.is_some(), |frame| kit.pointable(frame))
         .child(
             div()
                 .flex()
@@ -161,9 +165,7 @@ pub fn file_card(
                     .border_b(px(LINE))
                     .border_color(rgba(translucent(pane.ink, WELL_LINE_ALPHA)))
                     .text(TextStyle::Detail)
-                    .text_color(rgb(pane.faint))
-                    .cursor_pointer(),
-                rgb(pane.lift),
+                    .text_color(rgb(pane.faint)),
             )
             .child(div().flex_grow().min_w_0().line_clamp(1).child(label))
             .child(icon(
@@ -260,7 +262,11 @@ pub fn panel(panel: Panel<'_>) -> Div {
             )
         }))
         .child(div().flex_1())
-        .when(panel.active, |active| active.child(panel_hints()))
+        .when(panel.active, |active| {
+            active.child(panel_hints(&FileMoment {
+                choosing: panel.active,
+            }))
+        })
 }
 
 fn panel_row(item: PanelItem, current: bool, done: bool, active: bool) -> Div {
@@ -324,16 +330,16 @@ fn panel_key(key: Key) -> Div {
         .border_color(rgba(ground.edge.packed()))
 }
 
-fn panel_hints() -> Div {
+fn panel_hints(now: &FileMoment) -> Div {
     let kit = qol_gpui::kit::kit();
     let ground = kit.grounds.menu;
-    let hint = |key: Key, label: &'static str| {
+    let hint = |offer: Offer<FileCommand>| {
         div()
             .flex()
             .items_center()
             .gap(px(SPACE_TIGHT))
-            .child(panel_key(key))
-            .child(label)
+            .child(panel_key(offer.key))
+            .child(SharedString::from(offer.label))
     };
     div()
         .flex_none()
@@ -347,8 +353,7 @@ fn panel_hints() -> Div {
         .border_color(rgba(ground.edge.packed()))
         .text(TextStyle::Hint)
         .text_color(rgb(ground.faint))
-        .child(hint(Key::TAB, "next"))
-        .child(hint(Key::TAB.shift(), "back"))
+        .children(FILE_KEYS.offers(now).into_iter().map(hint))
 }
 
 fn tag_hue(kind: FactKind) -> u32 {

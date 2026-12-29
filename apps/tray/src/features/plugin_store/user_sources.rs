@@ -10,7 +10,7 @@ const INVALID_REPO: &str = "Type a GitHub repository as owner/repo";
 const DUPLICATE_REPO: &str = "That source is already added";
 const BUILTIN_REPO: &str = "The default source cannot be removed";
 const UNKNOWN_REPO: &str = "Unknown source";
-const SAVE_FAILED: &str = "The sources could not be saved";
+const SAVE_FAILED: &str = "qol could not write its list of sources";
 const NOT_AVAILABLE: &str = "Adding sources is not available yet";
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

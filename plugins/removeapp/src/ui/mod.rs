@@ -1,23 +1,28 @@
+mod keys;
 pub mod run;
 
 use gpui::prelude::*;
 use gpui::{
     div, font, px, rgb, rgba, AnyElement, App, AsyncApp, Context, ElementId, FocusHandle,
-    Focusable, KeyDownEvent, WeakEntity, Window,
+    Focusable, KeyDownEvent, Keystroke, WeakEntity, Window,
 };
+use qol_gpui::keymap::Keymap;
 use qol_gpui::kit::{Chip, NoticeTone};
 use qol_gpui::text::{cased, TextStyled};
 use qol_gpui::theme::TextStyle;
 use qol_gpui::Key;
 
+use self::keys::{Command, Moment, KEYS};
 use crate::core::{
     self, Disposal, Guards, InstalledApp, ManagedPackage, PackageIndex, PackageStatus,
     RemovalOutcome, RemovalPlan,
 };
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::scrollbar::ScrollSource;
 use qol_gpui::surface::PanelDragArea;
-use qol_gpui::text_edit::{self, TextField, TextFieldElement};
+use qol_gpui::text_edit::{self, EditKey, TextField, TextFieldElement, TextPress};
+use qol_runtime::{could_not, no, CouldNot};
 
 pub const WINDOW_TITLE: &str = "Remove App";
 pub const WINDOW_WIDTH: f32 = 460.0;
@@ -37,43 +42,7 @@ pub const MIN_WINDOW_HEIGHT: f32 = PICKING_CHROME + MIN_ROWS as f32 * ROW_H;
 const CONTENT_MAX_W: f32 = 720.0;
 const REMOVE_KEY: Key = Key::BACKSPACE.platform();
 
-fn continue_or_quit_hint(cx: &mut Context<RemoveAppView>) -> gpui::Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(qol_gpui::theme::SPACE_GUTTER))
-        .text_color(rgb(qol_gpui::kit::kit().grounds.pane.faint))
-        .text(TextStyle::Hint)
-        .children(hint_buttons(
-            &[
-                (Key::ENTER, "continue", Command::Continue),
-                (Key::ESC, "quit", Command::Quit),
-            ],
-            cx,
-        ))
-}
-
-fn hint_buttons(
-    hints: &[(Key, &str, Command)],
-    cx: &mut Context<RemoveAppView>,
-) -> Vec<gpui::Stateful<gpui::Div>> {
-    let kit = qol_gpui::kit::kit();
-    hints
-        .iter()
-        .enumerate()
-        .map(|(index, (key, label, command))| {
-            let command = *command;
-            kit.hint_button(
-                ("qol-removeapp-hint", index),
-                *key,
-                label.to_string(),
-                cx.listener(move |this, _, _, cx| this.run(command, cx)),
-            )
-        })
-        .collect()
-}
-
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Mode {
     Picking,
     Confirming,
@@ -88,18 +57,6 @@ enum PrimaryAction {
     Remove,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Command {
-    Select,
-    Back,
-    QuitApp,
-    TrashAnyway,
-    Primary,
-    ToggleDisposal,
-    Continue,
-    Quit,
-}
-
 pub struct RemoveAppView {
     apps: Vec<InstalledApp>,
     query: TextField,
@@ -110,13 +67,14 @@ pub struct RemoveAppView {
     disposal: Disposal,
     plan: Option<RemovalPlan>,
     outcome: Option<RemovalOutcome>,
-    error: Option<String>,
+    error: Option<CouldNot>,
     guards: Option<Guards>,
     package_index: Option<PackageIndex>,
     sizes: std::collections::HashMap<std::path::PathBuf, u64>,
     quit_failed: bool,
     items_scroll: gpui::ScrollHandle,
     focus_handle: FocusHandle,
+    keys: Keymap<Command, Moment>,
 }
 
 impl RemoveAppView {
@@ -142,6 +100,7 @@ impl RemoveAppView {
             quit_failed: false,
             items_scroll: gpui::ScrollHandle::new(),
             focus_handle: cx.focus_handle(),
+            keys: Keymap::fixed(KEYS),
         }
     }
 
@@ -336,7 +295,8 @@ impl RemoveAppView {
             }
             Err(error) => {
                 self.outcome = None;
-                self.error = Some(error.to_string());
+                let app = self.plan.as_ref().map_or("the app", |plan| &plan.app.name);
+                self.error = Some(could_not(format!("remove {app}")).caused_by(&error));
             }
         }
         self.mode = Mode::Done;
@@ -359,91 +319,58 @@ impl RemoveAppView {
         Self::spawn_package_prewarm(cx, self.apps.clone());
     }
 
-    fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
-        let key = ev.keystroke.key.as_str();
-        let span = text_edit::span(&ev.keystroke.modifiers);
-        let shift = ev.keystroke.modifiers.shift;
-        let secondary = ev.keystroke.modifiers.secondary();
-        match self.mode {
-            Mode::Picking => match key {
-                "escape" => self.run(Command::Quit, cx),
-                "down" => {
-                    self.selected = (self.selected + 1).min(self.matches.len().saturating_sub(1));
-                    self.list_scroll.reveal(self.selected);
-                    cx.notify();
-                }
-                "up" => {
-                    self.selected = self.selected.saturating_sub(1);
-                    self.list_scroll.reveal(self.selected);
-                    cx.notify();
-                }
-                "enter" => self.run(Command::Select, cx),
-                "backspace" if ev.keystroke.modifiers.platform => self.run(Command::Select, cx),
-                "backspace" => {
-                    self.query.backspace(span);
-                    self.refilter();
-                    cx.notify();
-                }
-                "delete" => {
-                    if self.query.delete_forward(span) {
-                        self.refilter();
-                    }
-                    cx.notify();
-                }
-                "left" => {
-                    self.query.move_left(shift, span);
-                    cx.notify();
-                }
-                "right" => {
-                    self.query.move_right(shift, span);
-                    cx.notify();
-                }
-                "home" => {
-                    self.query.move_home(shift);
-                    cx.notify();
-                }
-                "end" => {
-                    self.query.move_end(shift);
-                    cx.notify();
-                }
-                "a" if secondary => {
-                    self.query.select_all();
-                    cx.notify();
-                }
-                "space" => {
-                    self.query.insert_char(' ');
-                    self.refilter();
-                    cx.notify();
-                }
-                k if is_typed_char(k) => {
-                    if let Some(ch) = k.chars().next() {
-                        self.query.insert_char(ch);
-                        self.refilter();
-                    }
-                    cx.notify();
-                }
-                _ => {}
-            },
-            Mode::Confirming => {
-                if let Some(command) = confirm_command(key) {
-                    self.run(command, cx);
-                }
-            }
-            Mode::Working { closable, .. } => {
-                if let Some(command) = working_command(key, closable) {
-                    self.run(command, cx);
-                }
-            }
-            Mode::Done => {
-                if let Some(command) = done_action(key) {
-                    self.run(command, cx);
-                }
-            }
+    fn moment(&self) -> Moment {
+        let guards = self.guards.as_ref();
+        Moment {
+            mode: self.mode,
+            removable: self
+                .matches
+                .get(self.selected)
+                .is_some_and(|app| !core::is_protected(app)),
+            running: guards.is_some_and(|guards| guards.running),
+            primary: primary_action(guards),
+            manager: guards.and_then(|guards| match &guards.package {
+                PackageStatus::Managed(package) => Some(package.manager()),
+                PackageStatus::NotManaged | PackageStatus::Unavailable(_) => None,
+            }),
         }
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        match self.keys.action(&ev.keystroke, &self.moment()) {
+            Some(Command::Step) => return self.step(&ev.keystroke, cx),
+            Some(command) => return self.run(command, cx),
+            None => {}
+        }
+        if self.mode == Mode::Picking {
+            self.on_query_key(ev, cx);
+        }
+    }
+
+    fn on_query_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        match text_edit::apply_edit_key(&mut self.query, &ev.keystroke, cx) {
+            EditKey::Changed => {
+                self.refilter();
+                cx.notify();
+            }
+            EditKey::Handled => cx.notify(),
+            EditKey::Ignored => {}
+        }
+    }
+
+    fn step(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        let Some(step) = ListStep::of(keystroke) else {
+            return;
+        };
+        let count = self.matches.len();
+        self.selected = step.along(count, self.selected, self.list_scroll.page(count));
+        self.list_scroll.reveal(self.selected);
+        cx.notify();
     }
 
     fn run(&mut self, command: Command, cx: &mut Context<Self>) {
         match command {
+            Command::Step => {}
             Command::Select => self.enter_confirm(),
             Command::Back => {
                 self.mode = Mode::Picking;
@@ -458,15 +385,20 @@ impl RemoveAppView {
                 PrimaryAction::Remove => self.execute(self.disposal, false, cx),
                 PrimaryAction::Blocked => {}
             },
-            Command::ToggleDisposal => {
-                if primary_action(self.guards.as_ref()) == PrimaryAction::Remove {
-                    self.toggle_disposal();
-                }
-            }
+            Command::ToggleDisposal => self.toggle_disposal(),
             Command::Continue => self.continue_picking(cx),
+            Command::Leave => self.leave(cx),
             Command::Quit => cx.quit(),
         }
         cx.notify();
+    }
+
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        if self.query.step_back() {
+            self.refilter();
+            return;
+        }
+        cx.quit();
     }
 
     fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -489,7 +421,6 @@ impl RemoveAppView {
                 div()
                     .id(("qol-removeapp-row", index))
                     .flex_none()
-                    .cursor(gpui::CursorStyle::PointingHand)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.selected = index;
                         this.run(Command::Select, cx);
@@ -505,12 +436,12 @@ impl RemoveAppView {
             .collect();
         let counter = format!("{} / {}", self.matches.len(), self.apps.len());
         if self.matches.is_empty() {
-            let title = if self.query.is_empty() {
-                "No installed apps found".to_string()
+            let told = if self.query.is_empty() {
+                kit.empty(no("installed apps found"), None)
             } else {
-                format!("No apps match \"{}\"", self.query.text())
+                kit.nothing_matches(self.query.text())
             };
-            rows.push(kit.empty(title, None).into_any_element());
+            rows.push(told.into_any_element());
         }
         div()
             .flex()
@@ -520,7 +451,7 @@ impl RemoveAppView {
                 div()
                     .flex()
                     .flex_col()
-                    .child(self.search_box(window))
+                    .child(self.search_box(window, cx))
                     .child(
                         self.list_scroll.scroller(
                             "qol-removeapp-list",
@@ -538,14 +469,7 @@ impl RemoveAppView {
                     )
                     .children(self.remove_bar(cx)),
             ))
-            .child(footer(
-                &[
-                    (Key::ENTER, "select", Command::Select),
-                    (REMOVE_KEY, "remove", Command::Select),
-                ],
-                Some(counter),
-                cx,
-            ))
+            .child(self.footer(Some(counter), cx))
             .into_any_element()
     }
 
@@ -576,15 +500,11 @@ impl RemoveAppView {
             .w_full()
             .child(kit.chip(Chip::Key(REMOVE_KEY), kit.grounds.invalid))
             .id("qol-removeapp-remove")
-            .cursor(gpui::CursorStyle::PointingHand)
             .on_click(cx.listener(|this, _, _, cx| this.run(Command::Select, cx)));
-        Some(
-            kit.pointable(bar, rgb(kit.grounds.invalid.lift))
-                .into_any_element(),
-        )
+        Some(kit.pointable(bar).into_any_element())
     }
 
-    fn search_box(&self, window: &mut Window) -> impl IntoElement {
+    fn search_box(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let kit = qol_gpui::kit::kit();
         let empty = self.query.is_empty();
         let mono = font(qol_gpui::theme::font_mono());
@@ -608,36 +528,42 @@ impl RemoveAppView {
             .px(px(SEARCH_PAD))
             .panel_drag_area()
             .child(
-                div()
-                    .h(px(SEARCH_H))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(qol_gpui::theme::SPACE_INSET))
-                    .px(px(qol_gpui::theme::SPACE_PAD))
-                    .rounded(px(qol_gpui::theme::RADIUS_WELL))
-                    .border(px(qol_gpui::theme::LINE))
-                    .border_color(rgba(kit.washes.hairline.packed()))
-                    .bg(rgba(kit.washes.fill_hover.packed()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .overflow_hidden()
-                            .text(TextStyle::Code)
-                            .text_color(rgb(if empty {
-                                kit.grounds.pane.faint
-                            } else {
-                                kit.grounds.pane.ink
-                            }))
-                            .child(
-                                TextFieldElement::new(&self.query, visible, advance)
-                                    .on(kit.grounds.pane)
-                                    .placeholder("Search installed apps")
-                                    .render(),
-                            ),
-                    )
-                    .child(kit.chip(Chip::Key(Key::symbol('/')), kit.grounds.pane)),
+                TextFieldElement::new(&self.query, visible, advance)
+                    .on(kit.grounds.pane)
+                    .placeholder("Search installed apps")
+                    .render(
+                        cx.listener(|this, press: &TextPress, _, cx| {
+                            this.query.press_text(press);
+                            cx.notify();
+                        }),
+                        |text| {
+                            div()
+                                .h(px(SEARCH_H))
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap(px(qol_gpui::theme::SPACE_INSET))
+                                .px(px(qol_gpui::theme::SPACE_PAD))
+                                .rounded(px(qol_gpui::theme::RADIUS_WELL))
+                                .border(px(qol_gpui::theme::LINE))
+                                .border_color(rgba(kit.washes.hairline.packed()))
+                                .bg(rgba(kit.washes.fill_hover.packed()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .overflow_hidden()
+                                        .text(TextStyle::Code)
+                                        .text_color(rgb(if empty {
+                                            kit.grounds.pane.faint
+                                        } else {
+                                            kit.grounds.pane.ink
+                                        }))
+                                        .child(text),
+                                )
+                                .child(kit.chip(Chip::Key(Key::symbol('/')), kit.grounds.pane))
+                        },
+                    ),
             )
     }
 
@@ -686,40 +612,6 @@ impl RemoveAppView {
             (None, Disposal::Trash) => ("Move to Trash".to_string(), kit.palette.success),
             (None, Disposal::Delete) => ("Delete permanently".to_string(), kit.palette.danger),
         };
-        let mut hints: Vec<(Key, &str, Command)> = Vec::new();
-        if let Some(g) = &self.guards {
-            if g.running {
-                hints.push((Key::letter('q'), "quit app", Command::QuitApp));
-            }
-            if !g.running {
-                if let PackageStatus::Managed(package) = &g.package {
-                    let label = match package.manager() {
-                        crate::core::PackageManager::Homebrew => "uninstall with Homebrew",
-                        crate::core::PackageManager::Apt => "uninstall",
-                        crate::core::PackageManager::Flatpak => "uninstall with Flatpak",
-                        crate::core::PackageManager::Windows => "uninstall with Windows",
-                        crate::core::PackageManager::MicrosoftStore => {
-                            "uninstall with Microsoft Store"
-                        }
-                    };
-                    hints.push((Key::ENTER, label, Command::Primary));
-                }
-            }
-        }
-        if primary_action(self.guards.as_ref()) == PrimaryAction::Remove {
-            hints.push((Key::ENTER, "confirm", Command::Primary));
-            hints.push((
-                Key::letter('d'),
-                "switch trash or delete",
-                Command::ToggleDisposal,
-            ));
-        }
-        hints.push((
-            Key::letter('t'),
-            "move to Trash anyway",
-            Command::TrashAnyway,
-        ));
-        hints.push((Key::ESC, "back", Command::Back));
         div()
             .flex()
             .flex_col()
@@ -780,7 +672,7 @@ impl RemoveAppView {
                             ),
                     ),
             ))
-            .child(footer(&hints, None, cx))
+            .child(self.footer(None, cx))
             .into_any_element()
     }
 
@@ -813,9 +705,7 @@ impl RemoveAppView {
                         rgb(kit.grounds.pane.faint),
                     )),
             )
-            .when(closable, |body| {
-                body.child(footer(&[(Key::ESC, "close", Command::Quit)], None, cx))
-            })
+            .when(closable, |body| body.child(self.footer(None, cx)))
             .into_any_element()
     }
 
@@ -860,13 +750,36 @@ impl RemoveAppView {
         Some(banner_container(lines))
     }
 
+    fn hint_buttons(&self, cx: &mut Context<Self>) -> Vec<gpui::Stateful<gpui::Div>> {
+        self.keys
+            .legend_buttons(&self.moment(), "qol-removeapp-hint", |command| {
+                cx.listener(move |this, _, _, cx| this.run(command, cx))
+            })
+    }
+
+    fn footer(&self, counter: Option<String>, cx: &mut Context<Self>) -> impl IntoElement {
+        let kit = qol_gpui::kit::kit();
+        kit.hint_bar()
+            .children(self.hint_buttons(cx))
+            .child(div().flex_1())
+            .when_some(counter, |bar, counter| {
+                bar.child(
+                    div()
+                        .flex_none()
+                        .text(TextStyle::Code)
+                        .text_color(rgb(kit.grounds.pane.faint))
+                        .child(counter),
+                )
+            })
+    }
+
     fn render_done(&self, cx: &mut Context<Self>) -> AnyElement {
         let kit = qol_gpui::kit::kit();
         let notice = if let Some(error) = &self.error {
             kit.notice(
                 NoticeTone::Invalid,
-                "Removal failed",
-                Some(error.clone().into_any_element()),
+                error.title().to_string(),
+                Some(error.detail().to_string().into_any_element()),
             )
         } else {
             let Some(outcome) = &self.outcome else {
@@ -905,7 +818,10 @@ impl RemoveAppView {
                 div()
                     .flex()
                     .justify_center()
-                    .child(continue_or_quit_hint(cx)),
+                    .gap(px(qol_gpui::theme::SPACE_GUTTER))
+                    .text_color(rgb(kit.grounds.pane.faint))
+                    .text(TextStyle::Hint)
+                    .children(self.hint_buttons(cx)),
             )
             .into_any_element()
     }
@@ -970,13 +886,6 @@ fn clear_of_resize_edge(cue: impl IntoElement) -> gpui::Div {
         .child(cue)
 }
 
-fn is_typed_char(key: &str) -> bool {
-    key.chars().count() == 1
-        && key
-            .chars()
-            .all(|c| c.is_alphanumeric() || "-_.".contains(c))
-}
-
 fn primary_action(guards: Option<&Guards>) -> PrimaryAction {
     let Some(guards) = guards else {
         return PrimaryAction::Blocked;
@@ -988,29 +897,6 @@ fn primary_action(guards: Option<&Guards>) -> PrimaryAction {
         return PrimaryAction::Package;
     }
     PrimaryAction::Remove
-}
-
-fn confirm_command(key: &str) -> Option<Command> {
-    match key {
-        "escape" => Some(Command::Back),
-        "q" => Some(Command::QuitApp),
-        "t" => Some(Command::TrashAnyway),
-        "enter" => Some(Command::Primary),
-        "d" | "tab" => Some(Command::ToggleDisposal),
-        _ => None,
-    }
-}
-
-fn working_command(key: &str, closable: bool) -> Option<Command> {
-    (closable && key == "escape").then_some(Command::Quit)
-}
-
-fn done_action(key: &str) -> Option<Command> {
-    match key {
-        "enter" => Some(Command::Continue),
-        "escape" => Some(Command::Quit),
-        _ => None,
-    }
 }
 
 fn app_row(
@@ -1077,26 +963,6 @@ fn section_header(title: &str) -> impl IntoElement {
         .panel_drag_area()
 }
 
-fn footer(
-    hints: &[(Key, &str, Command)],
-    counter: Option<String>,
-    cx: &mut Context<RemoveAppView>,
-) -> impl IntoElement {
-    let kit = qol_gpui::kit::kit();
-    kit.hint_bar()
-        .children(hint_buttons(hints, cx))
-        .child(div().flex_1())
-        .when_some(counter, |bar, counter| {
-            bar.child(
-                div()
-                    .flex_none()
-                    .text(TextStyle::Code)
-                    .text_color(rgb(kit.grounds.pane.faint))
-                    .child(counter),
-            )
-        })
-}
-
 fn banner_container(lines: Vec<AnyElement>) -> AnyElement {
     let kit = qol_gpui::kit::kit();
     div()
@@ -1134,9 +1000,8 @@ fn banner_busy(color: u32) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::{
-        confirm_command, content_width, done_action, primary_action, working_command, Command,
-        PrimaryAction, CONTENT_MAX_W, MIN_WINDOW_HEIGHT, PICKING_CHROME, ROW_H, WINDOW_HEIGHT,
-        WINDOW_WIDTH,
+        content_width, primary_action, PrimaryAction, CONTENT_MAX_W, MIN_WINDOW_HEIGHT,
+        PICKING_CHROME, ROW_H, WINDOW_HEIGHT, WINDOW_WIDTH,
     };
     use crate::core::{Guards, ManagedPackage, PackageManager, PackageScope, PackageStatus};
 
@@ -1208,60 +1073,6 @@ mod tests {
 
         for (guards, expected) in &cases {
             assert_eq!(primary_action(guards.as_ref()), *expected);
-        }
-    }
-
-    #[test]
-    fn confirm_screen_maps_each_key_to_its_command() {
-        let cases = [
-            ("escape", Some(Command::Back)),
-            ("q", Some(Command::QuitApp)),
-            ("t", Some(Command::TrashAnyway)),
-            ("enter", Some(Command::Primary)),
-            ("d", Some(Command::ToggleDisposal)),
-            ("tab", Some(Command::ToggleDisposal)),
-            ("D", None),
-            ("u", None),
-            ("space", None),
-            ("backspace", None),
-        ];
-        for (key, expected) in cases {
-            assert_eq!(confirm_command(key), expected, "key: {key}");
-        }
-    }
-
-    #[test]
-    fn completed_screen_only_handles_enter_and_escape() {
-        let cases = [
-            ("enter", Some(Command::Continue)),
-            ("escape", Some(Command::Quit)),
-            ("u", None),
-            ("space", None),
-            ("q", None),
-        ];
-
-        for (key, expected) in cases {
-            assert_eq!(done_action(key), expected);
-        }
-    }
-
-    #[test]
-    fn only_escape_closes_an_uninstall_wait_and_nothing_stops_a_removal() {
-        let cases = [
-            ("escape", true, Some(Command::Quit)),
-            ("escape", false, None),
-            ("enter", true, None),
-            ("q", true, None),
-            ("t", true, None),
-            ("d", true, None),
-            ("backspace", true, None),
-        ];
-        for (key, closable, expected) in cases {
-            assert_eq!(
-                working_command(key, closable),
-                expected,
-                "key: {key} closable: {closable}"
-            );
         }
     }
 }

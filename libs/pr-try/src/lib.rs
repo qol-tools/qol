@@ -1,3 +1,9 @@
+macro_rules! refuse {
+    ($($text:tt)*) => {
+        return Err(qol_runtime::Refusal::new(format!($($text)*)).into())
+    };
+}
+
 mod added;
 mod contracts;
 mod daemon;

@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use qol_host_fixes::{findings_payload, HostFixes};
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 use qol_runtime::protocol::DaemonRequest;
 use qol_sync::RwLock;
 
@@ -376,8 +377,7 @@ fn spawn_host_fix(id: String) {
             }
             Err(error) => {
                 qol_runtime::probe!("BLUETOOTH_HOST_FIX", "stage=apply fix={id} outcome=failed");
-                log::warn!("Bluetooth host fix {id} failed: {error:#}");
-                send_notification("Bluetooth", &format!("{error:#}"));
+                send_failure(&could_not("apply the Bluetooth fix").caused_by(&error));
             }
         }
     }));

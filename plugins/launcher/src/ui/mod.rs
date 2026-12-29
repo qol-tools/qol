@@ -7,6 +7,7 @@ mod files;
 mod flow_pane;
 mod input;
 pub(crate) mod keepalive;
+mod keys;
 mod layout;
 mod menu;
 mod platform;
@@ -33,8 +34,6 @@ use crate::discovery::{PreloadedEntries, SharedEntries};
 
 use menu::MenuKind;
 use state::LauncherState;
-
-pub use input::key_to_input_char;
 
 const BLUR_GUARD_MS: u64 = 400;
 const LAUNCHER_APP_ID: &str = qol_conventions::launcher::APP_ID;

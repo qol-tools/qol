@@ -1,22 +1,15 @@
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{prelude::FluentBuilder, *};
 use qol_theme::{Ground, TextStyle};
 
 use super::{RowId, SlabSnapshotRow, Toast, ToastTone};
+use crate::format_age;
 use crate::kit::Kit;
 use crate::text::{cased, TextStyled};
 
-const OPEN_GROUP: &str = "toast-open";
 const DETAIL_LINES: usize = 2;
-
-fn hover_veil(kit: Kit) -> Rgba {
-    rgba(qol_theme::translucent(
-        kit.grounds.pane.ink,
-        qol_theme::Alpha::Halo,
-    ))
-}
 
 pub(super) fn ruled(card: impl IntoElement, left: f32, content: f32, scale: f32, mark: u32) -> Div {
     div().size_full().relative().child(card).child(
@@ -63,24 +56,11 @@ pub(super) fn row_ground(row: &SlabSnapshotRow, kit: Kit) -> u32 {
     row_tone(row, kit).bg
 }
 
-pub(super) fn row_lift(row: &SlabSnapshotRow, kit: Kit) -> Rgba {
-    rgb(qol_theme::lift(row_ground(row, kit), kit.grounds.pane.ink))
-}
-
 fn tone_ground(tone: ToastTone, kit: Kit) -> Ground {
     match tone {
         ToastTone::Danger => kit.grounds.invalid,
         ToastTone::Warning => kit.grounds.attention,
         ToastTone::Neutral | ToastTone::Info | ToastTone::Success => kit.grounds.pane,
-    }
-}
-
-pub(super) fn age_label(age: Duration) -> String {
-    let minutes = age.as_secs() / 60;
-    match minutes {
-        0 => "now".to_string(),
-        1..=59 => format!("{minutes} min"),
-        _ => format!("{} h", minutes / 60),
     }
 }
 
@@ -240,7 +220,7 @@ pub(super) fn lone(row: &SlabSnapshotRow, host: Option<Host>, now: Instant) -> D
                 scale: 1.0,
                 content: 1.0,
                 interactive: host.is_some(),
-                age: age_label(now.saturating_duration_since(row.created)),
+                age: format_age(now.saturating_duration_since(row.created).as_secs()),
                 full_text: None,
             },
             kit,
@@ -268,6 +248,7 @@ pub(super) struct Roll {
 
 pub(super) fn message(row: &SlabSnapshotRow, banner: Banner, kit: Kit, host: Option<Host>) -> Div {
     let ground = kit.grounds.pane;
+    let opens = host.is_some() && row.toast.activation.is_some();
     let parts = CardParts {
         scale: 1.0,
         content: banner.content,
@@ -314,8 +295,9 @@ pub(super) fn message(row: &SlabSnapshotRow, banner: Banner, kit: Kit, host: Opt
         )
         .child(words)
         .child(dismiss(row, &parts, ground, kit, host));
+    let window = kit.window().when(opens, |window| kit.lit(window));
     ruled(
-        kit.window().child(body),
+        window.child(body),
         1.0,
         banner.content * banner.rule,
         1.0,
@@ -493,12 +475,7 @@ fn lead(
         return slot.into_any_element();
     };
     let id = row.id;
-    slot.id(("toast-preview", id.0))
-        .child(kit.pointable(
-            div().absolute().top_0().left_0().size_full(),
-            hover_veil(kit),
-        ))
-        .cursor_pointer()
+    kit.pointable(slot.id(("toast-preview", id.0)))
         .on_click(move |_, _, cx| host.act(id, CardAct::Preview, cx))
         .into_any_element()
 }
@@ -510,15 +487,12 @@ fn text_zone(
     kit: Kit,
     host: Option<Host>,
 ) -> AnyElement {
-    let column = text_column(row, parts, ground, kit);
+    let column = text_column(row, parts, ground);
     let Some(host) = host.filter(|_| parts.interactive && row.toast.activation.is_some()) else {
         return column.into_any_element();
     };
     let id = row.id;
-    column
-        .id(("toast-open", id.0))
-        .group(OPEN_GROUP)
-        .cursor_pointer()
+    kit.pointable(column.id(("toast-open", id.0)))
         .on_click(move |_, _, cx| host.act(id, CardAct::Open, cx))
         .into_any_element()
 }
@@ -558,7 +532,7 @@ fn source_line(row: &SlabSnapshotRow, parts: &CardParts, ground: Ground) -> Div 
     })
 }
 
-fn text_column(row: &SlabSnapshotRow, parts: &CardParts, ground: Ground, kit: Kit) -> Div {
+fn text_column(row: &SlabSnapshotRow, parts: &CardParts, ground: Ground) -> Div {
     let scale = parts.scale;
     let full = parts.full_text;
     let title = div()
@@ -591,41 +565,25 @@ fn text_column(row: &SlabSnapshotRow, parts: &CardParts, ground: Ground, kit: Ki
     if row.toast.message.is_empty() {
         return column;
     }
-    let opens = parts.interactive && row.toast.activation.is_some();
-    let detail = |ink: u32| {
-        if row.toast.message_is_path {
-            let line = div()
-                .w_full()
-                .text_scaled(TextStyle::Code, scale)
-                .text_color(rgb(ink));
-            let line = if full.is_some() {
-                line.clamps(usize::MAX)
-            } else {
-                line.truncate()
-            };
-            line.child(file_name(&row.toast.message))
+    let detail = div().w_full().text_color(rgb(ground.soft));
+    if row.toast.message_is_path {
+        let line = detail.text_scaled(TextStyle::Code, scale);
+        let line = if full.is_some() {
+            line.clamps(usize::MAX)
         } else {
-            div()
-                .w_full()
-                .text_scaled(TextStyle::Detail, scale)
-                .clamps(if full.is_some() {
-                    usize::MAX
-                } else {
-                    DETAIL_LINES
-                })
-                .text_color(rgb(ink))
-                .child(detail_words(&row.toast.message))
-        }
-    };
-    if !opens {
-        return column.child(detail(ground.soft));
+            line.truncate()
+        };
+        return column.child(line.child(file_name(&row.toast.message)));
     }
     column.child(
-        div()
-            .w_full()
-            .relative()
-            .child(detail(ground.soft))
-            .child(kit.revealed_by(detail(ground.mark).absolute().top_0().left_0(), OPEN_GROUP)),
+        detail
+            .text_scaled(TextStyle::Detail, scale)
+            .clamps(if full.is_some() {
+                usize::MAX
+            } else {
+                DETAIL_LINES
+            })
+            .child(detail_words(&row.toast.message)),
     )
 }
 
@@ -657,7 +615,7 @@ fn action_bar(
         .border_color(rgba(ground.edge.packed()));
     for (index, action) in row.toast.actions.iter().enumerate() {
         let (fill, ink) = if action.happy {
-            (Some(ground.mark), ground.on_mark)
+            (Some(ground.mark), ground.on_mark_soft())
         } else {
             (None, ground.soft)
         };
@@ -680,10 +638,8 @@ fn action_bar(
         }
         if let Some(host) = host.clone() {
             let id = row.id;
-            let lift = qol_theme::lift(fill.unwrap_or(ground.bg), ground.ink);
             cell = kit
-                .pointable(cell, rgb(lift))
-                .cursor_pointer()
+                .pointable(cell)
                 .on_click(move |_, _, cx| host.act(id, CardAct::Action(index), cx));
         }
         bar = bar.child(cell);
@@ -718,8 +674,7 @@ fn dismiss(
         return control.into_any_element();
     };
     let id = row.id;
-    kit.pointable(control, hover_veil(kit))
-        .cursor_pointer()
+    kit.pointable(control)
         .on_click(move |_, _, cx| host.act(id, CardAct::Close, cx))
         .into_any_element()
 }
@@ -742,16 +697,11 @@ pub(super) fn strip(
         .child(SharedString::from(format!("{count} notifications")))
         .child(div().flex_grow())
         .child(
-            crate::kit::kit()
-                .pointable(
-                    div().id("toast-clear-all"),
-                    rgb(qol_theme::lift(ground.bg, ground.ink)),
-                )
+            kit.pointable(div().id("toast-clear-all"))
                 .h_full()
                 .px(px(qol_theme::SPACE_CELL * scale))
                 .flex()
                 .items_center()
-                .cursor_pointer()
                 .text_color(rgb(ground.soft))
                 .child(SharedString::from("Clear all"))
                 .on_click(move |_, _, cx| clear_all(cx)),
@@ -786,11 +736,9 @@ pub(super) fn card_id(id: RowId) -> (&'static str, u64) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::{
-        age_label, body_height, detail_words, extra_height, fit_height, framed_height, line_of,
-        tone_ground, words_height, DETAIL_LINES,
+        body_height, detail_words, extra_height, fit_height, framed_height, line_of, tone_ground,
+        words_height, DETAIL_LINES,
     };
     use crate::toast::pile::GROWTH_MAX;
     use crate::toast::{Toast, ToastLayout, ToastTone};
@@ -890,19 +838,5 @@ mod tests {
             assert_eq!(tone_ground(tone, kit), kit.grounds.pane);
         }
         assert_ne!(kit.grounds.invalid.mark, kit.palette.accent);
-    }
-
-    #[test]
-    fn ages_read_now_then_minutes_then_hours() {
-        let cases = [
-            (0, "now"),
-            (59, "now"),
-            (60, "1 min"),
-            (3599, "59 min"),
-            (7200, "2 h"),
-        ];
-        for (seconds, expected) in cases {
-            assert_eq!(age_label(Duration::from_secs(seconds)), expected);
-        }
     }
 }

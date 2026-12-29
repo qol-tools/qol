@@ -1,6 +1,7 @@
-use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+
+use qol_runtime::{could_not, CouldNot};
 
 use crate::discovery::search;
 
@@ -16,18 +17,25 @@ pub enum LaunchError {
     AppFailed { name: String, message: String },
 }
 
-impl fmt::Display for LaunchError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl LaunchError {
+    pub fn failure(&self) -> CouldNot {
         match self {
             Self::NotFound { path } => {
-                write!(formatter, "file no longer exists: {}", path.display())
+                could_not(format!("open {}", file_name(path))).because("It no longer exists")
             }
-            Self::OpenFailed { message, .. } => write!(formatter, "Could not open file: {message}"),
-            Self::AppFailed { name, message } => {
-                write!(formatter, "Could not launch {name}: {message}")
+            Self::OpenFailed { path, message } => {
+                could_not(format!("open {}", file_name(path))).logged(message)
             }
+            Self::AppFailed { name, message } => could_not(format!("open {name}")).logged(message),
         }
     }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub fn open_path(path: &Path) -> io::Result<()> {
@@ -114,7 +122,10 @@ mod tests {
         .unwrap_err();
 
         assert!(matches!(error, LaunchError::NotFound { .. }));
-        assert!(error.to_string().contains("file no longer exists"));
+        assert_eq!(
+            error.failure().to_string(),
+            "Could not open missing.ods. It no longer exists."
+        );
     }
 
     #[test]
@@ -135,8 +146,13 @@ mod tests {
         )
         .unwrap_err();
 
-        assert!(matches!(error, LaunchError::OpenFailed { .. }));
-        assert!(error.to_string().contains("no default handler"));
+        assert_eq!(
+            error.failure().to_string(),
+            "Could not open document.unhandled. Try again."
+        );
+        assert!(
+            matches!(error, LaunchError::OpenFailed { message, .. } if message == "no default handler")
+        );
     }
 
     #[test]
@@ -160,8 +176,13 @@ mod tests {
         )
         .unwrap_err();
 
-        assert!(matches!(error, LaunchError::AppFailed { .. }));
-        assert!(error.to_string().contains("executable not found"));
+        assert_eq!(
+            error.failure().to_string(),
+            "Could not open Missing App. Try again."
+        );
+        assert!(
+            matches!(error, LaunchError::AppFailed { message, .. } if message == "executable not found")
+        );
     }
 
     #[test]
@@ -208,8 +229,13 @@ mod tests {
         )
         .unwrap_err();
 
-        assert!(matches!(error, LaunchError::AppFailed { .. }));
-        assert!(error.to_string().contains("qol-tray is not running"));
+        assert_eq!(
+            error.failure().to_string(),
+            "Could not open Monitor Settings. Try again."
+        );
+        assert!(
+            matches!(error, LaunchError::AppFailed { message, .. } if message == "qol-tray is not running")
+        );
     }
 
     #[test]

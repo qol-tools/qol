@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{div, img, px, rgb, App, RenderOnce, SharedString, Window};
 use qol_theme::{translucent, Alpha, TextStyle};
 
-use super::paint_rail_selection;
+use super::settings_rail_item;
 use crate::kit::Kit;
 use crate::pictures::{self, PictureContext, Tone};
 
@@ -115,9 +115,7 @@ impl RenderOnce for SettingsDeviceEntry {
             .h(px(qol_theme::HEIGHT_RULE_ROW))
             .px(px(qol_theme::SPACE_PAD))
             .gap(px(qol_theme::SPACE_CELL))
-            .when(self.chosen, |entry| {
-                paint_rail_selection(entry, kit, self.focused)
-            })
+            .map(|entry| settings_rail_item(entry, self.chosen, self.focused, kit))
             .child(
                 div()
                     .flex_none()

@@ -1,3 +1,4 @@
+use qol_gpui::Word;
 use std::collections::BTreeSet;
 
 use qol_gpui::settings_panel::SettingsValueTone;
@@ -63,6 +64,18 @@ pub(super) enum RowAction {
     RemoveSource(String),
 }
 
+impl RowAction {
+    pub(super) fn attempt(&self) -> String {
+        match self {
+            Self::Install(id) => format!("install {id}"),
+            Self::Cancel(id) => format!("cancel the install of {id}"),
+            Self::Remove(id) => format!("remove {id}"),
+            Self::AddSource(repo) => format!("add {repo}"),
+            Self::RemoveSource(repo) => format!("remove {repo}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Enter {
     OpenSources,
@@ -87,9 +100,9 @@ pub(super) struct Row {
     pub(super) value: Option<String>,
     pub(super) tone: SettingsValueTone,
     pub(super) spinner: bool,
-    pub(super) affordance: Option<&'static str>,
-    pub(super) enter: Option<(Enter, &'static str)>,
-    pub(super) delete: Option<(RowAction, &'static str)>,
+    pub(super) affordance: Option<Word>,
+    pub(super) enter: Option<(Enter, Word)>,
+    pub(super) delete: Option<(RowAction, Word)>,
 }
 
 impl Row {
@@ -126,7 +139,7 @@ impl Row {
         self
     }
 
-    fn affordance(mut self, label: &'static str) -> Self {
+    fn affordance(mut self, label: Word) -> Self {
         self.affordance = Some(label);
         self
     }
@@ -136,12 +149,12 @@ impl Row {
         matches!(self.enter, Some((Enter::OpenSources, _)))
     }
 
-    fn enter(mut self, enter: Enter, verb: &'static str) -> Self {
+    fn enter(mut self, enter: Enter, verb: Word) -> Self {
         self.enter = Some((enter, verb));
         self
     }
 
-    fn delete(mut self, action: RowAction, verb: &'static str) -> Self {
+    fn delete(mut self, action: RowAction, verb: Word) -> Self {
         self.delete = Some((action, verb));
         self
     }
@@ -158,7 +171,7 @@ pub(super) fn plugin_rows(snapshot: &Snapshot, visit: &Visit<'_>) -> Vec<Row> {
         snapshot
             .sources
             .iter()
-            .map(|source| source_row(source).enter(Enter::OpenSources, "open")),
+            .map(|source| source_row(source).enter(Enter::OpenSources, Word::OPEN)),
     );
 
     let mut not_installed = snapshot
@@ -209,9 +222,9 @@ pub(super) fn source_rows(snapshot: &Snapshot, naming: bool) -> Vec<Row> {
                 "New source",
                 Some("Type a GitHub repository like owner/repo, then press Enter.".to_string()),
             )
-            .enter(Enter::CommitAdd, "add")
+            .enter(Enter::CommitAdd, Word::ADD)
         } else {
-            Row::new(RowKind::Add, "+ Add source", None).enter(Enter::StartAdd, "add")
+            Row::new(RowKind::Add, "+ Add source", None).enter(Enter::StartAdd, Word::ADD)
         });
     }
     rows.extend(snapshot.sources.iter().map(|source| {
@@ -219,7 +232,7 @@ pub(super) fn source_rows(snapshot: &Snapshot, naming: bool) -> Vec<Row> {
         if source.builtin || !snapshot.can_add_sources {
             row
         } else {
-            row.delete(RowAction::RemoveSource(source.repo.clone()), "remove")
+            row.delete(RowAction::RemoveSource(source.repo.clone()), Word::REMOVE)
         }
     }));
     rows
@@ -298,8 +311,11 @@ fn not_installed_row(plugin: &CatalogPlugin) -> Row {
             plugin.available.clone().unwrap_or_default(),
             SettingsValueTone::Normal,
         )
-        .affordance("install")
-        .enter(Enter::Run(RowAction::Install(plugin.id.clone())), "install")
+        .affordance(Word::INSTALL)
+        .enter(
+            Enter::Run(RowAction::Install(plugin.id.clone())),
+            Word::INSTALL,
+        )
 }
 
 fn installed_row(plugin: &CatalogPlugin, visit: &Visit<'_>) -> Row {
@@ -307,7 +323,7 @@ fn installed_row(plugin: &CatalogPlugin, visit: &Visit<'_>) -> Row {
     match state_of(plugin, visit) {
         PluginState::Queued => Row::item(&plugin.name, description(plugin))
             .value("Waiting", SettingsValueTone::Muted)
-            .delete(RowAction::Cancel(id), "cancel"),
+            .delete(RowAction::Cancel(id), Word::CANCEL),
         PluginState::Installing => Row::item(&plugin.name, description(plugin))
             .value("Installing", SettingsValueTone::Muted)
             .spinner(),
@@ -328,12 +344,12 @@ fn installed_row(plugin: &CatalogPlugin, visit: &Visit<'_>) -> Row {
             plugin.installed.clone().unwrap_or_default(),
             SettingsValueTone::Normal,
         )
-        .affordance("remove")
-        .delete(RowAction::Remove(id), "remove"),
+        .affordance(Word::REMOVE)
+        .delete(RowAction::Remove(id), Word::REMOVE),
         PluginState::Failed => Row::item(&plugin.name, plugin.error.clone())
-            .value("Install failed", SettingsValueTone::Danger)
-            .affordance("retry")
-            .enter(Enter::Run(RowAction::Install(id)), "retry"),
+            .value("Could not install", SettingsValueTone::Danger)
+            .affordance(Word::RETRY)
+            .enter(Enter::Run(RowAction::Install(id)), Word::RETRY),
         PluginState::Installed | PluginState::NotInstalled => {
             let row = Row::item(&plugin.name, description(plugin));
             let version = plugin.installed.clone().unwrap_or_default();
@@ -341,8 +357,8 @@ fn installed_row(plugin: &CatalogPlugin, visit: &Visit<'_>) -> Row {
                 row.value(format!("Installed {version}"), SettingsValueTone::Success)
             } else {
                 row.value(version, SettingsValueTone::Normal)
-                    .affordance("remove")
-                    .delete(RowAction::Remove(id), "remove")
+                    .affordance(Word::REMOVE)
+                    .delete(RowAction::Remove(id), Word::REMOVE)
             }
         }
     }
@@ -482,11 +498,11 @@ mod tests {
             Some("Verified catalog, qol-tools.github.io/qol/plugins/index.json")
         );
         assert_eq!(builtin.value.as_deref(), Some("default"));
-        assert_eq!(builtin.enter, Some((Enter::OpenSources, "open")));
+        assert_eq!(builtin.enter, Some((Enter::OpenSources, Word::OPEN)));
         assert_eq!(builtin.delete, None);
         let user = row(&rows, "me/tools");
         assert_eq!(user.value, None);
-        assert_eq!(user.enter, Some((Enter::OpenSources, "open")));
+        assert_eq!(user.enter, Some((Enter::OpenSources, Word::OPEN)));
         assert_eq!(user.delete, None);
     }
 
@@ -517,8 +533,11 @@ mod tests {
                 "1.2.0",
                 SettingsValueTone::Normal,
                 false,
-                Some("install"),
-                Some((Enter::Run(RowAction::Install("voice".into())), "install")),
+                Some(Word::INSTALL),
+                Some((
+                    Enter::Run(RowAction::Install("voice".into())),
+                    Word::INSTALL,
+                )),
                 None,
             ),
             (
@@ -528,7 +547,7 @@ mod tests {
                 false,
                 None,
                 None,
-                Some((RowAction::Cancel("queued".into()), "cancel")),
+                Some((RowAction::Cancel("queued".into()), Word::CANCEL)),
             ),
             (
                 "Shot",
@@ -559,11 +578,11 @@ mod tests {
             ),
             (
                 "Controllers",
-                "Install failed",
+                "Could not install",
                 SettingsValueTone::Danger,
                 false,
-                Some("retry"),
-                Some((Enter::Run(RowAction::Install("failed".into())), "retry")),
+                Some(Word::RETRY),
+                Some((Enter::Run(RowAction::Install("failed".into())), Word::RETRY)),
                 None,
             ),
             (
@@ -571,9 +590,9 @@ mod tests {
                 "1.1.0",
                 SettingsValueTone::Normal,
                 false,
-                Some("remove"),
+                Some(Word::REMOVE),
                 None,
-                Some((RowAction::Remove("stuck".into()), "remove")),
+                Some((RowAction::Remove("stuck".into()), Word::REMOVE)),
             ),
             (
                 "Memory",
@@ -589,9 +608,9 @@ mod tests {
                 "1.1.0",
                 SettingsValueTone::Normal,
                 false,
-                Some("remove"),
+                Some(Word::REMOVE),
                 None,
-                Some((RowAction::Remove("lights".into()), "remove")),
+                Some((RowAction::Remove("lights".into()), Word::REMOVE)),
             ),
             (
                 "Sound",
@@ -696,7 +715,10 @@ mod tests {
             let (value, delete) = if *reads_installed {
                 ("Installed 1.2.0", None)
             } else {
-                ("1.2.0", Some((RowAction::Remove("shot".into()), "remove")))
+                (
+                    "1.2.0",
+                    Some((RowAction::Remove("shot".into()), Word::REMOVE)),
+                )
             };
             assert_eq!(row.value.as_deref(), Some(value), "{case}");
             assert_eq!(row.delete, delete, "{case}");
@@ -845,7 +867,7 @@ mod tests {
         let rows = source_rows(&snapshot, false);
         assert_eq!(labels(&rows), ["+ Add source", "qol-tools/qol", "me/tools"]);
         assert_eq!(rows[0].kind, RowKind::Add);
-        assert_eq!(rows[0].enter, Some((Enter::StartAdd, "add")));
+        assert_eq!(rows[0].enter, Some((Enter::StartAdd, Word::ADD)));
         assert_eq!(rows[1].value.as_deref(), Some("default"));
         assert_eq!(rows[1].enter, None);
         assert_eq!(rows[1].delete, None);
@@ -855,12 +877,12 @@ mod tests {
         );
         assert_eq!(
             rows[2].delete,
-            Some((RowAction::RemoveSource("me/tools".into()), "remove"))
+            Some((RowAction::RemoveSource("me/tools".into()), Word::REMOVE))
         );
 
         let typing = source_rows(&snapshot, true);
         assert_eq!(typing[0].kind, RowKind::Field);
-        assert_eq!(typing[0].enter, Some((Enter::CommitAdd, "add")));
+        assert_eq!(typing[0].enter, Some((Enter::CommitAdd, Word::ADD)));
         assert_eq!(typing.len(), rows.len());
     }
 

@@ -1,4 +1,5 @@
 pub mod collapse;
+mod keys;
 pub mod nav;
 pub mod notify;
 pub mod placement;
@@ -23,6 +24,7 @@ use crate::host::TerminalHost;
 use crate::session::registry::Registry;
 use crate::ui::placement::Corner;
 use crate::ui::selection::Selection;
+use qol_gpui::list_keys::ListStep;
 
 pub(crate) const WINDOW_TITLE: &str = "CLI Sessions";
 
@@ -244,20 +246,13 @@ impl SessionsView {
         self.focus_session_async(binding, reason, cx);
     }
 
-    pub fn move_selection_down(&mut self) {
-        if self.swallow_nav(1.0) {
+    pub fn move_selection(&mut self, step: ListStep) {
+        if self.swallow_nav(step.direction() as f64) {
             return;
         }
         let order = self.order();
-        self.selection.move_down(&order);
-    }
-
-    pub fn move_selection_up(&mut self) {
-        if self.swallow_nav(-1.0) {
-            return;
-        }
-        let order = self.order();
-        self.selection.move_up(&order);
+        let page = self.list_scroll.page(order.len());
+        self.selection.step(&order, step, page);
     }
 
     fn swallow_nav(&mut self, direction: f64) -> bool {
@@ -455,13 +450,9 @@ fn open_park_async(park: String, cx: &mut Context<SessionsView>) {
     cx.background_spawn(async move {
         match crate::park::open(&park) {
             Ok(outcome) => log::info!("[cli-sessions] {outcome}"),
-            Err(error) => {
-                log::warn!("[cli-sessions] opening park {park} failed: {error:#}");
-                qol_plugin_daemon::notification::send_notification(
-                    "CLI Sessions",
-                    &format!("{error:#}"),
-                );
-            }
+            Err(error) => qol_plugin_daemon::notification::send_failure(
+                &qol_runtime::could_not("open the session").caused_by(&error),
+            ),
         }
     })
     .detach();

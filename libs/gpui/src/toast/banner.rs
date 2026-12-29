@@ -453,8 +453,8 @@ impl BannerToastView {
             });
         if row.toast.activation.is_some() {
             let opener = self.card.clone();
-            layer = layer
-                .cursor_pointer()
+            layer = kit
+                .pressable(layer)
                 .on_click(move |_, _, cx| opener.act(id, CardAct::Open, cx));
         }
         layer.into_any_element()

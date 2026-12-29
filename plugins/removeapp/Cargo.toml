@@ -19,6 +19,7 @@ qol-headless.workspace = true
 qol-plugin-daemon.workspace = true
 qol-apps.workspace = true
 qol-platform.workspace = true
+qol-runtime.workspace = true
 qol-fs.workspace = true
 gpui.workspace = true
 qol-gpui.workspace = true

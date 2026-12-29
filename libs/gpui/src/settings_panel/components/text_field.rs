@@ -1,94 +1,138 @@
 use crate::text::TextStyled;
 use gpui::prelude::*;
-use gpui::{div, px, rgb, rgba, AnyElement, App, RenderOnce, SharedString, Window};
+use gpui::{div, px, rgb, rgba, AnyElement, App, Div, RenderOnce, SharedString, Window};
 use qol_theme::TextStyle;
 
-use crate::kit::Kit;
-use crate::text_edit::{TextField, TextFieldElement};
+use crate::key::Key;
+use crate::kit::{Chip, Kit};
+use crate::settings_panel::PANEL_FILTER_HEIGHT;
+use crate::text_edit::{
+    visible_char_count, OnTextPress, TextField, TextFieldElement, TextPress, CARET_WIDTH,
+};
 
-use super::{ground_bg, ground_text, RowGround, FIELD_MAX_WIDTH, TEXT_FIELD_MIN_WIDTH};
+use super::{RowGround, FIELD_MAX_WIDTH, TEXT_FIELD_MIN_WIDTH};
 
-fn editable_element(
-    field: &TextField,
-    visible: usize,
-    advance: f32,
-    row: RowGround,
+#[derive(IntoElement)]
+pub struct SettingsFilterField {
+    filter: TextField,
+    room: f32,
+    open: bool,
     kit: Kit,
-    hint: Option<SharedString>,
-) -> AnyElement {
-    let ground = row.rest(kit);
-    let element = TextFieldElement::new(field, visible, advance).on(ground);
-    let element = match hint {
-        Some(hint) => element.placeholder(hint),
-        None => element,
-    };
-    element.render().into_any_element()
+    on_press: OnTextPress,
+}
+
+impl SettingsFilterField {
+    pub fn new(
+        filter: TextField,
+        room: f32,
+        open: bool,
+        kit: Kit,
+        on_press: impl Fn(&TextPress, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            filter,
+            room,
+            open,
+            kit,
+            on_press: Box::new(on_press),
+        }
+    }
+}
+
+impl RenderOnce for SettingsFilterField {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let SettingsFilterField {
+            filter,
+            room,
+            open,
+            kit,
+            on_press,
+        } = self;
+        let pane = kit.grounds.pane;
+        let advance = crate::text::shaped_width(
+            window,
+            "0",
+            gpui::font(qol_theme::font_mono()),
+            TextStyle::Code.spec().size,
+        );
+        let visible = visible_char_count(room - 2.0 * qol_theme::SPACE_PAD - CARET_WIDTH, advance);
+        let (bg, edge) = if open {
+            (rgb(pane.bg), rgb(pane.mark))
+        } else {
+            (
+                rgba(kit.washes.fill_resting.packed()),
+                rgba(kit.washes.hairline.packed()),
+            )
+        };
+        TextFieldElement::new(&filter, visible, advance)
+            .on(pane)
+            .focused(open)
+            .placeholder("Filter settings")
+            .render(on_press, |text| {
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(qol_theme::SPACE_INSET))
+                    .h(px(PANEL_FILTER_HEIGHT))
+                    .px(px(qol_theme::SPACE_PAD))
+                    .rounded(px(qol_theme::RADIUS_WELL))
+                    .bg(bg)
+                    .border(px(qol_theme::LINE))
+                    .border_color(edge)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text(TextStyle::Code)
+                            .text_color(rgb(pane.ink))
+                            .child(text),
+                    )
+                    .when(!open, |field| {
+                        field.child(kit.chip(Chip::Key(Key::symbol('/')), pane))
+                    })
+            })
+    }
 }
 
 #[derive(IntoElement)]
 pub struct SettingsTextField {
     text: SharedString,
     empty: bool,
-    focused: bool,
     row: RowGround,
     kit: Kit,
-    editable: Option<AnyElement>,
-    live: Option<TextField>,
+    live: Option<(TextField, OnTextPress)>,
     placeholder: Option<SharedString>,
     width: Option<f32>,
 }
 
 impl SettingsTextField {
-    pub fn new(
-        text: impl Into<SharedString>,
-        empty: bool,
-        focused: bool,
-        row: RowGround,
-        kit: Kit,
-    ) -> Self {
+    pub fn new(text: impl Into<SharedString>, empty: bool, row: RowGround, kit: Kit) -> Self {
         Self {
             text: text.into(),
             empty,
-            focused,
             row,
             kit,
-            editable: None,
             live: None,
             placeholder: None,
             width: None,
         }
     }
 
-    pub fn editable(
-        field: &TextField,
-        visible: usize,
-        advance: f32,
-        focused: bool,
+    pub fn live(
+        field: TextField,
         row: RowGround,
         kit: Kit,
+        on_press: impl Fn(&TextPress, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             text: field.text().to_owned().into(),
             empty: field.is_empty(),
-            focused,
             row,
             kit,
-            editable: Some(editable_element(field, visible, advance, row, kit, None)),
-            live: None,
-            placeholder: None,
-            width: None,
-        }
-    }
-
-    pub fn live(field: TextField, row: RowGround, kit: Kit) -> Self {
-        Self {
-            text: field.text().to_owned().into(),
-            empty: field.is_empty(),
-            focused: true,
-            row,
-            kit,
-            editable: None,
-            live: Some(field),
+            live: Some((field, Box::new(on_press))),
             placeholder: None,
             width: None,
         }
@@ -110,85 +154,69 @@ impl RenderOnce for SettingsTextField {
         let SettingsTextField {
             text,
             empty,
-            focused,
             row,
             kit,
-            editable,
             live,
             placeholder,
             width,
         } = self;
-        let (editable, width) = match live {
-            Some(field) => {
-                let mono = gpui::font(qol_theme::font_mono());
-                let advance =
-                    crate::text::shaped_width(window, "0", mono.clone(), qol_theme::TEXT_CAPTION);
-                let content =
-                    crate::text::shaped_width(window, field.text(), mono, qol_theme::TEXT_CAPTION);
-                let width = (content + 2.0 * qol_theme::SPACE_CELL + 2.0)
-                    .clamp(TEXT_FIELD_MIN_WIDTH, FIELD_MAX_WIDTH);
-                let visible = crate::text_edit::visible_char_count(
-                    width - 2.0 * qol_theme::SPACE_CELL - 4.0,
-                    advance,
-                );
-                let hint = placeholder.clone().filter(|_| field.is_empty());
-                let element = editable_element(&field, visible, advance, row, kit, hint);
-                (Some(element), Some(width))
-            }
-            None => (editable, width),
-        };
+        let focused = live.is_some();
         let ground = row.rest(kit);
-        let hover = row.hover(kit);
         let band = row == RowGround::Band;
-        let placeholder = placeholder.filter(|_| empty && !focused);
-        let truncate_plain = editable.is_none() && placeholder.is_none();
-        let content = match editable {
-            Some(element) => div().w_full().truncate().child(element).into_any_element(),
-            None => {
-                placeholder.map_or_else(|| text.into_any_element(), IntoElement::into_any_element)
-            }
+        let ink = match row {
+            _ if empty && !focused => ground.faint,
+            RowGround::Pane => ground.soft,
+            RowGround::Band => ground.ink,
         };
-        let (rest_text, hover_text) = if empty && !focused {
-            (ground.faint, hover.map(|hover| hover.faint))
-        } else {
-            match row {
-                RowGround::Pane => (ground.soft, None),
-                RowGround::Band => (ground.ink, hover.map(|hover| hover.ink)),
-            }
-        };
-        let field = div()
-            .flex()
-            .items_center()
-            .when_some(width, |field, width| field.w(px(width)))
-            .min_w(px(TEXT_FIELD_MIN_WIDTH))
-            .max_w(px(FIELD_MAX_WIDTH))
-            .h(px(qol_theme::HEIGHT_CONTROL))
-            .px(px(qol_theme::SPACE_CELL))
-            .rounded(px(qol_theme::RADIUS_CONTROL))
-            .when(band, |field| {
-                field.border(px(qol_theme::LINE)).border_color(rgba(0))
-            })
-            .when(focused, |field| {
-                let border = if band { qol_theme::LINE } else { 0.0 };
-                kit.ringed_within(field, ground, qol_theme::RADIUS_CONTROL, border)
-            })
-            .text(TextStyle::Code);
-        let field = ground_bg(
-            field,
-            rgba(ground.well.packed()),
-            Some(rgba(hover.unwrap_or(ground).well_lift.packed())),
-        );
-        field.child(
-            ground_text(
+        let shell = |width: Option<f32>, truncated: bool, content: AnyElement| -> Div {
+            let field = div()
+                .flex()
+                .items_center()
+                .when_some(width, |field, width| field.w(px(width)))
+                .min_w(px(TEXT_FIELD_MIN_WIDTH))
+                .max_w(px(FIELD_MAX_WIDTH))
+                .h(px(qol_theme::HEIGHT_CONTROL))
+                .px(px(qol_theme::SPACE_CELL))
+                .rounded(px(qol_theme::RADIUS_CONTROL))
+                .when(band, |field| {
+                    field.border(px(qol_theme::LINE)).border_color(rgba(0))
+                })
+                .when(focused, |field| {
+                    let border = if band { qol_theme::LINE } else { 0.0 };
+                    kit.ringed_within(field, ground, qol_theme::RADIUS_CONTROL, border)
+                })
+                .text(TextStyle::Code);
+            field.bg(rgba(ground.well.packed())).child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .when(truncate_plain, |text| text.truncate()),
-                rgb(rest_text),
-                hover_text.map(rgb),
+                    .when(truncated, |text| text.truncate())
+                    .text_color(rgb(ink))
+                    .child(content),
             )
-            .child(content),
-        )
+        };
+        let Some((field, on_press)) = live else {
+            let hint = placeholder.filter(|_| empty);
+            let truncated = hint.is_none();
+            let content = hint.unwrap_or(text).into_any_element();
+            return kit.typable(shell(width, truncated, content));
+        };
+        let mono = gpui::font(qol_theme::font_mono());
+        let advance = crate::text::shaped_width(window, "0", mono.clone(), qol_theme::TEXT_CAPTION);
+        let content =
+            crate::text::shaped_width(window, field.text(), mono, qol_theme::TEXT_CAPTION);
+        let width = (content + 2.0 * qol_theme::SPACE_CELL + 2.0)
+            .clamp(TEXT_FIELD_MIN_WIDTH, FIELD_MAX_WIDTH);
+        let visible = visible_char_count(width - 2.0 * qol_theme::SPACE_CELL - 4.0, advance);
+        let element = TextFieldElement::new(&field, visible, advance).on(ground);
+        let element = match placeholder.filter(|_| field.is_empty()) {
+            Some(hint) => element.placeholder(hint),
+            None => element,
+        };
+        element.render(on_press, |text| {
+            let content = div().w_full().truncate().child(text).into_any_element();
+            shell(Some(width), false, content)
+        })
     }
 }

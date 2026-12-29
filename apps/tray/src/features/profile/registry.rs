@@ -66,19 +66,25 @@ pub fn profile_summaries() -> Result<Vec<ProfileSummary>> {
         .collect()
 }
 
+fn refuse(reason: impl Into<String>) -> Result<()> {
+    Err(qol_runtime::Refusal::new(reason).into())
+}
+
 pub fn create_profile_from_active(name: &str) -> Result<()> {
     if name.is_empty() {
-        bail!("Type a name first.");
+        return refuse("Type a name first.");
     }
     if !paths::is_safe_path_component(name) {
-        bail!("A profile name uses letters, digits, - and _, and does not start with -.");
+        return refuse("A profile name uses letters, digits, - and _, and does not start with -.");
     }
     if list_profiles()?.iter().any(|existing| existing == name) {
-        bail!("{name} already exists.");
+        return refuse(format!("{name} already exists."));
     }
     let target = scope_store(name)?;
     if target.dir().exists() {
-        bail!("{name} is already a folder in the profile directory.");
+        return refuse(format!(
+            "{name} is already a folder in the profile directory."
+        ));
     }
     let source = scope_store(&paths::active_profile_name())?;
     if !source.exists() {

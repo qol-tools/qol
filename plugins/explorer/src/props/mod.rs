@@ -160,10 +160,7 @@ fn counted_label(counted: &Counted) -> String {
     );
     let mut label = format!("{size} in {items}");
     if counted.unreadable > 0 {
-        label.push_str(&format!(
-            ", {} could not be read so the total is short",
-            counted.unreadable
-        ));
+        label.push_str(&format!(", not counting {} unreadable", counted.unreadable));
     }
     label
 }
@@ -346,7 +343,7 @@ mod tests {
         };
         assert_eq!(
             counted_label(&short),
-            "1.5 KB in 3 items, 2 could not be read so the total is short"
+            "1.5 KB in 3 items, not counting 2 unreadable"
         );
     }
 

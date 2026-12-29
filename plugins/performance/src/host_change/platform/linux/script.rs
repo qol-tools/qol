@@ -152,7 +152,7 @@ pub(super) fn remove(
 
 fn exit_code(error: anyhow::Error) -> Result<i32, ChangeError> {
     let Some(exit) = error.downcast_ref::<PrivilegedExit>() else {
-        return Err(ChangeError::Failed(format!("{error:#}")));
+        return Err(unfinished(format!("{error:#}")));
     };
     if exit.dismissed() {
         return Err(ChangeError::Dismissed);
@@ -162,8 +162,7 @@ fn exit_code(error: anyhow::Error) -> Result<i32, ChangeError> {
             "The password was not accepted, so nothing was changed.".to_string(),
         ));
     }
-    exit.code()
-        .ok_or_else(|| ChangeError::Failed(format!("The system change was cut short ({exit}).")))
+    exit.code().ok_or_else(|| unfinished(exit))
 }
 
 fn changed() -> ChangeError {
@@ -174,9 +173,13 @@ fn changed() -> ChangeError {
 }
 
 fn unexpected(code: i32) -> ChangeError {
-    ChangeError::Failed(format!(
-        "The system change stopped with code {code}. Nothing was kept."
-    ))
+    log::warn!("the system change stopped with code {code}");
+    ChangeError::Failed("The system change did not finish. Nothing was kept.".to_string())
+}
+
+fn unfinished(error: impl std::fmt::Display) -> ChangeError {
+    log::warn!("the system change did not finish: {error}");
+    ChangeError::Failed("The system change did not finish. Try again.".to_string())
 }
 
 #[cfg(test)]

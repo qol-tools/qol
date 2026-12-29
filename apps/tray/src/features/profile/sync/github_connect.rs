@@ -3,7 +3,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
+use qol_runtime::{could_not, Refusal};
 use qol_sync::Mutex;
 use serde::{Deserialize, Serialize};
 
@@ -112,7 +113,7 @@ impl GitHubConnect {
                     return self.set(GitHubConnectState::Failed {
                         message: poll
                             .error
-                            .unwrap_or_else(|| "GitHub did not accept the sign-in.".to_string()),
+                            .unwrap_or_else(|| could_not("sign in to GitHub").into()),
                     });
                 }
             }
@@ -121,7 +122,7 @@ impl GitHubConnect {
 
     pub(crate) fn adopt(self: &Arc<Self>, profile: Option<&str>) -> Result<GitHubConnectState> {
         if self.busy() {
-            bail!("qol-tray is still connecting.");
+            return Err(Refusal::new("qol-tray is still connecting.").into());
         }
         if let Some(name) = profile {
             self.host.switch(name)?;
@@ -140,7 +141,7 @@ impl GitHubConnect {
     async fn arrive(self: Arc<Self>, connected: Result<()>) {
         if let Err(error) = connected {
             return self.set(GitHubConnectState::Failed {
-                message: format!("{error:#}"),
+                message: could_not("connect to GitHub").caused_by(&error).into(),
             });
         }
         self.host.apply();
@@ -295,7 +296,7 @@ mod tests {
         assert_eq!(
             fixture.connect.state(),
             GitHubConnectState::Failed {
-                message: "no access".to_string()
+                message: "Could not connect to GitHub. Try again.".to_string()
             }
         );
         assert!(fixture.host.calls.lock().is_empty());

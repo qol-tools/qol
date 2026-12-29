@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use qol_host_fixes::residency::HostResidency;
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
 use qol_runtime::protocol::DaemonRequest;
+use qol_runtime::{could_not, CouldNot};
 
 use crate::config::{self, DeviceConfig};
 use crate::display_color::backends;
@@ -846,15 +847,36 @@ impl<C: DisplayControl + GammaStateControl + ?Sized> Runtime<C> {
         };
         for handle in handles {
             if self.session.control().warned(&handle) {
-                (self.notify)(
-                    "Display",
-                    &format!(
-                        "Brightness could not be restored on {}: another program is controlling it",
-                        handle.connector()
-                    ),
+                self.tell(
+                    &could_not(format!("restore the brightness on {}", handle.connector()))
+                        .because("Another program is controlling it"),
                 );
             }
         }
+    }
+
+    fn tell(&self, failure: &CouldNot) {
+        (self.notify)(failure.title(), failure.detail());
+    }
+
+    fn tell_error(&self, what: &str, error: &MonitorError) {
+        let failure = could_not(what).logged(error);
+        let failure = match error {
+            MonitorError::DisplayNotFound(_) => failure.because("That display is not connected"),
+            MonitorError::Refused {
+                capability: "modes",
+                ..
+            } => failure.because("Pick a mode the display has, with its refresh rate"),
+            MonitorError::Refused {
+                capability: "layout",
+                ..
+            } => failure.because("Check that every display is connected and one is primary"),
+            MonitorError::Unsupported { .. }
+            | MonitorError::Refused { .. }
+            | MonitorError::Display(_)
+            | MonitorError::I2c(_) => failure,
+        };
+        self.tell(&failure);
     }
 }
 
@@ -1701,14 +1723,11 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         applied
     }
 
-    fn display_snapshots(&self, failure_prefix: &str) -> Option<Vec<DisplaySnapshot>> {
+    fn display_snapshots(&self, what: &str) -> Option<Vec<DisplaySnapshot>> {
         match self.session.control().snapshot() {
             Ok(snapshots) => Some(snapshots),
             Err(error) => {
-                (self.notify)(
-                    "Monitor",
-                    &format!("{failure_prefix}: display state is unavailable: {error}"),
-                );
+                self.tell_error(what, &error);
                 None
             }
         }
@@ -1760,7 +1779,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
     fn apply_placements(
         &self,
         placements: &[DisplayPlacement],
-        failure_prefix: &str,
+        what: &str,
         op: &str,
         display: &str,
     ) -> bool {
@@ -1772,7 +1791,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                 qol_runtime::probe::token(display),
                 qol_runtime::probe::quoted(&error.to_string(), 160)
             );
-            (self.notify)("Monitor", &format!("{failure_prefix}: {error}"));
+            self.tell_error(what, &error);
             return false;
         }
         true
@@ -1786,27 +1805,27 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         height: u32,
         refresh: Option<u32>,
     ) -> bool {
-        let Some(snapshots) = self.display_snapshots("Mode not set") else {
+        let Some(snapshots) = self.display_snapshots("set the display mode") else {
             return false;
         };
         let target = match snapshot_for(&snapshots, display) {
             Ok(target) => target,
             Err(error) => {
-                (self.notify)("Monitor", &format!("Mode not set: {error}"));
+                self.tell_error("set the display mode", &error);
                 return false;
             }
         };
         let modes = match self.session.control().list_modes(&target.handle) {
             Ok(modes) => modes,
             Err(error) => {
-                (self.notify)("Monitor", &format!("Mode not set: {error}"));
+                self.tell_error("set the display mode", &error);
                 return false;
             }
         };
         let mode = match resolve_requested_mode(&modes, token, width, height, refresh) {
             Ok(mode) => mode,
             Err(error) => {
-                (self.notify)("Monitor", &format!("Mode not set: {error}"));
+                self.tell_error("set the display mode", &error);
                 return false;
             }
         };
@@ -1817,7 +1836,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                 qol_runtime::probe::token(target.handle.id()),
                 qol_runtime::probe::quoted(&error.to_string(), 160)
             );
-            (self.notify)("Monitor", &format!("Mode not set: {error}"));
+            self.tell_error("set the display mode", &error);
             return false;
         }
         if self.config().notify_on_change {
@@ -1830,13 +1849,13 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
     }
 
     fn apply_primary(&self, display: &str) -> bool {
-        let Some(snapshots) = self.display_snapshots("Primary not set") else {
+        let Some(snapshots) = self.display_snapshots("set the primary display") else {
             return false;
         };
         let target = match snapshot_for(&snapshots, display) {
             Ok(target) => target,
             Err(error) => {
-                (self.notify)("Monitor", &format!("Primary not set: {error}"));
+                self.tell_error("set the primary display", &error);
                 return false;
             }
         };
@@ -1846,7 +1865,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         }
         let applied = self.apply_placements(
             &placements,
-            "Primary not set",
+            "set the primary display",
             "primary",
             target.handle.id(),
         );
@@ -1860,17 +1879,17 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
     }
 
     fn apply_arrange(&self, requested: &[ArrangeRequest], primary: Option<&str>) -> bool {
-        let Some(snapshots) = self.display_snapshots("Layout not applied") else {
+        let Some(snapshots) = self.display_snapshots("arrange the displays") else {
             return false;
         };
         let placements = match resolve_arrange(&snapshots, requested, primary) {
             Ok(placements) => placements,
             Err(error) => {
-                (self.notify)("Monitor", &format!("Layout not applied: {error}"));
+                self.tell_error("arrange the displays", &error);
                 return false;
             }
         };
-        let applied = self.apply_placements(&placements, "Layout not applied", "layout", "none");
+        let applied = self.apply_placements(&placements, "arrange the displays", "layout", "none");
         if applied && self.config().notify_on_change {
             (self.notify)(
                 "Monitor",
@@ -1889,17 +1908,17 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         if layout.is_empty() {
             return false;
         }
-        let Some(snapshots) = self.display_snapshots("Layout not applied") else {
+        let Some(snapshots) = self.display_snapshots("arrange the displays") else {
             return false;
         };
         let placements = match resolve_config_layout(&snapshots, &layout) {
             Ok(placements) => placements,
             Err(error) => {
-                (self.notify)("Monitor", &format!("Layout not applied: {error}"));
+                self.tell_error("arrange the displays", &error);
                 return false;
             }
         };
-        let applied = self.apply_placements(&placements, "Layout not applied", "layout", "none");
+        let applied = self.apply_placements(&placements, "arrange the displays", "layout", "none");
         if applied && self.config().notify_on_change {
             (self.notify)(
                 "Monitor",
@@ -1938,10 +1957,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
             Command::SetBrightness { display, value } => {
                 let applied = self.set_brightness(&display, value);
                 if applied.is_empty() {
-                    (self.notify)(
-                        "Monitor",
-                        "Brightness could not be set on the selected display",
-                    );
+                    self.tell(&could_not("set the brightness of the selected display"));
                     return true;
                 }
                 for (id, set) in &applied {
@@ -2299,7 +2315,7 @@ pub fn run() -> Result<(), String> {
     let runtime = Arc::new(Mutex::new(build_runtime(config_root, &device)));
     let (tx, rx) = mpsc::channel();
     if !core_daemon::start_request_listener(&DAEMON_CONFIG, tx.clone(), parse_request) {
-        return Err(format!("failed to start {PLUGIN_ID} daemon listener"));
+        return Err(format!("the {PLUGIN_ID} daemon listener did not start"));
     }
     set_live_state(Arc::clone(&runtime));
     let recovery = runtime.lock().start(&device);
@@ -3239,6 +3255,13 @@ mod tests {
 
     type Toasts = Arc<StdMutex<Vec<String>>>;
 
+    fn told(title: &str, body: &str) -> String {
+        if title.starts_with("Could not") {
+            return format!("{title}. {body}");
+        }
+        body.to_string()
+    }
+
     fn runtime_with_toasts(
         control: Arc<FakeControl>,
         store: SessionStore,
@@ -3250,8 +3273,8 @@ mod tests {
             control,
             store,
             Arc::new(NoLutProvider),
-            move |_title, body| {
-                sink.lock().unwrap().push(body.to_string());
+            move |title, body| {
+                sink.lock().unwrap().push(told(title, body));
             },
             None,
             |_preferred| Ok(()),
@@ -5637,8 +5660,8 @@ mod tests {
             control.clone(),
             store,
             Arc::new(NoLutProvider),
-            move |_title, body| {
-                sink.lock().unwrap().push(body.to_string());
+            move |title, body| {
+                sink.lock().unwrap().push(told(title, body));
             },
             Some(config_root.clone()),
             |_preferred| Ok(()),
@@ -5658,7 +5681,7 @@ mod tests {
         );
         assert_eq!(
             toasts.lock().unwrap().as_slice(),
-            ["Brightness could not be set on the selected display"]
+            ["Could not set the brightness of the selected display. Try again."]
         );
     }
 
@@ -5949,8 +5972,8 @@ mod tests {
             control.clone(),
             store,
             Arc::new(NoLutProvider),
-            move |_title, body| {
-                sink.lock().unwrap().push(body.to_string());
+            move |title, body| {
+                sink.lock().unwrap().push(told(title, body));
             },
             None,
             |_preferred| Ok(()),
@@ -6936,7 +6959,7 @@ mod tests {
         });
         assert_eq!(
             toasts.lock().unwrap().as_slice(),
-            ["Brightness could not be set on the selected display"],
+            ["Could not set the brightness of the selected display. Try again."],
             "error toasts stay unconditional"
         );
     }
@@ -7198,7 +7221,7 @@ mod tests {
         let notified = Arc::new(StdMutex::new(Vec::<String>::new()));
         let notify = {
             let notified = notified.clone();
-            move |_title: &str, body: &str| notified.lock().unwrap().push(body.to_string())
+            move |title: &str, body: &str| notified.lock().unwrap().push(told(title, body))
         };
         let mut runtime = Runtime::new(
             control,
@@ -7226,7 +7249,7 @@ mod tests {
         assert!(
             bodies
                 .iter()
-                .any(|body| body.contains("another program is controlling it")),
+                .any(|body| body.contains("Another program is controlling it")),
             "the warn-at-3 mismatch must surface through the production restore path: {bodies:?}"
         );
     }
@@ -7315,8 +7338,8 @@ mod tests {
             control,
             store,
             Arc::new(NoLutProvider),
-            move |_title, body| {
-                sink.lock().unwrap().push(body.to_string());
+            move |title, body| {
+                sink.lock().unwrap().push(told(title, body));
             },
             None,
             |_preferred| Ok(()),
@@ -7881,7 +7904,7 @@ mod tests {
             .unwrap()
             .last()
             .unwrap()
-            .contains("Mode not set"));
+            .contains("Could not set the display mode"));
     }
 
     #[test]
@@ -7924,7 +7947,7 @@ mod tests {
             .unwrap()
             .last()
             .unwrap()
-            .contains("ambiguous without a refresh rate"));
+            .contains("with its refresh rate"));
     }
 
     #[test]
@@ -7944,7 +7967,12 @@ mod tests {
             height: 720,
             refresh: None,
         });
-        assert!(toasts.lock().unwrap().last().unwrap().contains("id-gone"));
+        assert!(toasts
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("That display is not connected"));
     }
 
     #[test]
@@ -8017,7 +8045,12 @@ mod tests {
             refresh: Some(60),
         });
         assert!(control.mode_calls().is_empty());
-        assert!(toasts.lock().unwrap().last().unwrap().contains("token 99"));
+        assert!(toasts
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("a mode the display has"));
     }
 
     #[test]
@@ -8096,7 +8129,12 @@ mod tests {
             primary: None,
         });
         assert!(control.layout_calls().is_empty());
-        assert!(toasts.lock().unwrap().last().unwrap().contains("id-gone"));
+        assert!(toasts
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("every display is connected"));
     }
 
     #[test]
@@ -8329,7 +8367,7 @@ mod tests {
             .unwrap()
             .last()
             .unwrap()
-            .contains("Primary not set"));
+            .contains("Could not set the primary display"));
     }
 
     #[test]

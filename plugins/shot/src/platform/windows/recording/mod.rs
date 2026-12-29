@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Context, Result};
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::{send_failure, send_notification};
+use qol_runtime::could_not;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -71,10 +72,10 @@ pub fn start_capture(rect: &Rect, config: &Config, output_file: &Path) -> Result
         if let Err(stop_error) = qol_process::terminate_owned(&mut child, HELPER_STOP_GRACE) {
             log::warn!("failed to stop the capture helper: {stop_error}");
         }
-        send_notification(
-            "Recording failed",
-            &format!("Check {}", crate::platform::capture_log_path().display()),
-        );
+        send_failure(&could_not("start the recording").logged(format!(
+            "{error:#}, see {}",
+            crate::platform::capture_log_path().display()
+        )));
         return Err(error);
     }
     Ok(CaptureSession {

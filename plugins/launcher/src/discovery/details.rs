@@ -1,7 +1,9 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use qol_config::text::format_ago;
 
 use super::AppEntry;
 
@@ -120,7 +122,7 @@ pub fn file_details(path: &Path, now: SystemTime) -> FileDetails {
             text: FactText::Bytes(size),
         });
         if let Ok(modified) = metadata.modified() {
-            facts.push(fact(FactKind::Time, when_label(modified, now)));
+            facts.push(fact(FactKind::Time, age_label(modified, now)));
         }
     }
     if is_hidden(path) {
@@ -170,37 +172,13 @@ fn is_hidden(path: &Path) -> bool {
         .is_some_and(|name| name.starts_with('.'))
 }
 
-pub fn when_label(modified: SystemTime, now: SystemTime) -> String {
-    let age = now
-        .duration_since(modified)
-        .unwrap_or(Duration::ZERO)
-        .as_secs()
-        / DAY_SECS;
-    match age {
-        0 => "today".to_owned(),
-        1 => "yesterday".to_owned(),
-        2..=6 => format!("{age} days ago"),
-        7..=13 => "last week".to_owned(),
-        14..=30 => format!("{} weeks ago", age / 7),
-        _ => {
-            let (year, month) = civil_month(modified);
-            if year == civil_month(now).0 {
-                format!("in {}", MONTHS[month - 1])
-            } else {
-                format!("in {year}")
-            }
-        }
-    }
+fn age_label(modified: SystemTime, now: SystemTime) -> String {
+    format_ago(now.duration_since(modified).unwrap_or_default().as_secs())
 }
 
 pub fn date_label(time: SystemTime) -> String {
     let (year, month, day) = civil_date(time);
     format!("{day} {} {year}", &MONTHS[month - 1][..3])
-}
-
-fn civil_month(time: SystemTime) -> (i64, usize) {
-    let (year, month, _) = civil_date(time);
-    (year, month)
 }
 
 fn civil_date(time: SystemTime) -> (i64, usize, i64) {
@@ -230,39 +208,16 @@ fn civil_date(time: SystemTime) -> (i64, usize, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn at(days: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(days * DAY_SECS)
     }
 
     #[test]
-    fn when_label_names_the_age_in_words() {
-        let now = at(20_723);
-        for (days_ago, expected) in [
-            (0, "today"),
-            (1, "yesterday"),
-            (2, "2 days ago"),
-            (6, "6 days ago"),
-            (7, "last week"),
-            (13, "last week"),
-            (15, "2 weeks ago"),
-            (200, "in March"),
-            (400, "in 2025"),
-        ] {
-            assert_eq!(
-                when_label(at(20_723 - days_ago), now),
-                expected,
-                "{days_ago}"
-            );
-        }
-    }
-
-    #[test]
-    fn civil_month_matches_known_dates() {
-        assert_eq!(civil_month(at(0)), (1970, 1));
-        assert_eq!(civil_month(at(20_723)), (2026, 9));
-        assert_eq!(civil_month(at(11_017)), (2000, 3));
-        assert_eq!(civil_month(at(11_016)), (2000, 2));
+    fn a_file_from_the_future_reads_as_just_now() {
+        assert_eq!(age_label(at(20_723), at(20_721)), "just now");
+        assert_eq!(age_label(at(20_721), at(20_723)), "2 days ago");
     }
 
     #[test]
@@ -302,7 +257,7 @@ mod tests {
             vec![
                 (FactKind::Content, "3 lines".to_owned()),
                 (FactKind::Size, "13 bytes".to_owned()),
-                (FactKind::Time, "today".to_owned()),
+                (FactKind::Time, "just now".to_owned()),
             ]
         );
         assert_eq!(
@@ -310,7 +265,7 @@ mod tests {
             vec![
                 (FactKind::Empty, "empty".to_owned()),
                 (FactKind::Size, "0 bytes".to_owned()),
-                (FactKind::Time, "today".to_owned()),
+                (FactKind::Time, "just now".to_owned()),
                 (FactKind::Hidden, "hidden".to_owned()),
             ]
         );

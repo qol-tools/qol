@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
+use qol_runtime::Refusal;
 use qol_terminal_sessions::cli::CliSessionInterpreter;
 use qol_terminal_sessions::park::{ParkRecord, ParkState};
 use qol_terminal_sessions::parking::{self, ParkingStore};
@@ -409,7 +410,7 @@ pub fn unpark(id: &str) -> Result<String> {
 pub fn open(id: &str) -> Result<String> {
     let store = ParkStore::system()?;
     let Some(_lock) = store.lock_unpark(id)? else {
-        bail!("`{id}` is already being resumed or reopened");
+        bail!(Refusal::new("this session is already being resumed"));
     };
     let record = store.load(id)?;
     let terminals = TerminalSessionService::system();
@@ -425,11 +426,11 @@ pub fn open(id: &str) -> Result<String> {
         return reopen(&store, record, "reopened from CLI Sessions");
     }
     let Some(_turn) = store.try_lock_conversation(&record.external_id)? else {
-        bail!("`{id}` is already being resumed");
+        bail!(Refusal::new("this session is already being resumed"));
     };
     let record = store.load(id)?;
     if record.state != ParkState::Waiting {
-        bail!("`{id}` is no longer parked ({:?})", record.state);
+        bail!(Refusal::new("this session is no longer waiting"));
     }
     ensure_not_open(&store, &terminals, &interpreter, &record, &caller)?;
     let session = resume(&terminals, &interpreter, &store, &record, "")?;
@@ -446,11 +447,11 @@ fn reopen(store: &ParkStore, record: ParkRecord, detail: &str) -> Result<String>
         .parse::<SessionBinding>()
         .map_err(|error| anyhow!("invalid parked session token: {error}"))?;
     let Some(_turn) = store.try_lock_conversation(&record.external_id)? else {
-        bail!("`{}` is already being resumed", record.id);
+        bail!(Refusal::new("this session is already being resumed"));
     };
     let mut record = store.load(&record.id)?;
     if record.state != ParkState::Finished {
-        bail!("`{}` is no longer finished ({:?})", record.id, record.state);
+        bail!(Refusal::new("this session was already reopened"));
     }
     ensure_not_open(store, &terminals, &interpreter, &record, &caller)?;
     let session = resume(&terminals, &interpreter, store, &record, "")?;
@@ -472,14 +473,10 @@ fn ensure_not_open(
 ) -> Result<()> {
     match holder(terminals, interpreter, store, record, caller) {
         Holder::None => Ok(()),
-        Holder::Live(binding) => bail!(
-            "`{}` is already open in `{binding}`; continue there",
-            record.id
-        ),
-        Holder::Unknown => bail!(
-            "could not list every terminal, so `{}` may already be open; try again",
-            record.id
-        ),
+        Holder::Live(_) => bail!(Refusal::new("this session is already open")),
+        Holder::Unknown => bail!(Refusal::new(
+            "not every terminal answered, so this session may already be open. Try again"
+        )),
     }
 }
 

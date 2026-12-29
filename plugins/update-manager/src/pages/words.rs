@@ -1,7 +1,7 @@
 use chrono::{Duration, NaiveDateTime, Timelike};
 
 use crate::updates::day;
-use qol_config::text::plural;
+use qol_config::text::format_duration;
 
 const EVENING: u32 = 18;
 const MORNING: u32 = 6;
@@ -35,14 +35,6 @@ pub(super) fn title(text: &str) -> String {
     }
 }
 
-pub(super) fn size(bytes: u64) -> String {
-    if bytes >= 1_000_000 {
-        format!("{:.1} MB", bytes as f64 / 1e6)
-    } else {
-        format!("{} kB", (bytes as f64 / 1e3).round() as u64)
-    }
-}
-
 pub(super) fn on_off(on: bool) -> &'static str {
     if on {
         "on"
@@ -66,11 +58,8 @@ pub(super) fn heading(at: NaiveDateTime, now: NaiveDateTime) -> String {
     format!("{}, {}", cap(&day(at, now)), at.format("%H:%M"))
 }
 
-pub(super) fn minutes(from: NaiveDateTime, to: NaiveDateTime) -> String {
-    match (to - from).num_minutes() {
-        0 => "under a minute".into(),
-        minutes => plural(minutes.max(0) as usize, "minute", "minutes"),
-    }
+pub(super) fn took(from: NaiveDateTime, to: NaiveDateTime) -> String {
+    format_duration((to - from).num_seconds().max(0) as u64)
 }
 
 #[cfg(test)]
@@ -94,8 +83,6 @@ mod tests {
         );
         assert_eq!(cap("today"), "Today");
         assert_eq!(title("the Secure Boot list"), "The Secure Boot list");
-        assert_eq!(size(299_000_000), "299.0 MB");
-        assert_eq!(size(24_629), "25 kB");
     }
 
     #[test]
@@ -107,12 +94,9 @@ mod tests {
         assert_eq!(night_of(at("2026-10-14 16:00"), now), "today");
         assert_eq!(heading(at("2026-10-14 07:45"), now), "Today, 07:45");
         assert_eq!(
-            minutes(at("2026-10-14 07:45"), at("2026-10-14 08:02")),
-            "17 minutes"
+            took(at("2026-10-14 07:45"), at("2026-10-14 08:02")),
+            "17 min"
         );
-        assert_eq!(
-            minutes(at("2026-10-14 07:45"), at("2026-10-14 07:45")),
-            "under a minute"
-        );
+        assert_eq!(took(at("2026-10-14 08:02"), at("2026-10-14 07:45")), "0 s");
     }
 }

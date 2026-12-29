@@ -4,6 +4,7 @@ use gpui::{
 };
 use qol_apps::desktop_integration::OpenHandler;
 use qol_gpui::kit::kit;
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::theme::{OPACITY_DISABLED, SPACE_INSET};
 use qol_gpui::Key;
 
@@ -254,7 +255,7 @@ impl Menu {
             items,
             selected: 0,
         };
-        menu.selected = menu.enabled_after(None, true).unwrap_or(0);
+        menu.selected = menu.usable().first().copied().unwrap_or(0);
         menu
     }
 
@@ -343,8 +344,9 @@ impl Menu {
         self.owner
     }
 
-    pub(super) fn step(&mut self, forward: bool) {
-        if let Some(next) = self.enabled_after(Some(self.selected), forward) {
+    pub(super) fn step(&mut self, step: ListStep) {
+        let lines = self.usable();
+        if let Some(next) = step.walk(&lines, self.selected, lines.len()) {
             self.selected = next;
         }
     }
@@ -356,14 +358,13 @@ impl Menu {
         }
     }
 
-    fn enabled_after(&self, from: Option<usize>, forward: bool) -> Option<usize> {
-        let usable = |index: &usize| matches!(self.items.get(*index), Some(Item::Line(line)) if line.enabled);
-        let indices: Vec<usize> = if forward {
-            (from.map_or(0, |from| from + 1)..self.items.len()).collect()
-        } else {
-            (0..from.unwrap_or(0)).rev().collect()
-        };
-        indices.into_iter().find(usable)
+    fn usable(&self) -> Vec<usize> {
+        self.items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| matches!(item, Item::Line(line) if line.enabled))
+            .map(|(index, _)| index)
+            .collect()
     }
 }
 
@@ -401,11 +402,13 @@ pub(super) fn render(menu: &Menu, cx: &mut Context<ExplorerView>) -> AnyElement 
                     index == menu.selected && line.enabled,
                 );
                 if !line.enabled {
-                    return row.opacity(OPACITY_DISABLED).into_any_element();
+                    return kit
+                        .unpressable(row)
+                        .opacity(OPACITY_DISABLED)
+                        .into_any_element();
                 }
                 let command = line.command;
-                row.cursor_pointer()
-                    .on_click(cx.listener(move |view, _, _, cx| view.run_command(command, cx)))
+                row.on_click(cx.listener(move |view, _, _, cx| view.run_command(command, cx)))
                     .into_any_element()
             }
         })
@@ -428,6 +431,7 @@ mod tests {
 
     use qol_apps::desktop_integration::OpenHandler;
 
+    use qol_gpui::list_keys::ListStep;
     use qol_gpui::Key;
 
     use super::{Command, Item, Menu, Owner};
@@ -449,17 +453,21 @@ mod tests {
     fn a_pin_menu_opens_on_unpin_and_steps_over_unavailable_moves() {
         let mut menu = Menu::pin(0, "Docs", true, false, at());
         assert_eq!(menu.selected_command(), Some(Command::Unpin(0)));
-        menu.step(true);
+        menu.step(ListStep::Down);
         assert_eq!(menu.selected_command(), Some(Command::MoveDown(0)));
-        menu.step(true);
+        menu.step(ListStep::Down);
         assert_eq!(menu.selected_command(), Some(Command::Rename(0)));
-        menu.step(true);
+        menu.step(ListStep::Down);
         assert_eq!(menu.selected_command(), Some(Command::Settings));
-        menu.step(true);
+        menu.step(ListStep::Down);
         assert_eq!(menu.selected_command(), Some(Command::Settings));
-        menu.step(false);
-        menu.step(false);
-        menu.step(false);
+        menu.step(ListStep::Up);
+        menu.step(ListStep::Up);
+        menu.step(ListStep::Up);
+        assert_eq!(menu.selected_command(), Some(Command::Unpin(0)));
+        menu.step(ListStep::Last);
+        assert_eq!(menu.selected_command(), Some(Command::Settings));
+        menu.step(ListStep::PageUp);
         assert_eq!(menu.selected_command(), Some(Command::Unpin(0)));
     }
 
@@ -467,15 +475,15 @@ mod tests {
     fn a_folder_menu_steps_over_its_rule() {
         let mut menu = Menu::folder("Docs", None, false, SortOrder::default(), at());
         assert_eq!(menu.selected_command(), Some(Command::TogglePin));
-        menu.step(true);
-        menu.step(true);
-        menu.step(true);
+        menu.step(ListStep::Down);
+        menu.step(ListStep::Down);
+        menu.step(ListStep::Down);
         assert_eq!(menu.selected_command(), Some(Command::Sort(SortBy::Name)));
         for _ in 0..3 {
-            menu.step(true);
+            menu.step(ListStep::Down);
         }
         assert_eq!(menu.selected_command(), Some(Command::Sort(SortBy::Kind)));
-        menu.step(true);
+        menu.step(ListStep::Down);
         assert_eq!(menu.selected_command(), Some(Command::Settings));
     }
 
@@ -517,11 +525,11 @@ mod tests {
     fn a_pin_menu_on_the_last_pin_cannot_move_it_down() {
         let mut menu = Menu::pin(2, "Docs", false, true, at());
         assert_eq!(menu.selected_command(), Some(Command::Unpin(2)));
-        menu.step(true);
+        menu.step(ListStep::Down);
         assert_eq!(menu.selected_command(), Some(Command::MoveUp(2)));
-        menu.step(true);
+        menu.step(ListStep::Down);
         assert_eq!(menu.selected_command(), Some(Command::Rename(2)));
-        menu.step(false);
+        menu.step(ListStep::Up);
         assert_eq!(menu.selected_command(), Some(Command::MoveUp(2)));
     }
 
@@ -565,7 +573,7 @@ mod tests {
         assert_eq!(labels, ["Editor (default)", "Viewer"]);
         assert_eq!(menu.owner(), Owner::OpenWith);
         assert_eq!(menu.selected_command(), Some(Command::OpenWith(0)));
-        menu.step(true);
+        menu.step(ListStep::Down);
         assert_eq!(menu.selected_command(), Some(Command::OpenWith(1)));
     }
 
@@ -641,7 +649,7 @@ mod tests {
         let mut menu = Menu::item(false, false, false, undoable(), at());
         let mut walked = vec![menu.selected_command()];
         for _ in 0..10 {
-            menu.step(true);
+            menu.step(ListStep::Down);
             walked.push(menu.selected_command());
         }
         assert_eq!(
@@ -660,7 +668,7 @@ mod tests {
                 Some(Command::Undo),
             ]
         );
-        menu.step(true);
+        menu.step(ListStep::Down);
         assert_eq!(menu.selected_command(), Some(Command::Undo));
     }
 
@@ -780,12 +788,12 @@ mod tests {
     fn a_greyed_undo_or_redo_cannot_be_chosen_from_the_keyboard() {
         let mut menu = Menu::item(false, false, false, Stepping::default(), at());
         for _ in 0..14 {
-            menu.step(true);
+            menu.step(ListStep::Down);
         }
         assert_eq!(menu.selected_command(), Some(Command::NewFile));
         let mut menu = Menu::item(false, false, false, undoable(), at());
         for _ in 0..14 {
-            menu.step(true);
+            menu.step(ListStep::Down);
         }
         assert_eq!(menu.selected_command(), Some(Command::Undo));
     }

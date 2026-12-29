@@ -1,3 +1,4 @@
+use crate::word::HintLabel;
 use gpui::prelude::*;
 use gpui::{
     div, px, rgb, rgba, AnyElement, App, ClickEvent, Div, ElementId, Keystroke, RenderOnce,
@@ -25,10 +26,10 @@ pub struct SettingsHint {
 }
 
 impl SettingsHint {
-    pub fn new(key: Key, label: impl Into<SharedString>) -> Self {
+    pub(crate) fn new(key: Key, label: impl Into<HintLabel>) -> Self {
         Self {
             key: Some(key),
-            label: label.into(),
+            label: label.into().into(),
             tone: HintTone::Plain,
             busy: false,
         }
@@ -153,18 +154,22 @@ const CAPS_PER_HINT: usize = 16;
 
 fn plain_hint(key: Key, label: SharedString, tone: HintTone, kit: Kit) -> Div {
     match hint_tone_color(tone, kit) {
-        None => kit.hint(key, label),
-        Some(color) => div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(qol_theme::SPACE_SNUG))
-            .child(
-                kit.keycap_inked(key, color)
-                    .border_color(rgba(qol_theme::translucent(color, qol_theme::Alpha::Veil))),
-            )
-            .child(div().text_color(rgb(color)).child(label)),
+        None => kit.hint_labelled(key, label),
+        Some(color) => toned_hint(key, label, color, kit),
     }
+}
+
+fn toned_hint(key: Key, label: SharedString, ink: u32, kit: Kit) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(qol_theme::SPACE_SNUG))
+        .child(
+            kit.keycap_inked(key, ink)
+                .border_color(rgba(qol_theme::translucent(ink, qol_theme::Alpha::Veil))),
+        )
+        .child(div().text_color(rgb(ink)).child(label))
 }
 
 fn pressable(
@@ -179,7 +184,12 @@ fn pressable(
     } else {
         qol_theme::SPACE_SNUG
     };
-    kit.hint_press(part.px(px(inset)), id, send_keystroke(keystroke, repeats))
+    let frame = div()
+        .flex_none()
+        .px(px(inset))
+        .when(repeats, |frame| frame.h_full())
+        .child(part);
+    kit.hint_press(frame, id, send_keystroke(keystroke, repeats))
 }
 
 fn send_keystroke(

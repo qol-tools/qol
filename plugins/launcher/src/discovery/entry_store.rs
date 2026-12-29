@@ -201,6 +201,13 @@ impl EntryStore {
         self.cache.get(index)
     }
 
+    pub fn searchable(&self, mode: SearchMode) -> bool {
+        match mode {
+            SearchMode::Apps => !self.app_entries.is_empty(),
+            SearchMode::Files => !self.file_entries.is_empty(),
+        }
+    }
+
     pub fn result_count(&self) -> usize {
         self.cache.len()
     }

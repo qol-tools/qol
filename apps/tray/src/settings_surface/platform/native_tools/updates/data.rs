@@ -1,12 +1,12 @@
-use anyhow::bail;
+use anyhow::Context;
 use qol_runtime::local_http::Method;
+use qol_runtime::Refusal;
 use serde::Deserialize;
 use std::time::Duration;
 
-use super::super::data::{request_json, request_text, REQUEST_TIMEOUT};
+use super::super::data::{exchange, request_json, REQUEST_TIMEOUT};
 use super::model::UpdatesSnapshot;
 
-const NO_ANSWER: &str = "qol-tray did not answer. Try again.";
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Deserialize)]
@@ -31,51 +31,41 @@ pub(super) fn load_builds() -> anyhow::Result<Vec<qol_conventions::pr_try::Liste
 
 pub(in super::super) fn action(name: &str, body: Option<&str>) -> anyhow::Result<()> {
     let route = qol_conventions::api_routes::core_action(name);
-    match request_text(Method::Post, &route, body, REQUEST_TIMEOUT) {
-        Ok(body) => outcome(&body),
-        Err(error) => bail!("{}", refusal(&format!("{error:#}"))),
-    }
+    let (status, answer) = exchange(Method::Post, &route, body, REQUEST_TIMEOUT)?;
+    outcome(status, &answer)
 }
 
-fn outcome(body: &str) -> anyhow::Result<()> {
-    let Ok(response) = serde_json::from_str::<ActionResponse>(body) else {
-        bail!("{NO_ANSWER}");
-    };
+fn outcome(status: u16, body: &str) -> anyhow::Result<()> {
+    let response: ActionResponse = serde_json::from_str(body)
+        .with_context(|| format!("qol-tray answered {status}: {}", body.trim()))?;
     if response.success {
-        Ok(())
-    } else {
-        bail!("{}", response.message)
+        return Ok(());
     }
-}
-
-fn refusal(body: &str) -> String {
-    serde_json::from_str::<ActionResponse>(body)
-        .map_or_else(|_| NO_ANSWER.to_string(), |response| response.message)
+    Err(Refusal::new(response.message).into())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{outcome, refusal, NO_ANSWER};
+    use super::outcome;
+    use qol_runtime::could_not;
 
     #[test]
-    fn refused_actions_surface_the_tray_message() {
-        assert_eq!(
-            refusal(r#"{"success":false,"message":"qol-tray is up to date"}"#),
-            "qol-tray is up to date"
-        );
-        assert_eq!(refusal("An update is already running"), NO_ANSWER);
-        assert_eq!(refusal(""), NO_ANSWER);
-    }
-
-    #[test]
-    fn action_responses_parse_both_outcomes() {
-        assert!(outcome(r#"{"success":true,"message":"Update started"}"#).is_ok());
-        assert_eq!(
-            outcome(r#"{"success":false,"message":"Development builds update through Recompile"}"#)
-                .unwrap_err()
-                .to_string(),
-            "Development builds update through Recompile"
-        );
-        assert_eq!(outcome("not json").unwrap_err().to_string(), NO_ANSWER);
+    fn only_the_tray_message_reaches_the_failure() {
+        let cases = [
+            (
+                r#"{"success":false,"message":"qol-tray is up to date"}"#,
+                "Could not update. qol-tray is up to date.",
+            ),
+            (
+                "An update is already running",
+                "Could not update. Try again.",
+            ),
+            ("", "Could not update. Try again."),
+        ];
+        for (body, text) in cases {
+            let error = outcome(409, body).unwrap_err();
+            assert_eq!(could_not("update").caused_by(&error).to_string(), text);
+        }
+        assert!(outcome(200, r#"{"success":true,"message":"Update started"}"#).is_ok());
     }
 }

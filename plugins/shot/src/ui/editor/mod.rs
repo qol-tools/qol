@@ -1,6 +1,6 @@
 use qol_gpui::Icon;
 use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -13,8 +13,9 @@ use qol_gpui::kit::next_selectable;
 use qol_gpui::monitor::{ActiveMonitor, MonitorTracker};
 use qol_gpui::picture::fit::fit_within;
 use qol_gpui::surface::{window_keys, OpenedSurface, Surface, SurfaceDismisser, WindowMemory};
-use qol_gpui::text_edit::{self, TextField};
-use qol_plugin_daemon::notification::send_notification;
+use qol_gpui::text_edit::{self, TextField, TextPress};
+use qol_plugin_daemon::notification::{send_failure, send_notification};
+use qol_runtime::could_not;
 
 use crate::capture::actions::ShotAction;
 use crate::capture::annotation::{
@@ -309,18 +310,26 @@ impl ActiveText {
     }
 
     fn focus_line(&mut self, line: usize, column: usize) {
-        if line != self.field_line() {
-            let mut lines = std::mem::take(&mut self.above);
-            lines.push(std::mem::take(&mut self.field).into_text());
-            lines.append(&mut self.below);
-            let line = line.min(lines.len() - 1);
-            self.below = lines.split_off(line + 1);
-            let current = lines.pop().unwrap_or_default();
-            self.above = lines;
-            self.field = TextField::with_text(current);
+        self.take_line(line);
+        self.field.place_caret(column);
+    }
+
+    fn take_line(&mut self, line: usize) {
+        let left = self.field_line();
+        if line == left {
+            return;
         }
-        self.field.set_cursor(column);
-        self.field.clear_selection();
+        let mut lines = std::mem::take(&mut self.above);
+        lines.push(std::mem::take(&mut self.field).into_text());
+        lines.append(&mut self.below);
+        let line = line.min(lines.len() - 1);
+        self.below = lines.split_off(line + 1);
+        let current = lines.pop().unwrap_or_default();
+        self.above = lines;
+        self.field = TextField::with_text(current);
+        if line > left {
+            self.field.set_cursor(0);
+        }
     }
 }
 
@@ -583,7 +592,6 @@ pub(crate) fn load(
     })
 }
 
-const OPEN_FAILED_TOAST: &str = "Could not open screenshot editor";
 const EDITOR_BUSY_TOAST: &str = "Finish or close the current edit first";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -614,7 +622,7 @@ pub(crate) async fn open_from(
         .await;
     let document = match loaded {
         Ok(document) => document,
-        Err(error) => return report_open_failure("load-error", &path, error),
+        Err(error) => return report_open_failure("load-error", error),
     };
     match cx.update(|cx| open(document, &tracker, fallback_monitor, cx)) {
         Ok(Ok(EditorOpen::Opened)) => true,
@@ -623,15 +631,14 @@ pub(crate) async fn open_from(
             send_notification(EDITOR_BUSY_TOAST, &path.display().to_string());
             false
         }
-        Ok(Err(error)) => report_open_failure("window-error", &path, error),
-        Err(error) => report_open_failure("app-gone", &path, error),
+        Ok(Err(error)) => report_open_failure("window-error", error),
+        Err(error) => report_open_failure("app-gone", error),
     }
 }
 
-fn report_open_failure(result: &str, path: &Path, error: anyhow::Error) -> bool {
+fn report_open_failure(result: &str, error: anyhow::Error) -> bool {
     qol_runtime::probe!("SHOT_EDIT", "phase=open result={result}");
-    log::warn!("screenshot editor open failed: {error:#}");
-    send_notification(OPEN_FAILED_TOAST, &path.display().to_string());
+    send_failure(&could_not("open the screenshot editor").caused_by(&error));
     false
 }
 
@@ -1073,11 +1080,20 @@ impl EditorView {
         self.set_tool(self.tool.after_use(), cx);
     }
 
-    fn place_text_cursor(&mut self, line: usize, cursor: usize, cx: &mut Context<Self>) {
+    fn press_text(&mut self, line: usize, press: &TextPress, cx: &mut Context<Self>) {
         let Some(active) = self.active_text.as_mut() else {
             return;
         };
-        active.focus_line(line, cursor);
+        active.take_line(line);
+        active.field.press_text(press);
+        cx.notify();
+    }
+
+    fn break_text_line(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.active_text.as_mut() else {
+            return;
+        };
+        active.break_line();
         cx.notify();
     }
 
@@ -1230,6 +1246,7 @@ impl EditorView {
         let wheel = ColorWheel::open(&format!("#{:06x}", self.pen_color));
         let preview_parent = cx.weak_entity();
         let commit_parent = preview_parent.clone();
+        let leave_parent = preview_parent.clone();
         let kit = qol_gpui::kit::kit();
         let Some(popup) = ColorWheelPopup::open(
             wheel,
@@ -1252,6 +1269,11 @@ impl EditorView {
                         parent.commit_color(generation, &value, cx);
                     });
                 },
+                move |cx| {
+                    let _ = leave_parent.update(cx, |parent, cx| {
+                        parent.leave_color(generation, cx);
+                    });
+                },
             ),
             cx,
         ) else {
@@ -1272,6 +1294,12 @@ impl EditorView {
             self.pen_color = color;
             cx.notify();
         }
+    }
+
+    fn leave_color(&mut self, generation: u64, cx: &mut Context<Self>) {
+        self.active_wheel
+            .take_if(|active| active.generation == generation);
+        cx.notify();
     }
 
     fn commit_color(&mut self, generation: u64, value: &str, cx: &mut Context<Self>) {
@@ -1494,6 +1522,7 @@ impl EditorView {
         if self.active_text.is_some() {
             match command {
                 Some(EditorCommand::CommitText) => self.end_text(TextEnd::Commit, cx),
+                Some(EditorCommand::NewLine) => self.break_text_line(cx),
                 Some(EditorCommand::CancelText) => self.end_text(TextEnd::Cancel, cx),
                 _ => self.on_text_key(&event.keystroke, cx),
             }
@@ -1507,7 +1536,7 @@ impl EditorView {
 
     fn run(&mut self, command: EditorCommand, window: &mut Window, cx: &mut Context<Self>) {
         match command {
-            EditorCommand::CommitText | EditorCommand::CancelText => {}
+            EditorCommand::CommitText | EditorCommand::NewLine | EditorCommand::CancelText => {}
             EditorCommand::Activate => {
                 self.activate_control(self.controls[self.selected], window, cx)
             }
@@ -1553,6 +1582,7 @@ mod tests {
         Annotation, LineAnnotation, NormalizedPoint, PenStroke, TextAnnotation,
     };
     use crate::config::CopyCommand;
+    use qol_gpui::text_edit::TextField;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -1616,7 +1646,7 @@ mod tests {
 
     fn typed(text: &str) -> ActiveText {
         let mut active = ActiveText::new(NormalizedPoint { x: 0.0, y: 0.0 }, 0xff0000, 0.1);
-        active.field.insert_str(text);
+        active.field = TextField::with_text(text);
         active
     }
 
@@ -1637,9 +1667,9 @@ mod tests {
     fn up_and_down_keep_the_column_and_delete_at_the_end_joins_the_next_line() {
         let mut active = typed("first");
         active.break_line();
-        active.field.insert_str("second line");
+        active.field = TextField::with_text("second line");
         active.break_line();
-        active.field.insert_str("ab");
+        active.field = TextField::with_text("ab");
         assert_eq!(active.text(), "first\nsecond line\nab");
         assert!(active.move_line(-1));
         assert_eq!((active.field_line(), active.field.cursor()), (1, 2));
