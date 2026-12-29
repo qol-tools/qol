@@ -2264,7 +2264,11 @@ const checkUpdate = async ($: EngineInterface): Promise<void> => {
   updateCheckedAt = now
   const program = await recordProgram($)
   if (program === undefined) return
-  await $.process.run([program, 'sessions', 'switchboard', UPDATE], { cwd: folderOf(program), timeoutMs: SB_TIMEOUT_MS }).catch(() => undefined)
+  const ran = await $.process.run([program, 'sessions', 'switchboard', UPDATE], { cwd: folderOf(program), timeoutMs: SB_TIMEOUT_MS }).catch(() => undefined)
+  const told = ran?.exitCode === 0 ? chordsTold(ran.stdout) : undefined
+  if (told === undefined || JSON.stringify(told) === JSON.stringify(await chordsOf($))) return
+  chordsNow = told
+  await registerForkCommands($)
 }
 
 const runSb = async ($: EngineInterface, text: string): Promise<string> => {
@@ -3617,7 +3621,29 @@ export const boundChords = (text: string | undefined): BoundChords => {
   }
 }
 
-const chordsOf = async ($: EngineInterface): Promise<BoundChords> => boundChords(await $.env.get('QOL_SWITCHBOARD_CHORDS').catch(() => undefined))
+export const chordsTold = (stdout: string): BoundChords | undefined => {
+  try {
+    const { chords } = JSON.parse(stdout) as { chords?: unknown }
+    return typeof chords === 'object' && chords !== null ? boundChords(JSON.stringify(chords)) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+let chordsNow: BoundChords | undefined
+
+const chordsOf = async ($: EngineInterface): Promise<BoundChords> => {
+  const handed = boundChords(await $.env.get('QOL_SWITCHBOARD_CHORDS').catch(() => undefined))
+  return chordsNow?.launch === handed.launch ? chordsNow : handed
+}
+
+const registerForkCommands = async ($: EngineInterface): Promise<void> => {
+  const { keys } = await chordsOf($)
+  const chord = (name: string): string => (keys[name] === undefined ? '' : ` (${keys[name]})`)
+  await $.command.register({ name: CLOSE, description: `Close the fork you write to or have open, with the sub-forks it started${chord(CLOSE)}: the board drops them and they leave the agent list within half a minute`, immediate: true })
+  await $.command.register({ name: INTERRUPT, description: `Stop the running turn of the fork you write to or have open, as Esc does in a session of its own${chord(INTERRUPT)}: the fork stays open and your next message to it continues the conversation`, immediate: true })
+  await $.command.register({ name: PARK, description: `Park the fork you write to or have open${chord(PARK)}: it stays open but no longer needs you, until you write to it or run this on it again`, immediate: true })
+}
 
 const releaseChords = async ($: EngineInterface): Promise<void> => {
   const { launch } = await chordsOf($)
@@ -5385,11 +5411,7 @@ export const register: Register = on => {
       await noteReopen($, { at: await $.clock.now(), start: id, boards: others.length, carried: earlier.length, own: own.length, rows: merged.map(one => one.agentId), pending })
       if (pending.length > 0) await $.store.set(REOPEN_PREFIX + id, pending)
       await $.command.register({ name: PANE, description: "Show the fork board: each fork's last report, what needs you first", immediate: true })
-      const { keys } = await chordsOf($)
-      const chord = (name: string): string => (keys[name] === undefined ? '' : ` (${keys[name]})`)
-      await $.command.register({ name: CLOSE, description: `Close the fork you write to or have open, with the sub-forks it started${chord(CLOSE)}: the board drops them and they leave the agent list within half a minute`, immediate: true })
-      await $.command.register({ name: INTERRUPT, description: `Stop the running turn of the fork you write to or have open, as Esc does in a session of its own${chord(INTERRUPT)}: the fork stays open and your next message to it continues the conversation`, immediate: true })
-      await $.command.register({ name: PARK, description: `Park the fork you write to or have open${chord(PARK)}: it stays open but no longer needs you, until you write to it or run this on it again`, immediate: true })
+      await registerForkCommands($)
       void Promise.all([
         $.tool.register({
         name: TOOL,

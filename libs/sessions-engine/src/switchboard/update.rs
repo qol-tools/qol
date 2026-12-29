@@ -5,7 +5,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::json;
 
 use super::agents::{self, ForkAgent};
-use super::{paths, plugin};
+use super::{chords, paths, plugin, SWITCHBOARD_TOOL};
 
 pub(super) const UPDATE: &str = "update";
 
@@ -29,7 +29,22 @@ pub(super) fn run(args: &[OsString], warn: &mut dyn FnMut(String)) -> Result<Vec
             agents::write_agent_files(&dir, fork)?;
         }
     }
-    Ok(vec![json!({ "stale": stale }).to_string()])
+    let chords =
+        chords::Running::from_env(SWITCHBOARD_TOOL, paths::claude_home()).and_then(|running| {
+            if !stale.is_empty() {
+                running.bind_new(warn);
+            }
+            match running.held() {
+                Ok(held) => Some(held.handoff()),
+                Err(error) => {
+                    warn(format!(
+                        "the switchboard's key chords are not known: {error:#}"
+                    ));
+                    None
+                }
+            }
+        });
+    Ok(vec![json!({ "stale": stale, "chords": chords }).to_string()])
 }
 
 fn stale(dir: &Path, fork: Option<&ForkAgent>) -> Vec<String> {
