@@ -203,7 +203,7 @@ test('a report reaches the model as its first sentence and the pane shows the fo
       'CC-AGENT-LIST-POLISH ASKS YOU',
       'Build artifacts, block hook and block stats?',
       'answer     build all three, in that order',
-      'y: send the answerdismiss',
+      'y: send the answerparkdismiss',
       titled('writing to  ● switchboard', 'idle'),
       rowText('1: ● cc-agent-list-polish ◉', '', 'needs you'),
     ])
@@ -1425,14 +1425,14 @@ test("in a fork's view the board details that fork as the one written to, and in
   const propsIn = (agentId: string) => ({ ...PANE.props, isFocused: false, placement: 'inline', view: { agentId } }) as const
   const inFork = await $.ui.mount({ ...PANE, surface: 'terminal', props: propsIn('a8') })
   const forkDrawn = await boardLines(inFork)
-  expect([forkDrawn.find(line => line.startsWith('─── writing to')), ...forkDrawn.slice(-2)]).toEqual([titled('writing to  ● asking-fork', 'needs you'), titled('forks  1'), rowText('1: ● asking-fork', '', 'needs you')])
+  expect([forkDrawn.find(line => line.startsWith('─── writing to')), ...forkDrawn.slice(-2)]).toEqual([titled('writing to  ● asking-fork', 'needs you · park'), titled('forks  1'), rowText('1: ● asking-fork', '', 'needs you')])
   expect(forkDrawn).not.toContain('ASKING-FORK ASKS YOU')
   expect(await inFork.find({ type: 'Text', text: 'amber' })).toBeUndefined()
   await inFork.unmount()
   const inOther = await $.ui.mount({ ...PANE, surface: 'terminal', props: propsIn('not-a-fork') })
   const otherDrawn = await boardLines(inOther)
   const askAt = otherDrawn.indexOf('ASKING-FORK ASKS YOU')
-  expect(otherDrawn.slice(askAt, askAt + 6)).toEqual(['ASKING-FORK ASKS YOU', 'Which colour?', '', 'answer     amber', '', 'y: send the answerdismiss'])
+  expect(otherDrawn.slice(askAt, askAt + 6)).toEqual(['ASKING-FORK ASKS YOU', 'Which colour?', '', 'answer     amber', '', 'y: send the answerparkdismiss'])
   expect(otherDrawn).toContain(titled('writing to  ● switchboard', 'idle'))
   expect(otherDrawn).not.toContain('Goal')
   await inOther.unmount()
@@ -1460,7 +1460,7 @@ test('every state draws the session in view right over the fork list, with what 
   expect(asking.ruleAt - asking.titleAt).toBe(3)
   await $.prompt.change({ origin: { kind: 'composer' }, text: ' asking-fork ', cursor: 13 })
   await settle()
-  const writing = await layout(titled('writing to  ● asking-fork', 'needs you'))
+  const writing = await layout(titled('writing to  ● asking-fork', 'needs you · park'))
   expect(writing.lines).not.toContain('ASKING-FORK ASKS YOU')
   expect([writing.goalAt, writing.ruleAt - writing.titleAt, writing.tags]).toEqual([0, 3, '   []work  0m ago'])
   await $.prompt.change({ origin: { kind: 'composer' }, text: '', cursor: 0 })
@@ -3423,6 +3423,13 @@ test('every fork state reads one word on the board and the same state in the boa
     ['cut by a restart', [row('f1', { kind: 'note', isInterrupted: true })], {}, 'stopped mid-turn', 'stopped by a restart', 1, [], 'note'],
     ['cut by a restart with its answer still open', [row('f1', { ...asked, isInterrupted: true })], {}, 'stopped mid-turn', 'stopped by a restart', 1, [], 'note'],
     ['closed by the user', [row('f1', { ...asked, isDone: true })], {}, 'closed', 'done', 0, [], 'note'],
+    ['parked with its answer still open', [row('f1', { ...asked, isParked: true })], {}, 'parked', 'parked by the user', 0, [], 'note'],
+    ['parked with the test it waits on', [row('f1', { ...asked, test: 'Run the live test of #9.', isParked: true })], {}, 'parked', 'parked by the user, test open', 0, [], 'note'],
+    ['parked after its turn failed', [row('f1', { kind: 'failed', isParked: true })], {}, 'parked', 'parked by the user', 0, [], 'note'],
+    ['parked while its watcher runs', [row('f1', { ...asked, isParked: true })], waiting('f1'), 'parked', 'parked by the user', 0, [], 'note'],
+    ['parked with a sub-fork a restart cut', [row('f1', { ...asked, isParked: true }), row('k1', { launcher: 'f1', kind: 'note', isInterrupted: true })], {}, 'parked', 'parked by the user', 0, [], 'note'],
+    ['parked and working', [row('f1', { ...asked, isParked: true, isWorking: true })], {}, 'working', 'working', 0, [], 'note'],
+    ['parked and then closed', [row('f1', { ...asked, isParked: true, isDone: true })], {}, 'closed', 'done', 0, [], 'note'],
     ['merged while it was idle', [row('f1', { kind: 'merged' })], {}, 'merged', 'idle', 0, [], 'merged'],
     ['a sub-fork that asks the fork that started it', [row('k1', { launcher: 'p1', ...asked }), parent], {}, 'idle', 'asks the fork that started it', 0, [], 'note'],
     ['a sub-fork that asks while its watcher runs', [row('k1', { launcher: 'p1', ...asked }), parent], waiting('k1'), 'waiting #7', 'waiting on its pull request', 0, [], 'note'],
@@ -5755,6 +5762,13 @@ test('the inbox order starts at the fork that has waited longest, a second Tab s
   for (const text of ['', ' old-fork ', 'tab to old-fork', 'tab to old-fork · 3 waiting now', 'please tab to old-fork · 3 waiting']) expect(tabbedKey(text)).toBeUndefined()
 })
 
+test('a parked fork leaves the inbox and comes after every idle one', () => {
+  const rows = [inboxRow('old', 1, { isParked: true }), inboxRow('mid', 2), inboxRow('rest', 3, { kind: 'note' })] as any[]
+  expect(tabHint(rows, '')).toBe('tab to mid-fork · 1 waiting')
+  expect(tabHint(rows, 'mid-fork')).toBe('nobody else is waiting · esc for the switchboard')
+  expect(reachable(rows).map(one => one.agentId)).toEqual(['mid', 'rest', 'old'])
+})
+
 test('a stopped fork counted as needing you is in the inbox too', () => {
   const rows = [inboxRow('cut', 1, { kind: 'note', isInterrupted: true })] as any[]
   expect(needYouCount(rows)).toBe(1)
@@ -6225,6 +6239,70 @@ test('clear asks twice before it empties a working fork, goes by the fork you wr
     expect(row(agentId)).toMatchObject({ isDismissed: false })
     expect(row(agentId)?.successor).toBeUndefined()
   }
+})
+
+test('parking a fork ends its needs you and leaves it, through its later reports, until the user writes to it or parks it again', async ($, on) => {
+  const store = new Map<string, unknown>()
+  engine(on, [], [], [], store)
+  on('clock.after', () => ({ value: undefined }))
+  on('agent.list', () => ({ value: [] }))
+  on('session.messages', () => ({ value: [] }))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  const park = async () => String((await $.command.run({ command: 'park', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 200 } })).text)
+  const rows = () => store.get('board:switchboard-session') as any[]
+  const row = (agentId: string) => rows().find(one => one.agentId === agentId)
+  const unfocused = { ...PANE, surface: 'terminal' as const, props: { ...PANE.props, isFocused: false } }
+  const write = async (text: string) => {
+    await $.prompt.change({ origin: { kind: 'composer' }, text, cursor: text.length })
+    await settle()
+  }
+  const name = 'asking-fork: asks'
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(await park()).toBe('No fork to park: write to one or open its conversation first.')
+  await spawn($, 'a8', name)
+  await states($, 'a8', 'answer', 'Which colour?', 'amber')
+  await deliver($, notification('a8', name, 'Which colour?'))
+  await spawn($, 'a9', 'other-fork: other')
+  await states($, 'a9', 'nothing')
+  await deliver($, notification('a9', 'other-fork: other', 'The build is green.'))
+  expect(needYouCount(rows())).toBe(1)
+
+  await write(' asking-fork ')
+  const parked = 'Parked asking-fork: it stays open and stops asking for you until you write to it or run /park on it again.'
+  expect(await park()).toBe(parked)
+  await settle()
+  expect(needYouCount(rows())).toBe(0)
+  const drawn = await $.ui.mount(unfocused)
+  expect(await writesToFork(drawn)).toBe(false)
+  expect(await boardLines(drawn)).not.toContain('ASKING-FORK ASKS YOU')
+  expect(await listLines(drawn)).toEqual([rowText('1: ● other-fork ◉', '', 'idle'), rowText('2: ● asking-fork', '', 'parked')])
+  await drawn.unmount()
+
+  await $.turn.start({ turnId: 'a8-2', agentId: 'a8', text: BACKGROUND })
+  expect(row('a8')).toMatchObject({ isWorking: true, isParked: true })
+  await states($, 'a8', 'answer', 'Which colour, and which size?')
+  await deliver($, notification('a8', name, 'Which colour, and which size?'))
+  expect(row('a8')).toMatchObject({ kind: 'ask', ask: 'Which colour, and which size?', isWorking: false, isParked: true })
+  expect(needYouCount(rows())).toBe(0)
+
+  await write(' asking-fork ')
+  const ui = await $.ui.mount(unfocused)
+  expect((await boardLines(ui)).find(line => line.startsWith('─── writing to'))).toBe(titled('writing to  ● asking-fork', 'parked · unpark'))
+  await ui.press({ key: 'park-a8' })
+  await settle()
+  expect(row('a8').isParked).toBeUndefined()
+  expect(needYouCount(rows())).toBe(1)
+  expect((await boardLines(ui)).find(line => line.startsWith('─── writing to'))).toBe(titled('writing to  ● asking-fork', 'needs you · park'))
+  await ui.unmount()
+
+  await write('')
+  expect((await typed($, ' asking-fork /park')).drop).toBe(parked)
+  expect(row('a8').isParked).toBe(true)
+  await $.turn.start({ turnId: 'a8-3', agentId: 'a8', text: fromUser('amber, large') })
+  expect(row('a8').isParked).toBeUndefined()
+
+  await spawn($, 'k1', 'asking-fork-docs: docs', 'a8')
+  expect((await typed($, ' asking-fork-docs /park')).drop).toBe('asking-fork-docs asks the fork that started it and never you, so there is nothing to park.')
 })
 
 test('a cleared fork leaves the board for its fresh start, which links back to it, and no other row changes', () => {
