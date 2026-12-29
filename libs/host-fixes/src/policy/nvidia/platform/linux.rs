@@ -347,6 +347,10 @@ const APPROVED_MODULE_FAMILIES: [&str; 6] = [
     "nvidia-open-",
 ];
 
+const KERNEL_MODULE_ROOTS: [&str; 2] = ["/lib/modules/", "/usr/lib/modules/"];
+const DKMS_BUILD_DIR: &str = "updates/dkms/";
+const DKMS_SOURCES: [&str; 2] = ["/usr/src/nvidia", "/usr/src/nvidia-srv"];
+
 const FRAGMENT_FILE_MODE: u32 = 0o644;
 const MAX_FRAGMENT_ENTRY_BYTES: usize = 64 * 1024;
 const APT_GET: &str = "/usr/bin/apt-get";
@@ -627,21 +631,61 @@ fn is_approved_module_family(name: &str) -> bool {
         .any(|family| name.starts_with(family))
 }
 
-fn module_owner_packages(module_path: Option<&str>) -> Result<Vec<String>> {
-    module_owner_packages_with(module_path, |args| {
+fn module_owner_packages(module_path: Option<&str>, version: Option<&str>) -> Result<Vec<String>> {
+    module_owner_packages_with(module_path, version, |args| {
         Command::new(crate::policy::managed::DPKG_QUERY)
             .args(args)
             .output()
     })
 }
 
-fn module_owner_packages_with<R>(module_path: Option<&str>, runner: R) -> Result<Vec<String>>
+fn module_owner_packages_with<R>(
+    module_path: Option<&str>,
+    version: Option<&str>,
+    runner: R,
+) -> Result<Vec<String>>
 where
     R: Fn(&[&str]) -> std::io::Result<std::process::Output>,
 {
     let Some(path) = module_path else {
         return Ok(Vec::new());
     };
+    let owners = path_owner_packages(path, &runner)?;
+    if !owners.is_empty() || !is_dkms_build(path) {
+        return Ok(owners);
+    }
+    let Some(version) = version.filter(|version| is_plain_version(version)) else {
+        return Ok(owners);
+    };
+    let mut builders = Vec::new();
+    for source in DKMS_SOURCES {
+        let config = format!("{source}-{version}/dkms.conf");
+        builders.extend(path_owner_packages(&config, &runner)?);
+    }
+    builders.sort();
+    builders.dedup();
+    Ok(builders)
+}
+
+fn is_dkms_build(path: &str) -> bool {
+    KERNEL_MODULE_ROOTS
+        .iter()
+        .filter_map(|root| path.strip_prefix(root))
+        .filter_map(|inside| inside.split_once('/'))
+        .any(|(_kernel, module)| module.starts_with(DKMS_BUILD_DIR))
+}
+
+fn is_plain_version(version: &str) -> bool {
+    !version.is_empty()
+        && version
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+}
+
+fn path_owner_packages<R>(path: &str, runner: &R) -> Result<Vec<String>>
+where
+    R: Fn(&[&str]) -> std::io::Result<std::process::Output>,
+{
     let output = runner(&["-S", "--", path])
         .context("failed to run dpkg-query -S for the nvidia module path")?;
     if !output.status.success() {
@@ -1537,13 +1581,14 @@ fn adopt(policy: &ResidentPolicy, owner: &ResidencyOwnerId) -> Result<()> {
         }
     }
     let module_path = module_path()?;
-    let module_owners = module_owner_packages(module_path.as_deref())?;
+    let running_version = module_version()?;
+    let module_owners = module_owner_packages(module_path.as_deref(), running_version.as_deref())?;
     let entries = installed_versions_with(module_path.as_deref(), &module_owners)?;
     if entries.is_empty() {
         bail!("no installed NVIDIA driver packages match the fixed target set; nothing to pin");
     }
     prove_module_ownership_unambiguous(module_path.as_deref(), &module_owners)?;
-    let Some(expected_module_version) = module_version()? else {
+    let Some(expected_module_version) = running_version else {
         bail!(
             "the running NVIDIA module version could not be resolved; refusing to adopt without it"
         );
@@ -2614,7 +2659,7 @@ mod tests {
     fn module_ownership_queries_the_exact_path_with_the_separator_and_approves_families() {
         let module = "/lib/modules/6.8.0/nvidia.ko";
         let seen = std::sync::Mutex::new(Vec::<Vec<String>>::new());
-        let owners = module_owner_packages_with(Some(module), |args| {
+        let owners = module_owner_packages_with(Some(module), None, |args| {
             seen.lock()
                 .unwrap()
                 .push(args.iter().map(|arg| arg.to_string()).collect());
@@ -2638,21 +2683,63 @@ mod tests {
             "arch-qualified owners must be normalized, sorted, and deduped"
         );
         assert_eq!(
-            module_owner_packages_with(None, |_| panic!("no query without a module path")).unwrap(),
+            module_owner_packages_with(None, None, |_| panic!("no query without a module path"))
+                .unwrap(),
             Vec::<String>::new()
         );
         assert_eq!(
-            module_owner_packages_with(Some(module), |_| Ok(module_output(false, ""))).unwrap(),
+            module_owner_packages_with(Some(module), None, |_| Ok(module_output(false, "")))
+                .unwrap(),
             Vec::<String>::new(),
             "a failing dpkg-query -S must yield no owners"
         );
     }
 
     #[test]
+    fn a_dkms_build_belongs_to_the_package_that_owns_its_source() {
+        const BUILT: &str = "/lib/modules/6.8.0-163-lowlatency/updates/dkms/nvidia.ko.zst";
+        const MERGED: &str = "/usr/lib/modules/6.8.0/updates/dkms/nvidia.ko";
+        const BY_HAND: &str = "/lib/modules/6.8.0/kernel/drivers/video/nvidia.ko";
+        const NESTED: &str = "/lib/modules/6.8.0/kernel/updates/dkms/nvidia.ko";
+        const PLAIN: &str = "/usr/src/nvidia-580.196.11/dkms.conf";
+        const SERVER: &str = "/usr/src/nvidia-srv-580.196.11/dkms.conf";
+        const VERSION: Option<&str> = Some("580.196.11");
+        let cases = [
+            (BUILT, VERSION, PLAIN, "nvidia-dkms-580", true),
+            (MERGED, VERSION, PLAIN, "nvidia-dkms-580-open", true),
+            (BUILT, VERSION, SERVER, "nvidia-dkms-580-server", true),
+            (BUILT, VERSION, "/usr/src/none", "nvidia-dkms-580", false),
+            (BUILT, None, PLAIN, "nvidia-dkms-580", false),
+            (BUILT, Some("*"), PLAIN, "nvidia-dkms-580", false),
+            (BY_HAND, VERSION, PLAIN, "nvidia-dkms-580", false),
+            (NESTED, VERSION, PLAIN, "nvidia-dkms-580", false),
+        ];
+        for (module, version, owned, package, found) in cases {
+            let owners = module_owner_packages_with(Some(module), version, |args| {
+                if args[2] == owned {
+                    return Ok(module_output(true, &format!("{package}: {owned}\n")));
+                }
+                Ok(module_output(false, ""))
+            })
+            .unwrap();
+            let expected = found.then(|| package.to_string());
+            assert_eq!(
+                owners,
+                expected.into_iter().collect::<Vec<_>>(),
+                "{module} {version:?} {owned}"
+            );
+            assert_eq!(
+                prove_module_ownership_unambiguous(Some(module), &owners).is_ok(),
+                found
+            );
+        }
+    }
+
+    #[test]
     fn module_ownership_rejects_foreign_paths_bad_tokens_and_non_utf8() {
         let module = "/lib/modules/6.8.0/nvidia.ko";
         let foreign = "/lib/modules/elsewhere.ko";
-        let foreign_path = module_owner_packages_with(Some(module), |_| {
+        let foreign_path = module_owner_packages_with(Some(module), None, |_| {
             Ok(module_output(
                 true,
                 &format!("nvidia-dkms-550: {foreign}\n"),
@@ -2669,7 +2756,7 @@ mod tests {
             "nvidia_dkms_550: /lib/modules/x.ko\n",
             "nvidia-dkms-550:amd64:/lib/modules/x.ko\n",
         ] {
-            let result = module_owner_packages_with(Some(module), |_| {
+            let result = module_owner_packages_with(Some(module), None, |_| {
                 Ok(module_output(
                     true,
                     &hostile.replace("/lib/modules/x.ko", module),
@@ -2680,7 +2767,7 @@ mod tests {
                 "hostile record {hostile:?} must fail closed"
             );
         }
-        let invalid_utf8 = module_owner_packages_with(Some(module), |_| {
+        let invalid_utf8 = module_owner_packages_with(Some(module), None, |_| {
             Ok(std::process::Output {
                 status: std::process::ExitStatus::default(),
                 stdout: b"nvidia-dkms-550: /lib/modules/x.ko\n\xff\xfe\n".to_vec(),
@@ -2692,7 +2779,7 @@ mod tests {
             format!("{invalid_utf8:#}").contains("non-UTF-8"),
             "{invalid_utf8:#}"
         );
-        let disallowed = module_owner_packages_with(Some(module), |_| {
+        let disallowed = module_owner_packages_with(Some(module), None, |_| {
             Ok(module_output(
                 true,
                 &format!(
@@ -2729,7 +2816,7 @@ mod tests {
             "{empty_error:#}"
         );
         prove_module_ownership_unambiguous(None, &[]).unwrap();
-        let deduped = module_owner_packages_with(Some(module), |_| {
+        let deduped = module_owner_packages_with(Some(module), None, |_| {
             Ok(module_output(
                 true,
                 &format!(
