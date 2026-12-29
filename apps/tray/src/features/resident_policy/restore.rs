@@ -350,7 +350,7 @@ mod tests {
         };
         write_journal_durable(&udev).unwrap();
 
-        let report = restore_all();
+        let report = restore_all_with(&ResidentPolicy::ALL, restore_one);
         assert!(report.succeeded(), "{report:?}");
         assert_eq!(
             report.entries(),
