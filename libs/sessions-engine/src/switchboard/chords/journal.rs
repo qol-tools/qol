@@ -149,6 +149,20 @@ impl Host {
         self.store.claim(&Claim(record))
     }
 
+    pub(super) fn made(&self, file: &Path) -> bool {
+        let records = self.store.owner_store(OWNER);
+        records
+            .ids::<Record>()
+            .unwrap_or_default()
+            .iter()
+            .any(|id| {
+                matches!(
+                    records.load::<Record>(id),
+                    Ok(Some(record)) if record.file == file && record.file_was_missing
+                )
+            })
+    }
+
     pub(super) fn take_over(&self, launch: &str) -> Vec<String> {
         self.settle(
             "a key chord an earlier switchboard added stays with it",

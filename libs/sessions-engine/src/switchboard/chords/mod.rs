@@ -110,9 +110,11 @@ fn bind(
             warnings,
         });
     };
-    let recorded = planned.added.iter().try_for_each(|added| {
-        host.claim(Record::new(launch, tool, &file, current.is_none(), added))
-    });
+    let is_ours = current.is_none() || host.made(&file);
+    let recorded = planned
+        .added
+        .iter()
+        .try_for_each(|added| host.claim(Record::new(launch, tool, &file, is_ours, added)));
     let written = match recorded {
         Ok(()) => journal::write(&file, text),
         Err(error) if host.keeps_what_it_binds() => {
