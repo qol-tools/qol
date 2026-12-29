@@ -8,15 +8,19 @@ description = "Reload the device config from the host and apply changes at runti
 
 [action.set_brightness]
 description = "Set a display's brightness now: input requires a display id and a value between 0 and 100; id `all` writes every connected display"
+input = { id = "string", value = "number" }
 
 [action.set_mode]
 description = "Set a display's resolution and refresh rate now: input requires a display id, a width, a height, an optional token, and an optional refresh rate"
+input = { id = "string", width = "number", height = "number", token = "optional number", refresh = "optional number" }
 
 [action.set_primary]
 description = "Set the primary display now: input requires a display id"
+input = { id = "string" }
 
 [action.arrange]
 description = "Arrange displays at absolute positions now: input requires a placements list of display ids with x and y, and an optional primary display id"
+input = { placements = "list of display ids with x and y", primary = "optional string" }
 
 [action.apply_layout]
 description = "Apply the configured display positions and primary flag now"

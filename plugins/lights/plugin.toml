@@ -21,31 +21,31 @@ presets = "core"
 command = "qol-lights"
 
 [action.toggle_main]
-label = "Toggle Main Light"
+label = "Toggle main light"
 args = ["toggle_main"]
 
 [action.on_main]
-label = "Turn Main Light On"
+label = "Turn main light on"
 args = ["on_main"]
 
 [action.off_main]
-label = "Turn Main Light Off"
+label = "Turn main light off"
 args = ["off_main"]
 
 [action.brighter_main]
-label = "Brighten Main Light"
+label = "Brighten main light"
 args = ["brighter_main"]
 
 [action.dimmer_main]
-label = "Dim Main Light"
+label = "Dim main light"
 args = ["dimmer_main"]
 
 [action.warmer_main]
-label = "Warm Main Light"
+label = "Warm main light"
 args = ["warmer_main"]
 
 [action.cooler_main]
-label = "Cool Main Light"
+label = "Cool main light"
 args = ["cooler_main"]
 
 [action.preset_1]
@@ -87,23 +87,23 @@ picture = "gear"
 args = ["settings"]
 
 [action.pair]
-label = "Pair Device"
+label = "Pair device"
 args = ["pair"]
 
 [action.stop_pair]
-label = "Stop Pairing"
+label = "Stop pairing"
 args = ["stop_pair"]
 
 [action.set_color_main]
-label = "Set Main Light Color"
+label = "Set main light color"
 args = ["set_color_main"]
 
 [action.set_brightness_main]
-label = "Set Main Light Brightness"
+label = "Set main light brightness"
 args = ["set_brightness_main"]
 
 [action.set_colortemp_main]
-label = "Set Main Light Color Temperature"
+label = "Set main light color temperature"
 args = ["set_colortemp_main"]
 
 [action.reload]
@@ -111,60 +111,74 @@ label = "Reconnect"
 args = ["reload"]
 
 [action.light_on]
-label = "Turn a Light On"
+label = "Turn a light on"
 args = ["light_on"]
+hotkey = false
 
 [action.light_off]
-label = "Turn a Light Off"
+label = "Turn a light off"
 args = ["light_off"]
+hotkey = false
 
 [action.set_light_color]
-label = "Set a Light's Color"
+label = "Set a light's color"
 args = ["set_light_color"]
+hotkey = false
 
 [action.set_light_brightness]
-label = "Set a Light's Brightness"
+label = "Set a light's brightness"
 args = ["set_light_brightness"]
+hotkey = false
 
 [action.set_light_colortemp]
-label = "Set a Light's Color Temperature"
+label = "Set a light's color temperature"
 args = ["set_light_colortemp"]
+hotkey = false
 
 [action.remove_light]
-label = "Remove a Light"
+label = "Remove a light"
 args = ["remove_light"]
+hotkey = false
 
 [action.add_preset]
-label = "Add a Preset"
+label = "Add a preset"
 args = ["add_preset"]
+hotkey = false
 
 [action.remove_preset]
-label = "Remove a Preset"
+label = "Remove a preset"
 args = ["remove_preset"]
+hotkey = false
 
 [action.set_preset_name]
-label = "Rename a Preset"
+label = "Rename a preset"
 args = ["set_preset_name"]
+hotkey = false
 
 [action.preset_power_on]
-label = "Make a Preset Turn the Light On"
+label = "Make a preset turn the light on"
 args = ["preset_power_on"]
+hotkey = false
 
 [action.preset_power_off]
-label = "Make a Preset Turn the Light Off"
+label = "Make a preset turn the light off"
 args = ["preset_power_off"]
+hotkey = false
 
 [action.set_preset_color]
-label = "Set a Preset's Color"
+label = "Set a preset's color"
 args = ["set_preset_color"]
+hotkey = false
 
 [action.set_preset_brightness]
-label = "Set a Preset's Brightness"
+label = "Set a preset's brightness"
 args = ["set_preset_brightness"]
+hotkey = false
 
 [action.set_preset_colortemp]
-label = "Set a Preset's Color Temperature"
+label = "Set a preset's color temperature"
 args = ["set_preset_colortemp"]
+hotkey = false
 
 [capabilities]
 gpui = true

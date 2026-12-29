@@ -22,7 +22,7 @@ label = "Pair a phone"
 args = ["begin_pairing"]
 
 [action.press]
-label = "Press a Row"
+label = "Press a row"
 args = ["press"]
 hotkey = false
 

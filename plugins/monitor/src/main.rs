@@ -35,10 +35,10 @@ mod tests {
             Some(vec!["settings".to_string()])
         );
         for (action, label, verb) in [
-            ("set_mode", "Set Display Mode", "set-mode"),
-            ("set_primary", "Set Primary Display", "primary"),
-            ("arrange", "Arrange Displays", "arrange"),
-            ("apply_layout", "Apply Display Positions", "apply-layout"),
+            ("set_mode", "Set display mode", "set-mode"),
+            ("set_primary", "Set primary display", "primary"),
+            ("arrange", "Arrange displays", "arrange"),
+            ("apply_layout", "Apply display positions", "apply-layout"),
         ] {
             assert_eq!(
                 manifest.catalog_runtime_args(action),
@@ -183,9 +183,9 @@ mod tests {
             );
         }
         for (action, label) in [
-            ("set_mode", "Set Display Mode"),
-            ("set_primary", "Set Primary Display"),
-            ("arrange", "Arrange Displays"),
+            ("set_mode", "Set display mode"),
+            ("set_primary", "Set primary display"),
+            ("arrange", "Arrange displays"),
         ] {
             assert_eq!(manifest.actions[action].label, label, "action: {action}");
             assert!(

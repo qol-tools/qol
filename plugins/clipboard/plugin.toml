@@ -29,14 +29,17 @@ args = ["open"]
 [action.copy]
 label = "Copy"
 args = ["copy"]
+hotkey = false
 
 [action.pin]
 label = "Pin"
 args = ["pin"]
+hotkey = false
 
 [action.forget]
 label = "Forget"
 args = ["forget"]
+hotkey = false
 
 [action.clear]
 label = "Clear"

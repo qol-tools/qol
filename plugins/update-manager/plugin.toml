@@ -12,7 +12,7 @@ platforms = ["linux"]
 command = "qol-update-manager"
 
 [action.press]
-label = "Press a Row"
+label = "Press a row"
 args = ["press"]
 hotkey = false
 

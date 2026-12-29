@@ -12,11 +12,11 @@ platforms = ["linux", "windows"]
 command = "qol-controllers"
 
 [action.apply_fixes]
-label = "Apply Relevant Controller Fixes"
+label = "Apply relevant controller fixes"
 args = ["apply_fixes"]
 
 [action.reclaim_controller]
-label = "Fix Stuck Controller"
+label = "Fix stuck controller"
 args = ["reclaim"]
 
 [action.settings]

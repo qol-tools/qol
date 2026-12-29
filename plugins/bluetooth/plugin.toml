@@ -20,72 +20,82 @@ set_default_output = "core"
 command = "qol-bluetooth"
 
 [action.reconnect]
-label = "Reconnect Managed Devices"
+label = "Reconnect managed devices"
 args = ["reconnect"]
 
 [action.reconnect_trusted]
-label = "Reconnect Paired and Trusted Devices"
+label = "Reconnect paired and trusted devices"
 args = ["reconnect_trusted"]
 
 [action.enable_adapter]
-label = "Turn Bluetooth Adapter On"
+label = "Turn Bluetooth adapter on"
 args = ["enable_adapter"]
 
 [action.disable_adapter]
-label = "Turn Bluetooth Adapter Off"
+label = "Turn Bluetooth adapter off"
 args = ["disable_adapter"]
 
 [action.start_search]
-label = "Start Bluetooth Search"
+label = "Start Bluetooth search"
 args = ["search"]
 
 [action.stop_search]
-label = "Stop Bluetooth Search"
+label = "Stop Bluetooth search"
 args = ["stop_search"]
 
 [action.open_system_settings]
-label = "Open Bluetooth Settings"
+label = "Open Bluetooth settings"
 args = ["open_settings"]
 
 [action.pair_device]
-label = "Pair Bluetooth Device"
+label = "Pair Bluetooth device"
 args = ["pair"]
+hotkey = false
 
 [action.trust_device]
-label = "Trust Bluetooth Device"
+label = "Trust Bluetooth device"
 args = ["trust"]
+hotkey = false
 
 [action.untrust_device]
-label = "Untrust Bluetooth Device"
+label = "Untrust Bluetooth device"
 args = ["untrust"]
+hotkey = false
 
 [action.connect_device]
-label = "Connect Bluetooth Device"
+label = "Connect Bluetooth device"
 args = ["connect"]
+hotkey = false
 
 [action.disconnect_device]
-label = "Disconnect Bluetooth Device"
+label = "Disconnect Bluetooth device"
 args = ["disconnect"]
+hotkey = false
 
 [action.reclaim_device]
-label = "Reclaim Bluetooth Audio"
+label = "Reclaim Bluetooth audio"
 args = ["reclaim"]
+hotkey = false
 
 [action.remove_device]
-label = "Remove Bluetooth Device"
+label = "Remove Bluetooth device"
 args = ["remove"]
+hotkey = false
 
 [action.apply_host_fix]
-label = "Apply Bluetooth Host Fix"
+label = "Apply Bluetooth host fix"
 args = ["apply_host_fix"]
+hotkey = false
 
 [action.release_for_handoff]
-label = "Release Bluetooth Device for a Linked Computer"
+label = "Release Bluetooth device for a linked computer"
 args = ["release-for-handoff"]
+hotkey = false
 
 [action.resume_reconnect]
-label = "Resume Bluetooth Reconnect After Handoff"
+label = "Resume Bluetooth reconnect after handoff"
 args = ["resume-reconnect"]
+hotkey = false
 
 [action.settings]
 label = "Settings"

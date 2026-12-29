@@ -28,14 +28,17 @@ args = ["status"]
 [action.capture]
 label = "Capture"
 args = ["capture"]
+hotkey = false
 
 [action.supersede]
 label = "Supersede"
 args = ["supersede"]
+hotkey = false
 
 [action.forget]
 label = "Forget"
 args = ["forget"]
+hotkey = false
 
 [action.settings]
 label = "Settings"

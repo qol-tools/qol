@@ -29,15 +29,15 @@ segmentation = "os"
 command = "qol-voice"
 
 [action.start_listening]
-label = "Start Listening"
+label = "Start listening"
 args = ["session", "start"]
 
 [action.stop_listening]
-label = "Stop Listening"
+label = "Stop listening"
 args = ["session", "stop"]
 
 [action.toggle_activation]
-label = "Toggle Voice"
+label = "Toggle voice"
 args = ["session", "toggle"]
 
 [action.settings]

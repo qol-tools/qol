@@ -103,10 +103,12 @@ Sections:
   `actions: { <action-id> = [argv...] }`. The host also exposes runtime queries
   over HTTP as `POST /api/plugins/{id}/queries/{query}` with a JSON body.
 - `[action.<id>]` (`ActionDeclaration`): canonical activation-surface action
-  catalog. `label` is required. `kind` defaults to `run` and may be `run`,
+  catalog. `label` is required, in sentence case ("Turn main light on"). `kind` defaults to `run` and may be `run`,
   `settings`, or `toggle-config`. `args` supplies runtime argv for `run` and
   `settings` actions; omit it to use `[id]`. `toggle-config` entries require
-  `config_key` and are not executable/hotkey-bindable. `picture` optionally
+  `config_key` and are not executable/hotkey-bindable. `hotkey = false` keeps an
+  action out of the hotkey list; every action that takes input needs it, since a
+  key press carries none. `picture` optionally
   names a picture spec (section 2.2) drawn on the action's card. Dashboard
   actions, hotkey choices, shortcut validation, and runtime argv resolution
   use this catalog first.
@@ -897,7 +899,7 @@ The exact "basics" that get re-learned. To add an action `foo` that a user can b
 a global hotkey to:
 
 1. **Manifest** (`plugin.toml`) - declare the executable action once:
-   - `[action.foo]` with `label = "Do Foo"` and `args = ["foo"]` (omit `args` only
+   - `[action.foo]` with `label = "Do foo"` and `args = ["foo"]` (omit `args` only
      when the runtime argv should be `["foo"]`).
    - `[[shortcuts]]` add `{ id = "foo", name = "My Plugin: Foo", action = "foo" }`.
    - Keep `[runtime] command = "plugin-binary"`; do not add `[runtime.actions]`

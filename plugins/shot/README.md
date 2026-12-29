@@ -14,7 +14,7 @@ Install from the [QoL Tray](../../apps/tray) plugin store.
 
 Binds `qol-shot screenshot` and `qol-shot record` to hotkeys, and opens its own panel with `qol-shot settings`.
 
-`qol-shot screenshot-monitor` and `qol-shot record-monitor` do the same for the whole active monitor, with no region to select. Bind them to hotkeys as Screenshot Active Monitor and Record Active Monitor.
+`qol-shot screenshot-monitor` and `qol-shot record-monitor` do the same for the whole active monitor, with no region to select. Bind them to hotkeys as Screenshot active monitor and Record active monitor.
 
 On Linux with PipeWire, recordings can take the sound of only the app you record, such as a game, and leave out Discord or a video playing beside it. Turn off System audio, then turn on Record the app on screen, or pick apps under Apps to record. You still hear every app as usual.
 
