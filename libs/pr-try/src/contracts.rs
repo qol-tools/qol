@@ -1,3 +1,4 @@
+use crate::added::PLUGIN_TOML;
 use crate::install::{back_up, swap_in};
 use crate::manifest::CONTRACT_FILES;
 use anyhow::{Context, Result};
@@ -11,6 +12,7 @@ pub(crate) struct Swap<'a> {
     pub(crate) installed: &'a Path,
     pub(crate) backups: &'a Path,
     pub(crate) carried: &'a [String],
+    pub(crate) plugin_toml: bool,
 }
 
 pub(crate) fn replace(swap: &Swap<'_>) -> Result<()> {
@@ -23,11 +25,16 @@ pub(crate) fn replace(swap: &Swap<'_>) -> Result<()> {
             remove(&target)?;
         }
     }
-    Ok(())
+    if !swap.plugin_toml {
+        return Ok(());
+    }
+    let target = swap.installed.join(PLUGIN_TOML);
+    remember(&target, &swap.backups.join(PLUGIN_TOML))?;
+    swap_in(&swap.build.join(PLUGIN_TOML), &target)
 }
 
 pub(crate) fn restore(installed: &Path, backups: &Path) -> Result<()> {
-    for name in CONTRACT_FILES {
+    for name in CONTRACT_FILES.into_iter().chain([PLUGIN_TOML]) {
         let target = installed.join(name);
         let backup = backups.join(name);
         let absent = absent_marker(&backup);
@@ -103,6 +110,10 @@ mod tests {
         }
 
         fn replace(&self, carried: &[&str]) {
+            self.replace_with(carried, false);
+        }
+
+        fn replace_with(&self, carried: &[&str], plugin_toml: bool) {
             let carried = carried
                 .iter()
                 .map(|name| name.to_string())
@@ -112,6 +123,7 @@ mod tests {
                 installed: &self.installed,
                 backups: &self.backups,
                 carried: &carried,
+                plugin_toml,
             })
             .unwrap();
         }
@@ -176,6 +188,24 @@ mod tests {
         fixture.restore();
         assert_eq!(fixture.installed(PAGE).as_deref(), Some("installed"));
         assert_eq!(fixture.installed(QUERIES), None);
+        assert_eq!(fixture.backups_left(), 0);
+    }
+
+    #[test]
+    fn a_plugin_toml_is_swapped_only_when_carried_and_off_puts_it_back() {
+        let fixture = Fixture::new();
+        fs::write(fixture.installed.join(PLUGIN_TOML), "installed").unwrap();
+        fs::write(fixture.build.join(PLUGIN_TOML), "pull request").unwrap();
+        fixture.replace(&[]);
+        assert_eq!(fixture.installed(PLUGIN_TOML).as_deref(), Some("installed"));
+        fixture.replace_with(&[], true);
+        fixture.replace_with(&[], true);
+        assert_eq!(
+            fixture.installed(PLUGIN_TOML).as_deref(),
+            Some("pull request")
+        );
+        fixture.restore();
+        assert_eq!(fixture.installed(PLUGIN_TOML).as_deref(), Some("installed"));
         assert_eq!(fixture.backups_left(), 0);
     }
 

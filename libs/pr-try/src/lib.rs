@@ -36,6 +36,7 @@ const TRAY_STARTED_IT: &str = "the tray started it";
 const RESTART_TO_START: &str = "restart qol-tray to start it";
 const TRAY_STOPPED_IT: &str = "the tray stopped it";
 const RESTART_TO_STOP: &str = "restart qol-tray to stop its daemon";
+const RESTART_TO_READ: &str = "restart qol-tray to read its plugin.toml";
 
 pub trait Host {
     fn say(&mut self, line: &str);
@@ -231,6 +232,7 @@ pub fn try_build(
             target: &target,
             backup: &backup,
         };
+        let listed_before = plugin_toml(&target);
         install::replace(&swap, &mut state, &places.state)?;
         if let Some(carried) = &plugin.contract_files {
             contracts::replace(&contracts::Swap {
@@ -238,6 +240,7 @@ pub fn try_build(
                 installed: folder(&target)?,
                 backups: folder(&backup)?,
                 carried,
+                plugin_toml: plugin.plugin_toml,
             })?;
         }
         if let Some(starts) = tray_starts {
@@ -252,13 +255,8 @@ pub fn try_build(
             });
             continue;
         }
-        let restart = daemon::restart(&places.pids, &plugin.id, &target)?;
-        host.say(&format!(
-            "  {} {}: {}",
-            plugin.id,
-            plugin.version,
-            restart.describe()
-        ));
+        let started = start_again(places, host, &plugin.id, &target, &listed_before)?;
+        host.say(&format!("  {} {}: {started}", plugin.id, plugin.version));
     }
     if let Some(binary) = tray_build {
         state.pull_request = Some(number);
@@ -365,6 +363,7 @@ fn restore_plugins(
             remove_added(places, state, host, tray_starts, &swapped)?;
             continue;
         }
+        let listed_before = plugin_toml(&swapped.target);
         contracts::restore(folder(&swapped.target)?, folder(&swapped.backup)?)?;
         let restored = install::restore(&swapped)?;
         state.plugins.retain(|kept| kept.id != swapped.id);
@@ -379,12 +378,8 @@ fn restore_plugins(
                 target: swapped.target.clone(),
             });
         } else {
-            let restart = daemon::restart(&places.pids, &swapped.id, &swapped.target)?;
-            host.say(&format!(
-                "  {}: put back; {}",
-                swapped.id,
-                restart.describe()
-            ));
+            let started = start_again(places, host, &swapped.id, &swapped.target, &listed_before)?;
+            host.say(&format!("  {}: put back; {started}", swapped.id));
         }
     }
     Ok(())
@@ -419,6 +414,30 @@ fn remove_added(
         None => format!("  {}: removed", swapped.id),
     });
     Ok(())
+}
+
+fn plugin_toml(target: &Path) -> Option<Vec<u8>> {
+    std::fs::read(target.with_file_name(added::PLUGIN_TOML)).ok()
+}
+
+fn start_again(
+    places: &Places,
+    host: &mut dyn Host,
+    id: &str,
+    target: &Path,
+    listed_before: &Option<Vec<u8>>,
+) -> Result<String> {
+    if plugin_toml(target) == *listed_before {
+        return Ok(daemon::restart(&places.pids, id, target)?.describe());
+    }
+    let reloaded = host
+        .reload_plugin(id)
+        .with_context(|| format!("the tray could not load {id} again"))?;
+    if reloaded {
+        return Ok(TRAY_STARTED_IT.to_string());
+    }
+    let restart = daemon::restart(&places.pids, id, target)?;
+    Ok(format!("{}; {RESTART_TO_READ}", restart.describe()))
 }
 
 fn started_by_reload(host: &mut dyn Host, id: &str) -> Result<String> {
