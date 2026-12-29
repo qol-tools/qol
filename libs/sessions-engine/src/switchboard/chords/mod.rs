@@ -12,7 +12,11 @@ use self::journal::{Host, Record};
 
 pub(super) const RELEASE: &str = "release-chords";
 const BETWEEN_KEYS: &str = " ";
-const WANTED: [(&str, &str); 2] = [("xx", "close-fork"), ("xc", "interrupt-fork")];
+const WANTED: [(&str, &str); 3] = [
+    ("xx", "close-fork"),
+    ("xc", "interrupt-fork"),
+    ("xp", "park"),
+];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Bound {
@@ -265,7 +269,7 @@ mod tests {
     use super::*;
 
     const TOOL: &str = "claude";
-    const OURS: &str = r#"{"bindings":[{"context":"Chat","bindings":{"ctrl+x ctrl+x":"command:close-fork","ctrl+x ctrl+c":"command:interrupt-fork"}}]}"#;
+    const OURS: &str = r#"{"bindings":[{"context":"Chat","bindings":{"ctrl+x ctrl+x":"command:close-fork","ctrl+x ctrl+c":"command:interrupt-fork","ctrl+x ctrl+p":"command:park"}}]}"#;
 
     struct Rig {
         dir: tempfile::TempDir,
@@ -311,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn a_portable_host_gets_both_chords_and_loses_them_when_that_launch_is_released() {
+    fn a_portable_host_gets_every_chord_and_loses_them_when_that_launch_is_released() {
         let rig = Rig::new();
         let host = rig.host(Residency::Portable);
 
@@ -324,6 +328,7 @@ mod tests {
             json!({
                 "ctrl+x ctrl+x": "command:close-fork",
                 "ctrl+x ctrl+c": "command:interrupt-fork",
+                "ctrl+x ctrl+p": "command:park",
             })
         );
 
@@ -343,7 +348,7 @@ mod tests {
         assert_eq!(rig.bind(&host, "first").bound, wanted());
         assert!(host.release("first").is_empty());
 
-        assert_eq!(rig.chat().as_object().unwrap().len(), 2);
+        assert_eq!(rig.chat().as_object().unwrap().len(), 3);
         assert_eq!(rig.bind(&host, "second").bound, wanted());
     }
 
@@ -361,7 +366,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chord_the_user_gave_away_is_reported_and_only_the_other_is_bound() {
+    fn a_chord_the_user_gave_away_is_reported_and_only_the_others_are_bound() {
         let rig = Rig::new();
         let host = rig.host(Residency::Portable);
         std::fs::write(
@@ -372,7 +377,8 @@ mod tests {
 
         let binding = rig.bind(&host, "first");
 
-        assert_eq!(binding.bound, wanted()[..1]);
+        let [close, _, park] = <[ChordCommand; 3]>::try_from(wanted()).unwrap();
+        assert_eq!(binding.bound, [close, park]);
         assert_eq!(binding.warnings.len(), 1);
         assert!(
             binding.warnings[0].ends_with(
@@ -396,7 +402,7 @@ mod tests {
 
         assert_eq!(rig.bind(&host, "second").bound, wanted());
         assert!(host.release("first").is_empty());
-        assert_eq!(rig.chat().as_object().unwrap().len(), 2);
+        assert_eq!(rig.chat().as_object().unwrap().len(), 3);
 
         assert!(host.release("second").is_empty());
         assert!(!rig.file().exists());
@@ -411,7 +417,7 @@ mod tests {
 
         assert!(host.hand_back("failed").is_empty());
         assert!(host.release("failed").is_empty());
-        assert_eq!(rig.chat().as_object().unwrap().len(), 2);
+        assert_eq!(rig.chat().as_object().unwrap().len(), 3);
 
         assert!(host.release("live").is_empty());
         assert!(!rig.file().exists());
@@ -463,6 +469,7 @@ mod tests {
             json!({ "launch": "9f-1a", "chords": [
                 { "keys": "ctrl+x ctrl+x", "command": "close-fork" },
                 { "keys": "ctrl+x ctrl+c", "command": "interrupt-fork" },
+                { "keys": "ctrl+x ctrl+p", "command": "park" },
             ] })
         );
         assert_eq!(

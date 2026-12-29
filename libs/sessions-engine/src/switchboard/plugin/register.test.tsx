@@ -6451,11 +6451,11 @@ test('the chords the launcher bound read as one key spelling per command, and an
   for (const text of ['{"chords":{}}', '[]', 'not json', undefined]) expect(boundChords(text)).toEqual({ launch: '', keys: {} })
 })
 
-test('the close and interrupt commands name only the chords the launcher bound, and the switchboard gives them back when it exits', async ($, on) => {
+test('the close, interrupt and park commands name only the chords the launcher bound, and the switchboard gives them back when it exits', async ($, on) => {
   const runs: string[][] = []
   described.clear()
   engine(on)
-  const env: Record<string, string> = { QOL_CLI_SESSIONS: '/bin/qol-cli-sessions', QOL_SWITCHBOARD_CHORDS: '{"launch":"9f-1a","chords":[{"keys":"ctrl+x ctrl+x","command":"close-fork"}]}' }
+  const env: Record<string, string> = { QOL_CLI_SESSIONS: '/bin/qol-cli-sessions', QOL_SWITCHBOARD_CHORDS: '{"launch":"9f-1a","chords":[{"keys":"ctrl+x ctrl+x","command":"close-fork"},{"keys":"ctrl+x ctrl+p","command":"park"}]}' }
   on('env.get', (_: unknown, e: { name: string }) => ({ value: env[e.name] }))
   on('process.run', (_: unknown, e: { argv: string[] }) => {
     runs.push(e.argv)
@@ -6465,6 +6465,7 @@ test('the close and interrupt commands name only the chords the launcher bound, 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   expect(described.get('close-fork')).toContain('with the sub-forks it started (ctrl+x ctrl+x): the board')
   expect(described.get('interrupt-fork')).toContain('as Esc does in a session of its own: the fork stays open')
+  expect(described.get('park')).toContain('you write to or have open (ctrl+x ctrl+p): it stays open')
   const released = () => runs.filter(argv => argv[4] === 'release-chords')
   for (const reason of ['clear', 'resume'] as const) await $.session.end({ reason, sessionId: 'switchboard-session', resume: { id: 'switchboard-session' } })
   expect(released()).toEqual([])

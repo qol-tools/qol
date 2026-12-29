@@ -5389,7 +5389,7 @@ export const register: Register = on => {
       const chord = (name: string): string => (keys[name] === undefined ? '' : ` (${keys[name]})`)
       await $.command.register({ name: CLOSE, description: `Close the fork you write to or have open, with the sub-forks it started${chord(CLOSE)}: the board drops them and they leave the agent list within half a minute`, immediate: true })
       await $.command.register({ name: INTERRUPT, description: `Stop the running turn of the fork you write to or have open, as Esc does in a session of its own${chord(INTERRUPT)}: the fork stays open and your next message to it continues the conversation`, immediate: true })
-      await $.command.register({ name: PARK, description: 'Park the fork you write to or have open: it stays open but no longer needs you, until you write to it or run this on it again', immediate: true })
+      await $.command.register({ name: PARK, description: `Park the fork you write to or have open${chord(PARK)}: it stays open but no longer needs you, until you write to it or run this on it again`, immediate: true })
       void Promise.all([
         $.tool.register({
         name: TOOL,
