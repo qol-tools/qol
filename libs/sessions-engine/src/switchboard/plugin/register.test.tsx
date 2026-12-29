@@ -5769,6 +5769,23 @@ test('a parked fork leaves the inbox and comes after every idle one', () => {
   expect(reachable(rows).map(one => one.agentId)).toEqual(['mid', 'rest', 'old'])
 })
 
+test('a fork with a reply you have not read comes after the forks that need you, until you open it', () => {
+  const read = inboxRow('read', 1, { kind: 'note' })
+  const own = inboxRow('own', 2, { kind: 'note', hasNewReply: true })
+  const parent = inboxRow('parent', 3, { kind: 'note' })
+  const sub = inboxRow('sub', 4, { kind: 'note', hasNewReply: true, launcher: 'parent' })
+  const busy = inboxRow('busy', 5, { kind: 'note', isWorking: true, hasNewReply: true })
+  const parked = inboxRow('parked', 6, { isParked: true, hasNewReply: true })
+  const asks = inboxRow('asks', 7)
+  const rows = [read, own, parent, sub, busy, parked, asks] as any[]
+  expect(tabHint(rows, '')).toBe('tab to asks-fork · 3 waiting')
+  expect(tabHint(rows, 'asks-fork')).toBe('tab to own-fork · 2 waiting')
+  expect(tabHint(rows, 'own-fork')).toBe('tab to parent-fork · 2 waiting')
+  expect(needYouCount(rows)).toBe(1)
+  expect(tabHint([read, { ...own, hasNewReply: false }] as any[], 'own-fork')).toBe('nobody else is waiting · esc for the switchboard')
+  expect(tabHint([read, own] as any[], '')).toBe('tab to own-fork · 1 waiting')
+})
+
 test('a stopped fork counted as needing you is in the inbox too', () => {
   const rows = [inboxRow('cut', 1, { kind: 'note', isInterrupted: true })] as any[]
   expect(needYouCount(rows)).toBe(1)

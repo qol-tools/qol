@@ -2000,7 +2000,10 @@ export const reachable = (list: Entry[]): Entry[] => {
 
 const waitingRows = (list: Entry[]): Entry[] => {
   const stopped = stoppedFamilies(list)
-  return reachable(list).filter(entry => needsYou(list, entry) || stopped.includes(entry))
+  const rows = reachable(list)
+  const isAsking = (entry: Entry) => needsYou(list, entry) || stopped.includes(entry)
+  const isToRead = (entry: Entry) => !entry.isWorking && parentOf(list, entry) === undefined && !isParked(list, entry) && !isAsking(entry) && hasUnread(list, entry)
+  return [...rows.filter(isAsking), ...rows.filter(isToRead)]
 }
 
 export const nextWaiting = (list: Entry[], here: string): Entry | undefined => {
