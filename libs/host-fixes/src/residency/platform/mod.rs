@@ -8,10 +8,10 @@ mod macos;
 mod windows;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-pub(super) use fallback::device_id;
+pub(super) use fallback::{device_id, requester_config_root};
 #[cfg(target_os = "linux")]
-pub(super) use linux::device_id;
+pub(super) use linux::{device_id, requester_config_root};
 #[cfg(target_os = "macos")]
-pub(super) use macos::device_id;
+pub(super) use macos::{device_id, requester_config_root};
 #[cfg(target_os = "windows")]
-pub(super) use windows::device_id;
+pub(super) use windows::{device_id, requester_config_root};

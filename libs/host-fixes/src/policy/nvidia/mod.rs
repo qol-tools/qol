@@ -35,6 +35,10 @@ pub fn run_resident_policy_cli(args: &[String]) -> Result<i32> {
     Backend::run_resident_policy_cli(args)
 }
 
+pub fn has_driver_packages() -> Result<bool> {
+    Backend::has_driver_packages()
+}
+
 pub fn crash_point(point: &str) -> Result<()> {
     Backend::crash_point(point)
 }

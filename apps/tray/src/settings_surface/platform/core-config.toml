@@ -78,6 +78,17 @@ description = "Your qol settings stay applied after qol stops."
 section = "host"
 default = false
 
+[field.hold_driver_updates]
+type = "boolean"
+label = "Hold NVIDIA driver updates"
+description = "An NVIDIA driver update breaks graphics until you restart. This keeps the installed driver, and asks for your password once per PC. New drivers wait until you turn it off, security fixes included. Needs the qol-tray .deb package."
+section = "host"
+platforms = ["linux"]
+default = true
+[field.hold_driver_updates.show_when]
+field = "residency"
+equals = true
+
 [section.testing]
 label = "Testing"
 description = "Builds of changes that are not released yet."

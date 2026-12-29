@@ -28,6 +28,7 @@ pub enum Context {
     Bluetooth,
     Autostart,
     Desktop,
+    Updates,
 }
 
 impl Context {
@@ -39,6 +40,7 @@ impl Context {
             Self::Bluetooth => "bluetooth",
             Self::Autostart => "autostart",
             Self::Desktop => "desktop",
+            Self::Updates => "updates",
         }
     }
 }
@@ -48,6 +50,7 @@ pub enum Trigger {
     Startup,
     Event(RuntimeEventKind),
     Promoted,
+    SettingsChanged,
     Marked,
     UserRequested,
 }

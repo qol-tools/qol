@@ -246,6 +246,19 @@ impl super::NvidiaPolicyBackend for LinuxNvidia {
         execute(&parsed.policy, &parsed.command)
     }
 
+    fn has_driver_packages() -> Result<bool> {
+        if !std::path::Path::new(managed::DPKG_QUERY).exists()
+            || !std::path::Path::new(APT_GET).exists()
+        {
+            return Ok(false);
+        }
+        if installed_versions_with(None, &[])?.is_empty() {
+            return Ok(false);
+        }
+        apt_supported()?;
+        Ok(true)
+    }
+
     fn expected_fingerprint_owner() -> Option<(u32, u32)> {
         Some(crate::policy::platform::linux::expected_policy_file_owner())
     }
@@ -2152,6 +2165,9 @@ fn execute(policy: &ResidentPolicy, command: &cli::ResidentCommand) -> Result<i3
         cli::ResidentCommand::Status => {
             cli::print_status(&policy.status()?);
             Ok(0)
+        }
+        cli::ResidentCommand::Check => {
+            Ok(cli::print_readiness(managed::current_lineage_activation()))
         }
         cli::ResidentCommand::Help => {
             cli::print_help();

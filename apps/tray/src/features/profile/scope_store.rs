@@ -17,6 +17,7 @@ pub(crate) const SHORTCUTS_FILE: &str = "shortcuts.json";
 pub(crate) const TASK_RUNNER_FILE: &str = "task-runner.json";
 pub(crate) const SHORTCUT_PROGRAMS_FILE: &str = "shortcut-programs.json";
 pub(crate) const PULL_REQUEST_BUILDS_FILE: &str = "pull-request-builds.json";
+pub(crate) const DRIVER_HOLD_FILE: &str = "driver-hold.json";
 pub(crate) const SYNC_STATE_FILE: &str = "state.json";
 pub(crate) const SYNC_TOGGLES_FILE: &str = "toggles.json";
 
@@ -184,6 +185,10 @@ impl ProfileScopeStore {
 
     pub fn pull_request_builds_path(&self) -> PathBuf {
         self.device_dir().join(PULL_REQUEST_BUILDS_FILE)
+    }
+
+    pub fn driver_hold_path(&self) -> PathBuf {
+        self.core_dir().join(DRIVER_HOLD_FILE)
     }
 
     pub fn shortcut_programs_path(&self) -> PathBuf {

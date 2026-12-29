@@ -35,7 +35,10 @@ impl HostResidency {
     }
 
     pub fn try_current() -> Result<Self> {
-        let root = config_root().context("no config directory to read residency from")?;
+        let root = platform::requester_config_root()
+            .filter(|_| std::env::var_os(CONFIG_DIR_REMAP).is_none())
+            .or_else(config_root)
+            .context("no config directory to read residency from")?;
         let id = current_device_id()?;
         Self::read_device(&root, &id)
     }

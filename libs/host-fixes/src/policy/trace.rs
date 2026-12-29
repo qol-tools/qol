@@ -19,7 +19,7 @@ pub fn raw_operation(args: &[String]) -> String {
 }
 
 pub fn carrier_observation(operation: &str) -> CarrierObservation {
-    if matches!(operation, "status" | "help") {
+    if matches!(operation, "status" | "check" | "help") {
         return CarrierObservation {
             token: "not_applicable".to_string(),
             reason: String::new(),
