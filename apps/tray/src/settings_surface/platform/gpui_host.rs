@@ -1456,6 +1456,10 @@ mod tests {
             ("accent", qol_config::contract::FieldKind::Select),
             ("residency", qol_config::contract::FieldKind::Boolean),
             (
+                "hold_driver_updates",
+                qol_config::contract::FieldKind::Boolean,
+            ),
+            (
                 "try_pull_request_builds",
                 qol_config::contract::FieldKind::Boolean,
             ),

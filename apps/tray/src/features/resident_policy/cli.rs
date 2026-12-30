@@ -1,11 +1,13 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use anyhow::Result;
+use qol_host_fixes::heal::Trigger;
 use qol_host_fixes::policy::cli::{parse_args, ParsedCommand, ResidentCommand};
 use qol_host_fixes::residency::HostResidency;
 
 use super::{
-    apply_residency, emit_request, emit_result, escalate, NoopPhaseRecorder, PhaseRecorder,
+    apply_residency, driver_hold, emit_request, emit_result, escalate, NoopPhaseRecorder,
+    PhaseRecorder,
 };
 
 pub fn run_cli(args: &[String]) -> i32 {
@@ -13,6 +15,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         args,
         qol_host_fixes::privilege::is_elevated(),
         escalate,
+        || driver_hold::follow(Trigger::UserRequested),
         &mut NoopPhaseRecorder,
     )
 }
@@ -21,6 +24,7 @@ pub(super) fn run_cli_with<R>(
     args: &[String],
     elevated: bool,
     escalate_command: impl FnOnce(&ResidentCommand) -> Result<()>,
+    follow_hold: impl FnOnce() -> Result<()>,
     recorder: &mut R,
 ) -> i32
 where
@@ -43,7 +47,7 @@ where
         } else {
             HostResidency::Portable
         };
-        let result = apply_residency(target);
+        let result = apply_residency(target).and_then(|()| follow_hold());
         if let Err(error) = &result {
             eprintln!("resident-policy: {error:#}");
         }
@@ -59,7 +63,11 @@ where
         emit_result(args, &carrier, outcome, &reason, recorder);
         return code;
     }
-    if matches!(command, ResidentCommand::Status | ResidentCommand::Help) || elevated {
+    let read_only = matches!(
+        command,
+        ResidentCommand::Status | ResidentCommand::Check | ResidentCommand::Help
+    );
+    if read_only || elevated {
         return run_direct(args, &carrier, recorder);
     }
     match escalate_command(&command) {

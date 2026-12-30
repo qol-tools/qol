@@ -51,6 +51,7 @@ impl NvidiaPolicyBackend for FallbackNvidia {
                 Ok(0)
             }
             ResidentCommand::Status
+            | ResidentCommand::Check
             | ResidentCommand::Enable
             | ResidentCommand::Disable { .. }
             | ResidentCommand::Join { .. }
@@ -60,6 +61,10 @@ impl NvidiaPolicyBackend for FallbackNvidia {
             }
             .into()),
         }
+    }
+
+    fn has_driver_packages() -> Result<bool> {
+        Ok(false)
     }
 
     fn crash_point(_point: &str) -> Result<()> {

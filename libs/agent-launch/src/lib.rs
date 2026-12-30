@@ -4,6 +4,7 @@ mod config;
 pub mod defaults;
 pub mod lane_exec;
 pub mod login;
+pub mod own_cores;
 pub mod setup;
 pub mod surface;
 

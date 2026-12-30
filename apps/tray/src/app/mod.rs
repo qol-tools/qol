@@ -11,6 +11,7 @@ use qol_tray::daemon::Daemon;
 #[cfg(feature = "dev")]
 static PENDING_HEAL_REPORT: std::sync::OnceLock<qol_tray::dev::boot_contract::HealReport> =
     std::sync::OnceLock::new();
+use qol_host_fixes::heal::Trigger;
 use qol_tray::features::{self, FeatureRegistry};
 use qol_tray::hotkeys;
 
@@ -399,6 +400,7 @@ async fn async_init_inner(
     if !shadow_generation && !rolling_restart {
         run_startup_doctor();
         qol_tray::features::compositor_sync::spawn_startup_report();
+        features::resident_policy::driver_hold::spawn_follow(Trigger::Startup);
     }
     let launch_pull_factory = if !shadow_generation && !rolling_restart {
         let sync_for_pull = Arc::clone(&sync_service);
@@ -721,6 +723,7 @@ fn spawn_config_reconcilers(
 fn show_profile_host_settings(plugin_manager: &SharedPluginManager) {
     features::theme::show_current_look(plugin_manager);
     features::notifications::takeover::poke();
+    features::resident_policy::driver_hold::spawn_follow(Trigger::SettingsChanged);
 }
 
 fn build_startup_info(pm: &SharedPluginManager) -> String {

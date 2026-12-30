@@ -1,11 +1,13 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use qol_host_fixes::policy::cli::ResidentCommand;
 use qol_host_fixes::residency::HostResidency;
 
 mod cli;
+pub mod driver_hold;
+mod helper;
 mod restore;
 pub use cli::{run_cli, run_hidden};
-pub use restore::{restore_all, RestoreEntry, RestoreReport};
+pub use restore::{RestoreEntry, RestoreReport};
 
 pub use qol_host_fixes::policy::nvidia::{fragment_path, NVIDIA_POLICY_ID};
 
@@ -14,7 +16,7 @@ pub fn apply_residency(target: HostResidency) -> Result<()> {
         target,
         HostResidency::current(),
         HostResidency::set,
-        restore_all,
+        restore::restore_unprompted,
     )
 }
 
@@ -97,32 +99,20 @@ fn emit_result<R: PhaseRecorder>(
 }
 
 fn escalate(command: &ResidentCommand) -> Result<()> {
-    let executable = std::env::current_exe().context("failed to resolve the tray executable")?;
-    let mut args = vec![
-        format!("__resident-policy-{}", command.operation()),
-        "--policy".to_string(),
-        NVIDIA_POLICY_ID.to_string(),
-    ];
-    if let Some(owner) = command.owner() {
-        args.push("--owner".to_string());
-        args.push(owner.as_str().to_string());
+    helper::run(command)?;
+    match command {
+        ResidentCommand::Enable => crate::features::profile::driver_hold::set(true),
+        ResidentCommand::Disable { owner: None } => {
+            crate::features::profile::driver_hold::set(false)
+        }
+        ResidentCommand::Disable { owner: Some(_) }
+        | ResidentCommand::Join { .. }
+        | ResidentCommand::Transfer { .. }
+        | ResidentCommand::Residency { .. }
+        | ResidentCommand::Status
+        | ResidentCommand::Check
+        | ResidentCommand::Help => Ok(()),
     }
-    let mut child = qol_host_fixes::elevation::spawn_privileged(
-        "qol-resident-policy",
-        &executable,
-        &args
-            .into_iter()
-            .map(std::ffi::OsString::from)
-            .collect::<Vec<_>>(),
-    )
-    .context("failed to escalate the residency policy operation")?;
-    let status = child
-        .wait()
-        .context("failed to wait for the privileged residency operation")?;
-    if !status.success() {
-        bail!("privileged residency operation exited {status}");
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -140,6 +130,10 @@ mod tests {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
+    fn no_follow() -> Result<()> {
+        panic!("only the residency switch moves the driver hold")
+    }
+
     fn mutation_args() -> Vec<String> {
         vec![
             "disable".to_string(),
@@ -153,7 +147,7 @@ mod tests {
         let _serial = serialized();
         let mut recorder = CountedPhaseRecorder::default();
         let args = mutation_args();
-        let code = run_cli_with(&args, false, |_| Ok(()), &mut recorder);
+        let code = run_cli_with(&args, false, |_| Ok(()), no_follow, &mut recorder);
         assert_eq!(code, 0);
         assert_eq!(
             recorder.requests, 1,
@@ -174,6 +168,7 @@ mod tests {
             &args,
             false,
             |_| Err(anyhow::anyhow!("pkexec refused")),
+            no_follow,
             &mut recorder,
         );
         assert_eq!(code, 1);
@@ -190,6 +185,7 @@ mod tests {
             &args,
             false,
             |_| unreachable!("must not reach escalation"),
+            no_follow,
             &mut recorder,
         );
         assert_eq!(code, 2);
@@ -393,11 +389,16 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::env::set_var("QOL_RESIDENCY_CONFIG_DIR", root.path());
         let mut recorder = CountedPhaseRecorder::default();
+        let mut followed = 0;
         let resident = vec!["residency".to_string(), "--resident".to_string()];
         let code = run_cli_with(
             &resident,
             false,
             |_| panic!("residency must not reach elevation"),
+            || {
+                followed += 1;
+                Ok(())
+            },
             &mut recorder,
         );
         assert_eq!(code, 0, "the residency toggle succeeds without elevation");
@@ -406,9 +407,14 @@ mod tests {
             &portable,
             false,
             |_| panic!("residency must not reach elevation"),
+            || {
+                followed += 1;
+                Ok(())
+            },
             &mut recorder,
         );
         assert_eq!(code, 0);
+        assert_eq!(followed, 2, "the driver hold follows both directions");
         std::env::remove_var("QOL_RESIDENCY_DEVICE_ID");
         std::env::remove_var("QOL_RESIDENCY_CONFIG_DIR");
     }
