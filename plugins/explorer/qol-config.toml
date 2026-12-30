@@ -33,11 +33,11 @@ icons = "Icons"
 big_icons = "Big icons"
 
 [field.view_size.option_pictures]
-compact = "letters:1"
-list = "letters:2"
-roomy = "letters:3"
-icons = "letters:4"
-big_icons = "letters:5"
+compact = "view-size:compact"
+list = "view-size:list"
+roomy = "view-size:roomy"
+icons = "view-size:icons"
+big_icons = "view-size:big-icons"
 
 [field.show_hidden]
 type = "boolean"
@@ -64,10 +64,10 @@ modified = "Date modified"
 kind = "Kind"
 
 [field.sort_by.option_pictures]
-name = "letters:1"
-size = "letters:2"
-modified = "letters:3"
-kind = "letters:4"
+name = "sort:name"
+size = "sort:size"
+modified = "sort:modified"
+kind = "sort:kind"
 
 [field.sort_descending]
 type = "boolean"

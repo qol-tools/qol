@@ -28,15 +28,18 @@ hotkey = false
 
 [action.next_output]
 label = "Next sound output"
+picture = "next-output"
 args = ["next"]
 
 [action.volume_up]
 label = "Volume up"
+picture = "volume:louder"
 args = ["up"]
 continuous = true
 
 [action.volume_down]
 label = "Volume down"
+picture = "volume:quieter"
 args = ["down"]
 continuous = true
 
@@ -72,6 +75,7 @@ hotkey = false
 
 [action.toggle_output_mute]
 label = "Toggle output mute"
+picture = "volume:mute"
 switch = { on = "mute_output", off = "unmute_output", query = "mute_status", value = "output" }
 
 [action.mute_output]
@@ -84,6 +88,7 @@ args = ["unmute", "output"]
 
 [action.toggle_microphone_mute]
 label = "Toggle microphone mute"
+picture = "mic-mute"
 switch = { on = "mute_input", off = "unmute_input", query = "mute_status", value = "input" }
 
 [action.mute_input]

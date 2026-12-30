@@ -20,18 +20,22 @@ command = "qol-cli-sessions"
 
 [action.open]
 label = "Open overview"
+picture = "sessions:list"
 args = ["open"]
 
 [action.next]
 label = "Jump to next alert"
+picture = "sessions:next"
 args = ["next"]
 
 [action.snapshot]
 label = "Snapshot all sessions"
+picture = "sessions:snapshot"
 args = ["snapshot"]
 
 [action.switchboard]
 label = "Switchboard"
+picture = "sessions:switchboard"
 args = ["switchboard"]
 
 [action.focus]

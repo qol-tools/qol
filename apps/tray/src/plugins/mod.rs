@@ -40,10 +40,21 @@ pub(crate) use execution_contract::{
     validate_execution_contract_for_source,
 };
 
+fn read_manifest(plugin_id: &str) -> Option<PluginManifest> {
+    let root = paths::resolve_plugin_root(plugin_id).ok()?;
+    PluginManifest::read_from_dir(&root).ok()
+}
+
+pub(crate) fn action_label(plugin_id: &str, action_id: &str) -> Option<String> {
+    read_manifest(plugin_id)?
+        .executable_actions()
+        .into_iter()
+        .find(|action| action.id == action_id)
+        .map(|action| action.label)
+}
+
 pub(crate) fn name_and_icon(plugin_id: &str) -> (String, Option<String>) {
-    paths::resolve_plugin_root(plugin_id)
-        .ok()
-        .and_then(|root| PluginManifest::read_from_dir(&root).ok())
+    read_manifest(plugin_id)
         .map(|manifest| {
             let icon = manifest::icon_name(plugin_id, &manifest).map(str::to_owned);
             (manifest.plugin.name, icon)

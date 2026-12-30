@@ -213,6 +213,7 @@ pub(super) struct InstalledPlugin {
     pub(super) name: String,
     pub(super) description: String,
     pub(super) version: String,
+    pub(super) picture: String,
     pub(super) loaded: bool,
     pub(super) load_error: Option<String>,
     pub(super) has_cover: bool,

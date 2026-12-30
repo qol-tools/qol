@@ -70,9 +70,34 @@ pub(crate) fn markup_for(spec: &str, context: &PictureContext) -> Option<String>
         "trackpad" => trackpad(),
         "keyboard" => keyboard(),
         "switch" => switch(argument)?,
-        _ => return None,
+        "numbered" => numbered(argument, context)?,
+        "mark" => mark(argument),
+        _ => return super::actions::markup_for(name, argument),
     };
     Some(picture)
+}
+
+fn numbered(argument: &str, context: &PictureContext) -> Option<String> {
+    let (place, spec) = argument.split_once(':')?;
+    let drawing = markup_for(spec, context)?;
+    let badge = svg::circle(82.0, 47.0, 13.0, " fill=\"#000\" stroke=\"none\"");
+    let mut out = svg::masked(svg::inside(&drawing)?, &badge);
+    out.push_str(&svg::circle(82.0, 47.0, 10.0, ""));
+    out.push_str(&svg::text(
+        82.0,
+        51.4,
+        place,
+        12.0,
+        "middle",
+        "IBM Plex Sans, sans-serif",
+        600,
+    ));
+    Some(svg::svg(&out))
+}
+
+fn mark(name: &str) -> String {
+    let mark = qol_theme::Mark::from_name(name).unwrap_or(qol_theme::Mark::Qol);
+    svg::svg(&svg::solid_mark(mark.markup()))
 }
 
 fn hold_to_switch() -> String {

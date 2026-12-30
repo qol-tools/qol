@@ -79,6 +79,10 @@ impl CouldNot {
         self
     }
 
+    pub fn is_told(reason: &str) -> bool {
+        reason.starts_with(OPENING)
+    }
+
     pub fn title(&self) -> &str {
         &self.title
     }

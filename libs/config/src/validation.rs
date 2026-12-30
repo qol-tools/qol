@@ -160,6 +160,7 @@ fn validate_fields(spec: &ConfigSpec, errors: &mut Vec<ValidationError>) {
         validate_entries_card(id, field, errors);
         validate_option_pictures(id, field, errors);
         validate_lookup_label(id, field, errors);
+        validate_lookup_picture(id, field, errors);
         validate_lists(id, field, errors);
         validate_entry_fields(id, field, errors);
         validate_number_constraints(id, field, errors);
@@ -828,6 +829,24 @@ fn validate_lookup_label(id: &str, field: &FieldSpec, errors: &mut Vec<Validatio
         path.as_str(),
         format!("lookup label cannot exceed {ITEM_LABEL_MAX} characters"),
     ));
+}
+
+fn validate_lookup_picture(id: &str, field: &FieldSpec, errors: &mut Vec<ValidationError>) {
+    let Some(picture) = field.lookup_picture.as_deref() else {
+        return;
+    };
+    let path = format!("field.{id}.lookup_picture");
+    if field.query.is_none() {
+        errors.push(ValidationError::new(
+            path,
+            "lookup_picture only supported for fields with a query",
+        ));
+        return;
+    }
+    if is_picture_spec(picture) {
+        return;
+    }
+    errors.push(ValidationError::new(path, "invalid picture spec"));
 }
 
 fn validate_option_pictures(id: &str, field: &FieldSpec, errors: &mut Vec<ValidationError>) {

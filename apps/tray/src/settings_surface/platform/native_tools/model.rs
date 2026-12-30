@@ -550,7 +550,7 @@ pub(super) fn available_actions(
         return vec![ActionOption {
             id: "run".to_string(),
             label: "Run".to_string(),
-            picture: None,
+            picture: Some("run".to_string()),
             hotkey: true,
             switch: None,
         }];
@@ -876,6 +876,7 @@ mod tests {
             uid: "qol-sound".to_string(),
             name: "Sound".to_string(),
             loaded: true,
+            picture: None,
             actions: vec![
                 ActionOption {
                     id: "volume_up".to_string(),
@@ -923,6 +924,7 @@ mod tests {
             uid: "qol-monitor".to_string(),
             name: "Monitor".to_string(),
             loaded: true,
+            picture: None,
             actions: vec![
                 action("reload", "Reload display settings", None),
                 action("night_off", "Turn night mode off", None),

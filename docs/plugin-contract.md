@@ -276,7 +276,8 @@ Schema in `libs/config/src/contract/v1.rs` (`ConfigSpecV1`, `SectionSpec`,
   `number`, `select`, `string_array`, `object_array`, `object_map`, `color`,
   `placement`, `action`, `list`, `status`, `qr_code`, `display_layout`, `page`), plus
   `config_key`, `label`,
-  `description`, `placeholder`, `section`, `default`, `lookup_label`, `show_when`, `align`,
+  `description`, `placeholder`, `section`, `default`, `lookup_label`,
+  `lookup_picture`, `show_when`, `align`,
   `span`.
 
 Per-kind rules (validated, not ignored):
@@ -314,6 +315,9 @@ Per-kind rules (validated, not ignored):
   the lookup is still finding; until the query answers, its card shows a
   waiting tile named "Looking for {lookup_label}". `option_pictures` maps
   every `select` option (from `options` and `option_labels`) to a picture spec.
+  `lookup_picture` is the picture spec for every found option that brings none
+  of its own; it goes with a `query`. On a list with a `[field.<id>.lead]` it is
+  the picture of a found item without a `picture`.
   A nested `string_array` under `item.fields` or `entry_fields` whose key does
   not end in `_mods` needs a `[field.<id>.lists.<key>]` entry carrying
   `item_label` and `card_description`; the description may use the literal
@@ -346,10 +350,15 @@ Per-kind rules (validated, not ignored):
   (`amber`/`green`/`cyan`/`magenta`/`blue`/`violet`), `letters` (1 to 3 chars, no
   whitespace), `preset` (two integers 0..=100 joined by a comma), `format` (1 to
   5 chars, no whitespace), `terminal-session` (1 to 24 chars), `local-engine`
-  (1 to 12 chars), `switch` (`toggle`/`on`/`off`); every other name takes no
-  argument. A looked-up option object
+  (1 to 12 chars), `switch` (`toggle`/`on`/`off`), `mark` (the name of a
+  `qol_theme::Mark`), `numbered` (2..=99, a colon and another spec, as in
+  `numbered:2:light:one`); every other name takes no argument.
+  `qol_config::contract::PICTURE_FAMILIES` lists the families that take one of a
+  fixed set of arguments, such as `light:brighter`. A looked-up option object
   may carry `"picture": "<spec>"` next to `value`, `label` and `accent`; without
-  one the panel draws a letter tile.
+  one the panel draws the field's `lookup_picture`. Tiles on one card that would
+  look the same are numbered by the panel, so a plugin never sends `numbered`.
+  Only a choice with no picture at all, from a plugin outside qol, gets letters.
 
 #### Pages
 

@@ -1,3 +1,4 @@
+use crate::features::launcher_apps::icon::manifest_mark;
 use crate::plugins::paths as plugin_paths;
 use crate::plugins::resolver::{
     PluginSource, PluginUnavailable, ResolutionOrigin, ResolutionReport, ResolvedPlugin,
@@ -94,6 +95,13 @@ fn manifest_uid(manifest: Option<&PluginManifest>, id: &PluginId) -> String {
         .unwrap_or_else(|| id.as_str().to_string())
 }
 
+fn plugin_picture(id: &PluginId, manifest: Option<&PluginManifest>) -> String {
+    let mark = manifest.map_or(qol_theme::Mark::Qol, |manifest| {
+        manifest_mark(id.as_str(), manifest)
+    });
+    format!("mark:{}", mark.name())
+}
+
 fn loaded_plugin_info(
     plugin: &crate::plugins::Plugin,
     resolution: Option<&ResolvedPlugin>,
@@ -115,6 +123,7 @@ fn loaded_plugin_info(
         name: plugin.manifest.plugin.name.clone(),
         description: plugin.manifest.plugin.description.clone(),
         version: plugin.manifest.plugin.version.clone(),
+        picture: plugin_picture(&plugin.id, Some(&plugin.manifest)),
         loaded: true,
         load_error: None,
         has_cover: plugin.path.join("cover.png").exists(),
@@ -183,12 +192,14 @@ fn unloaded_plugin(
 
     let load_error = infer_load_error(id.as_str(), &plugin_dir, manifest.as_ref());
     let uid = manifest_uid(manifest.as_ref(), &id);
+    let picture = plugin_picture(&id, manifest.as_ref());
     InstalledPlugin {
         id,
         uid,
         name,
         description,
         version,
+        picture,
         loaded: false,
         load_error,
         has_cover: plugin_dir.join("cover.png").exists(),
@@ -233,12 +244,14 @@ fn unavailable_plugin(
     let (available_version, update_available) =
         check_update(cached_versions, id.as_str(), &version);
     let uid = manifest_uid(manifest.as_ref(), &id);
+    let picture = plugin_picture(&id, manifest.as_ref());
     InstalledPlugin {
         id,
         uid,
         name,
         description,
         version,
+        picture,
         loaded: false,
         load_error: Some(unavailable_reason(entry)),
         has_cover: false,

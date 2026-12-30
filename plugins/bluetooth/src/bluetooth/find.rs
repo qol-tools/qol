@@ -84,6 +84,18 @@ pub fn device_kind(device: &DeviceInfo) -> Option<&'static str> {
         .or_else(|| uuid_kind(&device.uuids))
 }
 
+pub fn device_picture(device: &DeviceInfo) -> Option<&'static str> {
+    Some(match device_kind(device)? {
+        "Headphones" | "Headset" => "headset",
+        "Speaker" | "Audio" => "speaker",
+        "Keyboard" => "keyboard",
+        "Mouse" => "mouse",
+        "Game controller" => "controller:pad",
+        "Phone" => "phone",
+        _ => return None,
+    })
+}
+
 pub fn signal_bars(rssi: i16) -> u8 {
     match rssi {
         rssi if rssi > -50 => 4,
@@ -181,6 +193,7 @@ fn nearby_item(
         "low_energy": low_energy,
         "name": device.alias,
         "paired": device.paired,
+        "picture": device_picture(device),
         "rssi": device.rssi,
         "signal": device.rssi.map(signal_bars),
     })

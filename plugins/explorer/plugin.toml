@@ -26,6 +26,7 @@ command = "qol-explorer"
 
 [action.open]
 label = "Open Explorer"
+picture = "folder"
 args = ["open"]
 
 [action.settings]

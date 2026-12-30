@@ -11,12 +11,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod execution;
+mod press;
 mod resolution;
 mod tracking;
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) use press::press;
 pub(crate) use resolution::daemon_socket;
 pub(crate) use tracking::ProcessTracker;
 
@@ -111,47 +113,6 @@ fn readiness_phase_label(phase: &ReadinessPhase) -> &'static str {
         ReadinessPhase::Starting => "starting",
         ReadinessPhase::Warming => "warming",
         ReadinessPhase::Failed => "failed",
-    }
-}
-
-pub fn execute_action(plugin_manager: &SharedPluginManager, plugin_id: &str, action_id: &str) {
-    execute_action_with_input(
-        plugin_manager,
-        plugin_id,
-        action_id,
-        serde_json::Value::Null,
-    );
-}
-
-pub fn execute_action_with_input(
-    plugin_manager: &SharedPluginManager,
-    plugin_id: &str,
-    action_id: &str,
-    input: serde_json::Value,
-) {
-    if let Err(error) = try_execute_action_with_input(plugin_manager, plugin_id, action_id, input) {
-        match &error {
-            ActionExecutionError::DaemonNotReady { phase, detail } => {
-                log::info!(
-                    "Plugin action deferred for {}::{}: daemon not ready ({}{})",
-                    plugin_id,
-                    action_id,
-                    readiness_phase_label(phase),
-                    detail
-                        .as_deref()
-                        .map(|detail| format!(": {detail}"))
-                        .unwrap_or_default()
-                );
-            }
-            _ => {
-                log::error!(
-                    "Plugin action execution failed for {}::{}: {}",
-                    plugin_id,
-                    action_id,
-                    error
-                );
-            }
-        }
     }
 }
 

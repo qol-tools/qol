@@ -23,6 +23,7 @@ socket = "/tmp/qol-memory.sock"
 
 [action.status]
 label = "Status"
+picture = "memory"
 args = ["status"]
 
 [action.capture]

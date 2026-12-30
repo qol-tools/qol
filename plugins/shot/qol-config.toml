@@ -57,6 +57,7 @@ platforms = ["linux", "windows"]
 default = "default"
 query = "audio_sources"
 lookup_label = "microphones"
+lookup_picture = "mic"
 card_description = "The microphone recordings use."
 
 [field.audio_mic_device.option_labels]
@@ -75,6 +76,7 @@ platforms = ["linux", "windows"]
 default = "default"
 query = "audio_sinks"
 lookup_label = "outputs"
+lookup_picture = "speaker"
 card_description = "The output that recordings capture."
 
 [field.audio_system_device.option_labels]
@@ -103,6 +105,7 @@ placeholder = "No apps"
 default = []
 query = "audio_apps"
 lookup_label = "apps"
+lookup_picture = "app"
 card_description = "Apps recordings always capture."
 
 [section.video]

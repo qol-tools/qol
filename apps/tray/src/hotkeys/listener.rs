@@ -325,23 +325,6 @@ impl<'a> HotkeyListenerLoop<'a> {
     }
 
     fn dispatch(&mut self, dispatch: HotkeyDispatch, source: DispatchSource, _keys: &str) {
-        let action = dispatch.action();
-
-        let plugin_id = self
-            .plugin_manager
-            .lock()
-            .identity_index()
-            .display_for(&action.plugin_uid)
-            .map(|d| d.id.as_str().to_owned());
-
-        let Some(plugin_id) = plugin_id else {
-            log::warn!(
-                "hotkey dispatch: no plugin found for uid {}",
-                action.plugin_uid.as_str()
-            );
-            return;
-        };
-
         match dispatch {
             HotkeyDispatch::OneShot(action) => {
                 log::info!(
@@ -356,10 +339,11 @@ impl<'a> HotkeyListenerLoop<'a> {
                     qol_runtime::probe::token(action.plugin_uid.as_str()),
                     qol_runtime::probe::token(&action.action)
                 );
-                crate::plugins::action_executor::execute_action(
+                crate::plugins::action_executor::press(
                     &self.plugin_manager,
-                    &plugin_id,
+                    &action.plugin_uid,
                     &action.action,
+                    serde_json::Value::Null,
                 );
             }
             HotkeyDispatch::Hold(action) => {
@@ -380,10 +364,11 @@ impl<'a> HotkeyListenerLoop<'a> {
                     qol_runtime::probe::token(action.plugin_uid.as_str()),
                     qol_runtime::probe::token(&action.action)
                 );
-                crate::plugins::action_executor::execute_action(
+                crate::plugins::action_executor::press(
                     &self.plugin_manager,
-                    &plugin_id,
+                    &action.plugin_uid,
                     &action.action,
+                    serde_json::Value::Null,
                 );
             }
             HotkeyDispatch::Continuous { action, phase } => {
@@ -436,9 +421,9 @@ impl<'a> HotkeyListenerLoop<'a> {
                         phase.as_str()
                     );
                 }
-                crate::plugins::action_executor::execute_action_with_input(
+                crate::plugins::action_executor::press(
                     &self.plugin_manager,
-                    &plugin_id,
+                    &action.plugin_uid,
                     &action.action,
                     serde_json::json!({
                         "phase": phase.as_str(),
@@ -516,14 +501,6 @@ enum HotkeyDispatch {
         action: HotkeyAction,
         phase: ContinuousPhase,
     },
-}
-
-impl HotkeyDispatch {
-    fn action(&self) -> &HotkeyAction {
-        match self {
-            Self::OneShot(action) | Self::Hold(action) | Self::Continuous { action, .. } => action,
-        }
-    }
 }
 
 enum HeldState {
@@ -726,6 +703,16 @@ mod tests {
     use crate::plugins::PluginUid;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::Mutex;
+
+    impl HotkeyDispatch {
+        fn action(&self) -> &HotkeyAction {
+            match self {
+                Self::OneShot(action) | Self::Hold(action) | Self::Continuous { action, .. } => {
+                    action
+                }
+            }
+        }
+    }
 
     fn registration(name: &str, continuous: bool) -> RegisteredHotkey {
         RegisteredHotkey {

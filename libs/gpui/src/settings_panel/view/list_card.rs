@@ -6,8 +6,9 @@ use gpui::*;
 use qol_config::contract::{is_picture_spec, resolve_slider_action, ResolvedRowAction};
 
 use super::super::components::{
-    settings_action_spinner, settings_tag, settings_tagged_label_group, ChoiceArt, FinderPickEnd,
-    RowGround, SettingsFinderLead, SettingsFinderPick, SettingsRow, SettingsValueTone,
+    settings_action_spinner, settings_tag, settings_tagged_label_group, tile_art, ChoiceArt,
+    FinderPickEnd, RowGround, SettingsFinderLead, SettingsFinderPick, SettingsRow,
+    SettingsValueTone,
 };
 use super::super::rows::{
     begin_list_item_action, filtered_list_items, item_control_rows, list_item_actions,
@@ -31,6 +32,7 @@ pub(super) const SLIDER_HOLD_DURATION: std::time::Duration = std::time::Duration
 pub(super) const FINDER_LEAD_ROW: &str = "finder:lead";
 const FINDER_GROUP_KEY: &str = "group";
 const FINDER_SIGNAL_KEY: &str = "signal";
+const FINDER_PICTURE_KEY: &str = "picture";
 const FINDER_SIGNAL_BARS: u64 = 4;
 
 pub(super) struct FinderBody {
@@ -453,7 +455,6 @@ impl SettingsPanelView {
                 .id(("settings-finder-empty", index))
                 .into_any_element();
         };
-        let visible = filtered_list_items(actions, items, filter);
         let context = PictureContext::for_accent(
             qol_theme::runtime_theme().mode,
             qol_theme::runtime_accent_key(),
@@ -467,7 +468,7 @@ impl SettingsPanelView {
         SettingsFinderPick::new(
             ("settings-finder-pick", index),
             item.label.clone(),
-            list_item_art(items, &visible, slot),
+            finder_art(actions, item),
             context,
             self.kit,
             click,
@@ -823,8 +824,6 @@ impl SettingsPanelView {
         };
         let selected = index == self.level().selected;
         let row = RowGround::of(selected, self.body_has_focus());
-        let visible = filtered_list_items(actions, items, filter);
-        let art = list_item_art(items, &visible, index);
         let word = list_item_value_text(item);
         let tag = (!word.is_empty())
             .then(|| settings_tag(word, list_card_word_tone(item), row, self.kit));
@@ -862,7 +861,7 @@ impl SettingsPanelView {
         line = self.inline_behavior_end(
             line,
             behavior,
-            Some(art),
+            None,
             row,
             ("settings-list-card-switch", index),
             cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -888,21 +887,14 @@ impl SettingsPanelView {
     }
 }
 
-fn list_item_art(items: &[ListItem], visible: &[usize], slot: usize) -> ChoiceArt {
-    let labels = visible
-        .iter()
-        .map(|index| items[*index].label.as_str())
-        .collect::<Vec<_>>();
-    let letters = crate::pictures::letters_for(&labels);
-    let spec = format!(
-        "letters:{}",
-        letters.get(slot).map(String::as_str).unwrap_or_default()
-    );
-    if is_picture_spec(&spec) {
-        ChoiceArt::Picture(spec)
-    } else {
-        ChoiceArt::Picture("letters:?".to_string())
-    }
+fn finder_art(actions: &ListActions, item: &ListItem) -> ChoiceArt {
+    let own = item
+        .data
+        .get(FINDER_PICTURE_KEY)
+        .and_then(serde_json::Value::as_str)
+        .filter(|picture| is_picture_spec(picture));
+    let picture = own.or(actions.picture.as_deref());
+    ChoiceArt::Picture(picture.map_or_else(|| tile_art(&item.label), str::to_string))
 }
 
 fn list_card_word_tone(item: &ListItem) -> SettingsValueTone {
@@ -1554,8 +1546,8 @@ mod tests {
     use super::super::tests::{level, list_row};
     use super::super::Level;
     use super::{
-        item_card_input_sync, item_card_sync, list_card_slider_value, list_item_art,
-        list_item_card_level, step_list_slider, stepped_slider_value,
+        finder_art, item_card_input_sync, item_card_sync, list_card_slider_value,
+        list_item_card_level, step_list_slider, stepped_slider_value, ListActions,
     };
     use crate::phantom_nav::{NavAxis, PhantomNavGuard};
     use crate::settings_panel::components::ChoiceArt;
@@ -2146,21 +2138,28 @@ mod tests {
     }
 
     #[test]
-    fn list_item_art_letters_every_visible_label() {
-        let items = vec![list_item("a", "Alpha"), list_item("b", "Beta")];
-        assert_eq!(
-            list_item_art(&items, &[0, 1], 0),
-            ChoiceArt::Picture("letters:A".to_string())
-        );
-        assert_eq!(
-            list_item_art(&items, &[0, 1], 1),
-            ChoiceArt::Picture("letters:B".to_string())
-        );
-        let empty = vec![list_item("c", "")];
-        assert_eq!(
-            list_item_art(&empty, &[0], 0),
-            ChoiceArt::Picture("letters:?".to_string())
-        );
+    fn a_found_thing_shows_its_own_picture_then_its_lists_then_letters() {
+        let list = |picture: Option<&str>| ListActions {
+            picture: picture.map(str::to_string),
+            ..ListActions::default()
+        };
+        let plain = list_item("a", "Alpha");
+        let mut own = list_item("b", "Beta");
+        own.data = serde_json::json!({ "picture": "mouse" });
+        let mut unknown = list_item("c", "Gamma");
+        unknown.data = serde_json::json!({ "picture": "no-such-picture" });
+        let cases = [
+            (Some("bluetooth:device"), &own, "mouse"),
+            (Some("bluetooth:device"), &plain, "bluetooth:device"),
+            (Some("bluetooth:device"), &unknown, "bluetooth:device"),
+            (None, &plain, "letters:A"),
+        ];
+        for (picture, item, expected) in cases {
+            assert_eq!(
+                finder_art(&list(picture), item),
+                ChoiceArt::Picture(expected.to_string())
+            );
+        }
     }
 
     #[test]

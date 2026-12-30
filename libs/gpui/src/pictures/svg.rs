@@ -522,6 +522,24 @@ pub(crate) fn masked(inner: &str, cutout: &str) -> String {
     )
 }
 
+pub(crate) fn inside(drawing: &str) -> Option<&str> {
+    let (_, rest) = drawing.split_once('>')?;
+    rest.strip_suffix("</svg>")
+}
+
+pub(crate) fn solid_mark(markup: &str) -> String {
+    let id = format!("cut-{}", next_mask_id());
+    let placed = markup
+        .replacen(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"",
+            "<svg x=\"29\" y=\"11\" width=\"38\" height=\"38\"",
+            1,
+        )
+        .replace("id=\"h\"", &format!("id=\"{id}\""))
+        .replace("url(#h)", &format!("url(#{id})"));
+    format!("<g stroke=\"none\" stroke-width=\"1\">{placed}</g>")
+}
+
 pub(crate) fn slashed(inner: &str, x1: f64, y1: f64, x2: f64, y2: f64) -> String {
     let mut out = masked(
         inner,

@@ -25,6 +25,7 @@ args = ["settings"]
 
 [action.open_settings]
 label = "Open Performance settings"
+picture = "speed"
 args = ["settings"]
 
 [action.turn_on]

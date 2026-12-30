@@ -13,6 +13,7 @@ command = "qol-input"
 
 [action.toggle_touchpad]
 label = "Toggle touchpad"
+picture = "touchpad"
 args = ["toggle-touchpad"]
 switch = { on = "touchpad_on", off = "touchpad_off" }
 
@@ -31,6 +32,7 @@ hotkey = false
 
 [action.toggle_acceleration]
 label = "Toggle mouse acceleration"
+picture = "pointer-speed"
 switch = { on = "acceleration_on", off = "acceleration_off", query = "mouse", value = "acceleration" }
 
 [action.acceleration_on]
@@ -43,6 +45,7 @@ args = ["set", "acceleration", "off"]
 
 [action.toggle_swap_buttons]
 label = "Toggle swapped mouse buttons"
+picture = "swap-buttons"
 switch = { on = "swap_buttons_on", off = "swap_buttons_off", query = "mouse", value = "swap_buttons" }
 
 [action.swap_buttons_on]
@@ -60,6 +63,7 @@ hotkey = false
 
 [action.toggle_mouse_natural_scroll]
 label = "Toggle mouse natural scrolling"
+picture = "mouse-scroll"
 switch = { on = "mouse_natural_scroll_on", off = "mouse_natural_scroll_off", query = "mouse", value = "natural_scroll" }
 
 [action.mouse_natural_scroll_on]
@@ -72,6 +76,7 @@ args = ["set", "mouse-natural-scroll", "off"]
 
 [action.toggle_tap_to_click]
 label = "Toggle tap to click"
+picture = "tap-click"
 switch = { on = "tap_to_click_on", off = "tap_to_click_off", query = "touchpad", value = "tap_to_click" }
 
 [action.tap_to_click_on]
@@ -84,6 +89,7 @@ args = ["set", "tap-to-click", "off"]
 
 [action.toggle_touchpad_natural_scroll]
 label = "Toggle touchpad natural scrolling"
+picture = "touchpad-scroll"
 switch = { on = "touchpad_natural_scroll_on", off = "touchpad_natural_scroll_off", query = "touchpad", value = "natural_scroll" }
 
 [action.touchpad_natural_scroll_on]

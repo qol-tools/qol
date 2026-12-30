@@ -101,11 +101,11 @@ step = "Previous and next picture"
 nothing = "Nothing"
 
 [field.wheel_plain.option_pictures]
-scroll = "letters:↕"
-scroll_sideways = "letters:↔"
-zoom = "letters:±"
-step = "letters:»"
-nothing = "letters:–"
+scroll = "wheel:scroll"
+scroll_sideways = "wheel:sideways"
+zoom = "wheel:zoom"
+step = "wheel:step"
+nothing = "wheel:nothing"
 
 [field.wheel_ctrl]
 type = "select"
@@ -125,11 +125,11 @@ step = "Previous and next picture"
 nothing = "Nothing"
 
 [field.wheel_ctrl.option_pictures]
-scroll = "letters:↕"
-scroll_sideways = "letters:↔"
-zoom = "letters:±"
-step = "letters:»"
-nothing = "letters:–"
+scroll = "wheel:scroll"
+scroll_sideways = "wheel:sideways"
+zoom = "wheel:zoom"
+step = "wheel:step"
+nothing = "wheel:nothing"
 
 [field.wheel_shift]
 type = "select"
@@ -149,11 +149,11 @@ step = "Previous and next picture"
 nothing = "Nothing"
 
 [field.wheel_shift.option_pictures]
-scroll = "letters:↕"
-scroll_sideways = "letters:↔"
-zoom = "letters:±"
-step = "letters:»"
-nothing = "letters:–"
+scroll = "wheel:scroll"
+scroll_sideways = "wheel:sideways"
+zoom = "wheel:zoom"
+step = "wheel:step"
+nothing = "wheel:nothing"
 
 [window]
 title_bar = true

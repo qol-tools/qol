@@ -159,6 +159,7 @@ pub(super) struct ListActions {
     pub(super) row_toggle: Option<RowToggleSpec>,
     pub(super) controls: Vec<RowControlSpec>,
     pub(super) swatch: Option<String>,
+    pub(super) picture: Option<String>,
     pub(super) detached: bool,
     pub(super) answered: bool,
 }
@@ -189,6 +190,22 @@ pub(super) struct PageSwitch {
 pub(super) struct OptionQuery {
     name: String,
     seeded: Vec<SelectOption>,
+    picture: Option<String>,
+}
+
+impl OptionQuery {
+    fn options(&self, fetched: &[SelectOption], current: &[String]) -> Vec<SelectOption> {
+        self.pictured(merge_options(&self.seeded, fetched, current))
+    }
+
+    fn pictured(&self, mut options: Vec<SelectOption>) -> Vec<SelectOption> {
+        for option in &mut options {
+            if option.picture.is_none() {
+                option.picture = self.picture.clone();
+            }
+        }
+        options
+    }
 }
 
 #[derive(Debug)]
@@ -847,6 +864,7 @@ fn control_for(field: &ResolvedField, context: &RowContext) -> RowControl {
                     row_toggle: field.row_toggle.clone(),
                     controls: field.row_controls.clone(),
                     swatch: field.row_swatch.clone(),
+                    picture: field.lookup_picture.clone(),
                     detached: field.detached,
                     answered: false,
                 }),
@@ -1052,12 +1070,15 @@ fn field_options(
     current: &[String],
 ) -> (Vec<SelectOption>, Option<OptionQuery>) {
     let seeded = seeded_options(field);
-    let options = merge_options(&seeded, &[], current);
-    let dynamic = field.query.as_ref().map(|name| OptionQuery {
-        name: name.clone(),
+    let Some(name) = field.query.clone() else {
+        return (merge_options(&seeded, &[], current), None);
+    };
+    let query = OptionQuery {
+        name,
         seeded,
-    });
-    (options, dynamic)
+        picture: field.lookup_picture.clone(),
+    };
+    (query.options(&[], current), Some(query))
 }
 
 fn seeded_options(field: &ResolvedField) -> Vec<SelectOption> {
@@ -1319,11 +1340,7 @@ pub(super) fn apply_runtime_query(
                             .map(|option| option.value.clone())
                             .unwrap_or_default();
                         let fetched = options_from_value(value);
-                        *options = merge_options(
-                            &dynamic.seeded,
-                            &fetched,
-                            std::slice::from_ref(&current),
-                        );
+                        *options = dynamic.options(&fetched, std::slice::from_ref(&current));
                         *index = options
                             .iter()
                             .position(|option| option.value == current)
@@ -1342,7 +1359,10 @@ pub(super) fn apply_runtime_query(
                                     &[],
                                     std::slice::from_ref(&text),
                                 );
-                                *options = merged;
+                                *options = match dynamic.as_ref() {
+                                    Some(dynamic) => dynamic.pictured(merged),
+                                    None => merged,
+                                };
                             }
                             *index = options
                                 .iter()
@@ -1377,7 +1397,7 @@ pub(super) fn apply_runtime_query(
                         .map(|(option, _)| option.value.clone())
                         .collect::<Vec<_>>();
                     let fetched = options_from_value(value);
-                    *options = merge_options(&dynamic.seeded, &fetched, &current);
+                    *options = dynamic.options(&fetched, &current);
                     *selected = options
                         .iter()
                         .map(|option| current.contains(&option.value))

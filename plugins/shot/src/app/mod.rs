@@ -12,6 +12,7 @@ use futures::StreamExt;
 use gpui::*;
 use qol_gpui::monitor::MonitorTracker;
 use qol_gpui::window::ActiveWindows;
+use qol_plugin_daemon::notification::send_failure;
 use qol_runtime::{could_not, CouldNot};
 
 use crate::capture::geometry::rect_label;
@@ -593,7 +594,7 @@ async fn preview_latest(cx: &AsyncApp, state: &State) {
                 },
             );
         }
-        Err(error) => log::warn!("no screenshot to preview: {error:#}"),
+        Err(error) => send_failure(&could_not("show the screenshot").caused_by(&error)),
     }
 }
 
@@ -700,7 +701,7 @@ fn present(cx: &AsyncApp, state: &State, capture: PreviewCapture) -> bool {
     let tracker = state.tracker.clone();
     cx.update(|cx| {
         if let Err(error) = crate::ui::preview::show_capture(&windows, &tracker, capture, cx) {
-            log::warn!("preview failed: {error:#}");
+            send_failure(&could_not("show the screenshot").caused_by(&error));
             return false;
         }
         true
@@ -784,7 +785,13 @@ async fn run_cli(cx: &AsyncApp, state: &State, action: String) {
             }
             Err(error) => {
                 qol_runtime::probe!("SHOT_SETTINGS_PANEL", "result=fallback error={error:#}");
-                log::warn!("settings panel failed, opening browser: {error:#}");
+                log::warn!("the settings panel could not open here: {error:#}");
+                if let Err(error) =
+                    qol_apps::desktop_integration::open_plugin_settings_via_tray(crate::PLUGIN_ID)
+                {
+                    send_failure(&could_not("open the settings").logged(error));
+                }
+                return;
             }
         }
     }
@@ -867,7 +874,7 @@ async fn toggle_recording(cx: &AsyncApp, state: &State, area: CaptureArea) {
             qol_runtime::probe!("SHOT_RECORD_TOGGLE", "source=daemon state=idle")
         }
         Err(error) => {
-            log::warn!("recording stop failed: {error:#}");
+            send_failure(&could_not("stop the recording").caused_by(&error));
             qol_runtime::probe!("SHOT_RECORD_TOGGLE", "source=daemon result=stop-error");
             return;
         }
@@ -928,8 +935,7 @@ async fn toggle_recording(cx: &AsyncApp, state: &State, area: CaptureArea) {
             crate::capture::recording::start_recording_after_countdown(selected, &config)
         })
         .await;
-    if let Err(error) = result {
-        log::warn!("recording start failed: {error:#}");
+    if result.is_err() {
         qol_runtime::probe!("SHOT_RECORD_TOGGLE", "source=daemon result=start-error");
         return;
     }

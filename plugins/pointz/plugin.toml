@@ -19,6 +19,7 @@ args = ["--action", "settings"]
 
 [action.begin_pairing]
 label = "Pair a phone"
+picture = "pair-phone"
 args = ["begin_pairing"]
 
 [action.press]

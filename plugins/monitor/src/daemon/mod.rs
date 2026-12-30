@@ -2017,7 +2017,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                 if let Err(error) =
                     qol_apps::desktop_integration::open_plugin_settings_via_tray(crate::PLUGIN_ID)
                 {
-                    log::warn!("failed to open settings page: {error}");
+                    self.tell(&could_not("open the settings").logged(error));
                 }
                 true
             }

@@ -21,14 +21,17 @@ command = "qol-bluetooth"
 
 [action.reconnect]
 label = "Reconnect managed devices"
+picture = "bluetooth:reconnect"
 args = ["reconnect"]
 
 [action.reconnect_trusted]
 label = "Reconnect paired and trusted devices"
+picture = "bluetooth:trusted"
 args = ["reconnect_trusted"]
 
 [action.toggle_adapter]
 label = "Toggle Bluetooth adapter"
+picture = "bluetooth:power"
 switch = { on = "enable_adapter", off = "disable_adapter", query = "adapter_status", value = "powered" }
 
 [action.enable_adapter]
@@ -41,14 +44,17 @@ args = ["disable_adapter"]
 
 [action.start_search]
 label = "Start Bluetooth search"
+picture = "bluetooth:search"
 args = ["search"]
 
 [action.stop_search]
 label = "Stop Bluetooth search"
+picture = "bluetooth:stop-search"
 args = ["stop_search"]
 
 [action.open_system_settings]
 label = "Open Bluetooth settings"
+picture = "system-settings"
 args = ["open_settings"]
 
 [action.pair_device]

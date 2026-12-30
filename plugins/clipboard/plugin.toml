@@ -24,6 +24,7 @@ socket = "/tmp/qol-clipboard.sock"
 
 [action.open]
 label = "Open Clipboard"
+picture = "clipboard:open"
 args = ["open"]
 
 [action.copy]
@@ -43,6 +44,7 @@ hotkey = false
 
 [action.clear]
 label = "Clear"
+picture = "clipboard:clear"
 args = ["clear"]
 
 [action.settings]

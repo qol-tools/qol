@@ -12,7 +12,7 @@ use gpui::{
 };
 use qol_theme::TextStyle;
 
-use qol_config::contract::is_picture_spec;
+use qol_config::contract::{is_picture_spec, numbered_picture};
 
 use crate::kit::kit;
 use crate::kit::Kit;
@@ -75,26 +75,45 @@ pub fn tile_grid_gap(per_row: usize) -> f32 {
     }
 }
 
+const LETTERS: &str = "letters:";
+
+pub(in crate::settings_panel) fn is_lettered(spec: &str) -> bool {
+    spec.starts_with(LETTERS)
+}
+
+pub fn tile_art(name: &str) -> String {
+    match tile_arts(&[name], &[]).pop() {
+        Some(TileArt::Picture(spec)) => spec,
+        _ => format!("{LETTERS}?"),
+    }
+}
+
 pub fn tile_arts(names: &[&str], pictures: &[Option<&str>]) -> Vec<TileArt> {
     let letters = pictures::letters_for(names);
+    let picture_at = |index: usize| {
+        pictures
+            .get(index)
+            .copied()
+            .flatten()
+            .filter(|picture| is_picture_spec(picture))
+    };
     (0..names.len())
         .map(|index| {
-            let picture = pictures
-                .get(index)
-                .copied()
-                .flatten()
-                .filter(|picture| is_picture_spec(picture));
-            if let Some(picture) = picture {
-                return TileArt::Picture(picture.to_string());
+            if let Some(picture) = picture_at(index) {
+                let place = (0..=index)
+                    .filter(|earlier| picture_at(*earlier) == Some(picture))
+                    .count();
+                let numbered = numbered_picture(place, picture);
+                return TileArt::Picture(numbered.unwrap_or_else(|| picture.to_string()));
             }
             let spec = format!(
-                "letters:{}",
+                "{LETTERS}{}",
                 letters.get(index).map(String::as_str).unwrap_or_default()
             );
             if is_picture_spec(&spec) {
                 TileArt::Picture(spec)
             } else {
-                TileArt::Picture("letters:?".to_string())
+                TileArt::Picture(format!("{LETTERS}?"))
             }
         })
         .collect()
@@ -591,6 +610,23 @@ mod tests {
         assert_eq!(arts[3], TileArt::Picture("letters:?".to_string()));
         let short = tile_arts(&["Bone"], &[]);
         assert_eq!(short[0], TileArt::Picture("letters:B".to_string()));
+    }
+
+    #[test]
+    fn a_repeated_picture_is_numbered_so_no_two_tiles_look_the_same() {
+        let names = ["Desk", "Hall", "Lamp", "Porch"];
+        let light = Some("light:one");
+        let arts = tile_arts(&names, &[light, Some("gear"), light, light]);
+        let expected = [
+            "light:one",
+            "gear",
+            "numbered:2:light:one",
+            "numbered:3:light:one",
+        ];
+        assert_eq!(
+            arts,
+            expected.map(|spec| TileArt::Picture(spec.to_string()))
+        );
     }
 
     fn tiles(highlighted: usize, count: usize) -> ChooseMoment {

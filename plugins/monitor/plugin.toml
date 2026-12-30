@@ -23,11 +23,13 @@ command = "qol-monitor"
 
 [action.brightness-up]
 label = "Brightness up"
+picture = "brightness:brighter"
 args = ["up"]
 continuous = true
 
 [action.brightness-down]
 label = "Brightness down"
+picture = "brightness:dimmer"
 args = ["down"]
 continuous = true
 
@@ -53,18 +55,22 @@ hotkey = false
 
 [action.apply_layout]
 label = "Apply display positions"
+picture = "layout"
 args = ["apply-layout"]
 
 [action.apply]
 label = "Apply preferred brightness"
+picture = "brightness:preferred"
 args = ["apply"]
 
 [action.reload]
 label = "Reload display settings"
+picture = "screen-reload"
 args = ["reload"]
 
 [action.night_toggle]
 label = "Toggle night mode"
+picture = "night:toggle"
 args = ["night_toggle"]
 switch = { on = "night_on", off = "night_off" }
 

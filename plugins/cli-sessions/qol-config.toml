@@ -27,10 +27,10 @@ bottom-left = "Bottom left"
 bottom-right = "Bottom right"
 
 [field.corner.option_pictures]
-top-left = "letters:TL"
-top-right = "letters:TR"
-bottom-left = "letters:BL"
-bottom-right = "letters:BR"
+top-left = "corner:top-left"
+top-right = "corner:top-right"
+bottom-left = "corner:bottom-left"
+bottom-right = "corner:bottom-right"
 
 [field.service_commands]
 type = "string_array"
@@ -75,11 +75,11 @@ xhigh = "Extra high"
 max = "Max"
 
 [field.switchboard_effort.option_pictures]
-low = "letters:lo"
-medium = "letters:med"
-high = "letters:hi"
-xhigh = "letters:xhi"
-max = "letters:max"
+low = "level:1"
+medium = "level:2"
+high = "level:3"
+xhigh = "level:4"
+max = "level:5"
 
 [window]
 title_bar = false

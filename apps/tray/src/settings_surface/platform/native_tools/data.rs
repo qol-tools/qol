@@ -20,6 +20,8 @@ pub(super) struct PluginOption {
     #[serde(default)]
     pub(super) loaded: bool,
     #[serde(default)]
+    pub(super) picture: Option<String>,
+    #[serde(default)]
     pub(super) actions: Vec<ActionOption>,
 }
 

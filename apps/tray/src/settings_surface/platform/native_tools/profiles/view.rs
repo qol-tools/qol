@@ -16,8 +16,8 @@ use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::SelectionScroll;
 use qol_gpui::settings_panel::components::{
     settings_label, settings_launch_description, settings_page, settings_tag,
-    settings_tagged_label_group, settings_value_group, ChoiceArt, Launch, QuestionKey, RowGround,
-    SettingsQuestion, SettingsTextField, SettingsToggle, SettingsValueTone, SettingsWell,
+    settings_tagged_label_group, settings_value_group, Launch, QuestionKey, RowGround,
+    SettingsQuestion, SettingsTextField, SettingsToggle, SettingsValueTone,
 };
 use qol_gpui::settings_panel::{
     escape_step, settings_action_spinner, settings_action_word, settings_busy_message,
@@ -733,7 +733,7 @@ impl ProfilesView {
             Value::Text(text, tone) if !text.is_empty() => {
                 Some(settings_tag(text.clone(), *tone, ground, kit))
             }
-            Value::Choice { word, .. } if !word.is_empty() => Some(settings_tag(
+            Value::Choice(word) if !word.is_empty() => Some(settings_tag(
                 word.clone(),
                 SettingsValueTone::Normal,
                 ground,
@@ -797,26 +797,14 @@ impl ProfilesView {
         }
         match &row.value {
             Value::None | Value::Text(..) => values,
-            Value::Choice { art, .. } => values
-                .child(SettingsWell::new(
-                    ChoiceArt::Picture(art.clone()),
-                    ground,
-                    kit,
-                ))
-                .children(
-                    (row.chip_when_selected && selected)
-                        .then_some(row.verb)
-                        .flatten()
-                        .map(|verb| {
-                            settings_action_word(
-                                ("profiles-action", index),
-                                verb,
-                                busy,
-                                ground,
-                                kit,
-                            )
-                        }),
-                ),
+            Value::Choice(_) => values.children(
+                (row.chip_when_selected && selected)
+                    .then_some(row.verb)
+                    .flatten()
+                    .map(|verb| {
+                        settings_action_word(("profiles-action", index), verb, busy, ground, kit)
+                    }),
+            ),
             Value::Toggle(on) => values.child(SettingsToggle::new(*on, ground, kit)),
             Value::Chip => values.children(
                 (!row.chip_when_selected || selected)
