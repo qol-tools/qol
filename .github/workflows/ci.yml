@@ -110,7 +110,7 @@ jobs:
           components: rustfmt
 
       - name: Install cargo-hakari
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2
         with:
           tool: cargo-hakari@0.9.39
 
