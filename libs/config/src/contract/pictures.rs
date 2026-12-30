@@ -63,6 +63,7 @@ pub const PICTURE_NAMES: &[&str] = &[
     "swap-buttons",
     "mouse-scroll",
     "tap-click",
+    "touchpad",
     "touchpad-scroll",
     "system-settings",
     "folder",

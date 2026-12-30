@@ -13,7 +13,7 @@ command = "qol-input"
 
 [action.toggle_touchpad]
 label = "Toggle touchpad"
-picture = "trackpad"
+picture = "touchpad"
 args = ["toggle-touchpad"]
 switch = { on = "touchpad_on", off = "touchpad_off" }
 

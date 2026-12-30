@@ -47,6 +47,7 @@ fn single(name: &str) -> Option<String> {
         "swap-buttons" => swap_buttons(),
         "mouse-scroll" => mouse_body(21.0) + &arrow_both(68.0, 14.0, 68.0, 46.0),
         "tap-click" => tap_click(),
+        "touchpad" => touchpad(),
         "touchpad-scroll" => touchpad_scroll(),
         "system-settings" => screen() + &cog(48.0, 28.0),
         "folder" => folder(TINT),
