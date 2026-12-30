@@ -2317,6 +2317,38 @@ test('a turn the user did not start that repeats only the first line of the last
   expect(saved().report).toBe(line)
 })
 
+test('an answer that is only the first line of the last report is filed when the user wrote before a restart or while that report was being filed', async ($, on) => {
+  const line = 'You are right: the main page is the reference.'
+  const whole = `${line}\n\nA research run is going now.`
+  const row = { agentId: 'r2', name: 'page-fork: the page', kind: 'note', headline: line, report: whole, at: 1, isWorking: false, isDismissed: false, writes: 1 }
+  const store = new Map<string, unknown>([['board:switchboard-session', [row]]])
+  engine(on, [], [], [], store)
+  let onList: (() => Promise<unknown>) | undefined
+  on('agent.list', async () => {
+    const run = onList
+    onList = undefined
+    await run?.()
+    return { value: [] }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await settle()
+  const saved = () => (store.get('board:switchboard-session') as any[]).find(one => one.agentId === 'r2')
+  await deliver($, notification('r2', row.name, line))
+  expect(saved()).toMatchObject({ report: line, hasNewReply: true })
+  expect(saved().writes).toBeUndefined()
+  await $.turn.start({ turnId: 'r2-1', agentId: 'r2', text: BACKGROUND })
+  let isWritten = false
+  onList = async () => {
+    await $.turn.start({ turnId: 'r2-2', agentId: 'r2', text: fromUser('which page?') })
+    isWritten = true
+  }
+  await deliver($, notification('r2', row.name, whole))
+  expect(isWritten).toBe(true)
+  expect(saved()).toMatchObject({ report: whole, writes: 1 })
+  await deliver($, notification('r2', row.name, line))
+  expect(saved().report).toBe(line)
+})
+
 test('recentWords leaves out the words a fork writes before a tool call and keeps its final message', () => {
   const bash = { tool_use_id: 'toolu_1', tool: 'Bash', input: { command: 'gh pr merge 14' } }
   expect(

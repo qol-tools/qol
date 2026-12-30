@@ -1796,13 +1796,9 @@ const openTurn = async ($: EngineInterface, agentId: string, turnId: string, isB
   await change($, list => list.map(one => (one.agentId === agentId ? unstated(one) : one)))
 }
 
-const wroteSinceReport = new Set<string>()
-
 const answered = async ($: EngineInterface, agentId: string): Promise<void> => {
-  wroteSinceReport.add(agentId)
-  const entry = (await read($, board)).find(one => one.agentId === agentId)
-  if (entry === undefined || (entry.stated === undefined && !isStanding(entry) && entry.isParked !== true)) return
-  await change($, list => list.map(one => (one.agentId === agentId ? withoutAsk(one) : one)))
+  if (!(await read($, board)).some(one => one.agentId === agentId)) return
+  await change($, list => list.map(one => (one.agentId === agentId ? { ...withoutAsk(one), writes: (one.writes ?? 0) + 1 } : one)))
 }
 
 const statedOnTurn = (input: Record<string, unknown>): Stated | string => {
@@ -2944,9 +2940,10 @@ const carriedOf = (entry: Entry | undefined): Pick<Entry, 'task' | 'doneWhen' | 
   ...(entry?.doneWhen === undefined ? {} : { doneWhen: entry.doneWhen }),
 })
 
-const reportOf = (entry: Entry): Pick<Entry, 'kind' | 'headline' | 'report' | 'recommend' | 'ask' | 'test' | 'isAssumed'> => ({
+const reportOf = (entry: Entry): Pick<Entry, 'kind' | 'headline' | 'report' | 'recommend' | 'ask' | 'test' | 'isAssumed' | 'writes'> => ({
   headline: entry.headline,
   report: entry.report,
+  ...(entry.writes === undefined ? {} : { writes: entry.writes }),
   ...(entry.test === undefined ? {} : { test: entry.test }),
   ...(entry.kind === undefined ? {} : { kind: entry.kind }),
   ...(entry.recommend === undefined ? {} : { recommend: entry.recommend }),
@@ -3102,7 +3099,8 @@ const heldBack = new Map<string, string>()
 const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
   const kept = report.status === 'completed' ? heldBack.get(report.agentId) : undefined
   const sent = kept !== undefined && firstLine(kept) === firstLine(report.report) ? kept : report.report
-  const mayRepeat = report.status === 'completed' && report.filing === undefined && !wroteSinceReport.has(report.agentId)
+  const isReply = report.status === 'completed' && report.filing === undefined
+  const writesRead = (await read($, board)).find(one => one.agentId === report.agentId)?.writes ?? 0
   const now = await $.clock.now()
   const isShown = viewedFork === report.agentId || (await read($, writingTo)) === report.agentId
   const isStillWorking = report.status === 'completed' && (await isMidTurn($, report.agentId))
@@ -3116,7 +3114,8 @@ const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
         filed = { ...entry, isStoppedByUser: true }
         return filed
       }
-      const text = mayRepeat && entry !== undefined && isLeadAlone(sent, firstLine(entry.report)) ? entry.report : sent
+      const text = isReply && writesRead === 0 && entry !== undefined && isLeadAlone(sent, firstLine(entry.report)) ? entry.report : sent
+      const writes = (entry?.writes ?? 0) - (isReply ? writesRead : 0)
       const isSame = entry !== undefined && entry.kind !== undefined && (entry.report === clip(text, REPORT_CHARS) || (entry.isDismissed && entry.report === clip(text, CLOSED_REPORT_CHARS)))
       isNew = !isSame
       const needs = sortOf(report, text, entry)
@@ -3135,13 +3134,13 @@ const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
         hasNewReply: isSame ? entry.hasNewReply === true : !isShown && report.status !== USER_STOP,
         ...(entry?.stated === undefined ? {} : { stated: entry.stated }),
         ...(test === undefined ? {} : { test }),
+        ...(writes > 0 ? { writes } : {}),
         ...(report.status === USER_STOP ? { isStoppedByUser: true } : {}),
         ...(entry?.isClosed === true ? { isClosed: true } : {}),
       }
       return filed
     }),
   )
-  if (report.status === 'completed') wroteSinceReport.delete(report.agentId)
   const entry = filed as Entry
   if (entry.key !== undefined) void recordRun($, 'archive', ['--key', entry.key])
   if (isNew && !isShown && !isCarried) {
