@@ -2278,7 +2278,43 @@ test('withoutRepeatedLead shows a question a fork leads every message with only 
     fork(`${asked}\n\nStill waiting on your pick.`),
   ])
   expect(withoutRepeatedLead([you('hi'), you('hi'), fork('')])).toEqual([you('hi'), you('hi'), fork('')])
-  expect(withoutRepeatedLead([fork('Done.\n\nMerged #12.'), fork('Done.'), fork('Done.\n\nMerged #13.')])).toEqual([fork('Done.\n\nMerged #12.'), fork('Done.'), fork('Done.\n\nMerged #13.')])
+  expect(withoutRepeatedLead([fork('Done.\n\nMerged #12.'), fork('Done.\n\nMerged #13.')])).toEqual([fork('Done.\n\nMerged #12.'), fork('Done.\n\nMerged #13.')])
+})
+
+test('withoutRepeatedLead hides a message that is only the first line of the one before it, until the user writes', () => {
+  const line = 'You are right: the main page is the reference.'
+  const fork = (text: string) => ({ isUser: false, text })
+  const you = (text: string) => ({ isUser: true, text })
+  const whole = fork(`${line}\n\nA research run is going now.`)
+  expect(withoutRepeatedLead([whole, fork(line), fork(line), fork(line)])).toEqual([whole])
+  expect(withoutRepeatedLead([whole, fork(line), you('which page?'), fork(line), fork(line)])).toEqual([whole, you('which page?'), fork(line)])
+  expect(withoutRepeatedLead([whole, fork('The run is done.'), fork(line)])).toEqual([whole, fork('The run is done.'), fork(line)])
+})
+
+test('a turn the user did not start that repeats only the first line of the last report leaves the row read and its full report in place', async ($, on) => {
+  const store = new Map<string, unknown>()
+  engine(on, [], [], [], store)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const name = 'page-fork: the page'
+  const line = 'You are right: the main page is the reference.'
+  const whole = `${line}\n\nA research run is going now.`
+  const saved = () => (store.get('board:switchboard-session') as any[]).find(one => one.agentId === 'r1')
+  await spawn($, 'r1', name)
+  await $.turn.start({ turnId: 'r1-1', agentId: 'r1', text: fromUser('the page is off') })
+  await states($, 'r1', 'nothing')
+  await deliver($, notification('r1', name, whole))
+  expect(saved().hasNewReply).toBe(true)
+  const at = saved().at
+  for (const turn of [2, 3]) {
+    await $.turn.start({ turnId: `r1-${turn}`, agentId: 'r1', text: BACKGROUND })
+    await states($, 'r1', 'nothing')
+    await deliver($, notification('r1', name, line))
+    expect(saved()).toMatchObject({ report: whole, headline: line, at, isWorking: false })
+  }
+  await $.turn.start({ turnId: 'r1-4', agentId: 'r1', text: fromUser('which page?') })
+  await states($, 'r1', 'nothing')
+  await deliver($, notification('r1', name, line))
+  expect(saved().report).toBe(line)
 })
 
 test('recentWords leaves out the words a fork writes before a tool call and keeps its final message', () => {
