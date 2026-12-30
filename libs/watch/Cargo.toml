@@ -6,7 +6,7 @@ license.workspace = true
 description = "Filesystem change notification primitives for qol-tools"
 
 [dependencies]
-notify = { version = "8", default-features = false, features = [
+notify = { version = "8.2.2", default-features = false, features = [
   "macos_fsevent",
 ] }
 workspace-hack.workspace = true
