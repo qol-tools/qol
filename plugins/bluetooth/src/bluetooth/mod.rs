@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use anyhow::{bail, Result};
+use qol_runtime::{could_not, CouldNot};
 
 pub mod daemon;
 pub mod find;
@@ -301,6 +302,16 @@ impl DiscoveryState {
     }
 }
 
+pub(crate) const RECONNECT_ATTEMPT: &str = "reconnect the Bluetooth devices";
+
+pub(crate) fn power_attempt(powered: bool) -> &'static str {
+    if powered {
+        "turn Bluetooth on"
+    } else {
+        "turn Bluetooth off"
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReconnectSelection {
     Managed,
@@ -319,6 +330,19 @@ pub struct ReconnectReport {
     pub connected: Vec<DeviceInfo>,
     pub already_connected: Vec<DeviceInfo>,
     pub failures: Vec<ReconnectFailure>,
+}
+
+impl ReconnectReport {
+    pub(crate) fn unanswered(&self) -> Option<CouldNot> {
+        let answered = !self.connected.is_empty() || !self.already_connected.is_empty();
+        if answered || self.failures.is_empty() {
+            return None;
+        }
+        Some(
+            could_not(RECONNECT_ATTEMPT)
+                .because("No device answered. Check that they are on and nearby"),
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -516,6 +540,35 @@ pub fn search_status_payload(discovery: &DiscoveryState) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn failed_reconnect() -> ReconnectReport {
+        ReconnectReport {
+            failures: vec![ReconnectFailure {
+                address: "AA:BB:CC:DD:EE:FF".into(),
+                alias: "Headphones".into(),
+                error: "le-connection-abort-by-local".into(),
+            }],
+            ..ReconnectReport::default()
+        }
+    }
+
+    #[test]
+    fn a_reconnect_tells_only_when_no_device_answered() {
+        let told = failed_reconnect().unanswered().map(|told| told.to_string());
+        assert_eq!(
+            told.as_deref(),
+            Some(
+                "Could not reconnect the Bluetooth devices. No device answered. \
+                 Check that they are on and nearby."
+            )
+        );
+        assert_eq!(ReconnectReport::default().unanswered(), None);
+        let partly = ReconnectReport {
+            connected: vec![low_energy_device("AA", "Speaker", None)],
+            ..failed_reconnect()
+        };
+        assert_eq!(partly.unanswered(), None);
+    }
 
     const TRUST_CAPABLE: BackendCapabilities = BackendCapabilities {
         separate_trust_flag: true,

@@ -31,11 +31,12 @@ use qol_sync::RwLock;
 use crate::bluetooth::{
     adapter_options, audio_output_degraded, audio_profile_repairable, connection_ready,
     device_order, devices_payload, forget_failed_pair, has_audio_class, is_audio_device,
-    managed_device_options, nearby_payload, normalize_address,
+    managed_device_options, nearby_payload, normalize_address, power_attempt,
     retry::{RetryPolicy, RetryState},
     search_status_payload, supports_audio_sink, AdapterHealth, BackendCapabilities, DaemonAction,
     DaemonHooks, DaemonReply, DeviceActionState, DeviceInfo, DeviceIntent, DeviceOption,
     DiscoveryState, Pairing, ReconnectFailure, ReconnectReport, ReconnectSelection,
+    RECONNECT_ATTEMPT,
 };
 use crate::config::ReconnectConfig;
 use crate::hostfix::{problems_payload, BluetoothHostFixes};
@@ -1502,7 +1503,7 @@ async fn wait_without_adapter(
                         if let Err(error) = spawn_settings_panel() {
                             log::warn!("failed to launch native Bluetooth settings: {error:#}");
                             if let Err(error) = (hooks.open_settings_page)() {
-                                log::warn!("failed to open Bluetooth settings fallback: {error:#}");
+                                send_failure(&could_not("open the settings").caused_by(&error));
                             }
                         }
                     }
@@ -1635,7 +1636,7 @@ async fn daemon_loop(
                     if let Err(error) = spawn_settings_panel() {
                         log::warn!("failed to launch native Bluetooth settings: {error:#}");
                         if let Err(error) = (hooks.open_settings_page)() {
-                            log::warn!("failed to open Bluetooth settings fallback: {error:#}");
+                            send_failure(&could_not("open the settings").caused_by(&error));
                         }
                     }
                     continue;
@@ -1653,7 +1654,7 @@ async fn daemon_loop(
                             );
                         }
                         Err(error) => {
-                            log::warn!("failed to set Bluetooth adapter power: {error:#}");
+                            send_failure(&could_not(power_attempt(powered)).caused_by(&error));
                             qol_runtime::probe!(
                                 "BLUETOOTH_ADAPTER_POWER",
                                 "source=settings powered={powered} outcome=failed"
@@ -1673,7 +1674,7 @@ async fn daemon_loop(
                         continue;
                     }
                     if let Err(error) = result {
-                        log::warn!("failed to start Bluetooth search: {error:#}");
+                        send_failure(&could_not("search for Bluetooth devices").caused_by(&error));
                         mark_search_stopped();
                         qol_runtime::probe!("BLUETOOTH_SEARCH", "outcome=failed stage=start");
                     }
@@ -2860,7 +2861,10 @@ fn apply_report(
     schedule_failed(retries, &failed, config, Instant::now());
 }
 
-fn trace_report(report: &ReconnectReport, selection: ReconnectSelection) {
+fn report_reconnect(report: &ReconnectReport, selection: ReconnectSelection) {
+    if let Some(failure) = report.unanswered() {
+        send_failure(&failure);
+    }
     let selection = selection_label(selection);
     qol_runtime::probe!(
         "BLUETOOTH_MANUAL",
@@ -2871,8 +2875,8 @@ fn trace_report(report: &ReconnectReport, selection: ReconnectSelection) {
     );
 }
 
-fn trace_manual_failure(error: &anyhow::Error, selection: ReconnectSelection, stage: &str) {
-    log::warn!("Bluetooth manual reconnect failed: {error:#}");
+fn report_failed_reconnect(error: &anyhow::Error, selection: ReconnectSelection, stage: &str) {
+    send_failure(&could_not(RECONNECT_ATTEMPT).caused_by(error));
     qol_runtime::probe!(
         "BLUETOOTH_MANUAL",
         "selection={} outcome=failed stage={stage}",

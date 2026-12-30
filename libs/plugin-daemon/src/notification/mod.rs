@@ -37,7 +37,7 @@ pub fn send_notification_with_layout(
 pub fn send_failure(failure: &CouldNot) {
     send(&Notification {
         level: NotificationLevel::Warn,
-        ..Notification::new(failure.title(), failure.detail())
+        ..Notification::new(failure.title(), failure.detail()).key(failure.title())
     });
 }
 

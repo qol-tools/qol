@@ -1,5 +1,6 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use chrono::Local;
+use qol_runtime::Refusal;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -32,7 +33,10 @@ pub(crate) fn latest_screenshot() -> Result<PathBuf> {
         .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
         .max_by_key(|(modified, _)| *modified)
         .map(|(_, path)| path)
-        .ok_or_else(|| anyhow!("no screenshots found in {}", pictures.display()))
+        .ok_or_else(|| {
+            anyhow::Error::new(Refusal::new("There is no screenshot yet"))
+                .context(format!("nothing in {}", pictures.display()))
+        })
 }
 
 fn screenshot_dir() -> Result<PathBuf> {

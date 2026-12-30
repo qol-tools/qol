@@ -175,14 +175,10 @@ pub fn start_capture(plugin_manager: SharedPluginManager) -> anyhow::Result<()> 
             action: event.binding.action.clone(),
         };
         if event.binding.continuous {
-            let plugin_id = match plugin_id_for(&plugin_manager_for_fire, &target) {
-                Some(plugin_id) => plugin_id,
-                None => return,
-            };
-            action_executor::execute_action_with_input(
+            action_executor::press(
                 &plugin_manager_for_fire,
-                &plugin_id,
-                &event.binding.action,
+                &target.plugin_uid,
+                &target.action,
                 serde_json::json!({ "phase": event.phase.as_str() }),
             );
         } else if event.phase == capture::Phase::START {
@@ -207,25 +203,7 @@ pub fn start_capture(plugin_manager: SharedPluginManager) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn plugin_id_for(plugin_manager: &SharedPluginManager, target: &hold::Target) -> Option<String> {
-    let plugin_id = plugin_manager
-        .lock()
-        .identity_index()
-        .display_for(&target.plugin_uid)
-        .map(|d| d.id.as_str().to_owned());
-    if plugin_id.is_none() {
-        log::warn!(
-            "hotkey capture: no plugin found for uid {}",
-            target.plugin_uid.as_str()
-        );
-    }
-    plugin_id
-}
-
 fn run_one_shot(plugin_manager: &SharedPluginManager, target: &hold::Target, kind: &str) {
-    let Some(plugin_id) = plugin_id_for(plugin_manager, target) else {
-        return;
-    };
     qol_runtime::probe!(
         "HOTKEY_DISPATCH",
         "source=native-capture kind={} uid={} action={}",
@@ -233,7 +211,12 @@ fn run_one_shot(plugin_manager: &SharedPluginManager, target: &hold::Target, kin
         qol_runtime::probe::token(target.plugin_uid.as_str()),
         qol_runtime::probe::token(&target.action)
     );
-    crate::plugins::action_executor::execute_action(plugin_manager, &plugin_id, &target.action);
+    crate::plugins::action_executor::press(
+        plugin_manager,
+        &target.plugin_uid,
+        &target.action,
+        serde_json::Value::Null,
+    );
 }
 
 pub fn start_capture_with_fallback(plugin_manager: SharedPluginManager) {

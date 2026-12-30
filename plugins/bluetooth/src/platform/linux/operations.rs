@@ -9,8 +9,8 @@ use futures::{FutureExt, StreamExt};
 
 use super::{
     apply_report, complete_device_action_within, connect_with, ensure_powered,
-    finish_device_action, reconnect_with, redacted, remove_with, schedule_failed,
-    trace_manual_failure, trace_remove_action, trace_report, Budget, ConnectionMode,
+    finish_device_action, reconnect_with, redacted, remove_with, report_failed_reconnect,
+    report_reconnect, schedule_failed, trace_remove_action, Budget, ConnectionMode,
     ConnectionSource, DaemonHooks, ReconnectConfig, ReconnectReport, ReconnectSelection,
     RetryState, EXPLICIT_DEVICE_ACTION_TIMEOUT,
 };
@@ -168,10 +168,10 @@ pub(super) fn complete(
         }
         Completion::Reconnect(selection, Ok(report)) => {
             apply_report(retries, &report, config);
-            trace_report(&report, selection);
+            report_reconnect(&report, selection);
         }
         Completion::Reconnect(selection, Err(error)) => {
-            trace_manual_failure(&error, selection, "reconnect")
+            report_failed_reconnect(&error, selection, "reconnect")
         }
         Completion::Remove(address, result) => {
             finish_device_action("Remove", &result);

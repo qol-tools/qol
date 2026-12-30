@@ -10,6 +10,8 @@ use qol_audio::devices::{self, Direction, Kind, State as DeviceState};
 use qol_config::pages::{Go, Press, PressReply, Stack};
 use qol_host_fixes::residency::HostResidency;
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 use qol_sync::{Condvar, Mutex, MutexGuard};
 use serde::Serialize;
 
@@ -305,7 +307,7 @@ fn work(shared: &Shared, task: Task) {
         Task::Remove { kinds, consent } => cleanup::sweep(kinds, *consent),
         Task::Open(path) => {
             if let Err(error) = qol_apps::desktop_integration::open_with_default_app_checked(path) {
-                log::warn!("update-manager: {path} could not be opened: {error}");
+                send_failure(&could_not("open the file").logged(format!("{path}: {error}")));
             }
             return;
         }
