@@ -8,7 +8,7 @@ Lock the screen from one hotkey on Linux, macOS and Windows, for [QoL Tray](../.
 
 ## Quick start
 
-Install from the [QoL Tray](../../apps/tray) plugin store, then bind **Lock Screen** to a hotkey such as `Super+L`.
+Install from the [QoL Tray](../../apps/tray) plugin store, then bind **Lock screen** to a hotkey such as `Super+L`.
 
 ## About
 

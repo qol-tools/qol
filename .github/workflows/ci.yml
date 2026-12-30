@@ -112,7 +112,7 @@ jobs:
       - name: Install cargo-hakari
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
-          tool: cargo-hakari
+          tool: cargo-hakari@0.9.39
 
       # The workspace-hack crate pins every third-party dependency to the
       # workspace-wide feature union so package-scoped builds share artifacts

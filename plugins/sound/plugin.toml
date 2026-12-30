@@ -12,82 +12,90 @@ platforms = ["linux", "macos", "windows"]
 command = "qol-sound"
 
 [action.outputs]
-label = "List Sound Outputs"
+label = "List sound outputs"
 args = ["outputs"]
 hotkey = false
 
 [action.switch]
-label = "Switch Sound Output"
+label = "Switch sound output"
 args = ["switch"]
 hotkey = false
 
 [action.set_volume]
-label = "Set Sound Volume"
+label = "Set sound volume"
 args = ["volume"]
 hotkey = false
 
 [action.next_output]
-label = "Next Sound Output"
+label = "Next sound output"
 args = ["next"]
 
 [action.volume_up]
-label = "Volume Up"
+label = "Volume up"
 args = ["up"]
 continuous = true
 
 [action.volume_down]
-label = "Volume Down"
+label = "Volume down"
 args = ["down"]
 continuous = true
 
 [action.inputs]
-label = "List Microphones"
+label = "List microphones"
 args = ["inputs"]
 hotkey = false
 
 [action.input_status]
-label = "Microphone Status"
+label = "Microphone status"
 args = ["input-status"]
 hotkey = false
 
 [action.switch_input]
-label = "Switch Microphone"
+label = "Switch microphone"
 args = ["switch-input"]
 hotkey = false
 
 [action.input_volume]
-label = "Microphone Volume"
+label = "Microphone volume"
 args = ["input-volume"]
 hotkey = false
 
 [action.set_input_volume]
-label = "Set Microphone Volume"
+label = "Set microphone volume"
 args = ["input-volume"]
 hotkey = false
 
 [action.mute_status]
-label = "Mute Status"
+label = "Mute status"
 args = ["mute-status"]
 hotkey = false
 
+[action.toggle_output_mute]
+label = "Toggle output mute"
+switch = { on = "mute_output", off = "unmute_output", query = "mute_status", value = "output" }
+
 [action.mute_output]
-label = "Mute Output"
+label = "Mute output"
 args = ["mute", "output"]
 
 [action.unmute_output]
-label = "Unmute Output"
+label = "Unmute output"
 args = ["unmute", "output"]
 
+[action.toggle_microphone_mute]
+label = "Toggle microphone mute"
+switch = { on = "mute_input", off = "unmute_input", query = "mute_status", value = "input" }
+
 [action.mute_input]
-label = "Mute Microphone"
+label = "Mute microphone"
 args = ["mute", "input"]
 
 [action.unmute_input]
-label = "Unmute Microphone"
+label = "Unmute microphone"
 args = ["unmute", "input"]
 
 [action.levels]
-label = "Sound Levels"
+label = "Sound levels"
 args = ["levels"]
 hotkey = false
 

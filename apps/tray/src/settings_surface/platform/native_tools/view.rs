@@ -36,10 +36,11 @@ use crate::shortcuts::model::Shortcut;
 use super::data::{self, ActionOption, PluginOption, RegistrationError};
 use super::keys::{Command, Field, Item, Moment, KEYS};
 use super::model::{
-    available_actions, chord_from_keystroke, editor_question, modifier_is_secondary,
-    shortcut_is_managed, shortcut_kind_label, shortcut_summary, AppRefKind, EditorAnswer,
-    EditorQuestion, HoldKey, HotkeyDraft, ShortcutActionKind, ShortcutDraft, ToolKind, HOLD_FIELD,
-    HOTKEY_FIELDS, OS_ONLY_FIELD,
+    action_cards, available_actions, chord_from_keystroke, editor_question, modifier_is_secondary,
+    same_card, shortcut_is_managed, shortcut_kind_label, shortcut_summary, switch_name, switch_of,
+    switch_sides, AppRefKind, EditorAnswer, EditorQuestion, HoldKey, HotkeyDraft,
+    ShortcutActionKind, ShortcutDraft, SwitchSide, ToolKind, HOLD_FIELD, HOTKEY_FIELDS,
+    OS_ONLY_FIELD, SWITCH_FIELD, SWITCH_HOTKEY_FIELDS,
 };
 
 const EDITOR_DEPTH: usize = 1;
@@ -89,6 +90,7 @@ enum SelectField {
     BrowserKind,
     Plugin,
     Action,
+    Switch,
 }
 
 struct TextFieldSpec<'a> {
@@ -823,14 +825,14 @@ impl NativeToolsView {
     }
 
     fn on_form_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
-        let fields = self.editor_field_count();
+        let fields = self.editor_fields();
         match &mut self.mode {
             Mode::Shortcut(draft) => {
                 let typing = shortcut_text_target(draft).is_some();
-                navigate_form_key(&mut draft.selected, fields, keystroke, typing);
+                navigate_form_key(&mut draft.selected, &fields, keystroke, typing);
             }
             Mode::Hotkey(draft) => {
-                hotkey_form_key(draft, &mut self.hold, keystroke, cx);
+                hotkey_form_key(draft, &mut self.hold, &fields, keystroke, cx);
             }
             Mode::List => {}
         }
@@ -1407,15 +1409,23 @@ impl NativeToolsView {
             .map(|plugin| plugin.name.as_str())
             .unwrap_or("No available plugin");
         let action_label = plugin
-            .and_then(|plugin| self.current_action(plugin, &draft.action))
-            .map(|action| action.label.as_str())
+            .and_then(|plugin| {
+                switch_of(plugin, &draft.action)
+                    .map(switch_name)
+                    .or_else(|| Some(self.current_action(plugin, &draft.action)?.label.clone()))
+            })
             .unwrap_or_else(|| {
                 if draft.action.is_empty() {
-                    "No available action"
+                    "No available action".to_string()
                 } else {
-                    draft.action.as_str()
+                    draft.action.clone()
                 }
             });
+        let sides = self.draft_sides();
+        let side = sides
+            .iter()
+            .find(|(_, id)| *id == draft.action)
+            .map(|(side, _)| side.label());
         self.editor_body(crumb, draft.sub_header())
             .child(self.boolean_field(
                 0,
@@ -1434,10 +1444,19 @@ impl NativeToolsView {
             .child(self.select_field(
                 2,
                 SelectField::Action,
-                action_label,
+                &action_label,
                 draft.selected == 2,
                 cx,
             ))
+            .children(side.map(|side| {
+                self.select_field(
+                    SWITCH_FIELD,
+                    SelectField::Switch,
+                    side,
+                    draft.selected == SWITCH_FIELD,
+                    cx,
+                )
+            }))
             .child(self.capture_field(draft, cx))
             .child(self.hold_field(draft, cx))
             .child(self.boolean_field(
@@ -1500,11 +1519,12 @@ impl NativeToolsView {
             .into_any_element()
     }
 
-    fn editor_field_count(&self) -> usize {
+    fn editor_fields(&self) -> Vec<usize> {
         match &self.mode {
-            Mode::Shortcut(draft) => draft.field_count(),
-            Mode::Hotkey(_) => HOTKEY_FIELDS,
-            Mode::List => 0,
+            Mode::Shortcut(draft) => (0..draft.field_count()).collect(),
+            Mode::Hotkey(_) if self.draft_sides().is_empty() => HOTKEY_FIELDS.to_vec(),
+            Mode::Hotkey(_) => SWITCH_HOTKEY_FIELDS.to_vec(),
+            Mode::List => Vec::new(),
         }
     }
 
@@ -1678,7 +1698,7 @@ impl NativeToolsView {
                 draft.selected = index.min(draft.field_count().saturating_sub(1));
             }
             Mode::Hotkey(draft) => {
-                draft.selected = index.min(HOTKEY_FIELDS - 1);
+                draft.selected = index;
                 if draft.selected != HOLD_FIELD {
                     draft.commit_hold_edit(&mut self.hold);
                 }
@@ -1729,6 +1749,7 @@ impl NativeToolsView {
             Mode::Hotkey(_) => match field {
                 1 => Some(SelectField::Plugin),
                 2 => Some(SelectField::Action),
+                SWITCH_FIELD => Some(SelectField::Switch),
                 _ => None,
             },
             _ => None,
@@ -1742,7 +1763,11 @@ impl NativeToolsView {
         let Some(plugin) = self.current_plugin(&draft.plugin_uid) else {
             return Vec::new();
         };
-        available_actions(plugin, &self.hotkeys, draft.original_id.as_deref())
+        action_cards(plugin, &self.hotkeys, draft.original_id.as_deref())
+    }
+
+    fn draft_sides(&self) -> Vec<(SwitchSide, String)> {
+        mode_sides(&self.mode, &self.plugins, &self.hotkeys)
     }
 
     fn choose_count(&self, select: SelectField) -> usize {
@@ -1778,6 +1803,11 @@ impl NativeToolsView {
                 .into_iter()
                 .map(|action| (action.label, action.picture))
                 .collect(),
+            SelectField::Switch => self
+                .draft_sides()
+                .into_iter()
+                .map(|(side, _)| (side.label().to_string(), Some(side.picture().to_string())))
+                .collect(),
         }
     }
 
@@ -1798,6 +1828,13 @@ impl NativeToolsView {
             (Mode::Hotkey(current), Mode::Hotkey(initial)) => {
                 if initial.original_id.is_none()
                     || (select == SelectField::Action && current.plugin_uid != initial.plugin_uid)
+                    || (select == SelectField::Switch
+                        && !self
+                            .current_plugin(&current.plugin_uid)
+                            .is_some_and(|plugin| {
+                                current.plugin_uid == initial.plugin_uid
+                                    && same_card(plugin, &current.action, &initial.action)
+                            }))
                 {
                     return None;
                 }
@@ -1906,7 +1943,7 @@ impl NativeToolsView {
                 if let Mode::Hotkey(draft) = &mut self.mode {
                     if draft.plugin_uid != plugin.uid {
                         let action =
-                            available_actions(&plugin, &self.hotkeys, draft.original_id.as_deref())
+                            action_cards(&plugin, &self.hotkeys, draft.original_id.as_deref())
                                 .first()
                                 .map(|action| action.id.clone())
                                 .unwrap_or_default();
@@ -1919,8 +1956,23 @@ impl NativeToolsView {
                 let Some(action) = self.draft_actions().get(choice).cloned() else {
                     return;
                 };
+                let plugins = &self.plugins;
                 if let Mode::Hotkey(draft) = &mut self.mode {
-                    draft.action = action.id;
+                    let kept = plugins
+                        .iter()
+                        .find(|plugin| plugin.uid == draft.plugin_uid)
+                        .is_some_and(|plugin| same_card(plugin, &draft.action, &action.id));
+                    if !kept {
+                        draft.action = action.id;
+                    }
+                }
+            }
+            SelectField::Switch => {
+                let Some((_, action)) = self.draft_sides().into_iter().nth(choice) else {
+                    return;
+                };
+                if let Mode::Hotkey(draft) = &mut self.mode {
+                    draft.action = action;
                 }
             }
         }
@@ -2232,6 +2284,7 @@ fn choose_label(select: SelectField) -> &'static str {
         SelectField::TargetKind => "Find app by",
         SelectField::BrowserKind => "Find browser by",
         SelectField::Plugin => "Plugin",
+        SelectField::Switch => "Switch",
     }
 }
 
@@ -2242,7 +2295,27 @@ fn choose_sub_header(select: SelectField) -> &'static str {
         SelectField::BrowserKind => "How qol finds the browser.",
         SelectField::Plugin => "Which plugin the hotkey runs.",
         SelectField::Action => "What the hotkey does.",
+        SelectField::Switch => "Flip it each time, or only turn it on or off.",
     }
+}
+
+fn mode_sides(
+    mode: &Mode,
+    plugins: &[PluginOption],
+    hotkeys: &[HotkeyBinding],
+) -> Vec<(SwitchSide, String)> {
+    let Mode::Hotkey(draft) = mode else {
+        return Vec::new();
+    };
+    plugins
+        .iter()
+        .find(|plugin| plugin.uid == draft.plugin_uid)
+        .and_then(|plugin| {
+            let toggle = switch_of(plugin, &draft.action)?;
+            let free = available_actions(plugin, hotkeys, draft.original_id.as_deref());
+            Some(switch_sides(toggle, &free))
+        })
+        .unwrap_or_default()
 }
 
 fn mode_select_index(
@@ -2268,10 +2341,13 @@ fn mode_select_index(
             let plugin = plugins
                 .iter()
                 .find(|plugin| plugin.uid == draft.plugin_uid)?;
-            available_actions(plugin, hotkeys, draft.original_id.as_deref())
+            action_cards(plugin, hotkeys, draft.original_id.as_deref())
                 .iter()
-                .position(|action| action.id == draft.action)
+                .position(|card| same_card(plugin, &card.id, &draft.action))
         }
+        (Mode::Hotkey(draft), SelectField::Switch) => mode_sides(mode, plugins, hotkeys)
+            .iter()
+            .position(|(_, id)| *id == draft.action),
         _ => None,
     }
 }
@@ -2385,12 +2461,13 @@ fn hold_changed(
 fn hotkey_form_key(
     draft: &mut HotkeyDraft,
     hold: &mut CompactSlider,
+    fields: &[usize],
     keystroke: &Keystroke,
     clipboard: &dyn text_edit::Clipboard,
 ) -> HoldKey {
     let mut selected = draft.selected;
     let typing = hold.editing(&());
-    if navigate_form_key(&mut selected, HOTKEY_FIELDS, keystroke, typing) {
+    if navigate_form_key(&mut selected, fields, keystroke, typing) {
         draft.commit_hold_edit(hold);
         draft.selected = selected;
         return HoldKey::Held;
@@ -2403,14 +2480,13 @@ fn hotkey_form_key(
 
 fn navigate_form_key(
     selected: &mut usize,
-    count: usize,
+    fields: &[usize],
     keystroke: &Keystroke,
     typing: bool,
 ) -> bool {
     if intent(&keystroke.key) == Some(Intent::Tab) {
-        let visible = (0..count).collect::<Vec<_>>();
         let direction = if keystroke.modifiers.shift { -1 } else { 1 };
-        *selected = wrapping_visible_row(&visible, *selected, direction);
+        *selected = wrapping_visible_row(fields, *selected, direction);
         return true;
     }
     let step = if typing {
@@ -2421,7 +2497,9 @@ fn navigate_form_key(
     let Some(step) = step else {
         return false;
     };
-    *selected = step.along(count, *selected, count);
+    if let Some(field) = step.walk(fields, *selected, fields.len()) {
+        *selected = field;
+    }
     true
 }
 
@@ -2503,6 +2581,7 @@ mod breadcrumb_tests {
                 label: "Open Switcher".to_string(),
                 picture: Some("next-window".to_string()),
                 hotkey: true,
+                switch: None,
             }],
         }
     }
@@ -2570,7 +2649,7 @@ mod hotkey_field_tests {
 
     use super::{
         hotkey_detail, hotkey_form_key, navigate_form_key, HoldKey, HotkeyDraft, HOLD_FIELD,
-        HOTKEY_FIELDS, OS_ONLY_FIELD,
+        HOTKEY_FIELDS, OS_ONLY_FIELD, SWITCH_FIELD, SWITCH_HOTKEY_FIELDS,
     };
 
     fn press(selected: usize, key: &str, shift: bool) -> (usize, bool) {
@@ -2585,13 +2664,28 @@ mod hotkey_field_tests {
     fn down_walks_every_field_in_order_and_stops_at_the_last() {
         let mut at = 0;
         let mut seen = vec![at];
-        for _ in 0..HOTKEY_FIELDS + 2 {
+        for _ in 0..HOTKEY_FIELDS.len() + 2 {
             at = press(at, "down", false).0;
             if seen.last() != Some(&at) {
                 seen.push(at);
             }
         }
         assert_eq!(seen, [0, 1, 2, 3, HOLD_FIELD, OS_ONLY_FIELD]);
+    }
+
+    #[test]
+    fn a_switch_action_adds_its_row_right_under_the_action() {
+        let mut at = 0;
+        let mut seen = vec![at];
+        let down = Keystroke::parse("down").expect("a readable key");
+        for _ in SWITCH_HOTKEY_FIELDS {
+            navigate_form_key(&mut at, SWITCH_HOTKEY_FIELDS, &down, false);
+            if seen.last() != Some(&at) {
+                seen.push(at);
+            }
+        }
+        assert_eq!(seen, SWITCH_HOTKEY_FIELDS);
+        assert_eq!(seen[2..5], [2, SWITCH_FIELD, 3]);
     }
 
     #[test]
@@ -2631,7 +2725,13 @@ mod hotkey_field_tests {
             ..Keystroke::default()
         }
         .with_simulated_ime();
-        hotkey_form_key(draft, hold, &keystroke, &MemoryClipboard::default())
+        hotkey_form_key(
+            draft,
+            hold,
+            HOTKEY_FIELDS,
+            &keystroke,
+            &MemoryClipboard::default(),
+        )
     }
 
     #[test]
@@ -2641,7 +2741,7 @@ mod hotkey_field_tests {
         let mut hold = CompactSlider::default();
         draft.selected = 0;
         let mut seen = vec![draft.selected];
-        for _ in 0..HOTKEY_FIELDS + 1 {
+        for _ in 0..HOTKEY_FIELDS.len() + 1 {
             assert_eq!(editor_key(&mut draft, &mut hold, "down"), moved);
             if seen.last() != Some(&draft.selected) {
                 seen.push(draft.selected);

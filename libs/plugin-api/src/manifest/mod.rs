@@ -11,7 +11,7 @@ pub use schema::{
     ConfigDeclarations, ConfigScope, DaemonConfig, DeclaredAction, DefaultFor, Dependencies,
     LauncherKind, LauncherSpec, MenuConfig, MenuItem, NamedPort, PeerTrust, Permission, PluginId,
     PluginInfo, PluginManifest, PluginUid, PortProtocol, RuntimeConfig, ShortcutDeclaration,
-    SystemDependency,
+    SwitchDeclaration, SystemDependency,
 };
 pub use validation::{
     is_valid_action_id, is_valid_command_basename, is_valid_plugin_id, is_valid_safe_identifier,

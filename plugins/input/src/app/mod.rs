@@ -179,10 +179,11 @@ mod tests {
     fn every_declared_action_and_query_maps_to_a_branch() {
         let manifest =
             PluginManifest::load_and_validate("plugin.toml").expect("plugin.toml must load");
-        for id in manifest.executable_action_ids() {
+        for action in manifest.plugin_actions() {
             assert!(
-                classify(&id).is_some(),
-                "plugin.toml action `{id}` has no daemon branch"
+                classify(&action.id).is_some(),
+                "plugin.toml action `{}` has no daemon branch",
+                action.id
             );
         }
 

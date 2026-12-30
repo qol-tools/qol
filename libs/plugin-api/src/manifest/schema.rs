@@ -67,6 +67,7 @@ pub struct DeclaredAction {
     pub kind: ActionType,
     pub picture: Option<String>,
     pub hotkey: bool,
+    pub switch: Option<SwitchDeclaration>,
 }
 
 impl PluginManifest {
@@ -76,6 +77,19 @@ impl PluginManifest {
         }
 
         self.legacy_menu_executable_actions()
+    }
+
+    pub fn plugin_actions(&self) -> Vec<DeclaredAction> {
+        let flipped_by_tray = |action: &DeclaredAction| {
+            action
+                .switch
+                .as_ref()
+                .is_some_and(|switch| switch.state().is_some())
+        };
+        self.executable_actions()
+            .into_iter()
+            .filter(|action| !flipped_by_tray(action))
+            .collect()
     }
 
     pub fn executable_action_ids(&self) -> BTreeSet<String> {
@@ -117,6 +131,7 @@ impl PluginManifest {
                 kind: action.kind,
                 picture: action.picture.clone(),
                 hotkey: action.hotkey,
+                switch: action.switch.clone(),
             })
             .collect()
     }
@@ -192,7 +207,34 @@ pub struct ActionDeclaration {
     #[serde(default = "default_true")]
     pub hotkey: bool,
     #[serde(default)]
+    pub switch: Option<SwitchDeclaration>,
+    #[serde(default)]
     pub peer: Option<qol_config::contract::PeerExposure>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SwitchDeclaration {
+    pub on: String,
+    pub off: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
+impl SwitchDeclaration {
+    pub fn state(&self) -> Option<(&str, &str)> {
+        self.query.as_deref().zip(self.value.as_deref())
+    }
+
+    pub fn other_side(&self, answer: &serde_json::Value) -> Option<&str> {
+        let (_, value) = self.state()?;
+        let on = value
+            .split('.')
+            .try_fold(answer, |answer, key| answer.get(key))?
+            .as_bool()?;
+        Some(if on { &self.off } else { &self.on })
+    }
 }
 
 fn default_action_kind() -> ActionType {
@@ -389,6 +431,7 @@ fn collect_legacy_menu_executable_actions(items: &[MenuItem], actions: &mut Vec<
                 kind: *action,
                 picture: None,
                 hotkey: true,
+                switch: None,
             }),
             MenuItem::Submenu { items, .. } => {
                 collect_legacy_menu_executable_actions(items, actions);

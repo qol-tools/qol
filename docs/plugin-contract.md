@@ -103,10 +103,18 @@ Sections:
   `actions: { <action-id> = [argv...] }`. The host also exposes runtime queries
   over HTTP as `POST /api/plugins/{id}/queries/{query}` with a JSON body.
 - `[action.<id>]` (`ActionDeclaration`): canonical activation-surface action
-  catalog. `label` is required. `kind` defaults to `run` and may be `run`,
+  catalog. `label` is required, in sentence case ("Turn main light on"). `kind` defaults to `run` and may be `run`,
   `settings`, or `toggle-config`. `args` supplies runtime argv for `run` and
   `settings` actions; omit it to use `[id]`. `toggle-config` entries require
-  `config_key` and are not executable/hotkey-bindable. `picture` optionally
+  `config_key` and are not executable/hotkey-bindable. `hotkey = false` keeps an
+  action out of the hotkey list; every action that takes input needs it, since a
+  key press carries none. `switch = { on = "<action-id>", off = "<action-id>" }` marks
+  a "Toggle <thing>" action whose two sides are other `run` actions; the hotkey
+  list folds the three into one card with Toggle, On and Off. A plugin that
+  cannot flip by itself adds `query` and `value` (a dotted path to a boolean in
+  the query's answer) and leaves `args` out: the tray reads the state and runs
+  the other side, so the plugin never receives the toggle's own id. When the
+  answer holds no boolean, nothing runs. `picture` optionally
   names a picture spec (section 2.2) drawn on the action's card. Dashboard
   actions, hotkey choices, shortcut validation, and runtime argv resolution
   use this catalog first.
@@ -338,7 +346,8 @@ Per-kind rules (validated, not ignored):
   (`amber`/`green`/`cyan`/`magenta`/`blue`/`violet`), `letters` (1 to 3 chars, no
   whitespace), `preset` (two integers 0..=100 joined by a comma), `format` (1 to
   5 chars, no whitespace), `terminal-session` (1 to 24 chars), `local-engine`
-  (1 to 12 chars); every other name takes no argument. A looked-up option object
+  (1 to 12 chars), `switch` (`toggle`/`on`/`off`); every other name takes no
+  argument. A looked-up option object
   may carry `"picture": "<spec>"` next to `value`, `label` and `accent`; without
   one the panel draws a letter tile.
 
@@ -897,7 +906,7 @@ The exact "basics" that get re-learned. To add an action `foo` that a user can b
 a global hotkey to:
 
 1. **Manifest** (`plugin.toml`) - declare the executable action once:
-   - `[action.foo]` with `label = "Do Foo"` and `args = ["foo"]` (omit `args` only
+   - `[action.foo]` with `label = "Do foo"` and `args = ["foo"]` (omit `args` only
      when the runtime argv should be `["foo"]`).
    - `[[shortcuts]]` add `{ id = "foo", name = "My Plugin: Foo", action = "foo" }`.
    - Keep `[runtime] command = "plugin-binary"`; do not add `[runtime.actions]`

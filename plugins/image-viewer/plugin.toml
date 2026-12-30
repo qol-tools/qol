@@ -17,7 +17,7 @@ title_bar = "os"
 command = "qol-image-viewer"
 
 [action.view]
-label = "View Image"
+label = "View image"
 args = ["view"]
 hotkey = false
 

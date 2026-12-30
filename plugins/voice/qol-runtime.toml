@@ -15,6 +15,12 @@ description = "Persist and apply whether Voice is globally active on this device
 [action.toggle_activation]
 description = "Persist and apply the opposite of Voice's current global activation"
 
+[action.voice_on]
+description = "Persist and apply Voice as globally active"
+
+[action.voice_off]
+description = "Persist and apply Voice as globally inactive"
+
 [action.select_terminal_target]
 description = "Persist and activate a live terminal destination"
 

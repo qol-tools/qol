@@ -12,7 +12,7 @@ platforms = ["linux", "macos", "windows"]
 command = "qol-session"
 
 [action.lock]
-label = "Lock Screen"
+label = "Lock screen"
 args = ["lock"]
 
 [capabilities]
@@ -24,7 +24,7 @@ items = []
 
 [[shortcuts]]
 id = "lock"
-name = "Lock Screen"
+name = "Lock screen"
 action = "lock"
 export_to_launcher = true
 

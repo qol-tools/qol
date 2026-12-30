@@ -27,15 +27,15 @@ permissions = ["input-capture"]
 gpui = true
 
 [action.snap-left]
-label = "Snap Left"
+label = "Snap left"
 args = ["snap-left"]
 
 [action.snap-right]
-label = "Snap Right"
+label = "Snap right"
 args = ["snap-right"]
 
 [action.snap-bottom]
-label = "Snap Bottom"
+label = "Snap bottom"
 args = ["snap-bottom"]
 
 [action.maximize]
@@ -55,30 +55,30 @@ label = "Center"
 args = ["center"]
 
 [action.move-monitor-left]
-label = "Move to Left Display"
+label = "Move to left display"
 args = ["move-monitor-left"]
 
 [action.move-monitor-right]
-label = "Move to Right Display"
+label = "Move to right display"
 args = ["move-monitor-right"]
 
 [action.glide-left]
-label = "Glide Left"
+label = "Glide left"
 args = ["glide-left"]
 continuous = true
 
 [action.glide-right]
-label = "Glide Right"
+label = "Glide right"
 args = ["glide-right"]
 continuous = true
 
 [action.glide-up]
-label = "Glide Up"
+label = "Glide up"
 args = ["glide-up"]
 continuous = true
 
 [action.glide-down]
-label = "Glide Down"
+label = "Glide down"
 args = ["glide-down"]
 continuous = true
 

@@ -2,6 +2,8 @@ use std::sync::mpsc::Sender;
 
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
 
+use crate::theme::ColorScheme;
+
 const CONFIG: DaemonConfig = DaemonConfig {
     socket: SocketSource::EnvRequired,
     support_replace_existing: false,
@@ -29,35 +31,41 @@ pub fn cleanup() {
 }
 
 fn parse_command(cmd: &str) -> ReadResult<Command> {
-    parse_command_with(cmd, crate::theme::toggle, crate::theme::current)
+    parse_command_with(
+        cmd,
+        crate::theme::toggle,
+        crate::theme::set,
+        crate::theme::current,
+    )
 }
 
-fn parse_command_with<T, C>(cmd: &str, toggle: T, current: C) -> ReadResult<Command>
+fn parse_command_with<T, S, C>(cmd: &str, toggle: T, set: S, current: C) -> ReadResult<Command>
 where
-    T: FnOnce() -> anyhow::Result<crate::theme::ColorScheme>,
-    C: FnOnce() -> anyhow::Result<crate::theme::ColorScheme>,
+    T: FnOnce() -> anyhow::Result<ColorScheme>,
+    S: FnOnce(ColorScheme) -> anyhow::Result<ColorScheme>,
+    C: FnOnce() -> anyhow::Result<ColorScheme>,
 {
     match cmd {
         "ping" => ReadResult::Handled,
         "run" | "open" => ReadResult::Handled,
         "kill" => ReadResult::Command(Command::Kill),
         "reload" => ReadResult::Command(Command::Reload),
-        "toggle_theme" => match toggle() {
-            Ok(scheme) => {
-                log::debug!("applied {scheme:?} theme");
-                ReadResult::HandledWithData(theme_status(scheme))
-            }
-            Err(error) => ReadResult::Error(format!("{error:#}")),
-        },
-        "theme_status" => match current() {
-            Ok(scheme) => ReadResult::HandledWithData(theme_status(scheme)),
-            Err(error) => ReadResult::Error(format!("{error:#}")),
-        },
+        "toggle_theme" => answer(toggle()),
+        "dark_theme_on" => answer(set(ColorScheme::Dark)),
+        "dark_theme_off" => answer(set(ColorScheme::Light)),
+        "theme_status" => answer(current()),
         _ => ReadResult::Fallback,
     }
 }
 
-fn theme_status(scheme: crate::theme::ColorScheme) -> serde_json::Value {
+fn answer(result: anyhow::Result<ColorScheme>) -> ReadResult<Command> {
+    match result {
+        Ok(scheme) => ReadResult::HandledWithData(theme_status(scheme)),
+        Err(error) => ReadResult::Error(format!("{error:#}")),
+    }
+}
+
+fn theme_status(scheme: ColorScheme) -> serde_json::Value {
     serde_json::json!({
         "scheme": scheme.as_str(),
         "dark": scheme.is_dark(),
@@ -92,6 +100,7 @@ mod tests {
         let result = parse_command_with(
             "toggle_theme",
             || Ok(ColorScheme::Dark),
+            |_| panic!("toggle must not set a named theme"),
             || panic!("toggle must not query current state separately"),
         );
 
@@ -113,10 +122,31 @@ mod tests {
     }
 
     #[test]
+    fn the_two_sides_set_their_own_theme() {
+        for (command, scheme) in [
+            ("dark_theme_on", ColorScheme::Dark),
+            ("dark_theme_off", ColorScheme::Light),
+        ] {
+            let result = parse_command_with(
+                command,
+                || panic!("a side must not toggle"),
+                Ok,
+                || panic!("a side must not query the current state"),
+            );
+
+            assert!(
+                matches!(&result, ReadResult::HandledWithData(payload) if *payload == theme_status(scheme)),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
     fn toggle_failure_rejects_the_action() {
         let result = parse_command_with(
             "toggle_theme",
             || anyhow::bail!("theme backend unavailable"),
+            |_| panic!("toggle must not set a named theme"),
             || panic!("toggle failure must not query current state"),
         );
 

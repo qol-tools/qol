@@ -248,6 +248,7 @@ mod tests {
                 checked: false,
                 picture: None,
                 hotkey: true,
+                switch: None,
                 peer: None,
             },
         );
@@ -271,6 +272,7 @@ mod tests {
                 checked: false,
                 picture: None,
                 hotkey: true,
+                switch: None,
                 peer: None,
             },
         );
@@ -285,6 +287,7 @@ mod tests {
                 checked: false,
                 picture: None,
                 hotkey: false,
+                switch: None,
                 peer: None,
             },
         );

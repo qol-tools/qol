@@ -12,89 +12,100 @@ platforms = ["linux", "macos", "windows"]
 command = "qol-input"
 
 [action.toggle_touchpad]
-label = "Toggle Touchpad"
+label = "Toggle touchpad"
 args = ["toggle-touchpad"]
+switch = { on = "touchpad_on", off = "touchpad_off" }
 
 [action.touchpad_on]
-label = "Turn Touchpad On"
+label = "Turn touchpad on"
 args = ["set", "touchpad", "on"]
 
 [action.touchpad_off]
-label = "Turn Touchpad Off"
+label = "Turn touchpad off"
 args = ["set", "touchpad", "off"]
 
 [action.set_pointer_speed]
-label = "Set Pointer Speed"
+label = "Set pointer speed"
 args = ["set", "pointer-speed"]
 hotkey = false
 
+[action.toggle_acceleration]
+label = "Toggle mouse acceleration"
+switch = { on = "acceleration_on", off = "acceleration_off", query = "mouse", value = "acceleration" }
+
 [action.acceleration_on]
-label = "Turn Mouse Acceleration On"
+label = "Turn mouse acceleration on"
 args = ["set", "acceleration", "on"]
-hotkey = false
 
 [action.acceleration_off]
-label = "Turn Mouse Acceleration Off"
+label = "Turn mouse acceleration off"
 args = ["set", "acceleration", "off"]
-hotkey = false
+
+[action.toggle_swap_buttons]
+label = "Toggle swapped mouse buttons"
+switch = { on = "swap_buttons_on", off = "swap_buttons_off", query = "mouse", value = "swap_buttons" }
 
 [action.swap_buttons_on]
-label = "Swap Mouse Buttons"
+label = "Swap mouse buttons"
 args = ["set", "swap-buttons", "on"]
-hotkey = false
 
 [action.swap_buttons_off]
-label = "Restore Mouse Buttons"
+label = "Restore mouse buttons"
 args = ["set", "swap-buttons", "off"]
-hotkey = false
 
 [action.set_double_click]
-label = "Set Double-Click Time"
+label = "Set double-click time"
 args = ["set", "double-click"]
 hotkey = false
 
+[action.toggle_mouse_natural_scroll]
+label = "Toggle mouse natural scrolling"
+switch = { on = "mouse_natural_scroll_on", off = "mouse_natural_scroll_off", query = "mouse", value = "natural_scroll" }
+
 [action.mouse_natural_scroll_on]
-label = "Turn Mouse Natural Scrolling On"
+label = "Turn mouse natural scrolling on"
 args = ["set", "mouse-natural-scroll", "on"]
-hotkey = false
 
 [action.mouse_natural_scroll_off]
-label = "Turn Mouse Natural Scrolling Off"
+label = "Turn mouse natural scrolling off"
 args = ["set", "mouse-natural-scroll", "off"]
-hotkey = false
+
+[action.toggle_tap_to_click]
+label = "Toggle tap to click"
+switch = { on = "tap_to_click_on", off = "tap_to_click_off", query = "touchpad", value = "tap_to_click" }
 
 [action.tap_to_click_on]
-label = "Turn Tap to Click On"
+label = "Turn tap to click on"
 args = ["set", "tap-to-click", "on"]
-hotkey = false
 
 [action.tap_to_click_off]
-label = "Turn Tap to Click Off"
+label = "Turn tap to click off"
 args = ["set", "tap-to-click", "off"]
-hotkey = false
+
+[action.toggle_touchpad_natural_scroll]
+label = "Toggle touchpad natural scrolling"
+switch = { on = "touchpad_natural_scroll_on", off = "touchpad_natural_scroll_off", query = "touchpad", value = "natural_scroll" }
 
 [action.touchpad_natural_scroll_on]
-label = "Turn Touchpad Natural Scrolling On"
+label = "Turn touchpad natural scrolling on"
 args = ["set", "touchpad-natural-scroll", "on"]
-hotkey = false
 
 [action.touchpad_natural_scroll_off]
-label = "Turn Touchpad Natural Scrolling Off"
+label = "Turn touchpad natural scrolling off"
 args = ["set", "touchpad-natural-scroll", "off"]
-hotkey = false
 
 [action.set_touchpad_speed]
-label = "Set Touchpad Speed"
+label = "Set touchpad speed"
 args = ["set", "touchpad-speed"]
 hotkey = false
 
 [action.set_repeat_delay]
-label = "Set Key Repeat Delay"
+label = "Set key repeat delay"
 args = ["set", "repeat-delay"]
 hotkey = false
 
 [action.set_repeat_rate]
-label = "Set Key Repeat Rate"
+label = "Set key repeat rate"
 args = ["set", "repeat-rate"]
 hotkey = false
 

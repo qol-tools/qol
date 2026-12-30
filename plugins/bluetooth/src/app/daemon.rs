@@ -178,7 +178,7 @@ mod tests {
     fn every_manifest_action_reaches_the_daemon_parse() {
         let manifest =
             PluginManifest::load_and_validate("plugin.toml").expect("plugin.toml invalid");
-        for action in manifest.executable_actions() {
+        for action in manifest.plugin_actions() {
             assert!(parse_action(&action.id).is_ok(), "action={}", action.id);
         }
     }

@@ -25,31 +25,31 @@ title_bar = "os"
 command = "qol-shot"
 
 [action.record]
-label = "Start/Stop Recording"
+label = "Start/stop recording"
 args = ["record"]
 
 [action.screenshot]
-label = "Take Screenshot"
+label = "Take screenshot"
 args = ["screenshot"]
 
 [action.screenshot-monitor]
-label = "Screenshot Active Monitor"
+label = "Screenshot active monitor"
 args = ["screenshot-monitor"]
 
 [action.record-monitor]
-label = "Record Active Monitor"
+label = "Record active monitor"
 args = ["record-monitor"]
 
 [action.preview]
-label = "Preview Last Screenshot"
+label = "Preview last screenshot"
 args = ["preview"]
 
 [action.copy]
-label = "Copy Screenshot"
+label = "Copy screenshot"
 args = ["copy"]
 
 [action.copy-path]
-label = "Copy Screenshot Path"
+label = "Copy screenshot path"
 args = ["copy-path"]
 
 [action.settings]

@@ -847,6 +847,7 @@ mod shortcut_rules {
                     checked: false,
                     picture: None,
                     hotkey: true,
+                    switch: None,
                     peer: None,
                 },
             )]
@@ -1449,5 +1450,165 @@ mod launcher_rules {
                 None => assert!(result.is_ok(), "{result:?}"),
             }
         }
+    }
+}
+
+mod switch_rules {
+    use super::*;
+
+    fn lamp(switch: &str, extra: &str) -> String {
+        format!(
+            r#"
+            [plugin]
+            id = "test-plugin"
+            name = "P"
+            description = ""
+            version = "0.0.1"
+
+            [menu]
+            label = "P"
+            items = []
+
+            [runtime]
+            command = "lamp"
+
+            [action.lamp_on]
+            label = "Turn lamp on"
+
+            [action.lamp_off]
+            label = "Turn lamp off"
+
+            [action.settings]
+            label = "Settings"
+            kind = "settings"
+
+            [action.other_lamp]
+            label = "Toggle other lamp"
+            switch = {{ on = "lamp_on", off = "lamp_off" }}
+
+            [action.toggle_lamp]
+            label = "Toggle lamp"
+            switch = {{ {switch} }}
+            {extra}
+            "#
+        )
+    }
+
+    #[test]
+    fn a_switch_names_two_other_run_actions() {
+        for (switch, extra) in [
+            (r#"on = "lamp_on", off = "lamp_off""#, ""),
+            (r#"on = "lamp_on", off = "lamp_off""#, r#"args = ["flip"]"#),
+            (
+                r#"on = "lamp_on", off = "lamp_off", query = "status", value = "lit""#,
+                "",
+            ),
+        ] {
+            let result = validate_toml(&lamp(switch, extra));
+            assert!(result.is_ok(), "{switch} {extra}: {result:?}");
+        }
+    }
+
+    #[test]
+    fn the_plugin_never_receives_a_switch_the_tray_flips() {
+        let sides = r#"on = "lamp_on", off = "lamp_off""#;
+        for (switch, received) in [
+            (sides.to_owned(), true),
+            (
+                format!(r#"{sides}, query = "status", value = "lit""#),
+                false,
+            ),
+        ] {
+            let manifest = manifest_from_toml(&lamp(&switch, ""));
+
+            let sent = manifest.plugin_actions();
+
+            assert_eq!(
+                sent.iter().any(|action| action.id == "toggle_lamp"),
+                received
+            );
+            assert!(sent.iter().any(|action| action.id == "lamp_on"));
+            assert!(manifest.executable_action_ids().contains("toggle_lamp"));
+        }
+    }
+
+    #[test]
+    fn a_switch_that_cannot_flip_is_refused() {
+        let sides = r#"on = "lamp_on", off = "lamp_off""#;
+        let cases = [
+            (sides.to_owned(), "continuous = true", "when it runs once"),
+            (format!(r#"{sides}, query = "status""#), "", "or neither"),
+            (format!(r#"{sides}, value = "lit""#), "", "or neither"),
+            (
+                format!(r#"{sides}, query = "status", value = "lit""#),
+                r#"args = ["flip"]"#,
+                "cannot set args",
+            ),
+            (
+                r#"on = "lamp_on", off = "lamp_on""#.to_owned(),
+                "",
+                "two other actions",
+            ),
+            (
+                r#"on = "lamp_on", off = "toggle_lamp""#.to_owned(),
+                "",
+                "two other actions",
+            ),
+            (
+                r#"on = "lamp_on", off = "missing""#.to_owned(),
+                "",
+                "not a run action",
+            ),
+            (
+                r#"on = "lamp_on", off = "settings""#.to_owned(),
+                "",
+                "not a run action",
+            ),
+            (
+                r#"on = "lamp_on", off = "other_lamp""#.to_owned(),
+                "",
+                "not a run action",
+            ),
+        ];
+        for (switch, extra, expected) in cases {
+            let error = validate_toml(&lamp(&switch, extra)).unwrap_err();
+            assert!(
+                error.to_string().contains(expected),
+                "{switch} {extra}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_other_side_is_read_from_the_named_value() {
+        let switch = SwitchDeclaration {
+            on: "lamp_on".into(),
+            off: "lamp_off".into(),
+            query: Some("status".into()),
+            value: Some("lamp.lit".into()),
+        };
+        let cases = [
+            (
+                serde_json::json!({ "lamp": { "lit": true } }),
+                Some("lamp_off"),
+            ),
+            (
+                serde_json::json!({ "lamp": { "lit": false } }),
+                Some("lamp_on"),
+            ),
+            (serde_json::json!({ "lamp": { "lit": null } }), None),
+            (serde_json::json!({ "lamp": { "lit": "yes" } }), None),
+            (serde_json::json!({ "lit": true }), None),
+            (serde_json::Value::Null, None),
+        ];
+        for (answer, expected) in cases {
+            assert_eq!(switch.other_side(&answer), expected, "{answer}");
+        }
+        let own = SwitchDeclaration {
+            query: None,
+            value: None,
+            ..switch
+        };
+        assert_eq!(own.other_side(&serde_json::json!({ "lit": true })), None);
     }
 }

@@ -2,6 +2,7 @@ pub(crate) mod remote;
 use super::manager::SharedPluginManager;
 use crate::plugins::action_transport::DaemonActionDispatch;
 use crate::plugins::daemon_health::{probe_daemon_readiness_with_timeout, DaemonReadiness};
+use crate::plugins::manifest::SwitchDeclaration;
 use crate::plugins::PluginId;
 use qol_runtime::protocol::ReadinessPhase;
 use std::fmt::{Display, Formatter};
@@ -219,6 +220,8 @@ pub fn try_execute_action_with_input_result(
             };
         }
     }
+    let switched = switched_action(plugin_manager, plugin_id, action_id)?;
+    let action_id = switched.as_deref().unwrap_or(action_id);
     let resolved = resolve_plugin_action(plugin_manager, plugin_id, action_id)?;
     if resolved.hosted_settings {
         match crate::settings_surface::request(plugin_id) {
@@ -250,6 +253,40 @@ pub fn try_execute_action_with_input_result(
     ensure_daemon_ready_for_action(plugin_manager, &resolved)?;
     let tracker = process_tracker(plugin_manager);
     execution::execute_resolved_action(&tracker, &resolved, &input)
+}
+
+fn switched_action(
+    plugin_manager: &SharedPluginManager,
+    plugin_id: &str,
+    action_id: &str,
+) -> Result<Option<String>, ActionExecutionError> {
+    let Some(switch) = declared_switch(plugin_manager, plugin_id, action_id) else {
+        return Ok(None);
+    };
+    let Some((query, _)) = switch.state() else {
+        return Ok(None);
+    };
+    let answer = dispatch_query(plugin_manager, plugin_id, query)?;
+    let side = switch.other_side(&answer).ok_or_else(|| {
+        ActionExecutionError::ActionRejected(format!(
+            "{plugin_id} did not say whether {action_id} is on or off"
+        ))
+    })?;
+    qol_runtime::probe!(
+        "SWITCH_FLIP",
+        "plugin={plugin_id} action={action_id} runs={side}"
+    );
+    Ok(Some(side.to_string()))
+}
+
+fn declared_switch(
+    plugin_manager: &SharedPluginManager,
+    plugin_id: &str,
+    action_id: &str,
+) -> Option<SwitchDeclaration> {
+    let plugins = plugin_manager.lock();
+    let plugin = plugins.get(plugin_id)?;
+    plugin.manifest.actions.get(action_id)?.switch.clone()
 }
 
 fn process_tracker(plugin_manager: &SharedPluginManager) -> Arc<ProcessTracker> {

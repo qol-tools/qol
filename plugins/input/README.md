@@ -48,8 +48,8 @@ A setting this computer cannot change reads unavailable, and its row says why in
 
 ## Hotkeys
 
-- Toggle Touchpad turns the touchpad off when it is on, and on when it is off.
-- Turn Touchpad On and Turn Touchpad Off set it either way.
+- Toggle touchpad turns the touchpad off when it is on, and on when it is off.
+- Turn touchpad on and Turn touchpad off set it either way.
 
 ## License
 

@@ -23,7 +23,7 @@ label = "Open Launcher"
 args = ["--show"]
 
 [action.flow]
-label = "Open a Flow"
+label = "Open a flow"
 args = ["--flow"]
 hotkey = false
 

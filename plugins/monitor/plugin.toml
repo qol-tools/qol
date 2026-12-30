@@ -22,53 +22,58 @@ notify_on_change = "core"
 command = "qol-monitor"
 
 [action.brightness-up]
-label = "Brightness Up"
+label = "Brightness up"
 args = ["up"]
 continuous = true
 
 [action.brightness-down]
-label = "Brightness Down"
+label = "Brightness down"
 args = ["down"]
 continuous = true
 
 [action.set_brightness]
-label = "Set Brightness"
+label = "Set brightness"
 args = ["set_brightness"]
+hotkey = false
 
 [action.set_mode]
-label = "Set Display Mode"
+label = "Set display mode"
 args = ["set-mode"]
+hotkey = false
 
 [action.set_primary]
-label = "Set Primary Display"
+label = "Set primary display"
 args = ["primary"]
+hotkey = false
 
 [action.arrange]
-label = "Arrange Displays"
+label = "Arrange displays"
 args = ["arrange"]
+hotkey = false
 
 [action.apply_layout]
-label = "Apply Display Positions"
+label = "Apply display positions"
 args = ["apply-layout"]
 
 [action.apply]
-label = "Apply Preferred Brightness"
+label = "Apply preferred brightness"
 args = ["apply"]
 
 [action.reload]
-label = "Reload Display Settings"
+label = "Reload display settings"
 args = ["reload"]
 
 [action.night_toggle]
-label = "Toggle Night Mode"
+label = "Toggle night mode"
 args = ["night_toggle"]
+switch = { on = "night_on", off = "night_off" }
 
 [action.night_on]
-label = "Turn Night Mode On"
+label = "Turn night mode on"
 args = ["night_on"]
 
 [action.night_off]
-label = "Turn Night Mode Off"
+label = "Turn night mode off"
 args = ["night_off"]
 
 [action.settings]
