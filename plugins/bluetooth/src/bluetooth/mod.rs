@@ -303,6 +303,7 @@ impl DiscoveryState {
 }
 
 pub(crate) const RECONNECT_ATTEMPT: &str = "reconnect the Bluetooth devices";
+pub(crate) const SEARCH_ATTEMPT: &str = "search for Bluetooth devices";
 
 pub(crate) fn power_attempt(powered: bool) -> &'static str {
     if powered {

@@ -36,7 +36,7 @@ use crate::bluetooth::{
     search_status_payload, supports_audio_sink, AdapterHealth, BackendCapabilities, DaemonAction,
     DaemonHooks, DaemonReply, DeviceActionState, DeviceInfo, DeviceIntent, DeviceOption,
     DiscoveryState, Pairing, ReconnectFailure, ReconnectReport, ReconnectSelection,
-    RECONNECT_ATTEMPT,
+    RECONNECT_ATTEMPT, SEARCH_ATTEMPT,
 };
 use crate::config::ReconnectConfig;
 use crate::hostfix::{problems_payload, BluetoothHostFixes};
@@ -1520,6 +1520,7 @@ async fn wait_without_adapter(
                     }
                     DaemonCommand::StartSearch => {
                         reset_discovery_state("adapter_unavailable");
+                        tell_missing_adapter(SEARCH_ATTEMPT);
                         qol_runtime::probe!(
                             "BLUETOOTH_SEARCH",
                             "outcome=failed stage=adapter_unavailable"
@@ -1535,13 +1536,11 @@ async fn wait_without_adapter(
 fn fail_command_without_adapter(command: DaemonCommand) {
     let Some((address, label, action)) = unavailable_device_command(&command) else {
         match command {
-            DaemonCommand::SetAdapterPower(_)
-            | DaemonCommand::ReconnectManaged
-            | DaemonCommand::ReconnectTrusted => {
-                qol_runtime::probe!(
-                    "BLUETOOTH_ACTION",
-                    "outcome=failed reason=adapter_unavailable"
-                );
+            DaemonCommand::SetAdapterPower(powered) => {
+                tell_missing_adapter(power_attempt(powered));
+            }
+            DaemonCommand::ReconnectManaged | DaemonCommand::ReconnectTrusted => {
+                tell_missing_adapter(RECONNECT_ATTEMPT);
             }
             _ => {}
         }
@@ -1553,6 +1552,14 @@ fn fail_command_without_adapter(command: DaemonCommand) {
         "BLUETOOTH_DEVICE_ACTION",
         "action={action} device={} outcome=failed reason=adapter_unavailable",
         redacted(address)
+    );
+}
+
+fn tell_missing_adapter(attempt: &str) {
+    send_failure(&could_not(attempt).because("No Bluetooth adapter was found"));
+    qol_runtime::probe!(
+        "BLUETOOTH_ACTION",
+        "outcome=failed reason=adapter_unavailable"
     );
 }
 
@@ -1674,7 +1681,7 @@ async fn daemon_loop(
                         continue;
                     }
                     if let Err(error) = result {
-                        send_failure(&could_not("search for Bluetooth devices").caused_by(&error));
+                        send_failure(&could_not(SEARCH_ATTEMPT).caused_by(&error));
                         mark_search_stopped();
                         qol_runtime::probe!("BLUETOOTH_SEARCH", "outcome=failed stage=start");
                     }

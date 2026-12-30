@@ -15,7 +15,7 @@ use crate::bluetooth::{
     retry::{RetryPolicy, RetryState},
     search_status_payload, AdapterHealth, AdapterInfo, DaemonAction, DaemonHooks, DaemonReply,
     DeviceActionState, DeviceInfo, DeviceIntent, DeviceOption, DiscoveryState, ReconnectFailure,
-    ReconnectReport, ReconnectSelection, RECONNECT_ATTEMPT,
+    ReconnectReport, ReconnectSelection, RECONNECT_ATTEMPT, SEARCH_ATTEMPT,
 };
 use crate::config::ReconnectConfig;
 use crate::hostfix::{problems_payload, BluetoothHostFixes};
@@ -467,8 +467,9 @@ fn handle_daemon_command<S: PairedStack>(
             Ok(())
         }),
         DaemonCommand::StartSearch => {
-            if S::search_devices(config).is_err() {
+            if let Err(error) = S::search_devices(config) {
                 reset_discovery_state();
+                send_failure(&could_not(SEARCH_ATTEMPT).caused_by(&error));
             }
         }
         DaemonCommand::StopSearch => mark_search_stopped(),
