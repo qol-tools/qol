@@ -49,6 +49,7 @@ fn action(label: &str, peer: Option<PeerExposure>) -> ActionDeclaration {
         checked: false,
         picture: None,
         hotkey: true,
+        switch: None,
         peer,
     }
 }

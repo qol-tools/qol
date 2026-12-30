@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::hotkeys::{HotkeyBinding, HotkeyConfig};
+use crate::plugins::manifest::SwitchDeclaration;
 use crate::shortcuts::model::{Shortcut, ShortcutsConfig};
 
 pub(in super::super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -30,6 +31,8 @@ pub(super) struct ActionOption {
     pub(super) picture: Option<String>,
     #[serde(default = "default_true")]
     pub(super) hotkey: bool,
+    #[serde(default)]
+    pub(super) switch: Option<SwitchDeclaration>,
 }
 
 fn default_true() -> bool {

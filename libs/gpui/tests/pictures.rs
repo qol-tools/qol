@@ -387,6 +387,7 @@ fn sample_spec(name: &str) -> String {
         "terminal-session" => "terminal-session:claude".to_owned(),
         "local-engine" => "local-engine:onnx".to_owned(),
         "display-mode" => "display-mode:2560x1440".to_owned(),
+        "switch" => "switch:toggle".to_owned(),
         other => other.to_owned(),
     }
 }

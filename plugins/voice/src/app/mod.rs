@@ -68,6 +68,8 @@ fn handle_request(runtime: &mut SessionManager, request: &DaemonRequest) -> Read
         "terminal_targets" => runtime.terminal_targets().and_then(to_value),
         "set_activation" => set_activation(runtime, &request.input),
         "toggle_activation" => toggle_activation(runtime),
+        "voice_on" => apply_activation(runtime, crate::config::load(), true),
+        "voice_off" => apply_activation(runtime, crate::config::load(), false),
         "select_terminal_target" => select_terminal_target(runtime, &request.input),
         "request_assistant_turn" => request_assistant_turn(runtime, &request.input),
         _ => return ReadResult::Fallback,

@@ -27,6 +27,10 @@ args = ["reconnect"]
 label = "Reconnect paired and trusted devices"
 args = ["reconnect_trusted"]
 
+[action.toggle_adapter]
+label = "Toggle Bluetooth adapter"
+switch = { on = "enable_adapter", off = "disable_adapter", query = "adapter_status", value = "powered" }
+
 [action.enable_adapter]
 label = "Turn Bluetooth adapter on"
 args = ["enable_adapter"]

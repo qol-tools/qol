@@ -7,6 +7,7 @@ use super::restart::RestartPort;
 use crate::daemon::Daemon;
 #[cfg(feature = "dev")]
 use crate::dev::state::DiscoveredPluginInfo;
+use crate::plugins::manifest::SwitchDeclaration;
 use crate::plugins::{ActionType, PluginId, PluginLoader, SharedPluginManager};
 use axum::extract::FromRef;
 use qol_sync::{Mutex, RwLock};
@@ -201,6 +202,8 @@ pub(super) struct PluginAction {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) picture: Option<String>,
     pub(super) hotkey: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) switch: Option<SwitchDeclaration>,
 }
 
 #[derive(Clone, Serialize)]

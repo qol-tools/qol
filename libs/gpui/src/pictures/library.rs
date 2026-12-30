@@ -69,6 +69,7 @@ pub(crate) fn markup_for(spec: &str, context: &PictureContext) -> Option<String>
         "mouse" => mouse(),
         "trackpad" => trackpad(),
         "keyboard" => keyboard(),
+        "switch" => switch(argument)?,
         _ => return None,
     };
     Some(picture)
@@ -109,6 +110,33 @@ fn sticky() -> String {
 
 fn cycle_once() -> String {
     svg::svg(&(svg::hop_right() + &svg::strip(1, 28.0)))
+}
+
+fn switch(argument: &str) -> Option<String> {
+    let (top, left, right) = match argument {
+        "on" => (17.0, None, Some(FILL)),
+        "off" => (17.0, Some(SOFT), None),
+        "toggle" => (26.0, Some(SOFT), Some(FILL)),
+        _ => return None,
+    };
+    let middle = top + 13.0;
+    let mut out = String::new();
+    if argument != "off" {
+        out.push_str(&svg::wash(24.0, top, 48.0, 26.0, 13.0, 0.22));
+    }
+    out.push_str(&svg::rect(24.0, top, 48.0, 26.0, 13.0, ""));
+    if let Some(look) = left {
+        out.push_str(&svg::circle(37.0, middle, 8.5, look));
+    }
+    if let Some(look) = right {
+        out.push_str(&svg::circle(59.0, middle, 8.5, look));
+    }
+    if argument == "toggle" {
+        out.push_str(&svg::path("M36 17 Q48 5 60 17", ""));
+        out.push_str(&svg::path("M41 17 L36 17 L36 12", ""));
+        out.push_str(&svg::path("M55 17 L60 17 L60 12", ""));
+    }
+    Some(svg::svg(&out))
 }
 
 fn show_only() -> String {

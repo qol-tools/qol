@@ -442,6 +442,7 @@ agent_tool = true
                 checked: false,
                 picture: None,
                 hotkey: true,
+                switch: None,
                 peer: None,
             },
         );

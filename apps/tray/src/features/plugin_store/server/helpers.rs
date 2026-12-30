@@ -177,6 +177,7 @@ pub(super) fn extract_actions(manifest: &PluginManifest) -> Vec<PluginAction> {
             kind: action.kind,
             picture: action.picture,
             hotkey: action.hotkey,
+            switch: action.switch,
         })
         .collect()
 }

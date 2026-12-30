@@ -70,6 +70,10 @@ label = "Mute status"
 args = ["mute-status"]
 hotkey = false
 
+[action.toggle_output_mute]
+label = "Toggle output mute"
+switch = { on = "mute_output", off = "unmute_output", query = "mute_status", value = "output" }
+
 [action.mute_output]
 label = "Mute output"
 args = ["mute", "output"]
@@ -77,6 +81,10 @@ args = ["mute", "output"]
 [action.unmute_output]
 label = "Unmute output"
 args = ["unmute", "output"]
+
+[action.toggle_microphone_mute]
+label = "Toggle microphone mute"
+switch = { on = "mute_input", off = "unmute_input", query = "mute_status", value = "input" }
 
 [action.mute_input]
 label = "Mute microphone"

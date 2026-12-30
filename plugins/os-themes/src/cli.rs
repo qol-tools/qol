@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use qol_headless::{Command, CommandResult, DoctorCheck, HeadlessApp};
 
+use crate::theme::ColorScheme;
 use crate::PLUGIN_ID;
 
 pub(crate) fn exit_code(args: impl IntoIterator<Item = String>) -> ExitCode {
@@ -44,6 +45,18 @@ where
             Arc::clone(&action),
         ))
         .command(action_command(
+            "dark_theme_on",
+            "Switch the desktop to its dark theme.",
+            "No stdout on success; the applied theme is written to stderr.",
+            Arc::clone(&action),
+        ))
+        .command(action_command(
+            "dark_theme_off",
+            "Switch the desktop to its light theme.",
+            "No stdout on success; the applied theme is written to stderr.",
+            Arc::clone(&action),
+        ))
+        .command(action_command(
             "settings",
             "Open the OS Themes settings surface.",
             "No stdout on success; launch failures are written to stderr.",
@@ -81,15 +94,17 @@ fn run_daemon() -> CommandResult {
 
 fn run_action(action: &str) -> CommandResult {
     match action {
-        "toggle_theme" => toggle_theme(),
+        "toggle_theme" => theme_result(crate::app::toggle_theme()),
+        "dark_theme_on" => theme_result(crate::app::set_theme(ColorScheme::Dark)),
+        "dark_theme_off" => theme_result(crate::app::set_theme(ColorScheme::Light)),
         "settings" => result_for(crate::app::open_settings()),
         "kill" => result_for(crate::app::kill()),
         action => CommandResult::runtime_error(format!("Unknown action: {action}")),
     }
 }
 
-fn toggle_theme() -> CommandResult {
-    match crate::app::toggle_theme() {
+fn theme_result(result: anyhow::Result<ColorScheme>) -> CommandResult {
+    match result {
         Ok(scheme) => CommandResult::new(
             "",
             format!("[os-themes] applied {scheme:?} theme\n"),
@@ -166,7 +181,13 @@ mod tests {
                 .is_empty());
         }
 
-        for action in ["toggle_theme", "settings", "kill"] {
+        for action in [
+            "toggle_theme",
+            "dark_theme_on",
+            "dark_theme_off",
+            "settings",
+            "kill",
+        ] {
             let calls = Arc::new(OperationCalls::default());
             let execution = sentinel_app(Arc::clone(&calls))
                 .execute([action.to_string(), "legacy-tail".to_string()]);
@@ -192,6 +213,8 @@ mod tests {
             ("run", (ActionType::Run, vec!["run"])),
             ("settings", (ActionType::Settings, vec!["settings"])),
             ("toggle_theme", (ActionType::Run, vec!["toggle_theme"])),
+            ("dark_theme_on", (ActionType::Run, vec!["dark_theme_on"])),
+            ("dark_theme_off", (ActionType::Run, vec!["dark_theme_off"])),
         ]);
 
         assert_eq!(manifest.actions.len(), expected.len());
@@ -219,7 +242,15 @@ mod tests {
 
     #[test]
     fn contextual_help_works_in_both_positions() {
-        for command in ["run", "toggle_theme", "settings", "kill", "doctor"] {
+        for command in [
+            "run",
+            "toggle_theme",
+            "dark_theme_on",
+            "dark_theme_off",
+            "settings",
+            "kill",
+            "doctor",
+        ] {
             let first = app().execute(["help".to_string(), command.to_string()]);
             let final_token = app().execute([command.to_string(), "help".to_string()]);
 

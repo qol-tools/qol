@@ -39,6 +39,15 @@ args = ["session", "stop"]
 [action.toggle_activation]
 label = "Toggle voice"
 args = ["session", "toggle"]
+switch = { on = "voice_on", off = "voice_off" }
+
+[action.voice_on]
+label = "Turn voice on"
+args = ["session", "activate", "on"]
+
+[action.voice_off]
+label = "Turn voice off"
+args = ["session", "activate", "off"]
 
 [action.settings]
 label = "Settings"

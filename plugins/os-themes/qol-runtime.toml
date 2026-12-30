@@ -3,6 +3,12 @@ schema_version = 1
 [action.toggle_theme]
 description = "Switch the desktop between light and dark"
 
+[action.dark_theme_on]
+description = "Switch the desktop to dark"
+
+[action.dark_theme_off]
+description = "Switch the desktop to light"
+
 [query.theme_status]
 description = "Current desktop color scheme"
 poll_interval_ms = 2000

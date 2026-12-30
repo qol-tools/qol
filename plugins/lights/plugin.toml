@@ -23,6 +23,7 @@ command = "qol-lights"
 [action.toggle_main]
 label = "Toggle main light"
 args = ["toggle_main"]
+switch = { on = "on_main", off = "off_main" }
 
 [action.on_main]
 label = "Turn main light on"

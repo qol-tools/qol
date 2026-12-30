@@ -62,7 +62,8 @@ fn validate_catalog_action_membership(
         return Ok(());
     }
 
-    if plugin.manifest.executable_action_ids().contains(action_id) {
+    let actions = plugin.manifest.plugin_actions();
+    if actions.iter().any(|action| action.id == action_id) {
         return Ok(());
     }
 

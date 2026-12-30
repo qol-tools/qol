@@ -66,6 +66,7 @@ args = ["reload"]
 [action.night_toggle]
 label = "Toggle night mode"
 args = ["night_toggle"]
+switch = { on = "night_on", off = "night_off" }
 
 [action.night_on]
 label = "Turn night mode on"

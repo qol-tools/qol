@@ -57,6 +57,7 @@ pub const PICTURE_NAMES: &[&str] = &[
     "mouse",
     "trackpad",
     "keyboard",
+    "switch",
 ];
 
 const SWATCH_ARGUMENTS: [&str; 6] = ["amber", "green", "cyan", "magenta", "blue", "violet"];
@@ -87,6 +88,7 @@ pub fn is_picture_spec(spec: &str) -> bool {
         "terminal-session" => argument.is_some_and(|value| text_length(value, 1, 24)),
         "local-engine" => argument.is_some_and(|value| text_length(value, 1, 12)),
         "display-mode" => argument.is_some_and(display_mode_size),
+        "switch" => argument.is_some_and(|value| matches!(value, "toggle" | "on" | "off")),
         _ => argument.is_none(),
     }
 }
@@ -310,6 +312,16 @@ mod tests {
             "display-mode:2560x",
             "display-mode:ax1440",
         ] {
+            assert!(!is_picture_spec(spec), "{spec}");
+        }
+    }
+
+    #[test]
+    fn switch_specs_name_what_a_key_does() {
+        for spec in ["switch:toggle", "switch:on", "switch:off"] {
+            assert!(is_picture_spec(spec), "{spec}");
+        }
+        for spec in ["switch", "switch:", "switch:flip"] {
             assert!(!is_picture_spec(spec), "{spec}");
         }
     }
