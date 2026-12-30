@@ -122,7 +122,7 @@ impl RenderOnce for SettingsChoiceArt {
 
 fn lettered(art: &ChoiceArt) -> bool {
     let (ChoiceArt::Picture(spec) | ChoiceArt::Stack { front: spec, .. }) = art;
-    spec.starts_with("letters:")
+    super::tile::is_lettered(spec)
 }
 
 #[derive(IntoElement)]

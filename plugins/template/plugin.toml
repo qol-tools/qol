@@ -19,6 +19,7 @@ command = "qol-template"
 
 [action.run]
 label = "Run"
+picture = "run"
 args = ["run"]
 
 [action.settings]

@@ -153,6 +153,8 @@ pub struct FieldSpec {
     #[serde(default)]
     pub lookup_label: Option<String>,
     #[serde(default)]
+    pub lookup_picture: Option<String>,
+    #[serde(default)]
     pub add_label: Option<String>,
     #[serde(default)]
     pub reorder: Option<bool>,

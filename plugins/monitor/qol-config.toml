@@ -118,8 +118,8 @@ own = "Take over"
 detect = "Leave alone"
 
 [field.night_coordination.option_pictures]
-own = "letters:T"
-detect = "letters:Y"
+own = "night:take-over"
+detect = "night:leave-alone"
 
 [field.policy]
 type = "object_map"

@@ -22,6 +22,7 @@ command = "qol-lights"
 
 [action.toggle_main]
 label = "Toggle main light"
+picture = "light:toggle"
 args = ["toggle_main"]
 switch = { on = "on_main", off = "off_main" }
 
@@ -35,50 +36,62 @@ args = ["off_main"]
 
 [action.brighter_main]
 label = "Brighten main light"
+picture = "light:brighter"
 args = ["brighter_main"]
 
 [action.dimmer_main]
 label = "Dim main light"
+picture = "light:dimmer"
 args = ["dimmer_main"]
 
 [action.warmer_main]
 label = "Warm main light"
+picture = "light:warmer"
 args = ["warmer_main"]
 
 [action.cooler_main]
 label = "Cool main light"
+picture = "light:cooler"
 args = ["cooler_main"]
 
 [action.preset_1]
 label = "Preset 1"
+picture = "light-preset:1"
 args = ["preset_1"]
 
 [action.preset_2]
 label = "Preset 2"
+picture = "light-preset:2"
 args = ["preset_2"]
 
 [action.preset_3]
 label = "Preset 3"
+picture = "light-preset:3"
 args = ["preset_3"]
 
 [action.preset_4]
 label = "Preset 4"
+picture = "light-preset:4"
 args = ["preset_4"]
 
 [action.preset_5]
 label = "Preset 5"
+picture = "light-preset:5"
 args = ["preset_5"]
 
 [action.preset_6]
 label = "Preset 6"
+picture = "light-preset:6"
 args = ["preset_6"]
 
 [action.preset_7]
 label = "Preset 7"
+picture = "light-preset:7"
 args = ["preset_7"]
 
 [action.preset_8]
 label = "Preset 8"
+picture = "light-preset:8"
 args = ["preset_8"]
 
 [action.settings]
@@ -89,26 +102,32 @@ args = ["settings"]
 
 [action.pair]
 label = "Pair device"
+picture = "light:pair"
 args = ["pair"]
 
 [action.stop_pair]
 label = "Stop pairing"
+picture = "light:stop-pair"
 args = ["stop_pair"]
 
 [action.set_color_main]
 label = "Set main light color"
+picture = "light:color"
 args = ["set_color_main"]
 
 [action.set_brightness_main]
 label = "Set main light brightness"
+picture = "light:brightness"
 args = ["set_brightness_main"]
 
 [action.set_colortemp_main]
 label = "Set main light color temperature"
+picture = "light:temperature"
 args = ["set_colortemp_main"]
 
 [action.reload]
 label = "Reconnect"
+picture = "light:reconnect"
 args = ["reload"]
 
 [action.light_on]

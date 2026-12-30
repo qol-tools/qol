@@ -28,57 +28,70 @@ gpui = true
 
 [action.snap-left]
 label = "Snap left"
+picture = "window:left"
 args = ["snap-left"]
 
 [action.snap-right]
 label = "Snap right"
+picture = "window:right"
 args = ["snap-right"]
 
 [action.snap-bottom]
 label = "Snap bottom"
+picture = "window:bottom"
 args = ["snap-bottom"]
 
 [action.maximize]
 label = "Maximize"
+picture = "window:maximize"
 args = ["maximize"]
 
 [action.minimize]
 label = "Minimize"
+picture = "window:minimize"
 args = ["minimize"]
 
 [action.restore]
 label = "Restore"
+picture = "window:restore"
 args = ["restore"]
 
 [action.center]
 label = "Center"
+picture = "window:center"
 args = ["center"]
 
 [action.move-monitor-left]
 label = "Move to left display"
+picture = "window-move:left"
 args = ["move-monitor-left"]
 
 [action.move-monitor-right]
 label = "Move to right display"
+picture = "window-move:right"
 args = ["move-monitor-right"]
 
 [action.glide-left]
 label = "Glide left"
+picture = "window-glide:left"
 args = ["glide-left"]
 continuous = true
 
 [action.glide-right]
 label = "Glide right"
+picture = "window-glide:right"
 args = ["glide-right"]
 continuous = true
 
 [action.glide-up]
 label = "Glide up"
+picture = "window-glide:upward"
 args = ["glide-up"]
 continuous = true
 
 [action.glide-down]
 label = "Glide down"
+picture = "window-glide:downward"
 args = ["glide-down"]
 continuous = true
 

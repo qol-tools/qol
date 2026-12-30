@@ -13,6 +13,7 @@ command = "qol-session"
 
 [action.lock]
 label = "Lock screen"
+picture = "lock"
 args = ["lock"]
 
 [capabilities]

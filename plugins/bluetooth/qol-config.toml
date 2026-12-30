@@ -12,6 +12,7 @@ label = "Find devices"
 description = "Search for devices nearby and pair a new one."
 section = "bluetooth"
 query = "nearby_devices"
+lookup_picture = "bluetooth:device"
 row_label = "{name}"
 row_subtitle = "{detail}"
 items_label = "found devices"
@@ -82,6 +83,7 @@ section = "bluetooth"
 platforms = ["linux"]
 hide_when_empty = true
 query = "host_problems"
+lookup_picture = "system-settings"
 row_label = "{title}"
 row_subtitle = "{detail}"
 card_description = "Problems found with Bluetooth."
@@ -171,6 +173,7 @@ section = "saved_devices"
 hidden = true
 default = []
 query = "managed_device_options"
+lookup_picture = "bluetooth:device"
 
 [section.adapter]
 label = "Adapter"
@@ -186,6 +189,7 @@ platforms = ["linux"]
 default = ""
 query = "adapter_options"
 lookup_label = "adapters"
+lookup_picture = "adapter-chip"
 card_description = "The Bluetooth adapter qol uses."
 
 [field.power_on_adapter]

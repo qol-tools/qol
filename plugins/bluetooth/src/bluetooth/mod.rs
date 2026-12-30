@@ -502,7 +502,7 @@ pub fn managed_device_options(devices: &[DeviceInfo]) -> Vec<DeviceOption> {
         .map(|device| DeviceOption {
             value: device.address.clone(),
             label: format!("{} · {}", device.alias, device.address),
-            picture: None,
+            picture: find::device_picture(device).map(str::to_string),
         })
         .collect()
 }

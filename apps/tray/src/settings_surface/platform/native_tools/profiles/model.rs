@@ -9,8 +9,7 @@ use qol_runtime::no;
 use serde_json::Value as Json;
 
 use super::data::{
-    Backup, Conflict, GitHubConnect, Health, Profile, ProfileChoice, Review, Side, Snapshot,
-    SyncStatus,
+    Backup, Conflict, GitHubConnect, Health, ProfileChoice, Review, Side, Snapshot, SyncStatus,
 };
 
 const MAX_SHOWN_CHARS: usize = 40;
@@ -120,7 +119,7 @@ pub(super) enum Dot {
 pub(super) enum Value {
     None,
     Text(String, SettingsValueTone),
-    Choice { word: String, art: String },
+    Choice(String),
     Toggle(bool),
     Chip,
     Name,
@@ -227,19 +226,15 @@ pub(super) fn main_rows(page: &Page<'_>) -> Vec<Row> {
         "profile",
         "the settings this computer runs with",
     )];
-    let arts = letter_arts(&snapshot.profiles);
-    let active = snapshot.profiles.iter().position(|profile| profile.active);
-    let (word, art) = match active {
-        Some(index) => (snapshot.profiles[index].name.clone(), arts[index].clone()),
-        None => (String::new(), "letters:?".to_string()),
-    };
+    let active = snapshot.profiles.iter().find(|profile| profile.active);
+    let word = active.map_or_else(String::new, |profile| profile.name.clone());
     rows.push(
         Row::new(
             "Profile",
             page.note.unwrap_or_default(),
             Some(Action::OpenProfiles),
         )
-        .value(Value::Choice { word, art })
+        .value(Value::Choice(word))
         .opens(),
     );
     rows.push(Row::header("sync", "keep your profiles on every computer"));
@@ -299,7 +294,6 @@ pub(super) fn main_rows(page: &Page<'_>) -> Vec<Row> {
 
 pub(super) fn profile_rows(page: &Page<'_>) -> Vec<Row> {
     let profiles = &page.snapshot.profiles;
-    let arts = letter_arts(profiles);
     let choosing = page.snapshot.sync.github_connect == GitHubConnect::Choosing;
     let colophon = if choosing {
         "pick the one this computer runs with"
@@ -307,7 +301,7 @@ pub(super) fn profile_rows(page: &Page<'_>) -> Vec<Row> {
         "one set of settings each"
     };
     let mut rows = vec![Row::header("profiles", colophon)];
-    for (profile, art) in profiles.iter().zip(arts) {
+    for profile in profiles {
         let plugins = plugins_text(profile.plugins);
         let row = if profile.active && !choosing {
             Row::new(&profile.name, plugins, None)
@@ -320,14 +314,12 @@ pub(super) fn profile_rows(page: &Page<'_>) -> Vec<Row> {
             .verb(Word::USE_HERE)
             .when_selected()
         };
-        rows.push(row.value(Value::Choice {
-            word: if profile.active && !choosing {
-                "in use here".to_string()
-            } else {
-                String::new()
-            },
-            art,
-        }));
+        let word = if profile.active && !choosing {
+            "in use here"
+        } else {
+            ""
+        };
+        rows.push(row.value(Value::Choice(word.to_string())));
     }
     if choosing {
         return rows;
@@ -724,17 +716,6 @@ fn strip_scheme(url: &str) -> &str {
         .trim_start_matches("http://")
 }
 
-pub(super) fn letter_arts(profiles: &[Profile]) -> Vec<String> {
-    let names = profiles
-        .iter()
-        .map(|profile| profile.name.as_str())
-        .collect::<Vec<_>>();
-    qol_gpui::pictures::letters_for(&names)
-        .into_iter()
-        .map(|letters| format!("letters:{letters}"))
-        .collect()
-}
-
 fn plugins_text(count: usize) -> String {
     match count {
         0 => no("plugins set up").into(),
@@ -781,7 +762,7 @@ fn backup_kind(file_name: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::super::data::Incident;
+    use super::super::data::{Incident, Profile};
     use super::*;
     use qol_platform::Os;
     use serde_json::json;
@@ -1002,16 +983,10 @@ mod tests {
     }
 
     #[test]
-    fn the_profile_row_shows_the_profile_in_use_with_its_letter() {
+    fn the_profile_row_names_the_profile_in_use() {
         let snapshot = snapshot(true);
         let rows = main_rows(&page(&snapshot));
-        assert_eq!(
-            rows[1].value,
-            Value::Choice {
-                word: "default".to_string(),
-                art: "letters:D".to_string(),
-            }
-        );
+        assert_eq!(rows[1].value, Value::Choice("default".to_string()));
         assert!(rows[1].opens);
         assert_eq!(rows[1].action, Some(Action::OpenProfiles));
     }
@@ -1213,8 +1188,8 @@ mod tests {
             ["profiles", "default", "work", "New profile"]
         );
         assert_eq!(rows[1].detail, "11 plugins set up");
-        assert!(matches!(&rows[1].value, Value::Choice { word, .. } if word == "in use here"));
-        assert!(matches!(&rows[2].value, Value::Choice { word, .. } if word.is_empty()));
+        assert!(matches!(&rows[1].value, Value::Choice(word) if word == "in use here"));
+        assert!(matches!(&rows[2].value, Value::Choice(word) if word.is_empty()));
         assert_eq!(rows[1].action, None);
         assert_eq!(rows[2].detail, "1 plugin set up");
         assert_eq!(rows[2].action, Some(Action::Use("work".to_string())));

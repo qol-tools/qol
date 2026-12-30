@@ -26,30 +26,37 @@ command = "qol-shot"
 
 [action.record]
 label = "Start/stop recording"
+picture = "record:area"
 args = ["record"]
 
 [action.screenshot]
 label = "Take screenshot"
+picture = "screenshot:area"
 args = ["screenshot"]
 
 [action.screenshot-monitor]
 label = "Screenshot active monitor"
+picture = "screenshot:screen"
 args = ["screenshot-monitor"]
 
 [action.record-monitor]
 label = "Record active monitor"
+picture = "record:screen"
 args = ["record-monitor"]
 
 [action.preview]
 label = "Preview last screenshot"
+picture = "screenshot:preview"
 args = ["preview"]
 
 [action.copy]
 label = "Copy screenshot"
+picture = "copy-image"
 args = ["copy"]
 
 [action.copy-path]
 label = "Copy screenshot path"
+picture = "copy-path"
 args = ["copy-path"]
 
 [action.settings]

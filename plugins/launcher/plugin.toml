@@ -20,6 +20,7 @@ command = "qol-launcher"
 
 [action.open]
 label = "Open Launcher"
+picture = "search"
 args = ["--show"]
 
 [action.flow]

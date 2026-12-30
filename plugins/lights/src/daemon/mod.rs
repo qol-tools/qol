@@ -146,6 +146,7 @@ const DONGLE_QUERY: &str = "dongle";
 const LIGHT_OPTIONS_QUERY: &str = "light_options";
 const PING_ACTION: &str = "ping";
 const AUTOMATIC_LIGHT_LABEL: &str = "Automatic (one light only)";
+const AUTOMATIC_LIGHT_PICTURE: &str = "light:auto";
 const NO_COORDINATOR_MESSAGE: &str = "No light dongle found. Plug one in, then find it again.";
 
 fn handle_request(runtime: &mut DaemonRuntime, request: &DaemonRequest) -> ReadResult<()> {
@@ -369,6 +370,7 @@ fn light_options(runtime: &DaemonRuntime) -> DaemonOutcome {
     let mut options = vec![serde_json::json!({
         "value": "",
         "label": AUTOMATIC_LIGHT_LABEL,
+        "picture": AUTOMATIC_LIGHT_PICTURE,
     })];
     options.extend(
         light_rows(runtime)

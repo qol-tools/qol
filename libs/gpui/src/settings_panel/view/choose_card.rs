@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, KeyDownEvent};
 
 use super::super::components::{
-    settings_failure, settings_tile_rows, tile_arts, tile_layout, ChoiceArt, ChooseKey,
+    settings_failure, settings_tile_rows, tile_art, tile_arts, tile_layout, ChoiceArt, ChooseKey,
     ChooseMoment, SettingsGroupHeader, SettingsTile, TileArt,
 };
 use super::super::rows::{
@@ -57,7 +57,7 @@ pub(super) fn option_arts(options: &[SelectOption]) -> Vec<TileArt> {
 pub(super) fn option_art(options: &[SelectOption], index: usize) -> String {
     match option_arts(options).get(index) {
         Some(TileArt::Picture(spec)) => spec.clone(),
-        _ => "letters:?".to_string(),
+        _ => tile_art(""),
     }
 }
 

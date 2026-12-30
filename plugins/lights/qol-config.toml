@@ -12,6 +12,7 @@ label = "Find lights"
 description = "Search for new lights and pair them with your dongle."
 section = "lights"
 query = "find_lights"
+lookup_picture = "light:one"
 row_label = "{name}"
 row_subtitle = "{detail}"
 items_label = "paired lights"
@@ -198,6 +199,7 @@ hidden = true
 default = ""
 query = "light_options"
 lookup_label = "lights"
+lookup_picture = "light:one"
 card_description = "The light these controls drive."
 
 [field.live_color_hex]

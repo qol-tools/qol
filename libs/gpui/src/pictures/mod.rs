@@ -1,6 +1,8 @@
+mod actions;
 mod fitted;
 mod letters;
 mod library;
+mod parts;
 mod raster;
 mod svg;
 

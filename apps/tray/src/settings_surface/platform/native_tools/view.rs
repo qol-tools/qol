@@ -15,9 +15,10 @@ use qol_gpui::settings_panel::commit::words;
 use qol_gpui::settings_panel::components::{
     settings_busy_message, settings_description, settings_label, settings_label_group,
     settings_page, settings_tag, settings_tagged_label_group, settings_tile_rows,
-    settings_value_group, tile_arts, tile_layout, ChoiceArt, ChooseKey, ChooseMoment, QuestionKey,
-    RowGround, SettingsGroupHeader, SettingsKeyCombination, SettingsQuestion, SettingsRow,
-    SettingsTextField, SettingsTile, SettingsToggle, SettingsValueTone, SettingsWell, TileArt,
+    settings_value_group, tile_art, tile_arts, tile_layout, ChoiceArt, ChooseKey, ChooseMoment,
+    QuestionKey, RowGround, SettingsGroupHeader, SettingsKeyCombination, SettingsQuestion,
+    SettingsRow, SettingsTextField, SettingsTile, SettingsToggle, SettingsValueTone, SettingsWell,
+    TileArt,
 };
 use qol_gpui::settings_panel::number_slider::{CompactField, CompactSlider, SliderChange};
 use qol_gpui::settings_panel::{
@@ -1796,7 +1797,7 @@ impl NativeToolsView {
             SelectField::Plugin => self
                 .plugins
                 .iter()
-                .map(|plugin| (plugin.name.clone(), None))
+                .map(|plugin| (plugin.name.clone(), plugin.picture.clone()))
                 .collect(),
             SelectField::Action => self
                 .draft_actions()
@@ -2189,10 +2190,7 @@ fn chosen_art(arts: &[TileArt], position: Option<usize>, value: &str) -> String 
     if let Some(TileArt::Picture(spec)) = position.and_then(|at| arts.get(at)) {
         return spec.clone();
     }
-    match tile_arts(&[value], &[None]).pop() {
-        Some(TileArt::Picture(spec)) => spec,
-        _ => "letters:?".to_string(),
-    }
+    tile_art(value)
 }
 
 impl CustomSettingsBreadcrumbs for NativeToolsView {
@@ -2576,6 +2574,7 @@ mod breadcrumb_tests {
             uid: "plugin-a".to_string(),
             name: "Alt Tab".to_string(),
             loaded: true,
+            picture: Some("mark:alt-tab".to_string()),
             actions: vec![ActionOption {
                 id: "open".to_string(),
                 label: "Open Switcher".to_string(),
@@ -2890,7 +2889,7 @@ mod moment_tests {
 
 #[cfg(test)]
 mod choose_arts_tests {
-    use super::{choose_arts, chosen_art, tile_arts, ShortcutActionKind, TileArt};
+    use super::{choose_arts, chosen_art, tile_art, ShortcutActionKind, TileArt};
 
     #[test]
     fn choose_arts_keep_pictures_and_letter_the_rest() {
@@ -2927,10 +2926,7 @@ mod choose_arts_tests {
         let arts = choose_arts(&options);
         let second = chosen_art(&arts, Some(1), "No available plugin");
         assert_eq!(second, "open-url");
-        let letters = match tile_arts(&["No available plugin"], &[None]).pop() {
-            Some(TileArt::Picture(spec)) => spec,
-            _ => "letters:?".to_string(),
-        };
+        let letters = tile_art("No available plugin");
         let missing = chosen_art(&arts, None, "No available plugin");
         assert_eq!(missing, letters);
         let out_of_range = chosen_art(&arts, Some(5), "No available plugin");

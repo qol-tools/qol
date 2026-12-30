@@ -1,5 +1,5 @@
 use qol_config::contract::{
-    parse_spec_str, ConfigSpec, FieldDefault, FieldKind, FieldSpec, SectionSpec,
+    is_picture_spec, parse_spec_str, ConfigSpec, FieldDefault, FieldKind, FieldSpec, SectionSpec,
 };
 use qol_config::validation::validate_spec;
 use qol_platform::Os;
@@ -211,6 +211,31 @@ fn selects_declare_a_picture_for_every_option() {
 }
 
 #[test]
+fn every_action_picture_is_one_the_library_draws() {
+    for directory in plugin_directories(&repository_root()) {
+        let path = directory.join("plugin.toml");
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let manifest: toml::Value =
+            toml::from_str(&content).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let Some(actions) = manifest.get("action").and_then(toml::Value::as_table) else {
+            continue;
+        };
+        for (id, action) in actions {
+            let Some(picture) = action.get("picture").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            assert!(
+                is_picture_spec(picture),
+                "{}: action.{id} names an unknown picture {picture}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
 fn lookup_selects_carry_a_lookup_label() {
     for (path, spec) in configs() {
         for (id, field) in &spec.fields {
@@ -220,6 +245,11 @@ fn lookup_selects_carry_a_lookup_label() {
             assert!(
                 field.lookup_label.is_some(),
                 "{}: field.{id} looks up options without lookup_label",
+                path.display()
+            );
+            assert!(
+                field.lookup_picture.is_some(),
+                "{}: field.{id} looks up options without lookup_picture",
                 path.display()
             );
         }

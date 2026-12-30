@@ -202,8 +202,7 @@ fn for_accent_reads_the_violet_preview() {
 #[test]
 fn every_picture_name_renders() {
     let context = context();
-    for name in qol_config::contract::PICTURE_NAMES {
-        let spec = sample_spec(name);
+    for spec in sample_specs() {
         let rendered =
             image(&spec, SLATE.ink, 224, 140, &context).unwrap_or_else(|| panic!("image {spec}"));
         let bytes = rendered
@@ -216,8 +215,7 @@ fn every_picture_name_renders() {
 #[test]
 fn every_picture_name_fits_whole_in_both_tones() {
     let context = context();
-    for name in qol_config::contract::PICTURE_NAMES {
-        let spec = sample_spec(name);
+    for spec in sample_specs() {
         for tone in [Tone::Rest, Tone::Awake] {
             for scale in [1.0f32, 2.0] {
                 let rendered = fitted_image(&spec, SLATE.soft, tone, 56.0, 35.0, scale, &context)
@@ -228,6 +226,39 @@ fn every_picture_name_fits_whole_in_both_tones() {
                 assert!(bytes.chunks(4).any(|pixel| pixel[3] != 0), "{spec}");
             }
         }
+    }
+}
+
+#[test]
+fn no_two_pictures_draw_the_same() {
+    let context = context();
+    let mut drawn = std::collections::HashMap::new();
+    let mut twins = Vec::new();
+    for spec in sample_specs() {
+        let drawing = markup(&spec, &context).unwrap_or_else(|| panic!("markup {spec}"));
+        if let Some(twin) = drawn.insert(drawing, spec.clone()) {
+            twins.push((twin, spec));
+        }
+    }
+    let never_on_one_card = [("cycle-once".to_owned(), "next-window".to_owned())];
+    assert_eq!(twins, never_on_one_card);
+}
+
+#[test]
+fn a_plugin_mark_stays_clear_of_its_box_edges() {
+    let context = context();
+    for mark in qol_theme::Mark::ALL {
+        let spec = format!("mark:{}", mark.name());
+        let rendered =
+            image(&spec, SLATE.ink, 96, 60, &context).unwrap_or_else(|| panic!("image {spec}"));
+        let bytes = rendered
+            .as_bytes(0)
+            .unwrap_or_else(|| panic!("frame {spec}"));
+        let edge_inked = bytes.chunks(4).enumerate().any(|(index, pixel)| {
+            let column = index % 96;
+            pixel[3] != 0 && !(20..76).contains(&column)
+        });
+        assert!(!edge_inked, "{spec} spills out of its square");
     }
 }
 
@@ -372,6 +403,30 @@ fn the_chevron_draws_ink() {
         .as_bytes(0)
         .unwrap_or_else(|| panic!("frame chevron"));
     assert!(bytes.chunks(4).any(|pixel| pixel[3] != 0));
+}
+
+fn sample_specs() -> Vec<String> {
+    let names = qol_config::contract::PICTURE_NAMES
+        .iter()
+        .map(|name| sample_spec(name));
+    let families = qol_config::contract::PICTURE_FAMILIES
+        .iter()
+        .flat_map(|(family, choices)| {
+            choices
+                .iter()
+                .map(move |choice| format!("{family}:{choice}"))
+        });
+    let marks = qol_theme::Mark::ALL
+        .iter()
+        .map(|mark| format!("mark:{}", mark.name()));
+    let numbered = [
+        "numbered:2:mouse",
+        "numbered:3:mouse",
+        "numbered:99:light:one",
+    ]
+    .into_iter()
+    .map(str::to_owned);
+    names.chain(families).chain(marks).chain(numbered).collect()
 }
 
 fn sample_spec(name: &str) -> String {
