@@ -302,7 +302,7 @@ impl DiscoveryState {
     }
 }
 
-pub(crate) const RECONNECT_ATTEMPT: &str = "reconnect the Bluetooth devices";
+pub(crate) const RECONNECT_ATTEMPT: &str = "reconnect Bluetooth devices";
 pub(crate) const SEARCH_ATTEMPT: &str = "search for Bluetooth devices";
 
 pub(crate) fn power_attempt(powered: bool) -> &'static str {
@@ -559,7 +559,7 @@ mod tests {
         assert_eq!(
             told.as_deref(),
             Some(
-                "Could not reconnect the Bluetooth devices. No device answered. \
+                "Could not reconnect Bluetooth devices. No device answered. \
                  Check that they are on and nearby."
             )
         );
