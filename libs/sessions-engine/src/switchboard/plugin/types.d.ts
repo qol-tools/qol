@@ -28,6 +28,7 @@ export type Entry = {
   key?: string
   isDone?: boolean
   hasNewReply?: boolean
+  writes?: number
   task?: string
   doneWhen?: string
 }
