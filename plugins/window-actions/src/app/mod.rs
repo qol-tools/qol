@@ -101,9 +101,14 @@ impl Runtime {
                 let started = std::time::Instant::now();
                 let result = self.update_glide(direction, phase);
                 trace_glide(direction, phase, &trace, started.elapsed(), &result);
-                if let Err(error) = result {
-                    send_failure(&could_not("move the window").logged(error));
+                let Err(error) = result else {
+                    return true;
+                };
+                if phase != Phase::Start {
+                    log::debug!("the window still cannot move while its key is held: {error}");
+                    return true;
                 }
+                send_failure(&could_not("move the window").logged(error));
                 true
             }
             Command::Settings => {
