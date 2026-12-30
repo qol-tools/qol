@@ -310,6 +310,8 @@ const field = (block: string, tag: string): string | undefined =>
 
 const firstLine = (text: string): string => text.split('\n').find(line => line.trim() !== '')?.trim() ?? ''
 
+const isLeadAlone = (text: string, lead: string): boolean => lead !== '' && text.trim() === lead
+
 export const clip = (text: string, length: number): string => (text.length > length ? `${text.slice(0, Math.max(0, length - 1))}…` : text)
 
 export const withoutNotice = (report: string): string => report.replace(AUTHORED_NOTICE, '').trim()
@@ -875,14 +877,14 @@ export const withoutRepeatedLead = (said: Said[]): Said[] => {
       return [one]
     }
     const first = firstLine(one.text)
-    const isRepeat = first.endsWith('?') && first === lead
+    const isOnlyLead = isLeadAlone(one.text, lead)
+    const isAskedAgain = first.endsWith('?') && first === lead
     const wasUserSince = isUserSince
     lead = first
     isUserSince = false
-    if (!isRepeat) return [one]
-    const rest = one.text.slice(one.text.indexOf(first) + first.length).trim()
-    if (rest !== '') return [{ ...one, text: rest }]
-    return wasUserSince ? [one] : []
+    if (isOnlyLead) return wasUserSince ? [one] : []
+    if (!isAskedAgain) return [one]
+    return [{ ...one, text: one.text.slice(one.text.indexOf(first) + first.length).trim() }]
   })
 }
 
@@ -1795,9 +1797,8 @@ const openTurn = async ($: EngineInterface, agentId: string, turnId: string, isB
 }
 
 const answered = async ($: EngineInterface, agentId: string): Promise<void> => {
-  const entry = (await read($, board)).find(one => one.agentId === agentId)
-  if (entry === undefined || (entry.stated === undefined && !isStanding(entry) && entry.isParked !== true)) return
-  await change($, list => list.map(one => (one.agentId === agentId ? withoutAsk(one) : one)))
+  if (!(await read($, board)).some(one => one.agentId === agentId)) return
+  await change($, list => list.map(one => (one.agentId === agentId ? { ...withoutAsk(one), writes: (one.writes ?? 0) + 1 } : one)))
 }
 
 const statedOnTurn = (input: Record<string, unknown>): Stated | string => {
@@ -2939,9 +2940,10 @@ const carriedOf = (entry: Entry | undefined): Pick<Entry, 'task' | 'doneWhen' | 
   ...(entry?.doneWhen === undefined ? {} : { doneWhen: entry.doneWhen }),
 })
 
-const reportOf = (entry: Entry): Pick<Entry, 'kind' | 'headline' | 'report' | 'recommend' | 'ask' | 'test' | 'isAssumed'> => ({
+const reportOf = (entry: Entry): Pick<Entry, 'kind' | 'headline' | 'report' | 'recommend' | 'ask' | 'test' | 'isAssumed' | 'writes'> => ({
   headline: entry.headline,
   report: entry.report,
+  ...(entry.writes === undefined ? {} : { writes: entry.writes }),
   ...(entry.test === undefined ? {} : { test: entry.test }),
   ...(entry.kind === undefined ? {} : { kind: entry.kind }),
   ...(entry.recommend === undefined ? {} : { recommend: entry.recommend }),
@@ -3096,7 +3098,9 @@ const heldBack = new Map<string, string>()
 
 const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
   const kept = report.status === 'completed' ? heldBack.get(report.agentId) : undefined
-  const text = kept !== undefined && firstLine(kept) === firstLine(report.report) ? kept : report.report
+  const sent = kept !== undefined && firstLine(kept) === firstLine(report.report) ? kept : report.report
+  const isReply = report.status === 'completed' && report.filing === undefined
+  const writesRead = (await read($, board)).find(one => one.agentId === report.agentId)?.writes ?? 0
   const now = await $.clock.now()
   const isShown = viewedFork === report.agentId || (await read($, writingTo)) === report.agentId
   const isStillWorking = report.status === 'completed' && (await isMidTurn($, report.agentId))
@@ -3110,6 +3114,8 @@ const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
         filed = { ...entry, isStoppedByUser: true }
         return filed
       }
+      const text = isReply && writesRead === 0 && entry !== undefined && isLeadAlone(sent, firstLine(entry.report)) ? entry.report : sent
+      const writes = (entry?.writes ?? 0) - (isReply ? writesRead : 0)
       const isSame = entry !== undefined && entry.kind !== undefined && (entry.report === clip(text, REPORT_CHARS) || (entry.isDismissed && entry.report === clip(text, CLOSED_REPORT_CHARS)))
       isNew = !isSame
       const needs = sortOf(report, text, entry)
@@ -3128,6 +3134,7 @@ const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
         hasNewReply: isSame ? entry.hasNewReply === true : !isShown && report.status !== USER_STOP,
         ...(entry?.stated === undefined ? {} : { stated: entry.stated }),
         ...(test === undefined ? {} : { test }),
+        ...(writes > 0 ? { writes } : {}),
         ...(report.status === USER_STOP ? { isStoppedByUser: true } : {}),
         ...(entry?.isClosed === true ? { isClosed: true } : {}),
       }
