@@ -133,6 +133,7 @@ declare module 'claude-code' {
       pageShown: string
       pageCursor: string
       pageNoting: string
+      testNoting: string
       heldFails: HeldFail[]
       detailTick: number
       boardRev: number

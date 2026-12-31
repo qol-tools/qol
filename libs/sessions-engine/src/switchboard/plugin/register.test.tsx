@@ -414,6 +414,81 @@ test('a fork whose turn ends on a test by hand after its work merged reads idle 
   expect(sorted).toEqual([])
 })
 
+const testedFork = async ($: any, on: any, sent: any[], needs: object, answer: Answer = () => ({ isDelivered: true })) => {
+  const store = new Map<string, unknown>()
+  engine(on, sent, [], [], store, answer)
+  on('clock.after', () => ({ value: undefined }))
+  on('session.messages', () => ({ value: [] }))
+  on('agent.list', () => ({ value: [] }))
+  on('ui.focus', () => ({}))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'k1', 'keys-fork: test keys')
+  await $.turn.start({ turnId: 'k1-1', agentId: 'k1', text: fromUser('build it') })
+  await $.tool.call({ tool: NEEDS_TOOL, agentId: 'k1', ...needs } as any)
+  await deliver($, notification('k1', 'keys-fork: test keys', 'It is built.'))
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' keys-fork ', cursor: 11 })
+  await settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  return { ui, row: () => (store.get('board:switchboard-session') as any[]).find(one => one.agentId === 'k1') }
+}
+
+const PLAIN_TEST = { needs: 'test', ask: 'Open the page.' }
+const AWAITED_TEST = { needs: 'answer', ask: 'Does it work?', test: 'Open the page.' }
+
+test('p on a test nothing waits on clears its mark and sends nothing, and the next report does not bring it back', async ($, on) => {
+  const sent: any[] = []
+  const { ui, row } = await testedFork($, on, sent, PLAIN_TEST)
+  expect((await ui.find({ key: 'test-pass' }))?.props.hotkey).toBe('p')
+  expect((await ui.find({ key: 'test-fail' }))?.props.hotkey).toBe('f')
+  await ui.press({ key: 'test-pass' })
+  await settle()
+  expect(row().test).toBeUndefined()
+  expect(row().kind).toBe('note')
+  expect(await ui.find({ key: 'test-pass' })).toBeUndefined()
+  expect(sent).toEqual([])
+  await ui.unmount()
+  await deliver($, notification('k1', 'keys-fork: test keys', 'It is still built.'))
+  expect(row().test).toBeUndefined()
+})
+
+test('p on a test the fork waits on tells the fork it passed, and the fork no longer needs you', async ($, on) => {
+  const sent: any[] = []
+  const { ui, row } = await testedFork($, on, sent, AWAITED_TEST)
+  await ui.press({ key: 'test-pass' })
+  await settle()
+  expect(sent.map(one => [one.to, one.text])).toEqual([['k1', fromUser('Test passed: Open the page.')]])
+  expect(row().test).toBeUndefined()
+  expect(needYouCount([row()])).toBe(0)
+  await ui.unmount()
+})
+
+test('f on a test asks for a note, d drops it, and the sent note reaches the fork and clears the mark', async ($, on) => {
+  const sent: any[] = []
+  const { ui, row } = await testedFork($, on, sent, PLAIN_TEST)
+  await ui.press({ key: 'test-fail' })
+  expect(await ui.find({ key: 'note' })).toBeDefined()
+  expect(await ui.find({ key: 'test-pass' })).toBeUndefined()
+  await ui.press({ key: 'test-note-drop' })
+  expect(await ui.find({ key: 'note' })).toBeUndefined()
+  expect(row().test).toBe('Open the page.')
+  await ui.press({ key: 'test-fail' })
+  await ui.input({ key: 'note', text: 'the page is blank', kind: 'submit' })
+  await settle()
+  expect(sent.map(one => [one.to, one.text])).toEqual([['k1', fromUser('Test failed: Open the page.\n\nthe page is blank')]])
+  expect(row().test).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a failed test whose note cannot be delivered keeps its mark', async ($, on) => {
+  const { ui, row } = await testedFork($, on, [], PLAIN_TEST, () => ({ isDelivered: false, reason: 'busy' }))
+  await ui.press({ key: 'test-fail' })
+  await ui.input({ key: 'note', text: 'the page is blank', kind: 'submit' })
+  await settle()
+  expect(row().test).toBe('Open the page.')
+  await ui.unmount()
+})
+
 test('a turn that ends with nothing stated needs you for a fork the switchboard started and never for a sub-fork, and a failed fork needs you', async ($, on) => {
   const store = new Map<string, unknown>()
   engine(on, [], [], [], store)
@@ -5982,6 +6057,30 @@ test('a fork with a reply you have not read comes after the forks that need you,
   expect(needYouCount(rows)).toBe(1)
   expect(tabHint([read, { ...own, hasNewReply: false }] as any[], 'own-fork')).toBe('nobody else is waiting · esc for the switchboard')
   expect(tabHint([read, own] as any[], '')).toBe('tab to own-fork · 1 waiting')
+})
+
+test('a resting fork with a test open comes last in the inbox, from its own test or its board page, and a parked, working, closed or sub-fork one stays out', () => {
+  const asks = inboxRow('asks', 9)
+  const own = inboxRow('own', 1, { kind: 'test', test: 'Press p.' })
+  const paged = inboxRow('paged', 2, { kind: 'note' })
+  const parked = inboxRow('parked', 3, { kind: 'test', test: 'Press p.', isParked: true })
+  const busy = inboxRow('busy', 4, { kind: 'test', test: 'Press p.', isWorking: true })
+  const closed = inboxRow('closed', 5, { kind: 'test', test: 'Press p.', isDone: true })
+  const sub = inboxRow('sub', 6, { kind: 'test', test: 'Press p.', launcher: 'own' })
+  const rows = [own, paged, parked, busy, closed, sub, asks] as any[]
+  const testing = new Set(['paged-fork', 'parked-fork'])
+  const cases: [string, string, string][] = [
+    ['', 'asks-fork', 'tab to asks-fork · 1 waiting · 2 to test'],
+    ['asks-fork', 'own-fork', 'tab to own-fork · 2 to test'],
+    ['own-fork', 'paged-fork', 'tab to paged-fork · 1 waiting · 1 to test'],
+    ['paged-fork', 'asks-fork', 'tab to asks-fork · 1 waiting · 1 to test'],
+  ]
+  for (const [here, next, hint] of cases) {
+    expect(tabHint(rows, here, testing)).toBe(hint)
+    expect(tabbedKey(hint)).toBe(next)
+  }
+  expect(needYouCount(rows)).toBe(1)
+  expect(tabHint([own] as any[], 'own-fork')).toBe('nobody else is waiting · esc for the switchboard')
 })
 
 test('a stopped fork counted as needing you is in the inbox too', () => {

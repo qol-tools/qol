@@ -278,6 +278,7 @@ const openPullsShown = atom({ plugin: 'qol-switchboard', key: 'openPullsShown' }
 const pages = atom({ plugin: 'qol-switchboard', key: 'pages' } as const, [] as LivePage[])
 const pageCursor = atom({ plugin: 'qol-switchboard', key: 'pageCursor' } as const, '')
 const pageNoting = atom({ plugin: 'qol-switchboard', key: 'pageNoting' } as const, '')
+const testNoting = atom({ plugin: 'qol-switchboard', key: 'testNoting' } as const, '')
 const heldFails = atom({ plugin: 'qol-switchboard', key: 'heldFails' } as const, [] as HeldFail[])
 
 type Filing = { kind: Kind; headline: string; recommend?: string }
@@ -1307,9 +1308,12 @@ const queueMarks = ($: EngineInterface, list?: Entry[]): void => {
   marksQueue = marksQueue.then(async () => writeMarks($, list ?? (await boardNow($)))).catch(() => {})
 }
 
+const pagesToTest = async ($: EngineInterface, list: Entry[]): Promise<Set<string>> =>
+  new Set(livePagesOf(list, await read($, pages)).filter(live => pageCount(live).left > 0).map(live => live.page.owner))
+
 const tabOffer = async ($: EngineInterface): Promise<string | undefined> => {
   const list = await boardNow($)
-  if (await isBoardShown($)) return tabHint(list, await read($, current))
+  if (await isBoardShown($)) return tabHint(list, await read($, current), await pagesToTest($, list))
   const first = reachable(list)[0]
   return first === undefined ? undefined : ` ${keyOf(first)} `
 }
@@ -1326,7 +1330,7 @@ const tabTo = async ($: EngineInterface, key: string): Promise<void> => {
   if (entry === undefined) return offerTab($)
   await setCurrent($, entry)
   await writeToSoon($, entry)
-  const next = nextWaiting(list, key)
+  const next = nextWaiting(list, key, await pagesToTest($, list))
   if (next !== undefined) warmSaid($, next.agentId)
 }
 
@@ -2000,29 +2004,39 @@ export const reachable = (list: Entry[]): Entry[] => {
   })
 }
 
-const waitingRows = (list: Entry[]): Entry[] => {
+const NO_PAGES: ReadonlySet<string> = new Set()
+
+const waitingRows = (list: Entry[], testing: ReadonlySet<string>): { waiting: Entry[]; tests: Entry[] } => {
   const stopped = stoppedFamilies(list)
   const rows = reachable(list)
   const isAsking = (entry: Entry) => needsYou(list, entry) || stopped.includes(entry)
-  const isToRead = (entry: Entry) => !entry.isWorking && parentOf(list, entry) === undefined && !isParked(list, entry) && !isAsking(entry) && hasUnread(list, entry)
-  return [...rows.filter(isAsking), ...rows.filter(isToRead)]
+  const isResting = (entry: Entry) => !entry.isWorking && parentOf(list, entry) === undefined && !isParked(list, entry) && !isAsking(entry)
+  const isToRead = (entry: Entry) => isResting(entry) && hasUnread(list, entry)
+  const isToTest = (entry: Entry) => isResting(entry) && !isToRead(entry) && !isEnded(entry) && (entry.test !== undefined || testing.has(keyOf(entry)))
+  return { waiting: [...rows.filter(isAsking), ...rows.filter(isToRead)], tests: rows.filter(isToTest) }
 }
 
-export const nextWaiting = (list: Entry[], here: string): Entry | undefined => {
-  const rows = waitingRows(list)
+export const nextWaiting = (list: Entry[], here: string, testing: ReadonlySet<string> = NO_PAGES): Entry | undefined => {
+  const { waiting, tests } = waitingRows(list, testing)
+  const rows = [...waiting, ...tests]
   const next = rows[(rows.findIndex(entry => keyOf(entry) === here) + 1) % rows.length]
   return next === undefined || keyOf(next) === here ? undefined : next
 }
 
 const STAY_HINT = 'nobody else is waiting · esc for the switchboard'
-const NEXT_HINT = /^tab to ([a-z0-9][a-z0-9-]*) · (?:\d+|nobody is) waiting$/
+const NEXT_HINT = /^tab to ([a-z0-9][a-z0-9-]*) · (?:nobody is waiting|\d+ waiting(?: · \d+ to test)?|\d+ to test)$/
 
-export const tabHint = (list: Entry[], here: string): string | undefined => {
-  const next = nextWaiting(list, here)
+export const tabHint = (list: Entry[], here: string, testing: ReadonlySet<string> = NO_PAGES): string | undefined => {
+  const next = nextWaiting(list, here, testing)
   if (next === undefined && here !== '') return STAY_HINT
   const first = reachable(list)[0]
   if (next === undefined) return first === undefined ? undefined : `tab to ${keyOf(first)} · nobody is waiting`
-  return `tab to ${keyOf(next)} · ${waitingRows(list).filter(entry => keyOf(entry) !== here).length} waiting`
+  const { waiting, tests } = waitingRows(list, testing)
+  const others = (rows: Entry[], word: string) => {
+    const count = rows.filter(entry => keyOf(entry) !== here).length
+    return count === 0 ? [] : [`${count} ${word}`]
+  }
+  return ['tab to ' + keyOf(next), ...others(waiting, 'waiting'), ...others(tests, 'to test')].join(' · ')
 }
 
 export const tabbedKey = (text: string): string | undefined => (text === STAY_HINT ? '' : NEXT_HINT.exec(text)?.[1])
@@ -2563,6 +2577,48 @@ export const sendFail = async ($: EngineInterface, live: LivePage, check: Check,
   await update($, pageNoting, () => '')
   await changeHeld($, all => [...all.filter(one => !isHeldCheck(one, stored.page.id, check.id)), { owner: stored.page.owner, page: stored.page.id, item: check.id, line: failLine(stored.page, check, note) }])
   $.ui.invalidate('ui.render')
+}
+
+const withoutTest = ({ test: _, stated, ...entry }: Entry): Entry => {
+  const { test: __, ...kept } = stated ?? { kind: 'note' as const }
+  return {
+    ...entry,
+    ...(entry.kind === 'test' ? { kind: 'note' as const } : {}),
+    ...(stated === undefined ? {} : { stated: kept.kind === 'test' ? { kind: 'note' as const } : kept }),
+  }
+}
+
+let testDraft = ''
+
+const answerTest = ($: EngineInterface, agentId: string, saidOf: (entry: Entry, test: string) => string | undefined): Promise<void> =>
+  oneAtATime(async () => {
+    const entry = (await boardNow($)).find(one => one.agentId === agentId)
+    const test = entry?.test
+    if (entry === undefined || test === undefined) return
+    if (isEnded(entry)) {
+      $.ui.toast(`${keyOf(entry)} is closed, so nothing was sent.`)
+      return
+    }
+    const said = saidOf(entry, test)
+    testDraft = ''
+    await update($, testNoting, () => '')
+    await change($, list => list.map(one => (one.agentId === agentId ? withoutTest(one) : one)))
+    const markAgain = () => void change($, list => list.map(one => (one.agentId === agentId && one.test === undefined ? { ...one, test } : one))).catch(() => undefined)
+    if (said !== undefined) await sayAsUser($, entry, fromUser(said), markAgain)
+    void offerTab($).catch(() => undefined)
+  })
+
+export const passTest = ($: EngineInterface, agentId: string): Promise<void> =>
+  answerTest($, agentId, (entry, test) => (isStanding(entry) && entry.kind !== 'test' ? `Test passed: ${test}` : undefined))
+
+export const failTest = ($: EngineInterface, agentId: string, typed: string): Promise<void> =>
+  answerTest($, agentId, (_, test) => `Test failed: ${test}${typed.trim() === '' ? '' : `\n\n${typed.trim()}`}`)
+
+const noteTest = async ($: EngineInterface, agentId: string): Promise<void> => {
+  if ((await read($, testNoting)) !== agentId) testDraft = ''
+  await update($, testNoting, () => agentId)
+  await openBoard($, escArmed, true).catch(() => undefined)
+  void $.ui.focus({ requestId: PANE, key: NOTE_KEY }).catch(() => undefined)
 }
 
 export const pressAction = async ($: EngineInterface, live: LivePage, label: string): Promise<void> => {
@@ -6117,8 +6173,7 @@ export const register: Register = on => {
     const ledger = await read($, pulls)
     const listed = list.filter(entry => !entry.isDismissed || fork !== undefined)
     const details = await detailsRead($, ledger.filter(pull => listed.some(entry => entry.agentId === pull.agentId)))
-    const testing = new Set(livePagesOf(list, await read($, pages)).filter(live => pageCount(live).left > 0).map(live => live.page.owner))
-    return { result: readText(list, fork, ledger, withMerging(await read($, forkStates), details), details, testing) }
+    return { result: readText(list, fork, ledger, withMerging(await read($, forkStates), details), details, await pagesToTest($, list)) }
   }).catch(() => ({ deny: 'The fork board could not be read.' }))
 
   on('tool.call', { tool: RESUME_NAME }, async ($, e) => {
@@ -6510,6 +6565,7 @@ export const register: Register = on => {
     const shownPage = frontPageOf(livePages, focusedFamily)
     const cursor = await read($, pageCursor)
     const noting = await read($, pageNoting)
+    const notingTest = await read($, testNoting)
     const held = await heldShown($)
     const tailTone = (entry: Entry) => (isParked(list, entry) ? { dimColor: true } : { color: 'warning' })
     const pageTail = (entry: Entry) => {
@@ -6543,6 +6599,7 @@ export const register: Register = on => {
     const closedRows = recent.filter(hasOpenPull)
     const firstAsk = needs.find(entry => entry.recommend !== undefined)
     const shown = target
+    const isTestShown = shownPage === undefined && shown?.test !== undefined
     const waitingOn = target === undefined ? waitingFork(list, needs, states) : undefined
     detailFork = shown?.agentId
     refreshDetails($, ledger.filter(pull => isOpen(pull) || pull.agentId === shown?.agentId), details, now)
@@ -6613,7 +6670,7 @@ export const register: Register = on => {
     }
     let letters = 0
     const letter = () => {
-      const one = SUB_FORK_KEYS[letters]
+      const one = (isTestShown ? SUB_FORK_KEYS.replace(/[df]/g, '') : SUB_FORK_KEYS)[letters]
       letters += 1
       return one === undefined ? {} : { hotkey: one }
     }
@@ -6756,7 +6813,7 @@ export const register: Register = on => {
     const failingPulls = strays.filter(one => openPullKind(one.detail) === 'failing')
     const restPulls = strays.filter(one => openPullKind(one.detail) !== 'failing')
     const hasPullsFold = restPulls.length > PULLS_INLINE
-    const pullsKey: { hotkey?: string } = isFocused && shownPage === undefined ? { hotkey: OPEN_PULLS_KEY } : {}
+    const pullsKey: { hotkey?: string } = isFocused && shownPage === undefined && !isTestShown ? { hotkey: OPEN_PULLS_KEY } : {}
     const togglePulls = () => void update($, openPullsShown, was => !was)
     const pullTone = (kind: OpenPullKind) => (kind === 'failing' ? { color: 'error' } : kind === 'merging' ? { color: 'suggestion' } : kind === 'draft' ? { color: 'warning' } : {})
     const pullNumber = (one: StrayPull) => (
@@ -6944,12 +7001,43 @@ export const register: Register = on => {
           </Box>
         </Box>,
       )
+    const testColumns = e.props.bodyColumns - NOTE_LABEL.length - 2
+    const typeTestNote = (value: string) => {
+      const rows = noteRows(testDraft, testColumns)
+      testDraft = value
+      if (noteRows(value, testColumns) !== rows) $.ui.invalidate('ui.render')
+    }
+    const dropTestNote = async () => {
+      testDraft = ''
+      await update($, testNoting, () => '')
+    }
     const testSheet = (entry: Entry) =>
       sheet(
         `test-${entry.agentId}`,
         <Text bold>{TEST_TITLE.toUpperCase()}</Text>,
         undefined,
-        <Text wrap="wrap">{entry.test}</Text>,
+        <Box flexDirection="column">
+          <Text wrap="wrap">{entry.test}</Text>
+          {notingTest === entry.agentId && (
+            <Input key={NOTE_KEY} label={NOTE_LABEL} placeholder="what went wrong" submitLabel="send" rows={noteRows(testDraft, testColumns)} autoFocus onInput={typeTestNote} onSubmit={value => void failTest($, entry.agentId, value)} />
+          )}
+          <Box flexDirection="row" gap={2} marginTop={1}>
+            {notingTest === entry.agentId ? (
+              <Button key="test-note-drop" plain dimColor hotkey="d" onPress={dropTestNote}>
+                drop the note
+              </Button>
+            ) : (
+              <Box flexDirection="row" gap={2}>
+                <Button key="test-pass" plain dimColor hotkey="p" onPress={() => void passTest($, entry.agentId)}>
+                  pass
+                </Button>
+                <Button key="test-fail" plain dimColor hotkey="f" onPress={() => void noteTest($, entry.agentId)}>
+                  fail with a note
+                </Button>
+              </Box>
+            )}
+          </Box>
+        </Box>,
       )
     const cutSheet = (entry: Entry) => {
       const stopped = cutIn(list, entry)
@@ -7157,7 +7245,7 @@ export const register: Register = on => {
       )
     }
     const hasSubs = list.some(entry => parentOf(list, entry) !== undefined)
-    const keys = `digit opens a fork${hasSubs ? ' · letter opens a sub-fork' : ''}${hasPullsFold ? ` · ${OPEN_PULLS_KEY} ${isPullsShown ? 'hides' : 'shows'} the pull requests that are not failing` : ''} · tab walks${target === undefined ? '' : ' · tab to model or effort, arrows and enter pick'} · x closes · esc back to the prompt`
+    const keys = `digit opens a fork${hasSubs ? ' · letter opens a sub-fork' : ''}${hasPullsFold && !isTestShown ? ` · ${OPEN_PULLS_KEY} ${isPullsShown ? 'hides' : 'shows'} the pull requests that are not failing` : ''} · tab walks${target === undefined ? '' : ' · tab to model or effort, arrows and enter pick'} · x closes · esc back to the prompt`
     const shownChecks = shownPage === undefined ? [] : checksOf(shownPage.page)
     const pageKeys = noting !== '' ? '↵ keeps the note for your next message to the fork · esc then d drops it · x closes' : `${shownChecks.length > 0 ? 'digit or tab picks a check · ' : ''}x closes · esc back to the prompt`
     const boardKeys = shownPage !== undefined ? pageKeys : keys
@@ -7461,7 +7549,7 @@ export const register: Register = on => {
         </Box>
       )
     const rows = forkRows.flatMap(entry => [forkRow(entry), ...liveSubs(entry).map(sub => forkRow(sub, entry))])
-    const below = shownPage !== undefined ? [pageSheet(shownPage)] : shown !== undefined ? [shown.test !== undefined && testSheet(shown)] : waitingOn === undefined ? [] : [needsYou(list, waitingOn, states) ? askSheet(waitingOn) : cutSheet(waitingOn)]
+    const below = shownPage !== undefined ? [pageSheet(shownPage)] : shown !== undefined ? [isTestShown && testSheet(shown)] : waitingOn === undefined ? [] : [needsYou(list, waitingOn, states) ? askSheet(waitingOn) : cutSheet(waitingOn)]
     return (
       <Box flexDirection="column" minHeight={Math.max(0, e.props.scroll?.bodyRows ?? 0)}>
         {loading !== '' && <Text color="claude">◐ {loading}</Text>}
