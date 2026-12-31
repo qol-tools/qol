@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { afterSpace, backAtRestart, clearedList, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chordsTold, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, nextWaiting, tabHint, tabbedKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, restingWord, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
+import { afterSpace, backAtRestart, clearedList, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chordsTold, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, nextWaiting, tabHint, tabbedKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, restingWord, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutOldProgress, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -2289,6 +2289,37 @@ test('withoutRepeatedLead hides a message that is only the first line of the one
   expect(withoutRepeatedLead([whole, fork(line), fork(line), fork(line)])).toEqual([whole])
   expect(withoutRepeatedLead([whole, fork(line), you('which page?'), fork(line), fork(line)])).toEqual([whole, you('which page?'), fork(line)])
   expect(withoutRepeatedLead([whole, fork('The run is done.'), fork(line)])).toEqual([whole, fork('The run is done.'), fork(line)])
+})
+
+test('withoutOldProgress keeps only the newest of the messages that differ in their counts, until the user writes', () => {
+  const fork = (text: string) => ({ isUser: false, text })
+  const you = (text: string) => ({ isUser: true, text })
+  const digging = (done: string, left: string) => fork(`I'm digging again, this time into what your skills cost you: ${done} of the five agents are done, ${left} still reading.`)
+  const checking = (done: string, left: string) => fork(`The five agents that read your sessions are done; ${done} of the five that check their findings are done too, ${left} are still checking.`)
+  const answer = fork("I'm digging again: five agents are reading your sessions.\n\nYou'll get at most seven fixes.")
+  expect(withoutOldProgress([you('keep digging'), answer, digging('two', 'three are'), digging('three', 'two are'), digging('four', 'one is'), checking('one', 'four'), checking('two', 'three')])).toEqual([
+    you('keep digging'),
+    answer,
+    digging('four', 'one is'),
+    checking('two', 'three'),
+  ])
+  expect(withoutOldProgress([checking('one', 'four'), you('how far?'), checking('one', 'four')])).toEqual([checking('one', 'four'), you('how far?'), checking('one', 'four')])
+})
+
+test('withoutOldProgress keeps a finding, a question and another pull request', () => {
+  const fork = (text: string) => ({ isUser: false, text })
+  const said = [
+    fork('Real key bar gaps found in PR #744. Five reviewers are still reading.'),
+    fork('Four reviewers are still reading PR #744.'),
+    fork('Pull request #12 is merged and your tray has the new build.'),
+    fork('Pull request #13 is merged and your tray has the new build.'),
+    fork('Should I merge the two open pull requests now?'),
+    fork('Should I merge the three open pull requests now?'),
+    fork('All reviewers are done.\n\nThe pinned window loses its zoom.'),
+    fork('All reviewers are done.'),
+  ]
+  expect(withoutOldProgress(said)).toEqual(said)
+  expect(withoutOldProgress([])).toEqual([])
 })
 
 test('a turn the user did not start that repeats only the first line of the last report leaves the row read and its full report in place', async ($, on) => {

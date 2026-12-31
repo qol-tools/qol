@@ -888,12 +888,32 @@ export const withoutRepeatedLead = (said: Said[]): Said[] => {
   })
 }
 
+const COUNT_WORD = /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|both|all)$/
+const WORD = /#?[\p{L}\p{N}]+/gu
+const SAYS_AGAIN = 0.8
+
+const wordsBesidesCounts = (text: string): Set<string> => new Set((text.toLowerCase().match(WORD) ?? []).filter(word => !COUNT_WORD.test(word)))
+
+const saysAgain = (older: string, newer: string): boolean => {
+  if (older.trim().includes('\n') || older.includes('?')) return false
+  const said = [...wordsBesidesCounts(older)]
+  const again = wordsBesidesCounts(firstLine(newer))
+  if (said.some(word => word.startsWith('#') && !again.has(word))) return false
+  return said.length > 0 && said.filter(word => again.has(word)).length / said.length >= SAYS_AGAIN
+}
+
+export const withoutOldProgress = (said: Said[]): Said[] =>
+  said.filter((one, at) => {
+    const next = said[at + 1]
+    return one.isUser || next === undefined || next.isUser || !saysAgain(one.text, next.text)
+  })
+
 const saidRows = async ($: EngineInterface, agentId: string): Promise<Said[] | undefined> => {
   const found = await messagesOf($, agentId)
   if (found === undefined) return undefined
   const entry = (await boardNow($)).find(one => one.agentId === agentId)
   const logged = entry === undefined ? [] : sentNotes(await $.store.get(`${SENT_PREFIX}${keyOf(entry)}`).catch(() => undefined))
-  const all = withoutRepeatedLead(withUnseen(agentId, withSent(recentWords(found, Infinity), logged), await $.clock.now()))
+  const all = withoutOldProgress(withoutRepeatedLead(withUnseen(agentId, withSent(recentWords(found, Infinity), logged), await $.clock.now())))
   saidCache.set(agentId, all.slice(-SAID_CACHED))
   return all
 }
