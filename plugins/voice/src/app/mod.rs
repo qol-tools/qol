@@ -59,7 +59,7 @@ fn handle_request(runtime: &mut SessionManager, request: &DaemonRequest) -> Read
         "kill" => return ReadResult::Handled,
         "start_listening" => runtime.start(crate::config::load()).and_then(to_value),
         "stop_listening" => runtime.stop().and_then(to_value),
-        "session_status" => runtime.status().and_then(to_value),
+        "session_status" => session_status(runtime),
         "session_events" => session_events(runtime, &request.input),
         "session_transcripts" => to_value(runtime.transcripts()),
         "audio_sources" => audio_sources(),
@@ -78,6 +78,12 @@ fn handle_request(runtime: &mut SessionManager, request: &DaemonRequest) -> Read
         Ok(payload) => ReadResult::HandledWithData(payload),
         Err(error) => ReadResult::Error(format!("{error:#}")),
     }
+}
+
+fn session_status(runtime: &mut SessionManager) -> Result<serde_json::Value> {
+    let mut status = to_value(runtime.status()?)?;
+    status["enabled"] = crate::config::load().activation.enabled.into();
+    Ok(status)
 }
 
 fn session_events(

@@ -124,11 +124,15 @@ Sections:
   while its key is down, such as a window glide, and keeps it out of the
   launcher; it needs `continuous = true`. `switch = { on = "<action-id>", off = "<action-id>" }` marks
   the action whose two sides are other `run` actions; the hotkey
-  list folds the three into one card with Toggle, On and Off. A plugin that
-  cannot flip by itself adds `query` and `value` (a dotted path to a boolean in
-  the query's answer) and leaves `args` out: the tray reads the state and runs
-  the other side, so the plugin never receives the toggle's own id. When the
-  answer holds no boolean, nothing runs. `picture` optionally
+  list folds the three into one card with Toggle, On and Off. Every switch
+  also gives `query` and `value` (a dotted path to a boolean in the query's
+  answer) and leaves `args` out: the tray reads the state and runs the other
+  side, so the plugin never receives the toggle's own id. After a press of any
+  of the three the tray shows the new state, named from the thing: "Night mode
+  on", or "Microphone mute off" for `toggle-mute`. The plugin shows no such
+  message itself; it only tells what no press made, such as a schedule. When the
+  answer holds no boolean, nothing runs and the tray says that the plugin does
+  not know its state. `picture` optionally
   names a picture spec (section 2.2) drawn on the action's card and its
   launcher row; an on or off side without one takes its toggle's. Dashboard
   actions, hotkey choices, shortcut validation, and runtime argv resolution

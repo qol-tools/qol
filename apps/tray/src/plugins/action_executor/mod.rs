@@ -52,6 +52,10 @@ pub enum ActionExecutionError {
         action_id: String,
     },
     ActionRejected(String),
+    SwitchStateUnknown {
+        plugin_id: PluginId,
+        action_id: String,
+    },
     DaemonNotReady {
         phase: ReadinessPhase,
         detail: Option<String>,
@@ -92,6 +96,13 @@ impl Display for ActionExecutionError {
                 write!(f, "no execution target for {}::{}", plugin_id, action_id)
             }
             Self::ActionRejected(message) => write!(f, "{}", message),
+            Self::SwitchStateUnknown {
+                plugin_id,
+                action_id,
+            } => write!(
+                f,
+                "{plugin_id} did not say whether {action_id} is on or off"
+            ),
             Self::DaemonNotReady { phase, detail } => match detail {
                 Some(detail) => write!(
                     f,
@@ -154,12 +165,30 @@ pub(crate) fn core_tool_for_action(action_id: &str) -> Option<crate::settings_su
     }
 }
 
+struct Ran {
+    action_id: String,
+    data: Option<serde_json::Value>,
+}
+
 pub fn try_execute_action_with_input_result(
     plugin_manager: &SharedPluginManager,
     plugin_id: &str,
     action_id: &str,
     input: serde_json::Value,
 ) -> Result<Option<serde_json::Value>, ActionExecutionError> {
+    run_action(plugin_manager, plugin_id, action_id, input).map(|ran| ran.data)
+}
+
+fn run_action(
+    plugin_manager: &SharedPluginManager,
+    plugin_id: &str,
+    action_id: &str,
+    input: serde_json::Value,
+) -> Result<Ran, ActionExecutionError> {
+    let ran = |action_id: &str, data| Ran {
+        action_id: action_id.to_string(),
+        data,
+    };
     if plugin_id == qol_conventions::CORE_PANEL_ID {
         let requested = match action_id {
             "settings" => Some(crate::settings_surface::request(plugin_id)),
@@ -172,7 +201,7 @@ pub fn try_execute_action_with_input_result(
                         "SURFACE_ACTIVATION",
                         "plugin={plugin_id} phase=route outcome=hosted"
                     );
-                    Ok(None)
+                    Ok(ran(action_id, None))
                 }
                 Ok(false) => Err(ActionExecutionError::SpawnFailed(
                     "the native settings host is unavailable on this platform".to_string(),
@@ -191,7 +220,7 @@ pub fn try_execute_action_with_input_result(
                     "SURFACE_ACTIVATION",
                     "plugin={plugin_id} phase=route outcome=hosted"
                 );
-                return Ok(None);
+                return Ok(ran(action_id, None));
             }
             Ok(false) => qol_runtime::probe!(
                 "SURFACE_ACTIVATION",
@@ -213,7 +242,8 @@ pub fn try_execute_action_with_input_result(
     }
     ensure_daemon_ready_for_action(plugin_manager, &resolved)?;
     let tracker = process_tracker(plugin_manager);
-    execution::execute_resolved_action(&tracker, &resolved, &input)
+    let data = execution::execute_resolved_action(&tracker, &resolved, &input)?;
+    Ok(ran(action_id, data))
 }
 
 fn switched_action(
@@ -228,11 +258,13 @@ fn switched_action(
         return Ok(None);
     };
     let answer = dispatch_query(plugin_manager, plugin_id, query)?;
-    let side = switch.other_side(&answer).ok_or_else(|| {
-        ActionExecutionError::ActionRejected(format!(
-            "{plugin_id} did not say whether {action_id} is on or off"
-        ))
-    })?;
+    let side =
+        switch
+            .other_side(&answer)
+            .ok_or_else(|| ActionExecutionError::SwitchStateUnknown {
+                plugin_id: PluginId::new(plugin_id),
+                action_id: action_id.to_string(),
+            })?;
     qol_runtime::probe!(
         "SWITCH_FLIP",
         "plugin={plugin_id} action={action_id} runs={side}"

@@ -1,4 +1,4 @@
-use super::action_name::{action_name, DeclaredVerb};
+use super::action_name::{action_name, switched_state, DeclaredVerb};
 pub use qol_conventions::plugin_id::{PluginId, PluginUid};
 pub use qol_platform::Permission;
 use serde::{Deserialize, Serialize};
@@ -108,6 +108,10 @@ impl PluginManifest {
             .filter(|action| action.hotkey)
             .map(|action| action.id)
             .collect()
+    }
+
+    pub fn switched_state(&self, ran: &str) -> Option<String> {
+        switched_state(&self.actions, ran)
     }
 
     pub fn launcher_actions(&self) -> Vec<DeclaredAction> {

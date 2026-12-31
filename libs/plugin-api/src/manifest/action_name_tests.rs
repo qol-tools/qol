@@ -81,6 +81,30 @@ fn a_switch_names_itself_and_both_sides_from_one_thing() {
 }
 
 #[test]
+fn a_switch_that_says_where_its_state_is_names_the_side_that_ran() {
+    let cases = [
+        ("toggle", ["Lamp on", "Lamp off"]),
+        ("toggle-mute", ["Lamp mute on", "Lamp mute off"]),
+    ];
+    for (verb, expected) in cases {
+        let silent = manifest(&switch(verb));
+        let sides = silent.actions["flip"].switch.clone().unwrap();
+        let telling = manifest(&switch(verb).replace(
+            &format!("off = \"{}\"", sides.off),
+            &format!(
+                "off = \"{}\", query = \"status\", value = \"lit\"",
+                sides.off
+            ),
+        ));
+        for (side, state) in [&sides.on, &sides.off].into_iter().zip(expected) {
+            assert_eq!(telling.switched_state(side).as_deref(), Some(state));
+            assert_eq!(silent.switched_state(side), None, "{side}");
+        }
+        assert_eq!(telling.switched_state("flip"), None);
+    }
+}
+
+#[test]
 fn a_host_falls_back_to_the_label_when_it_cannot_build_a_name() {
     let cases = [
         "",

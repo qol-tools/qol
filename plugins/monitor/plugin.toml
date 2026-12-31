@@ -91,8 +91,7 @@ label = "Toggle night mode"
 verb = "toggle"
 thing = "night mode"
 picture = "night:toggle"
-args = ["night_toggle"]
-switch = { on = "night_on", off = "night_off" }
+switch = { on = "night_on", off = "night_off", query = "night_mode", value = "active" }
 
 [action.night_on]
 label = "Turn night mode on"

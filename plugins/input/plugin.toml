@@ -16,8 +16,7 @@ label = "Toggle touchpad"
 verb = "toggle"
 thing = "touchpad"
 picture = "touchpad"
-args = ["toggle-touchpad"]
-switch = { on = "touchpad_on", off = "touchpad_off" }
+switch = { on = "touchpad_on", off = "touchpad_off", query = "touchpad", value = "enabled" }
 
 [action.touchpad_on]
 label = "Turn touchpad on"
