@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { afterSpace, backAtRestart, clearedList, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chordsTold, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, nextWaiting, tabHint, tabbedKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, restingWord, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
+import { afterSpace, backAtRestart, clearedList, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chordsTold, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, waitsForOthers, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, nextWaiting, tabHint, tabbedKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, restingWord, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -111,7 +111,7 @@ const described = new Map<string, string>()
 
 const versions = new Map<string, string>()
 
-const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Spawned[] = [], store = new Map<string, unknown>(), answer: Answer = () => ({ isDelivered: true }), hidden = new Set<string>(), rows = { isCapped: false }, clock = { now: 1_800_000_000_000 }, opens: { id: string; focus?: true }[] = [], session = { id: 'switchboard-session' }) => {
+const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Spawned[] = [], store = new Map<string, unknown>(), answer: Answer = () => ({ isDelivered: true }), hidden = new Set<string>(), rows = { isCapped: false }, clock: { now: number; every?: (ms: number) => unknown } = { now: 1_800_000_000_000 }, opens: { id: string; focus?: true }[] = [], session = { id: 'switchboard-session' }) => {
   on('agent.spawn', (_: unknown, e: Spawned) => {
     spawned.push({ prompt: e.prompt, description: e.description, ...(e.model === undefined ? {} : { model: e.model }), ...(e.cwd === undefined ? {} : { cwd: e.cwd }) })
     const fork = /^Project: \/work\nLauncher: [^\n]*\nfork (\S+)$/.exec(e.prompt)
@@ -139,7 +139,7 @@ const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Sp
     panes.push(`place ${e.id}`)
     return { value: { isPlaced: true, requestId: `placed-${e.id}` } }
   })
-  on('clock.every', () => ({ value: undefined }))
+  on('clock.every', (_: unknown, e: { ms: number }) => clock.every?.(e.ms) ?? { value: undefined })
   on('clock.now', () => ({ value: clock.now }))
   const open = new Set<string>()
   on('ui.open', (_: unknown, e: { id: string; closeOnEscape?: true; focus?: true }) => {
@@ -414,6 +414,107 @@ test('a fork whose turn ends on a test by hand after its work merged reads idle 
   expect(sorted).toEqual([])
 })
 
+test('once the board was drawn, drawing it again and starting a turn of a fork read nothing from the store', async ($, on) => {
+  const read: string[] = []
+  class CountedStore extends Map<string, unknown> {
+    override get(key: string): unknown {
+      read.push(key)
+      return super.get(key)
+    }
+  }
+  const store = new CountedStore()
+  engine(on, [], [], [], store)
+  on('session.messages', () => ({ value: [] }))
+  on('agent.list', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'k1', 'keys-fork: test keys')
+  await $.turn.start({ turnId: 'k1-1', agentId: 'k1', text: fromUser('build it') })
+  const first = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await first.unmount()
+  await settle()
+  read.length = 0
+  await $.turn.start({ turnId: 'k1-2', agentId: 'k1', text: fromUser('go on') })
+  const again = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await boardLines(again)).some(line => line.includes('keys-fork'))).toBe(true)
+  await again.unmount()
+  expect(read.filter(key => key === 'headless-forks' || key.startsWith('hold:'))).toEqual([])
+})
+
+const testedFork = async ($: any, on: any, sent: any[], needs: object, answer: Answer = () => ({ isDelivered: true })) => {
+  const store = new Map<string, unknown>()
+  engine(on, sent, [], [], store, answer)
+  on('clock.after', () => ({ value: undefined }))
+  on('session.messages', () => ({ value: [] }))
+  on('agent.list', () => ({ value: [] }))
+  on('ui.focus', () => ({}))
+  on('prompt.change', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'k1', 'keys-fork: test keys')
+  await $.turn.start({ turnId: 'k1-1', agentId: 'k1', text: fromUser('build it') })
+  await $.tool.call({ tool: NEEDS_TOOL, agentId: 'k1', ...needs } as any)
+  await deliver($, notification('k1', 'keys-fork: test keys', 'It is built.'))
+  await $.prompt.change({ origin: { kind: 'composer' }, text: ' keys-fork ', cursor: 11 })
+  await settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  return { ui, row: () => (store.get('board:switchboard-session') as any[]).find(one => one.agentId === 'k1') }
+}
+
+const PLAIN_TEST = { needs: 'test', ask: 'Open the page.' }
+const AWAITED_TEST = { needs: 'answer', ask: 'Does it work?', test: 'Open the page.' }
+
+test('p on a test nothing waits on clears its mark and sends nothing, and the next report does not bring it back', async ($, on) => {
+  const sent: any[] = []
+  const { ui, row } = await testedFork($, on, sent, PLAIN_TEST)
+  expect((await ui.find({ key: 'test-pass' }))?.props.hotkey).toBe('p')
+  expect((await ui.find({ key: 'test-fail' }))?.props.hotkey).toBe('f')
+  await ui.press({ key: 'test-pass' })
+  await settle()
+  expect(row().test).toBeUndefined()
+  expect(row().kind).toBe('note')
+  expect(await ui.find({ key: 'test-pass' })).toBeUndefined()
+  expect(sent).toEqual([])
+  await ui.unmount()
+  await deliver($, notification('k1', 'keys-fork: test keys', 'It is still built.'))
+  expect(row().test).toBeUndefined()
+})
+
+test('p on a test the fork waits on tells the fork it passed, and the fork no longer needs you', async ($, on) => {
+  const sent: any[] = []
+  const { ui, row } = await testedFork($, on, sent, AWAITED_TEST)
+  await ui.press({ key: 'test-pass' })
+  await settle()
+  expect(sent.map(one => [one.to, one.text])).toEqual([['k1', fromUser('Test passed: Open the page.')]])
+  expect(row().test).toBeUndefined()
+  expect(needYouCount([row()])).toBe(0)
+  await ui.unmount()
+})
+
+test('f on a test asks for a note, d drops it, and the sent note reaches the fork and clears the mark', async ($, on) => {
+  const sent: any[] = []
+  const { ui, row } = await testedFork($, on, sent, PLAIN_TEST)
+  await ui.press({ key: 'test-fail' })
+  expect(await ui.find({ key: 'note' })).toBeDefined()
+  expect(await ui.find({ key: 'test-pass' })).toBeUndefined()
+  await ui.press({ key: 'test-note-drop' })
+  expect(await ui.find({ key: 'note' })).toBeUndefined()
+  expect(row().test).toBe('Open the page.')
+  await ui.press({ key: 'test-fail' })
+  await ui.input({ key: 'note', text: 'the page is blank', kind: 'submit' })
+  await settle()
+  expect(sent.map(one => [one.to, one.text])).toEqual([['k1', fromUser('Test failed: Open the page.\n\nthe page is blank')]])
+  expect(row().test).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a failed test whose note cannot be delivered keeps its mark', async ($, on) => {
+  const { ui, row } = await testedFork($, on, [], PLAIN_TEST, () => ({ isDelivered: false, reason: 'busy' }))
+  await ui.press({ key: 'test-fail' })
+  await ui.input({ key: 'note', text: 'the page is blank', kind: 'submit' })
+  await settle()
+  expect(row().test).toBe('Open the page.')
+  await ui.unmount()
+})
+
 test('a turn that ends with nothing stated needs you for a fork the switchboard started and never for a sub-fork, and a failed fork needs you', async ($, on) => {
   const store = new Map<string, unknown>()
   engine(on, [], [], [], store)
@@ -565,12 +666,12 @@ test('the stop check lets a hook beneath it block first and leaves a turn the pl
   let below: { block?: string } = { block: 'Start your watcher first.' }
   on('classic.SubagentStop', () => below)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  store.set('hold:g1', { reply: 'Back on the fork board.', text: 'Back in the agent list.', wasCut: false, at: 1_800_000_000_000 })
   await spawn($, 'g1', 'guard-fork: guarded')
   await $.turn.start({ turnId: 'g1-1', agentId: 'g1', text: 'Project: /work\nship it' })
   expect((await stops($, 'g1', 'Shipped.')).block).toBe('Start your watcher first.')
   below = {}
   expect((await stops($, 'g1', 'Shipped.', true)).block).toContain('fork_needs')
-  store.set('hold:g1', { reply: 'Back on the fork board.', text: 'Back in the agent list.', wasCut: false, at: 1_800_000_000_000 })
   await $.turn.start({ turnId: 'g1-2', agentId: 'g1', text: 'Back in the agent list.' })
   expect((await stops($, 'g1', 'Back on the fork board.')).block).toBeUndefined()
 })
@@ -2146,6 +2247,136 @@ test('a sub-fork answering the user never wakes its parent fork, which still wak
   await $.turn.start({ text: `${WAKE}\n\n${notification('s1', 'sub-fork: a sub-fork', 'The build passed.')}`, turnId: 'parent-3', agentId: 'p1' })
   await answered($, 'p1', 0, 'parent-3')
   expect(steps).toEqual(['p1:parent-2', 'p1:parent-3'])
+})
+
+test('a fork waits for others only while an agent under it still runs and no sub-fork that ended asks it something', () => {
+  const list = [row('p1', 'parent-fork: parent'), row('s1', 'sub-one: first', { launcher: 'p1' }), row('s2', 'sub-two: second', { launcher: 'p1' }), row('q1', 'sub-ask: asks', { launcher: 'p1', stated: { kind: 'ask', ask: 'Amber or teal?' } })] as any[]
+  const ended = (agentId: string) => `${WAKE}\n\n${notification(agentId, `${agentId}-fork: a fork`, 'Report.')}`
+  const agent = (id: string, parentId: string | undefined, taskStatus: string) => ({ id, taskStatus, ...(parentId === undefined ? {} : { parentId }) })
+  const command = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "Watch the pull request" completed (exit code 0)</summary>\n</task-notification>'
+  const cases: [string, any[], string, boolean][] = [
+    ['another still runs', [agent('s1', 'p1', 'completed'), agent('s2', 'p1', 'running')], ended('s1'), true],
+    ['another has not started yet', [agent('s1', 'p1', 'completed'), agent('s2', 'p1', 'pending')], ended('s1'), true],
+    ['one failed while another runs', [agent('s1', 'p1', 'failed'), agent('s2', 'p1', 'running')], ended('s1').replace('completed', 'failed'), true],
+    ['an agent off the board runs', [agent('s1', 'p1', 'completed'), agent('lane', 'p1', 'running')], ended('s1'), true],
+    ['its own sub-fork runs', [agent('s1', 'p1', 'completed'), agent('deep', 's1', 'running')], ended('s1'), true],
+    ['another waits on its own background work', [agent('s1', 'p1', 'completed'), { ...agent('s2', 'p1', 'completed'), status: 'waiting' }], ended('s1'), true],
+    ['its own report is interim', [{ ...agent('s1', 'p1', 'completed'), status: 'waiting' }], ended('s1').replace(' finished', ' is waiting on its own background work'), true],
+    ['another runs that only the board places under it', [agent('s2', undefined, 'running')], ended('s1'), true],
+    ['one on another account reports while another runs', [agent('s1', 'p1', 'running'), agent('s2', 'p1', 'running')], 'sub-one finished its turn on another account and reports:\n\nReport.', true],
+    ['the last one reports from another account', [agent('s1', 'p1', 'running')], 'sub-one finished its turn on another account and reports:\n\nReport.', false],
+    ['the last one ended', [agent('s1', 'p1', 'completed'), agent('s2', 'p1', 'completed')], ended('s1'), false],
+    ['the one that ended still reads running', [agent('s1', 'p1', 'running')], ended('s1'), false],
+    ['only another fork has agents running', [agent('p1', undefined, 'running'), agent('s1', 'p1', 'completed'), agent('o1', undefined, 'running'), agent('o2', 'o1', 'running')], ended('s1'), false],
+    ['the one that ended asks', [agent('q1', 'p1', 'completed'), agent('s2', 'p1', 'running')], ended('q1'), false],
+    ['a command of its own ended', [agent('s2', 'p1', 'running')], `${WAKE}\n\n${command}`, false],
+    ['a command ended beside a sub-fork', [agent('s2', 'p1', 'running')], `${ended('s1')}\n${command}`, false],
+    ['the user wrote', [agent('s2', 'p1', 'running')], fromUser('How far are they?'), false],
+    ['the user wrote beside it', [agent('s2', 'p1', 'running')], `${ended('s1')}\n${fromUser('How far are they?')}`, false],
+    ['the agent list cannot be read', [], ended('s1'), false],
+  ]
+  for (const [label, agents, text, expected] of cases) expect([label, waitsForOthers(list, agents, 'p1', text)]).toEqual([label, expected])
+})
+
+test('a fork with three sub-forks runs the model once, when the last of them ends', async ($, on) => {
+  const steps: string[] = []
+  const running = new Set(['s1', 's2', 's3'])
+  engine(on)
+  on('agent.list', () => ({ value: ['s1', 's2', 's3'].map(id => ({ id, parentId: 'p1', taskStatus: running.has(id) ? 'running' : 'completed' })) }))
+  on('turn.step', async function* (_: unknown, e: { agentId?: string; turnId: string; index: number }) {
+    steps.push(e.turnId)
+    yield { kind: 'text', index: 0, text: 'model' }
+    return { turnId: e.turnId, index: e.index, answer: 'model', toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+  on('clock.after', () => new Promise(() => {}))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'p1', 'parent-fork: a parent')
+  await typed($, notification('p1', 'parent-fork: a parent', 'Three lanes are running.'), 'task-notification')
+  for (const id of ['s1', 's2', 's3']) await spawn($, id, `${id}-fork: a lane`, 'p1')
+  for (const id of ['s2', 's1', 's3']) {
+    running.delete(id)
+    await $.turn.start({ text: `${WAKE}\n\n${notification(id, `${id}-fork: a lane`, `Report of ${id}.`)}`, turnId: `after-${id}`, agentId: 'p1' })
+    await answered($, 'p1', 0, `after-${id}`)
+    await $.turn.complete({ turnId: `after-${id}`, agentId: 'p1', answer: id === 's3' ? 'model' : 'Back on the fork board.', durationMs: 1, isAborted: false, reason: 'completed' })
+  }
+  expect(steps).toEqual(['after-s3'])
+})
+
+test('a fork that waits for its sub-forks is woken when the last one is stopped without a report, and after half an hour when one only waits', async ($, on) => {
+  const sent: any[] = []
+  const agents: Record<string, { status: string; taskStatus: string }> = { s1: { status: 'completed', taskStatus: 'completed' }, s2: { status: 'running', taskStatus: 'running' } }
+  let isListed = true
+  const periods: Array<() => void> = []
+  const clock = {
+    now: 1_800_000_000_000,
+    every: (ms: number) => new Promise(resolve => (ms === 60_000 ? periods.push(() => resolve({ value: undefined })) : undefined)),
+  }
+  engine(on, sent, [], [], new Map(), undefined, undefined, undefined, clock)
+  const aMinutePasses = async () => {
+    for (const fire of periods.splice(0)) fire()
+    await settle()
+  }
+  on('agent.list', () => {
+    if (!isListed) throw new Error('no list')
+    return { value: Object.entries(agents).map(([id, one]) => ({ id, parentId: 'p1', ...one })) }
+  })
+  on('clock.after', () => new Promise(() => {}))
+  const wakes = () => sent.filter(one => String(one.text).startsWith('No agent you started is working now.')).map(one => one.to)
+  const held = async (turnId: string) => {
+    await $.turn.start({ text: `${WAKE}\n\n${notification('s1', 's1-fork: a lane', 'Report.')}`, turnId, agentId: 'p1' })
+    await answered($, 'p1', 0, turnId)
+    await $.turn.complete({ turnId, agentId: 'p1', answer: 'Back on the fork board.', durationMs: 1, isAborted: false, reason: 'completed' })
+  }
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'p1', 'parent-fork: a parent')
+  await typed($, notification('p1', 'parent-fork: a parent', 'Two lanes are running.'), 'task-notification')
+  for (const id of ['s1', 's2']) await spawn($, id, `${id}-fork: a lane`, 'p1')
+  await held('held-1')
+  clock.now += 3_600_000
+  await aMinutePasses()
+  expect(wakes()).toEqual([])
+  agents.s2 = { status: 'killed', taskStatus: 'killed' }
+  isListed = false
+  await aMinutePasses()
+  expect(wakes()).toEqual([])
+  isListed = true
+  await aMinutePasses()
+  expect(wakes()).toEqual(['p1'])
+  await $.turn.start({ text: 'No agent you started is working now.', turnId: 'woken-1', agentId: 'p1' })
+  await $.turn.complete({ turnId: 'woken-1', agentId: 'p1', answer: 'Both are in.', durationMs: 1, isAborted: false, reason: 'completed' })
+  await typed($, notification('p1', 'parent-fork: a parent', 'Both are in.'), 'task-notification')
+  clock.now += 3_600_000
+  await aMinutePasses()
+  expect(wakes()).toHaveLength(1)
+  agents.s2 = { status: 'waiting', taskStatus: 'completed' }
+  await held('held-2')
+  clock.now += 29 * 60_000
+  await aMinutePasses()
+  expect(wakes()).toHaveLength(1)
+  clock.now += 60_000
+  await aMinutePasses()
+  expect(wakes()).toHaveLength(2)
+})
+
+test('a fork held before a restart is still woken after it, while a held one the user cleared or closed, or that another replaced, is not', async ($, on) => {
+  const sent: any[] = []
+  const store = new Map<string, unknown>()
+  const periods: Array<() => void> = []
+  const clock = { now: 1_800_000_000_000, every: (ms: number) => new Promise(resolve => (ms === 60_000 ? periods.push(() => resolve({ value: undefined })) : undefined)) }
+  const heldAt = clock.now - 60_000
+  store.set('board:switchboard-session', [
+    row('p1', 'held-fork: held', { heldAt }),
+    row('p2', 'cleared-fork: cleared', { heldAt, isDismissed: true }),
+    row('p3', 'closed-fork: closed', { heldAt, isDone: true }),
+    row('p4', 'replaced-fork: replaced', { heldAt, successor: 'p5' }),
+  ])
+  engine(on, sent, [], [], store, undefined, undefined, undefined, clock)
+  on('agent.list', () => ({ value: [] }))
+  on('clock.after', () => new Promise(() => {}))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  for (const fire of periods.splice(0)) fire()
+  await settle()
+  expect(sent.filter(one => String(one.text).startsWith('No agent you started is working now.')).map(one => one.to)).toEqual(['p1'])
 })
 
 test('a turn queued ahead of a hold leaves the hold pending, so the hold turn still runs no model', async ($, on) => {
@@ -5852,6 +6083,30 @@ test('a fork with a reply you have not read comes after the forks that need you,
   expect(needYouCount(rows)).toBe(1)
   expect(tabHint([read, { ...own, hasNewReply: false }] as any[], 'own-fork')).toBe('nobody else is waiting · esc for the switchboard')
   expect(tabHint([read, own] as any[], '')).toBe('tab to own-fork · 1 waiting')
+})
+
+test('a resting fork with a test open comes last in the inbox, from its own test or its board page, and a parked, working, closed or sub-fork one stays out', () => {
+  const asks = inboxRow('asks', 9)
+  const own = inboxRow('own', 1, { kind: 'test', test: 'Press p.' })
+  const paged = inboxRow('paged', 2, { kind: 'note' })
+  const parked = inboxRow('parked', 3, { kind: 'test', test: 'Press p.', isParked: true })
+  const busy = inboxRow('busy', 4, { kind: 'test', test: 'Press p.', isWorking: true })
+  const closed = inboxRow('closed', 5, { kind: 'test', test: 'Press p.', isDone: true })
+  const sub = inboxRow('sub', 6, { kind: 'test', test: 'Press p.', launcher: 'own' })
+  const rows = [own, paged, parked, busy, closed, sub, asks] as any[]
+  const testing = new Set(['paged-fork', 'parked-fork'])
+  const cases: [string, string, string][] = [
+    ['', 'asks-fork', 'tab to asks-fork · 1 waiting · 2 to test'],
+    ['asks-fork', 'own-fork', 'tab to own-fork · 2 to test'],
+    ['own-fork', 'paged-fork', 'tab to paged-fork · 1 waiting · 1 to test'],
+    ['paged-fork', 'asks-fork', 'tab to asks-fork · 1 waiting · 1 to test'],
+  ]
+  for (const [here, next, hint] of cases) {
+    expect(tabHint(rows, here, testing)).toBe(hint)
+    expect(tabbedKey(hint)).toBe(next)
+  }
+  expect(needYouCount(rows)).toBe(1)
+  expect(tabHint([own] as any[], 'own-fork')).toBe('nobody else is waiting · esc for the switchboard')
 })
 
 test('a stopped fork counted as needing you is in the inbox too', () => {
