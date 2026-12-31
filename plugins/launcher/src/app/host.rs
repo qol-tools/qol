@@ -12,8 +12,9 @@ use crate::flow::{
 
 const FETCH_IO_TIMEOUT: Duration = Duration::from_secs(12);
 
-pub fn press_action(entry: ActionEntry) {
+pub fn press_action_once_behind(entry: ActionEntry, launcher_title: String) {
     std::thread::spawn(move || {
+        qol_gpui::popup_window::wait_until_behind(&launcher_title);
         let pressed = qol_plugin_api::host_exec::press_action(&entry.plugin_id, &entry.action);
         if let Err(error) = pressed {
             log::error!("could not run {}: {error}", entry.key());
