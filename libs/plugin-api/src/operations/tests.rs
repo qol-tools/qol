@@ -486,7 +486,7 @@ fn shipped_template_manifest_stays_representable() {
             name: "run".to_string(),
         })
         .expect("run");
-    assert_eq!(run.description, "Run");
+    assert_eq!(run.description, "Run My Plugin");
     assert!(catalog
         .get(&OperationKey {
             identity: OperationIdentity::Local(PluginId::new("qol-template")),

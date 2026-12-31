@@ -20,11 +20,15 @@ command = "qol-launcher"
 
 [action.open]
 label = "Open Launcher"
+verb = "open"
+thing = "Launcher"
 picture = "search"
 args = ["--show"]
 
 [action.flow]
 label = "Open a flow"
+verb = "open"
+thing = "a flow"
 args = ["--flow"]
 hotkey = false
 

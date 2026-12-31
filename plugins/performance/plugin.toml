@@ -25,16 +25,22 @@ args = ["settings"]
 
 [action.open_settings]
 label = "Open Performance settings"
+verb = "open"
+thing = "Performance settings"
 picture = "speed"
 args = ["settings"]
 
 [action.turn_on]
-label = "Turn on the faster path"
+label = "Turn the faster path on"
+verb = "turn-on"
+thing = "the faster path"
 args = ["turn_on"]
 hotkey = false
 
 [action.turn_off]
-label = "Turn off the faster path"
+label = "Turn the faster path off"
+verb = "turn-off"
+thing = "the faster path"
 args = ["turn_off"]
 hotkey = false
 

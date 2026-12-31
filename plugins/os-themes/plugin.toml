@@ -27,12 +27,16 @@ turn_off_animations = "core"
 command = "qol-os-themes"
 
 [action.run]
-label = "Cursor grow"
+label = "Grow cursor"
+verb = "grow"
+thing = "cursor"
 picture = "cursor-grow"
 args = ["run"]
 
 [action.toggle_theme]
 label = "Toggle dark theme"
+verb = "toggle"
+thing = "dark theme"
 picture = "theme-toggle"
 args = ["toggle_theme"]
 switch = { on = "dark_theme_on", off = "dark_theme_off" }

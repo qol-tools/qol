@@ -67,6 +67,8 @@ fn make_catalog_plugin(
         action_id.to_string(),
         ActionDeclaration {
             label: "Action".to_string(),
+            verb: None,
+            thing: None,
             kind: ActionType::Run,
             continuous: false,
             while_held: false,

@@ -1,3 +1,4 @@
+use super::action_name::{action_name, DeclaredVerb};
 pub use qol_conventions::plugin_id::{PluginId, PluginUid};
 pub use qol_platform::Permission;
 use serde::{Deserialize, Serialize};
@@ -155,7 +156,7 @@ impl PluginManifest {
             .filter(|(_, action)| action.kind.is_executable())
             .map(|(id, action)| DeclaredAction {
                 id: id.clone(),
-                label: action.label.clone(),
+                label: action_name(&self.actions, id).unwrap_or_else(|| action.label.clone()),
                 kind: action.kind,
                 picture: action.picture.clone().or_else(|| toggle_picture(id)),
                 hotkey: action.hotkey,
@@ -220,6 +221,10 @@ pub struct RuntimeConfig {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ActionDeclaration {
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verb: Option<DeclaredVerb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thing: Option<String>,
     #[serde(default = "default_action_kind")]
     pub kind: ActionType,
     #[serde(default)]

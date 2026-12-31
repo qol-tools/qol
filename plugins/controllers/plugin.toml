@@ -13,11 +13,15 @@ command = "qol-controllers"
 
 [action.apply_fixes]
 label = "Apply relevant controller fixes"
+verb = "apply"
+thing = "relevant controller fixes"
 picture = "controller:fix"
 args = ["apply_fixes"]
 
 [action.reclaim_controller]
 label = "Fix stuck controller"
+verb = "fix"
+thing = "stuck controller"
 picture = "controller:reclaim"
 args = ["reclaim"]
 

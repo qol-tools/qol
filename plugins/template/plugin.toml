@@ -18,7 +18,9 @@ general = "core"
 command = "qol-template"
 
 [action.run]
-label = "Run"
+label = "Run My Plugin"
+verb = "run"
+thing = "My Plugin"
 picture = "run"
 args = ["run"]
 

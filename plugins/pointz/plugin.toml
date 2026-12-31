@@ -19,11 +19,15 @@ args = ["--action", "settings"]
 
 [action.begin_pairing]
 label = "Pair a phone"
+verb = "pair"
+thing = "a phone"
 picture = "pair-phone"
 args = ["begin_pairing"]
 
 [action.press]
 label = "Press a row"
+verb = "press"
+thing = "a row"
 args = ["press"]
 hotkey = false
 

@@ -16,6 +16,8 @@ command = "qol-removeapp"
 
 [action.open]
 label = "Open Remove App"
+verb = "open"
+thing = "Remove App"
 picture = "remove-app"
 args = ["open"]
 

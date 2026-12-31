@@ -1,11 +1,17 @@
+mod action_name;
 mod schema;
+#[doc(hidden)]
+pub mod testing;
 mod validation;
 
+#[cfg(test)]
+mod action_name_tests;
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]
 mod validation_tests;
 
+pub use action_name::{DeclaredVerb, Verb};
 pub use schema::{
     ActionCatalog, ActionDeclaration, ActionType, BinaryDependency, BuildInfo, Capabilities,
     ConfigDeclarations, ConfigScope, DaemonConfig, DeclaredAction, DefaultFor, Dependencies,
@@ -27,6 +33,7 @@ macro_rules! assert_plugin_toml_valid {
         #[test]
         fn validate_plugin_contract() {
             $crate::manifest::PluginManifest::load_and_validate("plugin.toml")
+                .and_then(|manifest| $crate::manifest::testing::check_action_names(&manifest))
                 .expect("plugin.toml invalid");
         }
     };

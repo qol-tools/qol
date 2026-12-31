@@ -20,12 +20,16 @@ label = "core"
 command = "qol-alt-tab"
 
 [action.open]
-label = "Alt Tab (open/next)"
+label = "Switch to next window"
+verb = "switch-to"
+thing = "next window"
 picture = "next-window"
 args = ["--show"]
 
 [action.open-reverse]
-label = "Alt Tab (previous)"
+label = "Switch to previous window"
+verb = "switch-to"
+thing = "previous window"
 picture = "previous-window"
 args = ["--show-reverse"]
 

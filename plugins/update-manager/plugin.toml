@@ -13,6 +13,8 @@ command = "qol-update-manager"
 
 [action.press]
 label = "Press a row"
+verb = "press"
+thing = "a row"
 args = ["press"]
 hotkey = false
 

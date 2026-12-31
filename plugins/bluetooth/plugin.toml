@@ -21,16 +21,22 @@ command = "qol-bluetooth"
 
 [action.reconnect]
 label = "Reconnect managed devices"
+verb = "reconnect"
+thing = "managed devices"
 picture = "bluetooth:reconnect"
 args = ["reconnect"]
 
 [action.reconnect_trusted]
 label = "Reconnect paired and trusted devices"
+verb = "reconnect"
+thing = "paired and trusted devices"
 picture = "bluetooth:trusted"
 args = ["reconnect_trusted"]
 
 [action.toggle_adapter]
 label = "Toggle Bluetooth adapter"
+verb = "toggle"
+thing = "Bluetooth adapter"
 picture = "bluetooth:power"
 switch = { on = "enable_adapter", off = "disable_adapter", query = "adapter_status", value = "powered" }
 
@@ -44,66 +50,92 @@ args = ["disable_adapter"]
 
 [action.start_search]
 label = "Start Bluetooth search"
+verb = "start"
+thing = "Bluetooth search"
 picture = "bluetooth:search"
 args = ["search"]
 
 [action.stop_search]
 label = "Stop Bluetooth search"
+verb = "stop"
+thing = "Bluetooth search"
 picture = "bluetooth:stop-search"
 args = ["stop_search"]
 
 [action.open_system_settings]
 label = "Open Bluetooth settings"
+verb = "open"
+thing = "Bluetooth settings"
 picture = "system-settings"
 args = ["open_settings"]
 
 [action.pair_device]
 label = "Pair Bluetooth device"
+verb = "pair"
+thing = "Bluetooth device"
 args = ["pair"]
 hotkey = false
 
 [action.trust_device]
 label = "Trust Bluetooth device"
+verb = "trust"
+thing = "Bluetooth device"
 args = ["trust"]
 hotkey = false
 
 [action.untrust_device]
 label = "Untrust Bluetooth device"
+verb = "untrust"
+thing = "Bluetooth device"
 args = ["untrust"]
 hotkey = false
 
 [action.connect_device]
 label = "Connect Bluetooth device"
+verb = "connect"
+thing = "Bluetooth device"
 args = ["connect"]
 hotkey = false
 
 [action.disconnect_device]
 label = "Disconnect Bluetooth device"
+verb = "disconnect"
+thing = "Bluetooth device"
 args = ["disconnect"]
 hotkey = false
 
 [action.reclaim_device]
 label = "Reclaim Bluetooth audio"
+verb = "reclaim"
+thing = "Bluetooth audio"
 args = ["reclaim"]
 hotkey = false
 
 [action.remove_device]
 label = "Remove Bluetooth device"
+verb = "remove"
+thing = "Bluetooth device"
 args = ["remove"]
 hotkey = false
 
 [action.apply_host_fix]
 label = "Apply Bluetooth host fix"
+verb = "apply"
+thing = "Bluetooth host fix"
 args = ["apply_host_fix"]
 hotkey = false
 
 [action.release_for_handoff]
 label = "Release Bluetooth device for a linked computer"
+verb = "release"
+thing = "Bluetooth device for a linked computer"
 args = ["release-for-handoff"]
 hotkey = false
 
 [action.resume_reconnect]
 label = "Resume Bluetooth reconnect after handoff"
+verb = "resume"
+thing = "Bluetooth reconnect after handoff"
 args = ["resume-reconnect"]
 hotkey = false
 

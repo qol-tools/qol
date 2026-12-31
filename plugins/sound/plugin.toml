@@ -13,68 +13,94 @@ command = "qol-sound"
 
 [action.outputs]
 label = "List sound outputs"
+verb = "list"
+thing = "sound outputs"
 args = ["outputs"]
 hotkey = false
 
 [action.switch]
 label = "Switch sound output"
+verb = "switch"
+thing = "sound output"
 args = ["switch"]
 hotkey = false
 
 [action.set_volume]
 label = "Set sound volume"
+verb = "set"
+thing = "sound volume"
 args = ["volume"]
 hotkey = false
 
 [action.next_output]
-label = "Next sound output"
+label = "Switch to next sound output"
+verb = "switch-to"
+thing = "next sound output"
 picture = "next-output"
 args = ["next"]
 
 [action.volume_up]
-label = "Volume up"
+label = "Turn volume up"
+verb = "turn-up"
+thing = "volume"
 picture = "volume:louder"
 args = ["up"]
 continuous = true
 
 [action.volume_down]
-label = "Volume down"
+label = "Turn volume down"
+verb = "turn-down"
+thing = "volume"
 picture = "volume:quieter"
 args = ["down"]
 continuous = true
 
 [action.inputs]
 label = "List microphones"
+verb = "list"
+thing = "microphones"
 args = ["inputs"]
 hotkey = false
 
 [action.input_status]
-label = "Microphone status"
+label = "Show microphone status"
+verb = "show"
+thing = "microphone status"
 args = ["input-status"]
 hotkey = false
 
 [action.switch_input]
 label = "Switch microphone"
+verb = "switch"
+thing = "microphone"
 args = ["switch-input"]
 hotkey = false
 
 [action.input_volume]
-label = "Microphone volume"
+label = "Show microphone volume"
+verb = "show"
+thing = "microphone volume"
 args = ["input-volume"]
 hotkey = false
 
 [action.set_input_volume]
 label = "Set microphone volume"
+verb = "set"
+thing = "microphone volume"
 args = ["input-volume"]
 hotkey = false
 
 [action.mute_status]
-label = "Mute status"
+label = "Show mute status"
+verb = "show"
+thing = "mute status"
 args = ["mute-status"]
 hotkey = false
 
 [action.toggle_output_mute]
 label = "Toggle output mute"
+verb = "toggle-mute"
+thing = "output"
 picture = "volume:mute"
 switch = { on = "mute_output", off = "unmute_output", query = "mute_status", value = "output" }
 
@@ -88,6 +114,8 @@ args = ["unmute", "output"]
 
 [action.toggle_microphone_mute]
 label = "Toggle microphone mute"
+verb = "toggle-mute"
+thing = "microphone"
 picture = "mic-mute"
 switch = { on = "mute_input", off = "unmute_input", query = "mute_status", value = "input" }
 
@@ -100,7 +128,9 @@ label = "Unmute microphone"
 args = ["unmute", "input"]
 
 [action.levels]
-label = "Sound levels"
+label = "Show sound levels"
+verb = "show"
+thing = "sound levels"
 args = ["levels"]
 hotkey = false
 

@@ -103,7 +103,17 @@ Sections:
   `actions: { <action-id> = [argv...] }`. The host also exposes runtime queries
   over HTTP as `POST /api/plugins/{id}/queries/{query}` with a JSON body.
 - `[action.<id>]` (`ActionDeclaration`): canonical activation-surface action
-  catalog. `label` is required, in sentence case ("Turn main light on"). `kind` defaults to `run` and may be `run`,
+  catalog. Every action except `kind = "settings"` is named by `verb`, one entry of
+  the closed `Verb` list in `libs/plugin-api/src/manifest/action_name.rs`, and
+  `thing`, what the verb acts on: `verb = "clear"`, `thing = "clipboard history"`
+  reads "Clear clipboard history" in the hotkey list and the launcher alike.
+  `Verb::name` holds the whole phrase of each verb. A switch gives `toggle` or
+  `toggle-mute` and its thing, and its two sides give neither: "Toggle night mode"
+  also names "Turn night mode on" and "Turn night mode off". `label` stays
+  required and repeats the built name, because a host shows it when it does not
+  know the verb; `check_action_names` refuses a shipped manifest whose label
+  differs, whose verb is not listed, or whose on or off action has no switch.
+  `kind` defaults to `run` and may be `run`,
   `settings`, or `toggle-config`. `args` supplies runtime argv for `run` and
   `settings` actions; omit it to use `[id]`. `toggle-config` entries require
   `config_key` and are not executable/hotkey-bindable. `hotkey = false` keeps an
@@ -113,7 +123,7 @@ Sections:
   write. `while_held = true` marks a `continuous` action that only makes sense
   while its key is down, such as a window glide, and keeps it out of the
   launcher; it needs `continuous = true`. `switch = { on = "<action-id>", off = "<action-id>" }` marks
-  a "Toggle <thing>" action whose two sides are other `run` actions; the hotkey
+  the action whose two sides are other `run` actions; the hotkey
   list folds the three into one card with Toggle, On and Off. A plugin that
   cannot flip by itself adds `query` and `value` (a dotted path to a boolean in
   the query's answer) and leaves `args` out: the tray reads the state and runs
@@ -239,7 +249,9 @@ platforms = ["linux", "macos"]
 command = "qol-template"
 
 [action.run]
-label = "Run"
+label = "Run My Plugin"
+verb = "run"
+thing = "My Plugin"
 args = ["run"]
 
 [action.settings]
@@ -928,7 +940,7 @@ The exact "basics" that get re-learned. To add an action `foo` that a user can b
 a global hotkey to:
 
 1. **Manifest** (`plugin.toml`) - declare the executable action once:
-   - `[action.foo]` with `label = "Do foo"` and `args = ["foo"]` (omit `args` only
+   - `[action.foo]` with a listed `verb`, its `thing`, the `label` they build and `args = ["foo"]` (omit `args` only
      when the runtime argv should be `["foo"]`).
    - `[[shortcuts]]` add `{ id = "foo", name = "My Plugin: Foo", action = "foo" }`.
    - Keep `[runtime] command = "plugin-binary"`; do not add `[runtime.actions]`

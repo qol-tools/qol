@@ -435,6 +435,8 @@ agent_tool = true
             "blink".to_string(),
             crate::plugins::manifest::ActionDeclaration {
                 label: "Blink".to_string(),
+                verb: None,
+                thing: None,
                 kind: crate::plugins::manifest::ActionType::Run,
                 continuous: false,
                 while_held: false,

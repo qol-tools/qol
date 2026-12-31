@@ -27,73 +27,99 @@ permissions = ["input-capture"]
 gpui = true
 
 [action.snap-left]
-label = "Snap left"
+label = "Snap window left"
+verb = "snap-left"
+thing = "window"
 picture = "window:left"
 args = ["snap-left"]
 
 [action.snap-right]
-label = "Snap right"
+label = "Snap window right"
+verb = "snap-right"
+thing = "window"
 picture = "window:right"
 args = ["snap-right"]
 
 [action.snap-bottom]
-label = "Snap bottom"
+label = "Snap window to bottom"
+verb = "snap-bottom"
+thing = "window"
 picture = "window:bottom"
 args = ["snap-bottom"]
 
 [action.maximize]
-label = "Maximize"
+label = "Maximize window"
+verb = "maximize"
+thing = "window"
 picture = "window:maximize"
 args = ["maximize"]
 
 [action.minimize]
-label = "Minimize"
+label = "Minimize window"
+verb = "minimize"
+thing = "window"
 picture = "window:minimize"
 args = ["minimize"]
 
 [action.restore]
-label = "Restore"
+label = "Restore window"
+verb = "restore"
+thing = "window"
 picture = "window:restore"
 args = ["restore"]
 
 [action.center]
-label = "Center"
+label = "Center window"
+verb = "center"
+thing = "window"
 picture = "window:center"
 args = ["center"]
 
 [action.move-monitor-left]
-label = "Move to left display"
+label = "Move window to left display"
+verb = "move-to-left-display"
+thing = "window"
 picture = "window-move:left"
 args = ["move-monitor-left"]
 
 [action.move-monitor-right]
-label = "Move to right display"
+label = "Move window to right display"
+verb = "move-to-right-display"
+thing = "window"
 picture = "window-move:right"
 args = ["move-monitor-right"]
 
 [action.glide-left]
-label = "Glide left"
+label = "Glide window left"
+verb = "glide-left"
+thing = "window"
 picture = "window-glide:left"
 args = ["glide-left"]
 continuous = true
 while_held = true
 
 [action.glide-right]
-label = "Glide right"
+label = "Glide window right"
+verb = "glide-right"
+thing = "window"
 picture = "window-glide:right"
 args = ["glide-right"]
 continuous = true
 while_held = true
 
 [action.glide-up]
-label = "Glide up"
+label = "Glide window up"
+verb = "glide-up"
+thing = "window"
 picture = "window-glide:upward"
 args = ["glide-up"]
 continuous = true
 while_held = true
 
 [action.glide-down]
-label = "Glide down"
+label = "Glide window down"
+verb = "glide-down"
+thing = "window"
 picture = "window-glide:downward"
 args = ["glide-down"]
 continuous = true

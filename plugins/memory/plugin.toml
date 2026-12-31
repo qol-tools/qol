@@ -22,22 +22,30 @@ command = "qol-memory"
 socket = "/tmp/qol-memory.sock"
 
 [action.status]
-label = "Status"
+label = "Show memory status"
+verb = "show"
+thing = "memory status"
 picture = "memory"
 args = ["status"]
 
 [action.capture]
-label = "Capture"
+label = "Capture memory"
+verb = "capture"
+thing = "memory"
 args = ["capture"]
 hotkey = false
 
 [action.supersede]
-label = "Supersede"
+label = "Supersede memory"
+verb = "supersede"
+thing = "memory"
 args = ["supersede"]
 hotkey = false
 
 [action.forget]
-label = "Forget"
+label = "Forget memory"
+verb = "forget"
+thing = "memory"
 args = ["forget"]
 hotkey = false
 
