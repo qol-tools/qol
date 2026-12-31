@@ -30,9 +30,18 @@ impl Pointer {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct SectionKey {
-    place: usize,
-    title: SharedString,
+pub(super) enum SectionKey {
+    Rail(SharedString),
+    Page { place: usize, title: SharedString },
+}
+
+impl SectionKey {
+    #[cfg(test)]
+    fn title(&self) -> &SharedString {
+        match self {
+            Self::Rail(title) | Self::Page { title, .. } => title,
+        }
+    }
 }
 
 struct Section {
@@ -98,7 +107,7 @@ pub(super) fn enter(title: &SharedString, cx: &mut App) -> SectionKey {
     let state = cx.default_global::<SectionPointer>();
     let place = state.entered;
     state.entered += 1;
-    SectionKey {
+    SectionKey::Page {
         place,
         title: title.clone(),
     }
@@ -112,7 +121,7 @@ pub(super) fn lit(key: &SectionKey, holds_selection: bool, cx: &mut App) -> bool
     };
     #[cfg(test)]
     if lit {
-        state.lit.push(key.title.clone());
+        state.lit.push(key.title().clone());
     }
     lit
 }
@@ -120,10 +129,6 @@ pub(super) fn lit(key: &SectionKey, holds_selection: bool, cx: &mut App) -> bool
 #[cfg(test)]
 pub(super) fn lit_sections(cx: &mut App) -> Vec<SharedString> {
     cx.default_global::<SectionPointer>().lit.clone()
-}
-
-pub(super) fn points_at_a_section(cx: &mut App) -> bool {
-    cx.default_global::<SectionPointer>().pointed.is_some()
 }
 
 pub(super) fn key_pressed(cx: &mut App) -> bool {
