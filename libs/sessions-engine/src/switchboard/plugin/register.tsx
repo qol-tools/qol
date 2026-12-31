@@ -4238,14 +4238,36 @@ type Hold = { reply: string; text: string; wasCut: boolean; at: number; turnId?:
 const HOLD_PREFIX = 'hold:'
 const HOLD_CLAIM_MS = 120_000
 
+let holdersKept: Promise<Set<string> | undefined> | undefined
+
+const holders = ($: EngineInterface): Promise<Set<string> | undefined> => {
+  if (holdersKept !== undefined) return holdersKept
+  const reading: Promise<Set<string> | undefined> = $.store.keys().then(
+    keys => new Set(keys.filter(key => key.startsWith(HOLD_PREFIX)).map(key => key.slice(HOLD_PREFIX.length))),
+    () => {
+      if (holdersKept === reading) holdersKept = undefined
+      return undefined
+    },
+  )
+  holdersKept = reading
+  return reading
+}
+
 const holdOf = async ($: EngineInterface, agentId: string): Promise<Hold | undefined> => {
+  if ((await holders($))?.has(agentId) === false) return undefined
   const saved = (await $.store.get(HOLD_PREFIX + agentId).catch(() => undefined)) as Hold | undefined
   return typeof saved === 'object' && saved !== null && typeof saved.reply === 'string' && typeof saved.text === 'string' ? saved : undefined
 }
 
-const putHold = ($: EngineInterface, agentId: string, hold: Hold): Promise<void> => $.store.set(HOLD_PREFIX + agentId, hold).catch(() => undefined)
+const putHold = async ($: EngineInterface, agentId: string, hold: Hold): Promise<void> => {
+  ;(await holders($))?.add(agentId)
+  await $.store.set(HOLD_PREFIX + agentId, hold).catch(() => undefined)
+}
 
-const dropHold = ($: EngineInterface, agentId: string): Promise<void> => $.store.delete(HOLD_PREFIX + agentId).catch(() => undefined)
+const dropHold = async ($: EngineInterface, agentId: string): Promise<void> => {
+  const held = await holders($)
+  await $.store.delete(HOLD_PREFIX + agentId).then(() => held?.delete(agentId), () => undefined)
+}
 
 const quiet = new WeakSet<Sender>()
 
@@ -4384,17 +4406,30 @@ let isPollArmed = false
 let areTurnsLoaded = false
 let accountWrites: Promise<unknown> = Promise.resolve()
 
-const savedAccounts = async ($: EngineInterface): Promise<Record<string, string>> => {
-  const saved: unknown = await $.store.get(HEADLESS_KEY).catch(() => undefined)
+let accountsKept: Promise<Record<string, string>> | undefined
+
+const storedAccounts = async ($: EngineInterface): Promise<Record<string, string>> => {
+  const saved: unknown = await $.store.get(HEADLESS_KEY)
   if (typeof saved !== 'object' || saved === null) return {}
   return Object.fromEntries(Object.entries(saved).filter(([agentId, account]) => ID.test(agentId) && typeof account === 'string' && ACCOUNT_NAME.test(account)))
+}
+
+const savedAccounts = ($: EngineInterface): Promise<Record<string, string>> => {
+  if (accountsKept !== undefined) return accountsKept
+  const reading: Promise<Record<string, string>> = storedAccounts($).catch(() => {
+    if (accountsKept === reading) accountsKept = undefined
+    return {}
+  })
+  accountsKept = reading
+  return reading
 }
 
 const rememberAccount = ($: EngineInterface, agentId: string, account: string): Promise<void> => {
   const write = accountWrites
     .then(async () => {
-      const all = await savedAccounts($)
+      const all = await storedAccounts($).catch(() => savedAccounts($))
       if (all[agentId] !== account) await $.store.set(HEADLESS_KEY, { ...all, [agentId]: account })
+      accountsKept = Promise.resolve({ ...all, [agentId]: account })
     })
     .catch(() => undefined)
   accountWrites = write
@@ -5509,6 +5544,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     accountsAt = 0
     boardMirror = undefined
+    accountsKept = undefined
+    holdersKept = undefined
     await update($, starting, () => STARTING).catch(() => undefined)
     const started = await next(e)
     isAutoOpenPending = false
@@ -5542,6 +5579,7 @@ export const register: Register = on => {
       for (const key of (await $.store.keys()).filter(one => one.startsWith(REOPEN_PREFIX) && one !== REOPEN_PREFIX + id)) await $.store.delete(key)
       for (const key of (await $.store.keys()).filter(one => one.startsWith(OLD_LOG_PREFIX))) await $.store.delete(key)
       if (live.length === 0) for (const key of (await $.store.keys()).filter(one => one.startsWith(HOLD_PREFIX))) await $.store.delete(key)
+      holdersKept = undefined
       const placed = await read($, board)
       if (placed.length > 0) for (const key of sentKeysToDrop(await $.store.keys(), placed)) await $.store.delete(key)
       const restartable = e.isInteractive && live.length === 0 ? backAtRestart(placed.filter(row => merged.some(one => one.agentId === row.agentId))) : []

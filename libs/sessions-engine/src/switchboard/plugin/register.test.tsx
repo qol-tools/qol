@@ -414,6 +414,32 @@ test('a fork whose turn ends on a test by hand after its work merged reads idle 
   expect(sorted).toEqual([])
 })
 
+test('once the board was drawn, drawing it again and starting a turn of a fork read nothing from the store', async ($, on) => {
+  const read: string[] = []
+  class CountedStore extends Map<string, unknown> {
+    override get(key: string): unknown {
+      read.push(key)
+      return super.get(key)
+    }
+  }
+  const store = new CountedStore()
+  engine(on, [], [], [], store)
+  on('session.messages', () => ({ value: [] }))
+  on('agent.list', () => ({ value: [] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'k1', 'keys-fork: test keys')
+  await $.turn.start({ turnId: 'k1-1', agentId: 'k1', text: fromUser('build it') })
+  const first = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await first.unmount()
+  await settle()
+  read.length = 0
+  await $.turn.start({ turnId: 'k1-2', agentId: 'k1', text: fromUser('go on') })
+  const again = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await boardLines(again)).some(line => line.includes('keys-fork'))).toBe(true)
+  await again.unmount()
+  expect(read.filter(key => key === 'headless-forks' || key.startsWith('hold:'))).toEqual([])
+})
+
 const testedFork = async ($: any, on: any, sent: any[], needs: object, answer: Answer = () => ({ isDelivered: true })) => {
   const store = new Map<string, unknown>()
   engine(on, sent, [], [], store, answer)
@@ -640,12 +666,12 @@ test('the stop check lets a hook beneath it block first and leaves a turn the pl
   let below: { block?: string } = { block: 'Start your watcher first.' }
   on('classic.SubagentStop', () => below)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  store.set('hold:g1', { reply: 'Back on the fork board.', text: 'Back in the agent list.', wasCut: false, at: 1_800_000_000_000 })
   await spawn($, 'g1', 'guard-fork: guarded')
   await $.turn.start({ turnId: 'g1-1', agentId: 'g1', text: 'Project: /work\nship it' })
   expect((await stops($, 'g1', 'Shipped.')).block).toBe('Start your watcher first.')
   below = {}
   expect((await stops($, 'g1', 'Shipped.', true)).block).toContain('fork_needs')
-  store.set('hold:g1', { reply: 'Back on the fork board.', text: 'Back in the agent list.', wasCut: false, at: 1_800_000_000_000 })
   await $.turn.start({ turnId: 'g1-2', agentId: 'g1', text: 'Back in the agent list.' })
   expect((await stops($, 'g1', 'Back on the fork board.')).block).toBeUndefined()
 })
