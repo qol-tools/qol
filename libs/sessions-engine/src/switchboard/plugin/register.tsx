@@ -187,6 +187,7 @@ const BAND_WAIT_MS = 3_000
 const BAND_FRESH_MS = 90_000
 const SEND_WAIT_MS = 5_000
 const BACK = 'Back in the agent list.'
+const ALL_ENDED = 'No agent you started is working now. The reports that came in while you slept stand above in this conversation: read them all, check on any agent that sent none or only an interim one, and carry on with your work.'
 const REOPEN_DELAY_MS = 300
 const HOLD = { command: 'sleep infinity', description: 'Hold this fork in the agent list', run_in_background: true }
 const REOPENED = 'Opened from the fork board.'
@@ -615,7 +616,7 @@ const isHeldReply = (text: string): boolean => [RESTARTED_REPLY, READY, CUT_REPL
 
 const isPluginNote = (text: string): boolean => {
   const said = text.replace(MID_TURN_NOTE, '').trim()
-  return [BACK, REOPENED, WAIT_FOR_USER, CONTINUE, ...HARNESS_NOTES].some(note => said.startsWith(note))
+  return [BACK, REOPENED, WAIT_FOR_USER, CONTINUE, ALL_ENDED, ...HARNESS_NOTES].some(note => said.startsWith(note))
 }
 
 const MACHINE_START = /^(?:<task-notification>|\[qol session\] |The fork \S+ ran into the problem below |\S+ finished its turn on another account and reports:)/
@@ -888,32 +889,12 @@ export const withoutRepeatedLead = (said: Said[]): Said[] => {
   })
 }
 
-const COUNT_WORD = /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|both|all)$/
-const WORD = /#?[\p{L}\p{N}]+/gu
-const SAYS_AGAIN = 0.8
-
-const wordsBesidesCounts = (text: string): Set<string> => new Set((text.toLowerCase().match(WORD) ?? []).filter(word => !COUNT_WORD.test(word)))
-
-const saysAgain = (older: string, newer: string): boolean => {
-  if (older.trim().includes('\n') || older.includes('?')) return false
-  const said = [...wordsBesidesCounts(older)]
-  const again = wordsBesidesCounts(firstLine(newer))
-  if (said.some(word => word.startsWith('#') && !again.has(word))) return false
-  return said.length > 0 && said.filter(word => again.has(word)).length / said.length >= SAYS_AGAIN
-}
-
-export const withoutOldProgress = (said: Said[]): Said[] =>
-  said.filter((one, at) => {
-    const next = said[at + 1]
-    return one.isUser || next === undefined || next.isUser || !saysAgain(one.text, next.text)
-  })
-
 const saidRows = async ($: EngineInterface, agentId: string): Promise<Said[] | undefined> => {
   const found = await messagesOf($, agentId)
   if (found === undefined) return undefined
   const entry = (await boardNow($)).find(one => one.agentId === agentId)
   const logged = entry === undefined ? [] : sentNotes(await $.store.get(`${SENT_PREFIX}${keyOf(entry)}`).catch(() => undefined))
-  const all = withoutOldProgress(withoutRepeatedLead(withUnseen(agentId, withSent(recentWords(found, Infinity), logged), await $.clock.now())))
+  const all = withoutRepeatedLead(withUnseen(agentId, withSent(recentWords(found, Infinity), logged), await $.clock.now()))
   saidCache.set(agentId, all.slice(-SAID_CACHED))
   return all
 }
@@ -3157,6 +3138,7 @@ const file = async ($: EngineInterface, report: Report): Promise<Entry> => {
         ...(writes > 0 ? { writes } : {}),
         ...(report.status === USER_STOP ? { isStoppedByUser: true } : {}),
         ...(entry?.isClosed === true ? { isClosed: true } : {}),
+        ...(entry?.heldAt === undefined ? {} : { heldAt: entry.heldAt }),
       }
       return filed
     }),
@@ -5225,17 +5207,90 @@ const answersUser = new Map<string, boolean>()
 
 const isHarnessPreamble = (rest: string): boolean => rest.split(/\n\s*\n/).every(part => part.trim() === '' || part.trim().startsWith('[SYSTEM NOTIFICATION'))
 
-export const echoesOnly = (list: Entry[], agentId: string, text: string, isUserTurn: (subId: string) => boolean): boolean => {
+const noticesAlone = (text: string): string[] => {
   const blocks = text.match(NOTIFICATIONS) ?? []
-  if (blocks.length === 0 || text.includes(FROM_USER)) return false
-  if (!isHarnessPreamble(blocks.reduce((left, block) => left.replace(block, ''), text))) return false
-  return blocks.every(block => {
+  if (text.includes(FROM_USER)) return []
+  return isHarnessPreamble(blocks.reduce((left, block) => left.replace(block, () => ''), text)) ? blocks : []
+}
+
+export const echoesOnly = (list: Entry[], agentId: string, text: string, isUserTurn: (subId: string) => boolean): boolean => {
+  const blocks = noticesAlone(text)
+  return blocks.length > 0 && blocks.every(block => {
     const subId = field(block, 'task-id')
     const sub = subId === undefined ? undefined : list.find(entry => entry.agentId === subId)
     if (subId === undefined || sub === undefined || parentOf(list, sub)?.agentId !== agentId) return false
     if (field(block, 'status') !== 'completed' || !once(block, '<result>')) return false
     return isUserTurn(subId) || isHeldReply(RESULT.exec(block)?.[2] ?? '')
   })
+}
+
+type Running = { id: string; parentId?: string; status?: string; taskStatus?: string }
+
+const HEADLESS_REPORT = /^(\S+) finished its turn on another account and reports:/
+const INTERIM = / is waiting on its own background work$/
+
+const isUnder = (agents: readonly Running[], agent: Running, agentId: string): boolean => {
+  const seen = new Set<string>()
+  let at: Running | undefined = agent
+  while (at?.parentId !== undefined && !seen.has(at.id)) {
+    if (at.parentId === agentId) return true
+    seen.add(at.id)
+    const above: string = at.parentId
+    at = agents.find(one => one.id === above)
+  }
+  return false
+}
+
+const leftUnder = (list: Entry[], agents: readonly Running[], agentId: string, ended: readonly (string | undefined)[] = []): 'running' | 'waiting' | undefined => {
+  const self = list.find(entry => entry.agentId === agentId)
+  const forks = self === undefined ? [] : forksUnder(list, self).filter(sub => !ended.includes(sub.agentId))
+  const left = agents.filter(one => !ended.includes(one.id) && (forks.some(sub => sub.agentId === one.id) || isUnder(agents, one, agentId)))
+  if (left.some(one => one.taskStatus === 'running' || one.taskStatus === 'pending')) return 'running'
+  return left.some(one => one.status === 'waiting') || forks.some(isCut) ? 'waiting' : undefined
+}
+
+export const waitsForOthers = (list: Entry[], agents: readonly Running[], agentId: string, text: string): boolean => {
+  const blocks = noticesAlone(text)
+  const headless = HEADLESS_REPORT.exec(text)?.[1]
+  const summaries = blocks.map(block => field(block, 'summary') ?? '')
+  if ((blocks.length === 0 && headless === undefined) || !summaries.every(summary => AGENT_SUMMARY.test(summary))) return false
+  const ended = headless === undefined ? blocks.map(block => field(block, 'task-id')) : list.filter(entry => keyOf(entry) === headless).map(entry => entry.agentId)
+  if (list.some(entry => ended.includes(entry.agentId) && (entry.stated?.kind === 'ask' || entry.stated?.kind === 'blocked'))) return false
+  return summaries.some(summary => INTERIM.test(summary)) || leftUnder(list, agents, agentId, ended) !== undefined
+}
+
+const agentsNow = async ($: EngineInterface, list: Entry[]): Promise<Running[] | undefined> => {
+  const agents: unknown = await $.agent.list().catch(() => undefined)
+  if (!Array.isArray(agents)) return undefined
+  const headless = [...turns.keys()].flatMap(id => {
+    const entry = list.find(one => one.agentId === id)
+    const parentId = entry === undefined ? undefined : parentOf(list, entry)?.agentId
+    return parentId === undefined ? [] : [{ id, parentId, taskStatus: 'running' }]
+  })
+  return [...(agents as Running[]), ...headless]
+}
+
+const setHeld = async ($: EngineInterface, agentId: string, heldAt: number | undefined): Promise<void> => {
+  if (heldAt === undefined && !(await boardNow($)).some(one => one.agentId === agentId && one.heldAt !== undefined)) return
+  await change($, list => list.map(({ heldAt: was, ...one }) => (one.agentId !== agentId ? { ...one, ...(was === undefined ? {} : { heldAt: was }) } : { ...one, ...(heldAt === undefined ? {} : { heldAt }) })))
+}
+
+const HELD_GRACE_MS = 30_000
+const HELD_PATIENCE_MS = 30 * MINUTE
+
+const wakeHeld = async ($: EngineInterface): Promise<void> => {
+  const list = await boardNow($)
+  const held = list.filter(entry => entry.heldAt !== undefined && !entry.isWorking && !isEnded(entry) && entry.isStoppedByUser !== true && !turnsRunning.has(entry.agentId))
+  if (held.length === 0) return
+  const agents = await agentsNow($, list)
+  if (agents === undefined) return
+  const now = await $.clock.now()
+  for (const entry of held) {
+    const left = leftUnder(list, agents, entry.agentId)
+    if (left === 'running' || now - (entry.heldAt ?? now) < (left === 'waiting' ? HELD_PATIENCE_MS : HELD_GRACE_MS)) continue
+    const sent = await sendTo($, entry, ALL_ENDED, viaBand($))
+    if (sent.isDelivered) await setHeld($, entry.agentId, undefined)
+  }
 }
 
 const quietTurns = new Set<string>()
@@ -5536,6 +5591,7 @@ export const register: Register = on => {
       $.clock.every(MINUTE, () => $.ui.invalidate('ui.render'))
       void checkUpdate($)
       $.clock.every(MINUTE, () => void checkUpdate($))
+      $.clock.every(MINUTE, () => void wakeHeld($).catch(() => undefined))
       $.clock.every(DELIVER_MS, () => void deliver($).then(() => refreshWriting($)).catch(() => undefined).then(() => refreshStates($)))
       $.clock.every(DELIVER_MS, () => void deliverMail($))
       $.clock.every(DELIVER_MS, () => void refreshPages($))
@@ -6266,10 +6322,14 @@ export const register: Register = on => {
     const isHeld = await claimHold($, e.agentId, e.turnId, e.text)
     if (e.agentId !== undefined && !isHeld) {
       const forkId = e.agentId
-      if (echoesOnly(await boardNow($), forkId, e.text, subId => answersUser.get(subId) === true)) {
+      const list = await boardNow($)
+      const isHeldBack = waitsForOthers(list, (await agentsNow($, list)) ?? [], forkId, e.text)
+      if (isHeldBack || echoesOnly(list, forkId, e.text, subId => answersUser.get(subId) === true)) {
         quietTurns.add(e.turnId)
+        if (isHeldBack) await setHeld($, forkId, await $.clock.now())
         return next(e)
       }
+      await setHeld($, forkId, undefined)
       answersUser.set(forkId, e.text.includes(FROM_USER))
       if (!isKilledOnly(e.text)) await openTurn($, forkId, e.turnId, startedByUser(e.text))
     }

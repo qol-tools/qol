@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { afterSpace, backAtRestart, clearedList, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chordsTold, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, nextWaiting, tabHint, tabbedKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, restingWord, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutOldProgress, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
+import { afterSpace, backAtRestart, clearedList, sentKeysToDrop, isForkNotice, needsOf, startedByUser, withoutNotice, withoutStoredNotice, handoffSpawn, headlineOf, lostPullOf, withMerging, boundChords, chordsTold, chatTail, claimsUser, doneSoFar, draftedAs, echoesOnly, effortMeter, familyColor, folderParts, litBody, nowOf, taskBar, tasksDone, tokensText, withTaskCall, forkModels, forksUnder, fromUser, hasUnread, hookAnswer, isForgedUser, isKilledOnly, isTrusted, laneName, promptCommands, typedByUser, typedSince, waitsForOthers, keyCompletions, marksOf, listedAgents, mayMessage, mergeBoards, withinKeep, missingForks, modelName, needYouCount, nextKey, nextWaiting, tabHint, tabbedKey, stateWord, dotKind, parentOf, pickedLabel, pullDetailOf, pullText, reachable, readText, recentlyClosed, recentWords, recordOwners, reportLine, restingWord, runStatesOf, saidOf, sbAt, sessionState, shownState, stateLooks, stoppedFamilies, sbCompletions, sbHint, sbLine, sbTab, sbTree, shownRows, subForksOf, toFork, underParent, withoutCut, withoutHidden, withoutRepeatedLead, withAction, withSent, writingMarks, withHeld, failLine, isOrphan, livePagesOf, pageCount, refreshPages, frontPageOf, accountsOf, accountLineOf, accountNamed, accountNote, modelLineOf, withoutAccountLine, clip, pullsFit, rowWidths, relinked, keysStartingWith, sgrRuns, limitWord, shortLimitWord, usedTone, windowsOfUsage, closedUnder, contextReading, earlierConversation, metaPaths, waitingFork, strayPullsOf, pullName, openPullKind } from '../hooks/register'
 
 const PANE = {
   plugin: 'qol-switchboard',
@@ -111,7 +111,7 @@ const described = new Map<string, string>()
 
 const versions = new Map<string, string>()
 
-const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Spawned[] = [], store = new Map<string, unknown>(), answer: Answer = () => ({ isDelivered: true }), hidden = new Set<string>(), rows = { isCapped: false }, clock = { now: 1_800_000_000_000 }, opens: { id: string; focus?: true }[] = [], session = { id: 'switchboard-session' }) => {
+const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Spawned[] = [], store = new Map<string, unknown>(), answer: Answer = () => ({ isDelivered: true }), hidden = new Set<string>(), rows = { isCapped: false }, clock: { now: number; every?: (ms: number) => unknown } = { now: 1_800_000_000_000 }, opens: { id: string; focus?: true }[] = [], session = { id: 'switchboard-session' }) => {
   on('agent.spawn', (_: unknown, e: Spawned) => {
     spawned.push({ prompt: e.prompt, description: e.description, ...(e.model === undefined ? {} : { model: e.model }), ...(e.cwd === undefined ? {} : { cwd: e.cwd }) })
     const fork = /^Project: \/work\nLauncher: [^\n]*\nfork (\S+)$/.exec(e.prompt)
@@ -139,7 +139,7 @@ const engine = (on: any, sent: unknown[] = [], panes: string[] = [], spawned: Sp
     panes.push(`place ${e.id}`)
     return { value: { isPlaced: true, requestId: `placed-${e.id}` } }
   })
-  on('clock.every', () => ({ value: undefined }))
+  on('clock.every', (_: unknown, e: { ms: number }) => clock.every?.(e.ms) ?? { value: undefined })
   on('clock.now', () => ({ value: clock.now }))
   const open = new Set<string>()
   on('ui.open', (_: unknown, e: { id: string; closeOnEscape?: true; focus?: true }) => {
@@ -2148,6 +2148,117 @@ test('a sub-fork answering the user never wakes its parent fork, which still wak
   expect(steps).toEqual(['p1:parent-2', 'p1:parent-3'])
 })
 
+test('a fork waits for others only while an agent under it still runs and no sub-fork that ended asks it something', () => {
+  const list = [row('p1', 'parent-fork: parent'), row('s1', 'sub-one: first', { launcher: 'p1' }), row('s2', 'sub-two: second', { launcher: 'p1' }), row('q1', 'sub-ask: asks', { launcher: 'p1', stated: { kind: 'ask', ask: 'Amber or teal?' } })] as any[]
+  const ended = (agentId: string) => `${WAKE}\n\n${notification(agentId, `${agentId}-fork: a fork`, 'Report.')}`
+  const agent = (id: string, parentId: string | undefined, taskStatus: string) => ({ id, taskStatus, ...(parentId === undefined ? {} : { parentId }) })
+  const command = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "Watch the pull request" completed (exit code 0)</summary>\n</task-notification>'
+  const cases: [string, any[], string, boolean][] = [
+    ['another still runs', [agent('s1', 'p1', 'completed'), agent('s2', 'p1', 'running')], ended('s1'), true],
+    ['another has not started yet', [agent('s1', 'p1', 'completed'), agent('s2', 'p1', 'pending')], ended('s1'), true],
+    ['one failed while another runs', [agent('s1', 'p1', 'failed'), agent('s2', 'p1', 'running')], ended('s1').replace('completed', 'failed'), true],
+    ['an agent off the board runs', [agent('s1', 'p1', 'completed'), agent('lane', 'p1', 'running')], ended('s1'), true],
+    ['its own sub-fork runs', [agent('s1', 'p1', 'completed'), agent('deep', 's1', 'running')], ended('s1'), true],
+    ['another waits on its own background work', [agent('s1', 'p1', 'completed'), { ...agent('s2', 'p1', 'completed'), status: 'waiting' }], ended('s1'), true],
+    ['its own report is interim', [{ ...agent('s1', 'p1', 'completed'), status: 'waiting' }], ended('s1').replace(' finished', ' is waiting on its own background work'), true],
+    ['another runs that only the board places under it', [agent('s2', undefined, 'running')], ended('s1'), true],
+    ['one on another account reports while another runs', [agent('s1', 'p1', 'running'), agent('s2', 'p1', 'running')], 'sub-one finished its turn on another account and reports:\n\nReport.', true],
+    ['the last one reports from another account', [agent('s1', 'p1', 'running')], 'sub-one finished its turn on another account and reports:\n\nReport.', false],
+    ['the last one ended', [agent('s1', 'p1', 'completed'), agent('s2', 'p1', 'completed')], ended('s1'), false],
+    ['the one that ended still reads running', [agent('s1', 'p1', 'running')], ended('s1'), false],
+    ['only another fork has agents running', [agent('p1', undefined, 'running'), agent('s1', 'p1', 'completed'), agent('o1', undefined, 'running'), agent('o2', 'o1', 'running')], ended('s1'), false],
+    ['the one that ended asks', [agent('q1', 'p1', 'completed'), agent('s2', 'p1', 'running')], ended('q1'), false],
+    ['a command of its own ended', [agent('s2', 'p1', 'running')], `${WAKE}\n\n${command}`, false],
+    ['a command ended beside a sub-fork', [agent('s2', 'p1', 'running')], `${ended('s1')}\n${command}`, false],
+    ['the user wrote', [agent('s2', 'p1', 'running')], fromUser('How far are they?'), false],
+    ['the user wrote beside it', [agent('s2', 'p1', 'running')], `${ended('s1')}\n${fromUser('How far are they?')}`, false],
+    ['the agent list cannot be read', [], ended('s1'), false],
+  ]
+  for (const [label, agents, text, expected] of cases) expect([label, waitsForOthers(list, agents, 'p1', text)]).toEqual([label, expected])
+})
+
+test('a fork with three sub-forks runs the model once, when the last of them ends', async ($, on) => {
+  const steps: string[] = []
+  const running = new Set(['s1', 's2', 's3'])
+  engine(on)
+  on('agent.list', () => ({ value: ['s1', 's2', 's3'].map(id => ({ id, parentId: 'p1', taskStatus: running.has(id) ? 'running' : 'completed' })) }))
+  on('turn.step', async function* (_: unknown, e: { agentId?: string; turnId: string; index: number }) {
+    steps.push(e.turnId)
+    yield { kind: 'text', index: 0, text: 'model' }
+    return { turnId: e.turnId, index: e.index, answer: 'model', toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+  on('clock.after', () => new Promise(() => {}))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'p1', 'parent-fork: a parent')
+  await typed($, notification('p1', 'parent-fork: a parent', 'Three lanes are running.'), 'task-notification')
+  for (const id of ['s1', 's2', 's3']) await spawn($, id, `${id}-fork: a lane`, 'p1')
+  for (const id of ['s2', 's1', 's3']) {
+    running.delete(id)
+    await $.turn.start({ text: `${WAKE}\n\n${notification(id, `${id}-fork: a lane`, `Report of ${id}.`)}`, turnId: `after-${id}`, agentId: 'p1' })
+    await answered($, 'p1', 0, `after-${id}`)
+    await $.turn.complete({ turnId: `after-${id}`, agentId: 'p1', answer: id === 's3' ? 'model' : 'Back on the fork board.', durationMs: 1, isAborted: false, reason: 'completed' })
+  }
+  expect(steps).toEqual(['after-s3'])
+})
+
+test('a fork that waits for its sub-forks is woken when the last one is stopped without a report, and after half an hour when one only waits', async ($, on) => {
+  const sent: any[] = []
+  const agents: Record<string, { status: string; taskStatus: string }> = { s1: { status: 'completed', taskStatus: 'completed' }, s2: { status: 'running', taskStatus: 'running' } }
+  let isListed = true
+  const periods: Array<() => void> = []
+  const clock = {
+    now: 1_800_000_000_000,
+    every: (ms: number) => new Promise(resolve => (ms === 60_000 ? periods.push(() => resolve({ value: undefined })) : undefined)),
+  }
+  engine(on, sent, [], [], new Map(), undefined, undefined, undefined, clock)
+  const aMinutePasses = async () => {
+    for (const fire of periods.splice(0)) fire()
+    await settle()
+    await renderBand($)
+    await settle()
+  }
+  on('agent.list', () => {
+    if (!isListed) throw new Error('no list')
+    return { value: Object.entries(agents).map(([id, one]) => ({ id, parentId: 'p1', ...one })) }
+  })
+  on('clock.after', () => new Promise(() => {}))
+  const wakes = () => sent.filter(one => String(one.text).startsWith('No agent you started is working now.')).map(one => one.to)
+  const held = async (turnId: string) => {
+    await $.turn.start({ text: `${WAKE}\n\n${notification('s1', 's1-fork: a lane', 'Report.')}`, turnId, agentId: 'p1' })
+    await answered($, 'p1', 0, turnId)
+    await $.turn.complete({ turnId, agentId: 'p1', answer: 'Back on the fork board.', durationMs: 1, isAborted: false, reason: 'completed' })
+  }
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await spawn($, 'p1', 'parent-fork: a parent')
+  await typed($, notification('p1', 'parent-fork: a parent', 'Two lanes are running.'), 'task-notification')
+  for (const id of ['s1', 's2']) await spawn($, id, `${id}-fork: a lane`, 'p1')
+  await held('held-1')
+  clock.now += 3_600_000
+  await aMinutePasses()
+  expect(wakes()).toEqual([])
+  agents.s2 = { status: 'killed', taskStatus: 'killed' }
+  isListed = false
+  await aMinutePasses()
+  expect(wakes()).toEqual([])
+  isListed = true
+  await aMinutePasses()
+  expect(wakes()).toEqual(['p1'])
+  await $.turn.start({ text: 'No agent you started is working now.', turnId: 'woken-1', agentId: 'p1' })
+  await $.turn.complete({ turnId: 'woken-1', agentId: 'p1', answer: 'Both are in.', durationMs: 1, isAborted: false, reason: 'completed' })
+  await typed($, notification('p1', 'parent-fork: a parent', 'Both are in.'), 'task-notification')
+  clock.now += 3_600_000
+  await aMinutePasses()
+  expect(wakes()).toHaveLength(1)
+  agents.s2 = { status: 'waiting', taskStatus: 'completed' }
+  await held('held-2')
+  clock.now += 29 * 60_000
+  await aMinutePasses()
+  expect(wakes()).toHaveLength(1)
+  clock.now += 60_000
+  await aMinutePasses()
+  expect(wakes()).toHaveLength(2)
+})
+
 test('a turn queued ahead of a hold leaves the hold pending, so the hold turn still runs no model', async ($, on) => {
   const sent: any[] = []
   const steps: string[] = []
@@ -2289,37 +2400,6 @@ test('withoutRepeatedLead hides a message that is only the first line of the one
   expect(withoutRepeatedLead([whole, fork(line), fork(line), fork(line)])).toEqual([whole])
   expect(withoutRepeatedLead([whole, fork(line), you('which page?'), fork(line), fork(line)])).toEqual([whole, you('which page?'), fork(line)])
   expect(withoutRepeatedLead([whole, fork('The run is done.'), fork(line)])).toEqual([whole, fork('The run is done.'), fork(line)])
-})
-
-test('withoutOldProgress keeps only the newest of the messages that differ in their counts, until the user writes', () => {
-  const fork = (text: string) => ({ isUser: false, text })
-  const you = (text: string) => ({ isUser: true, text })
-  const digging = (done: string, left: string) => fork(`I'm digging again, this time into what your skills cost you: ${done} of the five agents are done, ${left} still reading.`)
-  const checking = (done: string, left: string) => fork(`The five agents that read your sessions are done; ${done} of the five that check their findings are done too, ${left} are still checking.`)
-  const answer = fork("I'm digging again: five agents are reading your sessions.\n\nYou'll get at most seven fixes.")
-  expect(withoutOldProgress([you('keep digging'), answer, digging('two', 'three are'), digging('three', 'two are'), digging('four', 'one is'), checking('one', 'four'), checking('two', 'three')])).toEqual([
-    you('keep digging'),
-    answer,
-    digging('four', 'one is'),
-    checking('two', 'three'),
-  ])
-  expect(withoutOldProgress([checking('one', 'four'), you('how far?'), checking('one', 'four')])).toEqual([checking('one', 'four'), you('how far?'), checking('one', 'four')])
-})
-
-test('withoutOldProgress keeps a finding, a question and another pull request', () => {
-  const fork = (text: string) => ({ isUser: false, text })
-  const said = [
-    fork('Real key bar gaps found in PR #744. Five reviewers are still reading.'),
-    fork('Four reviewers are still reading PR #744.'),
-    fork('Pull request #12 is merged and your tray has the new build.'),
-    fork('Pull request #13 is merged and your tray has the new build.'),
-    fork('Should I merge the two open pull requests now?'),
-    fork('Should I merge the three open pull requests now?'),
-    fork('All reviewers are done.\n\nThe pinned window loses its zoom.'),
-    fork('All reviewers are done.'),
-  ]
-  expect(withoutOldProgress(said)).toEqual(said)
-  expect(withoutOldProgress([])).toEqual([])
 })
 
 test('a turn the user did not start that repeats only the first line of the last report leaves the row read and its full report in place', async ($, on) => {

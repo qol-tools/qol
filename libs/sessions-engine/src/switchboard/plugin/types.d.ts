@@ -31,6 +31,7 @@ export type Entry = {
   writes?: number
   task?: string
   doneWhen?: string
+  heldAt?: number
 }
 
 export type Pull = {
