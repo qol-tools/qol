@@ -5280,7 +5280,7 @@ const HELD_PATIENCE_MS = 30 * MINUTE
 
 const wakeHeld = async ($: EngineInterface): Promise<void> => {
   const list = await boardNow($)
-  const held = list.filter(entry => entry.heldAt !== undefined && !entry.isWorking && !isEnded(entry) && entry.isStoppedByUser !== true && !turnsRunning.has(entry.agentId))
+  const held = list.filter(entry => entry.heldAt !== undefined && isUnfinished(entry) && !entry.isWorking && !isEnded(entry) && entry.isStoppedByUser !== true && !turnsRunning.has(entry.agentId))
   if (held.length === 0) return
   const agents = await agentsNow($, list)
   if (agents === undefined) return

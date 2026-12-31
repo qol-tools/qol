@@ -2257,6 +2257,27 @@ test('a fork that waits for its sub-forks is woken when the last one is stopped 
   expect(wakes()).toHaveLength(2)
 })
 
+test('a fork held before a restart is still woken after it, while a held one the user cleared or closed, or that another replaced, is not', async ($, on) => {
+  const sent: any[] = []
+  const store = new Map<string, unknown>()
+  const periods: Array<() => void> = []
+  const clock = { now: 1_800_000_000_000, every: (ms: number) => new Promise(resolve => (ms === 60_000 ? periods.push(() => resolve({ value: undefined })) : undefined)) }
+  const heldAt = clock.now - 60_000
+  store.set('board:switchboard-session', [
+    row('p1', 'held-fork: held', { heldAt }),
+    row('p2', 'cleared-fork: cleared', { heldAt, isDismissed: true }),
+    row('p3', 'closed-fork: closed', { heldAt, isDone: true }),
+    row('p4', 'replaced-fork: replaced', { heldAt, successor: 'p5' }),
+  ])
+  engine(on, sent, [], [], store, undefined, undefined, undefined, clock)
+  on('agent.list', () => ({ value: [] }))
+  on('clock.after', () => new Promise(() => {}))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  for (const fire of periods.splice(0)) fire()
+  await settle()
+  expect(sent.filter(one => String(one.text).startsWith('No agent you started is working now.')).map(one => one.to)).toEqual(['p1'])
+})
+
 test('a turn queued ahead of a hold leaves the hold pending, so the hold turn still runs no model', async ($, on) => {
   const sent: any[] = []
   const steps: string[] = []
