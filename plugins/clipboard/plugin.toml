@@ -24,26 +24,36 @@ socket = "/tmp/qol-clipboard.sock"
 
 [action.open]
 label = "Open Clipboard"
+verb = "open"
+thing = "Clipboard"
 picture = "clipboard:open"
 args = ["open"]
 
 [action.copy]
-label = "Copy"
+label = "Copy clipboard entry"
+verb = "copy"
+thing = "clipboard entry"
 args = ["copy"]
 hotkey = false
 
 [action.pin]
-label = "Pin"
+label = "Pin clipboard entry"
+verb = "pin"
+thing = "clipboard entry"
 args = ["pin"]
 hotkey = false
 
 [action.forget]
-label = "Forget"
+label = "Forget clipboard entry"
+verb = "forget"
+thing = "clipboard entry"
 args = ["forget"]
 hotkey = false
 
 [action.clear]
-label = "Clear"
+label = "Clear clipboard history"
+verb = "clear"
+thing = "clipboard history"
 picture = "clipboard:clear"
 args = ["clear"]
 

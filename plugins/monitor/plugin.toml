@@ -22,54 +22,74 @@ notify_on_change = "core"
 command = "qol-monitor"
 
 [action.brightness-up]
-label = "Brightness up"
+label = "Turn brightness up"
+verb = "turn-up"
+thing = "brightness"
 picture = "brightness:brighter"
 args = ["up"]
 continuous = true
 
 [action.brightness-down]
-label = "Brightness down"
+label = "Turn brightness down"
+verb = "turn-down"
+thing = "brightness"
 picture = "brightness:dimmer"
 args = ["down"]
 continuous = true
 
 [action.set_brightness]
 label = "Set brightness"
+verb = "set"
+thing = "brightness"
 args = ["set_brightness"]
 hotkey = false
 
 [action.set_mode]
 label = "Set display mode"
+verb = "set"
+thing = "display mode"
 args = ["set-mode"]
 hotkey = false
 
 [action.set_primary]
 label = "Set primary display"
+verb = "set"
+thing = "primary display"
 args = ["primary"]
 hotkey = false
 
 [action.arrange]
 label = "Arrange displays"
+verb = "arrange"
+thing = "displays"
 args = ["arrange"]
 hotkey = false
 
 [action.apply_layout]
 label = "Apply display positions"
+verb = "apply"
+thing = "display positions"
 picture = "layout"
 args = ["apply-layout"]
 
 [action.apply]
 label = "Apply preferred brightness"
+verb = "apply"
+thing = "preferred brightness"
 picture = "brightness:preferred"
 args = ["apply"]
 
 [action.reload]
 label = "Reload display settings"
+verb = "reload"
+thing = "display settings"
 picture = "screen-reload"
 args = ["reload"]
 
 [action.night_toggle]
 label = "Toggle night mode"
+verb = "toggle"
+thing = "night mode"
 picture = "night:toggle"
 args = ["night_toggle"]
 switch = { on = "night_on", off = "night_off" }

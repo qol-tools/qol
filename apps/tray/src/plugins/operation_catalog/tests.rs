@@ -42,6 +42,8 @@ fn manifest(id: &str, uid: Option<&str>) -> PluginManifest {
 fn action(label: &str, peer: Option<PeerExposure>) -> ActionDeclaration {
     ActionDeclaration {
         label: label.to_string(),
+        verb: None,
+        thing: None,
         kind: ActionType::Run,
         continuous: false,
         while_held: false,

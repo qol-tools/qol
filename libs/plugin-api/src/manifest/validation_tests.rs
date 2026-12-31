@@ -857,6 +857,8 @@ mod shortcut_rules {
                 "open".to_string(),
                 ActionDeclaration {
                     label: "Open".to_string(),
+                    verb: None,
+                    thing: None,
                     kind: ActionType::Run,
                     continuous: false,
                     while_held: false,

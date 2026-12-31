@@ -30,16 +30,22 @@ command = "qol-voice"
 
 [action.start_listening]
 label = "Start listening"
+verb = "start"
+thing = "listening"
 picture = "listen:start"
 args = ["session", "start"]
 
 [action.stop_listening]
 label = "Stop listening"
+verb = "stop"
+thing = "listening"
 picture = "listen:stop"
 args = ["session", "stop"]
 
 [action.toggle_activation]
 label = "Toggle voice"
+verb = "toggle"
+thing = "voice"
 picture = "listen:toggle"
 args = ["session", "toggle"]
 switch = { on = "voice_on", off = "voice_off" }

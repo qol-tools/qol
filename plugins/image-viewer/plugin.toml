@@ -18,6 +18,8 @@ command = "qol-image-viewer"
 
 [action.view]
 label = "View image"
+verb = "view"
+thing = "image"
 args = ["view"]
 hotkey = false
 

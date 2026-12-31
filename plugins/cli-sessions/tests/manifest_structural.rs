@@ -73,7 +73,7 @@ fn manifest_declares_on_demand_actions_and_one_binary() {
         [
             ("next", "Jump to next alert"),
             ("snapshot", "Snapshot all sessions"),
-            ("switchboard", "Switchboard"),
+            ("switchboard", "Open switchboard"),
         ],
         "the launcher lists every action a key can run beside the app itself"
     );

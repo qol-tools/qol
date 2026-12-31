@@ -1,4 +1,5 @@
 use super::*;
+use crate::manifest::testing::check_action_names;
 use qol_config::contract::PeerReplay;
 use std::path::Path;
 
@@ -62,6 +63,7 @@ fn every_shipped_plugin_preserves_its_declared_agent_tools() {
 fn assert_shipped_catalog(path: &Path) -> Vec<Exposed> {
     let manifest = PluginManifest::load_and_validate(path)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    check_action_names(&manifest).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     let plugin_id = manifest.plugin.id.clone().unwrap_or_else(|| {
         PluginId::new(
             path.parent()

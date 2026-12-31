@@ -13,6 +13,8 @@ command = "qol-input"
 
 [action.toggle_touchpad]
 label = "Toggle touchpad"
+verb = "toggle"
+thing = "touchpad"
 picture = "touchpad"
 args = ["toggle-touchpad"]
 switch = { on = "touchpad_on", off = "touchpad_off" }
@@ -27,11 +29,15 @@ args = ["set", "touchpad", "off"]
 
 [action.set_pointer_speed]
 label = "Set pointer speed"
+verb = "set"
+thing = "pointer speed"
 args = ["set", "pointer-speed"]
 hotkey = false
 
 [action.toggle_acceleration]
 label = "Toggle mouse acceleration"
+verb = "toggle"
+thing = "mouse acceleration"
 picture = "pointer-speed"
 switch = { on = "acceleration_on", off = "acceleration_off", query = "mouse", value = "acceleration" }
 
@@ -44,25 +50,31 @@ label = "Turn mouse acceleration off"
 args = ["set", "acceleration", "off"]
 
 [action.toggle_swap_buttons]
-label = "Toggle swapped mouse buttons"
+label = "Toggle mouse button swap"
+verb = "toggle"
+thing = "mouse button swap"
 picture = "swap-buttons"
 switch = { on = "swap_buttons_on", off = "swap_buttons_off", query = "mouse", value = "swap_buttons" }
 
 [action.swap_buttons_on]
-label = "Swap mouse buttons"
+label = "Turn mouse button swap on"
 args = ["set", "swap-buttons", "on"]
 
 [action.swap_buttons_off]
-label = "Restore mouse buttons"
+label = "Turn mouse button swap off"
 args = ["set", "swap-buttons", "off"]
 
 [action.set_double_click]
 label = "Set double-click time"
+verb = "set"
+thing = "double-click time"
 args = ["set", "double-click"]
 hotkey = false
 
 [action.toggle_mouse_natural_scroll]
 label = "Toggle mouse natural scrolling"
+verb = "toggle"
+thing = "mouse natural scrolling"
 picture = "mouse-scroll"
 switch = { on = "mouse_natural_scroll_on", off = "mouse_natural_scroll_off", query = "mouse", value = "natural_scroll" }
 
@@ -76,6 +88,8 @@ args = ["set", "mouse-natural-scroll", "off"]
 
 [action.toggle_tap_to_click]
 label = "Toggle tap to click"
+verb = "toggle"
+thing = "tap to click"
 picture = "tap-click"
 switch = { on = "tap_to_click_on", off = "tap_to_click_off", query = "touchpad", value = "tap_to_click" }
 
@@ -89,6 +103,8 @@ args = ["set", "tap-to-click", "off"]
 
 [action.toggle_touchpad_natural_scroll]
 label = "Toggle touchpad natural scrolling"
+verb = "toggle"
+thing = "touchpad natural scrolling"
 picture = "touchpad-scroll"
 switch = { on = "touchpad_natural_scroll_on", off = "touchpad_natural_scroll_off", query = "touchpad", value = "natural_scroll" }
 
@@ -102,16 +118,22 @@ args = ["set", "touchpad-natural-scroll", "off"]
 
 [action.set_touchpad_speed]
 label = "Set touchpad speed"
+verb = "set"
+thing = "touchpad speed"
 args = ["set", "touchpad-speed"]
 hotkey = false
 
 [action.set_repeat_delay]
 label = "Set key repeat delay"
+verb = "set"
+thing = "key repeat delay"
 args = ["set", "repeat-delay"]
 hotkey = false
 
 [action.set_repeat_rate]
 label = "Set key repeat rate"
+verb = "set"
+thing = "key repeat rate"
 args = ["set", "repeat-rate"]
 hotkey = false
 

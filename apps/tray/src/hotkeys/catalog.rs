@@ -241,6 +241,8 @@ mod tests {
             "glide-left".to_string(),
             crate::plugins::manifest::ActionDeclaration {
                 label: "Glide Left".to_string(),
+                verb: None,
+                thing: None,
                 kind: ActionType::Run,
                 continuous: true,
                 while_held: false,
@@ -266,6 +268,8 @@ mod tests {
             "volume-up".to_string(),
             crate::plugins::manifest::ActionDeclaration {
                 label: "Volume Up".to_string(),
+                verb: None,
+                thing: None,
                 kind: ActionType::Run,
                 continuous: true,
                 while_held: false,
@@ -282,6 +286,8 @@ mod tests {
             "set-volume".to_string(),
             crate::plugins::manifest::ActionDeclaration {
                 label: "Set Sound Volume".to_string(),
+                verb: None,
+                thing: None,
                 kind: ActionType::Run,
                 continuous: false,
                 while_held: false,
