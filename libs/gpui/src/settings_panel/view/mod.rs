@@ -69,7 +69,7 @@ use super::rows::{
     ITEM_ROW_DANGER, ITEM_ROW_MEMBER,
 };
 use super::scroll_memory::ScrollMemory;
-use super::section_pointer;
+use super::section_pointer::{self, SectionKey};
 use crate::list_keys::ListStep;
 
 use super::{
@@ -4225,7 +4225,7 @@ impl SettingsPanelView {
         ))
     }
 
-    fn render_rail_plugin_caption(&self, live: bool, quiet: bool) -> impl IntoElement {
+    fn installed_plugins_detail(&self) -> SharedString {
         let plugins = self.panel.installed_plugins.unwrap_or_else(|| {
             self.panel
                 .sources
@@ -4233,13 +4233,30 @@ impl SettingsPanelView {
                 .filter(|source| source.group == PanelSourceGroup::Plugin)
                 .count()
         });
-        let detail = match plugins {
-            1 => "1 installed".to_string(),
-            count => format!("{count} installed"),
-        };
-        rail_caption("Plugins", Some(SharedString::from(detail)), live && !quiet)
-            .when(quiet, |caption| caption.opacity(RAIL_SECTION_OPACITY))
-            .id("settings-rail-plugin-caption")
+        match plugins {
+            1 => "1 installed".into(),
+            count => format!("{count} installed").into(),
+        }
+    }
+
+    fn render_rail_caption(
+        &self,
+        title: &'static str,
+        detail: Option<SharedString>,
+        quiet: bool,
+        cx: &mut App,
+    ) -> AnyElement {
+        let section = SectionKey::Rail(title.into());
+        let lit = section_pointer::lit(&section, self.rail_source_level() && !quiet, cx);
+        rail_caption(title, detail, lit)
+            .debug_selector(|| format!("rail section {title}"))
+            .when(quiet && !lit, |caption| {
+                caption.opacity(RAIL_SECTION_OPACITY)
+            })
+            .when(!self.rail_covered(), |caption| {
+                caption.child(section_pointer::record(section))
+            })
+            .into_any_element()
     }
 
     fn rail_item_dot_spacer(&self, dot: Option<Div>) -> AnyElement {
@@ -4510,22 +4527,18 @@ impl Render for SettingsPanelView {
                 (Some(active), Some(group)) => *group != active,
                 _ => false,
             };
-            let live = self.rail_source_level() && !section_pointer::points_at_a_section(cx);
             let mut rail =
-                vec![
-                    rail_caption("Core", self.panel.version.clone(), live && !quiet(0))
-                        .when(quiet(0), |caption| caption.opacity(RAIL_SECTION_OPACITY))
-                        .id("settings-rail-core-caption")
-                        .into_any_element(),
-                ];
+                vec![self.render_rail_caption("core", self.panel.version.clone(), quiet(0), cx)];
             let mut rail_dots = vec![self.rail_caption_dot_spacer()];
             let separators = rail_group_breaks(&groups);
             for index in 0..self.sources.len() {
                 if separators.contains(&index) {
-                    rail.push(
-                        self.render_rail_plugin_caption(live, quiet(index))
-                            .into_any_element(),
-                    );
+                    rail.push(self.render_rail_caption(
+                        "plugins",
+                        Some(self.installed_plugins_detail()),
+                        quiet(index),
+                        cx,
+                    ));
                     rail_dots.push(self.rail_caption_dot_spacer());
                 }
                 rail.push(

@@ -8,11 +8,28 @@ use gpui::{
 use super::tests::{rows, source_section};
 use super::{SettingsPanelState, SettingsPanelView};
 use crate::kit::NOTHING_MATCHES;
-use crate::settings_panel::{section_pointer, SettingsPanel, SettingsRuntime, SourceState};
+use crate::settings_panel::{
+    section_pointer, PanelSource, PanelSourceGroup, SettingsPanel, SettingsRuntime, SourceState,
+};
 use crate::surface::SurfaceDismisser;
 
 const FIRST: &str = "section appearance";
 const SECOND: &str = "section testing";
+const CORE: &str = "rail section core";
+const PLUGINS: &str = "rail section plugins";
+
+fn source(plugin_id: &str) -> SourceState {
+    SourceState {
+        plugin_id: plugin_id.to_string(),
+        values: serde_json::json!({}),
+        path: None,
+        runtime: SettingsRuntime::empty(),
+        daemon_port: None,
+        copy: Default::default(),
+        pages: None,
+        devices: None,
+    }
+}
 
 pub(super) fn state() -> SettingsPanelState {
     SettingsPanelState {
@@ -21,16 +38,7 @@ pub(super) fn state() -> SettingsPanelState {
             source_section("Appearance", 0, vec![0]),
             source_section("Testing", 0, vec![1, 2, 3]),
         ],
-        sources: vec![SourceState {
-            plugin_id: "beta".to_string(),
-            values: serde_json::json!({}),
-            path: None,
-            runtime: SettingsRuntime::empty(),
-            daemon_port: None,
-            copy: Default::default(),
-            pages: None,
-            devices: None,
-        }],
+        sources: vec![source("beta")],
         query_states: Default::default(),
         opening_answers: Default::default(),
         height_cap: 800.0,
@@ -44,9 +52,18 @@ pub(super) fn opened_with(
     state: SettingsPanelState,
     cx: &mut TestAppContext,
 ) -> (Entity<SettingsPanelView>, &mut VisualTestContext) {
+    let panel = SettingsPanel::single("beta".to_string(), String::new(), "beta".to_string());
+    opened_panel(panel, state, cx)
+}
+
+fn opened_panel(
+    panel: SettingsPanel,
+    state: SettingsPanelState,
+    cx: &mut TestAppContext,
+) -> (Entity<SettingsPanelView>, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, cx| {
         SettingsPanelView::new(
-            SettingsPanel::single("beta".to_string(), String::new(), "beta".to_string()),
+            panel,
             state,
             SurfaceDismisser::detached(),
             Vec::new(),
@@ -61,6 +78,24 @@ pub(super) fn opened_with(
 
 fn opened(cx: &mut TestAppContext) -> &mut VisualTestContext {
     opened_with(state(), cx).1
+}
+
+fn opened_menu(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    let mut panel = SettingsPanel::single("beta".to_string(), String::new(), "beta".to_string());
+    let plugin = panel.sources[0].clone();
+    panel.sources = vec![
+        PanelSource {
+            plugin_id: "alpha".to_string(),
+            group: PanelSourceGroup::Core,
+            ..plugin.clone()
+        },
+        plugin,
+    ];
+    let state = SettingsPanelState {
+        sources: vec![source("alpha"), source("beta")],
+        ..state()
+    };
+    opened_panel(panel, state, cx).1
 }
 
 fn lit(cx: &mut VisualTestContext) -> Vec<SharedString> {
@@ -133,6 +168,50 @@ fn the_selected_rows_section_is_lit_once_the_mouse_is_over_none(cx: &mut TestApp
         modifiers: Modifiers::default(),
     });
     assert_eq!(lit(cx), ["appearance"], "out of the window");
+}
+
+#[gpui::test]
+fn the_main_menu_lights_the_section_under_the_mouse(cx: &mut TestAppContext) {
+    let cx = opened_menu(cx);
+    assert_eq!(lit(cx), ["core"], "the selected page's section");
+
+    let (core, plugins, page) = (header(cx, CORE), header(cx, PLUGINS), header(cx, SECOND));
+    for (at, expected) in [
+        (plugins, ["plugins"]),
+        (below(plugins), ["plugins"]),
+        (page, ["testing"]),
+        (below(core), ["core"]),
+        (core, ["core"]),
+    ] {
+        use_mouse_at(cx, at);
+        assert_eq!(lit(cx), expected, "{at:?}");
+    }
+
+    cx.simulate_keystrokes("down");
+    assert_eq!(lit(cx), ["plugins"], "a plugin's page is selected");
+}
+
+#[gpui::test]
+fn the_main_menu_lights_beside_a_page_the_mouse_opened(cx: &mut TestAppContext) {
+    let cx = opened_menu(cx);
+    let (core, plugins) = (header(cx, CORE), header(cx, PLUGINS));
+    use_mouse_at(cx, below(core));
+    cx.simulate_click(below(core), Modifiers::default());
+    use_mouse_at(cx, plugins);
+    assert_eq!(lit(cx), ["plugins"]);
+
+    use_mouse_at(cx, point(plugins.x, px(1.0)));
+    assert_eq!(lit(cx), ["appearance"], "the page holds the selected row");
+}
+
+#[gpui::test]
+fn the_main_menu_behind_a_page_never_lights(cx: &mut TestAppContext) {
+    let cx = opened_menu(cx);
+    let core = cx.debug_bounds(CORE).expect("the header is drawn");
+    let edge = core.origin + point(px(qol_theme::SPACE_PAD), px(qol_theme::SPACE_PAD));
+    cx.simulate_keystrokes("enter");
+    use_mouse_at(cx, edge);
+    assert_eq!(lit(cx), ["appearance"]);
 }
 
 #[gpui::test]
