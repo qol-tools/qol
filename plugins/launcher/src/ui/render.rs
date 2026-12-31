@@ -704,10 +704,14 @@ impl LauncherView {
         for (index, scored) in results.iter().enumerate().skip(scroll_offset).take(visible) {
             let name = self.store.name(scored);
             let strength = |fallback: f32| {
-                if typed {
-                    sizing::match_strength(name, &query)
-                } else {
-                    fallback
+                if !typed {
+                    return fallback;
+                }
+                match self.store.item(scored) {
+                    Some(ResultItem::Action(entry)) if entry.toggles => {
+                        sizing::toggle_strength(name, &query)
+                    }
+                    _ => sizing::match_strength(name, &query),
                 }
             };
             let (shot, entry, strength, height) = match self.store.item(scored) {

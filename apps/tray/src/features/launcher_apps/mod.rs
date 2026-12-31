@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(
             collect_action_entries(plugins.iter()),
             [
-                entry("mute", "Mute output", None, false),
+                entry("mute", "Mute output", Some("speaker"), false),
                 entry("toggle", "Toggle output mute", Some("speaker"), true),
             ]
         );

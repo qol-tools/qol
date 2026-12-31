@@ -143,6 +143,13 @@ impl PluginManifest {
     }
 
     fn catalog_executable_actions(&self) -> Vec<DeclaredAction> {
+        let toggle_picture = |side: &str| {
+            self.actions.values().find_map(|toggle| {
+                let switch = toggle.switch.as_ref()?;
+                let flips = switch.on == side || switch.off == side;
+                flips.then(|| toggle.picture.clone())?
+            })
+        };
         self.actions
             .iter()
             .filter(|(_, action)| action.kind.is_executable())
@@ -150,7 +157,7 @@ impl PluginManifest {
                 id: id.clone(),
                 label: action.label.clone(),
                 kind: action.kind,
-                picture: action.picture.clone(),
+                picture: action.picture.clone().or_else(|| toggle_picture(id)),
                 hotkey: action.hotkey,
                 switch: action.switch.clone(),
             })

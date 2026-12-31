@@ -261,6 +261,51 @@ fn parse_action_picture_and_default() {
 }
 
 #[test]
+fn an_on_or_off_side_shows_its_toggles_picture_unless_it_has_its_own() {
+    let toml = r#"
+        [plugin]
+        id = "test-plugin"
+        name = "Pictures"
+        description = ""
+        version = "0.0.1"
+
+        [menu]
+        label = "M"
+        items = []
+
+        [action.mute]
+        label = "Mute output"
+
+        [action.next]
+        label = "Next output"
+
+        [action.toggle]
+        label = "Toggle output mute"
+        picture = "speaker-mute"
+        switch = { on = "mute", off = "unmute" }
+
+        [action.unmute]
+        label = "Unmute output"
+        picture = "speaker"
+    "#;
+
+    let manifest: PluginManifest = toml::from_str(toml).unwrap();
+    let pictures: Vec<(String, Option<String>)> = manifest
+        .executable_actions()
+        .into_iter()
+        .map(|action| (action.id, action.picture))
+        .collect();
+    let expected = [
+        ("mute", Some("speaker-mute")),
+        ("next", None),
+        ("toggle", Some("speaker-mute")),
+        ("unmute", Some("speaker")),
+    ]
+    .map(|(id, picture)| (id.to_string(), picture.map(str::to_string)));
+    assert_eq!(pictures, expected);
+}
+
+#[test]
 fn action_hotkey_defaults_to_true() {
     let toml = r#"
         [plugin]

@@ -119,7 +119,8 @@ Sections:
   the query's answer) and leaves `args` out: the tray reads the state and runs
   the other side, so the plugin never receives the toggle's own id. When the
   answer holds no boolean, nothing runs. `picture` optionally
-  names a picture spec (section 2.2) drawn on the action's card. Dashboard
+  names a picture spec (section 2.2) drawn on the action's card and its
+  launcher row; an on or off side without one takes its toggle's. Dashboard
   actions, hotkey choices, shortcut validation, and runtime argv resolution
   use this catalog first.
 - `[menu]` (`MenuConfig`): `label`, optional `icon`, and `items` (may be `[]`).

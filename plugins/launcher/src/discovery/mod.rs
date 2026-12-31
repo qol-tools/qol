@@ -28,6 +28,7 @@ use platform::AppRoot;
 enum WatchSignal {
     FsPaths(Vec<PathBuf>),
     FsFailed(String),
+    Listening,
     HostHint(PathBuf),
 }
 
@@ -237,7 +238,11 @@ fn find_containing_file_root<'a>(path: &Path, roots: &'a [PathBuf]) -> Option<&'
 fn spawn_host_subscriber(tx: std::sync::mpsc::Sender<WatchSignal>) {
     std::thread::spawn(move || {
         let client = PlatformStateClient::from_env();
-        let Some(mut sub) = client.subscribe(vec![RuntimeEventKind::LauncherAppsSynced]) else {
+        let subscription = client.subscribe(vec![RuntimeEventKind::LauncherAppsSynced]);
+        if tx.send(WatchSignal::Listening).is_err() {
+            return;
+        }
+        let Some(mut sub) = subscription else {
             log::warn!("index: host subscribe failed; running on fs watcher only");
             return;
         };
@@ -349,6 +354,25 @@ pub(crate) fn start(
                 }
                 Ok(WatchSignal::FsFailed(e)) => {
                     log::warn!("index: watcher error: {e}");
+                    false
+                }
+                Ok(WatchSignal::Listening) => {
+                    flow_entries = Arc::new(load_flow_entries());
+                    action_entries = Arc::new(load_action_entries());
+                    publish(
+                        &entries,
+                        &published,
+                        &cache,
+                        &file_entries,
+                        &flow_entries,
+                        &action_entries,
+                    );
+                    for root in &roots {
+                        dirty
+                            .entry(root.path.clone())
+                            .or_default()
+                            .insert(root.path.clone());
+                    }
                     false
                 }
                 Ok(WatchSignal::HostHint(dir)) => {
