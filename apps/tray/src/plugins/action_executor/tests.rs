@@ -69,6 +69,7 @@ fn make_catalog_plugin(
             label: "Action".to_string(),
             kind: ActionType::Run,
             continuous: false,
+            while_held: false,
             args: Some(args),
             config_key: None,
             checked: false,

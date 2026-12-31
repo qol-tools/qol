@@ -58,21 +58,25 @@ fn manifest_declares_on_demand_actions_and_one_binary() {
     );
 
     let shortcut_actions: Vec<&str> = m.shortcuts.iter().map(|s| s.action.as_str()).collect();
-    assert_eq!(
-        shortcut_actions,
-        ["open", "next", "snapshot", "switchboard"],
-        "open, next-alert, snapshot-all and the switchboard are bindable shortcuts"
-    );
-    let switchboard = m
-        .shortcuts
+    assert_eq!(shortcut_actions, ["open"]);
+    let listed: Vec<(String, String)> = m
+        .launcher_actions()
+        .into_iter()
+        .map(|action| (action.id, action.label))
+        .collect();
+    let listed: Vec<(&str, &str)> = listed
         .iter()
-        .find(|s| s.action == "switchboard")
-        .expect("switchboard shortcut");
+        .map(|(id, label)| (id.as_str(), label.as_str()))
+        .collect();
     assert_eq!(
-        switchboard.name, "Switchboard",
-        "the Launcher entry is titled Switchboard"
+        listed,
+        [
+            ("next", "Jump to next alert"),
+            ("snapshot", "Snapshot all sessions"),
+            ("switchboard", "Switchboard"),
+        ],
+        "the launcher lists every action a key can run beside the app itself"
     );
-    assert!(m.shortcuts.iter().all(|s| s.export_to_launcher));
 
     let bins = m.dependencies.expect("deps").binaries;
     assert_eq!(

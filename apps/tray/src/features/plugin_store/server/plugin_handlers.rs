@@ -31,6 +31,10 @@ pub(super) fn routes() -> Router<AppState> {
             "/plugins/{id}/actions/{action}",
             post(execute_plugin_action),
         )
+        .route(
+            "/plugins/{id}/actions/{action}/press",
+            post(press_plugin_action),
+        )
         .route("/plugins/{id}/settings", post(open_settings_surface))
         .route(
             "/plugins/{id}/queries/{query}",
@@ -461,6 +465,24 @@ fn lagged_event(skipped: u64) -> String {
         "skipped": skipped,
     })
     .to_string()
+}
+
+async fn press_plugin_action(
+    Path((id, action)): Path<(String, String)>,
+    State(state): State<AppState>,
+) -> StatusCode {
+    if validate_plugin_id(&id).is_err() {
+        return StatusCode::BAD_REQUEST;
+    }
+    tokio::task::spawn_blocking(move || {
+        crate::plugins::action_executor::press_plugin(
+            &state.plugin_manager,
+            &id,
+            &action,
+            serde_json::Value::Null,
+        );
+    });
+    StatusCode::ACCEPTED
 }
 
 fn invalid_plugin_id_action_result() -> (StatusCode, Json<ExecuteActionResult>) {

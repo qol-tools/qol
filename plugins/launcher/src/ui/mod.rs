@@ -31,6 +31,7 @@ use gpui::*;
 use crate::discovery::details::AppFace;
 use crate::discovery::entry_store::{BeforeTyping, EntryStore};
 use crate::discovery::{PreloadedEntries, SharedEntries};
+use qol_plugin_api::launcher_actions::ActionEntry;
 
 use menu::MenuKind;
 use state::LauncherState;
@@ -60,6 +61,7 @@ pub(crate) struct LauncherView {
     entry_watch_running: bool,
     pub(super) dismiss_requested: bool,
     dismiss_requested_from: &'static str,
+    press_once_hidden: Option<ActionEntry>,
     click_away_monitor: Option<click_away::Monitor>,
     click_away_arm: click_away::ArmState,
     input_region: Option<(i16, i16, u16, u16)>,
@@ -95,6 +97,7 @@ impl LauncherView {
             entries.app_entries.clone(),
             entries.file_entries.clone(),
             entries.flow_entries.clone(),
+            entries.action_entries.clone(),
         );
         let config = crate::config::load_launcher_config();
         store.set_before_typing(before_typing(&config));
@@ -121,6 +124,7 @@ impl LauncherView {
             entry_watch_running: false,
             dismiss_requested: false,
             dismiss_requested_from: "requested",
+            press_once_hidden: None,
             click_away_monitor: None,
             click_away_arm: click_away::ArmState::default(),
             input_region: None,
@@ -156,6 +160,9 @@ impl LauncherView {
         qol_gpui::focus_priority::release(qol_gpui::focus_priority::FocusPriority::Launcher);
         qol_gpui::ghost::dismiss_to_ghost(LAUNCHER_WINDOW_TITLE, &self.window_title);
         qol_gpui::popup_window::restore_composite(&self.window_title);
+        if let Some(entry) = self.press_once_hidden.take() {
+            crate::app::host::press_action(entry);
+        }
     }
 
     fn request_dismiss(&mut self, from: &'static str) {
@@ -217,6 +224,7 @@ impl LauncherView {
             fresh.app_entries.clone(),
             fresh.file_entries.clone(),
             fresh.flow_entries.clone(),
+            fresh.action_entries.clone(),
         );
         true
     }

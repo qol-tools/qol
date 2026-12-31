@@ -94,6 +94,10 @@ where
             name: entry.title.clone(),
             message: "flow entries open inside the launcher flow session".to_string(),
         }),
+        search::ResultItem::Action(entry) => Err(LaunchError::AppFailed {
+            name: entry.label.clone(),
+            message: "actions run once the launcher window is gone".to_string(),
+        }),
     }
 }
 

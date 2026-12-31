@@ -6,6 +6,7 @@ use gpui::*;
 use qol_gpui::hint_bar::estimated_chip_width;
 use qol_gpui::icon::{icon, mark, Icon};
 use qol_gpui::kit::Chip;
+use qol_gpui::pictures::DrawnPicture;
 use qol_gpui::text::shaped_width;
 use qol_gpui::text::{cased, TextStyled};
 use qol_gpui::text_edit::{self, TextField, TextFieldElement, TextPress, CARET_WIDTH};
@@ -289,7 +290,7 @@ pub fn search_placeholder(mode: SearchMode) -> &'static str {
 pub struct AppCard<'a> {
     pub name: &'a str,
     pub summary: Option<&'a str>,
-    pub art: Option<&'a Path>,
+    pub art: Option<Art<'a>>,
     pub chosen: bool,
     pub clickable: bool,
     pub lit: f32,
@@ -408,15 +409,25 @@ pub struct TileInk {
     pub line: u32,
 }
 
+#[derive(Clone, Copy)]
+pub enum Art<'a> {
+    File(&'a Path),
+    Picture(&'a str),
+}
+
 pub fn tile(
     name: &str,
-    art: Option<&Path>,
+    art: Option<Art<'_>>,
     size: f32,
     art_size: f32,
     radius: f32,
     ink: TileInk,
 ) -> Div {
-    if let Some(drawn) = art.and_then(launcher_mark) {
+    let file = match art {
+        Some(Art::File(path)) => Some(path),
+        _ => None,
+    };
+    if let Some(drawn) = file.and_then(launcher_mark) {
         return div().flex_none().child(mark(drawn, size, ink.line));
     }
     let frame = div()
@@ -427,19 +438,25 @@ pub fn tile(
         .flex()
         .items_center()
         .justify_center();
+    if let Some(path) = file {
+        return frame.child(img(path.to_path_buf()).size(px(art_size)));
+    }
+    let letter = frame
+        .text(super::sizing::name_style((art_size * 0.6).round()))
+        .text_color(rgb(ink.letter))
+        .child(
+            name.chars()
+                .find(|character| character.is_alphanumeric())
+                .map_or_else(
+                    || "\u{2022}".to_owned(),
+                    |character| character.to_uppercase().to_string(),
+                ),
+        );
     match art {
-        Some(art) => frame.child(img(art.to_path_buf()).size(px(art_size))),
-        None => frame
-            .text(super::sizing::name_style((art_size * 0.6).round()))
-            .text_color(rgb(ink.letter))
-            .child(
-                name.chars()
-                    .find(|character| character.is_alphanumeric())
-                    .map_or_else(
-                        || "\u{2022}".to_owned(),
-                        |character| character.to_uppercase().to_string(),
-                    ),
-            ),
+        Some(Art::Picture(spec)) => div()
+            .flex_none()
+            .child(DrawnPicture::new(spec, ink.line, size, letter)),
+        _ => letter,
     }
 }
 

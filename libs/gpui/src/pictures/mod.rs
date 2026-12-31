@@ -1,4 +1,5 @@
 mod actions;
+mod drawn;
 mod fitted;
 mod letters;
 mod library;
@@ -6,6 +7,7 @@ mod parts;
 mod raster;
 mod svg;
 
+pub use drawn::DrawnPicture;
 pub use fitted::Tone;
 pub use letters::letters_for;
 pub use raster::{chevron, fitted_image, icon, image, stacked_image, tick};

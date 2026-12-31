@@ -74,24 +74,6 @@ name = "CLI Sessions"
 action = "open"
 export_to_launcher = true
 
-[[shortcuts]]
-id = "next"
-name = "CLI Sessions: Next alert"
-action = "next"
-export_to_launcher = true
-
-[[shortcuts]]
-id = "snapshot"
-name = "CLI Sessions: Snapshot all"
-action = "snapshot"
-export_to_launcher = true
-
-[[shortcuts]]
-id = "switchboard"
-name = "Switchboard"
-action = "switchboard"
-export_to_launcher = true
-
 [[dependencies.binaries]]
 name = "qol-cli-sessions"
 repo = "qol-tools/qol-cli-sessions"

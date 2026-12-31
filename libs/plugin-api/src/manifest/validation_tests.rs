@@ -131,6 +131,23 @@ mod continuous_action_rules {
     }
 
     #[test]
+    fn validate_accepts_while_held_only_on_a_continuous_action() {
+        for (flags, valid) in [
+            ("continuous = true\nwhile_held = true", true),
+            ("while_held = true", false),
+        ] {
+            let toml = format!(
+                "[plugin]\nid = \"test-plugin\"\nname = \"P\"\ndescription = \"\"\nversion = \"0.0.1\"\n\
+                 [menu]\nlabel = \"M\"\nitems = []\n[runtime]\ncommand = \"runner\"\n\
+                 [daemon]\nenabled = true\ncommand = \"runner\"\nsocket = \"/tmp/test-plugin.sock\"\n\
+                 [action.glide]\nlabel = \"Glide\"\n{flags}\n"
+            );
+
+            assert_eq!(validate_toml(&toml).is_ok(), valid, "{flags}");
+        }
+    }
+
+    #[test]
     fn validate_rejects_continuous_action_without_socket_daemon() {
         let toml = r#"
             [plugin]
@@ -842,6 +859,7 @@ mod shortcut_rules {
                     label: "Open".to_string(),
                     kind: ActionType::Run,
                     continuous: false,
+                    while_held: false,
                     args: Some(vec!["open".to_string()]),
                     config_key: None,
                     checked: false,

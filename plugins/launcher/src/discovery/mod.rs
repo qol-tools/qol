@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use qol_apps::AppEntry;
+use qol_plugin_api::launcher_actions::{self, ActionEntry};
 use qol_plugin_api::launcher_flows::{self, FlowEntry};
 use qol_runtime::protocol::{RuntimeEvent, RuntimeEventKind};
 use qol_runtime::PlatformStateClient;
@@ -41,6 +42,7 @@ pub struct PreloadedEntries {
     pub app_faces: Arc<HashMap<PathBuf, AppFace>>,
     pub file_entries: Arc<Vec<FileEntry>>,
     pub flow_entries: Arc<Vec<FlowEntry>>,
+    pub action_entries: Arc<Vec<ActionEntry>>,
 }
 
 impl PreloadedEntries {
@@ -50,6 +52,7 @@ impl PreloadedEntries {
             app_faces: Arc::new(HashMap::new()),
             file_entries: Arc::new(Vec::new()),
             flow_entries: Arc::new(Vec::new()),
+            action_entries: Arc::new(Vec::new()),
         }
     }
 }
@@ -101,6 +104,15 @@ fn load_flow_entries() -> Vec<FlowEntry> {
         return Vec::new();
     };
     launcher_flows::read_flows(&path)
+}
+
+fn load_action_entries() -> Vec<ActionEntry> {
+    let Some(path) = launcher_actions::actions_path() else {
+        return Vec::new();
+    };
+    let mut entries = launcher_actions::read_actions(&path);
+    entries.retain(|entry| entry.plugin_id != crate::PLUGIN_ID);
+    entries
 }
 
 fn load_file_entries_from_roots(roots: &[PathBuf]) -> Vec<FileEntry> {
@@ -186,6 +198,7 @@ fn publish(
     cache: &AppCache,
     file_entries: &Arc<Vec<FileEntry>>,
     flow_entries: &Arc<Vec<FlowEntry>>,
+    action_entries: &Arc<Vec<ActionEntry>>,
 ) {
     let apps = cache.snapshot();
     let faces = apps
@@ -197,6 +210,7 @@ fn publish(
         app_faces: Arc::new(faces),
         file_entries: file_entries.clone(),
         flow_entries: flow_entries.clone(),
+        action_entries: action_entries.clone(),
     });
     {
         let mut guard = entries.lock();
@@ -250,10 +264,25 @@ pub(crate) fn start(
         cache.rescan_all(&roots);
         let mut file_entries = Arc::new(load_file_entries_from_roots(&file_roots));
         let mut flow_entries = Arc::new(load_flow_entries());
-        publish(&entries, &published, &cache, &file_entries, &flow_entries);
+        let mut action_entries = Arc::new(load_action_entries());
+        publish(
+            &entries,
+            &published,
+            &cache,
+            &file_entries,
+            &flow_entries,
+            &action_entries,
+        );
         log::debug!("index: initial load complete ({} roots)", roots.len());
         if cache.fill_faces() {
-            publish(&entries, &published, &cache, &file_entries, &flow_entries);
+            publish(
+                &entries,
+                &published,
+                &cache,
+                &file_entries,
+                &flow_entries,
+                &action_entries,
+            );
         }
 
         if roots.is_empty() && file_roots.iter().all(|root| !root.is_dir()) {
@@ -324,8 +353,11 @@ pub(crate) fn start(
                 }
                 Ok(WatchSignal::HostHint(dir)) => {
                     let fresh_flows = Arc::new(load_flow_entries());
-                    let flows_changed = fresh_flows.as_ref() != flow_entries.as_ref();
+                    let fresh_actions = Arc::new(load_action_entries());
+                    let plugins_changed = fresh_flows.as_ref() != flow_entries.as_ref()
+                        || fresh_actions.as_ref() != action_entries.as_ref();
                     flow_entries = fresh_flows;
+                    action_entries = fresh_actions;
                     if let Some(root) = find_containing_root(&dir, &roots) {
                         dirty
                             .entry(root.path.clone())
@@ -336,8 +368,15 @@ pub(crate) fn start(
                             dir.display(),
                             root.path.display()
                         );
-                    } else if flows_changed {
-                        publish(&entries, &published, &cache, &file_entries, &flow_entries);
+                    } else if plugins_changed {
+                        publish(
+                            &entries,
+                            &published,
+                            &cache,
+                            &file_entries,
+                            &flow_entries,
+                            &action_entries,
+                        );
                     } else {
                         log::warn!(
                             "index: host hint {} matches no root, ignoring",
@@ -409,7 +448,14 @@ pub(crate) fn start(
                 );
             }
             if publish_needed {
-                publish(&entries, &published, &cache, &file_entries, &flow_entries);
+                publish(
+                    &entries,
+                    &published,
+                    &cache,
+                    &file_entries,
+                    &flow_entries,
+                    &action_entries,
+                );
             }
         }
     });

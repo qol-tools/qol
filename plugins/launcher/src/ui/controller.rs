@@ -296,6 +296,15 @@ impl LauncherView {
             self.open_flow(entry.clone(), cx);
             return;
         }
+        if let ResultItem::Action(entry) = item {
+            let entry = entry.clone();
+            self.store.record_launch(&entry.key());
+            self.press_once_hidden = Some(entry);
+            self.yield_focus();
+            self.request_dismiss("action");
+            cx.notify();
+            return;
+        }
         let is_app = matches!(scored.source, crate::discovery::search::ResultSource::App);
         let name = self.store.name(scored).to_string();
         log::debug!("launching item...");
@@ -650,7 +659,7 @@ fn reveal_target(item: ResultItem<'_>) -> Option<(PathBuf, &'static str)> {
     match item {
         ResultItem::App(entry) => Some((entry.path.clone(), "app")),
         ResultItem::File(entry) => Some((entry.path.clone(), "file")),
-        ResultItem::Flow(_) => None,
+        ResultItem::Flow(_) | ResultItem::Action(_) => None,
     }
 }
 

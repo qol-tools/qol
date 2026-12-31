@@ -963,3 +963,72 @@ fn default_for_defaults_to_empty() {
 
     assert!(manifest.default_for.is_empty());
 }
+
+#[test]
+fn the_launcher_lists_what_a_key_can_run_once() {
+    let toml = r#"
+        [plugin]
+        id = "test-plugin"
+        name = "P"
+        description = ""
+        version = "0.0.1"
+
+        [menu]
+        label = "M"
+        items = []
+
+        [action.open]
+        label = "Open"
+
+        [action.lock]
+        label = "Lock screen"
+
+        [action.volume-up]
+        label = "Volume up"
+        continuous = true
+
+        [action.glide-left]
+        label = "Glide left"
+        continuous = true
+        while_held = true
+
+        [action.capture]
+        label = "Capture"
+        hotkey = false
+
+        [action.settings]
+        label = "Settings"
+        kind = "settings"
+
+        [action.audio]
+        label = "Audio"
+        kind = "toggle-config"
+        config_key = "audio"
+    "#;
+    let flow = r#"
+        [launcher]
+        kind = "flow"
+        title = "p"
+        query = "rows"
+    "#;
+    let shortcut = |rest: &str| format!("[[shortcuts]]\nid = \"s\"\nname = \"S\"\n{rest}\n");
+    let cases = [
+        (String::new(), vec!["open", "lock", "volume-up"]),
+        (shortcut(""), vec!["lock", "volume-up"]),
+        (
+            shortcut("export_to_launcher = false"),
+            vec!["open", "lock", "volume-up"],
+        ),
+        (shortcut("action = \"lock\""), vec!["open", "volume-up"]),
+        (flow.to_string(), vec!["lock", "volume-up"]),
+    ];
+    for (extra, expected) in cases {
+        let manifest: PluginManifest = toml::from_str(&format!("{toml}\n{extra}")).unwrap();
+        let listed: Vec<String> = manifest
+            .launcher_actions()
+            .into_iter()
+            .map(|action| action.id)
+            .collect();
+        assert_eq!(listed, expected, "{extra}");
+    }
+}

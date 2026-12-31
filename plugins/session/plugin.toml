@@ -23,12 +23,6 @@ doctor = true
 label = "Session"
 items = []
 
-[[shortcuts]]
-id = "lock"
-name = "Lock screen"
-action = "lock"
-export_to_launcher = true
-
 [[dependencies.binaries]]
 name = "qol-session"
 repo = "qol-tools/qol-session"

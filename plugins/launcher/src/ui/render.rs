@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gpui::*;
 
 use crate::flow::FlowVerdict;
+use qol_plugin_api::launcher_actions::ActionEntry;
 
 use super::about::{self, About};
 use super::details::Want;
@@ -509,6 +510,7 @@ struct VisibleRows {
 pub(super) enum Shot {
     App(PathBuf),
     File(PathBuf),
+    Action(ActionEntry),
     Other {
         summary: Option<String>,
         art: Option<PathBuf>,
@@ -740,6 +742,7 @@ impl LauncherView {
                             },
                             None,
                         ),
+                        Some(ResultItem::Action(entry)) => (Shot::Action(entry.clone()), None),
                         _ => (
                             Shot::Other {
                                 summary: None,
@@ -754,6 +757,7 @@ impl LauncherView {
             let key = match &shot {
                 Shot::App(path) => format!("app:{}", path.display()),
                 Shot::File(path) => format!("file:{}", path.display()),
+                Shot::Action(entry) => format!("action:{}", entry.key()),
                 Shot::Other { .. } => format!("row:{name}"),
             };
             plans.push(Plan {
@@ -973,10 +977,17 @@ impl LauncherView {
                     _ => None,
                 };
                 let (summary, art) = match shot {
-                    Shot::Other { summary, art } => (summary.as_deref(), art.as_deref()),
+                    Shot::Other { summary, art } => {
+                        (summary.as_deref(), art.as_deref().map(view::Art::File))
+                    }
+                    Shot::Action(entry) => (
+                        Some(entry.plugin.as_str()),
+                        entry.picture.as_deref().map(view::Art::Picture),
+                    ),
                     _ => (
                         face.and_then(|face| face.description.as_deref()),
-                        face.and_then(|face| face.icon.as_deref()),
+                        face.and_then(|face| face.icon.as_deref())
+                            .map(view::Art::File),
                     ),
                 };
                 let card = view::app_card(view::AppCard {
@@ -1037,10 +1048,12 @@ impl LauncherView {
             _ => {
                 let path = plan.entry.map(|entry| entry.path.as_path());
                 let icon = match &plan.shown.shot {
-                    Shot::Other { art, .. } => art.as_deref(),
+                    Shot::Other { art, .. } => art.as_deref().map(view::Art::File),
+                    Shot::Action(entry) => entry.picture.as_deref().map(view::Art::Picture),
                     _ => path
                         .and_then(|path| self.face(path))
-                        .and_then(|face| face.icon.as_deref()),
+                        .and_then(|face| face.icon.as_deref())
+                        .map(view::Art::File),
                 };
                 let panel = about::panel(
                     About {
