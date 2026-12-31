@@ -263,6 +263,8 @@ pub fn window_holds_input_focus(_title: &str) -> Option<bool> {
     None
 }
 
+pub fn wait_until_behind(_title: &str) {}
+
 pub fn reassert_focus_while_current(
     _title: String,
     _gen: &'static std::sync::atomic::AtomicU64,

@@ -1378,6 +1378,69 @@ pub fn window_holds_input_focus(title: &str) -> Option<bool> {
     Some(focus == wid)
 }
 
+pub fn wait_until_behind(title: &str) {
+    let started = Instant::now();
+    let behind = watch_root_properties(title)
+        .is_some_and(|(conn, root, own)| another_window_comes_forward(&conn, root, own));
+    qol_runtime::probe!(
+        "FOCUS_RETURN",
+        "phase=behind title={title} behind={behind} waited_ms={}",
+        started.elapsed().as_millis()
+    );
+}
+
+fn another_window_comes_forward(
+    conn: &x11rb::rust_connection::RustConnection,
+    root: u32,
+    own: u32,
+) -> bool {
+    let deadline = Instant::now() + BEHIND_MAX_WAIT;
+    loop {
+        if left_behind(own, active_window(conn, root)) {
+            return true;
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        match conn.poll_for_event() {
+            Ok(Some(_)) if !left.is_zero() => continue,
+            Ok(None) if readable_within(conn.stream().as_raw_fd(), left) => continue,
+            Ok(_) | Err(_) => return false,
+        }
+    }
+}
+
+fn left_behind(own: u32, active: Option<u32>) -> bool {
+    active.is_some_and(|active| active != own)
+}
+
+fn watch_root_properties(
+    title: &str,
+) -> Option<(x11rb::rust_connection::RustConnection, u32, u32)> {
+    let (conn, screen_num) = x11rb::rust_connection::RustConnection::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen_num)?.root;
+    let list_atom = intern(&conn, b"_NET_CLIENT_LIST")?;
+    let name_atom = intern(&conn, b"_NET_WM_NAME")?;
+    let utf8_atom = intern(&conn, b"UTF8_STRING")?;
+    let own = resolve_window(&conn, root, list_atom, name_atom, utf8_atom, title)?;
+    conn.change_window_attributes(
+        root,
+        &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+    )
+    .ok()?
+    .check()
+    .ok()?;
+    Some((conn, root, own))
+}
+
+fn readable_within(fd: i32, left: Duration) -> bool {
+    let mut watched = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let left_ms = i32::try_from(left.as_millis()).unwrap_or(i32::MAX);
+    unsafe { libc::poll(&mut watched, 1, left_ms) > 0 }
+}
+
 pub fn release_focus_by_title(title: &str) {
     let Some((conn, _screen_num, root, list_atom, name_atom, utf8_atom)) = connect_with_atoms()
     else {
@@ -1389,6 +1452,7 @@ pub fn release_focus_by_title(title: &str) {
     release_input_focus(&conn, root, wid);
 }
 
+const BEHIND_MAX_WAIT: Duration = Duration::from_millis(400);
 static INPUT_HELD: AtomicBool = AtomicBool::new(false);
 static INPUT_HOLD: Mutex<Option<InputHold>> = Mutex::new(None);
 const STOP_SIGNAL: &[u8] = b"q";
@@ -2766,7 +2830,7 @@ mod outline {
 #[cfg(test)]
 mod tests {
     use super::{
-        composite_owner, dock_probe_line, focus_return_target, keepalive_wm_hints,
+        composite_owner, dock_probe_line, focus_return_target, keepalive_wm_hints, left_behind,
         normal_restore_needs_retry, normalize_opacity, opacity_to_cardinal, pinned_window_kind,
         CompositeLease,
     };
@@ -2833,6 +2897,13 @@ mod tests {
                 expected,
                 "wid={wid} before={before:?} current={current:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_window_is_behind_only_once_another_one_is_active() {
+        for (own, active, behind) in [(7, Some(7), false), (7, None, false), (7, Some(3), true)] {
+            assert_eq!(left_behind(own, active), behind, "active: {active:?}");
         }
     }
 

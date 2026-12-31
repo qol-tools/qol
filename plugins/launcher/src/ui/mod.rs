@@ -161,7 +161,7 @@ impl LauncherView {
         qol_gpui::ghost::dismiss_to_ghost(LAUNCHER_WINDOW_TITLE, &self.window_title);
         qol_gpui::popup_window::restore_composite(&self.window_title);
         if let Some(entry) = self.press_once_hidden.take() {
-            crate::app::host::press_action(entry);
+            crate::app::host::press_action_once_behind(entry, self.window_title.clone());
         }
     }
 
