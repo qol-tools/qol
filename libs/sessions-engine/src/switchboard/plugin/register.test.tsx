@@ -2214,8 +2214,6 @@ test('a fork that waits for its sub-forks is woken when the last one is stopped 
   const aMinutePasses = async () => {
     for (const fire of periods.splice(0)) fire()
     await settle()
-    await renderBand($)
-    await settle()
   }
   on('agent.list', () => {
     if (!isListed) throw new Error('no list')
