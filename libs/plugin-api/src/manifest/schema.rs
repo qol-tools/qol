@@ -116,10 +116,9 @@ impl PluginManifest {
                 .is_some_and(|declared| declared.while_held)
         };
         let has_own_entry = |id: &str| {
-            let exported = self
-                .shortcuts
-                .iter()
-                .any(|shortcut| shortcut.export_to_launcher && shortcut.action == id);
+            let exported = self.shortcuts.iter().any(|shortcut| {
+                shortcut.enabled && shortcut.export_to_launcher && shortcut.action == id
+            });
             exported || (self.launcher.is_some() && id == OPEN_ACTION)
         };
         self.executable_actions()

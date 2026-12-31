@@ -1019,6 +1019,10 @@ fn the_launcher_lists_what_a_key_can_run_once() {
             shortcut("export_to_launcher = false"),
             vec!["open", "lock", "volume-up"],
         ),
+        (
+            shortcut("enabled = false"),
+            vec!["open", "lock", "volume-up"],
+        ),
         (shortcut("action = \"lock\""), vec!["open", "volume-up"]),
         (flow.to_string(), vec!["lock", "volume-up"]),
     ];
