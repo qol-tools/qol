@@ -99,6 +99,12 @@ pub fn match_strength(name: &str, query: &str) -> f32 {
     ((score.round() - 30.0) / 70.0).clamp(0.0, 1.0)
 }
 
+pub fn toggle_strength(name: &str, query: &str) -> f32 {
+    name.match_indices(' ')
+        .map(|(at, space)| match_strength(&name[at + space.len()..], query))
+        .fold(match_strength(name, query), f32::max)
+}
+
 fn fuzzy_gaps(name: &str, query: &str) -> Option<usize> {
     let name: Vec<char> = name.chars().collect();
     let mut gaps = 0;
@@ -134,6 +140,26 @@ mod tests {
         );
         assert_eq!(match_strength("Terminal", "zz"), 0.0);
         assert_eq!(match_strength("Terminal", "Terminal"), 1.0);
+    }
+
+    #[test]
+    fn a_toggle_is_never_drawn_smaller_than_the_sides_it_leads() {
+        let cases = [
+            ("Toggle output mute", "Mute output", "mute"),
+            ("Toggle microphone mute", "Mute microphone", "mic"),
+            ("Toggle night mode", "Turn night mode on", "night"),
+            (
+                "Toggle mouse acceleration",
+                "Turn mouse acceleration off",
+                "acc",
+            ),
+            ("Toggle dark theme", "Turn dark theme on", "zz"),
+        ];
+        for (toggle, side, query) in cases {
+            let toggle = toggle_strength(toggle, query);
+            let side = match_strength(side, query);
+            assert!(toggle >= side, "{query}: {toggle} {side}");
+        }
     }
 
     #[test]

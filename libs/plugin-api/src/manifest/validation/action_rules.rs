@@ -128,6 +128,12 @@ fn validate_kind_contract(action_id: &str, action: &ActionDeclaration) -> Result
             action_id
         );
     }
+    if action.while_held && !action.continuous {
+        bail!(
+            "action catalog entry {:?} cannot set while_held unless it is continuous",
+            action_id
+        );
+    }
 
     match action.kind {
         ActionType::Run | ActionType::Settings => {

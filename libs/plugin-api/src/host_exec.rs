@@ -202,6 +202,14 @@ pub fn run_exec(target: &str, action: &str) -> Result<(), String> {
     fire_action_request(target, action)
 }
 
+pub fn press_action(plugin_id: &str, action_id: &str) -> Result<(), String> {
+    fire_daemon_post(
+        plugin_id,
+        action_id,
+        &api_routes::plugin_press(plugin_id, action_id),
+    )
+}
+
 fn fire_shortcut_request(id: &str) -> Result<(), String> {
     if crate::manifest::validate_safe_identifier(id).is_err() {
         return Err(format!("Invalid shortcut id: {id}"));

@@ -44,6 +44,7 @@ fn action(label: &str, peer: Option<PeerExposure>) -> ActionDeclaration {
         label: label.to_string(),
         kind: ActionType::Run,
         continuous: false,
+        while_held: false,
         args: Some(vec!["blink".to_string()]),
         config_key: None,
         checked: false,

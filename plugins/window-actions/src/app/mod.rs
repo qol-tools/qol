@@ -282,6 +282,25 @@ mod tests {
     }
 
     #[test]
+    fn every_action_the_launcher_offers_runs_from_one_press() {
+        let manifest = qol_plugin_api::manifest::PluginManifest::load_and_validate("plugin.toml")
+            .expect("plugin.toml invalid");
+        let offered = manifest.launcher_actions();
+        assert!(!offered.is_empty());
+        for action in offered {
+            let token = &manifest
+                .catalog_runtime_args(&action.id)
+                .expect("a run action has runtime args")[0];
+            let parsed = parse_request(&request(token, serde_json::Value::Null));
+            assert!(
+                matches!(parsed, ReadResult::Command(Command::Execute(_))),
+                "{}",
+                action.id
+            );
+        }
+    }
+
+    #[test]
     fn parses_continuous_action_phases() {
         let result = parse_request(&request(
             "glide-left",

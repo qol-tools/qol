@@ -12,7 +12,7 @@ use qol_gpui::theme::{
 use super::files::spaced_path;
 use super::layout::APP_PANEL_WIDTH;
 use super::tags;
-use super::view::{tile, TileInk};
+use super::view::{tile, Art, TileInk};
 use super::LauncherView;
 use crate::discovery::details::{date_label, AppAbout};
 
@@ -39,7 +39,7 @@ const INNER_WIDTH: f32 = APP_PANEL_WIDTH - 2.0 * SPACE_SNUG - 2.0 * SPACE_INSET;
 
 pub struct About<'a> {
     pub name: &'a str,
-    pub icon: Option<&'a Path>,
+    pub icon: Option<Art<'a>>,
     pub about: Option<&'a AppAbout>,
     pub loading: bool,
     pub home: Option<&'a Path>,

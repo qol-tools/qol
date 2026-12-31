@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::discovery;
 use crate::frecency::{self, FrequencyData};
+use qol_plugin_api::launcher_actions::ActionEntry;
 use qol_plugin_api::launcher_flows::FlowEntry;
 
 use super::search::{
@@ -37,6 +38,7 @@ pub struct EntryStore {
     app_entries: Arc<Vec<discovery::AppEntry>>,
     file_entries: Arc<Vec<discovery::FileEntry>>,
     flow_entries: Arc<Vec<FlowEntry>>,
+    action_entries: Arc<Vec<ActionEntry>>,
     cache: Vec<Scored>,
     cache_key: Option<FilterKey>,
     filter_history: Vec<(FilterKey, Vec<Scored>)>,
@@ -52,6 +54,7 @@ impl EntryStore {
         app_entries: Arc<Vec<discovery::AppEntry>>,
         file_entries: Arc<Vec<discovery::FileEntry>>,
         flow_entries: Arc<Vec<FlowEntry>>,
+        action_entries: Arc<Vec<ActionEntry>>,
     ) -> Self {
         let frecency_path = frecency::default_store_path(qol_conventions::launcher::WINDOW_TITLE);
         discovery::legacy_store::move_legacy_store(&frecency_path);
@@ -61,6 +64,7 @@ impl EntryStore {
             app_entries,
             file_entries,
             flow_entries,
+            action_entries,
             cache: Vec::new(),
             cache_key: None,
             filter_history: Vec::new(),
@@ -168,6 +172,7 @@ impl EntryStore {
                     apps: &self.app_entries,
                     files: &self.file_entries,
                     flows: &self.flow_entries,
+                    actions: &self.action_entries,
                 },
                 &self.filter_history.last().unwrap().1,
                 query,
@@ -217,16 +222,19 @@ impl EntryStore {
         app_entries: Arc<Vec<discovery::AppEntry>>,
         file_entries: Arc<Vec<discovery::FileEntry>>,
         flow_entries: Arc<Vec<FlowEntry>>,
+        action_entries: Arc<Vec<ActionEntry>>,
     ) {
         if Arc::ptr_eq(&self.app_entries, &app_entries)
             && Arc::ptr_eq(&self.file_entries, &file_entries)
             && Arc::ptr_eq(&self.flow_entries, &flow_entries)
+            && Arc::ptr_eq(&self.action_entries, &action_entries)
         {
             return;
         }
         self.app_entries = app_entries;
         self.file_entries = file_entries;
         self.flow_entries = flow_entries;
+        self.action_entries = action_entries;
         self.cache.clear();
         self.cache_key = None;
         self.filter_history.clear();
@@ -245,6 +253,7 @@ impl EntryStore {
             ResultSource::File => &self.file_entries[scored.index].name,
             ResultSource::Recent => &self.recent_entries[scored.index].name,
             ResultSource::Flow => &self.flow_entries[scored.index].title,
+            ResultSource::Action => &self.action_entries[scored.index].label,
         }
     }
 
@@ -254,6 +263,10 @@ impl EntryStore {
             ResultSource::File => self.file_entries.get(scored.index).map(ResultItem::File),
             ResultSource::Recent => self.recent_entries.get(scored.index).map(ResultItem::File),
             ResultSource::Flow => self.flow_entries.get(scored.index).map(ResultItem::Flow),
+            ResultSource::Action => self
+                .action_entries
+                .get(scored.index)
+                .map(ResultItem::Action),
         }
     }
 
@@ -362,6 +375,7 @@ impl EntryStore {
                 apps: &self.app_entries,
                 files: &self.file_entries,
                 flows: &self.flow_entries,
+                actions: &self.action_entries,
             },
             query,
             mode,
@@ -492,6 +506,7 @@ mod tests {
             ),
             file_entries: Arc::new(Vec::new()),
             flow_entries: Arc::new(Vec::new()),
+            action_entries: Arc::new(Vec::new()),
             cache: Vec::new(),
             cache_key: None,
             filter_history: Vec::new(),
@@ -557,6 +572,7 @@ mod tests {
                     .collect(),
             ),
             flow_entries: Arc::new(Vec::new()),
+            action_entries: Arc::new(Vec::new()),
             cache: Vec::new(),
             cache_key: None,
             filter_history: Vec::new(),
@@ -606,6 +622,7 @@ mod tests {
             ),
             file_entries: Arc::new(Vec::new()),
             flow_entries: Arc::new(Vec::new()),
+            action_entries: Arc::new(Vec::new()),
             cache: Vec::new(),
             cache_key: None,
             filter_history: Vec::new(),

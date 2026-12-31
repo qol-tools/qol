@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use qol_gpui::HintLabel;
+use qol_plugin_api::launcher_actions::ActionEntry;
 use qol_plugin_api::launcher_flows::{FlowDetail, FlowEntry, FlowPanel};
 use qol_runtime::{could_not, CouldNot};
 
@@ -10,6 +11,15 @@ use crate::flow::{
 };
 
 const FETCH_IO_TIMEOUT: Duration = Duration::from_secs(12);
+
+pub fn press_action(entry: ActionEntry) {
+    std::thread::spawn(move || {
+        let pressed = qol_plugin_api::host_exec::press_action(&entry.plugin_id, &entry.action);
+        if let Err(error) = pressed {
+            log::error!("could not run {}: {error}", entry.key());
+        }
+    });
+}
 
 pub fn fetch_rows(entry: &FlowEntry, text: &str) -> Result<FlowFetch, String> {
     let body = serde_json::json!({ "query": text }).to_string();

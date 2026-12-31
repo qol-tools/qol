@@ -15,7 +15,6 @@ pub(crate) fn press(
     action_id: &str,
     input: Value,
 ) {
-    let told = starts_a_press(&input);
     let plugin_id = plugin_manager
         .lock()
         .identity_index()
@@ -25,12 +24,22 @@ pub(crate) fn press(
         let failure = could_not(UNKNOWN)
             .because("Its plugin is not installed")
             .logged(format!("no plugin with uid {}", plugin_uid.as_str()));
-        if told {
+        if starts_a_press(&input) {
             show(None, &failure);
         }
         return;
     };
-    let Err(error) = try_execute_action_with_input(plugin_manager, &plugin_id, action_id, input)
+    press_plugin(plugin_manager, &plugin_id, action_id, input);
+}
+
+pub(crate) fn press_plugin(
+    plugin_manager: &SharedPluginManager,
+    plugin_id: &str,
+    action_id: &str,
+    input: Value,
+) {
+    let told = starts_a_press(&input);
+    let Err(error) = try_execute_action_with_input(plugin_manager, plugin_id, action_id, input)
     else {
         return;
     };
@@ -39,8 +48,8 @@ pub(crate) fn press(
         return;
     }
     show(
-        Some(&plugin_id),
-        &explain(&attempt(&plugin_id, action_id), &error),
+        Some(plugin_id),
+        &explain(&attempt(plugin_id, action_id), &error),
     );
 }
 

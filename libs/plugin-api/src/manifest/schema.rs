@@ -5,6 +5,8 @@ use std::collections::{BTreeSet, HashMap};
 
 pub type ActionCatalog = indexmap::IndexMap<String, ActionDeclaration>;
 
+const OPEN_ACTION: &str = "open";
+
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum LauncherKind {
@@ -107,6 +109,25 @@ impl PluginManifest {
             .collect()
     }
 
+    pub fn launcher_actions(&self) -> Vec<DeclaredAction> {
+        let only_while_held = |id: &str| {
+            self.actions
+                .get(id)
+                .is_some_and(|declared| declared.while_held)
+        };
+        let has_own_entry = |id: &str| {
+            let exported = self.shortcuts.iter().any(|shortcut| {
+                shortcut.enabled && shortcut.export_to_launcher && shortcut.action == id
+            });
+            exported || (self.launcher.is_some() && id == OPEN_ACTION)
+        };
+        self.executable_actions()
+            .into_iter()
+            .filter(|action| action.kind == ActionType::Run && action.hotkey)
+            .filter(|action| !only_while_held(&action.id) && !has_own_entry(&action.id))
+            .collect()
+    }
+
     pub fn catalog_runtime_args(&self, action_id: &str) -> Option<Vec<String>> {
         let action = self.actions.get(action_id)?;
         if !action.kind.is_executable() {
@@ -122,6 +143,13 @@ impl PluginManifest {
     }
 
     fn catalog_executable_actions(&self) -> Vec<DeclaredAction> {
+        let toggle_picture = |side: &str| {
+            self.actions.values().find_map(|toggle| {
+                let switch = toggle.switch.as_ref()?;
+                let flips = switch.on == side || switch.off == side;
+                flips.then(|| toggle.picture.clone())?
+            })
+        };
         self.actions
             .iter()
             .filter(|(_, action)| action.kind.is_executable())
@@ -129,7 +157,7 @@ impl PluginManifest {
                 id: id.clone(),
                 label: action.label.clone(),
                 kind: action.kind,
-                picture: action.picture.clone(),
+                picture: action.picture.clone().or_else(|| toggle_picture(id)),
                 hotkey: action.hotkey,
                 switch: action.switch.clone(),
             })
@@ -196,6 +224,8 @@ pub struct ActionDeclaration {
     pub kind: ActionType,
     #[serde(default)]
     pub continuous: bool,
+    #[serde(default)]
+    pub while_held: bool,
     #[serde(default)]
     pub args: Option<Vec<String>>,
     #[serde(default)]
@@ -266,7 +296,7 @@ fn default_true() -> bool {
 }
 
 fn default_shortcut_action() -> String {
-    "open".to_string()
+    OPEN_ACTION.to_string()
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

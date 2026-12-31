@@ -710,7 +710,7 @@ mod tests {
         ]);
         let files: Arc<Vec<FileEntry>> = Arc::new(Vec::new());
         let flows: Arc<Vec<crate::flow::FlowEntry>> = Arc::new(Vec::new());
-        let mut store = EntryStore::new(apps, files, flows);
+        let mut store = EntryStore::new(apps, files, flows, Arc::new(Vec::new()));
 
         let mut state = LauncherState::new();
         state.mode = SearchMode::Apps;

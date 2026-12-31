@@ -76,24 +76,28 @@ label = "Glide left"
 picture = "window-glide:left"
 args = ["glide-left"]
 continuous = true
+while_held = true
 
 [action.glide-right]
 label = "Glide right"
 picture = "window-glide:right"
 args = ["glide-right"]
 continuous = true
+while_held = true
 
 [action.glide-up]
 label = "Glide up"
 picture = "window-glide:upward"
 args = ["glide-up"]
 continuous = true
+while_held = true
 
 [action.glide-down]
 label = "Glide down"
 picture = "window-glide:downward"
 args = ["glide-down"]
 continuous = true
+while_held = true
 
 [action.settings]
 label = "Settings"

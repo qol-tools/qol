@@ -16,7 +16,7 @@ use super::layout::PANEL_WIDTH;
 use super::sizing::FileCardSize;
 use super::state::PanelItem;
 use super::tags;
-use super::view::{enter_cue, name_text, tile, TileInk};
+use super::view::{enter_cue, name_text, tile, Art, TileInk};
 use super::LauncherView;
 use crate::discovery::details::{FactKind, FactText, FileDetails};
 
@@ -129,7 +129,9 @@ pub fn file_card(
                 .child(
                     tile(
                         card.name,
-                        card.details.and_then(|details| details.icon.as_deref()),
+                        card.details
+                            .and_then(|details| details.icon.as_deref())
+                            .map(Art::File),
                         ICON_TILE,
                         ICON_SIZE,
                         RADIUS_TIGHT,
@@ -234,7 +236,7 @@ pub fn panel(panel: Panel<'_>) -> Div {
                 .gap(px(SPACE_INSET))
                 .child(tile(
                     panel.name,
-                    panel.icon,
+                    panel.icon.map(Art::File),
                     PANEL_ICON,
                     PANEL_ICON,
                     0.0,

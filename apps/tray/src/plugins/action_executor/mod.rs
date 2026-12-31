@@ -18,7 +18,7 @@ mod tracking;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use press::press;
+pub(crate) use press::{press, press_plugin};
 pub(crate) use resolution::daemon_socket;
 pub(crate) use tracking::ProcessTracker;
 

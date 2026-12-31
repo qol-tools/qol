@@ -108,14 +108,19 @@ Sections:
   `settings` actions; omit it to use `[id]`. `toggle-config` entries require
   `config_key` and are not executable/hotkey-bindable. `hotkey = false` keeps an
   action out of the hotkey list; every action that takes input needs it, since a
-  key press carries none. `switch = { on = "<action-id>", off = "<action-id>" }` marks
+  key press carries none. Every `run` action a key can run is also listed in the
+  launcher under its `label` and the plugin's name, with no entry of its own to
+  write. `while_held = true` marks a `continuous` action that only makes sense
+  while its key is down, such as a window glide, and keeps it out of the
+  launcher; it needs `continuous = true`. `switch = { on = "<action-id>", off = "<action-id>" }` marks
   a "Toggle <thing>" action whose two sides are other `run` actions; the hotkey
   list folds the three into one card with Toggle, On and Off. A plugin that
   cannot flip by itself adds `query` and `value` (a dotted path to a boolean in
   the query's answer) and leaves `args` out: the tray reads the state and runs
   the other side, so the plugin never receives the toggle's own id. When the
   answer holds no boolean, nothing runs. `picture` optionally
-  names a picture spec (section 2.2) drawn on the action's card. Dashboard
+  names a picture spec (section 2.2) drawn on the action's card and its
+  launcher row; an on or off side without one takes its toggle's. Dashboard
   actions, hotkey choices, shortcut validation, and runtime argv resolution
   use this catalog first.
 - `[menu]` (`MenuConfig`): `label`, optional `icon`, and `items` (may be `[]`).
@@ -125,7 +130,10 @@ Sections:
   AND an `action` of type `ActionType` (`run` | `settings` | `toggle-config`,
   TOML spelling `"toggle-config"`).
 - `[[shortcuts]]` (`ShortcutDeclaration`): `id`, `name`, `enabled` (default true),
-  `export_to_launcher` (default true), `action` (default `"open"`). `action` must
+  `export_to_launcher` (default true), `action` (default `"open"`). Only the
+  `open` action keeps an exported shortcut, because it is the app itself in the
+  launcher and the system's app menu; every other action reaches the launcher from
+  its `[action.<id>]` entry. `action` must
   reference an existing executable `[action.<id>]` entry when the catalog is
   present, otherwise an existing executable menu action id.
   `app_window` (default false) marks the one shortcut that opens the plugin's own
@@ -578,6 +586,11 @@ The same transport carries config **queries**.
   daemon/runtime target. `ActionType::ToggleConfig` is not executable or
   hotkey-bindable; checkbox `checked` is the manifest-declared initial value, not
   live config.
+- The launcher reads the actions a key can run from `launcher-actions.json`, which
+  the tray writes from `PluginManifest::launcher_actions` on every launcher sync.
+  Enter closes the launcher and then sends `POST
+  /api/plugins/{id}/actions/{action}/press`, which answers at once, runs the action
+  as a key press would and shows the same pop-up when it fails.
 - Launcher export (`export_to_launcher`) is a third concept, orthogonal to hotkeys
   and to shortcuts: it writes a macOS `.app` / Linux `.desktop` that runs
   `qol-tray exec shortcut <id>` (Windows no-op, honoring "leave host as found").
