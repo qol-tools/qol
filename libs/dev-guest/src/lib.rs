@@ -491,22 +491,28 @@ fn read_frame_cancellable<T: DeserializeOwned>(
             .get_ref()
             .set_read_timeout(Some(remaining.min(Duration::from_millis(100))))
             .context("failed to set guest-control response timeout")?;
-        match reader.read_until(b'\n', &mut encoded) {
-            Ok(0) => bail!("guest-control connection closed"),
-            Ok(_) if encoded.last() == Some(&b'\n') => {
-                encoded.pop();
-                return serde_json::from_slice(&encoded).context("invalid guest-control frame");
+        match reader.fill_buf() {
+            Ok([]) => bail!("guest-control connection closed"),
+            Ok(available) => {
+                let newline = available.iter().position(|byte| *byte == b'\n');
+                let content = newline.unwrap_or(available.len());
+                encoded.extend_from_slice(&available[..content]);
+                reader.consume(content + usize::from(newline.is_some()));
+                if encoded.len() > MAX_FRAME_BYTES {
+                    bail!("guest-control frame exceeds {MAX_FRAME_BYTES} bytes");
+                }
+                if newline.is_some() {
+                    return serde_json::from_slice(&encoded).context("invalid guest-control frame");
+                }
             }
-            Ok(_) => {}
             Err(error)
                 if matches!(
                     error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
                 ) => {}
             Err(error) => return Err(error).context("failed to read guest-control response"),
-        }
-        if encoded.len() > MAX_FRAME_BYTES {
-            bail!("guest-control frame exceeds {MAX_FRAME_BYTES} bytes");
         }
     }
 }
@@ -895,5 +901,62 @@ mod tests {
         released_tx.send(()).unwrap();
         assert!(error.to_string().contains("cancelled"), "{error:#}");
         server.join().unwrap();
+    }
+
+    fn request_answered_by(
+        timeout: Duration,
+        answer: impl FnOnce(TcpStream) + Send + 'static,
+    ) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let hello = GuestMessage::Hello {
+                hello: Box::new(hello()),
+            };
+            write_frame(&mut stream, &hello).unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let _: GuestRequest = read_frame(&mut reader).unwrap();
+            answer(stream);
+        });
+        let mut client = GuestControlClient::connect_verified_identity(
+            address,
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            "linux/mint-cinnamon",
+            "fixture-1",
+            "mint-lane-1",
+        )
+        .unwrap();
+        let error = client.request(RequestAction::Ping, timeout).unwrap_err();
+        drop(client);
+        server.join().unwrap();
+        error.to_string()
+    }
+
+    #[test]
+    fn a_response_that_never_ends_is_refused_at_the_frame_limit() {
+        let error = request_answered_by(Duration::from_secs(30), |mut stream| {
+            let chunk = [b'x'; 4096];
+            for _ in 0..(4 * MAX_FRAME_BYTES / chunk.len()) {
+                if stream.write_all(&chunk).is_err() {
+                    return;
+                }
+            }
+        });
+        assert!(error.contains("exceeds"), "{error}");
+    }
+
+    #[test]
+    fn a_response_that_trickles_in_still_times_out() {
+        let error = request_answered_by(Duration::from_millis(200), |mut stream| {
+            for _ in 0..500 {
+                if stream.write_all(b"x").is_err() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+        assert!(error.contains("timed out"), "{error}");
     }
 }
