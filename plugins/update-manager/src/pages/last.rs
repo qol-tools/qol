@@ -30,6 +30,7 @@ pub(super) fn pages(session: &Session, now: NaiveDateTime) -> Vec<Sheet> {
     let mut sheets = vec![page(session, now)];
     for (index, run) in session.host.runs.iter().take(SHOWN).enumerate() {
         sheets.push(one(index, run, now));
+        sheets.extend(packages(index, run));
     }
     sheets
 }
@@ -73,10 +74,11 @@ fn one(index: usize, run: &Run, now: NaiveDateTime) -> Sheet {
         },
         "what this run changed.",
     );
-    for (name, count) in &run.groups {
+    if !run.groups.is_empty() {
         sheet.row(
-            Row::new(format!("group:{name}"), name.as_str())
-                .value(plural(*count, "package", "packages")),
+            Row::new("updated", "Updated")
+                .value(plural(run.upgraded, "package", "packages"))
+                .open(packages_id(index)),
         );
     }
     if run.added > 0 {
@@ -103,4 +105,23 @@ fn one(index: usize, run: &Run, now: NaiveDateTime) -> Sheet {
         sheet.row(Row::new("startup", "After startup").value(after));
     }
     sheet
+}
+
+fn packages_id(index: usize) -> String {
+    format!("run:{index}:packages")
+}
+
+fn packages(index: usize, run: &Run) -> Option<Sheet> {
+    if run.groups.is_empty() {
+        return None;
+    }
+    let mut sheet = Sheet::new(packages_id(index), "updated");
+    sheet.group("updated", "what this run updated.");
+    for (name, count) in &run.groups {
+        sheet.row(
+            Row::new(format!("group:{name}"), name.as_str())
+                .value(plural(*count, "package", "packages")),
+        );
+    }
+    Some(sheet)
 }

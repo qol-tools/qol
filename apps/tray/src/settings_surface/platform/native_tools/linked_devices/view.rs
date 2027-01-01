@@ -1,12 +1,12 @@
 use super::super::data::{request_json, REQUEST_TIMEOUT};
 use super::keys::{Command, Moment, KEYS};
-use super::model::{self, Action, Control, Row, NAME_RULE};
+use super::model::{self, Action, Control, Known, Place, Row, NAME_RULE};
 use super::snapshot::{self, Snapshot};
 use crate::features::linked_devices::settings::{self, CatalogOperation, Failure, InvitationInfo};
 use gpui::prelude::*;
 use gpui::{
-    div, AnyElement, App, AsyncApp, ClipboardItem, Context, Div, FocusHandle, Focusable,
-    KeyDownEvent, Keystroke, Render, WeakEntity, Window,
+    div, AnyElement, App, AsyncApp, ClipboardItem, Context, FocusHandle, Focusable, KeyDownEvent,
+    Keystroke, Render, WeakEntity, Window,
 };
 use qol_gpui::deck;
 use qol_gpui::kit::kit;
@@ -26,7 +26,6 @@ use qol_gpui::settings_panel::{
 use qol_gpui::text_edit::{self, TextField, TextPress};
 use qol_peers::admin::{Request, Response};
 use qol_peers::enrollment::ExportedInvitation;
-use qol_peers::PeerId;
 use qol_runtime::local_http::Method;
 use qol_runtime::PlatformStateClient;
 use std::cell::{Cell, RefCell};
@@ -34,24 +33,47 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
-const CARD_DEPTH: usize = 1;
 const CARD_ANIMATION: &str = "linked-devices-card-slide";
 const COPIED: &str =
     "Invitation copied. Paste it on the other device, then approve its request here.";
 const NOTHING_COPIED: &str = "Copy the invitation on the other device first, then paste it here.";
 const NOT_AN_INVITATION: &str = "The clipboard does not hold an invitation. Nothing was sent.";
-const PAGE_IDS: [&str; 4] = [
-    "linked-devices-list",
-    "linked-devices-row",
-    "linked-devices-spinner",
-    "linked-devices-action",
+const LAYER_IDS: [[&str; 4]; 2] = [
+    [
+        "linked-devices-list",
+        "linked-devices-row",
+        "linked-devices-spinner",
+        "linked-devices-action",
+    ],
+    [
+        "linked-devices-card-list",
+        "linked-devices-card-row",
+        "linked-devices-card-spinner",
+        "linked-devices-card-action",
+    ],
 ];
-const CARD_IDS: [&str; 4] = [
-    "linked-devices-card-list",
-    "linked-devices-card-row",
-    "linked-devices-card-spinner",
-    "linked-devices-card-action",
-];
+
+struct Level {
+    place: Place,
+    return_to: usize,
+    mark: Option<f32>,
+    scroll: SelectionScroll,
+}
+
+struct Closing {
+    level: Level,
+    depth: usize,
+    selected: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Layer<'a> {
+    depth: usize,
+    selected: usize,
+    scroll: &'a SelectionScroll,
+    live: bool,
+    focused: bool,
+}
 
 enum Editing {
     None,
@@ -65,10 +87,9 @@ pub(super) struct LinkedDevicesView {
     snapshot: Option<Snapshot>,
     catalog: Option<Vec<CatalogOperation>>,
     withheld: Vec<crate::plugins::PluginId>,
-    open: Option<(PeerId, usize)>,
-    closing: Option<PeerId>,
+    levels: Vec<Level>,
+    closing: Option<Closing>,
     transition: deck::Transition,
-    mark: Option<f32>,
     body_bounds: deck::BodyBounds,
     row_bounds: deck::RowBounds,
     stopped: bool,
@@ -80,7 +101,6 @@ pub(super) struct LinkedDevicesView {
     poller: bool,
     selected: usize,
     page_scroll: SelectionScroll,
-    card_scroll: SelectionScroll,
     sequence: u64,
     editing: Editing,
     field: TextField,
@@ -101,10 +121,9 @@ impl LinkedDevicesView {
             snapshot: None,
             catalog: None,
             withheld: Vec::new(),
-            open: None,
+            levels: Vec::new(),
             closing: None,
             transition: deck::Transition::default(),
-            mark: None,
             body_bounds: Rc::new(Cell::new(None)),
             row_bounds: Rc::new(RefCell::new(HashMap::new())),
             stopped: false,
@@ -116,7 +135,6 @@ impl LinkedDevicesView {
             poller: false,
             selected: 1,
             page_scroll: SelectionScroll::new(),
-            card_scroll: SelectionScroll::new(),
             sequence: 0,
             editing: Editing::None,
             field: TextField::new(),
@@ -279,68 +297,90 @@ impl LinkedDevicesView {
         next
     }
 
-    fn card(&self) -> Option<(String, Vec<Row>)> {
-        let (peer_id, _) = self.open?;
-        self.card_for(peer_id)
-    }
-
-    fn card_for(&self, peer_id: PeerId) -> Option<(String, Vec<Row>)> {
-        model::card(
-            self.snapshot.as_ref(),
-            self.catalog.as_deref(),
-            &self.withheld,
-            peer_id,
+    fn opened(&self, place: Place) -> Option<(String, Vec<Row>)> {
+        model::page(
+            Known {
+                snapshot: self.snapshot.as_ref(),
+                catalog: self.catalog.as_deref(),
+                withheld: &self.withheld,
+                source: self.source.as_ref(),
+                invitation: self.invitation.as_ref(),
+            },
+            place,
         )
     }
 
-    fn open_card(&mut self, peer_id: PeerId) {
-        self.mark = deck::row_mark(&self.row_bounds, self.selected, self.body_bounds.get());
+    fn open(&mut self, place: Place) {
         self.closing = None;
-        self.open = Some((peer_id, self.selected));
+        self.levels.push(Level {
+            place,
+            return_to: self.selected,
+            mark: deck::row_mark(&self.row_bounds, self.selected, self.body_bounds.get()),
+            scroll: SelectionScroll::new(),
+        });
         self.selected = 0;
-        self.card_scroll.rewind();
         self.transition.push();
     }
 
-    fn close_card(&mut self) {
-        if let Some((_, selected)) = self.open.take() {
-            self.selected = selected;
-            self.page_scroll.reveal(selected);
+    fn close_to(&mut self, depth: usize) -> Option<Closing> {
+        let closing = Closing {
+            depth: self.levels.len(),
+            selected: self.selected,
+            level: self.levels.pop()?,
+        };
+        let lowest = self.levels.drain(depth.min(self.levels.len())..).next();
+        self.selected = lowest.map_or(closing.level.return_to, |level| level.return_to);
+        self.scroll().reveal(self.selected);
+        Some(closing)
+    }
+
+    fn close_vanished(&mut self) {
+        let vanished = self
+            .levels
+            .iter()
+            .position(|level| self.opened(level.place).is_none());
+        if let Some(depth) = vanished {
+            self.close_to(depth);
         }
     }
 
-    fn leave(&mut self, cx: &mut Context<Self>) {
-        let Some((peer_id, _)) = self.open else {
+    fn leave_to(&mut self, depth: usize, cx: &mut Context<Self>) {
+        if depth >= self.levels.len() {
             return;
-        };
-        self.closing = Some(peer_id);
-        self.close_card();
+        }
+        self.closing = self.close_to(depth);
         self.transition.leave();
-        deck::after_transition(cx, |view, cx| {
-            view.closing = None;
+        let step = self.transition.step();
+        deck::after_transition(cx, move |view, cx| {
+            if view.transition.step() == step {
+                view.closing = None;
+            }
             cx.notify();
         });
     }
 
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.leave_to(self.levels.len().saturating_sub(1), cx);
+    }
+
     fn sliver_click(cx: &mut Context<Self>) -> deck::SliverClick {
         let view = cx.weak_entity();
-        Rc::new(move |_, _, cx| {
+        Rc::new(move |depth, _, cx| {
             let _ = view.update(cx, |view, cx| {
-                view.leave(cx);
+                view.leave_to(depth, cx);
                 cx.notify();
             });
         })
     }
 
     fn rows(&self) -> Vec<Row> {
-        if let Some((_, rows)) = self.card() {
-            return rows;
+        match self.levels.last() {
+            Some(level) => self
+                .opened(level.place)
+                .map(|(_, rows)| rows)
+                .unwrap_or_default(),
+            None => model::rows(self.snapshot.as_ref()),
         }
-        model::rows(
-            self.snapshot.as_ref(),
-            self.source.as_ref(),
-            self.invitation.as_ref(),
-        )
     }
 
     fn suspend(&mut self, cx: &mut Context<Self>) {
@@ -382,7 +422,7 @@ impl LinkedDevicesView {
                     None => self.withheld.push(plugin),
                 }
             }
-            Action::Open(peer_id) => self.open_card(peer_id),
+            Action::Open(place) => self.open(place),
             Action::Paste => self.paste(cx),
             Action::Copy => {
                 if let Some(Response::Invitation { document, .. }) = &self.invitation {
@@ -391,7 +431,11 @@ impl LinkedDevicesView {
                 }
             }
             Action::Send(request) => {
-                if matches!(request, Request::Nearby { .. } | Request::Revoke { .. }) {
+                let on_device = matches!(
+                    self.levels.last().map(|level| level.place),
+                    Some(Place::Device(_))
+                );
+                if on_device && matches!(request, Request::Nearby { .. } | Request::Revoke { .. }) {
                     self.leave(cx);
                 }
                 self.work(Some(request), cx)
@@ -469,20 +513,18 @@ impl LinkedDevicesView {
     fn move_selection(&mut self, step: ListStep) {
         let rows = self.rows();
         let navigable = Self::navigable(&rows);
-        let page = self.scroll(self.open.is_some()).page(navigable.len());
+        let page = self.scroll().page(navigable.len());
         let Some(next) = step.walk(&navigable, self.selected, page) else {
             return;
         };
         self.selected = next;
-        self.scroll(self.open.is_some()).reveal(self.selected);
+        self.scroll().reveal(self.selected);
     }
 
-    fn scroll(&self, card: bool) -> &SelectionScroll {
-        if card {
-            &self.card_scroll
-        } else {
-            &self.page_scroll
-        }
+    fn scroll(&self) -> &SelectionScroll {
+        self.levels
+            .last()
+            .map_or(&self.page_scroll, |level| &level.scroll)
     }
 
     fn sync_selection(&mut self, rows: &[Row]) {
@@ -496,7 +538,7 @@ impl LinkedDevicesView {
     }
 
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match escape_step(usize::from(self.open.is_some()), false, true) {
+        match escape_step(self.levels.len(), false, true) {
             EscapeStep::CloseFilter => {}
             EscapeStep::PopCard => {
                 self.leave(cx);
@@ -569,14 +611,14 @@ impl LinkedDevicesView {
 
     fn render_row(
         &self,
-        card: bool,
+        layer: Layer<'_>,
         index: usize,
         row: &Row,
         current_group: bool,
-        focused: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let [_, row_id, spinner_id, action_id] = ids(card);
+        let [_, row_id, spinner_id, action_id] = ids(layer.depth);
+        let focused = layer.focused;
         let kit = kit();
         if row.header {
             return SettingsGroupHeader::new(
@@ -587,11 +629,11 @@ impl LinkedDevicesView {
             .current(current_group && focused)
             .into_any_element();
         }
-        let selected = self.selected == index;
+        let selected = layer.selected == index;
         let ground = RowGround::of(selected, focused);
-        let editing_name = selected && matches!(self.editing, Editing::Name);
+        let editing_name = layer.live && selected && matches!(self.editing, Editing::Name);
         let action = row.action.clone();
-        let busy = selected && self.pending;
+        let busy = layer.live && selected && self.pending;
         let mut values = settings_value_group();
         if busy && row.control != Control::Chip {
             values = values.child(settings_action_spinner((spinner_id, index), kit));
@@ -638,35 +680,27 @@ impl LinkedDevicesView {
                 kit,
             ))
             .child(values)
-            .children((!card).then(|| deck::bounds_recorder(Rc::clone(&self.row_bounds), index)))
+            .children(
+                layer
+                    .live
+                    .then(|| deck::bounds_recorder(Rc::clone(&self.row_bounds), index)),
+            )
             .into_any_element()
     }
 
-    fn render_list(
-        &self,
-        card: bool,
-        rows: &[Row],
-        focused: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_list(&self, layer: Layer<'_>, rows: &[Row], cx: &mut Context<Self>) -> AnyElement {
         let total = rows.len();
         let cursor_group = rows
-            .get(..=self.selected.min(total.saturating_sub(1)))
+            .get(..=layer.selected.min(total.saturating_sub(1)))
             .and_then(|seen| seen.iter().rposition(|row| row.header));
         let mut children = Vec::with_capacity(total);
         for (index, row) in rows.iter().enumerate() {
-            children.push(self.render_row(
-                card,
-                index,
-                row,
-                cursor_group == Some(index),
-                focused,
-                cx,
-            ));
+            children.push(self.render_row(layer, index, row, cursor_group == Some(index), cx));
         }
-        self.scroll(card)
+        layer
+            .scroll
             .scroller(
-                ids(card)[0],
+                ids(layer.depth)[0],
                 settings_list(),
                 settings_rows(),
                 children,
@@ -675,46 +709,63 @@ impl LinkedDevicesView {
             .into_any_element()
     }
 
-    fn render_page(&self, rows: &[Row], focused: bool, cx: &mut Context<Self>) -> Div {
-        settings_page().child(self.render_list(self.open.is_some(), rows, focused, cx))
-    }
-
     fn render_deck(&self, rows: &[Row], focused: bool, cx: &mut Context<Self>) -> AnyElement {
         let kit = kit();
         let width = deck::body_width(self.body_bounds.get());
-        let front = self.render_page(rows, focused, cx);
-        if self.open.is_some() {
+        let depth = self.levels.len();
+        let front = settings_page().child(self.render_list(
+            Layer {
+                depth,
+                selected: self.selected,
+                scroll: self.scroll(),
+                live: true,
+                focused,
+            },
+            rows,
+            cx,
+        ));
+        let leaving = self.closing.as_ref().and_then(|closing| {
+            let (_, rows) = self.opened(closing.level.place)?;
+            let card = settings_page().child(self.render_list(
+                Layer {
+                    depth: closing.depth,
+                    selected: closing.selected,
+                    scroll: &closing.level.scroll,
+                    live: false,
+                    focused: false,
+                },
+                &rows,
+                cx,
+            ));
+            Some((card, self.transition.exit(closing.depth, width)))
+        });
+        if depth > 0 {
             return deck::shell(deck::render(
                 kit,
                 front,
                 deck::DeckFrame {
-                    depth: CARD_DEPTH,
-                    slide: self.transition.entrance(CARD_DEPTH, width),
-                    closing: None,
+                    depth,
+                    slide: self.transition.entrance(depth, width),
+                    closing: leaving,
                     animation_id: CARD_ANIMATION,
-                    marks: vec![self.mark],
+                    marks: self.levels.iter().map(|level| level.mark).collect(),
                     on_sliver: Some(Self::sliver_click(cx)),
                 },
             ));
         }
-        let Some((_, leaving)) = self.closing.and_then(|peer_id| self.card_for(peer_id)) else {
-            return front.into_any_element();
-        };
-        let card = settings_page().child(self.render_list(true, &leaving, false, cx));
-        deck::shell(deck::reveal(
-            kit,
-            front,
-            card,
-            self.transition.exit(CARD_DEPTH, width),
-        ))
+        match leaving {
+            Some((card, slide)) => deck::shell(deck::reveal(kit, front, card, slide)),
+            None => front.into_any_element(),
+        }
     }
 }
 
 impl CustomSettingsBreadcrumbs for LinkedDevicesView {
     fn settings_breadcrumbs(&self) -> Vec<SettingsDestination> {
-        self.card()
-            .and_then(|(title, _)| SettingsDestination::new(title).ok())
-            .into_iter()
+        self.levels
+            .iter()
+            .filter_map(|level| self.opened(level.place))
+            .filter_map(|(title, _)| SettingsDestination::new(title).ok())
             .collect()
     }
 
@@ -763,9 +814,7 @@ impl Render for LinkedDevicesView {
             self.poll(cx);
         }
         self.start_polling(cx);
-        if self.open.is_some() && self.card().is_none() {
-            self.close_card();
-        }
+        self.close_vanished();
         let rows = self.rows();
         self.sync_selection(&rows);
         let loading = self.snapshot.is_none() && (self.pending || self.polling);
@@ -806,12 +855,8 @@ fn failure_message(error: &Failure, failed: &'static str) -> &'static str {
     }
 }
 
-fn ids(card: bool) -> [&'static str; 4] {
-    if card {
-        CARD_IDS
-    } else {
-        PAGE_IDS
-    }
+fn ids(depth: usize) -> [&'static str; 4] {
+    LAYER_IDS[depth % LAYER_IDS.len()]
 }
 
 type Loaded = (
@@ -850,7 +895,7 @@ mod tests {
 
     #[test]
     fn the_refresh_row_offers_nothing_while_it_loads() {
-        let rows = model::rows(None, None, None);
+        let rows = model::rows(None);
         for (pending, enter) in [(false, Some(Word::REFRESH)), (true, None)] {
             assert_eq!(
                 list_moment(&rows, 1, pending),

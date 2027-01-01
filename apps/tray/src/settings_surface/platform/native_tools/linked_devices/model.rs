@@ -1,13 +1,16 @@
 use super::snapshot::Snapshot;
 use crate::features::linked_devices::settings::{CatalogOperation, InvitationInfo};
 use crate::plugins::PluginId;
+use qol_config::text::plural;
 use qol_gpui::settings_panel::SettingsValueTone;
 use qol_gpui::Word;
 use qol_peers::admin::{
     AuthoritySummary, EnrollmentFailure, EnrollmentRequest, ExpectedAuthority, Lifecycle,
-    NearbyRequest, NearbyState, PointzRequest, PointzStatus, Request,
+    NearbyRequest, NearbyState, PointzRequest, PointzStatus, Request, Response,
 };
-use qol_peers::enrollment::{EnrollmentRejection, ExportedInvitation, OutboundEnrollmentState};
+use qol_peers::enrollment::{
+    EnrollmentRejection, ExportedInvitation, OutboundEnrollment, OutboundEnrollmentState,
+};
 use qol_peers::pointz::{PointzDevice, PointzPlugin, PointzTransport};
 use qol_peers::{AuthorityLifetime, AuthorityStatus, PeerId};
 use qol_plugin_api::operations::OperationKey;
@@ -22,6 +25,26 @@ pub(super) const NAME_RULE: &str =
 
 const ENDS_WITH_QOL: &str = "The link ends when qol stops";
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Place {
+    Nearby,
+    Linked,
+    Networks,
+    Outgoing,
+    Phones,
+    Device(PeerId),
+    Unmatched(PeerId),
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Known<'a> {
+    pub snapshot: Option<&'a Snapshot>,
+    pub catalog: Option<&'a [CatalogOperation]>,
+    pub withheld: &'a [PluginId],
+    pub source: Option<&'a (ExportedInvitation, InvitationInfo)>,
+    pub invitation: Option<&'a Response>,
+}
+
 #[derive(Clone)]
 pub(super) enum Action {
     Refresh,
@@ -29,7 +52,7 @@ pub(super) enum Action {
     Paste,
     Copy,
     Toggle(PluginId),
-    Open(PeerId),
+    Open(Place),
     Send(Request),
 }
 
@@ -122,11 +145,14 @@ pub(super) fn wants_enable(snapshot: &Snapshot) -> bool {
     }
 }
 
-pub(super) fn rows(
-    snapshot: Option<&Snapshot>,
-    source: Option<&(ExportedInvitation, InvitationInfo)>,
-    invitation: Option<&qol_peers::admin::Response>,
-) -> Vec<Row> {
+fn ready(snapshot: &Snapshot) -> Option<&AuthoritySummary> {
+    snapshot.status.authority.as_ref().filter(|authority| {
+        matches!(snapshot.status.lifecycle, Lifecycle::Active)
+            && authority.status == AuthorityStatus::Ready
+    })
+}
+
+pub(super) fn rows(snapshot: Option<&Snapshot>) -> Vec<Row> {
     let mut rows = vec![Row::header(
         "this computer",
         "how other devices see this one",
@@ -153,8 +179,7 @@ pub(super) fn rows(
         return rows;
     };
     let expected = authority.expected();
-    let ready = matches!(snapshot.status.lifecycle, Lifecycle::Active)
-        && authority.status == AuthorityStatus::Ready;
+    let ready = ready(snapshot).is_some();
     let mut name = Row::new(
         "Device name",
         "Shown to the devices you link",
@@ -182,19 +207,146 @@ pub(super) fn rows(
         return rows;
     }
 
-    rows.extend(request_rows(snapshot, expected));
-    rows.extend(nearby_rows(snapshot, authority.lifetime, expected));
-    rows.extend(linked_rows(snapshot, expected));
-    rows.extend(invitation_rows(
-        snapshot,
-        source,
-        invitation,
-        authority.lifetime,
-        expected,
-    ));
-    if let Some(pointz) = &snapshot.pointz {
-        rows.extend(phone_rows(pointz, &snapshot.phones, expected));
+    rows.extend(place_rows(snapshot));
+    rows
+}
+
+fn place_rows(snapshot: &Snapshot) -> Vec<Row> {
+    let mut rows = vec![
+        Row::header("other devices", "found, linked and paired"),
+        asks(
+            opening(
+                "Nearby devices",
+                count(snapshot.nearby.len()),
+                Place::Nearby,
+            ),
+            snapshot
+                .nearby
+                .iter()
+                .filter(|device| wants_answer(device))
+                .count(),
+        ),
+        opening("Linked devices", count(snapshot.peers.len()), Place::Linked),
+        asks(
+            opening(
+                "Other networks",
+                "Only when the devices cannot see each other",
+                Place::Networks,
+            ),
+            snapshot.pending.len(),
+        ),
+    ];
+    if let Some(pointz) = phones_of(snapshot) {
+        let row = opening(
+            "Phones",
+            "PointZ phones that reach this computer",
+            Place::Phones,
+        );
+        rows.push(match phone_trouble(pointz) {
+            Some(trouble) => row.value(trouble, SettingsValueTone::Attention),
+            None => row,
+        });
     }
+    rows
+}
+
+fn opening(label: &str, detail: impl Into<String>, place: Place) -> Row {
+    Row::new(label, detail, Some(Action::Open(place))).opens()
+}
+
+fn count(devices: usize) -> String {
+    match devices {
+        0 => no("devices").to_string(),
+        devices => plural(devices, "device", "devices"),
+    }
+}
+
+fn asks(row: Row, requests: usize) -> Row {
+    if requests == 0 {
+        return row;
+    }
+    row.value(
+        plural(requests, "request", "requests"),
+        SettingsValueTone::Attention,
+    )
+}
+
+fn wants_answer(device: &qol_peers::admin::NearbyDevice) -> bool {
+    device
+        .link
+        .as_ref()
+        .is_some_and(|link| matches!(link.state, NearbyState::Confirm {}))
+}
+
+fn phones_of(snapshot: &Snapshot) -> Option<&PointzStatus> {
+    snapshot
+        .pointz
+        .as_ref()
+        .filter(|pointz| !matches!(pointz.plugin, PointzPlugin::Absent))
+}
+
+fn phone_trouble(status: &PointzStatus) -> Option<&'static str> {
+    if !matches!(status.plugin, PointzPlugin::Compatible) {
+        return None;
+    }
+    if not_listening(status) {
+        return Some("not listening");
+    }
+    must_pair_again(status).then_some("pair again")
+}
+
+fn not_listening(status: &PointzStatus) -> bool {
+    matches!(
+        status.transport,
+        PointzTransport::PortBusy { .. } | PointzTransport::Failed { .. }
+    )
+}
+
+fn must_pair_again(status: &PointzStatus) -> bool {
+    status
+        .migration
+        .is_some_and(|migration| migration.phones_must_pair_again())
+}
+
+pub(super) fn page(known: Known<'_>, place: Place) -> Option<(String, Vec<Row>)> {
+    let snapshot = known.snapshot?;
+    let authority = ready(snapshot)?;
+    let expected = authority.expected();
+    match place {
+        Place::Nearby => Some((
+            "Nearby devices".into(),
+            nearby_page(snapshot, authority.lifetime, expected),
+        )),
+        Place::Linked => Some(("Linked devices".into(), linked_rows(snapshot, expected))),
+        Place::Networks => Some((
+            "Other networks".into(),
+            network_rows(known, snapshot, authority.lifetime, expected),
+        )),
+        Place::Outgoing => {
+            let rows = outgoing_rows(snapshot, known.source, expected);
+            (!rows.is_empty()).then(|| ("Outgoing requests".into(), rows))
+        }
+        Place::Phones => phones_of(snapshot).map(|status| {
+            (
+                "Phones".into(),
+                phone_rows(status, &snapshot.phones, expected),
+            )
+        }),
+        Place::Device(peer_id) => device_page(known, snapshot, authority, peer_id),
+        Place::Unmatched(peer_id) => {
+            let rows = unmatched_rows(snapshot, known.catalog, peer_id, expected);
+            (!rows.is_empty()).then(|| ("Other permissions".into(), rows))
+        }
+    }
+}
+
+fn nearby_page(
+    snapshot: &Snapshot,
+    lifetime: AuthorityLifetime,
+    expected: ExpectedAuthority,
+) -> Vec<Row> {
+    let mut rows = request_rows(snapshot, expected);
+    rows.extend(nearby_rows(snapshot, lifetime, expected));
     rows
 }
 
@@ -210,7 +362,7 @@ fn request_rows(snapshot: &Snapshot, expected: ExpectedAuthority) -> Vec<Row> {
                 Row::new(
                     request_label(device),
                     format!("Link if {} shows the same code", device.name),
-                    Some(Action::Open(device.peer_id)),
+                    Some(Action::Open(Place::Device(device.peer_id))),
                 )
                 .opens()
                 .remove(Word::DECLINE, decline),
@@ -260,37 +412,33 @@ fn decline(peer_id: PeerId, expected: ExpectedAuthority) -> Action {
     })
 }
 
-pub(super) fn card(
-    snapshot: Option<&Snapshot>,
-    catalog: Option<&[CatalogOperation]>,
-    withheld: &[PluginId],
+fn device_page(
+    known: Known<'_>,
+    snapshot: &Snapshot,
+    authority: &AuthoritySummary,
     peer_id: PeerId,
 ) -> Option<(String, Vec<Row>)> {
-    let snapshot = snapshot?;
-    let authority = snapshot.status.authority.as_ref()?;
-    if !matches!(snapshot.status.lifecycle, Lifecycle::Active)
-        || authority.status != AuthorityStatus::Ready
-    {
-        return None;
-    }
     let expected = authority.expected();
-    let request = snapshot.nearby.iter().find(|device| {
-        device.peer_id == peer_id
-            && device
-                .link
-                .as_ref()
-                .is_some_and(|link| matches!(link.state, NearbyState::Confirm {}))
-    });
+    let request = snapshot
+        .nearby
+        .iter()
+        .find(|device| device.peer_id == peer_id && wants_answer(device));
     if let Some(device) = request {
         return Some((
             device.name.clone(),
-            request_card(device, catalog, withheld, authority.lifetime, expected),
+            request_card(
+                device,
+                known.catalog,
+                known.withheld,
+                authority.lifetime,
+                expected,
+            ),
         ));
     }
     let peer = snapshot.peers.iter().find(|peer| peer.peer_id == peer_id)?;
     Some((
         peer.name.clone(),
-        linked_card(snapshot, peer, catalog, expected),
+        linked_card(snapshot, peer, known.catalog, expected),
     ))
 }
 
@@ -418,14 +566,11 @@ fn new_link_permissions(catalog: Option<&[CatalogOperation]>, withheld: &[Plugin
 }
 
 fn linked_rows(snapshot: &Snapshot, expected: ExpectedAuthority) -> Vec<Row> {
-    let mut rows = vec![Row::header(
-        "linked devices",
-        "devices that can reach this one",
-    )];
+    let mut rows = Vec::new();
     if snapshot.peers.is_empty() {
         rows.push(Row::new(
             no("linked devices"),
-            "Link one from the nearby list",
+            "Link one from Nearby devices",
             None,
         ));
     }
@@ -434,7 +579,7 @@ fn linked_rows(snapshot: &Snapshot, expected: ExpectedAuthority) -> Vec<Row> {
             Row::new(
                 peer.name.clone(),
                 connection_detail(snapshot, peer.peer_id),
-                Some(Action::Open(peer.peer_id)),
+                Some(Action::Open(Place::Device(peer.peer_id))),
             )
             .opens()
             .remove(
@@ -461,6 +606,67 @@ fn connection_detail(snapshot: &Snapshot, peer_id: PeerId) -> &'static str {
     }
 }
 
+fn granted(snapshot: &Snapshot, peer_id: PeerId) -> &[OperationKey] {
+    snapshot
+        .grants
+        .iter()
+        .find(|(id, _)| *id == peer_id)
+        .map(|(_, grants)| grants.as_slice())
+        .unwrap_or_default()
+}
+
+fn set_grants(
+    expected: ExpectedAuthority,
+    peer_id: PeerId,
+    grants: Vec<OperationKey>,
+) -> Option<Action> {
+    Some(Action::Send(Request::SetGrants {
+        expected,
+        peer_id,
+        grants,
+    }))
+}
+
+fn unmatched<'a>(
+    granted: &'a [OperationKey],
+    catalog: Option<&[CatalogOperation]>,
+) -> Vec<&'a OperationKey> {
+    granted
+        .iter()
+        .filter(|grant| {
+            !catalog
+                .into_iter()
+                .flatten()
+                .any(|operation| operation.key == **grant)
+        })
+        .collect()
+}
+
+fn unmatched_rows(
+    snapshot: &Snapshot,
+    catalog: Option<&[CatalogOperation]>,
+    peer_id: PeerId,
+    expected: ExpectedAuthority,
+) -> Vec<Row> {
+    let granted = granted(snapshot, peer_id);
+    unmatched(granted, catalog)
+        .into_iter()
+        .map(|grant| {
+            let kept = granted
+                .iter()
+                .filter(|key| *key != grant)
+                .cloned()
+                .collect();
+            Row::new(
+                format!("Can use {}", grant_label(grant)),
+                "Its plugin is not installed here",
+                set_grants(expected, peer_id, kept),
+            )
+            .chip(Word::REMOVE)
+        })
+        .collect()
+}
+
 fn linked_card(
     snapshot: &Snapshot,
     peer: &qol_peers::admin::PeerSummary,
@@ -468,19 +674,7 @@ fn linked_card(
     expected: ExpectedAuthority,
 ) -> Vec<Row> {
     let mut rows = Vec::new();
-    let granted = snapshot
-        .grants
-        .iter()
-        .find(|(id, _)| *id == peer.peer_id)
-        .map(|(_, grants)| grants.as_slice())
-        .unwrap_or_default();
-    let set = |grants: Vec<OperationKey>| {
-        Some(Action::Send(Request::SetGrants {
-            expected,
-            peer_id: peer.peer_id,
-            grants,
-        }))
-    };
+    let granted = granted(snapshot, peer.peer_id);
     for plugin in plugins(catalog) {
         let owned: Vec<_> = catalog
             .into_iter()
@@ -509,30 +703,9 @@ fn linked_card(
             Row::new(
                 format!("Can use {}", plugin_label(&plugin.plugin_id)),
                 plugin.description.clone(),
-                set(updated),
+                set_grants(expected, peer.peer_id, updated),
             )
             .toggle(allowed),
-        );
-    }
-    for grant in granted {
-        if catalog
-            .into_iter()
-            .flatten()
-            .any(|operation| operation.key == *grant)
-        {
-            continue;
-        }
-        rows.push(
-            Row::new(
-                format!("Can use {}", grant_label(grant)),
-                "Its plugin is not installed here",
-                set(granted
-                    .iter()
-                    .filter(|key| *key != grant)
-                    .cloned()
-                    .collect()),
-            )
-            .chip(Word::REMOVE),
         );
     }
     if catalog.is_none() {
@@ -549,6 +722,17 @@ fn linked_card(
             None,
         ));
     }
+    let others = unmatched(granted, catalog).len();
+    if others > 0 {
+        rows.push(opening(
+            "Other permissions",
+            format!(
+                "{} without an installed plugin",
+                plural(others, "permission", "permissions")
+            ),
+            Place::Unmatched(peer.peer_id),
+        ));
+    }
     rows.push(
         Row::new(
             "Unlink",
@@ -563,24 +747,20 @@ fn linked_card(
     rows
 }
 
-fn invitation_rows(
+fn network_rows(
+    known: Known<'_>,
     snapshot: &Snapshot,
-    source: Option<&(ExportedInvitation, InvitationInfo)>,
-    invitation: Option<&qol_peers::admin::Response>,
     lifetime: AuthorityLifetime,
     expected: ExpectedAuthority,
 ) -> Vec<Row> {
-    let mut rows = vec![Row::header(
-        "other networks",
-        "only when the devices cannot see each other",
-    )];
-    let current = invitation.filter(|response| {
-        matches!(response, qol_peers::admin::Response::Invitation { authority, .. }
+    let mut rows = Vec::new();
+    let current = known.invitation.filter(|response| {
+        matches!(response, Response::Invitation { authority, .. }
             if authority.authority_id == expected.authority_id
                 && authority.activation_id == expected.activation_id)
     });
     match current {
-        Some(qol_peers::admin::Response::Invitation { invitation, .. }) => {
+        Some(Response::Invitation { invitation, .. }) => {
             rows.push(
                 Row::new(
                     "Copy invitation",
@@ -659,22 +839,43 @@ fn invitation_rows(
             .chip(Word::REJECT),
         );
     }
-    for item in &snapshot.outbound {
-        if !matches!(item.state, OutboundEnrollmentState::Pending {})
-            || snapshot
-                .nearby
-                .iter()
-                .any(|device| device.peer_id == item.key.peer && device.link.is_some())
-        {
-            continue;
-        }
-        rows.extend(outbound_rows(item, snapshot, source, expected));
+    if !outgoing(snapshot).is_empty() {
+        rows.push(opening(
+            "Outgoing requests",
+            "Waiting for the other device",
+            Place::Outgoing,
+        ));
     }
     rows
 }
 
+fn outgoing(snapshot: &Snapshot) -> Vec<&OutboundEnrollment> {
+    snapshot
+        .outbound
+        .iter()
+        .filter(|item| {
+            matches!(item.state, OutboundEnrollmentState::Pending {})
+                && !snapshot
+                    .nearby
+                    .iter()
+                    .any(|device| device.peer_id == item.key.peer && device.link.is_some())
+        })
+        .collect()
+}
+
+fn outgoing_rows(
+    snapshot: &Snapshot,
+    source: Option<&(ExportedInvitation, InvitationInfo)>,
+    expected: ExpectedAuthority,
+) -> Vec<Row> {
+    outgoing(snapshot)
+        .into_iter()
+        .flat_map(|item| outbound_rows(item, snapshot, source, expected))
+        .collect()
+}
+
 fn outbound_rows(
-    item: &qol_peers::enrollment::OutboundEnrollment,
+    item: &OutboundEnrollment,
     snapshot: &Snapshot,
     source: Option<&(ExportedInvitation, InvitationInfo)>,
     expected: ExpectedAuthority,
@@ -728,52 +929,27 @@ fn phone_rows(
     phones: &[PointzDevice],
     expected: ExpectedAuthority,
 ) -> Vec<Row> {
+    if matches!(status.plugin, PointzPlugin::Legacy) {
+        return vec![Row::new(
+            "PointZerver",
+            "Keeps its own phone pairing until PointZerver is updated",
+            None,
+        )];
+    }
     let mut rows = Vec::new();
-    match status.plugin {
-        PointzPlugin::Absent => return rows,
-        PointzPlugin::Legacy => {
-            rows.push(Row::header(
-                "phones",
-                "pointz phones that reach this computer",
-            ));
-            rows.push(Row::new(
-                "PointZerver",
-                "Keeps its own phone pairing until PointZerver is updated",
-                None,
-            ));
-            return rows;
-        }
-        PointzPlugin::Compatible => {}
+    if must_pair_again(status) {
+        rows.push(Row::new(
+            "Some phones must pair again",
+            "Not every PointZerver pairing could move into linked devices",
+            None,
+        ));
     }
-    rows.push(Row::header(
-        "phones",
-        "pointz phones that reach this computer",
-    ));
-    if status
-        .migration
-        .is_some_and(|migration| migration.phones_must_pair_again())
-    {
-        rows.push(
-            Row::new(
-                "Some phones must pair again",
-                "Not every PointZerver pairing could move into linked devices",
-                None,
-            )
-            .value("pair again", SettingsValueTone::Attention),
-        );
-    }
-    if matches!(
-        status.transport,
-        PointzTransport::PortBusy { .. } | PointzTransport::Failed { .. }
-    ) {
-        rows.push(
-            Row::new(
-                "PointZerver is not listening",
-                "Another program may be using its network ports",
-                None,
-            )
-            .value("not listening", SettingsValueTone::Attention),
-        );
+    if not_listening(status) {
+        rows.push(Row::new(
+            "PointZerver is not listening",
+            "Another program may be using its network ports",
+            None,
+        ));
     }
     if phones.is_empty() {
         rows.push(Row::new(

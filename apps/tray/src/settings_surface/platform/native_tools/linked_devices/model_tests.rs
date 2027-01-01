@@ -1,6 +1,7 @@
 use super::super::snapshot::Snapshot;
-use super::{card, rows, Action, Control};
-use crate::features::linked_devices::settings::InvitationInfo;
+use super::{page, rows, Action, Control, Known, Place, Row};
+use crate::features::linked_devices::settings::{CatalogOperation, InvitationInfo};
+use crate::plugins::PluginId;
 use qol_gpui::Word;
 use qol_peers::admin::{
     ActivationId, AuthoritySummary, EnrollmentRequest, Lifecycle, PeerSummary, Request, Status,
@@ -8,7 +9,7 @@ use qol_peers::admin::{
 use qol_peers::enrollment::{
     EnrollmentRequestKey, ExportedInvitation, OutboundEnrollment, OutboundEnrollmentState,
 };
-use qol_peers::{AuthorityLifetime, AuthorityStatus, StoreRevision};
+use qol_peers::{AuthorityLifetime, AuthorityStatus, PeerId, StoreRevision};
 use qol_plugin_api::operations::{OperationKey, OperationKind};
 
 fn snapshot() -> Snapshot {
@@ -41,6 +42,44 @@ fn snapshot() -> Snapshot {
     }
 }
 
+fn shown(snapshot: &Snapshot, place: Place) -> Vec<Row> {
+    page(
+        Known {
+            snapshot: Some(snapshot),
+            ..Known::default()
+        },
+        place,
+    )
+    .map(|(_, rows)| rows)
+    .unwrap_or_default()
+}
+
+fn card(
+    snapshot: &Snapshot,
+    catalog: Option<&[CatalogOperation]>,
+    withheld: &[PluginId],
+    peer_id: PeerId,
+) -> Option<(String, Vec<Row>)> {
+    page(
+        Known {
+            snapshot: Some(snapshot),
+            catalog,
+            withheld,
+            ..Known::default()
+        },
+        Place::Device(peer_id),
+    )
+}
+
+fn opens(rows: &[Row], label: &str) -> Option<Place> {
+    rows.iter()
+        .find(|row| row.label == label)
+        .and_then(|row| match row.action {
+            Some(Action::Open(place)) => Some(place),
+            _ => None,
+        })
+}
+
 #[test]
 fn confirmed_grant_removal_freezes_peer_and_stamp_and_retains_other_hidden_grants() {
     let mut snapshot = snapshot();
@@ -64,9 +103,12 @@ fn confirmed_grant_removal_freezes_peer_and_stamp_and_retains_other_hidden_grant
         grant_count: 2,
     });
     snapshot.grants.push((peer_id, grants.clone()));
-    let requests: Vec<_> = card(Some(&snapshot), None, &[], peer_id)
-        .unwrap()
-        .1
+    let (_, device) = card(&snapshot, None, &[], peer_id).unwrap();
+    assert_eq!(
+        opens(&device, "Other permissions"),
+        Some(Place::Unmatched(peer_id))
+    );
+    let requests: Vec<_> = shown(&snapshot, Place::Unmatched(peer_id))
         .into_iter()
         .filter(|row| row.verb == Some(Word::REMOVE))
         .filter_map(|row| match row.action {
@@ -121,8 +163,17 @@ fn recovery_uses_the_original_transaction_and_only_its_matching_invitation_endpo
                 endpoints: endpoints.clone(),
             },
         );
-        let requests: Vec<_> = rows(Some(&snapshot), Some(&source), None)
+        let known = Known {
+            snapshot: Some(&snapshot),
+            source: Some(&source),
+            ..Known::default()
+        };
+        let (_, networks) = page(known, Place::Networks).unwrap();
+        assert_eq!(opens(&networks, "Outgoing requests"), Some(Place::Outgoing));
+        let (_, outgoing) = page(known, Place::Outgoing).unwrap();
+        let requests: Vec<_> = networks
             .into_iter()
+            .chain(outgoing)
             .filter_map(|row| match row.action {
                 Some(Action::Send(Request::Enrollment { request })) => Some(request),
                 _ => None,
@@ -153,7 +204,7 @@ fn unavailable_views_have_no_mutating_controls_and_connection_labels_require_ses
         name: "remote".into(),
         grant_count: 0,
     });
-    assert!(rows(Some(&snapshot), None, None)
+    assert!(shown(&snapshot, Place::Linked)
         .iter()
         .any(|row| row.detail.contains("Not connected at last refresh")));
     let nonce = "AAAAAAAAAAAAAAAAAAAAAA".parse().unwrap();
@@ -165,21 +216,30 @@ fn unavailable_views_have_no_mutating_controls_and_connection_labels_require_ses
             remote: nonce,
         },
     });
-    assert!(rows(Some(&snapshot), None, None)
+    assert!(shown(&snapshot, Place::Linked)
         .iter()
         .any(|row| row.detail.contains("Connected at last refresh")));
     for lifecycle in [Lifecycle::Stopping, Lifecycle::Standby] {
         snapshot.status.lifecycle = lifecycle;
-        assert!(!rows(Some(&snapshot), None, None)
+        assert!(!rows(Some(&snapshot))
             .iter()
-            .any(|row| matches!(row.action, Some(Action::Send(_)))));
-        assert!(card(Some(&snapshot), None, &[], peer_id).is_none());
+            .any(|row| matches!(row.action, Some(Action::Send(_) | Action::Open(_)))));
+        for place in [
+            Place::Nearby,
+            Place::Linked,
+            Place::Networks,
+            Place::Outgoing,
+            Place::Phones,
+            Place::Unmatched(peer_id),
+        ] {
+            assert!(shown(&snapshot, place).is_empty(), "{place:?}");
+        }
+        assert!(card(&snapshot, None, &[], peer_id).is_none());
     }
 }
 
 #[test]
 fn permission_additions_preserve_unavailable_grants_and_freeze_the_displayed_authority() {
-    use crate::features::linked_devices::settings::CatalogOperation;
     let mut snapshot = snapshot();
     let peer_id = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"
         .parse()
@@ -209,9 +269,7 @@ fn permission_additions_preserve_unavailable_grants_and_freeze_the_displayed_aut
             description: key.name.clone(),
         })
         .collect();
-    let presented = card(Some(&snapshot), Some(&catalog), &[], peer_id)
-        .unwrap()
-        .1;
+    let presented = card(&snapshot, Some(&catalog), &[], peer_id).unwrap().1;
     let requests: Vec<_> = presented
         .into_iter()
         .filter(|row| row.control == Control::Toggle(false))
@@ -231,13 +289,19 @@ fn permission_additions_preserve_unavailable_grants_and_freeze_the_displayed_aut
     );
     assert_eq!(snapshot.grants[0].1, keys[..2]);
     for catalog in [None, Some([].as_slice())] {
-        let presented = card(Some(&snapshot), catalog, &[], peer_id).unwrap().1;
+        let known = Known {
+            snapshot: Some(&snapshot),
+            catalog,
+            ..Known::default()
+        };
+        let (_, presented) = page(known, Place::Device(peer_id)).unwrap();
+        let (_, others) = page(known, Place::Unmatched(peer_id)).unwrap();
         assert!(!presented
             .iter()
             .any(|row| matches!(row.control, Control::Toggle(_))
                 && matches!(row.action, Some(Action::Send(Request::SetGrants { .. })))));
         assert_eq!(
-            presented
+            others
                 .iter()
                 .filter(|row| row.verb == Some(Word::REMOVE))
                 .count(),
@@ -290,12 +354,18 @@ fn phone_removal_uses_the_displayed_stamp_and_legacy_pointz_offers_no_controls()
         paired_at_ms: 1,
     });
 
-    let shown = rows(Some(&snapshot), None, None);
+    let first = rows(Some(&snapshot));
+    assert_eq!(opens(&first, "Phones"), Some(Place::Phones));
+    assert!(first.iter().any(|row| matches!(
+        &row.control,
+        Control::Value(text, _) if text == "pair again"
+    )));
+    let phones = shown(&snapshot, Place::Phones);
 
-    assert!(shown
+    assert!(phones
         .iter()
         .any(|row| row.label == "Some phones must pair again"));
-    let remove = shown
+    let remove = phones
         .iter()
         .find(|row| row.label == "Remove phone")
         .expect("paired phone must be removable");
@@ -315,9 +385,13 @@ fn phone_removal_uses_the_displayed_stamp_and_legacy_pointz_offers_no_controls()
     );
 
     snapshot.pointz.as_mut().unwrap().plugin = PointzPlugin::Legacy;
-    let legacy = rows(Some(&snapshot), None, None);
+    let legacy = shown(&snapshot, Place::Phones);
     assert!(!legacy.iter().any(|row| row.label == "Remove phone"));
     assert!(legacy.iter().any(|row| row.label == "PointZerver"));
+
+    snapshot.pointz.as_mut().unwrap().plugin = PointzPlugin::Absent;
+    assert_eq!(opens(&rows(Some(&snapshot)), "Phones"), None);
+    assert!(shown(&snapshot, Place::Phones).is_empty());
 }
 
 #[test]
@@ -325,7 +399,7 @@ fn linking_that_is_off_offers_to_turn_it_on() {
     let mut snapshot = snapshot();
     snapshot.status.authority = None;
     snapshot.status.lifecycle = Lifecycle::Inactive;
-    let shown = rows(Some(&snapshot), None, None);
+    let shown = rows(Some(&snapshot));
     let row = shown.iter().find(|row| row.label == "Linking").unwrap();
     assert!(matches!(row.action, Some(Action::Send(Request::Enable))));
     assert_eq!(row.control, Control::Toggle(false));
@@ -333,8 +407,6 @@ fn linking_that_is_off_offers_to_turn_it_on() {
 
 #[test]
 fn a_nearby_code_confirms_with_every_plugin_the_user_left_allowed() {
-    use crate::features::linked_devices::settings::CatalogOperation;
-    use crate::plugins::PluginId;
     use qol_peers::admin::{LinkCode, NearbyDevice, NearbyLink, NearbyRequest, NearbyState};
 
     let mut snapshot = snapshot();
@@ -359,8 +431,8 @@ fn a_nearby_code_confirms_with_every_plugin_the_user_left_allowed() {
         name: "Desk".into(),
         link: None,
     });
-    let shown = rows(Some(&snapshot), None, None);
-    let desk = shown.iter().find(|row| row.label == "Desk").unwrap();
+    let nearby = shown(&snapshot, Place::Nearby);
+    let desk = nearby.iter().find(|row| row.label == "Desk").unwrap();
     let Some(Action::Send(request)) = &desk.action else {
         panic!("a nearby device must be linkable");
     };
@@ -374,7 +446,7 @@ fn a_nearby_code_confirms_with_every_plugin_the_user_left_allowed() {
             },
         }
     );
-    assert!(!shown
+    assert!(!nearby
         .iter()
         .any(|row| matches!(row.action, Some(Action::Toggle(_)))));
 
@@ -382,13 +454,19 @@ fn a_nearby_code_confirms_with_every_plugin_the_user_left_allowed() {
         code: LinkCode::new(42_917),
         state: NearbyState::Confirm {},
     });
+    let first = rows(Some(&snapshot));
+    let opening = first
+        .iter()
+        .find(|row| row.label == "Nearby devices")
+        .unwrap();
+    assert!(matches!(&opening.control, Control::Value(text, _) if text == "1 request"));
     let withheld = [PluginId::new("qol-media")];
-    let shown = rows(Some(&snapshot), None, None);
-    let desk = shown
+    let nearby = shown(&snapshot, Place::Nearby);
+    let desk = nearby
         .iter()
         .find(|row| row.label == "Desk \u{b7} 042 917")
         .unwrap();
-    assert!(matches!(desk.action, Some(Action::Open(id)) if id == peer_id));
+    assert!(matches!(desk.action, Some(Action::Open(Place::Device(id))) if id == peer_id));
     assert!(matches!(
         &desk.remove,
         Some((
@@ -398,10 +476,10 @@ fn a_nearby_code_confirms_with_every_plugin_the_user_left_allowed() {
             })
         ))
     ));
-    assert!(!shown
+    assert!(!nearby
         .iter()
         .any(|row| matches!(row.action, Some(Action::Toggle(_)))));
-    let (title, opened) = card(Some(&snapshot), Some(&catalog), &withheld, peer_id).unwrap();
+    let (title, opened) = card(&snapshot, Some(&catalog), &withheld, peer_id).unwrap();
     assert_eq!(title, "Desk");
     let link = &opened[0];
     assert_eq!(link.control, Control::Chip);
@@ -436,19 +514,19 @@ fn a_nearby_code_confirms_with_every_plugin_the_user_left_allowed() {
             request: NearbyRequest::Decline { .. }
         }))
     ));
-    let headers: Vec<_> = shown
+    let headers: Vec<_> = nearby
         .iter()
         .filter(|row| row.header)
         .map(|row| row.label.as_str())
         .collect();
     assert!(headers.contains(&"link requests"));
     assert!(!headers.contains(&"nearby"));
-    assert!(!shown.iter().any(|row| row.label == "Desk"));
+    assert!(!nearby.iter().any(|row| row.label == "Desk"));
 }
 
 #[test]
 fn every_group_opens_with_a_header_and_headers_carry_no_action() {
-    let shown = rows(Some(&snapshot()), None, None);
+    let shown = rows(Some(&snapshot()));
     assert!(shown[0].header);
     assert!(shown
         .iter()
@@ -459,20 +537,26 @@ fn every_group_opens_with_a_header_and_headers_carry_no_action() {
         .filter(|row| row.header)
         .map(|row| row.label.as_str())
         .collect();
+    assert_eq!(titles, ["this computer", "other devices"]);
+    let places: Vec<_> = shown
+        .iter()
+        .filter_map(|row| match row.action {
+            Some(Action::Open(place)) => Some((row.label.as_str(), place)),
+            _ => None,
+        })
+        .collect();
     assert_eq!(
-        titles,
+        places,
         [
-            "this computer",
-            "nearby",
-            "linked devices",
-            "other networks"
+            ("Nearby devices", Place::Nearby),
+            ("Linked devices", Place::Linked),
+            ("Other networks", Place::Networks),
         ]
     );
 }
 
 #[test]
 fn a_linked_device_is_one_row_whose_card_holds_its_permissions() {
-    use crate::features::linked_devices::settings::CatalogOperation;
     let mut snapshot = snapshot();
     let peer_id = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"
         .parse()
@@ -491,17 +575,17 @@ fn a_linked_device_is_one_row_whose_card_holds_its_permissions() {
         plugin_id: crate::plugins::PluginId::new("qol-bluetooth"),
         description: "Moves devices".into(),
     }];
-    let shown = rows(Some(&snapshot), None, None);
-    assert!(!shown
+    let linked = shown(&snapshot, Place::Linked);
+    assert!(!linked
         .iter()
-        .any(|row| matches!(row.control, Control::Toggle(_)) && row.label != "Linking"));
-    let remote = shown.iter().find(|row| row.label == "remote").unwrap();
-    assert!(matches!(remote.action, Some(Action::Open(id)) if id == peer_id));
+        .any(|row| matches!(row.control, Control::Toggle(_))));
+    let remote = linked.iter().find(|row| row.label == "remote").unwrap();
+    assert!(matches!(remote.action, Some(Action::Open(Place::Device(id))) if id == peer_id));
     assert!(matches!(
         remote.remove,
         Some((Word::UNLINK, Action::Send(Request::Revoke { .. })))
     ));
-    let (title, opened) = card(Some(&snapshot), Some(&catalog), &[], peer_id).unwrap();
+    let (title, opened) = card(&snapshot, Some(&catalog), &[], peer_id).unwrap();
     assert_eq!(title, "remote");
     let labels: Vec<_> = opened.iter().map(|row| row.label.as_str()).collect();
     assert_eq!(labels, ["Can use Bluetooth", "Unlink"]);
@@ -525,9 +609,10 @@ fn a_device_that_keeps_no_links_says_so_on_every_way_of_linking() {
             name: "Desk".into(),
             link: None,
         });
-        let shown = rows(Some(&snapshot), None, None);
+        let mut links = shown(&snapshot, Place::Nearby);
+        links.extend(shown(&snapshot, Place::Networks));
         for label in ["Desk", "Create invitation", "Paste invitation"] {
-            let row = shown.iter().find(|row| row.label == label).unwrap();
+            let row = links.iter().find(|row| row.label == label).unwrap();
             assert_eq!(
                 row.detail.ends_with("The link ends when qol stops"),
                 warned,
@@ -539,7 +624,7 @@ fn a_device_that_keeps_no_links_says_so_on_every_way_of_linking() {
             code: LinkCode::new(42_917),
             state: NearbyState::Confirm {},
         });
-        let (_, opened) = card(Some(&snapshot), None, &[], peer_id).unwrap();
+        let (_, opened) = card(&snapshot, None, &[], peer_id).unwrap();
         assert_eq!(
             opened[0].detail.ends_with("The link ends when qol stops"),
             warned,
@@ -564,8 +649,7 @@ fn a_device_waiting_for_the_other_one_shows_the_code_to_compare() {
             state: NearbyState::WaitingForPeer {},
         }),
     });
-    let shown = rows(Some(&snapshot), None, None);
-    assert!(shown
+    assert!(shown(&snapshot, Place::Nearby)
         .iter()
         .any(|row| row.detail == "Choose Link on Desk if it shows 042 917"));
 }

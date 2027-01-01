@@ -6,6 +6,12 @@ description = "Choose the Bluetooth devices qol should keep connected."
 label = "Bluetooth"
 description = "Devices this computer connects to."
 
+[field.devices_page]
+type = "page"
+label = "Saved devices"
+description = "Connect, disconnect or remove a paired device."
+section = "bluetooth"
+
 [field.find_devices]
 type = "list"
 label = "Find devices"
@@ -105,6 +111,7 @@ input = { id = "{id}" }
 label = "Saved devices"
 description = "Devices paired with this computer."
 actions = ["reconnect", "reconnect_trusted"]
+page = "devices_page"
 
 [field.devices]
 type = "list"

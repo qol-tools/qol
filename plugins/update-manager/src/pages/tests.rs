@@ -606,7 +606,12 @@ fn the_status_row_changes_with_the_state() {
         detail(&pages, ROOT, "status"),
         "the timer: could not be read"
     );
-    assert_eq!(label(&pages, "waiting", "problem:0"), "the timer");
+    assert_eq!(label(&pages, "waiting", "problems"), "1 problem");
+    assert_eq!(
+        detail(&pages, "waiting", "problems"),
+        "The timer: could not be read"
+    );
+    assert_eq!(label(&pages, "problems", "problem:0"), "the timer");
     assert_eq!(page(&pages, "waiting").groups[0].title, "problems");
 }
 
@@ -748,7 +753,7 @@ fn skipped_updates_hide_until_they_update_again() {
     session.done(&task, Ok(()));
     let pages = build(&session, now()).pages;
     assert!(session.update("apt:urllib3").is_none());
-    assert_eq!(value(&pages, "waiting", "skipped"), "1");
+    assert_eq!(detail(&pages, "waiting", "skipped"), "1 update");
     assert_eq!(
         label(&pages, "skipped", "skip:apt:urllib3-src=1"),
         "apt:urllib3-src"
@@ -766,7 +771,7 @@ fn skipped_updates_hide_until_they_update_again() {
     session.done(&task, Ok(()));
     let pages = build(&session, now()).pages;
     assert!(session.update("apt:nvidia").is_none());
-    assert_eq!(value(&pages, "waiting", "skipped"), "2");
+    assert_eq!(detail(&pages, "waiting", "skipped"), "2 updates");
     let titles: Vec<&str> = page(&pages, "skipped")
         .groups
         .iter()
@@ -889,10 +894,7 @@ fn an_administrator_hold_installs_like_any_update() {
         "Its hold comes off"
     );
     let all = super::updates::install_all(&session);
-    assert_eq!(
-        label(&pages, &all, "release:apt:nvidia"),
-        "Its hold comes off"
-    );
+    assert_eq!(label(&pages, &all, "release"), "Its hold comes off");
     assert_eq!(label(&pages, &all, "held"), "AppArmor 4.0.1 stays held");
     assert!(page(&pages, "update:apt:apparmor").row("install").is_none());
     let outcome = press(&mut session, &all, "go", now());
@@ -937,10 +939,7 @@ fn a_failed_install_offers_a_retry_and_the_log() {
         detail(&pages, "failed", "reason"),
         "Mint's Update Manager was installing at the same time"
     );
-    assert_eq!(
-        label(&pages, "failed", "running:apt:nvidia"),
-        "580.173 keeps running"
-    );
+    assert_eq!(label(&pages, "failed", "running"), "580.173 keeps running");
     let retry = press(&mut session, "failed", "retry", now());
     assert!(matches!(retry.task, Some(Task::Install(ref list)) if list.len() == 1));
     assert!(session.failed.is_none());
@@ -973,6 +972,55 @@ fn the_restart_page_sets_the_time_and_the_switch() {
     );
     let busy = press(&mut session, "restart", "tonight", now());
     assert!(matches!(busy.notice, Some(Notice::Failure(_))));
+}
+
+#[test]
+fn the_restart_page_opens_what_finishes_and_what_installs_first() {
+    let mut session = mint();
+    let pages = build(&session, now()).pages;
+    assert_eq!(value(&pages, "restart", "finish"), "1 update");
+    assert!(page(&pages, "finish").row("finish:0").is_some());
+    assert!(page(&pages, "restart").row("next").is_none());
+    assert!(pages.page("next").is_none());
+    if let Some(updates) = session.updates.as_mut() {
+        for update in &mut updates.list {
+            update.unattended = true;
+        }
+    }
+    session.host.restart_at = Some(at("2026-10-15 01:30"));
+    let pages = build(&session, now()).pages;
+    assert_eq!(broken(&pages), Vec::<String>::new());
+    assert_eq!(value(&pages, "restart", "next"), "2 updates");
+    assert_eq!(page(&pages, "next").rows().count(), 2);
+}
+
+#[test]
+fn a_run_opens_the_packages_it_updated() {
+    let pages = build(&mint(), now()).pages;
+    assert_eq!(value(&pages, "run:0", "updated"), "17 packages");
+    assert_eq!(
+        value(&pages, "run:0:packages", "group:kernel"),
+        "8 packages"
+    );
+    let mut session = mint();
+    session.host.runs[0].groups.clear();
+    let pages = build(&session, now()).pages;
+    assert!(page(&pages, "run:0").row("updated").is_none());
+    assert!(pages.page("run:0:packages").is_none());
+}
+
+#[test]
+fn several_cautions_open_their_own_page() {
+    let session = crowded();
+    let pages = build(&session, now()).pages;
+    let all = super::updates::install_all(&session);
+    assert_eq!(label(&pages, &all, "caution"), "8 warnings");
+    assert_eq!(page(&pages, "cautions").rows().count(), 8);
+    assert_eq!(
+        label(&pages, "failed", "running"),
+        "6.8.0-146 keeps running"
+    );
+    assert!(build(&mint(), now()).pages.page("cautions").is_none());
 }
 
 #[test]
@@ -1199,8 +1247,7 @@ fn cleanup_lists_the_largest_kinds_first_and_hides_the_empty_ones() {
             "kind:along",
             "kind:listed",
             "more",
-            "kernels",
-            "by_hand",
+            "auto",
         ]
     );
     assert_eq!(label(&pages, "cleanup", "all"), "Remove all");
@@ -1347,22 +1394,22 @@ fn cleanup_before_the_first_measure_says_it_is_measuring() {
 }
 
 #[test]
-fn old_kernels_switch_through_tasks_on_the_cleanup_page() {
+fn old_kernels_switch_through_tasks_on_their_own_page() {
     let mut session = mint();
     let pages = build(&session, now()).pages;
     assert_eq!(
-        label(&pages, "cleanup", "kernels"),
+        label(&pages, "cleanup:auto", "kernels"),
         "Old kernels and leftovers"
     );
     assert_eq!(
-        detail(&pages, "cleanup", "kernels"),
+        detail(&pages, "cleanup:auto", "kernels"),
         "Weekly and 3 h after each startup. Also removes other packages nothing needs."
     );
     assert_eq!(
-        detail(&pages, "cleanup", "by_hand"),
+        detail(&pages, "cleanup:auto", "by_hand"),
         "A kernel installed from Mint's Update Manager window is never removed."
     );
-    let switch = press(&mut session, "cleanup", "by_hand", now());
+    let switch = press(&mut session, "cleanup:auto", "by_hand", now());
     let task = switch.task.expect("task");
     assert_eq!(
         task,
@@ -1376,7 +1423,7 @@ fn old_kernels_switch_through_tasks_on_the_cleanup_page() {
     let pages = build(&session, now()).pages;
     assert_eq!(broken(&pages), Vec::<String>::new());
     assert_eq!(
-        page(&pages, "cleanup")
+        page(&pages, "cleanup:auto")
             .row("by_hand")
             .and_then(|row| row.control.clone()),
         Some(Control::Toggle(true))
@@ -1393,7 +1440,7 @@ fn old_kernels_read_like_each_platform_removes_them() {
     session.survey = Some(fake::survey(vec![by_hand]));
     let pages = build(&session, now()).pages;
     assert_eq!(
-        detail(&pages, "cleanup", "by_hand"),
+        detail(&pages, "cleanup:auto", "by_hand"),
         "3 kernels installed by hand are never removed.",
         "the page counts every kernel installed by hand but the running one, as main did"
     );
@@ -1405,8 +1452,8 @@ fn old_kernels_read_like_each_platform_removes_them() {
     session.host.switches = vec![unattended];
     let pages = build(&session, now()).pages;
     assert_eq!(broken(&pages), Vec::<String>::new());
-    assert_eq!(label(&pages, "cleanup", "kernels"), "Old kernels");
-    assert!(page(&pages, "cleanup").row("by_hand").is_none());
+    assert_eq!(label(&pages, "cleanup:auto", "kernels"), "Old kernels");
+    assert!(page(&pages, "cleanup:auto").row("by_hand").is_none());
 
     session.host.switches = vec![Live {
         state: State::On { idle: true },
@@ -1414,7 +1461,7 @@ fn old_kernels_read_like_each_platform_removes_them() {
     }];
     let pages = build(&session, now()).pages;
     assert_eq!(
-        detail(&pages, "cleanup", "kernels"),
+        detail(&pages, "cleanup:auto", "kernels"),
         "Automatic updates are off here, so this never runs."
     );
 
@@ -1425,11 +1472,11 @@ fn old_kernels_read_like_each_platform_removes_them() {
     let pages = build(&session, now()).pages;
     assert_eq!(broken(&pages), Vec::<String>::new());
     assert_eq!(
-        detail(&pages, "cleanup", "kernels"),
+        detail(&pages, "cleanup:auto", "kernels"),
         "Old kernels stay until you remove them."
     );
     assert_eq!(
-        page(&pages, "cleanup")
+        page(&pages, "cleanup:auto")
             .row("kernels")
             .and_then(|row| row.control.clone()),
         Some(Control::Toggle(false))
@@ -1440,14 +1487,18 @@ fn old_kernels_read_like_each_platform_removes_them() {
     assert_eq!(broken(&pages), Vec::<String>::new());
     assert!(pages
         .page("cleanup")
-        .is_none_or(|page| page.row("kernels").is_none()));
+        .is_none_or(|page| page.row("auto").is_none()));
+    assert!(pages.page("cleanup:auto").is_none());
 
     session.host.switches = vec![unattended];
     session.host.admin = false;
     let pages = build(&session, now()).pages;
     assert_eq!(broken(&pages), Vec::<String>::new());
-    assert_eq!(value(&pages, "cleanup", "kernels"), "removed with updates");
-    assert!(page(&pages, "cleanup")
+    assert_eq!(
+        value(&pages, "cleanup:auto", "kernels"),
+        "removed with updates"
+    );
+    assert!(page(&pages, "cleanup:auto")
         .row("kernels")
         .is_some_and(|row| row.control.is_none()));
 }
@@ -1456,7 +1507,7 @@ fn old_kernels_read_like_each_platform_removes_them() {
 fn a_borrowed_computer_asks_before_changing_the_owners_kernel_removal() {
     let mut session = mint();
     session.borrowed = true;
-    let outcome = press(&mut session, "cleanup", "kernels", now());
+    let outcome = press(&mut session, "cleanup:auto", "kernels", now());
     assert_eq!(outcome.go, Some(Go::Open("ask".into())));
     assert!(outcome.task.is_none());
     let pages = build(&session, now()).pages;

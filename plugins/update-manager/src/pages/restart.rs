@@ -4,6 +4,11 @@ use qol_config::pages::{Go, Row, Tone};
 use super::words::{cap, join, night_of, title};
 use super::Sheet;
 use crate::session::{Act, Op, Proposal, Session};
+use crate::updates::Update;
+use qol_config::text::plural;
+
+const FINISH: &str = "finish";
+const NEXT: &str = "next";
 
 pub(super) fn finish_word(session: &Session) -> Option<String> {
     match session.finish().as_slice() {
@@ -39,7 +44,10 @@ pub(super) fn pages(session: &Session, now: NaiveDateTime) -> Vec<Sheet> {
     if session.finish().is_empty() && session.host.restart_at.is_none() {
         return Vec::new();
     }
-    vec![restart(session, now), time(session), restart_now(session)]
+    let mut sheets = vec![restart(session, now), time(session), restart_now(session)];
+    sheets.extend(finish(session));
+    sheets.extend(next(session));
+    sheets
 }
 
 fn restart(session: &Session, now: NaiveDateTime) -> Sheet {
@@ -85,24 +93,70 @@ fn restart(session: &Session, now: NaiveDateTime) -> Sheet {
         ));
     }
     sheet.group("what finishes", "installed, waiting for the restart.");
-    for (index, row) in session.finish().into_iter().enumerate() {
-        sheet.row(Row::new(format!("finish:{index}"), row.label).detail(row.finish));
+    let installed = session.finish().len();
+    if installed > 0 {
+        sheet.row(
+            Row::new(FINISH, "Installed")
+                .detail(finish_names(session))
+                .value(plural(installed, "update", "updates"))
+                .open(FINISH),
+        );
     }
-    if let (Some(_), Some(run)) = (session.host.restart_at, run_at.as_deref()) {
-        for update in session
-            .available()
-            .into_iter()
-            .filter(|update| update.restart && update.unattended && session.job.is_none())
-        {
-            sheet.row(
-                Row::new(format!("next:{}", update.id), update.label.as_str()).detail(format!(
-                    "{} installs it before the restart, so it finishes too",
-                    cap(run)
-                )),
-            );
-        }
+    let coming = installs_first(session).len();
+    if coming > 0 {
+        sheet.row(
+            Row::new(NEXT, "Installs before the restart")
+                .value(plural(coming, "update", "updates"))
+                .open(NEXT),
+        );
     }
     sheet
+}
+
+fn installs_first(session: &Session) -> Vec<&Update> {
+    if session.host.restart_at.is_none() || session.run_at().is_none() || session.job.is_some() {
+        return Vec::new();
+    }
+    session
+        .available()
+        .into_iter()
+        .filter(|update| update.restart && update.unattended)
+        .collect()
+}
+
+fn finish(session: &Session) -> Option<Sheet> {
+    let finish = session.finish();
+    if finish.is_empty() {
+        return None;
+    }
+    let mut sheet = Sheet::new(FINISH, "what finishes");
+    sheet.group("what finishes", "installed, waiting for the restart.");
+    for (index, row) in finish.into_iter().enumerate() {
+        sheet.row(Row::new(format!("finish:{index}"), row.label).detail(row.finish));
+    }
+    Some(sheet)
+}
+
+fn next(session: &Session) -> Option<Sheet> {
+    let run = session.run_at()?;
+    let updates = installs_first(session);
+    if updates.is_empty() {
+        return None;
+    }
+    let mut sheet = Sheet::new(NEXT, "before the restart");
+    sheet.group(
+        "installs before the restart",
+        "these finish at the restart too.",
+    );
+    for update in updates {
+        sheet.row(
+            Row::new(format!("next:{}", update.id), update.label.as_str()).detail(format!(
+                "{} installs it before the restart, so it finishes too",
+                cap(&run)
+            )),
+        );
+    }
+    Some(sheet)
 }
 
 fn tonight(sheet: &mut Sheet, session: &Session, now: NaiveDateTime) {
