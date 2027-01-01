@@ -38,20 +38,6 @@ const COPIED: &str =
     "Invitation copied. Paste it on the other device, then approve its request here.";
 const NOTHING_COPIED: &str = "Copy the invitation on the other device first, then paste it here.";
 const NOT_AN_INVITATION: &str = "The clipboard does not hold an invitation. Nothing was sent.";
-const LAYER_IDS: [[&str; 4]; 2] = [
-    [
-        "linked-devices-list",
-        "linked-devices-row",
-        "linked-devices-spinner",
-        "linked-devices-action",
-    ],
-    [
-        "linked-devices-card-list",
-        "linked-devices-card-row",
-        "linked-devices-card-spinner",
-        "linked-devices-card-action",
-    ],
-];
 
 struct Level {
     place: Place,
@@ -617,7 +603,6 @@ impl LinkedDevicesView {
         current_group: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let [_, row_id, spinner_id, action_id] = ids(layer.depth);
         let focused = layer.focused;
         let kit = kit();
         if row.header {
@@ -636,7 +621,10 @@ impl LinkedDevicesView {
         let busy = layer.live && selected && self.pending;
         let mut values = settings_value_group();
         if busy && row.control != Control::Chip {
-            values = values.child(settings_action_spinner((spinner_id, index), kit));
+            values = values.child(settings_action_spinner(
+                ("linked-devices-spinner", index),
+                kit,
+            ));
         }
         values = match &row.control {
             _ if editing_name => values.child(SettingsTextField::live(
@@ -652,14 +640,12 @@ impl LinkedDevicesView {
                 values.child(settings_tag(text.clone(), *tone, ground, kit))
             }
             Control::Toggle(on) => values.child(SettingsToggle::new(*on, ground, kit)),
-            Control::Chip => values.children(
-                row.verb
-                    .filter(|_| !row.opens)
-                    .map(|verb| settings_action_word((action_id, index), verb, busy, ground, kit)),
-            ),
+            Control::Chip => values.children(row.verb.filter(|_| !row.opens).map(|verb| {
+                settings_action_word(("linked-devices-action", index), verb, busy, ground, kit)
+            })),
             Control::None => values,
         };
-        SettingsRow::setting((row_id, index), kit)
+        SettingsRow::setting(("linked-devices-row", index), kit)
             .selected(selected, focused)
             .opens(row.opens)
             .only_selects(action.is_none())
@@ -700,7 +686,7 @@ impl LinkedDevicesView {
         layer
             .scroll
             .scroller(
-                ids(layer.depth)[0],
+                ("linked-devices-list", layer.depth),
                 settings_list(),
                 settings_rows(),
                 children,
@@ -853,10 +839,6 @@ fn failure_message(error: &Failure, failed: &'static str) -> &'static str {
         | Failure::OutcomeUnknown
         | Failure::Inconsistent => failed,
     }
-}
-
-fn ids(depth: usize) -> [&'static str; 4] {
-    LAYER_IDS[depth % LAYER_IDS.len()]
 }
 
 type Loaded = (
