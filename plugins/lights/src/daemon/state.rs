@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use crate::znp::{Device, Endpoint};
 use anyhow::Result;
+use qol_runtime::could_not;
 use qol_sync::Mutex;
 use serde_json::Value;
 
@@ -16,11 +17,13 @@ use crate::service::light_service::LightService;
 use super::input::{self, BRIGHTNESS_RANGE, MIREK_RANGE};
 use super::looks::{self, LightAddress, LightLooks, SharedLooks};
 use super::pairing::{self, SharedPairing};
+use super::payloads;
 use super::persist::{self, Change};
 use super::presets;
 
 const BRIGHTNESS_STEP: u8 = 10;
 const MIREK_STEP: u16 = 25;
+const MAIN_LIGHT_QUERY: &str = "main_light";
 const NOT_PAIRED: &str = "That light is not paired.";
 
 #[derive(Clone)]
@@ -139,6 +142,9 @@ impl DaemonState {
     pub fn handle_input_action(&mut self, action: &str, input: &Value) -> DaemonOutcome {
         if action == actions::RELOAD {
             return self.reload();
+        }
+        if action == MAIN_LIGHT_QUERY {
+            return self.main_light();
         }
         if action == actions::TOGGLE_MAIN {
             return self.apply(LightCommand::Toggle);
@@ -360,6 +366,20 @@ impl DaemonState {
         delivery
             .failure
             .map_or(DaemonOutcome::Handled, DaemonOutcome::Error)
+    }
+
+    fn main_light(&self) -> DaemonOutcome {
+        let target = current_target(&self.main_target);
+        match looks::ieee_of_target(&target, &self.addresses()) {
+            Some(ieee) => DaemonOutcome::HandledWithData(payloads::main_light_payload(
+                &self.looks.lock().look(&ieee),
+            )),
+            None => DaemonOutcome::Error(
+                could_not("find the main light")
+                    .because("Choose one in the Lights settings")
+                    .to_string(),
+            ),
+        }
     }
 
     fn apply(&mut self, command: LightCommand) -> DaemonOutcome {

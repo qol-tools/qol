@@ -33,7 +33,6 @@ qol-process.workspace = true
 qol-color.workspace = true
 qol-config.workspace = true
 qol-conventions.workspace = true
-toml.workspace = true
 workspace-hack.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -155,6 +155,14 @@ impl Verb {
         }
     }
 
+    fn state_name(self, thing: &str, on: bool) -> String {
+        let state = if on { "on" } else { "off" };
+        if self == Self::ToggleMute {
+            return format!("{thing} mute {state}");
+        }
+        format!("{thing} {state}")
+    }
+
     pub(super) fn sides(self) -> Option<(Self, Self)> {
         SWITCHES
             .into_iter()
@@ -188,6 +196,23 @@ fn side_name(flip: &ActionDeclaration, id: &str) -> Option<String> {
         .into_iter()
         .find(|(side, _)| side.as_str() == id)
         .map(|(_, verb)| verb.name(thing))
+}
+
+pub(super) fn switched_state(actions: &ActionCatalog, ran: &str) -> Option<String> {
+    actions.values().find_map(|flip| {
+        let switch = flip.switch.as_ref()?;
+        switch.state()?;
+        let (verb, thing) = parts(flip)?;
+        let on = switch.on == ran;
+        (on || switch.off == ran).then(|| capitalized(&verb.state_name(thing, on)))
+    })
+}
+
+fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 pub(super) fn parts(action: &ActionDeclaration) -> Option<(Verb, &str)> {

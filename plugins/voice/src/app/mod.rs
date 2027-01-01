@@ -59,7 +59,7 @@ fn handle_request(runtime: &mut SessionManager, request: &DaemonRequest) -> Read
         "kill" => return ReadResult::Handled,
         "start_listening" => runtime.start(crate::config::load()).and_then(to_value),
         "stop_listening" => runtime.stop().and_then(to_value),
-        "session_status" => runtime.status().and_then(to_value),
+        "session_status" => session_status(runtime),
         "session_events" => session_events(runtime, &request.input),
         "session_transcripts" => to_value(runtime.transcripts()),
         "audio_sources" => audio_sources(),
@@ -78,6 +78,12 @@ fn handle_request(runtime: &mut SessionManager, request: &DaemonRequest) -> Read
         Ok(payload) => ReadResult::HandledWithData(payload),
         Err(error) => ReadResult::Error(format!("{error:#}")),
     }
+}
+
+fn session_status(runtime: &mut SessionManager) -> Result<serde_json::Value> {
+    let mut status = to_value(runtime.status()?)?;
+    status["enabled"] = crate::config::load().activation.enabled.into();
+    Ok(status)
 }
 
 fn session_events(
@@ -214,13 +220,18 @@ fn apply_activation(
     if runtime.status()?.state == LifecycleState::Listening {
         return runtime.status().and_then(to_value);
     }
-    match runtime.start(config) {
-        Ok(status) => to_value(status),
-        Err(error) => {
-            runtime.record_failure(format!("{error:#}"));
-            runtime.status().and_then(to_value)
-        }
+    start_activated(runtime, config).and_then(to_value)
+}
+
+fn start_activated(
+    runtime: &mut SessionManager,
+    config: crate::config::Config,
+) -> Result<SessionStatus> {
+    let started = runtime.start(config);
+    if let Err(error) = &started {
+        runtime.record_failure(format!("{error:#}"));
     }
+    started
 }
 
 fn select_terminal_target(
@@ -274,6 +285,19 @@ mod tests {
             offers_auto,
             crate::transcribe::resolve_descriptor("auto").is_ok()
         );
+    }
+
+    #[test]
+    fn a_failed_start_is_an_error_and_stays_in_the_status() {
+        let mut runtime = SessionManager::default();
+        let config = serde_json::from_value(serde_json::json!({
+            "recognition": { "enabled": true, "provider": "no-such-provider" }
+        }))
+        .unwrap();
+        let error = start_activated(&mut runtime, config).unwrap_err();
+        let status = runtime.status().unwrap();
+        assert_eq!(status.state, LifecycleState::Failed);
+        assert_eq!(status.error, Some(format!("{error:#}")));
     }
 
     #[test]

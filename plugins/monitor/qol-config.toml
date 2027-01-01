@@ -159,4 +159,4 @@ config_key = "notify_on_change"
 label = "Notifications"
 section = "display"
 default = true
-description = "Show a notice when brightness, night mode, resolution or the primary display changes."
+description = "Show a notice when brightness, resolution or the primary display changes, and when night mode follows its schedule."

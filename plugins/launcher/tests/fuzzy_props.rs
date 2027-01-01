@@ -1,5 +1,5 @@
 use proptest::prelude::*;
-use qol_launcher::{fuzzy_match, FuzzyMatch};
+use qol_launcher::fuzzy_match;
 
 mod common;
 use common::config;
@@ -60,12 +60,9 @@ proptest! {
     fn prop_empty_query_matches_all(
         candidate in "[a-zA-Z ]{0,30}"
     ) {
-        let result = fuzzy_match("", &candidate);
-        prop_assert_eq!(
-            result,
-            Some(FuzzyMatch { score: 0, positions: vec![] }),
-            "Empty query should match with score 0"
-        );
+        let result = fuzzy_match("", &candidate).unwrap();
+        prop_assert_eq!(result.score(), 0);
+        prop_assert!(result.positions.is_empty());
     }
 
     #[test]
@@ -114,8 +111,8 @@ proptest! {
             .flat_map(|c| std::iter::once(c).chain(std::iter::repeat_n('0', pad_len)))
             .collect();
 
-        let c_score = fuzzy_match(&query, &contiguous).unwrap().score;
-        let s_score = fuzzy_match(&query, &scattered).unwrap().score;
+        let c_score = fuzzy_match(&query, &contiguous).unwrap().score();
+        let s_score = fuzzy_match(&query, &scattered).unwrap().score();
 
         prop_assert!(
             c_score < s_score,
@@ -132,8 +129,8 @@ proptest! {
         let prefix_candidate = format!("{}{}", query, "0".repeat(pad_len));
         let interior_candidate = format!("{}{}", "0".repeat(pad_len), query);
 
-        let p_score = fuzzy_match(&query, &prefix_candidate).unwrap().score;
-        let i_score = fuzzy_match(&query, &interior_candidate).unwrap().score;
+        let p_score = fuzzy_match(&query, &prefix_candidate).unwrap().score();
+        let i_score = fuzzy_match(&query, &interior_candidate).unwrap().score();
 
         prop_assert!(
             p_score < i_score,
@@ -158,8 +155,8 @@ proptest! {
             .flat_map(|&c| vec!['0', c])
             .collect();
 
-        let b_score = fuzzy_match(&query, &boundary_candidate).unwrap().score;
-        let n_score = fuzzy_match(&query, &non_boundary_candidate).unwrap().score;
+        let b_score = fuzzy_match(&query, &boundary_candidate).unwrap().score();
+        let n_score = fuzzy_match(&query, &non_boundary_candidate).unwrap().score();
 
         prop_assert!(
             b_score < n_score,
@@ -175,8 +172,8 @@ fn contiguous_word_match_beats_scattered_early_match() {
     let contiguous = "Visual Studio Code";
     let scattered = "Account details";
 
-    let contiguous_score = fuzzy_match(query, contiguous).unwrap().score;
-    let scattered_score = fuzzy_match(query, scattered).unwrap().score;
+    let contiguous_score = fuzzy_match(query, contiguous).unwrap().score();
+    let scattered_score = fuzzy_match(query, scattered).unwrap().score();
 
     assert!(
         contiguous_score < scattered_score,
@@ -194,8 +191,8 @@ fn contiguous_substring_beats_scattered_early_path_for_cord() {
     let contiguous = "SimpleScreenRecorder";
     let scattered = "Color selection dialog";
 
-    let contiguous_score = fuzzy_match(query, contiguous).unwrap().score;
-    let scattered_score = fuzzy_match(query, scattered).unwrap().score;
+    let contiguous_score = fuzzy_match(query, contiguous).unwrap().score();
+    let scattered_score = fuzzy_match(query, scattered).unwrap().score();
 
     assert!(
         contiguous_score < scattered_score,

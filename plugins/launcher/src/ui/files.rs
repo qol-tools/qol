@@ -11,12 +11,13 @@ use qol_gpui::theme::{
 };
 use qol_gpui::Key;
 
+use super::feedback::Feedback;
 use super::keys::{FileCommand, FileMoment, FILE_KEYS};
 use super::layout::PANEL_WIDTH;
 use super::sizing::FileCardSize;
 use super::state::PanelItem;
 use super::tags;
-use super::view::{enter_cue, name_text, tile, Art, TileInk};
+use super::view::{cue_badge, enter_cue, name_text, tile, Art, TileInk};
 use super::LauncherView;
 use crate::discovery::details::{FactKind, FactText, FileDetails};
 
@@ -41,6 +42,7 @@ pub struct FileCard<'a> {
     pub lit: f32,
     pub cue: f32,
     pub size: FileCardSize,
+    pub feedback: Option<&'a Feedback>,
 }
 
 pub struct Panel<'a> {
@@ -149,7 +151,8 @@ pub fn file_card(
                         .min_w(px(0.0))
                         .flex_grow(),
                 )
-                .when(card.cue > 0.0, |row| row.child(enter_cue(card.cue))),
+                .when(card.cue > 0.0, |row| row.child(enter_cue(card.cue)))
+                .children(card.feedback.and_then(cue_badge)),
         )
         .child(
             kit.pointable(

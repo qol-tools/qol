@@ -227,6 +227,7 @@ fn is_backup_directory_name(name: &str) -> bool {
 mod tests {
     use super::{minimal_changed_paths, refresh_files, scan_files, FileEntry, MAX_FILES};
     use crate::discovery::search::{filtered, EntrySlices, Fuzziness, SearchMode};
+    use qol_frecency::ranking::Ranking;
     use std::collections::HashSet;
     use std::fs;
     use std::path::PathBuf;
@@ -432,20 +433,25 @@ mod tests {
         fs::write(root.join("Budgetskema - Aktuelt.ods.bak"), "junk").unwrap();
         let files = scan_files(vec![root]);
 
+        let entries = EntrySlices {
+            apps: &[],
+            files: &files,
+            recent: &[],
+            flows: &[],
+            actions: &[],
+        };
         let results = filtered(
-            EntrySlices {
-                apps: &[],
-                files: &files,
-                flows: &[],
-                actions: &[],
-            },
+            entries,
+            entries.rows(SearchMode::Files),
             "budget",
-            SearchMode::Files,
             Fuzziness::Balanced,
-            None,
+            &Ranking::load(temp.path().join("usage"), temp.path().join("raises")),
         );
 
         assert_eq!(results.len(), 1);
-        assert_eq!(files[results[0].index].name, "Budgetskema - Aktuelt.ods");
+        assert_eq!(
+            files[results[0].row().index].name,
+            "Budgetskema - Aktuelt.ods"
+        );
     }
 }

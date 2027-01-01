@@ -62,11 +62,11 @@ fn name_size(t: f32) -> f32 {
     ((13.5 + 6.5 * t) * 2.0).round() / 2.0
 }
 
-pub fn usage_strength(bonus: i32, top: i32) -> f32 {
-    if top <= 0 {
+pub fn usage_strength(weight: f64, top: f64) -> f32 {
+    if top <= 0.0 {
         return 1.0;
     }
-    (bonus as f32 / top as f32).clamp(0.0, 1.0)
+    ((weight / top) as f32).clamp(0.0, 1.0)
 }
 
 pub fn rank_strength(rank: usize) -> f32 {
@@ -201,8 +201,8 @@ mod tests {
 
     #[test]
     fn usage_and_rank_scale_from_the_top_entry() {
-        assert_eq!(usage_strength(50, 100), 0.5);
-        assert_eq!(usage_strength(5, 0), 1.0);
+        assert_eq!(usage_strength(50.0, 100.0), 0.5);
+        assert_eq!(usage_strength(5.0, 0.0), 1.0);
         assert_eq!(rank_strength(0), 1.0);
         assert!((rank_strength(2) - 0.6).abs() < 1e-6);
         assert_eq!(rank_strength(9), 0.0);

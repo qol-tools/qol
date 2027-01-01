@@ -1,3 +1,5 @@
+pub mod ranking;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -7,23 +9,23 @@ const LN2: f64 = 0.693;
 const MAX_ENTRIES: usize = 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FrequencyEntry {
-    pub count: u32,
-    pub last_accessed: u64,
+struct FrequencyEntry {
+    count: u32,
+    last_accessed: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct FrequencyData {
-    pub entries: HashMap<String, FrequencyEntry>,
+struct FrequencyData {
+    entries: HashMap<String, FrequencyEntry>,
 }
 
-pub fn effective_count(entry: &FrequencyEntry, now: u64, half_life_days: f64) -> f64 {
+fn effective_count(entry: &FrequencyEntry, now: u64, half_life_days: f64) -> f64 {
     let days_elapsed = now.saturating_sub(entry.last_accessed) as f64 / SECS_PER_DAY;
     let decay = (-days_elapsed * LN2 / half_life_days).exp();
     entry.count as f64 * decay
 }
 
-pub fn frequency_bonus(
+fn frequency_bonus(
     key: &str,
     data: &FrequencyData,
     now: u64,
@@ -36,7 +38,7 @@ pub fn frequency_bonus(
         .unwrap_or(0)
 }
 
-pub fn record(data: &mut FrequencyData, key: String, now: u64) {
+fn record(data: &mut FrequencyData, key: String, now: u64) {
     let entry = data.entries.entry(key).or_insert(FrequencyEntry {
         count: 0,
         last_accessed: now,
@@ -45,7 +47,7 @@ pub fn record(data: &mut FrequencyData, key: String, now: u64) {
     entry.last_accessed = now;
 }
 
-pub fn prune(data: &mut FrequencyData, now: u64, half_life_days: f64) {
+fn prune(data: &mut FrequencyData, now: u64, half_life_days: f64) {
     let threshold = 0.01;
     data.entries
         .retain(|_, entry| effective_count(entry, now, half_life_days) >= threshold);
@@ -69,7 +71,7 @@ pub fn default_store_path(plugin_name: &str) -> PathBuf {
         .join(format!("{}-frequency.json", plugin_name))
 }
 
-pub fn load(path: &Path) -> FrequencyData {
+fn load(path: &Path) -> FrequencyData {
     let file = store_token(path);
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
@@ -100,7 +102,7 @@ pub fn load(path: &Path) -> FrequencyData {
     }
 }
 
-pub fn save(path: &Path, data: &FrequencyData) {
+fn save(path: &Path, data: &FrequencyData) {
     let file = store_token(path);
     let json = match serde_json::to_string_pretty(data) {
         Ok(json) => json,

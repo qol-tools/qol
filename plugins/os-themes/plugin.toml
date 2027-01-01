@@ -38,8 +38,7 @@ label = "Toggle dark theme"
 verb = "toggle"
 thing = "dark theme"
 picture = "theme-toggle"
-args = ["toggle_theme"]
-switch = { on = "dark_theme_on", off = "dark_theme_off" }
+switch = { on = "dark_theme_on", off = "dark_theme_off", query = "theme_status", value = "dark" }
 
 [action.dark_theme_on]
 label = "Turn dark theme on"

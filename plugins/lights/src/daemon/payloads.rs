@@ -60,6 +60,10 @@ pub fn lights_payload(lights: &[LightRow], main_target_id: &str, has_presets: bo
     json!({ "count": items.len(), "items": items })
 }
 
+pub fn main_light_payload(look: &LightLook) -> Value {
+    json!({ "on": look.on })
+}
+
 pub fn presets_payload(presets: &PresetConfig) -> Value {
     let items = (1..=PRESET_COUNT)
         .filter_map(|number| presets.slot(number).map(|slot| (number, slot)))
