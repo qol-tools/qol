@@ -1132,7 +1132,7 @@ impl NativeToolsView {
             .scroller(
                 "native-tools-list",
                 settings_list(),
-                settings_rows(),
+                settings_rows(true),
                 rows,
                 qol_gpui::kit::kit().grounds.pane,
             )

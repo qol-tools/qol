@@ -688,7 +688,7 @@ impl LinkedDevicesView {
             .scroller(
                 ("linked-devices-list", layer.depth),
                 settings_list(),
-                settings_rows(),
+                settings_rows(rows.first().is_some_and(|row| row.header)),
                 children,
                 kit().grounds.pane,
             )

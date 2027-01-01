@@ -1047,7 +1047,7 @@ impl UpdatesView {
             .scroller(
                 ("updates-card-list", usize::from(live)),
                 settings_list(),
-                settings_rows(),
+                settings_rows(false),
                 children,
                 kit().grounds.pane,
             )
@@ -1239,7 +1239,7 @@ impl UpdatesView {
             .scroller(
                 "updates-list",
                 settings_list(),
-                settings_rows(),
+                settings_rows(matches!(rows.first(), Some(PageRow::Header { .. }))),
                 children,
                 kit().grounds.pane,
             )

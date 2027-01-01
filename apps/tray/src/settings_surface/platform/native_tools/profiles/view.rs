@@ -894,7 +894,7 @@ impl ProfilesView {
             .scroller(
                 list_id(level),
                 settings_list(),
-                settings_rows(),
+                settings_rows(rows.first().is_some_and(|row| row.header)),
                 children,
                 kit().grounds.pane,
             )

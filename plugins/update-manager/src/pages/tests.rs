@@ -995,6 +995,25 @@ fn the_restart_page_opens_what_finishes_and_what_installs_first() {
 }
 
 #[test]
+fn a_long_run_lists_its_packages_under_its_name() {
+    let mut session = mint();
+    session.host.runs[0].groups = (0..12)
+        .map(|index| (format!("package-{index}"), 1))
+        .collect();
+    let pages = build(&session, now()).pages;
+    assert_eq!(broken(&pages), Vec::<String>::new());
+    assert_eq!(label(&pages, "last", "run:0"), "Today, 07:45");
+    assert_eq!(
+        detail(&pages, "last", "run:0"),
+        "package-0, package-1, package-2 and 9 more"
+    );
+    assert_eq!(value(&pages, "last", "run:0"), "Bluetooth restarted");
+    session.host.runs[0].bluetooth = None;
+    let pages = build(&session, now()).pages;
+    assert_eq!(value(&pages, "last", "run:0"), "");
+}
+
+#[test]
 fn a_run_opens_the_packages_it_updated() {
     let pages = build(&mint(), now()).pages;
     assert_eq!(value(&pages, "run:0", "updated"), "17 packages");

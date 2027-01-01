@@ -34,7 +34,7 @@ qol-update-manager doctor
 - `cleanup remove <kind>` removes one kind, and `cleanup remove all` removes every kind except old snap versions and kernels installed by hand. Those two need `--confirm`, since one is the last way back and the other was kept on purpose, and `--confirm` goes with one kind only. `remove kernels` and `remove kernels_by_hand` go only when a fresh `apt-get -s purge` of them removes or installs nothing else; `remove orphans` runs `apt-get autoremove --purge`, which takes apt's old kernels with it unchecked; a removal waits up to an hour after the password; and closing the password prompt stops `remove all`.
 - `doctor` has one line per kind, saying only whether it is on this computer and whether `cleanup` can measure it, so it stays fast; `cleanup` does the measuring.
 - Wait while sound plays and Pause all are qol's rules, and they end when qol stops.
-- History lists each run with who started it; a run's page lists what it installed.
+- History lists each run with who started it and, under its time, what it updated; a run's page lists every package group.
 
 ## License
 
