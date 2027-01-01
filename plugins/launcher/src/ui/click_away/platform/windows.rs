@@ -1,4 +1,5 @@
 use qol_gpui::popup_window::WindowGeometrySession;
+use qol_platform::PressedButton;
 use qol_windowing::platform::windows::Window;
 use qol_windowing::WindowRect;
 
@@ -7,7 +8,7 @@ pub(crate) struct HitTest {
 }
 
 impl HitTest {
-    pub(crate) fn pointer_outside(&self) -> bool {
+    pub(crate) fn pointer_outside(&self, _pressed: Option<PressedButton>) -> bool {
         !pointer_over(&self.window)
     }
 }

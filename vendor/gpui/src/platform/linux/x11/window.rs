@@ -11,6 +11,7 @@ use crate::{
 };
 
 use blade_graphics as gpu;
+use qol_platform::native::cursor::CursorInUse;
 use raw_window_handle as rwh;
 use util::{ResultExt, maybe};
 use x11rb::{
@@ -444,6 +445,7 @@ pub struct X11WindowState {
     pub(crate) counter_id: sync::Counter,
     pub(crate) sync: SyncAck<sync::Int64>,
     pub(crate) press_root: Option<(i32, i32)>,
+    cursor_in_use: CursorInUse,
     pub(crate) drag_out: Option<DragOut>,
     drag_copy_shown: bool,
     bounds: Bounds<Pixels>,
@@ -1016,6 +1018,7 @@ impl X11WindowState {
                 counter_id: sync_request_counter,
                 sync: SyncAck::new(),
                 press_root: None,
+                cursor_in_use: CursorInUse::on(&**xcb),
                 drag_out: None,
                 drag_copy_shown: false,
             })
@@ -1207,11 +1210,11 @@ impl X11Window {
         let (root_x, root_y) = match state.press_root.take() {
             Some(press) => press,
             None => {
-                let pointer = get_reply(
-                    || "X11 QueryPointer before move/resize of window failed.",
-                    self.0.xcb.query_pointer(self.0.x_window),
-                )?;
-                (pointer.root_x.into(), pointer.root_y.into())
+                state
+                    .cursor_in_use
+                    .read(&*self.0.xcb, state.x_root_window, self.0.x_window)
+                    .context("X11 QueryPointer before move/resize of window failed.")?
+                    .root
             }
         };
         let message = ClientMessageEvent::new(
@@ -1783,14 +1786,15 @@ impl PlatformWindow for X11Window {
     }
 
     fn mouse_position(&self) -> Point<Pixels> {
-        get_reply(
-            || "X11 QueryPointer failed.",
-            self.0.xcb.query_pointer(self.0.x_window),
-        )
-        .log_err()
-        .map_or(Point::new(Pixels::ZERO, Pixels::ZERO), |reply| {
-            Point::new((reply.root_x as u32).into(), (reply.root_y as u32).into())
-        })
+        let state = self.0.state.borrow();
+        state
+            .cursor_in_use
+            .read(&*self.0.xcb, state.x_root_window, self.0.x_window)
+            .context("X11 QueryPointer failed.")
+            .log_err()
+            .map_or(Point::new(Pixels::ZERO, Pixels::ZERO), |pointer| {
+                Point::new((pointer.root.0 as u32).into(), (pointer.root.1 as u32).into())
+            })
     }
 
     fn modifiers(&self) -> Modifiers {

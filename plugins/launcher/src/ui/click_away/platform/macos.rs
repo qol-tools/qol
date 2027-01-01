@@ -1,14 +1,15 @@
 use objc2_app_kit::NSApplication;
 use objc2_foundation::MainThreadMarker;
+use qol_platform::PressedButton;
 
 pub(crate) struct HitTest {
     title: String,
 }
 
 impl HitTest {
-    pub(crate) fn pointer_outside(&self) -> bool {
+    pub(crate) fn pointer_outside(&self, pressed: Option<PressedButton>) -> bool {
         window_is_shown(&self.title)
-            && !qol_gpui::popup_window::pointer_over_window_by_title(&self.title)
+            && !qol_gpui::popup_window::pointer_over_window_by_title(&self.title, pressed)
     }
 }
 

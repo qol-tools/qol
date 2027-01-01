@@ -96,6 +96,7 @@ x11 = [
     "xim",
     "x11-clipboard",
     "qol-frame-pacing",
+    "qol-platform",
     "filedescriptor",
     "open",
     "unicode-segmentation",
@@ -434,6 +435,10 @@ optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.qol-frame-pacing]
 path = "../../libs/frame-pacing"
+optional = true
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.qol-platform]
+path = "../../libs/platform"
 optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.x11-clipboard]

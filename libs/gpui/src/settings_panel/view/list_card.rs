@@ -827,11 +827,7 @@ impl SettingsPanelView {
         let word = list_item_value_text(item);
         let tag = (!word.is_empty())
             .then(|| settings_tag(word, list_card_word_tone(item), row, self.kit));
-        let behavior = if actions.row_toggle.is_some() {
-            inline_behavior(&self.root().rows, origin_row, item)
-        } else {
-            InlineBehavior::Open
-        };
+        let behavior = inline_behavior(&self.root().rows, origin_row, item);
         let mut line = SettingsRow::rule(("settings-list-card-item", index), self.kit)
             .selected(selected, self.body_has_focus())
             .opens(behavior == InlineBehavior::Open)
@@ -1180,14 +1176,13 @@ fn openable_item(root_rows: &[Row], origin_row: usize, slot: usize) -> Option<&L
         actions,
         items,
         filter,
-        item_card,
         ..
     } = &root_rows.get(origin_row)?.control
     else {
         return None;
     };
     let item = selected_list_item(actions, items, filter, slot)?;
-    let opens = item_card.is_some() || primary_list_item_action(actions, item).is_some();
+    let opens = !item_card_rows(root_rows, origin_row, item).is_empty();
     (opens && !item.pending).then_some(item)
 }
 
@@ -2101,6 +2096,45 @@ mod tests {
             super::item_action_word(&root, &item, item.selected),
             Some(Word::RUN)
         );
+    }
+
+    #[test]
+    fn a_list_item_opens_only_when_its_card_holds_something() {
+        let (mut root, _) = item_card_fixture();
+        let opens = |root: &[Row]| {
+            let RowControl::List { items, .. } = &root[0].control else {
+                unreachable!();
+            };
+            let arrow = super::inline_behavior(root, 0, &items[0]) == super::InlineBehavior::Open;
+            let enter = super::list_item_word(root, 0, 0) == Some(Word::OPEN);
+            assert_eq!(arrow, enter, "the arrow and the key say the same");
+            arrow
+        };
+        assert!(opens(&root));
+        let RowControl::List { actions, .. } = &mut root[0].control else {
+            unreachable!();
+        };
+        actions.primary = Some(action_spec("lead", "Lead", None, Some("can_lead")));
+        actions.additional.clear();
+        assert!(!opens(&root), "its one action is not offered");
+        let RowControl::List { actions, .. } = &mut root[0].control else {
+            unreachable!();
+        };
+        actions.controls = vec![qol_config::contract::RowControlSpec {
+            control: qol_config::contract::RowControlKind::Color,
+            label: "Dot colour".into(),
+            description: None,
+            value_from: "color".into(),
+            action: "set_color".into(),
+            active_action: None,
+            input: None,
+            min: None,
+            max: None,
+            step: None,
+            unit: None,
+            variant: None,
+        }];
+        assert!(opens(&root), "a control to set is enough");
     }
 
     #[test]

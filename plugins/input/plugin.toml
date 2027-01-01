@@ -8,6 +8,12 @@ version = "0.43.1"
 author = "KMRH47"
 platforms = ["linux", "macos", "windows"]
 
+[config.scope]
+cursor_per_mouse = "device"
+cursor_clicks_focus = "device"
+cursor_main_mouse = "device"
+cursor_dots = "device"
+
 [runtime]
 command = "qol-input"
 
@@ -134,6 +140,57 @@ label = "Set key repeat rate"
 verb = "set"
 thing = "key repeat rate"
 args = ["set", "repeat-rate"]
+hotkey = false
+
+[action.toggle_cursors]
+label = "Toggle cursor per mouse"
+verb = "toggle"
+thing = "cursor per mouse"
+picture = "mouse"
+switch = { on = "cursors_on", off = "cursors_off", query = "cursors", value = "on" }
+
+[action.cursors_on]
+label = "Turn cursor per mouse on"
+args = ["cursors", "on"]
+
+[action.cursors_off]
+label = "Turn cursor per mouse off"
+args = ["cursors", "off"]
+
+[action.toggle_cursor_focus]
+label = "Toggle typing at added cursor clicks"
+verb = "toggle"
+thing = "typing at added cursor clicks"
+picture = "keyboard"
+switch = { on = "cursor_focus_on", off = "cursor_focus_off", query = "cursors", value = "focus" }
+
+[action.cursor_focus_on]
+label = "Turn typing at added cursor clicks on"
+args = ["cursor-focus", "on"]
+
+[action.cursor_focus_off]
+label = "Turn typing at added cursor clicks off"
+args = ["cursor-focus", "off"]
+
+[action.main_mouse]
+label = "Set main mouse"
+verb = "set"
+thing = "main mouse"
+args = ["main-mouse"]
+hotkey = false
+
+[action.cursor_dot_color]
+label = "Set a mouse's dot color"
+verb = "set"
+thing = "a mouse's dot color"
+args = ["cursor-dot-color"]
+hotkey = false
+
+[action.cursor_dot_size]
+label = "Set a mouse's dot size"
+verb = "set"
+thing = "a mouse's dot size"
+args = ["cursor-dot-size"]
 hotkey = false
 
 [action.settings]

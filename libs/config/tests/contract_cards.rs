@@ -3,7 +3,7 @@ use qol_config::contract::{
 };
 use qol_config::validation::validate_spec;
 use qol_platform::Os;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 fn repository_root() -> PathBuf {
@@ -22,13 +22,20 @@ fn plugin_directories(root: &Path) -> Vec<PathBuf> {
     directories
 }
 
+fn core_config_files(pages: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(pages)
+        .expect("read core settings directory")
+        .map(|entry| entry.expect("core settings entry").path())
+        .filter(|path| path.to_string_lossy().ends_with("-config.toml"))
+        .collect();
+    assert!(files.len() >= 2, "core settings contracts moved: {files:?}");
+    files.sort();
+    files
+}
+
 fn config_files() -> Vec<PathBuf> {
     let root = repository_root();
-    let core = root.join("apps/tray");
-    let mut files = vec![
-        core.join("src/settings_surface/platform/core-config.toml"),
-        core.join("src/settings_surface/platform/notifications-config.toml"),
-    ];
+    let mut files = core_config_files(&root.join("apps/tray/src/settings_surface/platform"));
     for directory in plugin_directories(&root) {
         let config = directory.join("qol-config.toml");
         if config.is_file() {
@@ -399,23 +406,14 @@ fn crowded_first_pages(spec: &ConfigSpec) -> Vec<String> {
 }
 
 fn switches_that_hide_rows(spec: &ConfigSpec) -> Vec<String> {
-    spec.fields
-        .iter()
-        .filter(|(_, field)| field.kind == FieldKind::Boolean)
-        .filter(|(id, _)| {
-            let hidden_behind_it = spec
-                .fields
-                .values()
-                .filter(|other| other.hidden != Some(true))
-                .filter_map(|other| other.show_when.as_ref())
-                .filter(|condition| {
-                    condition.field == **id && condition.equals == FieldDefault::Boolean(true)
-                })
-                .count();
-            hidden_behind_it > 1
-        })
-        .map(|(id, _)| id.clone())
-        .collect()
+    let switches: BTreeSet<&str> = spec
+        .fields
+        .values()
+        .filter_map(|field| field.show_when.as_ref())
+        .filter(|condition| matches!(condition.equals, FieldDefault::Boolean(_)))
+        .map(|condition| condition.field.as_str())
+        .collect();
+    switches.into_iter().map(str::to_owned).collect()
 }
 
 #[test]
@@ -431,14 +429,39 @@ fn every_first_page_stays_within_its_row_budget() {
 }
 
 #[test]
-fn a_switch_with_several_options_opens_them_as_a_page() {
+fn a_switch_opens_its_options_as_a_page() {
     for (path, spec) in configs() {
         let switches = switches_that_hide_rows(&spec);
         assert!(
             switches.is_empty(),
-            "{}: {switches:?} hide rows with show_when; give those rows a section with page = the switch",
+            "{}: {switches:?} show or hide rows beside them; give those rows a section with page = the switch",
             path.display()
         );
+    }
+}
+
+#[test]
+fn one_option_beside_its_switch_is_refused_whichever_way_it_hides() {
+    for shown_when in [true, false] {
+        let spec = parse_spec_str(&format!(
+            r#"
+schema_version = 1
+
+[field.keep]
+type = "boolean"
+default = true
+
+[field.seconds]
+type = "number"
+default = 30
+
+[field.seconds.show_when]
+field = "keep"
+equals = {shown_when}
+"#
+        ))
+        .unwrap();
+        assert_eq!(switches_that_hide_rows(&spec), ["keep"], "{shown_when}");
     }
 }
 

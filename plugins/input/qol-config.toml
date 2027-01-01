@@ -21,6 +21,26 @@ label = "Buttons"
 description = "Which button clicks, and how quick a double-click is."
 device_kind = "mouse"
 
+[section.mouse_cursors]
+label = "Cursors"
+description = "Whether your mice share one cursor."
+device_kind = "mouse"
+platforms = ["linux"]
+
+[section.mouse_own_cursors]
+label = "Your mice"
+description = "A mouse appears here once you move it. Choose one to change its cursor."
+device_kind = "mouse"
+platforms = ["linux"]
+page = "cursors"
+
+[section.mouse_cursor_clicks]
+label = "Clicks"
+description = "What a click with an added cursor does."
+device_kind = "mouse"
+platforms = ["linux"]
+page = "cursors"
+
 [section.touchpad_pointer]
 label = "Pointer"
 description = "Whether a touch moves the pointer, and how far."
@@ -105,6 +125,98 @@ unit = "ms"
 action = "set_double_click"
 active_query = "mouse"
 active_value_from = "double_click"
+
+[field.cursors]
+type = "page"
+label = "A cursor for each mouse"
+description = "A mouse gets its own cursor, marked with a coloured dot, once you move it."
+section = "mouse_cursors"
+action = "cursors_on"
+active_action = "cursors_off"
+active_query = "cursors"
+active_value_from = "on"
+
+[field.cursor_mice]
+type = "list"
+label = "Mice"
+section = "mouse_own_cursors"
+inline = true
+query = "cursor_mice"
+row_label = "{name}"
+row_subtitle = "{detail}"
+row_swatch = "{dot_color}"
+empty_message = "No mice that have moved"
+
+[[field.cursor_mice.row_controls]]
+control = "color"
+label = "Dot colour"
+description = "The dot beside this mouse's cursor."
+value_from = "dot_color"
+action = "cursor_dot_color"
+input = { id = "{id}", value = "{value}" }
+
+[[field.cursor_mice.row_controls]]
+control = "number"
+label = "Dot size"
+value_from = "dot_size"
+action = "cursor_dot_size"
+min = 8
+max = 32
+step = 1
+variant = "slider"
+unit = "px"
+input = { id = "{id}", value = "{value}" }
+
+[field.cursor_mice.row_action]
+action = "main_mouse"
+label = "Make main"
+description = "This mouse moves the main cursor. The others get their own."
+when = "can_lead"
+input = { id = "{id}" }
+
+[field.cursor_focus]
+type = "action"
+label = "Clicks take the keyboard"
+active_label = "Clicks take the keyboard"
+description = "A click with an added cursor also moves your typing there, except in a fullscreen game."
+section = "mouse_cursor_clicks"
+action = "cursor_focus_on"
+active_action = "cursor_focus_off"
+active_query = "cursors"
+active_value_from = "focus"
+variant = "toggle"
+
+[field.cursor_per_mouse]
+type = "boolean"
+label = "A cursor for each mouse"
+section = "mouse_cursors"
+default = false
+hidden = true
+
+[field.cursor_clicks_focus]
+type = "boolean"
+label = "Clicks take the keyboard"
+section = "mouse_cursors"
+default = true
+hidden = true
+
+[field.cursor_main_mouse]
+type = "string"
+label = "Main mouse"
+section = "mouse_cursors"
+default = ""
+hidden = true
+
+[field.cursor_dots]
+type = "object_map"
+label = "Cursor dots"
+item_label = "dot"
+card_description = "One entry per mouse."
+section = "mouse_cursors"
+key_label = "Mouse"
+entry_fields = { color = "string", size = "number" }
+default = {}
+hidden = true
 
 [field.touchpad]
 type = "action"

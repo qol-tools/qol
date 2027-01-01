@@ -309,7 +309,10 @@ pub fn window_position_by_title(title: &str) -> Option<(i32, i32)> {
     Some((rect.left, rect.top))
 }
 
-pub fn pointer_over_window_by_title(title: &str) -> bool {
+pub fn pointer_over_window_by_title(
+    title: &str,
+    _pressed: Option<qol_platform::PressedButton>,
+) -> bool {
     let Some(rect) = find_window(title).and_then(|window| window_rect(window.handle())) else {
         return false;
     };

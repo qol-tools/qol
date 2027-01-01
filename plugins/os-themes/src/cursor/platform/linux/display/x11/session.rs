@@ -1,5 +1,6 @@
 use super::*;
 use crate::cursor::platform::linux::journal;
+use qol_windowing::platform::linux::ENLARGED_CURSOR;
 
 pub struct CursorSession {
     display: *mut xlib::Display,
@@ -169,6 +170,7 @@ impl CursorSession {
     }
 
     fn apply_cursor(&self, cursor: xlib::Cursor) {
+        unsafe { xfixes::XFixesSetCursorName(self.display, cursor, ENLARGED_CURSOR.as_ptr()) };
         for window in &self.tree {
             unsafe { xlib::XDefineCursor(self.display, *window, cursor) };
         }

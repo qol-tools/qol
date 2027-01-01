@@ -1,11 +1,11 @@
 use std::fmt::Display;
 
+use qol_platform::native::cursor::CursorInUse;
 use qol_windowing::platform::linux::active_window::ActiveWindow;
 use qol_windowing::platform::linux::change_state::ChangeState;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask};
 use x11rb::rust_connection::RustConnection;
-use x11rb::NONE;
 
 pub(super) struct Desktop {
     conn: RustConnection,
@@ -55,20 +55,15 @@ impl Desktop {
     }
 
     pub(super) fn pointer(&self) -> Result<(i32, i32), String> {
-        let reply = self
-            .conn
-            .query_pointer(self.root)
-            .map_err(|error| failed("ask for the mouse position", error))?
-            .reply()
-            .map_err(|error| failed("read the mouse position", error))?;
-        Ok((i32::from(reply.root_x), i32::from(reply.root_y)))
+        CursorInUse::on(&self.conn)
+            .read(&self.conn, self.root, self.root)
+            .map(|pointer| pointer.root)
+            .ok_or_else(|| failed("read the mouse position", "no answer from the X server"))
     }
 
     pub(super) fn move_pointer(&self, x: i32, y: i32) -> Result<(), String> {
-        self.conn
-            .warp_pointer(NONE, self.root, 0, 0, 0, 0, coordinate(x), coordinate(y))
-            .map_err(|error| failed("move the mouse", error))?
-            .check()
+        CursorInUse::on(&self.conn)
+            .warp(&self.conn, self.root, (coordinate(x), coordinate(y)))
             .map_err(|error| failed("move the mouse", error))
     }
 

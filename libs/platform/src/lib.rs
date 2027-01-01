@@ -15,8 +15,8 @@ pub use os::Os;
 pub use permissions::{permission_status, request_permission, Permission, PermissionState};
 use platform::PlatformApi;
 pub use presses::{
-    watch_presses, InputMark, Press, PressClockUnreadable, PressEvent, PressSubscription, Presses,
-    Unobservable,
+    watch_presses, InputMark, Press, PressClockUnreadable, PressEvent, PressSubscription,
+    PressedButton, Presses, Unobservable,
 };
 pub use secure_input::{secure_input_enabled, secure_input_holder, SecureInputHolder};
 

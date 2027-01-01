@@ -9,6 +9,7 @@ use collections::HashMap;
 use core::str;
 use http_client::Url;
 use log::Level;
+use qol_platform::native::cursor::CursorInUse;
 use smallvec::SmallVec;
 use std::{
     cell::{Cell, RefCell},
@@ -866,12 +867,14 @@ impl X11Client {
                     window.handle_input(PlatformInput::FileDrop(FileDropEvent::Exited {}));
                     self.0.borrow_mut().xdnd_state = Xdnd::default();
                 } else if event.type_ == state.atoms.XdndPosition {
-                    if let Ok(pos) = get_reply(
-                        || "Failed to query pointer position",
-                        state.xcb_connection.query_pointer(event.window),
+                    let root = state.xcb_connection.setup().roots[state.x_root_index].root;
+                    if let Some(pointer) = CursorInUse::on(&*state.xcb_connection).read(
+                        &*state.xcb_connection,
+                        root,
+                        event.window,
                     ) {
-                        state.xdnd_state.position =
-                            Point::new(Pixels(pos.win_x as f32), Pixels(pos.win_y as f32));
+                        let (x, y) = pointer.window;
+                        state.xdnd_state.position = Point::new(Pixels(x as f32), Pixels(y as f32));
                     }
                     if !state.xdnd_state.retrieved {
                         check_reply(

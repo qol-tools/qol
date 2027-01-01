@@ -1,4 +1,5 @@
 use crate::desktop_state::{fingerprint_windows, FocusedWindow, Platform};
+use qol_platform::native::cursor::CursorInUse;
 use qol_runtime::{display::x11, MonitorBounds};
 use qol_windowing::platform::linux::active_window::ActiveWindow;
 use x11rb::connection::Connection;
@@ -12,6 +13,7 @@ pub(super) fn create() -> impl Platform {
 struct LinuxQueries {
     conn: Option<RustConnection>,
     root: u32,
+    cursor: Option<CursorInUse>,
     active_window: Option<ActiveWindow>,
     client_list_stacking_atom: u32,
     client_list_atom: u32,
@@ -34,6 +36,7 @@ impl LinuxQueries {
         Self {
             conn: None,
             root: 0,
+            cursor: None,
             active_window: None,
             client_list_stacking_atom: 0,
             client_list_atom: 0,
@@ -44,6 +47,7 @@ impl LinuxQueries {
 
     fn from_x11_conn(conn: RustConnection, screen_num: usize) -> Self {
         let root = conn.setup().roots[screen_num].root;
+        let cursor = Some(CursorInUse::on(&conn));
         let active_window = ActiveWindow::on(&conn);
         let client_list_stacking_atom =
             intern_atom_id(&conn, b"_NET_CLIENT_LIST_STACKING").unwrap_or(0);
@@ -52,6 +56,7 @@ impl LinuxQueries {
         Self {
             conn: Some(conn),
             root,
+            cursor,
             active_window,
             client_list_stacking_atom,
             client_list_atom,
@@ -64,8 +69,8 @@ impl LinuxQueries {
 impl Platform for LinuxQueries {
     fn cursor_position(&self) -> Option<(f32, f32)> {
         let conn = self.conn.as_ref()?;
-        let pointer = conn.query_pointer(self.root).ok()?.reply().ok()?;
-        Some((pointer.root_x as f32, pointer.root_y as f32))
+        let (x, y) = self.cursor?.read(conn, self.root, self.root)?.root;
+        Some((x as f32, y as f32))
     }
 
     fn focused_window_bounds(&self) -> Option<MonitorBounds> {

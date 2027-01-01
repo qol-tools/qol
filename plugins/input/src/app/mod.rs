@@ -1,17 +1,28 @@
+mod choice;
 mod platform;
 
 use std::process::ExitCode;
-use std::sync::mpsc;
+use std::sync::{mpsc, LazyLock};
+use std::time::Duration;
 
+use anyhow::{bail, Context};
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
+use qol_runtime::protocol::DaemonResponse;
 use serde::Serialize;
 
+use crate::config::{self, Config, DotChoice};
 use crate::peripherals::{self, session, Level, Switch};
+use crate::pointers::cursors::{self, Cursors};
+use crate::pointers::Dot;
 
 const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
     socket: SocketSource::EnvRequired,
     support_replace_existing: true,
 };
+
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+
+static CURSORS: LazyLock<Cursors> = LazyLock::new(Cursors::new);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
@@ -23,6 +34,13 @@ enum Action {
     Mouse,
     Touchpad,
     Keyboard,
+    Cursors,
+    CursorMice,
+    CursorPerMouse(bool),
+    CursorFocus(bool),
+    MainMouse,
+    DotColor,
+    DotSize,
     Set(Level),
     Turn(Switch, bool),
     ToggleTouchpad,
@@ -35,6 +53,12 @@ enum Command {
 
 pub fn run() -> ExitCode {
     session::recover();
+    if crate::pointers::supported() {
+        if let Err(error) = crate::pointers::recover() {
+            log::warn!("could not recover independent cursors: {error:#}");
+        }
+        follow_choice(config::load());
+    }
     let (tx, rx) = mpsc::channel();
     let stop = tx.clone();
     platform::on_stop_request(move || drop(stop.send(Command::Kill)));
@@ -47,8 +71,72 @@ pub fn run() -> ExitCode {
     match rx.recv() {
         Ok(Command::Kill) | Err(mpsc::RecvError) => core_daemon::cleanup(&DAEMON_CONFIG),
     }
+    CURSORS.stop();
     session::release();
     ExitCode::SUCCESS
+}
+
+pub(crate) fn request(action: &str, input: serde_json::Value) -> anyhow::Result<()> {
+    let answer = core_daemon::send_request(&DAEMON_CONFIG, action, input, ANSWER_TIMEOUT);
+    match answer.context("Input is not running, start qol-tray first")? {
+        DaemonResponse::Handled { .. } => Ok(()),
+        DaemonResponse::Error { message } => bail!(message),
+        DaemonResponse::Fallback | DaemonResponse::NotReady { .. } => {
+            bail!("Input did not take `{action}`, try again")
+        }
+    }
+}
+
+fn follow_choice(config: Config) {
+    if let Err(error) = CURSORS.choose(config) {
+        log::error!("the cursor choice was not applied: {error:#}");
+    }
+}
+
+fn change_cursors(change: impl FnOnce(&mut Config)) -> anyhow::Result<()> {
+    choice::change(change, |config| CURSORS.choose(config))
+}
+
+fn known_mouse(input: &serde_json::Value) -> anyhow::Result<&str> {
+    let id = input
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .context("the id of a mouse is missing")?;
+    CURSORS.check_known(id)?;
+    Ok(id)
+}
+
+fn choose_main_mouse(input: &serde_json::Value) -> anyhow::Result<()> {
+    let id = known_mouse(input)?;
+    change_cursors(|config| config.cursor_main_mouse = id.to_owned())
+}
+
+fn choose_dot(
+    input: &serde_json::Value,
+    change: impl FnOnce(&mut DotChoice),
+) -> anyhow::Result<()> {
+    let id = known_mouse(input)?;
+    change_cursors(|config| change(config.cursor_dots.entry(id.to_owned()).or_default()))
+}
+
+fn choose_dot_color(input: &serde_json::Value) -> anyhow::Result<()> {
+    let color = input
+        .get("value")
+        .and_then(serde_json::Value::as_str)
+        .and_then(qol_color::normalize_hex)
+        .context("a dot color is written as #rrggbb")?;
+    choose_dot(input, |dot| dot.color = Some(color))
+}
+
+fn choose_dot_size(input: &serde_json::Value) -> anyhow::Result<()> {
+    let size = requested_value(input)
+        .and_then(|size| u16::try_from(size).ok())
+        .filter(|size| Dot::SIZES.contains(size))
+        .with_context(|| {
+            let (first, last) = (Dot::SIZES.start(), Dot::SIZES.end());
+            format!("a dot size is between {first} and {last}")
+        })?;
+    choose_dot(input, |dot| dot.size = Some(size))
 }
 
 fn classify(action: &str) -> Option<Action> {
@@ -60,6 +148,15 @@ fn classify(action: &str) -> Option<Action> {
         "mouse" => Some(Action::Mouse),
         "touchpad" => Some(Action::Touchpad),
         "keyboard" => Some(Action::Keyboard),
+        "cursors" => Some(Action::Cursors),
+        "cursor_mice" => Some(Action::CursorMice),
+        "cursors_on" => Some(Action::CursorPerMouse(true)),
+        "cursors_off" => Some(Action::CursorPerMouse(false)),
+        "cursor_focus_on" => Some(Action::CursorFocus(true)),
+        "cursor_focus_off" => Some(Action::CursorFocus(false)),
+        "main_mouse" => Some(Action::MainMouse),
+        "cursor_dot_color" => Some(Action::DotColor),
+        "cursor_dot_size" => Some(Action::DotSize),
         "toggle_touchpad" => Some(Action::ToggleTouchpad),
         "settings" => Some(Action::Settings),
         theme if theme == "theme" || theme.starts_with("theme ") => Some(Action::Theme),
@@ -94,7 +191,15 @@ fn dispatch(action: &str, input: &serde_json::Value) -> ReadResult<Command> {
         return ReadResult::Error(format!("unknown action `{action}`"));
     };
     match parsed {
-        Action::Ping | Action::Reload | Action::Theme => ReadResult::Handled,
+        Action::Ping | Action::Theme => ReadResult::Handled,
+        Action::Reload => {
+            if crate::pointers::supported() {
+                if let Some(config) = choice::stored_elsewhere() {
+                    follow_choice(config);
+                }
+            }
+            ReadResult::Handled
+        }
         Action::Kill => ReadResult::Command(Command::Kill),
         Action::Devices => query(Ok(peripherals::devices()), "failed to list the devices"),
         Action::Mouse => query(peripherals::mouse(), "failed to read the mouse settings"),
@@ -106,6 +211,20 @@ fn dispatch(action: &str, input: &serde_json::Value) -> ReadResult<Command> {
             peripherals::keyboard(),
             "failed to read the keyboard settings",
         ),
+        Action::Cursors => query(
+            Ok(cursors::switches(choice::current())),
+            "failed to read the cursors",
+        ),
+        Action::CursorMice => query(Ok(CURSORS.rows()), "failed to list the mice"),
+        Action::CursorPerMouse(on) => {
+            handled(change_cursors(|config| config.cursor_per_mouse = on))
+        }
+        Action::CursorFocus(on) => {
+            handled(change_cursors(|config| config.cursor_clicks_focus = on))
+        }
+        Action::MainMouse => handled(choose_main_mouse(input)),
+        Action::DotColor => handled(choose_dot_color(input)),
+        Action::DotSize => handled(choose_dot_size(input)),
         Action::Set(level) => set_level(action, level, input),
         Action::Turn(switch, on) => handled(peripherals::set_switch(switch, on)),
         Action::ToggleTouchpad => handled(peripherals::toggle_touchpad().map(|_| ())),
@@ -160,13 +279,9 @@ mod tests {
     use qol_plugin_api::manifest::PluginManifest;
 
     #[test]
-    fn ping_reload_and_kill_are_answered_without_a_backend() {
+    fn ping_and_kill_are_answered_without_a_backend() {
         assert!(matches!(
             dispatch("ping", &serde_json::Value::Null),
-            ReadResult::Handled
-        ));
-        assert!(matches!(
-            dispatch("reload", &serde_json::Value::Null),
             ReadResult::Handled
         ));
         assert!(matches!(
@@ -235,6 +350,15 @@ mod tests {
             ("touchpad", Action::Touchpad),
             ("keyboard", Action::Keyboard),
             ("toggle_touchpad", Action::ToggleTouchpad),
+            ("cursors", Action::Cursors),
+            ("cursor_mice", Action::CursorMice),
+            ("cursors_on", Action::CursorPerMouse(true)),
+            ("cursors_off", Action::CursorPerMouse(false)),
+            ("cursor_focus_on", Action::CursorFocus(true)),
+            ("cursor_focus_off", Action::CursorFocus(false)),
+            ("main_mouse", Action::MainMouse),
+            ("cursor_dot_color", Action::DotColor),
+            ("cursor_dot_size", Action::DotSize),
             ("settings", Action::Settings),
             ("theme", Action::Theme),
             ("theme bone amber", Action::Theme),
@@ -328,6 +452,9 @@ mod tests {
                 ("mouse_pointer", Some("mouse")),
                 ("mouse_scrolling", Some("mouse")),
                 ("mouse_buttons", Some("mouse")),
+                ("mouse_cursors", Some("mouse")),
+                ("mouse_own_cursors", Some("mouse")),
+                ("mouse_cursor_clicks", Some("mouse")),
                 ("touchpad_pointer", Some("touchpad")),
                 ("touchpad_clicking", Some("touchpad")),
                 ("touchpad_scrolling", Some("touchpad")),
@@ -343,6 +470,37 @@ mod tests {
             .expect("qol-runtime.toml invalid");
         qol_config::contract::validate_contracts(&config, Some(&runtime))
             .expect("qol-config.toml and qol-runtime.toml must validate together");
+    }
+
+    #[test]
+    fn the_dot_slider_offers_every_size_a_dot_can_have() {
+        let config =
+            qol_config::contract::parse_spec("qol-config.toml").expect("qol-config.toml invalid");
+        let controls = &config.fields["cursor_mice"].row_controls;
+        let size = controls
+            .iter()
+            .find(|control| control.action == "cursor_dot_size")
+            .expect("a dot size control");
+        let (first, last) = (*Dot::SIZES.start(), *Dot::SIZES.end());
+        assert_eq!(size.min, Some(f64::from(first)));
+        assert_eq!(size.max, Some(f64::from(last)));
+    }
+
+    #[test]
+    fn a_dot_refuses_a_color_or_size_it_cannot_draw() {
+        for (action, value, reason) in [
+            ("cursor_dot_color", serde_json::json!("blue"), "#rrggbb"),
+            ("cursor_dot_color", serde_json::Value::Null, "#rrggbb"),
+            ("cursor_dot_size", serde_json::json!(7), "between"),
+            ("cursor_dot_size", serde_json::json!(33), "between"),
+            ("cursor_dot_size", serde_json::json!("big"), "between"),
+        ] {
+            let input = serde_json::json!({ "id": "A", "value": value });
+            match dispatch(action, &input) {
+                ReadResult::Error(message) => assert!(message.contains(reason), "{message}"),
+                _ => panic!("`{action}` must refuse {input}"),
+            }
+        }
     }
 
     #[test]
