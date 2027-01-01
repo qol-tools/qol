@@ -1,4 +1,5 @@
 use super::*;
+use qol_platform::Os;
 use serde::Deserialize;
 
 fn make_plugin_info(platforms: Option<Vec<&str>>) -> PluginInfo {
@@ -1079,5 +1080,92 @@ fn the_launcher_lists_what_a_key_can_run_once() {
             .map(|action| action.id)
             .collect();
         assert_eq!(listed, expected, "{extra}");
+    }
+}
+
+fn lamp(on: &str, off: &str, flip: &str) -> PluginManifest {
+    toml::from_str(&format!(
+        r#"
+        [plugin]
+        id = "test-plugin"
+        name = "Lamp"
+        description = ""
+        version = "0.0.1"
+
+        [menu]
+        label = "M"
+        items = []
+
+        [action.lit]
+        label = "Turn lamp on"
+        {on}
+
+        [action.dark]
+        label = "Turn lamp off"
+        {off}
+
+        [action.flip]
+        label = "Toggle lamp"
+        switch = {{ on = "lit", off = "dark" }}
+        {flip}
+
+        [action.next]
+        label = "Next lamp"
+    "#
+    ))
+    .unwrap()
+}
+
+fn running_where(wanted: impl Fn(Os) -> bool) -> String {
+    let names: Vec<_> = Os::ALL
+        .into_iter()
+        .filter(|os| wanted(*os))
+        .map(Os::name)
+        .collect();
+    format!("platforms = {names:?}")
+}
+
+#[test]
+fn an_action_is_offered_only_where_it_runs() {
+    let here = running_where(|os| Some(os) == Os::current());
+    let elsewhere = running_where(|os| Some(os) != Os::current());
+    for (platforms, offered, kept) in [
+        (String::new(), vec!["dark", "flip", "lit", "next"], vec![]),
+        (here, vec!["dark", "flip", "lit", "next"], vec![]),
+        (elsewhere, vec!["next"], vec!["lit", "dark", "flip"]),
+    ] {
+        let manifest = lamp(&platforms, &platforms, &platforms);
+        manifest.validate().unwrap();
+        for ids in [
+            manifest.executable_action_ids(),
+            manifest.hotkey_action_ids(),
+        ] {
+            assert_eq!(ids.into_iter().collect::<Vec<_>>(), offered, "{platforms}");
+        }
+        let elsewhere: Vec<_> = manifest
+            .elsewhere_actions()
+            .into_iter()
+            .map(|action| action.id)
+            .collect();
+        assert_eq!(elsewhere, kept, "{platforms}");
+    }
+}
+
+#[test]
+fn an_action_names_real_systems_and_a_switch_shares_them_with_its_sides() {
+    let here = running_where(|os| Some(os) == Os::current());
+    for (on, off, flip, fault) in [
+        ("platforms = []", "", "", "must name at least one platform"),
+        (
+            "platforms = [\"lamp\"]",
+            "",
+            "",
+            "names the unknown platform \"lamp\"",
+        ),
+        (&here, &here, "", "must run on the same systems"),
+        (&here, "", &here, "must run on the same systems"),
+    ] {
+        let error = lamp(on, off, flip).validate().unwrap_err().to_string();
+        assert!(error.contains(fault), "{error}");
     }
 }

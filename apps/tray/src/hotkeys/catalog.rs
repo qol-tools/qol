@@ -253,6 +253,7 @@ mod tests {
                 hotkey: true,
                 switch: None,
                 peer: None,
+                platforms: None,
             },
         );
 
@@ -280,6 +281,7 @@ mod tests {
                 hotkey: true,
                 switch: None,
                 peer: None,
+                platforms: None,
             },
         );
         plugin.manifest.actions.insert(
@@ -298,6 +300,7 @@ mod tests {
                 hotkey: false,
                 switch: None,
                 peer: None,
+                platforms: None,
             },
         );
 

@@ -23,6 +23,21 @@ pub(super) struct PluginOption {
     pub(super) picture: Option<String>,
     #[serde(default)]
     pub(super) actions: Vec<ActionOption>,
+    #[serde(default)]
+    pub(super) elsewhere: Vec<ActionOption>,
+}
+
+impl PluginOption {
+    pub(super) fn saved_action(&self, id: &str) -> Option<&ActionOption> {
+        self.actions
+            .iter()
+            .chain(&self.elsewhere)
+            .find(|action| action.id == id)
+    }
+
+    pub(super) fn runs_elsewhere(&self, id: &str) -> bool {
+        self.elsewhere.iter().any(|action| action.id == id)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

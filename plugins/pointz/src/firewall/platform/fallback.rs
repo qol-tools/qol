@@ -1,6 +1,10 @@
 use qol_headless::DoctorCheckResult;
+use qol_runtime::NotHere;
 
 use super::super::{details, ports_label};
+
+const NO_FIREWALL_RULES: NotHere =
+    NotHere::new(&[], "PointZ manages firewall rules only on Windows");
 
 pub(crate) fn check(id: &str) -> DoctorCheckResult {
     DoctorCheckResult::warn(
@@ -15,10 +19,7 @@ pub(crate) fn check(id: &str) -> DoctorCheckResult {
 }
 
 pub(crate) fn allow(_public: bool) -> Result<String, String> {
-    Err(format!(
-        "PointZ manages firewall rules only on Windows, not on {}",
-        qol_platform::os::current_name()
-    ))
+    Err(NO_FIREWALL_RULES.into())
 }
 
 pub(crate) fn remove() -> Result<String, String> {

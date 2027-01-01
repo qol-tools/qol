@@ -4,6 +4,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
+use qol_runtime::NotHere;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetDoubleClickTime, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
     KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_F24, VK_LWIN, VK_MENU, VK_RWIN,
@@ -37,7 +38,14 @@ const DELAY_STEPS: u32 = 3;
 const RATE_STEPS: u32 = 31;
 const SLOWEST_RATE: f64 = 2.5;
 const FASTEST_RATE: f64 = 30.0;
-const NO_MOUSE_NATURAL_SCROLL: &str = "Windows has no natural scrolling setting for a mouse";
+const NO_MOUSE_NATURAL_SCROLL: NotHere = NotHere::new(
+    &[
+        "toggle_mouse_natural_scroll",
+        "mouse_natural_scroll_on",
+        "mouse_natural_scroll_off",
+    ],
+    "Windows has no natural scrolling setting for a mouse",
+);
 const LEGACY_TOUCHPAD: &str =
     "this touchpad is not a Precision Touchpad, so its settings are unavailable here";
 const TOUCHPAD_SHORTCUT: [VIRTUAL_KEY; 3] = [VK_CONTROL, VK_LWIN, VK_F24];
@@ -80,7 +88,7 @@ pub(crate) fn mouse() -> Result<Mouse> {
 
 pub(crate) fn unsupported(setting: Setting) -> Option<&'static str> {
     match setting {
-        Setting::Switch(Switch::MouseNaturalScroll) => Some(NO_MOUSE_NATURAL_SCROLL),
+        Setting::Switch(Switch::MouseNaturalScroll) => Some(NO_MOUSE_NATURAL_SCROLL.reason()),
         _ => None,
     }
 }

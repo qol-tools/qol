@@ -11,6 +11,7 @@ mod trace;
 use std::path::PathBuf;
 use std::process::Command;
 
+use qol_runtime::NotHere;
 use qol_windowing::{WindowId, WindowOps, WindowRect};
 
 use crate::action::WindowAction;
@@ -25,11 +26,16 @@ use geometry::{
 
 pub(crate) use doctor::{platform_supported_check, required_binaries_check};
 
+const NO_GLIDE: NotHere = NotHere::new(
+    &["glide-left", "glide-right", "glide-up", "glide-down"],
+    "macOS has no smooth window movement in qol yet",
+);
+
 pub(crate) struct GlideController;
 
 impl GlideController {
     pub(crate) fn connect() -> Result<Self, String> {
-        Err("continuous window movement is not yet available on macOS".into())
+        Err(NO_GLIDE.into())
     }
 
     pub(crate) fn update(
@@ -38,7 +44,7 @@ impl GlideController {
         _phase: crate::glide::Phase,
         _speed: f64,
     ) -> Result<String, String> {
-        Err("continuous window movement is not yet available on macOS".into())
+        Err(NO_GLIDE.into())
     }
 
     pub(crate) fn stop_all(&mut self) -> Result<(), String> {

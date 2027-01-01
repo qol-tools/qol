@@ -76,10 +76,14 @@ pub struct DeclaredAction {
 impl PluginManifest {
     pub fn executable_actions(&self) -> Vec<DeclaredAction> {
         if !self.actions.is_empty() {
-            return self.catalog_executable_actions();
+            return self.catalog_executable_actions(ActionDeclaration::runs_here);
         }
 
         self.legacy_menu_executable_actions()
+    }
+
+    pub fn elsewhere_actions(&self) -> Vec<DeclaredAction> {
+        self.catalog_executable_actions(|action| !action.runs_here())
     }
 
     pub fn plugin_actions(&self) -> Vec<DeclaredAction> {
@@ -147,7 +151,10 @@ impl PluginManifest {
         )
     }
 
-    fn catalog_executable_actions(&self) -> Vec<DeclaredAction> {
+    fn catalog_executable_actions(
+        &self,
+        wanted: impl Fn(&ActionDeclaration) -> bool,
+    ) -> Vec<DeclaredAction> {
         let toggle_picture = |side: &str| {
             self.actions.values().find_map(|toggle| {
                 let switch = toggle.switch.as_ref()?;
@@ -157,7 +164,7 @@ impl PluginManifest {
         };
         self.actions
             .iter()
-            .filter(|(_, action)| action.kind.is_executable())
+            .filter(|(_, action)| action.kind.is_executable() && wanted(action))
             .map(|(id, action)| DeclaredAction {
                 id: id.clone(),
                 label: action_name(&self.actions, id).unwrap_or_else(|| action.label.clone()),
@@ -249,6 +256,22 @@ pub struct ActionDeclaration {
     pub switch: Option<SwitchDeclaration>,
     #[serde(default)]
     pub peer: Option<qol_config::contract::PeerExposure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platforms: Option<Vec<String>>,
+}
+
+impl ActionDeclaration {
+    pub fn runs_here(&self) -> bool {
+        super::supports_current_platform(&self.platforms)
+    }
+
+    pub(super) fn systems_fault(&self) -> Option<String> {
+        qol_config::platform::platforms_fault(self.platforms.as_deref())
+    }
+
+    pub(super) fn shares_systems_with(&self, other: &Self) -> bool {
+        qol_config::platform::same_platforms(&self.platforms, &other.platforms)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]

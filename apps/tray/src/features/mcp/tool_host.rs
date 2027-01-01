@@ -447,6 +447,7 @@ agent_tool = true
                 hotkey: true,
                 switch: None,
                 peer: None,
+                platforms: None,
             },
         );
         let catalog =

@@ -54,6 +54,7 @@ fn action(label: &str, peer: Option<PeerExposure>) -> ActionDeclaration {
         hotkey: true,
         switch: None,
         peer,
+        platforms: None,
     }
 }
 

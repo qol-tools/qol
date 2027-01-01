@@ -68,6 +68,7 @@ verb = "open"
 thing = "Bluetooth settings"
 picture = "system-settings"
 args = ["open_settings"]
+platforms = ["macos", "windows"]
 
 [action.pair_device]
 label = "Pair Bluetooth device"
@@ -82,6 +83,7 @@ verb = "trust"
 thing = "Bluetooth device"
 args = ["trust"]
 hotkey = false
+platforms = ["linux"]
 
 [action.untrust_device]
 label = "Untrust Bluetooth device"
@@ -89,6 +91,7 @@ verb = "untrust"
 thing = "Bluetooth device"
 args = ["untrust"]
 hotkey = false
+platforms = ["linux"]
 
 [action.connect_device]
 label = "Connect Bluetooth device"
@@ -110,6 +113,7 @@ verb = "reclaim"
 thing = "Bluetooth audio"
 args = ["reclaim"]
 hotkey = false
+platforms = ["linux"]
 
 [action.remove_device]
 label = "Remove Bluetooth device"
@@ -124,6 +128,7 @@ verb = "apply"
 thing = "Bluetooth host fix"
 args = ["apply_host_fix"]
 hotkey = false
+platforms = ["linux"]
 
 [action.release_for_handoff]
 label = "Release Bluetooth device for a linked computer"

@@ -1,3 +1,4 @@
+use crate::NotHere;
 use std::error::Error;
 use std::fmt::{self, Display};
 
@@ -64,10 +65,16 @@ impl CouldNot {
     pub fn caused_by(self, error: impl AsRef<dyn Error + 'static>) -> Self {
         let error = error.as_ref();
         let chain: Vec<_> = std::iter::successors(Some(error), |cause| (*cause).source())
-            .map(ToString::to_string)
+            .map(|cause| match cause.downcast_ref::<NotHere>() {
+                Some(refusal) => refusal.detail(),
+                None => cause.to_string(),
+            })
             .collect();
         let failure = self.logged(chain.join(": "));
-        match Refusal::within(error) {
+        if let Some(refusal) = Refusal::within(error) {
+            return failure.because(refusal);
+        }
+        match NotHere::within(error) {
             Some(refusal) => failure.because(refusal),
             None => failure,
         }
@@ -108,7 +115,12 @@ fn sentence(reason: &str) -> Option<String> {
     let reason = reason.trim();
     let mut letters = reason.chars();
     let first = letters.next()?;
-    let mut text: String = match reason.starts_with(PRODUCT) {
+    let named = reason.starts_with(PRODUCT)
+        || reason
+            .split_whitespace()
+            .next()
+            .is_some_and(|word| word.contains(char::is_uppercase));
+    let mut text: String = match named {
         true => reason.to_string(),
         false => first.to_uppercase().chain(letters).collect(),
     };
@@ -121,6 +133,7 @@ fn sentence(reason: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{could_not, CouldNot, Refusal};
+    use crate::NotHere;
     use std::error::Error;
     use std::fmt;
 
@@ -149,6 +162,10 @@ mod tests {
         assert_eq!(
             failed(Refusal::new("that key is taken")).to_string(),
             "Could not save the hotkey. That key is taken."
+        );
+        assert_eq!(
+            failed(NotHere::new(&["save"], "macOS keeps that key")).to_string(),
+            "Could not save the hotkey. macOS keeps that key."
         );
         assert_eq!(
             failed(std::io::Error::from_raw_os_error(2)).to_string(),

@@ -3,11 +3,10 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use qol_windowing::{WindowId, WindowOps, WindowRect};
+use qol_windowing::{WindowId, WindowOps};
 
 use super::x11::Desktop;
 use crate::restore::WindowSystem;
-use crate::PLUGIN_ID;
 
 const WINDOW_STATE_TIMEOUT: Duration = Duration::from_secs(2);
 const WINDOW_STATE_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -34,18 +33,6 @@ impl WindowOps for X11WindowSystem {
             .collect();
         window_ids.reverse();
         Ok(window_ids)
-    }
-
-    fn window_geometry(&self, _window_id: &WindowId) -> Result<Option<WindowRect>, String> {
-        Err(format!(
-            "{PLUGIN_ID}: window geometry lookup is not implemented on Linux"
-        ))
-    }
-
-    fn move_resize(&self, _window_id: &WindowId, _rect: WindowRect) -> Result<(), String> {
-        Err(format!(
-            "{PLUGIN_ID}: window move/resize is not implemented on Linux"
-        ))
     }
 
     fn focus_window(&self, window_id: &WindowId) -> Result<bool, String> {

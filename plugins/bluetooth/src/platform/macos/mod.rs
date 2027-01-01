@@ -21,6 +21,7 @@ use objc2_io_bluetooth::{
 };
 use qol_headless::DoctorCheckResult;
 use qol_runtime::protocol::DaemonRequest;
+use qol_runtime::NotHere;
 
 use crate::bluetooth::{
     low_energy_identifier, normalize_address, AdapterHealth, BackendCapabilities, DaemonAction,
@@ -54,8 +55,10 @@ const PAIR_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const RUN_LOOP_SLICE: Duration = Duration::from_millis(100);
 const ADAPTER_POWER_SYMBOL: &str = "IOBluetoothPreferenceSetControllerPowerState";
-const TRUST_UNSUPPORTED: &str =
-    "macOS pairs and trusts in one step, so there is no separate trust to change";
+const TRUST_UNSUPPORTED: NotHere = NotHere::new(
+    &["trust_device", "untrust_device"],
+    "macOS pairs and trusts in one step, so there is no separate trust to change",
+);
 const INQUIRY_SECONDS: u8 = SEARCH_WINDOW.as_secs() as u8;
 const CONNECTED_PERIPHERAL_SERVICES: [&str; 4] = ["1800", "180A", "180F", "1812"];
 const BLUETOOTH_PRIVACY_SETTINGS: &str = "System Settings > Privacy & Security > Bluetooth";
@@ -64,7 +67,7 @@ const LOW_ENERGY_LEFT_OUT: &str = "Bluetooth LE devices are left out of this sea
 struct MacOs;
 
 impl PairedStack for MacOs {
-    const TRUST_REFUSAL: &'static str = TRUST_UNSUPPORTED;
+    const TRUST_REFUSAL: NotHere = TRUST_UNSUPPORTED;
     const RETRY_SPACING: Duration = Duration::ZERO;
 
     fn paired_devices() -> Vec<DeviceInfo> {

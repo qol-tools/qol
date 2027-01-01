@@ -279,7 +279,8 @@ fn declared_switch(
 ) -> Option<SwitchDeclaration> {
     let plugins = plugin_manager.lock();
     let plugin = plugins.get(plugin_id)?;
-    plugin.manifest.actions.get(action_id)?.switch.clone()
+    let action = plugin.manifest.actions.get(action_id)?;
+    action.runs_here().then(|| action.switch.clone())?
 }
 
 fn process_tracker(plugin_manager: &SharedPluginManager) -> Arc<ProcessTracker> {

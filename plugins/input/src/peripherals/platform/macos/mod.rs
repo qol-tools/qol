@@ -2,14 +2,21 @@ mod apply;
 mod prefs;
 
 use anyhow::{bail, Context, Result};
+use qol_runtime::NotHere;
 
 use super::super::{
     Baseline, Keyboard, Level, Mouse, Setting, Steps, Switch, Touchpad, Values, NO_TOUCHPAD,
 };
 use prefs::{Pref, Value};
 
-const NO_BUTTON_SWAP: &str = "macOS has no setting that swaps the buttons of a mouse";
-const NO_TOUCHPAD_SWITCH: &str = "macOS has no switch for the touchpad, so qol cannot turn it off";
+const NO_BUTTON_SWAP: NotHere = NotHere::new(
+    &["toggle_swap_buttons", "swap_buttons_on", "swap_buttons_off"],
+    "macOS has no setting that swaps the buttons of a mouse",
+);
+const NO_TOUCHPAD_SWITCH: NotHere = NotHere::new(
+    &["toggle_touchpad", "touchpad_on", "touchpad_off"],
+    "macOS has no switch for the touchpad, so qol cannot turn it off",
+);
 const FASTEST_SCALING: f64 = 3.0;
 const KEY_TICKS_PER_SECOND: f64 = 60.0;
 const DELAY_STEP_MS: u32 = 50;
@@ -42,8 +49,8 @@ pub(crate) fn backend() -> Result<&'static str> {
 
 pub(crate) fn unsupported(setting: Setting) -> Option<&'static str> {
     match setting {
-        Setting::Switch(Switch::SwapButtons) => Some(NO_BUTTON_SWAP),
-        Setting::Switch(Switch::Touchpad) => Some(NO_TOUCHPAD_SWITCH),
+        Setting::Switch(Switch::SwapButtons) => Some(NO_BUTTON_SWAP.reason()),
+        Setting::Switch(Switch::Touchpad) => Some(NO_TOUCHPAD_SWITCH.reason()),
         _ => None,
     }
 }
@@ -286,9 +293,9 @@ mod tests {
         let error = set_switch(Switch::SwapButtons, true)
             .unwrap_err()
             .to_string();
-        assert_eq!(error, NO_BUTTON_SWAP);
+        assert_eq!(error, NO_BUTTON_SWAP.reason());
         let error = set_switch(Switch::Touchpad, false).unwrap_err().to_string();
-        assert_eq!(error, NO_TOUCHPAD_SWITCH);
+        assert_eq!(error, NO_TOUCHPAD_SWITCH.reason());
         let error = restore(Setting::Level(Level::RepeatRate), Baseline::Number(5))
             .unwrap_err()
             .to_string();

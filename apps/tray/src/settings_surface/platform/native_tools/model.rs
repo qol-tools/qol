@@ -546,7 +546,7 @@ pub(super) fn available_actions(
     hotkeys: &[HotkeyBinding],
     editing_id: Option<&str>,
 ) -> Vec<ActionOption> {
-    if plugin.actions.is_empty() {
+    if plugin.actions.is_empty() && plugin.elsewhere.is_empty() {
         return vec![ActionOption {
             id: "run".to_string(),
             label: "Run".to_string(),
@@ -893,6 +893,7 @@ mod tests {
                     switch: None,
                 },
             ],
+            elsewhere: Vec::new(),
         };
 
         let available = available_actions(&plugin, &[], None);
@@ -931,6 +932,7 @@ mod tests {
                 action("night_on", "Turn night mode on", None),
                 action("night_toggle", "Toggle night mode", Some(night)),
             ],
+            elsewhere: Vec::new(),
         }
     }
 

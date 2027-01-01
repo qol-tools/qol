@@ -923,14 +923,6 @@ impl NativeToolsView {
         self.plugins.iter().find(|plugin| plugin.uid == uid)
     }
 
-    fn current_action<'a>(
-        &'a self,
-        plugin: &'a PluginOption,
-        action_id: &str,
-    ) -> Option<&'a ActionOption> {
-        plugin.actions.iter().find(|action| action.id == action_id)
-    }
-
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.loading {
             return settings_busy_message(
@@ -1211,14 +1203,15 @@ impl NativeToolsView {
             .map(|plugin| plugin.name.clone())
             .unwrap_or_else(|| hotkey.plugin_uid.as_str().to_string());
         let action = plugin
-            .and_then(|plugin| self.current_action(plugin, &hotkey.action))
+            .and_then(|plugin| plugin.saved_action(&hotkey.action))
             .map(|action| action.label.clone())
             .unwrap_or_else(|| hotkey.action.clone());
-        let action = hotkey_detail(&action, hotkey.hold_ms, hotkey.os_only);
+        let elsewhere = plugin.is_some_and(|plugin| plugin.runs_elsewhere(&hotkey.action));
+        let action = hotkey_detail(&action, hotkey.hold_ms, hotkey.os_only, elsewhere);
         SettingsRow::setting(("native-hotkey-row", item), kit)
             .selected(selected, self.body_focused)
             .opens(true)
-            .dimmed(!hotkey.enabled)
+            .dimmed(!hotkey.enabled || elsewhere)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.set_selected_index(item + 1);
                 this.activate_selected();
@@ -1413,7 +1406,7 @@ impl NativeToolsView {
             .and_then(|plugin| {
                 switch_of(plugin, &draft.action)
                     .map(switch_name)
-                    .or_else(|| Some(self.current_action(plugin, &draft.action)?.label.clone()))
+                    .or_else(|| Some(plugin.saved_action(&draft.action)?.label.clone()))
             })
             .unwrap_or_else(|| {
                 if draft.action.is_empty() {
@@ -2254,12 +2247,7 @@ fn hotkey_crumb(draft: &HotkeyDraft, plugins: &[PluginOption]) -> String {
     let label = plugins
         .iter()
         .find(|plugin| plugin.uid == draft.plugin_uid)
-        .and_then(|plugin| {
-            plugin
-                .actions
-                .iter()
-                .find(|action| action.id == draft.action)
-        })
+        .and_then(|plugin| plugin.saved_action(&draft.action))
         .map(|action| action.label.clone());
     match label {
         Some(label) => label,
@@ -2501,10 +2489,14 @@ fn navigate_form_key(
     true
 }
 
-fn hotkey_detail(action: &str, hold_ms: Option<u32>, os_only: bool) -> String {
+fn hotkey_detail(action: &str, hold_ms: Option<u32>, os_only: bool, elsewhere: bool) -> String {
     let mut detail = action.to_string();
     if let Some(hold_ms) = hold_ms {
         detail.push_str(&format!(" · hold {hold_ms} ms"));
+    }
+    if elsewhere {
+        detail.push_str(" · not on this kind of computer");
+        return detail;
     }
     if os_only {
         detail.push_str(" · this kind of computer only");
@@ -2582,6 +2574,13 @@ mod breadcrumb_tests {
                 hotkey: true,
                 switch: None,
             }],
+            elsewhere: vec![ActionOption {
+                id: "peek".to_string(),
+                label: "Peek at desktop".to_string(),
+                picture: None,
+                hotkey: true,
+                switch: None,
+            }],
         }
     }
 
@@ -2621,6 +2620,21 @@ mod breadcrumb_tests {
             labels(&breadcrumbs(&mode_crumb(&mode, &plugins), None, None)),
             ["Open Switcher"]
         );
+    }
+
+    #[test]
+    fn a_saved_hotkey_keeps_the_name_of_an_action_of_another_system() {
+        let plugins = [plugin()];
+        let mut draft = HotkeyDraft::blank(&plugins, &[]);
+        draft.original_id = Some("hk-1".to_string());
+        draft.action = "peek".to_string();
+        assert_eq!(
+            mode_crumb(&Mode::Hotkey(draft), &plugins),
+            "Peek at desktop"
+        );
+        for (action, elsewhere) in [("open", false), ("peek", true)] {
+            assert_eq!(plugins[0].runs_elsewhere(action), elsewhere, "{action}");
+        }
     }
 
     #[test]
@@ -2805,17 +2819,23 @@ mod hotkey_field_tests {
 
     #[test]
     fn the_list_detail_adds_the_hold_before_the_computer_suffix() {
-        for (hold_ms, os_only, expected) in [
-            (None, false, "Take Screenshot"),
-            (Some(1000), false, "Take Screenshot · hold 1000 ms"),
-            (None, true, "Take Screenshot · this kind of computer only"),
+        for (hold_ms, os_only, elsewhere, added) in [
+            (None, false, false, ""),
+            (Some(1000), false, false, " · hold 1000 ms"),
+            (None, true, false, " · this kind of computer only"),
             (
                 Some(250),
                 true,
-                "Take Screenshot · hold 250 ms · this kind of computer only",
+                false,
+                " · hold 250 ms · this kind of computer only",
             ),
+            (None, false, true, " · not on this kind of computer"),
+            (None, true, true, " · not on this kind of computer"),
         ] {
-            assert_eq!(hotkey_detail("Take Screenshot", hold_ms, os_only), expected);
+            assert_eq!(
+                hotkey_detail("Take Screenshot", hold_ms, os_only, elsewhere),
+                format!("Take Screenshot{added}")
+            );
         }
     }
 }

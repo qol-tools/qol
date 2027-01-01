@@ -86,12 +86,6 @@ impl GammaBus for X11GammaBus {
             .check()
             .map_err(x11_error)
     }
-
-    fn hdr_active(&mut self, _crtc: u32) -> Result<bool, GammaError> {
-        Err(GammaError::Unsupported {
-            detail: "HDR state is not readable through RandR on X11".into(),
-        })
-    }
 }
 
 fn x11_error(error: impl fmt::Display) -> GammaError {

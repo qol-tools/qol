@@ -123,7 +123,11 @@ pub trait GammaBus {
     fn crtc_for_connector(&mut self, connector: &str) -> Result<Option<u32>, GammaError>;
     fn read_gamma(&mut self, crtc: u32) -> Result<GammaTable, GammaError>;
     fn write_gamma(&mut self, crtc: u32, table: &GammaTable) -> Result<(), GammaError>;
-    fn hdr_active(&mut self, crtc: u32) -> Result<bool, GammaError>;
+    fn hdr_active(&mut self, _crtc: u32) -> Result<bool, GammaError> {
+        Err(GammaError::Unsupported {
+            detail: "this gamma transport does not tell whether HDR is on".into(),
+        })
+    }
 }
 
 struct GammaSession {

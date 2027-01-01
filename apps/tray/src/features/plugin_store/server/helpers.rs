@@ -1,4 +1,5 @@
 use crate::daemon::ConfigKind;
+use crate::plugins::manifest::DeclaredAction;
 use crate::plugins::{PluginLoader, PluginManifest};
 
 use super::types::{AppState, PluginAction};
@@ -167,9 +168,8 @@ fn emit_resolution_events(
     }
 }
 
-pub(super) fn extract_actions(manifest: &PluginManifest) -> Vec<PluginAction> {
-    manifest
-        .executable_actions()
+pub(super) fn listed_actions(actions: Vec<DeclaredAction>) -> Vec<PluginAction> {
+    actions
         .into_iter()
         .map(|action| PluginAction {
             id: action.id,

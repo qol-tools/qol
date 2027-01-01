@@ -10,6 +10,21 @@ pub fn supports_current_platform(platforms: Option<&[String]>) -> bool {
     })
 }
 
+pub fn same_platforms(one: &Option<Vec<String>>, other: &Option<Vec<String>>) -> bool {
+    one == other
+}
+
+pub fn platforms_fault(platforms: Option<&[String]>) -> Option<String> {
+    let platforms = platforms?;
+    if platforms.is_empty() {
+        return Some("must name at least one platform".to_string());
+    }
+    platforms
+        .iter()
+        .find(|platform| Os::from_name(platform).is_none())
+        .map(|unknown| format!("names the unknown platform {unknown:?}"))
+}
+
 impl ResolvedConfig {
     /// The config as the settings panel shows it on the running OS, without
     /// the fields and sections whose `platforms` leave this OS out.

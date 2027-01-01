@@ -844,3 +844,25 @@ fn non_run_activation_peer_metadata_is_rejected_without_a_typed_action() {
         );
     }
 }
+
+#[test]
+fn an_action_of_another_system_is_no_operation() {
+    let elsewhere = qol_platform::Os::ALL
+        .into_iter()
+        .find(|os| Some(*os) != qol_platform::Os::current())
+        .unwrap();
+    let limited = MANIFEST.replace(
+        "[action.blink]",
+        &format!("[action.blink]\nplatforms = [\"{}\"]", elsewhere.name()),
+    );
+    assert_ne!(limited, MANIFEST);
+
+    let catalog = derive("qol-lights", &limited, Some(RUNTIME)).expect("derive");
+
+    assert!(catalog
+        .get(&key("uid-lights", OperationKind::Action, "blink"))
+        .is_none());
+    assert!(catalog
+        .get(&key("uid-lights", OperationKind::Action, "settings"))
+        .is_some());
+}

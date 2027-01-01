@@ -133,10 +133,4 @@ impl GammaBus for GdiGammaBus {
         }
         Ok(())
     }
-
-    fn hdr_active(&mut self, _crtc: u32) -> Result<bool, GammaError> {
-        Err(GammaError::Unsupported {
-            detail: "HDR state is not readable through the GDI gamma ramp".into(),
-        })
-    }
 }
