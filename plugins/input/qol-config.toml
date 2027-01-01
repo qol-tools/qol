@@ -32,11 +32,11 @@ label = "Your mice"
 description = "A mouse appears here once you move it. Choose one to change its cursor."
 device_kind = "mouse"
 platforms = ["linux"]
-page = "cursors"
+page = "mice_page"
 
 [section.mouse_cursor_clicks]
-label = "Clicks"
-description = "What a click with an added cursor does."
+label = "Each cursor"
+description = "Which mouse moves which cursor, and what its clicks do."
 device_kind = "mouse"
 platforms = ["linux"]
 page = "cursors"
@@ -135,6 +135,12 @@ action = "cursors_on"
 active_action = "cursors_off"
 active_query = "cursors"
 active_value_from = "on"
+
+[field.mice_page]
+type = "page"
+label = "Your mice"
+description = "Choose the main mouse and change the dot beside each cursor."
+section = "mouse_cursor_clicks"
 
 [field.cursor_mice]
 type = "list"

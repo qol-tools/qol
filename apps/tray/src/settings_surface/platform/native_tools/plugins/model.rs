@@ -1,6 +1,7 @@
 use qol_gpui::Word;
 use std::collections::BTreeSet;
 
+use qol_config::text::plural;
 use qol_gpui::settings_panel::SettingsValueTone;
 use serde::Deserialize;
 
@@ -167,11 +168,12 @@ pub(super) struct Visit<'a> {
 
 pub(super) fn plugin_rows(snapshot: &Snapshot, visit: &Visit<'_>) -> Vec<Row> {
     let mut rows = vec![Row::header("sources", "where plugins come from.")];
-    rows.extend(
-        snapshot
-            .sources
-            .iter()
-            .map(|source| source_row(source).enter(Enter::OpenSources, Word::OPEN)),
+    rows.push(
+        Row::item(
+            "Plugin sources",
+            Some(plural(snapshot.sources.len(), "source", "sources")),
+        )
+        .enter(Enter::OpenSources, Word::OPEN),
     );
 
     let mut not_installed = snapshot
@@ -193,13 +195,13 @@ pub(super) fn plugin_rows(snapshot: &Snapshot, visit: &Visit<'_>) -> Vec<Row> {
             .filter(|plugin| in_queue(plugin.state))
             .map(|plugin| installed_row(plugin, visit)),
     );
-    rows.extend(visit.requested.iter().filter_map(|id| {
-        snapshot
-            .plugins
-            .iter()
-            .find(|plugin| &plugin.id == id && awaits_answer(plugin.state))
-            .map(|plugin| installed_row(plugin, visit))
-    }));
+    let mut sent = snapshot
+        .plugins
+        .iter()
+        .filter(|plugin| awaits_answer(plugin.state) && visit.requested.contains(&plugin.id))
+        .collect::<Vec<_>>();
+    sent.sort_by_key(|plugin| visit.requested.iter().position(|id| *id == plugin.id));
+    rows.extend(sent.into_iter().map(|plugin| installed_row(plugin, visit)));
     let mut rest = snapshot
         .plugins
         .iter()
@@ -445,8 +447,7 @@ mod tests {
             labels(&rows),
             [
                 "sources",
-                "qol-tools/qol",
-                "me/tools",
+                "Plugin sources",
                 "not installed",
                 "alt-tab",
                 "Voice",
@@ -479,31 +480,38 @@ mod tests {
         let rows = rows(&snapshot, &[], &BTreeSet::new());
         assert_eq!(
             labels(&rows),
-            [
-                "sources",
-                "qol-tools/qol",
-                "me/tools",
-                "installed",
-                "Lights"
-            ]
+            ["sources", "Plugin sources", "installed", "Lights"]
         );
     }
 
     #[test]
-    fn source_rows_name_the_repo_and_open_the_sources_page() {
-        let rows = rows(&snapshot(Vec::new()), &[], &BTreeSet::new());
+    fn one_row_counts_the_sources_and_opens_their_page() {
+        let mut snapshot = snapshot(Vec::new());
+        let sources = |snapshot: &Snapshot| {
+            row(&rows(snapshot, &[], &BTreeSet::new()), "Plugin sources").clone()
+        };
+        let both = sources(&snapshot);
+        assert_eq!(both.description.as_deref(), Some("2 sources"));
+        assert_eq!(both.value, None);
+        assert_eq!(both.enter, Some((Enter::OpenSources, Word::OPEN)));
+        snapshot.sources.truncate(1);
+        assert_eq!(sources(&snapshot).description.as_deref(), Some("1 source"));
+    }
+
+    #[test]
+    fn source_rows_name_the_repo_and_its_origin() {
+        let rows = source_rows(&snapshot(Vec::new()), false);
         let builtin = row(&rows, "qol-tools/qol");
         assert_eq!(
             builtin.description.as_deref(),
             Some("Verified catalog, qol-tools.github.io/qol/plugins/index.json")
         );
         assert_eq!(builtin.value.as_deref(), Some("default"));
-        assert_eq!(builtin.enter, Some((Enter::OpenSources, Word::OPEN)));
+        assert_eq!(builtin.enter, None);
         assert_eq!(builtin.delete, None);
         let user = row(&rows, "me/tools");
         assert_eq!(user.value, None);
-        assert_eq!(user.enter, Some((Enter::OpenSources, Word::OPEN)));
-        assert_eq!(user.delete, None);
+        assert_eq!(user.enter, None);
     }
 
     #[test]
@@ -849,8 +857,7 @@ mod tests {
             labels(&rows),
             [
                 "sources",
-                "qol-tools/qol",
-                "me/tools",
+                "Plugin sources",
                 "installed",
                 "Bluetooth",
                 "Controllers",

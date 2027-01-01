@@ -10,6 +10,8 @@ use crate::updates::{Held, Update};
 use qol_config::text::{format_bytes, plural};
 
 pub(super) const WAITING: &str = "waiting";
+const PROBLEMS: &str = "problems";
+const CAUTIONS: &str = "cautions";
 
 pub(super) fn total<'a>(updates: impl Iterator<Item = &'a Update>) -> usize {
     updates.map(Update::count).sum()
@@ -148,7 +150,7 @@ pub(super) fn install_row(sheet: &mut Sheet, session: &Session) {
         let held = session.held();
         let row = Row::new("install", label);
         sheet.row(match session.job {
-            None if !held.is_empty() => row.value(held_phrase(&held)),
+            None if !held.is_empty() => row.detail(cap(held_phrase(&held))),
             _ => row,
         });
         return;
@@ -194,7 +196,7 @@ fn skipped_row(sheet: &mut Sheet, session: &Session) {
     }
     sheet.row(with_error(
         Row::new("skipped", "Skipped")
-            .value(session.skips().len().to_string())
+            .detail(plural(session.skips().len(), "update", "updates"))
             .busy(busy)
             .open("skipped"),
         session,
@@ -206,10 +208,12 @@ pub(super) fn pages(session: &Session) -> Vec<Sheet> {
     let mut sheets = Vec::new();
     if listed(session) {
         sheets.extend(waiting(session));
+        sheets.extend(problem_list(session));
     }
     let available = session.available();
     if session.job.is_none() && available.iter().any(|update| warns(session, update)) {
         sheets.push(install(session, &install_all(session), &available));
+        sheets.extend(caution_list(&available));
     }
     for update in session.list() {
         sheets.push(one(session, update));
@@ -234,12 +238,14 @@ fn waiting(session: &Session) -> Vec<Sheet> {
                 .open("failed"),
         );
     }
-    for (index, problem) in problems(session).into_iter().enumerate() {
-        let row = match problem.split_once(": ") {
-            Some((label, detail)) => Row::new(format!("problem:{index}"), label).detail(detail),
-            None => Row::new(format!("problem:{index}"), problem.as_str()),
-        };
-        sheet.row(row.tone(Tone::Attention));
+    let problems = problems(session);
+    if let Some(first) = problems.first() {
+        sheet.row(
+            Row::new(PROBLEMS, plural(problems.len(), "problem", "problems"))
+                .detail(cap(first))
+                .tone(Tone::Attention)
+                .open(PROBLEMS),
+        );
     }
     sheet.group("install", "everything that can install now, in one go.");
     if !session.list().is_empty() {
@@ -261,6 +267,23 @@ fn waiting(session: &Session) -> Vec<Sheet> {
         skipped_row(first, session);
     }
     sheets
+}
+
+fn problem_list(session: &Session) -> Option<Sheet> {
+    let problems = problems(session);
+    if problems.is_empty() {
+        return None;
+    }
+    let mut sheet = Sheet::new(PROBLEMS, "problems");
+    sheet.group("problems", "what did not work, and why.");
+    for (index, problem) in problems.into_iter().enumerate() {
+        let row = match problem.split_once(": ") {
+            Some((label, detail)) => Row::new(format!("problem:{index}"), label).detail(detail),
+            None => Row::new(format!("problem:{index}"), problem.as_str()),
+        };
+        sheet.row(row.tone(Tone::Attention));
+    }
+    Some(sheet)
 }
 
 fn version(update: &Update) -> String {
@@ -410,21 +433,34 @@ fn install(session: &Session, id: &str, set: &[&Update]) -> Sheet {
             );
         }
     }
-    for (index, (label, _)) in set
-        .iter()
-        .filter_map(|update| update.caution.as_ref())
-        .enumerate()
-    {
-        sheet.row(Row::new(format!("caution:{index}"), label.as_str()).tone(Tone::Attention));
+    match cautions(set).as_slice() {
+        [] => {}
+        [(label, _)] => {
+            sheet.row(Row::new("caution", label.as_str()).tone(Tone::Attention));
+        }
+        many => sheet.row(
+            Row::new("caution", plural(many.len(), "warning", "warnings"))
+                .tone(Tone::Attention)
+                .open(CAUTIONS),
+        ),
     }
-    for update in set
+    let released: Vec<&Update> = set
         .iter()
+        .copied()
         .filter(|update| update.held == Some(Held::Administrator))
-    {
+        .collect();
+    if !released.is_empty() {
         sheet.row(
-            Row::new(format!("release:{}", update.id), "Its hold comes off")
-                .detail(update.label.as_str())
-                .tone(Tone::Attention),
+            Row::new(
+                "release",
+                if released.len() == 1 {
+                    "Its hold comes off"
+                } else {
+                    "Their holds come off"
+                },
+            )
+            .detail(labels(&released))
+            .tone(Tone::Attention),
         );
     }
     let held = session.held();
@@ -454,6 +490,40 @@ fn install(session: &Session, id: &str, set: &[&Update]) -> Sheet {
     sheet
 }
 
+fn cautions<'a>(set: &[&'a Update]) -> Vec<&'a (String, String)> {
+    set.iter()
+        .filter_map(|update| update.caution.as_ref())
+        .collect()
+}
+
+fn caution_list(set: &[&Update]) -> Option<Sheet> {
+    let cautions = cautions(set);
+    if cautions.len() < 2 {
+        return None;
+    }
+    let mut sheet = Sheet::new(CAUTIONS, "warnings");
+    sheet.group("warnings", "what to know before these install.");
+    for (index, (label, detail)) in cautions.into_iter().enumerate() {
+        sheet.row(
+            Row::new(format!("caution:{index}"), label.as_str())
+                .detail(detail.as_str())
+                .tone(Tone::Attention),
+        );
+    }
+    Some(sheet)
+}
+
+fn still_running(updates: &[Update]) -> Vec<String> {
+    let mut running: Vec<String> = updates
+        .iter()
+        .filter(|update| update.restart)
+        .filter_map(|update| update.running.clone())
+        .collect();
+    running.sort();
+    running.dedup();
+    running
+}
+
 fn failed(session: &Session) -> Option<Sheet> {
     let failed = session.failed.as_ref()?;
     let (label, _) = failed_line(session)?;
@@ -475,16 +545,19 @@ fn failed(session: &Session) -> Option<Sheet> {
             .tone(Tone::Attention)
             .attention(true),
     );
-    for update in failed.updates.iter().filter(|update| update.restart) {
-        if let Some(running) = update.running.as_deref() {
-            sheet.row(
-                Row::new(
-                    format!("running:{}", update.id),
-                    format!("{running} keeps running"),
-                )
-                .detail("What runs now was not touched"),
-            );
-        }
+    let running = still_running(&failed.updates);
+    if !running.is_empty() {
+        sheet.row(
+            Row::new(
+                "running",
+                format!(
+                    "{} {} running",
+                    join(&running),
+                    if running.len() == 1 { "keeps" } else { "keep" }
+                ),
+            )
+            .detail("What runs now was not touched"),
+        );
     }
     if session.job.is_none() {
         let waiting: Vec<String> = failed

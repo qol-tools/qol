@@ -14,6 +14,7 @@ use crate::updates::AutoKey;
 
 pub(super) const CLEANUP: &str = "cleanup";
 const MORE: &str = "cleanup:more";
+const AUTOMATIC: &str = "cleanup:auto";
 const SHOWN: usize = 6;
 
 fn here(session: &Session) -> bool {
@@ -98,9 +99,14 @@ pub(super) fn pages(session: &Session) -> Vec<Sheet> {
             }
         }
     }
-    switches(&mut sheet, session);
+    let automatic = automatic(session);
+    if automatic.is_some() {
+        sheet.group("on its own", "what goes without being asked.");
+        sheet.row(Row::new("auto", "Automatic removal").open(AUTOMATIC));
+    }
     let mut sheets = vec![sheet];
     sheets.extend(more);
+    sheets.extend(automatic);
     sheets
 }
 
@@ -167,10 +173,9 @@ fn kind(sheet: &mut Sheet, found: &Found, busy: bool) {
     );
 }
 
-fn switches(sheet: &mut Sheet, session: &Session) {
-    let Some(first) = session.switches().first() else {
-        return;
-    };
+fn automatic(session: &Session) -> Option<Sheet> {
+    let first = session.switches().first()?;
+    let mut sheet = Sheet::new(AUTOMATIC, "automatic removal");
     sheet.group("removes on its own", first.switch.owner.colophon);
     for live in session.switches() {
         let key = AutoKey::Switch(live.switch);
@@ -189,8 +194,9 @@ fn switches(sheet: &mut Sheet, session: &Session) {
             session,
             Op::Auto(key),
         );
-        press_auto(sheet, session, row, key, !on);
+        press_auto(&mut sheet, session, row, key, !on);
     }
+    Some(sheet)
 }
 
 fn detail(live: &Live, session: &Session) -> String {

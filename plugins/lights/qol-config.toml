@@ -6,6 +6,12 @@ description = "Pair lights with your dongle and control each one."
 label = "Lights"
 description = "Zigbee lights this computer controls."
 
+[field.lights_page]
+type = "page"
+label = "Saved lights"
+description = "Switch a light, set its colour or remove it."
+section = "lights"
+
 [field.find_lights]
 type = "list"
 label = "Find lights"
@@ -56,6 +62,7 @@ tone_map = { "Not found" = "danger", "Offline" = "danger" }
 [section.saved_lights]
 label = "Saved lights"
 description = "Lights paired with your dongle."
+page = "lights_page"
 
 [field.lights]
 type = "list"
