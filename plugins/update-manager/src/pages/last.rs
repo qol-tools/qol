@@ -1,7 +1,7 @@
 use chrono::NaiveDateTime;
 use qol_config::pages::{Row, Tone};
 
-use super::words::{heading, took};
+use super::words::{heading, join, took};
 use super::Sheet;
 use crate::session::{Act, Session};
 use crate::updates::{Run, RunBy};
@@ -22,8 +22,8 @@ pub(super) fn names(run: &Run) -> String {
     if run.upgraded == 0 {
         return format!("{} added", plural(run.added, "package", "packages"));
     }
-    let names: Vec<&str> = run.groups.iter().map(|(name, _)| name.as_str()).collect();
-    names.join(", ")
+    let names: Vec<String> = run.groups.iter().map(|(name, _)| name.clone()).collect();
+    join(&names)
 }
 
 pub(super) fn pages(session: &Session, now: NaiveDateTime) -> Vec<Sheet> {
@@ -45,10 +45,10 @@ fn page(session: &Session, now: NaiveDateTime) -> Sheet {
         let id = format!("run:{index}");
         let row = Row::new(id.clone(), heading(run.start, now))
             .tag(who(run))
-            .value(names(run))
+            .detail(names(run))
             .open(id);
         sheet.row(match run.bluetooth {
-            Some(_) => row.tone(Tone::Attention),
+            Some(_) => row.value("Bluetooth restarted").tone(Tone::Attention),
             None => row,
         });
     }

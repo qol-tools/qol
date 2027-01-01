@@ -385,8 +385,11 @@ pub fn settings_list() -> gpui::Div {
         .pr(px(qol_theme::SPACE_PAD))
 }
 
-pub fn settings_rows() -> gpui::Div {
+pub fn settings_rows(opens_with_heading: bool) -> gpui::Div {
     div()
+        .when(!opens_with_heading, |rows| {
+            rows.pt(px(qol_theme::SPACE_PAD))
+        })
         .flex_1()
         .min_h_0()
         .flex()
@@ -647,9 +650,60 @@ pub fn settings_busy_message(
 
 #[cfg(test)]
 mod tests {
-    use super::{tag_ink, RowGround, SettingsValueTone};
-    use crate::kit::Kit;
+    use gpui::prelude::*;
+    use gpui::{div, px, size, Context, TestAppContext, Window};
+
+    use super::{
+        settings_list, settings_page, settings_rows, tag_ink, RowGround, SettingsGroupHeader,
+        SettingsValueTone,
+    };
+    use crate::kit::{kit, Kit};
+    use crate::scroll_list::SelectionScroll;
     use crate::theme::{ThemeMode, DARK_SYSTEM};
+
+    struct Page {
+        headed: bool,
+        scroll: SelectionScroll,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let heading = self
+                .headed
+                .then(|| SettingsGroupHeader::titled("first", kit()).into_any_element());
+            let row = div()
+                .debug_selector(|| "row".into())
+                .flex_none()
+                .h(px(qol_theme::HEIGHT_SETTING_ROW))
+                .into_any_element();
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(settings_page().child(self.scroll.scroller(
+                    "page",
+                    settings_list(),
+                    settings_rows(self.headed),
+                    heading.into_iter().chain([row]).collect(),
+                    kit().grounds.pane,
+                )))
+        }
+    }
+
+    #[gpui::test]
+    fn a_page_keeps_one_space_above_its_first_row_or_heading(cx: &mut TestAppContext) {
+        for (headed, first) in [(false, "row"), (true, "section first")] {
+            let (_, cx) = cx.add_window_view(|_, _| Page {
+                headed,
+                scroll: SelectionScroll::new(),
+            });
+            cx.simulate_resize(size(px(600.0), px(400.0)));
+            cx.run_until_parked();
+            let top = cx.debug_bounds(first).expect("the page is drawn").top();
+            let space = if headed { 0.0 } else { qol_theme::SPACE_PAD };
+            assert_eq!(top, px(space), "{first}");
+        }
+    }
 
     #[test]
     fn row_ground_is_band_only_with_selection_and_body_focus() {
