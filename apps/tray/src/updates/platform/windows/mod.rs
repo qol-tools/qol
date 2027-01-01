@@ -11,16 +11,20 @@ use super::download::{self, HostUpdate};
 use super::windows_install_kind::install_kind_for;
 use super::InstallKind;
 
+pub(super) const CLI_ASSET: &str = "qol-windows-x86_64.exe";
 const RETIRED_SUFFIX: &str = "old";
 const STAGED_SUFFIX: &str = "new";
 
 pub(super) fn recover_interrupted_update() {
-    let Ok(target) =
-        crate::paths::tray_installed_binary(qol_apps::tray_install::InstallProfile::Production)
-    else {
-        return;
-    };
-    match restore_retired_binary(&target) {
+    let tray =
+        crate::paths::tray_installed_binary(qol_apps::tray_install::InstallProfile::Production);
+    for target in [tray, super::cli::installed_cli()].into_iter().flatten() {
+        recover(&target);
+    }
+}
+
+fn recover(target: &Path) {
+    match restore_retired_binary(target) {
         Ok(true) => log::warn!(
             "restored {} from the copy an interrupted update left aside",
             target.display()
@@ -82,6 +86,16 @@ fn sibling(target: &Path, suffix: &str) -> PathBuf {
     name.push(".");
     name.push(suffix);
     target.with_file_name(name)
+}
+
+pub(super) fn install_cli(
+    source: &Path,
+    target: &Path,
+    built: std::time::SystemTime,
+) -> Result<()> {
+    super::cli::date(source, built)?;
+    super::cli::probe(source)?;
+    replace_running_binary(source, target)
 }
 
 fn replace_running_binary(source: &Path, target: &Path) -> Result<()> {

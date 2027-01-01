@@ -14,7 +14,10 @@ use super::InstallKind;
 use super::{download, unix};
 use crate::platform::macos::codesign;
 
+pub(super) use unix::install_cli;
+
 const APP_BUNDLE_NAME: &str = "QoL Tray.app";
+pub(super) const CLI_ASSET: &str = "qol-macos-universal";
 const MACOS_RELEASE_ASSET: &str = "qol-tray-macos-universal.tar.gz";
 
 fn extract_tar_gz_dir(archive: &Path, dir_name: &str) -> Result<PathBuf> {

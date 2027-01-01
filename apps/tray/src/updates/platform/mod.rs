@@ -7,6 +7,8 @@ use crate::features::plugin_store::release_integrity::IndexedHostRelease;
 use crate::plugins::SharedPluginManager;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+mod cli;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod download;
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 mod fallback;
@@ -31,6 +33,10 @@ use macos as active;
 #[cfg(target_os = "windows")]
 use windows as active;
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+pub(super) use cli::update_installed_cli;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+pub(super) use fallback::update_installed_cli;
 pub(crate) use install_kind::InstallKind;
 
 pub(super) async fn download_and_install(

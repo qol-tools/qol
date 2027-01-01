@@ -1,4 +1,5 @@
 pub mod bundle;
+pub mod cli_install;
 pub mod desktop;
 pub mod desktop_integration;
 pub mod icon_theme;

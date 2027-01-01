@@ -1,5 +1,28 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+pub(super) fn install_cli(source: &Path, target: &Path, built: SystemTime) -> Result<()> {
+    let staged = stage(source, target)?;
+    super::cli::date(&staged, built)?;
+    super::cli::probe(&staged)?;
+    std::fs::rename(&staged, target).context("Failed to replace the installed qol")
+}
+
+pub(super) fn stage(source: &Path, target: &Path) -> Result<tempfile::TempPath> {
+    let parent = target
+        .parent()
+        .context("Update destination has no parent")?;
+    let staged = tempfile::Builder::new()
+        .prefix(".qol-tray-update-")
+        .tempfile_in(parent)
+        .context("Failed to create update staging file")?
+        .into_temp_path();
+    std::fs::copy(source, &staged).context("Failed to stage update")?;
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
+    Ok(staged)
+}
 
 pub(super) fn extract_tar_gz_entry(archive: &Path, name: &str, want_dir: bool) -> Result<PathBuf> {
     let tar_gz = std::fs::File::open(archive)?;
@@ -48,6 +71,37 @@ pub(super) fn extract_tar_gz_entry(archive: &Path, name: &str, want_dir: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_working_command_replaces_the_installed_one_and_keeps_its_date() {
+        let built = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let cases = [
+            ("#!/bin/sh\nexit 0\n", true),
+            ("#!/bin/sh\nexit 1\n", false),
+        ];
+        for (script, works) in cases {
+            let folder = tempfile::tempdir().unwrap();
+            let source = folder.path().join("download");
+            let target = folder.path().join("bin/qol");
+            std::fs::create_dir(target.parent().unwrap()).unwrap();
+            std::fs::write(&source, script).unwrap();
+            std::fs::write(&target, "old").unwrap();
+
+            assert_eq!(
+                install_cli(&source, &target, built).is_ok(),
+                works,
+                "{script}"
+            );
+
+            let installed = std::fs::read_to_string(&target).unwrap();
+            assert_eq!(installed, if works { script } else { "old" });
+            let metadata = std::fs::metadata(&target).unwrap();
+            assert_eq!(metadata.modified().unwrap() == built, works, "{script}");
+            let files = std::fs::read_dir(target.parent().unwrap()).unwrap().count();
+            assert_eq!(files, 1, "{script}");
+        }
+    }
 
     fn create_test_tar_gz(dir: &Path, bundle_name: &str, binary_name: &str) -> PathBuf {
         let archive_path = dir.join("test.tar.gz");

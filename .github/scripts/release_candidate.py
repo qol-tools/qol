@@ -42,6 +42,7 @@ TARGET_PLATFORMS = {
     row[1]: platform for platform, rows in plugin_matrix.RUNNERS.items() for row in rows
 }
 ATTESTATION_CREATOR = "github-actions[bot]"
+CLI_PACKAGE = "qol"
 HOST_BUILD_KINDS = ("qol-tray-linux", "qol-tray-macos", "qol-tray-windows")
 SOURCE_WORKFLOWS = (platforms.CORE_WORKFLOW, *platforms.WORKFLOWS.values())
 BATCH_BUILD_CHECK = "batch release build"
@@ -395,6 +396,14 @@ def plugin_release_features(root: Path, package: str) -> list[str]:
     return []
 
 
+# A build of its own, so the tray never compiles with features only qol asks for.
+def cli_build(target: str) -> list[str]:
+    return [
+        "cargo", "build", "--release", "--locked", "-p", CLI_PACKAGE, "--bin", CLI_PACKAGE,
+        "--target", target,
+    ]
+
+
 def build_commands(
     root: Path, kind: str, package: str | None, target: str | None
 ) -> list[list[str]]:
@@ -414,8 +423,10 @@ def build_commands(
     if kind == "qol-tray-linux":
         return [
             ["cargo", "deb", "-p", "qol-tray", "--locked", "--target", LINUX_TARGET],
+            cli_build(LINUX_TARGET),
             verify,
             [sys.executable, ".github/scripts/linux_compat.py", "--package", "qol-tray", "--target", LINUX_TARGET],
+            [sys.executable, ".github/scripts/linux_compat.py", "--package", CLI_PACKAGE, "--target", LINUX_TARGET],
         ]
     if kind == "qol-tray-macos":
         return [
@@ -439,6 +450,8 @@ def build_commands(
                 "--bin",
                 "qol-tray",
             ],
+            cli_build("aarch64-apple-darwin"),
+            cli_build("x86_64-apple-darwin"),
             verify,
         ]
     if kind == "qol-tray-windows":
@@ -455,6 +468,7 @@ def build_commands(
                 "--bin",
                 "qol-tray-install",
             ],
+            cli_build("x86_64-pc-windows-msvc"),
             verify,
         ]
     if kind != "plugin":

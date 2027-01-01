@@ -1,9 +1,10 @@
 use anyhow::{bail, Context, Result};
 use qol_process::BoundedCommandOutput;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
+
+use super::super::unix::stage;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const PROBE_OUTPUT_LIMIT: usize = 8192;
@@ -33,20 +34,6 @@ fn verify_identity(binary: &Path, version: Option<&str>) -> Result<()> {
         version,
         qol_artifact::ArtifactExpectation::with_exact_target,
     )
-}
-
-fn stage(source: &Path, target: &Path) -> Result<tempfile::TempPath> {
-    let parent = target
-        .parent()
-        .context("Update destination has no parent")?;
-    let staged = tempfile::Builder::new()
-        .prefix(".qol-tray-update-")
-        .tempfile_in(parent)
-        .context("Failed to create update staging file")?
-        .into_temp_path();
-    std::fs::copy(source, &staged).context("Failed to stage update")?;
-    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
-    Ok(staged)
 }
 
 fn promote(staged: &Path, target: &Path, version: Option<&str>, timeout: Duration) -> Result<()> {
