@@ -32,7 +32,6 @@ use crate::session::{LutProvider, OwnedGamma, RestoreMode, Session, SessionStore
 use crate::PLUGIN_ID;
 use qol_windowing::display::{DisplayHandle, DisplayPlacement, DisplaySnapshot};
 
-pub const HOLD_DEBOUNCE: Duration = Duration::from_millis(70);
 pub const NIGHT_TICK: Duration = Duration::from_secs(30);
 pub const HOST_NIGHT_LIGHT_SETTLE_SECS: i64 = 4;
 
@@ -42,6 +41,7 @@ const UNCONTROLLED_REASON: &str = "a foreign warm calibration forbids the night 
 const REASSERT_FAILED_REASON: &str = "the gamma re-assert did not verify";
 const FOREIGN_WRITER_REASON: &str = "a foreign writer keeps changing the gamma table";
 const DETECT_FOREIGN_OWNER_REASON: &str = "detect mode leaves the foreign warm table alone";
+const NOT_READY: &str = "monitor daemon state is not ready";
 const FLOOR_NOTICE: &str = "As dim as this display allows";
 
 const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
@@ -59,31 +59,8 @@ fn live_state() -> Option<&'static Arc<Mutex<Runtime<dyn MonitorControl>>>> {
     LIVE.get()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Phase {
-    Start,
-    Heartbeat,
-    Stop,
-}
-
-impl Phase {
-    pub fn parse(input: &serde_json::Value) -> Result<Self, String> {
-        match input.get("phase").and_then(serde_json::Value::as_str) {
-            Some("start") => Ok(Self::Start),
-            Some("heartbeat") => Ok(Self::Heartbeat),
-            Some("stop") => Ok(Self::Stop),
-            Some(phase) => Err(format!("Unknown continuous action phase: {phase}")),
-            None => Err("Continuous action input requires a phase".into()),
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub enum Command {
-    Brightness {
-        direction: i8,
-        phase: Phase,
-    },
     SetBrightness {
         display: String,
         value: u8,
@@ -180,24 +157,8 @@ pub fn parse_request(request: &DaemonRequest) -> ReadResult<Command> {
         "displays" | "status" | "night_mode" | "layout" | "modes" => {
             return live_query(request.action.as_str())
         }
-        "brightness-up" => {
-            return match Phase::parse(&request.input) {
-                Ok(phase) => ReadResult::Command(Command::Brightness {
-                    direction: 1,
-                    phase,
-                }),
-                Err(error) => ReadResult::Error(error),
-            };
-        }
-        "brightness-down" => {
-            return match Phase::parse(&request.input) {
-                Ok(phase) => ReadResult::Command(Command::Brightness {
-                    direction: -1,
-                    phase,
-                }),
-                Err(error) => ReadResult::Error(error),
-            };
-        }
+        "brightness-up" => return live_step(1),
+        "brightness-down" => return live_step(-1),
         _ => {}
     }
     ReadResult::Fallback
@@ -308,9 +269,25 @@ fn parse_arrange_input(
 
 fn live_query(name: &str) -> ReadResult<Command> {
     let Some(live) = live_state() else {
-        return ReadResult::Error("monitor daemon state is not ready".into());
+        return ReadResult::Error(NOT_READY.into());
     };
     live_query_from(live, name)
+}
+
+fn live_step(direction: i8) -> ReadResult<Command> {
+    let Some(live) = live_state() else {
+        return ReadResult::Error(NOT_READY.into());
+    };
+    live_step_from(live, direction)
+}
+
+fn live_step_from(live: &Mutex<Runtime<dyn MonitorControl>>, direction: i8) -> ReadResult<Command> {
+    let mut runtime = live.lock();
+    if runtime.ended {
+        return ReadResult::Error("monitor daemon is stopping".into());
+    }
+    runtime.step(direction);
+    ReadResult::Handled
 }
 
 fn live_query_from(
@@ -575,45 +552,6 @@ pub fn step_value(current: u8, direction: i8) -> Option<u8> {
     (next != current).then_some(next)
 }
 
-pub struct HoldStepper {
-    debounce: Duration,
-    last_step: Option<Instant>,
-}
-
-impl HoldStepper {
-    pub fn new(debounce: Duration) -> Self {
-        Self {
-            debounce,
-            last_step: None,
-        }
-    }
-
-    pub fn gate(&mut self, phase: Phase, now: Instant) -> bool {
-        match phase {
-            Phase::Start => {
-                self.last_step = Some(now);
-                true
-            }
-            Phase::Heartbeat => match self.last_step {
-                Some(last) if now.duration_since(last) >= self.debounce => {
-                    self.last_step = Some(now);
-                    true
-                }
-                Some(_) => false,
-                None => {
-                    self.last_step = Some(now);
-                    true
-                }
-            },
-            Phase::Stop => false,
-        }
-    }
-
-    pub fn reset(&mut self) {
-        self.last_step = None;
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DisplayState {
     Controlled,
@@ -716,8 +654,7 @@ fn refused_display_row(row: &serde_json::Value) -> bool {
 
 pub(crate) struct Runtime<C: DisplayControl + ?Sized> {
     session: Session<C>,
-    stepper: HoldStepper,
-    stop_requested: bool,
+    ended: bool,
     notify: Notify,
     banner: Banner,
     config: Arc<Mutex<DeviceConfig>>,
@@ -765,8 +702,7 @@ impl<C: DisplayControl + GammaStateControl + ?Sized> Runtime<C> {
         };
         Self {
             session: Session::new(control, store, lut),
-            stepper: HoldStepper::new(HOLD_DEBOUNCE),
-            stop_requested: false,
+            ended: false,
             notify,
             banner,
             config: Arc::new(Mutex::new(DeviceConfig::default())),
@@ -1941,27 +1877,13 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
     }
 
     pub fn handle(&mut self, command: Command) -> bool {
+        let goes_on = self.carry_out(command);
+        self.ended = !goes_on;
+        goes_on
+    }
+
+    fn carry_out(&mut self, command: Command) -> bool {
         match command {
-            Command::Brightness { direction, phase } => {
-                match phase {
-                    Phase::Stop => {
-                        self.stop_requested = true;
-                        self.stepper.reset();
-                    }
-                    Phase::Start => {
-                        self.stop_requested = false;
-                        self.stepper.reset();
-                    }
-                    Phase::Heartbeat => {}
-                }
-                if self.stop_requested {
-                    return true;
-                }
-                if self.stepper.gate(phase, Instant::now()) {
-                    self.step(direction);
-                }
-                true
-            }
             Command::SetBrightness { display, value } => {
                 let applied = self.set_brightness(&display, value);
                 if applied.is_empty() {
@@ -2249,29 +2171,6 @@ fn receive_commands(
     }
 }
 
-fn is_heartbeat(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Brightness {
-            phase: Phase::Heartbeat,
-            ..
-        }
-    )
-}
-
-fn drain_trailing_heartbeats(rx: &Receiver<Command>) -> Option<Command> {
-    loop {
-        match rx.try_recv() {
-            Ok(Command::Brightness {
-                phase: Phase::Heartbeat,
-                ..
-            }) => {}
-            Ok(other) => return Some(other),
-            Err(_) => return None,
-        }
-    }
-}
-
 fn run_loop<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized>(
     runtime: &Mutex<Runtime<C>>,
     rx: &Receiver<Command>,
@@ -2292,19 +2191,7 @@ fn run_loop<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized>(
             }
             deadline = None;
         }
-        if is_heartbeat(&command) {
-            let carried = drain_trailing_heartbeats(rx);
-            if !runtime.handle(command) {
-                drain_all_queued(rx);
-                break;
-            }
-            if let Some(carried) = carried {
-                if !runtime.handle(carried) {
-                    drain_all_queued(rx);
-                    break;
-                }
-            }
-        } else if !runtime.handle(command) {
+        if !runtime.handle(command) {
             drain_all_queued(rx);
             break;
         }
@@ -2467,45 +2354,24 @@ mod tests {
     }
 
     #[test]
-    fn parses_continuous_action_phases() {
-        assert!(matches!(
-            parse_request(&request(
-                "brightness-up",
-                serde_json::json!({ "phase": "start" })
-            )),
-            ReadResult::Command(Command::Brightness {
-                direction: 1,
-                phase: Phase::Start
-            })
+    fn a_brightness_press_is_written_before_it_is_answered() {
+        let (_dir, store) = runtime_store();
+        let control = Arc::new(FakeControl::new(
+            vec![handle("id-1", "card0-DP-1")],
+            60,
+            BrightnessSource::Ddc,
         ));
-        assert!(matches!(
-            parse_request(&request(
-                "brightness-down",
-                serde_json::json!({ "phase": "heartbeat" })
-            )),
-            ReadResult::Command(Command::Brightness {
-                direction: -1,
-                phase: Phase::Heartbeat
-            })
-        ));
-        assert!(matches!(
-            parse_request(&request(
-                "brightness-up",
-                serde_json::json!({ "phase": "stop" })
-            )),
-            ReadResult::Command(Command::Brightness {
-                direction: 1,
-                phase: Phase::Stop
-            })
-        ));
-    }
-
-    #[test]
-    fn rejects_continuous_actions_without_a_phase() {
-        assert!(matches!(
-            parse_request(&request("brightness-up", serde_json::Value::Null)),
-            ReadResult::Error(_)
-        ));
+        let live = dyn_runtime(control.clone(), store);
+        for (direction, expected) in [(1, 65), (1, 70), (-1, 65)] {
+            assert!(matches!(
+                live_step_from(&live, direction),
+                ReadResult::Handled
+            ));
+            assert_eq!(
+                control.calls().last(),
+                Some(&("id-1".to_string(), expected))
+            );
+        }
     }
 
     #[test]
@@ -2620,31 +2486,6 @@ mod tests {
         assert_eq!(step_value(2, -1), Some(0));
         assert_eq!(step_value(0, -1), None, "clamped at min is a no-op");
         assert_eq!(step_value(95, 1), Some(100));
-    }
-
-    #[test]
-    fn hold_stepper_gates_repeats_at_the_debounce_interval() {
-        let debounce = Duration::from_millis(70);
-        let mut stepper = HoldStepper::new(debounce);
-        let now = Instant::now();
-        assert!(stepper.gate(Phase::Start, now), "start steps immediately");
-        assert!(
-            !stepper.gate(Phase::Heartbeat, now + Duration::from_millis(69)),
-            "a repeat inside the debounce window is dropped"
-        );
-        assert!(
-            stepper.gate(Phase::Heartbeat, now + Duration::from_millis(70)),
-            "a repeat at the debounce boundary steps"
-        );
-        assert!(
-            !stepper.gate(Phase::Stop, now + Duration::from_millis(1000)),
-            "stop never steps"
-        );
-        stepper.reset();
-        assert!(
-            stepper.gate(Phase::Heartbeat, Instant::now() + Duration::from_millis(1)),
-            "a heartbeat without a start still steps"
-        );
     }
 
     struct FakeControl {
@@ -3072,6 +2913,21 @@ mod tests {
             |_preferred| Ok(()),
             || false,
         )
+    }
+
+    fn dyn_runtime(
+        control: Arc<FakeControl>,
+        store: SessionStore,
+    ) -> Mutex<Runtime<dyn MonitorControl>> {
+        Mutex::new(Runtime::new(
+            control,
+            store,
+            Arc::new(NoLutProvider),
+            |_title, _body| {},
+            None,
+            |_preferred| Ok(()),
+            || false,
+        ))
     }
 
     struct StaticLut(Option<GammaTable>);
@@ -5478,15 +5334,9 @@ mod tests {
             BrightnessSource::Ddc,
         ));
         let mut runtime = runtime_with(control.clone(), store);
-        runtime.handle(Command::Brightness {
-            direction: 1,
-            phase: Phase::Start,
-        });
+        runtime.step(1);
         assert_eq!(control.calls(), vec![("id-1".to_string(), 100)]);
-        runtime.handle(Command::Brightness {
-            direction: 1,
-            phase: Phase::Start,
-        });
+        runtime.step(1);
         assert_eq!(
             control.calls(),
             vec![("id-1".to_string(), 100)],
@@ -5507,10 +5357,7 @@ mod tests {
             BrightnessSource::Ddc,
         ));
         let (mut runtime, toasts) = runtime_with_toasts(control.clone(), store);
-        runtime.handle(Command::Brightness {
-            direction: -1,
-            phase: Phase::Start,
-        });
+        runtime.step(-1);
         assert_eq!(
             control.calls(),
             vec![
@@ -5536,10 +5383,7 @@ mod tests {
         control.current.lock().unwrap().insert("id-2".into(), 70);
         let mut runtime = runtime_with(control.clone(), store);
         for expected in [55, 60] {
-            runtime.handle(Command::Brightness {
-                direction: 1,
-                phase: Phase::Start,
-            });
+            runtime.step(1);
             assert_eq!(
                 control
                     .current
@@ -5567,10 +5411,7 @@ mod tests {
             sync_brightness_levels: false,
             ..DeviceConfig::default()
         });
-        runtime.handle(Command::Brightness {
-            direction: 1,
-            phase: Phase::Start,
-        });
+        runtime.step(1);
         assert_eq!(
             control
                 .current
@@ -5675,10 +5516,7 @@ mod tests {
             display: "id-1".into(),
             value: 30,
         });
-        runtime.handle(Command::Brightness {
-            direction: -1,
-            phase: Phase::Start,
-        });
+        runtime.step(-1);
         assert_eq!(
             control.calls(),
             vec![("id-1".to_string(), 50), ("id-1".to_string(), 50)]
@@ -6891,16 +6729,10 @@ mod tests {
             BrightnessSource::Ddc,
         ));
         let mut runtime = runtime_with(control.clone(), store);
-        runtime.handle(Command::Brightness {
-            direction: 1,
-            phase: Phase::Start,
-        });
+        runtime.step(1);
         assert_eq!(control.calls(), vec![("id-1".to_string(), 65)]);
         let gets_after_first_step = control.gets.load(Ordering::SeqCst);
-        runtime.handle(Command::Brightness {
-            direction: 1,
-            phase: Phase::Start,
-        });
+        runtime.step(1);
         assert_eq!(
             control.calls(),
             vec![("id-1".to_string(), 65), ("id-1".to_string(), 70),]
@@ -6954,6 +6786,17 @@ mod tests {
             panic!("status must answer with data");
         };
         assert_eq!(payload["state"], "ok");
+
+        for (action, expected) in [("brightness-up", 85), ("brightness-down", 80)] {
+            assert!(matches!(
+                parse_request(&request(action, serde_json::Value::Null)),
+                ReadResult::Handled
+            ));
+            assert_eq!(
+                control.calls().last(),
+                Some(&("id-1".to_string(), expected))
+            );
+        }
     }
 
     #[test]
@@ -7027,10 +6870,7 @@ mod tests {
             notify_on_change: false,
             ..DeviceConfig::default()
         });
-        runtime.handle(Command::Brightness {
-            direction: 1,
-            phase: Phase::Start,
-        });
+        runtime.step(1);
         assert_eq!(
             control.calls(),
             vec![("id-1".to_string(), 65)],
@@ -7043,147 +6883,20 @@ mod tests {
     }
 
     #[test]
-    fn queued_heartbeats_never_step_after_stop() {
+    fn a_press_after_the_exit_restore_writes_nothing() {
         let (_dir, store) = runtime_store();
-        let display = handle("id-1", "card0-DP-1");
         let control = Arc::new(FakeControl::new(
-            vec![display.clone()],
+            vec![handle("id-1", "card0-DP-1")],
             100,
             BrightnessSource::Ddc,
         ));
-        let runtime = Arc::new(Mutex::new(runtime_with(control.clone(), store)));
-        let (tx, rx) = mpsc::channel();
-        let looped = runtime.clone();
-        let loop_thread = std::thread::spawn(move || run_loop(&looped, &rx));
-        tx.send(Command::Brightness {
-            direction: -1,
-            phase: Phase::Start,
-        })
-        .unwrap();
-        while control.calls().is_empty() {
-            std::thread::yield_now();
-        }
-        std::thread::sleep(HOLD_DEBOUNCE + Duration::from_millis(10));
-        let held = runtime.lock();
-        for _ in 0..3 {
-            tx.send(Command::Brightness {
-                direction: -1,
-                phase: Phase::Heartbeat,
-            })
-            .unwrap();
-        }
-        tx.send(Command::Brightness {
-            direction: -1,
-            phase: Phase::Stop,
-        })
-        .unwrap();
-        for _ in 0..3 {
-            tx.send(Command::Brightness {
-                direction: -1,
-                phase: Phase::Heartbeat,
-            })
-            .unwrap();
-        }
-        drop(held);
-        drop(tx);
-        loop_thread.join().expect("the loop must exit");
+        let live = dyn_runtime(control.clone(), store);
+        live_step_from(&live, -1);
+        assert!(!live.lock().handle(Command::Kill));
+        assert!(matches!(live_step_from(&live, -1), ReadResult::Error(_)));
         assert_eq!(
             control.calls(),
-            vec![
-                ("id-1".to_string(), 95),
-                ("id-1".to_string(), 90),
-            ],
-            "start steps once, one heartbeat steps, trailing heartbeats coalesce and stop halts stepping"
-        );
-    }
-
-    #[test]
-    fn queued_kill_behind_heartbeats_still_runs_the_exit_restore() {
-        let (_dir, store) = runtime_store();
-        let display = handle("id-1", "card0-DP-1");
-        let control = Arc::new(FakeControl::new(
-            vec![display.clone()],
-            100,
-            BrightnessSource::Ddc,
-        ));
-        let mut runtime = runtime_with(control.clone(), store.clone());
-        runtime.stepper = HoldStepper::new(Duration::MAX);
-        let runtime = Mutex::new(runtime);
-        runtime.lock().session().mutate(&display, 60).unwrap();
-        control.calls.lock().unwrap().clear();
-        let (tx, rx) = mpsc::channel();
-        for command in [
-            Command::Brightness {
-                direction: -1,
-                phase: Phase::Start,
-            },
-            Command::Brightness {
-                direction: -1,
-                phase: Phase::Heartbeat,
-            },
-            Command::Brightness {
-                direction: -1,
-                phase: Phase::Heartbeat,
-            },
-            Command::Kill,
-        ] {
-            tx.send(command).unwrap();
-        }
-        drop(tx);
-        let loop_thread = std::thread::spawn(move || run_loop(&runtime, &rx));
-        loop_thread.join().expect("the loop must exit");
-        let snapshot = store.load_snapshot("id-1").unwrap().unwrap();
-        assert!(snapshot.clean, "the queued kill must run the exit restore");
-        assert_eq!(
-            control.calls(),
-            vec![("id-1".to_string(), 55), ("id-1".to_string(), 100)],
-            "the kill behind the heartbeats steps once then restores"
-        );
-    }
-
-    #[test]
-    fn queued_stop_behind_heartbeats_halts_stepping() {
-        let (_dir, store) = runtime_store();
-        let display = handle("id-1", "card0-DP-1");
-        let control = Arc::new(FakeControl::new(
-            vec![display.clone()],
-            100,
-            BrightnessSource::Ddc,
-        ));
-        let runtime = Mutex::new(runtime_with(control.clone(), store));
-        let (tx, rx) = mpsc::channel();
-        for command in [
-            Command::Brightness {
-                direction: -1,
-                phase: Phase::Start,
-            },
-            Command::Brightness {
-                direction: -1,
-                phase: Phase::Heartbeat,
-            },
-            Command::Brightness {
-                direction: -1,
-                phase: Phase::Stop,
-            },
-            Command::Brightness {
-                direction: -1,
-                phase: Phase::Heartbeat,
-            },
-            Command::Brightness {
-                direction: -1,
-                phase: Phase::Heartbeat,
-            },
-        ] {
-            tx.send(command).unwrap();
-        }
-        drop(tx);
-        let loop_thread = std::thread::spawn(move || run_loop(&runtime, &rx));
-        loop_thread.join().expect("the loop must exit");
-        let calls = control.calls();
-        assert!(
-            calls == vec![("id-1".to_string(), 95)]
-                || calls == vec![("id-1".to_string(), 95), ("id-1".to_string(), 90)],
-            "steps must stop once the queued stop is consumed: {calls:?}"
+            vec![("id-1".to_string(), 95), ("id-1".to_string(), 100)],
         );
     }
 

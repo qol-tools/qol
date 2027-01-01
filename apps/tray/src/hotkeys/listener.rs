@@ -1,6 +1,7 @@
-use super::capture::HEARTBEAT_INTERVAL;
+use super::capture::{Phase, HEARTBEAT_INTERVAL};
 use super::catalog::load_available_actions;
-use super::hold::{Fire, HoldTimer};
+use super::held_steps::HeldSteps;
+use super::hold::{Fire, HoldTimer, Target};
 use super::manager::{RegisteredHotkey, RegistrationScope};
 use super::platform::PhysicalHotkeyState;
 use super::reload;
@@ -110,6 +111,7 @@ fn run_listener_once(
         plugin_manager: plugin_manager.clone(),
         reload_rx,
         held_actions: HeldActions::default(),
+        held_steps: HeldSteps::default(),
         physical_state,
         last_heartbeat: Instant::now(),
         trace_session: 0,
@@ -127,6 +129,7 @@ struct HotkeyListenerLoop<'a> {
     plugin_manager: SharedPluginManager,
     reload_rx: &'a Receiver<()>,
     held_actions: HeldActions,
+    held_steps: HeldSteps,
     physical_state: PhysicalHotkeyState,
     last_heartbeat: Instant,
     trace_session: u64,
@@ -372,7 +375,7 @@ impl<'a> HotkeyListenerLoop<'a> {
                 );
             }
             HotkeyDispatch::Continuous { action, phase } => {
-                if phase == ContinuousPhase::Start {
+                if phase == Phase::START {
                     match self.manager.release_active_grab() {
                         Ok(()) => {
                             #[cfg(debug_assertions)]
@@ -389,7 +392,7 @@ impl<'a> HotkeyListenerLoop<'a> {
                 let (session, sequence) = self.trace_ids(phase);
                 #[cfg(debug_assertions)]
                 let active = self.held_actions.trace_active_directions();
-                if phase != ContinuousPhase::Heartbeat {
+                if phase != Phase::HEARTBEAT {
                     #[cfg(debug_assertions)]
                     qol_runtime::probe!(
                         "WINACT_HOTKEY",
@@ -406,7 +409,7 @@ impl<'a> HotkeyListenerLoop<'a> {
                         _keys
                     );
                 }
-                if phase == ContinuousPhase::Heartbeat {
+                if phase == Phase::HEARTBEAT {
                     log::trace!(
                         "Continuous hotkey phase: {}::{} phase={}",
                         action.plugin_uid.as_str(),
@@ -421,10 +424,14 @@ impl<'a> HotkeyListenerLoop<'a> {
                         phase.as_str()
                     );
                 }
-                crate::plugins::action_executor::press(
+                let target = Target {
+                    plugin_uid: action.plugin_uid,
+                    action: action.action,
+                };
+                self.held_steps.press(
                     &self.plugin_manager,
-                    &action.plugin_uid,
-                    &action.action,
+                    &target,
+                    phase,
                     serde_json::json!({
                         "phase": phase.as_str(),
                         "trace_session": session,
@@ -436,12 +443,12 @@ impl<'a> HotkeyListenerLoop<'a> {
         }
     }
 
-    fn trace_ids(&mut self, phase: ContinuousPhase) -> (u64, u64) {
+    fn trace_ids(&mut self, phase: Phase) -> (u64, u64) {
         if self.trace_session == 0 {
             self.next_trace_session = self.next_trace_session.wrapping_add(1).max(1);
             self.trace_session = self.next_trace_session;
         }
-        if phase == ContinuousPhase::Heartbeat {
+        if phase == Phase::HEARTBEAT {
             return (self.trace_session, 0);
         }
         self.next_trace_sequence = self.next_trace_sequence.wrapping_add(1).max(1);
@@ -476,31 +483,11 @@ impl DispatchSource {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ContinuousPhase {
-    Start,
-    Heartbeat,
-    Stop,
-}
-
-impl ContinuousPhase {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Start => "start",
-            Self::Heartbeat => "heartbeat",
-            Self::Stop => "stop",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum HotkeyDispatch {
     OneShot(HotkeyAction),
     Hold(HotkeyAction),
-    Continuous {
-        action: HotkeyAction,
-        phase: ContinuousPhase,
-    },
+    Continuous { action: HotkeyAction, phase: Phase },
 }
 
 enum HeldState {
@@ -570,7 +557,7 @@ impl HeldActions {
         );
         Some(HotkeyDispatch::Continuous {
             action,
-            phase: ContinuousPhase::Start,
+            phase: Phase::START,
         })
     }
 
@@ -578,7 +565,7 @@ impl HeldActions {
         match held.state {
             HeldState::Continuous => Some(HotkeyDispatch::Continuous {
                 action: held.registration.action,
-                phase: ContinuousPhase::Stop,
+                phase: Phase::STOP,
             }),
             HeldState::Timed(timer) => timer.release(now).map(dispatch_of),
         }
@@ -671,7 +658,7 @@ impl HeldActions {
             .filter(|held| matches!(held.state, HeldState::Continuous))
             .map(|held| HotkeyDispatch::Continuous {
                 action: held.registration.action.clone(),
-                phase: ContinuousPhase::Heartbeat,
+                phase: Phase::HEARTBEAT,
             })
             .collect()
     }
@@ -682,7 +669,7 @@ impl HeldActions {
             .filter_map(|(_, held)| match held.state {
                 HeldState::Continuous => Some(HotkeyDispatch::Continuous {
                     action: held.registration.action,
-                    phase: ContinuousPhase::Stop,
+                    phase: Phase::STOP,
                 }),
                 HeldState::Timed(_) => None,
             })
@@ -774,21 +761,21 @@ mod tests {
             held.handle_event(event(7, HotKeyState::Pressed), Some(&glide), now),
             Some(HotkeyDispatch::Continuous {
                 action: glide.action.clone(),
-                phase: ContinuousPhase::Start,
+                phase: Phase::START,
             })
         );
         assert_eq!(
             held.heartbeat_dispatches(),
             vec![HotkeyDispatch::Continuous {
                 action: glide.action.clone(),
-                phase: ContinuousPhase::Heartbeat,
+                phase: Phase::HEARTBEAT,
             }]
         );
         assert_eq!(
             held.handle_event(event(7, HotKeyState::Released), Some(&glide), now),
             Some(HotkeyDispatch::Continuous {
                 action: glide.action,
-                phase: ContinuousPhase::Stop,
+                phase: Phase::STOP,
             })
         );
         assert!(held.is_empty());
@@ -811,7 +798,7 @@ mod tests {
             held.heartbeat_dispatches(),
             vec![HotkeyDispatch::Continuous {
                 action: glide.action,
-                phase: ContinuousPhase::Heartbeat,
+                phase: Phase::HEARTBEAT,
             }]
         );
     }
@@ -827,7 +814,7 @@ mod tests {
             held.reconcile_physical(std::iter::empty(), |_| false, now),
             vec![HotkeyDispatch::Continuous {
                 action: glide.action,
-                phase: ContinuousPhase::Stop,
+                phase: Phase::STOP,
             }]
         );
         assert!(held.is_empty());
@@ -845,7 +832,7 @@ mod tests {
             held.reconcile_physical([(9, &right), (7, &left)].into_iter(), |_| true, now),
             vec![HotkeyDispatch::Continuous {
                 action: left.action,
-                phase: ContinuousPhase::Start,
+                phase: Phase::START,
             }]
         );
     }
@@ -860,7 +847,7 @@ mod tests {
             held.reconcile_physical([(7, &left)].into_iter(), |_| true, now),
             vec![HotkeyDispatch::Continuous {
                 action: left.action,
-                phase: ContinuousPhase::Start,
+                phase: Phase::START,
             }]
         );
         assert!(!held.is_empty());
@@ -890,11 +877,11 @@ mod tests {
             vec![
                 HotkeyDispatch::Continuous {
                     action: left.action,
-                    phase: ContinuousPhase::Start,
+                    phase: Phase::START,
                 },
                 HotkeyDispatch::Continuous {
                     action: right.action,
-                    phase: ContinuousPhase::Stop,
+                    phase: Phase::STOP,
                 },
             ]
         );
@@ -917,11 +904,11 @@ mod tests {
             vec![
                 HotkeyDispatch::Continuous {
                     action: left.action,
-                    phase: ContinuousPhase::Stop,
+                    phase: Phase::STOP,
                 },
                 HotkeyDispatch::Continuous {
                     action: up.action,
-                    phase: ContinuousPhase::Stop,
+                    phase: Phase::STOP,
                 },
             ]
         );
@@ -1037,7 +1024,7 @@ mod tests {
             held.heartbeat_dispatches(),
             vec![HotkeyDispatch::Continuous {
                 action: glide.action,
-                phase: ContinuousPhase::Heartbeat,
+                phase: Phase::HEARTBEAT,
             }]
         );
     }

@@ -13,7 +13,7 @@ pub(crate) fn clamp_hold_ms(hold_ms: u32) -> u32 {
     hold_ms.clamp(HOLD_MS_MIN, HOLD_MS_MAX)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Target {
     pub(crate) plugin_uid: PluginUid,
     pub(crate) action: String,

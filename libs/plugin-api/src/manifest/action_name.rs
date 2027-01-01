@@ -6,6 +6,22 @@ pub(super) const SWITCHES: [(Verb, Verb, Verb); 2] = [
     (Verb::ToggleMute, Verb::Mute, Verb::Unmute),
 ];
 
+pub(super) const STEPS: [Verb; 6] = [
+    Verb::Brighten,
+    Verb::Cool,
+    Verb::Dim,
+    Verb::TurnDown,
+    Verb::TurnUp,
+    Verb::Warm,
+];
+
+pub(super) const GLIDES: [Verb; 4] = [
+    Verb::GlideDown,
+    Verb::GlideLeft,
+    Verb::GlideRight,
+    Verb::GlideUp,
+];
+
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum Verb {
