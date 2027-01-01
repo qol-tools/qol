@@ -6370,6 +6370,7 @@ dependencies = [
  "qol-fs",
  "qol-host-fixes",
  "qol-plugin-api",
+ "qol-process",
  "qol-runtime",
  "qol-secrets",
  "qol-terminal-sessions",

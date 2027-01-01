@@ -1,9 +1,13 @@
 use std::io;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use crate::platform::unix::spawn_detached;
+use crate::{run_owned_with_output_timeout, BoundedCommandOutput};
 
 const PROGRAM: &str = "systemd-run";
+const PROBE_WAIT: Duration = Duration::from_secs(5);
+const PROBE_OUTPUT: usize = 4096;
 const SCOPE: [&str; 5] = [
     "--user",
     "--scope",
@@ -20,14 +24,12 @@ pub(crate) fn spawn_detached_as_app(command: &mut Command) -> io::Result<()> {
 }
 
 fn scopes_start() -> bool {
-    Command::new(PROGRAM)
-        .args(SCOPE)
-        .args(["--", "true"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    let mut probe = Command::new(PROGRAM);
+    probe.args(SCOPE).args(["--", "true"]);
+    matches!(
+        run_owned_with_output_timeout(probe, PROBE_WAIT, PROBE_OUTPUT),
+        Ok(BoundedCommandOutput::Completed(output)) if output.status.success()
+    )
 }
 
 fn in_scope(command: &Command) -> Command {

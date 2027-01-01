@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use qol_process::{run_owned_with_output_timeout, BoundedCommandOutput};
 use qol_terminal_sessions::cli::CliLaunchProgram;
 
 const GROUPS: &str = "/sys/fs/cgroup";
@@ -12,6 +13,8 @@ const LIMIT: &str = "cpu.max";
 const UNLIMITED: &str = "max";
 const AGENTS: &str = "agents.slice";
 const NO_QUOTA: &str = "infinity";
+const ANSWER_WAIT: Duration = Duration::from_secs(5);
+const ANSWER_LIMIT: usize = 4096;
 const JOIN_WAIT: Duration = Duration::from_secs(2);
 const JOIN_POLL: Duration = Duration::from_millis(20);
 const SLICE: &str = "qol-switchboard.slice";
@@ -24,8 +27,21 @@ pub struct OwnCores {
 
 impl OwnCores {
     pub fn beside_a_limit() -> Option<Self> {
-        let limited = limited_group()?;
-        crate::cap::probe_scope(&scope_args()).then_some(Self { limited })
+        let groups = Path::new(GROUPS);
+        let group = group_of("self")?;
+        let limited = is_limited(&group, groups);
+        if !limited && !agents_are_limited() {
+            return None;
+        }
+        if !crate::cap::probe_scope(&scope_args()) {
+            return None;
+        }
+        let limited = if limited {
+            group
+        } else {
+            join_the_agents(&group, groups)?
+        };
+        Some(Self { limited })
     }
 
     pub fn wrap(&self, launch: &CliLaunchProgram) -> CliLaunchProgram {
@@ -87,47 +103,54 @@ fn scope_args() -> Vec<String> {
     ]
 }
 
-fn limited_group() -> Option<PathBuf> {
-    let group = group_of("self")?;
-    if is_limited(&group, Path::new(GROUPS)) {
-        return Some(group);
-    }
-    if !agents_are_limited() || !join_agents(std::process::id()) {
-        return None;
-    }
+fn join_the_agents(from: &Path, groups: &Path) -> Option<PathBuf> {
+    let pid = std::process::id();
+    let asked = answer("busctl", &join_args(pid)).is_some();
     let deadline = Instant::now() + JOIN_WAIT;
-    loop {
-        let joined = group_of("self").filter(|group| is_limited(group, Path::new(GROUPS)));
-        if joined.is_some() || Instant::now() >= deadline {
+    while asked && Instant::now() < deadline {
+        let joined = group_of("self").filter(|group| is_limited(group, groups));
+        if joined.is_some() {
             return joined;
         }
         std::thread::sleep(JOIN_POLL);
     }
+    go_back(from, pid);
+    None
+}
+
+fn go_back(from: &Path, pid: u32) {
+    if let Err(error) = std::fs::write(from.join(PROCESSES), pid.to_string()) {
+        log::warn!("the switchboard may stay under the agents' CPU limit: {error}");
+    }
 }
 
 fn agents_are_limited() -> bool {
-    Command::new("systemctl")
-        .args(["--user", "show", AGENTS, "--value"])
-        .args(["-p", "CPUQuotaPerSecUSec"])
-        .stdin(Stdio::null())
-        .output()
-        .is_ok_and(|shown| shown.status.success() && is_quota(&shown.stdout))
+    let show = [
+        "--user",
+        "show",
+        AGENTS,
+        "--value",
+        "-p",
+        "CPUQuotaPerSecUSec",
+    ];
+    answer("systemctl", &show.map(str::to_owned)).is_some_and(|shown| is_quota(&shown))
+}
+
+fn answer(program: &str, args: &[String]) -> Option<Vec<u8>> {
+    let mut command = Command::new(program);
+    command.args(args);
+    match run_owned_with_output_timeout(command, ANSWER_WAIT, ANSWER_LIMIT) {
+        Ok(BoundedCommandOutput::Completed(output)) if output.status.success() => {
+            Some(output.stdout.into_bytes())
+        }
+        _ => None,
+    }
 }
 
 fn is_quota(shown: &[u8]) -> bool {
     let shown = String::from_utf8_lossy(shown);
     let quota = shown.trim();
     !quota.is_empty() && quota != NO_QUOTA
-}
-
-fn join_agents(pid: u32) -> bool {
-    Command::new("busctl")
-        .args(join_args(pid))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
 }
 
 fn join_args(pid: u32) -> Vec<String> {
@@ -233,6 +256,28 @@ mod tests {
         assert!(args.ends_with(
             &["Slice", "s", "agents.slice", "PIDs", "au", "1", "41", "0"].map(str::to_owned)
         ));
+    }
+
+    #[test]
+    fn a_launcher_that_could_not_join_returns_to_its_group() {
+        let root = tempfile::tempdir().unwrap();
+        go_back(root.path(), 41);
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(PROCESSES)).unwrap(),
+            "41"
+        );
+    }
+
+    #[test]
+    fn only_a_command_that_succeeds_answers() {
+        for (script, expected) in [
+            ("printf yes", Some(b"yes".to_vec())),
+            ("printf no; exit 1", None),
+        ] {
+            let args = ["-c".to_owned(), script.to_owned()];
+            assert_eq!(answer("sh", &args), expected, "{script}");
+        }
+        assert_eq!(answer("/nonexistent/program", &[]), None);
     }
 
     #[test]
