@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use qol_platform::native::wide::{from_wide, wide_nul};
+use qol_runtime::NotHere;
 use windows_sys::core::GUID;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
@@ -121,10 +122,13 @@ pub fn link_evidence(devices: &[DetectedDevice]) -> Vec<Option<LinkEvidence>> {
     vec![None; devices.len()]
 }
 
+const NO_RECONNECT: NotHere = NotHere::new(
+    &["reclaim_controller"],
+    "Windows cannot drop a controller's Bluetooth link without unpairing it",
+);
+
 pub fn disconnect_bluetooth(_device: &DetectedDevice) -> Result<String> {
-    bail!(
-        "reconnecting a stuck controller needs BlueZ on Linux; Windows has no API that drops one Bluetooth link without unpairing the controller"
-    )
+    bail!(NO_RECONNECT)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

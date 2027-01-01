@@ -24,8 +24,8 @@ use qol_headless::DoctorCheckResult;
 use qol_host_fixes::heal::{Budget, RepairDecision};
 use qol_host_fixes::{findings_payload, HostFixes};
 use qol_plugin_daemon::notification::{send_failure, send_notification};
-use qol_runtime::could_not;
 use qol_runtime::protocol::DaemonRequest;
+use qol_runtime::{could_not, NotHere};
 use qol_sync::RwLock;
 
 use crate::bluetooth::{
@@ -336,8 +336,13 @@ pub fn search_devices(config: &ReconnectConfig) -> Result<Vec<DeviceInfo>> {
     })
 }
 
+const NO_SETTINGS_PANE: NotHere = NotHere::new(
+    &["open_system_settings"],
+    "qol pairs devices here, so there is no system Bluetooth settings pane to open",
+);
+
 pub fn open_settings() -> Result<()> {
-    bail!("BlueZ pairs devices here; there is no system Bluetooth settings pane to open")
+    bail!(NO_SETTINGS_PANE)
 }
 
 pub fn devices_snapshot(managed_devices: &[String]) -> Result<serde_json::Value> {

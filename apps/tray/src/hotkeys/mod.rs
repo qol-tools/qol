@@ -28,7 +28,7 @@ pub use types::{HotkeyAction, HotkeyBinding, HotkeyConfig};
 use crate::plugins::SharedPluginManager;
 use std::collections::{HashMap, HashSet};
 
-type ContinuousActions = HashSet<(crate::plugins::PluginUid, String)>;
+type Actions = HashSet<(crate::plugins::PluginUid, String)>;
 
 fn chord_id(key: &str) -> Option<u32> {
     parser::parse_hotkey(key).map(|hotkey| hotkey.id())
@@ -42,7 +42,7 @@ pub(crate) fn invalid_hold(
     config: &HotkeyConfig,
     plugin_manager: &qol_sync::Mutex<crate::plugins::PluginManager>,
 ) -> Option<String> {
-    let continuous = continuous_actions(plugin_manager);
+    let continuous = declared_actions(plugin_manager, |action| action.continuous);
     hold::invalid_hold(config, chord_id, |binding| {
         continuous.contains(&(binding.plugin_uid.clone(), binding.action.clone()))
     })
@@ -71,7 +71,7 @@ enum ChordRole {
 
 pub(crate) fn build_capture_bindings(
     config: HotkeyConfig,
-    continuous_actions: &ContinuousActions,
+    continuous_actions: &Actions,
 ) -> Vec<capture::Binding> {
     let enabled: Vec<HotkeyBinding> = config
         .hotkeys
@@ -260,13 +260,25 @@ fn load_bindings_for_capture(
 ) -> anyhow::Result<Vec<capture::Binding>> {
     let manager = HotkeyManager::new()?;
     let config = manager.load_config()?;
-    let continuous_actions = continuous_actions(plugin_manager);
-    Ok(build_capture_bindings(config, &continuous_actions))
+    let elsewhere = declared_actions(plugin_manager, |action| !action.runs_here());
+    let continuous = declared_actions(plugin_manager, |action| action.continuous);
+    Ok(build_capture_bindings(
+        without(config, &elsewhere),
+        &continuous,
+    ))
 }
 
-fn continuous_actions(
+fn without(mut config: HotkeyConfig, actions: &Actions) -> HotkeyConfig {
+    config
+        .hotkeys
+        .retain(|binding| !actions.contains(&(binding.plugin_uid.clone(), binding.action.clone())));
+    config
+}
+
+fn declared_actions(
     plugin_manager: &qol_sync::Mutex<crate::plugins::PluginManager>,
-) -> ContinuousActions {
+    wanted: impl Fn(&crate::plugins::manifest::ActionDeclaration) -> bool,
+) -> Actions {
     plugin_manager
         .lock()
         .plugins()
@@ -276,8 +288,9 @@ fn continuous_actions(
                 .manifest
                 .actions
                 .iter()
-                .filter(|(_, action)| action.continuous)
+                .filter(|(_, action)| wanted(action))
                 .map(move |(action_id, _)| (uid.clone(), action_id.clone()))
+                .collect::<Vec<_>>()
         })
         .collect()
 }

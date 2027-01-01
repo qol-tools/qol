@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use qol_host_fixes::{findings_payload, HostFixes};
 use qol_plugin_daemon::notification::send_failure;
-use qol_runtime::could_not;
 use qol_runtime::protocol::DaemonRequest;
+use qol_runtime::{could_not, NotHere};
 use qol_sync::RwLock;
 
 use crate::bluetooth::{
@@ -21,7 +21,7 @@ use crate::config::ReconnectConfig;
 use crate::hostfix::{problems_payload, BluetoothHostFixes};
 
 pub(super) trait PairedStack {
-    const TRUST_REFUSAL: &'static str;
+    const TRUST_REFUSAL: NotHere;
     const RETRY_SPACING: Duration;
 
     fn paired_devices() -> Vec<DeviceInfo>;
@@ -559,12 +559,15 @@ mod tests {
     use super::*;
     use crate::bluetooth::Pairing;
 
-    const REFUSAL: &str = "this stack pairs and trusts in one step";
+    const REFUSAL: NotHere = NotHere::new(
+        &["trust_device", "untrust_device"],
+        "this stack pairs and trusts in one step",
+    );
 
     struct Fake;
 
     impl PairedStack for Fake {
-        const TRUST_REFUSAL: &'static str = REFUSAL;
+        const TRUST_REFUSAL: NotHere = REFUSAL;
         const RETRY_SPACING: Duration = Duration::ZERO;
 
         fn paired_devices() -> Vec<DeviceInfo> {
@@ -682,7 +685,7 @@ mod tests {
         ];
         for (action, id) in cases {
             match dispatch_request::<Fake>(action, &request(id), || test_config(&[])) {
-                DaemonReply::Error(message) => assert_eq!(message, REFUSAL, "{id}"),
+                DaemonReply::Error(message) => assert_eq!(message, REFUSAL.reason(), "{id}"),
                 _ => panic!("{id} must be refused"),
             }
         }
@@ -723,7 +726,7 @@ mod tests {
     struct Recording;
 
     impl PairedStack for Recording {
-        const TRUST_REFUSAL: &'static str = REFUSAL;
+        const TRUST_REFUSAL: NotHere = REFUSAL;
         const RETRY_SPACING: Duration = Duration::ZERO;
 
         fn paired_devices() -> Vec<DeviceInfo> {

@@ -15,6 +15,7 @@ device_kind = "mouse"
 label = "Scrolling"
 description = "Which way the page moves."
 device_kind = "mouse"
+platforms = ["linux", "macos"]
 
 [section.mouse_buttons]
 label = "Buttons"
@@ -98,6 +99,7 @@ active_action = "mouse_natural_scroll_off"
 active_query = "mouse"
 active_value_from = "natural_scroll"
 variant = "toggle"
+platforms = ["linux", "macos"]
 
 [field.swap_buttons]
 type = "action"
@@ -110,6 +112,7 @@ active_action = "swap_buttons_off"
 active_query = "mouse"
 active_value_from = "swap_buttons"
 variant = "toggle"
+platforms = ["linux", "windows"]
 
 [field.double_click]
 type = "number"
@@ -235,6 +238,7 @@ active_action = "touchpad_off"
 active_query = "touchpad"
 active_value_from = "enabled"
 variant = "toggle"
+platforms = ["linux", "windows"]
 
 [field.touchpad_speed]
 type = "number"

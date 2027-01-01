@@ -5,7 +5,7 @@ pub use destroy_watch::destroyed_windows;
 use super::CloseOutcome;
 use qol_windowing::platform::macos::ax::{self, AxElement};
 use qol_windowing::platform::macos::cg::{self, WindowInfo};
-use qol_windowing::{WindowId, WindowOps, WindowRect};
+use qol_windowing::{WindowId, WindowOps};
 
 pub struct Platform;
 
@@ -15,14 +15,6 @@ impl WindowOps for Platform {
             .into_iter()
             .map(|window| WindowId::from_u32(window.id))
             .collect())
-    }
-
-    fn window_geometry(&self, _window_id: &WindowId) -> Result<Option<WindowRect>, String> {
-        Err("alt-tab: window geometry is not implemented on macOS".to_string())
-    }
-
-    fn move_resize(&self, _window_id: &WindowId, _rect: WindowRect) -> Result<(), String> {
-        Err("alt-tab: window move/resize is not implemented on macOS".to_string())
     }
 
     fn focus_window(&self, window_id: &WindowId) -> Result<bool, String> {

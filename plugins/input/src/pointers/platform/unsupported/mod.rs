@@ -1,6 +1,22 @@
-use anyhow::{bail, Result};
+use anyhow::Result;
+use qol_runtime::NotHere;
 
 use crate::pointers::{Device, Dot, Inventory, Mouse};
+
+const NO_OWN_CURSORS: NotHere = NotHere::new(
+    &[
+        "toggle_cursors",
+        "cursors_on",
+        "cursors_off",
+        "toggle_cursor_focus",
+        "cursor_focus_on",
+        "cursor_focus_off",
+        "main_mouse",
+        "cursor_dot_color",
+        "cursor_dot_size",
+    ],
+    "only Linux can show a cursor for each mouse in qol yet",
+);
 
 pub(crate) enum Remote {}
 
@@ -15,10 +31,7 @@ impl Remote {
 }
 
 fn unavailable<T>() -> Result<T> {
-    bail!(
-        "Not available on {} yet.",
-        qol_platform::os::current_label()
-    )
+    Err(NO_OWN_CURSORS.into())
 }
 
 pub(crate) fn supported() -> bool {

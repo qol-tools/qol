@@ -1,10 +1,13 @@
-use anyhow::{anyhow, Result};
+use anyhow::Result;
+use qol_runtime::NotHere;
+
+const NO_RECLAIM: NotHere = NotHere::new(
+    &["reclaim_device"],
+    "macOS has no way to reclaim Bluetooth audio in qol yet",
+);
 
 pub const RECLAIM_SUPPORTED: bool = false;
 
 pub fn reclaim_output(_address: &str) -> Result<()> {
-    Err(anyhow!(
-        "{}: audio reclaim is not implemented on macOS",
-        crate::PLUGIN_ID
-    ))
+    Err(NO_RECLAIM.into())
 }

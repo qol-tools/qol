@@ -17,6 +17,7 @@ verb = "apply"
 thing = "relevant controller fixes"
 picture = "controller:fix"
 args = ["apply_fixes"]
+platforms = ["linux"]
 
 [action.reclaim_controller]
 label = "Fix stuck controller"
@@ -24,6 +25,7 @@ verb = "fix"
 thing = "stuck controller"
 picture = "controller:reclaim"
 args = ["reclaim"]
+platforms = ["linux"]
 
 [action.settings]
 label = "Settings"

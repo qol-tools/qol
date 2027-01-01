@@ -663,3 +663,23 @@ fn hotkey_binding_keeps_hold_ms_through_a_json_round_trip() {
         assert_eq!(back.hold_ms, hold_ms);
     }
 }
+
+#[test]
+fn a_key_for_an_action_of_another_system_is_never_grabbed() {
+    let config = HotkeyConfig {
+        hotkeys: vec![
+            binding("uid-window-actions", "glide-left", "Ctrl+Alt+Left", true),
+            binding("uid-window-actions", "center", "Ctrl+Alt+C", true),
+        ],
+    };
+    let elsewhere = HashSet::from([(
+        PluginUid::new("uid-window-actions"),
+        "glide-left".to_string(),
+    )]);
+
+    let bindings =
+        super::build_capture_bindings(super::without(config, &elsewhere), &HashSet::new());
+
+    let actions: Vec<_> = bindings.iter().map(|one| one.action.as_str()).collect();
+    assert_eq!(actions, ["center"]);
+}

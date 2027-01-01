@@ -157,7 +157,7 @@ impl PluginManifest {
         };
         self.actions
             .iter()
-            .filter(|(_, action)| action.kind.is_executable())
+            .filter(|(_, action)| action.kind.is_executable() && action.runs_here())
             .map(|(id, action)| DeclaredAction {
                 id: id.clone(),
                 label: action_name(&self.actions, id).unwrap_or_else(|| action.label.clone()),
@@ -249,6 +249,22 @@ pub struct ActionDeclaration {
     pub switch: Option<SwitchDeclaration>,
     #[serde(default)]
     pub peer: Option<qol_config::contract::PeerExposure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platforms: Option<Vec<String>>,
+}
+
+impl ActionDeclaration {
+    pub fn runs_here(&self) -> bool {
+        super::supports_current_platform(&self.platforms)
+    }
+
+    pub(super) fn systems_fault(&self) -> Option<String> {
+        qol_config::platform::platforms_fault(self.platforms.as_deref())
+    }
+
+    pub(super) fn shares_systems_with(&self, other: &Self) -> bool {
+        qol_config::platform::same_platforms(&self.platforms, &other.platforms)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]

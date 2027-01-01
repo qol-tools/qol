@@ -310,14 +310,13 @@ mod tests {
                 "qol-runtime.toml query `{name}` has no daemon branch"
             );
         }
-        let mapped = manifest.executable_action_ids();
         for name in runtime.actions.keys() {
             assert!(
                 classify(name).is_some(),
                 "qol-runtime.toml action `{name}` has no daemon branch"
             );
             assert!(
-                mapped.iter().any(|id| id == name),
+                manifest.actions.contains_key(name),
                 "qol-runtime.toml action `{name}` has no plugin.toml action, so the tray refuses it"
             );
         }

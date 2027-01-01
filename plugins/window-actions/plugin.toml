@@ -97,6 +97,7 @@ picture = "window-glide:left"
 args = ["glide-left"]
 continuous = true
 while_held = true
+platforms = ["linux", "windows"]
 
 [action.glide-right]
 label = "Glide window right"
@@ -106,6 +107,7 @@ picture = "window-glide:right"
 args = ["glide-right"]
 continuous = true
 while_held = true
+platforms = ["linux", "windows"]
 
 [action.glide-up]
 label = "Glide window up"
@@ -115,6 +117,7 @@ picture = "window-glide:upward"
 args = ["glide-up"]
 continuous = true
 while_held = true
+platforms = ["linux", "windows"]
 
 [action.glide-down]
 label = "Glide window down"
@@ -124,6 +127,7 @@ picture = "window-glide:downward"
 args = ["glide-down"]
 continuous = true
 while_held = true
+platforms = ["linux", "windows"]
 
 [action.settings]
 label = "Settings"

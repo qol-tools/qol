@@ -32,13 +32,17 @@ pub trait WindowOps {
     ///
     /// `Ok(None)` means the window no longer exists; `Err` means this backend
     /// cannot report geometry for the id.
-    fn window_geometry(&self, window_id: &WindowId) -> Result<Option<WindowRect>, String>;
+    fn window_geometry(&self, _window_id: &WindowId) -> Result<Option<WindowRect>, String> {
+        Err("this backend does not read where a window is".to_string())
+    }
 
     /// Move and resize a window to the given frame.
     ///
     /// `Err` means the backend cannot move the window: unsupported, the
     /// window is gone, or the frame could not be applied.
-    fn move_resize(&self, window_id: &WindowId, rect: WindowRect) -> Result<(), String>;
+    fn move_resize(&self, _window_id: &WindowId, _rect: WindowRect) -> Result<(), String> {
+        Err("this backend does not move windows".to_string())
+    }
 
     /// Focus and raise a window. Returns `Ok(false)` when the window cannot
     /// be brought forward.

@@ -23,14 +23,17 @@ verb = "toggle"
 thing = "touchpad"
 picture = "touchpad"
 switch = { on = "touchpad_on", off = "touchpad_off", query = "touchpad", value = "enabled" }
+platforms = ["linux", "windows"]
 
 [action.touchpad_on]
 label = "Turn touchpad on"
 args = ["set", "touchpad", "on"]
+platforms = ["linux", "windows"]
 
 [action.touchpad_off]
 label = "Turn touchpad off"
 args = ["set", "touchpad", "off"]
+platforms = ["linux", "windows"]
 
 [action.set_pointer_speed]
 label = "Set pointer speed"
@@ -60,14 +63,17 @@ verb = "toggle"
 thing = "mouse button swap"
 picture = "swap-buttons"
 switch = { on = "swap_buttons_on", off = "swap_buttons_off", query = "mouse", value = "swap_buttons" }
+platforms = ["linux", "windows"]
 
 [action.swap_buttons_on]
 label = "Turn mouse button swap on"
 args = ["set", "swap-buttons", "on"]
+platforms = ["linux", "windows"]
 
 [action.swap_buttons_off]
 label = "Turn mouse button swap off"
 args = ["set", "swap-buttons", "off"]
+platforms = ["linux", "windows"]
 
 [action.set_double_click]
 label = "Set double-click time"
@@ -82,14 +88,17 @@ verb = "toggle"
 thing = "mouse natural scrolling"
 picture = "mouse-scroll"
 switch = { on = "mouse_natural_scroll_on", off = "mouse_natural_scroll_off", query = "mouse", value = "natural_scroll" }
+platforms = ["linux", "macos"]
 
 [action.mouse_natural_scroll_on]
 label = "Turn mouse natural scrolling on"
 args = ["set", "mouse-natural-scroll", "on"]
+platforms = ["linux", "macos"]
 
 [action.mouse_natural_scroll_off]
 label = "Turn mouse natural scrolling off"
 args = ["set", "mouse-natural-scroll", "off"]
+platforms = ["linux", "macos"]
 
 [action.toggle_tap_to_click]
 label = "Toggle tap to click"
@@ -148,14 +157,17 @@ verb = "toggle"
 thing = "cursor per mouse"
 picture = "mouse"
 switch = { on = "cursors_on", off = "cursors_off", query = "cursors", value = "on" }
+platforms = ["linux"]
 
 [action.cursors_on]
 label = "Turn cursor per mouse on"
 args = ["cursors", "on"]
+platforms = ["linux"]
 
 [action.cursors_off]
 label = "Turn cursor per mouse off"
 args = ["cursors", "off"]
+platforms = ["linux"]
 
 [action.toggle_cursor_focus]
 label = "Toggle typing at added cursor clicks"
@@ -163,14 +175,17 @@ verb = "toggle"
 thing = "typing at added cursor clicks"
 picture = "keyboard"
 switch = { on = "cursor_focus_on", off = "cursor_focus_off", query = "cursors", value = "focus" }
+platforms = ["linux"]
 
 [action.cursor_focus_on]
 label = "Turn typing at added cursor clicks on"
 args = ["cursor-focus", "on"]
+platforms = ["linux"]
 
 [action.cursor_focus_off]
 label = "Turn typing at added cursor clicks off"
 args = ["cursor-focus", "off"]
+platforms = ["linux"]
 
 [action.main_mouse]
 label = "Set main mouse"
@@ -178,6 +193,7 @@ verb = "set"
 thing = "main mouse"
 args = ["main-mouse"]
 hotkey = false
+platforms = ["linux"]
 
 [action.cursor_dot_color]
 label = "Set a mouse's dot color"
@@ -185,6 +201,7 @@ verb = "set"
 thing = "a mouse's dot color"
 args = ["cursor-dot-color"]
 hotkey = false
+platforms = ["linux"]
 
 [action.cursor_dot_size]
 label = "Set a mouse's dot size"
@@ -192,6 +209,7 @@ verb = "set"
 thing = "a mouse's dot size"
 args = ["cursor-dot-size"]
 hotkey = false
+platforms = ["linux"]
 
 [action.settings]
 label = "Settings"

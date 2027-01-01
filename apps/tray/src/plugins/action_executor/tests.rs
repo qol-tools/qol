@@ -79,6 +79,7 @@ fn make_catalog_plugin(
             hotkey: true,
             switch: None,
             peer: None,
+            platforms: None,
         },
     );
     plugin

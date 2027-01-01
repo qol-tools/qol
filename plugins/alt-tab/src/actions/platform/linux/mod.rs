@@ -1,6 +1,6 @@
 use qol_windowing::platform::linux::change_state::ChangeState;
 use qol_windowing::platform::linux::server_time;
-use qol_windowing::{WindowId, WindowOps, WindowRect};
+use qol_windowing::{WindowId, WindowOps};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
@@ -13,14 +13,6 @@ impl WindowOps for Platform {
             .into_iter()
             .map(|window| WindowId::from_u32(window.id))
             .collect())
-    }
-
-    fn window_geometry(&self, _window_id: &WindowId) -> Result<Option<WindowRect>, String> {
-        Err("alt-tab: window geometry is not implemented on Linux".to_string())
-    }
-
-    fn move_resize(&self, _window_id: &WindowId, _rect: WindowRect) -> Result<(), String> {
-        Err("alt-tab: window move/resize is not implemented on Linux".to_string())
     }
 
     fn focus_window(&self, window_id: &WindowId) -> Result<bool, String> {

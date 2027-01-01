@@ -6,6 +6,7 @@ use qol_headless::DoctorCheckResult;
 use qol_platform::native::wide::from_wide;
 use qol_plugin_daemon::notification::send_failure;
 use qol_runtime::protocol::DaemonRequest;
+use qol_runtime::NotHere;
 use windows::core::{Owned, GUID, HRESULT, PCWSTR};
 use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
 use windows::Win32::Devices::Bluetooth::{
@@ -48,8 +49,10 @@ pub const CAPABILITIES: BackendCapabilities = BackendCapabilities {
     pairs_low_energy: false,
 };
 
-const TRUST_UNSUPPORTED: &str =
-    "Windows pairs and trusts in one step, so there is no separate trust to change";
+const TRUST_UNSUPPORTED: NotHere = NotHere::new(
+    &["trust_device", "untrust_device"],
+    "Windows pairs and trusts in one step, so there is no separate trust to change",
+);
 const SEARCH_TIMEOUT_MULTIPLIER: u8 = 8;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const POWER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -60,7 +63,7 @@ const HID_SERVICE: GUID = GUID::from_u128(0x00001124_0000_1000_8000_00805f9b34fb
 struct WindowsStack;
 
 impl PairedStack for WindowsStack {
-    const TRUST_REFUSAL: &'static str = TRUST_UNSUPPORTED;
+    const TRUST_REFUSAL: NotHere = TRUST_UNSUPPORTED;
     const RETRY_SPACING: Duration = RETRY_SPACING;
 
     fn paired_devices() -> Vec<DeviceInfo> {

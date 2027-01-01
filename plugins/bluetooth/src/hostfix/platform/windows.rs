@@ -1,4 +1,10 @@
 use anyhow::{bail, Result};
+use qol_runtime::NotHere;
+
+const NO_HOST_FIX: NotHere = NotHere::new(
+    &["apply_host_fix"],
+    "Windows has no Bluetooth fixes in qol yet",
+);
 
 pub(crate) fn service_journal() -> Option<String> {
     None
@@ -13,15 +19,15 @@ pub(crate) fn process_running(_process: &str) -> bool {
 }
 
 pub(crate) fn stop_process(_process: &str) -> Result<()> {
-    bail!("Bluetooth host fixes have no Windows backend yet")
+    bail!(NO_HOST_FIX)
 }
 
 pub(crate) fn start_process(_process: &str) -> Result<()> {
-    bail!("Bluetooth host fixes have no Windows backend yet")
+    bail!(NO_HOST_FIX)
 }
 
 pub(crate) fn restart_service() -> Result<()> {
-    bail!("Bluetooth host fixes have no Windows backend yet")
+    bail!(NO_HOST_FIX)
 }
 
 pub(crate) fn read_autostart() -> Result<Option<String>> {
@@ -29,11 +35,11 @@ pub(crate) fn read_autostart() -> Result<Option<String>> {
 }
 
 pub(crate) fn write_autostart(_content: &str) -> Result<()> {
-    bail!("Bluetooth host fixes have no Windows autostart backend")
+    bail!(NO_HOST_FIX)
 }
 
 pub(crate) fn remove_autostart() -> Result<()> {
-    bail!("Bluetooth host fixes have no Windows autostart backend")
+    bail!(NO_HOST_FIX)
 }
 
 pub(crate) fn supports_autostart() -> bool {

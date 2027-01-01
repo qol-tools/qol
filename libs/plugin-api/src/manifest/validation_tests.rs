@@ -869,6 +869,7 @@ mod shortcut_rules {
                     hotkey: true,
                     switch: None,
                     peer: None,
+                    platforms: None,
                 },
             )]
             .into_iter()

@@ -132,6 +132,9 @@ impl OperationCatalog {
             for (name, spec) in &runtime.actions {
                 let declaration = manifest.actions.get(name.as_str());
                 ensure_runtime_action_is_dispatchable(plugin_id, name, declaration)?;
+                if declaration.is_some_and(|declaration| !declaration.runs_here()) {
+                    continue;
+                }
                 let activation = manifest
                     .executable_actions()
                     .into_iter()

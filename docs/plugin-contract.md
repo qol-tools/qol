@@ -118,7 +118,13 @@ Sections:
   `settings` actions; omit it to use `[id]`. `toggle-config` entries require
   `config_key` and are not executable/hotkey-bindable. `hotkey = false` keeps an
   action out of the hotkey list; every action that takes input needs it, since a
-  key press carries none. Every `run` action a key can run is also listed in the
+  key press carries none. `platforms = ["linux", "windows"]` names the systems an
+  action runs on; left out, it runs wherever the plugin does. On any other system
+  the action is offered nowhere: not in the hotkey list, the launcher, the tray's
+  tools or to a linked computer, and a saved key for it stays saved but is not
+  grabbed. A switch and its two sides name the same systems. The code that has no
+  such action returns a `qol_runtime::NotHere` constant that names the actions
+  and the reason, and `qac lint` refuses a manifest that still offers them there. Every `run` action a key can run is also listed in the
   launcher under its `label` and the plugin's name, with no entry of its own to
   write. `continuous = true` marks one step up or down, such as "Turn volume up":
   the tray runs the action once per press and again for as long as the key stays
