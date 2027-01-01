@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use qol_process::{run_owned_with_output_timeout, BoundedCommandOutput};
 use qol_terminal_sessions::cli::CliLaunchProgram;
@@ -15,8 +15,6 @@ const AGENTS: &str = "agents.slice";
 const NO_QUOTA: &str = "infinity";
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
 const ANSWER_LIMIT: usize = 4096;
-const JOIN_WAIT: Duration = Duration::from_secs(2);
-const JOIN_POLL: Duration = Duration::from_millis(20);
 const SLICE: &str = "qol-switchboard.slice";
 const OWN_QUOTA: &str = "CPUQuota=100%";
 const SEND_BACK_EVERY: Duration = Duration::from_millis(250);
@@ -105,17 +103,15 @@ fn scope_args() -> Vec<String> {
 
 fn join_the_agents(from: &Path, groups: &Path) -> Option<PathBuf> {
     let pid = std::process::id();
-    let asked = answer("busctl", &join_args(pid)).is_some();
-    let deadline = Instant::now() + JOIN_WAIT;
-    while asked && Instant::now() < deadline {
-        let joined = group_of("self").filter(|group| is_limited(group, groups));
-        if joined.is_some() {
-            return joined;
-        }
-        std::thread::sleep(JOIN_POLL);
+    let wait_for_join = ["--user", "start", &join_scope(pid)].map(str::to_owned);
+    let joined = answer("busctl", &join_args(pid))
+        .and_then(|_| answer("systemctl", &wait_for_join))
+        .and_then(|_| group_of("self"))
+        .filter(|group| is_limited(group, groups));
+    if joined.is_none() {
+        go_back(from, pid);
     }
-    go_back(from, pid);
-    None
+    joined
 }
 
 fn go_back(from: &Path, pid: u32) {
@@ -153,8 +149,12 @@ fn is_quota(shown: &[u8]) -> bool {
     !quota.is_empty() && quota != NO_QUOTA
 }
 
+fn join_scope(pid: u32) -> String {
+    format!("qol-switchboard-launch-{pid}.scope")
+}
+
 fn join_args(pid: u32) -> Vec<String> {
-    let scope = format!("qol-switchboard-launch-{pid}.scope");
+    let scope = join_scope(pid);
     let pid = pid.to_string();
     [
         "--user",
