@@ -41,6 +41,7 @@ const UNCONTROLLED_REASON: &str = "a foreign warm calibration forbids the night 
 const REASSERT_FAILED_REASON: &str = "the gamma re-assert did not verify";
 const FOREIGN_WRITER_REASON: &str = "a foreign writer keeps changing the gamma table";
 const DETECT_FOREIGN_OWNER_REASON: &str = "detect mode leaves the foreign warm table alone";
+const NOT_READY: &str = "monitor daemon state is not ready";
 const FLOOR_NOTICE: &str = "As dim as this display allows";
 
 const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
@@ -60,9 +61,6 @@ fn live_state() -> Option<&'static Arc<Mutex<Runtime<dyn MonitorControl>>>> {
 
 #[derive(Debug, Clone)]
 pub enum Command {
-    Brightness {
-        steps: i8,
-    },
     SetBrightness {
         display: String,
         value: u8,
@@ -159,8 +157,8 @@ pub fn parse_request(request: &DaemonRequest) -> ReadResult<Command> {
         "displays" | "status" | "night_mode" | "layout" | "modes" => {
             return live_query(request.action.as_str())
         }
-        "brightness-up" => return ReadResult::Command(Command::Brightness { steps: 1 }),
-        "brightness-down" => return ReadResult::Command(Command::Brightness { steps: -1 }),
+        "brightness-up" => return live_step(1),
+        "brightness-down" => return live_step(-1),
         _ => {}
     }
     ReadResult::Fallback
@@ -271,9 +269,25 @@ fn parse_arrange_input(
 
 fn live_query(name: &str) -> ReadResult<Command> {
     let Some(live) = live_state() else {
-        return ReadResult::Error("monitor daemon state is not ready".into());
+        return ReadResult::Error(NOT_READY.into());
     };
     live_query_from(live, name)
+}
+
+fn live_step(direction: i8) -> ReadResult<Command> {
+    let Some(live) = live_state() else {
+        return ReadResult::Error(NOT_READY.into());
+    };
+    live_step_from(live, direction)
+}
+
+fn live_step_from(live: &Mutex<Runtime<dyn MonitorControl>>, direction: i8) -> ReadResult<Command> {
+    let mut runtime = live.lock();
+    if runtime.ended {
+        return ReadResult::Error("monitor daemon is stopping".into());
+    }
+    runtime.step(direction);
+    ReadResult::Handled
 }
 
 fn live_query_from(
@@ -532,8 +546,8 @@ pub(crate) fn status_payload(
     })
 }
 
-pub fn step_value(current: u8, steps: i8) -> Option<u8> {
-    let stepped = i16::from(current) + i16::from(steps) * i16::from(BRIGHTNESS_STEP);
+pub fn step_value(current: u8, direction: i8) -> Option<u8> {
+    let stepped = i16::from(current) + i16::from(direction) * i16::from(BRIGHTNESS_STEP);
     let next = stepped.clamp(i16::from(BRIGHTNESS_MIN), i16::from(BRIGHTNESS_MAX)) as u8;
     (next != current).then_some(next)
 }
@@ -640,6 +654,7 @@ fn refused_display_row(row: &serde_json::Value) -> bool {
 
 pub(crate) struct Runtime<C: DisplayControl + ?Sized> {
     session: Session<C>,
+    ended: bool,
     notify: Notify,
     banner: Banner,
     config: Arc<Mutex<DeviceConfig>>,
@@ -687,6 +702,7 @@ impl<C: DisplayControl + GammaStateControl + ?Sized> Runtime<C> {
         };
         Self {
             session: Session::new(control, store, lut),
+            ended: false,
             notify,
             banner,
             config: Arc::new(Mutex::new(DeviceConfig::default())),
@@ -1861,11 +1877,13 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
     }
 
     pub fn handle(&mut self, command: Command) -> bool {
+        let goes_on = self.carry_out(command);
+        self.ended = !goes_on;
+        goes_on
+    }
+
+    fn carry_out(&mut self, command: Command) -> bool {
         match command {
-            Command::Brightness { steps } => {
-                self.step(steps);
-                true
-            }
             Command::SetBrightness { display, value } => {
                 let applied = self.set_brightness(&display, value);
                 if applied.is_empty() {
@@ -2075,14 +2093,14 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         applied
     }
 
-    fn step(&mut self, steps: i8) {
+    fn step(&mut self, direction: i8) {
         let handles = self.session.control().enumerate().unwrap_or_default();
         let sync = self.config().sync_brightness_levels;
         let shared_next = if sync {
             handles
                 .iter()
                 .find_map(|handle| self.cached_brightness(handle))
-                .map(|state| step_value(state.value, steps).unwrap_or(state.value))
+                .map(|state| step_value(state.value, direction).unwrap_or(state.value))
         } else {
             None
         };
@@ -2095,7 +2113,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
             let next = if sync {
                 shared_next
             } else {
-                step_value(current.value, steps)
+                step_value(current.value, direction)
             };
             let Some(next) = next else {
                 continue;
@@ -2123,7 +2141,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
             [(value, source)] => self.brightness_banner(*value, source.banner_label()),
             many if sync => self.brightness_banner(many[0].0, &displays),
             _ => {
-                let way = if steps > 0 { "up" } else { "down" };
+                let way = if direction > 0 { "up" } else { "down" };
                 (self.banner)(&format!("Brightness {way}"), &displays, Some(way));
             }
         }
@@ -2153,19 +2171,6 @@ fn receive_commands(
     }
 }
 
-fn queued_steps(first: i8, rx: &Receiver<Command>) -> (i8, Option<Command>) {
-    let mut total = first;
-    loop {
-        match rx.try_recv() {
-            Ok(Command::Brightness { steps }) if steps.signum() == first.signum() => {
-                total = total.saturating_add(steps);
-            }
-            Ok(other) => return (total, Some(other)),
-            Err(_) => return (total, None),
-        }
-    }
-}
-
 fn run_loop<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized>(
     runtime: &Mutex<Runtime<C>>,
     rx: &Receiver<Command>,
@@ -2186,19 +2191,7 @@ fn run_loop<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized>(
             }
             deadline = None;
         }
-        if let Command::Brightness { steps } = command {
-            let (steps, carried) = queued_steps(steps, rx);
-            if !runtime.handle(Command::Brightness { steps }) {
-                drain_all_queued(rx);
-                break;
-            }
-            if let Some(carried) = carried {
-                if !runtime.handle(carried) {
-                    drain_all_queued(rx);
-                    break;
-                }
-            }
-        } else if !runtime.handle(command) {
+        if !runtime.handle(command) {
             drain_all_queued(rx);
             break;
         }
@@ -2361,22 +2354,23 @@ mod tests {
     }
 
     #[test]
-    fn a_brightness_press_is_one_step_whatever_the_key_does() {
-        for (action, expected) in [("brightness-up", 1), ("brightness-down", -1)] {
-            for input in [
-                serde_json::Value::Null,
-                serde_json::json!({}),
-                serde_json::json!({ "phase": "start" }),
-                serde_json::json!({ "phase": "heartbeat" }),
-            ] {
-                assert!(
-                    matches!(
-                        parse_request(&request(action, input.clone())),
-                        ReadResult::Command(Command::Brightness { steps }) if steps == expected
-                    ),
-                    "{action} {input}"
-                );
-            }
+    fn a_brightness_press_is_written_before_it_is_answered() {
+        let (_dir, store) = runtime_store();
+        let control = Arc::new(FakeControl::new(
+            vec![handle("id-1", "card0-DP-1")],
+            60,
+            BrightnessSource::Ddc,
+        ));
+        let live = dyn_runtime(control.clone(), store);
+        for (direction, expected) in [(1, 65), (1, 70), (-1, 65)] {
+            assert!(matches!(
+                live_step_from(&live, direction),
+                ReadResult::Handled
+            ));
+            assert_eq!(
+                control.calls().last(),
+                Some(&("id-1".to_string(), expected))
+            );
         }
     }
 
@@ -2492,8 +2486,6 @@ mod tests {
         assert_eq!(step_value(2, -1), Some(0));
         assert_eq!(step_value(0, -1), None, "clamped at min is a no-op");
         assert_eq!(step_value(95, 1), Some(100));
-        assert_eq!(step_value(50, 3), Some(65));
-        assert_eq!(step_value(50, i8::MIN), Some(0));
     }
 
     struct FakeControl {
@@ -2921,6 +2913,21 @@ mod tests {
             |_preferred| Ok(()),
             || false,
         )
+    }
+
+    fn dyn_runtime(
+        control: Arc<FakeControl>,
+        store: SessionStore,
+    ) -> Mutex<Runtime<dyn MonitorControl>> {
+        Mutex::new(Runtime::new(
+            control,
+            store,
+            Arc::new(NoLutProvider),
+            |_title, _body| {},
+            None,
+            |_preferred| Ok(()),
+            || false,
+        ))
     }
 
     struct StaticLut(Option<GammaTable>);
@@ -5327,9 +5334,9 @@ mod tests {
             BrightnessSource::Ddc,
         ));
         let mut runtime = runtime_with(control.clone(), store);
-        runtime.handle(Command::Brightness { steps: 1 });
+        runtime.step(1);
         assert_eq!(control.calls(), vec![("id-1".to_string(), 100)]);
-        runtime.handle(Command::Brightness { steps: 1 });
+        runtime.step(1);
         assert_eq!(
             control.calls(),
             vec![("id-1".to_string(), 100)],
@@ -5350,7 +5357,7 @@ mod tests {
             BrightnessSource::Ddc,
         ));
         let (mut runtime, toasts) = runtime_with_toasts(control.clone(), store);
-        runtime.handle(Command::Brightness { steps: -1 });
+        runtime.step(-1);
         assert_eq!(
             control.calls(),
             vec![
@@ -5376,7 +5383,7 @@ mod tests {
         control.current.lock().unwrap().insert("id-2".into(), 70);
         let mut runtime = runtime_with(control.clone(), store);
         for expected in [55, 60] {
-            runtime.handle(Command::Brightness { steps: 1 });
+            runtime.step(1);
             assert_eq!(
                 control
                     .current
@@ -5404,7 +5411,7 @@ mod tests {
             sync_brightness_levels: false,
             ..DeviceConfig::default()
         });
-        runtime.handle(Command::Brightness { steps: 1 });
+        runtime.step(1);
         assert_eq!(
             control
                 .current
@@ -5509,7 +5516,7 @@ mod tests {
             display: "id-1".into(),
             value: 30,
         });
-        runtime.handle(Command::Brightness { steps: -1 });
+        runtime.step(-1);
         assert_eq!(
             control.calls(),
             vec![("id-1".to_string(), 50), ("id-1".to_string(), 50)]
@@ -6722,10 +6729,10 @@ mod tests {
             BrightnessSource::Ddc,
         ));
         let mut runtime = runtime_with(control.clone(), store);
-        runtime.handle(Command::Brightness { steps: 1 });
+        runtime.step(1);
         assert_eq!(control.calls(), vec![("id-1".to_string(), 65)]);
         let gets_after_first_step = control.gets.load(Ordering::SeqCst);
-        runtime.handle(Command::Brightness { steps: 1 });
+        runtime.step(1);
         assert_eq!(
             control.calls(),
             vec![("id-1".to_string(), 65), ("id-1".to_string(), 70),]
@@ -6779,6 +6786,17 @@ mod tests {
             panic!("status must answer with data");
         };
         assert_eq!(payload["state"], "ok");
+
+        for (action, expected) in [("brightness-up", 85), ("brightness-down", 80)] {
+            assert!(matches!(
+                parse_request(&request(action, serde_json::Value::Null)),
+                ReadResult::Handled
+            ));
+            assert_eq!(
+                control.calls().last(),
+                Some(&("id-1".to_string(), expected))
+            );
+        }
     }
 
     #[test]
@@ -6852,7 +6870,7 @@ mod tests {
             notify_on_change: false,
             ..DeviceConfig::default()
         });
-        runtime.handle(Command::Brightness { steps: 1 });
+        runtime.step(1);
         assert_eq!(
             control.calls(),
             vec![("id-1".to_string(), 65)],
@@ -6865,59 +6883,20 @@ mod tests {
     }
 
     #[test]
-    fn steps_that_queue_behind_a_slow_display_are_written_once() {
-        let cases: [(&[i8], &[u8]); 4] = [
-            (&[-1], &[55]),
-            (&[-1, -1, -1], &[45]),
-            (&[-1, -1, 1], &[50, 55]),
-            (&[1, -1, -1], &[65, 60, 55]),
-        ];
-        for (queued, expected) in cases {
-            let (_dir, store) = runtime_store();
-            let control = Arc::new(FakeControl::new(
-                vec![handle("id-1", "card0-DP-1")],
-                60,
-                BrightnessSource::Ddc,
-            ));
-            let runtime = Mutex::new(runtime_with(control.clone(), store));
-            let (tx, rx) = mpsc::channel();
-            for steps in queued {
-                tx.send(Command::Brightness { steps: *steps }).unwrap();
-            }
-            drop(tx);
-            run_loop(&runtime, &rx);
-            let written: Vec<u8> = control.calls().iter().map(|(_, value)| *value).collect();
-            assert_eq!(written, expected, "{queued:?}");
-        }
-    }
-
-    #[test]
-    fn a_kill_queued_behind_steps_still_runs_the_exit_restore() {
+    fn a_press_after_the_exit_restore_writes_nothing() {
         let (_dir, store) = runtime_store();
-        let display = handle("id-1", "card0-DP-1");
         let control = Arc::new(FakeControl::new(
-            vec![display.clone()],
+            vec![handle("id-1", "card0-DP-1")],
             100,
             BrightnessSource::Ddc,
         ));
-        let runtime = Mutex::new(runtime_with(control.clone(), store.clone()));
-        runtime.lock().session().mutate(&display, 60).unwrap();
-        control.calls.lock().unwrap().clear();
-        let (tx, rx) = mpsc::channel();
-        for command in [
-            Command::Brightness { steps: -1 },
-            Command::Brightness { steps: -1 },
-            Command::Kill,
-        ] {
-            tx.send(command).unwrap();
-        }
-        drop(tx);
-        run_loop(&runtime, &rx);
-        let snapshot = store.load_snapshot("id-1").unwrap().unwrap();
-        assert!(snapshot.clean, "the queued kill must run the exit restore");
+        let live = dyn_runtime(control.clone(), store);
+        live_step_from(&live, -1);
+        assert!(!live.lock().handle(Command::Kill));
+        assert!(matches!(live_step_from(&live, -1), ReadResult::Error(_)));
         assert_eq!(
             control.calls(),
-            vec![("id-1".to_string(), 50), ("id-1".to_string(), 100)],
+            vec![("id-1".to_string(), 95), ("id-1".to_string(), 100)],
         );
     }
 
