@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::super::helpers::{
-    extract_actions, infer_load_error, read_installed_plugin_dirs, read_manifest_without_validation,
+    infer_load_error, listed_actions, read_installed_plugin_dirs, read_manifest_without_validation,
 };
 use super::super::types::{AppState, InstalledPlugin, InstalledPluginsResponse, PluginAction};
 
@@ -130,7 +130,8 @@ fn loaded_plugin_info(
         has_config: plugin_paths::has_config(&plugin.path),
         available_version,
         update_available,
-        actions: extract_actions(&plugin.manifest),
+        actions: listed_actions(plugin.manifest.executable_actions()),
+        elsewhere: listed_actions(plugin.manifest.elsewhere_actions()),
         source: resolution.map(|r| source_label(&r.source)),
         resolved_from: resolution.map(|r| origin_label(r.resolved_from)),
         active_failure_reason: resolution
@@ -207,6 +208,7 @@ fn unloaded_plugin(
         available_version,
         update_available,
         actions,
+        elsewhere: Vec::new(),
         source: None,
         resolved_from: None,
         active_failure_reason: None,
@@ -259,6 +261,7 @@ fn unavailable_plugin(
         available_version,
         update_available,
         actions,
+        elsewhere: Vec::new(),
         source: None,
         resolved_from: None,
         active_failure_reason: Some(entry.active.reason.clone()),
@@ -295,7 +298,7 @@ fn unloaded_plugin_details(
         manifest.plugin.name.clone(),
         manifest.plugin.description.clone(),
         manifest.plugin.version.clone(),
-        extract_actions(manifest),
+        listed_actions(manifest.executable_actions()),
     )
 }
 

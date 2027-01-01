@@ -1129,10 +1129,10 @@ fn running_where(wanted: impl Fn(Os) -> bool) -> String {
 fn an_action_is_offered_only_where_it_runs() {
     let here = running_where(|os| Some(os) == Os::current());
     let elsewhere = running_where(|os| Some(os) != Os::current());
-    for (platforms, offered) in [
-        (String::new(), vec!["dark", "flip", "lit", "next"]),
-        (here, vec!["dark", "flip", "lit", "next"]),
-        (elsewhere, vec!["next"]),
+    for (platforms, offered, kept) in [
+        (String::new(), vec!["dark", "flip", "lit", "next"], vec![]),
+        (here, vec!["dark", "flip", "lit", "next"], vec![]),
+        (elsewhere, vec!["next"], vec!["lit", "dark", "flip"]),
     ] {
         let manifest = lamp(&platforms, &platforms, &platforms);
         manifest.validate().unwrap();
@@ -1142,7 +1142,12 @@ fn an_action_is_offered_only_where_it_runs() {
         ] {
             assert_eq!(ids.into_iter().collect::<Vec<_>>(), offered, "{platforms}");
         }
-        assert_eq!(manifest.actions.len(), 4, "the declaration stays readable");
+        let elsewhere: Vec<_> = manifest
+            .elsewhere_actions()
+            .into_iter()
+            .map(|action| action.id)
+            .collect();
+        assert_eq!(elsewhere, kept, "{platforms}");
     }
 }
 
