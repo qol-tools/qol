@@ -454,6 +454,7 @@ mod tests {
                 ("mouse_buttons", Some("mouse")),
                 ("mouse_cursors", Some("mouse")),
                 ("mouse_own_cursors", Some("mouse")),
+                ("mouse_cursor_clicks", Some("mouse")),
                 ("touchpad_pointer", Some("touchpad")),
                 ("touchpad_clicking", Some("touchpad")),
                 ("touchpad_scrolling", Some("touchpad")),
