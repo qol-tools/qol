@@ -180,7 +180,8 @@ fn an_action_no_key_runs_may_turn_one_of_many_things_on() {
 
 #[test]
 fn the_verb_says_what_a_held_key_does() {
-    let daemon = "[daemon]\nenabled = true\ncommand = \"qol-demo\"\nsocket = \"/tmp/qol-demo.sock\"\n";
+    let daemon =
+        "[daemon]\nenabled = true\ncommand = \"qol-demo\"\nsocket = \"/tmp/qol-demo.sock\"\n";
     let held = "continuous = true\nwhile_held = true";
     let cases = [
         ("open", "Open lamp", "", None),
