@@ -38,8 +38,8 @@ fn from_class(class: u32) -> Option<DeviceKind> {
 
 fn sound_class(minor: u32) -> DeviceKind {
     match minor {
-        0x01 => DeviceKind::Headset,
-        0x02 | 0x05 | 0x07 | 0x08 | 0x0a => DeviceKind::Speaker,
+        0x01 | 0x02 => DeviceKind::Headset,
+        0x05 | 0x07 | 0x08 | 0x0a => DeviceKind::Speaker,
         0x04 => DeviceKind::Microphone,
         0x06 => DeviceKind::Headphones,
         0x0c | 0x0d => DeviceKind::Camera,
@@ -112,11 +112,12 @@ mod tests {
             (Some(0x240418), None, &[], Some(DeviceKind::Headphones)),
             (Some(0x240414), None, &[], Some(DeviceKind::Speaker)),
             (
-                Some(0x240408),
+                Some(0x240414),
                 Some("audio-headset"),
                 &[],
                 Some(DeviceKind::Speaker),
             ),
+            (Some(0x240408), None, &[], Some(DeviceKind::Headset)),
             (Some(0x240428), None, &[], Some(DeviceKind::Speaker)),
             (
                 Some(0x240400),

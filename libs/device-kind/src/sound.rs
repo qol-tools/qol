@@ -17,28 +17,42 @@ pub fn input_picture(facts: SoundFacts<'_>) -> &'static str {
 }
 
 fn output(facts: SoundFacts<'_>) -> DeviceKind {
-    if let Some(kind) = worn_or_reported(facts) {
-        return kind;
+    if let Some(worn) = facts.port.and_then(worn_on) {
+        return worn;
     }
     if facts.screen {
         return DeviceKind::Screen;
     }
-    DeviceKind::Speaker
+    facts
+        .reported
+        .filter(|kind| {
+            matches!(
+                kind,
+                DeviceKind::Headphones
+                    | DeviceKind::Headset
+                    | DeviceKind::Phone
+                    | DeviceKind::Screen
+            )
+        })
+        .unwrap_or(DeviceKind::Speaker)
 }
 
 fn input(facts: SoundFacts<'_>) -> DeviceKind {
-    let kind = worn_or_reported(facts).unwrap_or(DeviceKind::Microphone);
-    if kind == DeviceKind::Microphone && facts.usb {
+    match facts.reported {
+        Some(DeviceKind::Headset | DeviceKind::Headphones) => return DeviceKind::Headset,
+        Some(kind @ (DeviceKind::Webcam | DeviceKind::Phone)) => return kind,
+        Some(_) | None => {}
+    }
+    if facts.port.and_then(worn_on) == Some(DeviceKind::Headset) {
+        return DeviceKind::Headset;
+    }
+    if facts.usb {
         return DeviceKind::UsbMicrophone;
     }
-    kind
+    DeviceKind::Microphone
 }
 
-fn worn_or_reported(facts: SoundFacts<'_>) -> Option<DeviceKind> {
-    facts.reported.or_else(|| facts.port.and_then(from_port))
-}
-
-fn from_port(port: &str) -> Option<DeviceKind> {
+fn worn_on(port: &str) -> Option<DeviceKind> {
     let port = port.to_ascii_lowercase();
     if port.contains("headset") {
         return Some(DeviceKind::Headset);
@@ -49,8 +63,8 @@ fn from_port(port: &str) -> Option<DeviceKind> {
 pub fn from_form_factor(form: &str) -> Option<DeviceKind> {
     Some(match form {
         "headphone" => DeviceKind::Headphones,
-        "headset" => DeviceKind::Headset,
-        "speaker" | "hands-free" | "portable" | "car" | "hifi" => DeviceKind::Speaker,
+        "headset" | "hands-free" => DeviceKind::Headset,
+        "speaker" | "portable" | "car" | "hifi" => DeviceKind::Speaker,
         "microphone" => DeviceKind::Microphone,
         "webcam" => DeviceKind::Webcam,
         "handset" => DeviceKind::Phone,
@@ -103,7 +117,7 @@ mod tests {
         };
         let cases = [
             (form("speaker"), "speaker"),
-            (form("hands-free"), "speaker"),
+            (form("hands-free"), "headset"),
             (form("headphone"), "headphones"),
             (form("headset"), "headset"),
             (form("tv"), "hdmi"),
@@ -112,6 +126,21 @@ mod tests {
             (port("analog-output-headphones"), "headphones"),
             (port("headset-output"), "headset"),
             (port("analog-output-speaker"), "speaker"),
+            (
+                SoundFacts {
+                    port: Some("analog-output-headphones"),
+                    ..form("speaker")
+                },
+                "headphones",
+            ),
+            (
+                SoundFacts {
+                    screen: true,
+                    ..form("speaker")
+                },
+                "hdmi",
+            ),
+            (form("microphone"), "speaker"),
             (
                 SoundFacts {
                     screen: true,
@@ -145,6 +174,24 @@ mod tests {
             (usb("headset"), "headset"),
             (usb("microphone"), "usb-mic"),
             (usb("internal"), "usb-mic"),
+            (usb("speaker"), "usb-mic"),
+            (usb("headphone"), "headset"),
+            (usb("hands-free"), "headset"),
+            (
+                SoundFacts {
+                    reported: from_form_factor("speaker"),
+                    port: Some("speaker-input"),
+                    ..SoundFacts::default()
+                },
+                "mic",
+            ),
+            (
+                SoundFacts {
+                    port: Some("analog-input-headphone-mic"),
+                    ..SoundFacts::default()
+                },
+                "mic",
+            ),
             (
                 SoundFacts {
                     port: Some("analog-input-headset-mic"),
