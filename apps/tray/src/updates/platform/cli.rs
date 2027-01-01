@@ -1,6 +1,7 @@
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use qol_process::BoundedCommandOutput;
@@ -14,7 +15,12 @@ const WORK_FOLDER_PREFIX: &str = "cli-update-";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const PROBE_OUTPUT_LIMIT: usize = 65536;
 
+static SETTLED_FOR_THIS_RUN: AtomicBool = AtomicBool::new(false);
+
 pub(crate) async fn update_installed_cli(version: &str) -> Result<bool> {
+    if SETTLED_FOR_THIS_RUN.load(Ordering::Relaxed) {
+        return Ok(false);
+    }
     let installed = installed_cli()?;
     let Some(built) = built_at(&installed) else {
         return Ok(false);
@@ -27,12 +33,14 @@ pub(crate) async fn update_installed_cli(version: &str) -> Result<bool> {
         return Ok(false);
     };
     if holds(&asset, &installed).await? {
+        SETTLED_FOR_THIS_RUN.store(true, Ordering::Relaxed);
         return Ok(false);
     }
     let released = workspace_build::committed_at(&release.revision)
         .await
         .context("the date of the release is unknown")?;
     if built >= released {
+        SETTLED_FOR_THIS_RUN.store(true, Ordering::Relaxed);
         return Ok(false);
     }
 
@@ -46,6 +54,7 @@ pub(crate) async fn update_installed_cli(version: &str) -> Result<bool> {
     HostAsset::PluginIndex(asset)
         .download(&download, |_| {})
         .await?;
+    SETTLED_FOR_THIS_RUN.store(true, Ordering::Relaxed);
     tokio::task::spawn_blocking(move || active::install_cli(&download, &installed, released))
         .await
         .context("the installation stopped")??;
