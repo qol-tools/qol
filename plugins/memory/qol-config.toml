@@ -13,17 +13,18 @@ description = "Match reworded questions. Needs Ollama and qwen3:8b."
 section = "answers"
 default = false
 
+[section.model_server]
+label = "Model server"
+description = "Which server runs the model that matches reworded questions."
+page = "verify_answers"
+
 [field.verifier_endpoint]
 type = "string"
 label = "Model server address"
 description = "Leave empty to let qol start Ollama when needed."
-section = "answers"
+section = "model_server"
 placeholder = "http://127.0.0.1:11434"
 default = ""
-
-[field.verifier_endpoint.show_when]
-field = "verify_answers"
-equals = true
 
 [section.storage]
 label = "Storage"

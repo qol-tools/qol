@@ -409,7 +409,7 @@ Two rules hold every contract in this repository (`libs/config/tests/contract_ca
 - A first page shows at most 8 rows at once, on every system and for every combination of `show_when` values.
   A `[devices]` page is counted per device kind.
   Rows that only show while something needs the user (a `status` with `hide_values`, a `list` with `hide_when_empty`), `detached` fields, `item_card` fields and `dev_only` sections do not count.
-- A switch that hides two or more rows through `show_when` with `equals = true` opens them as a toggle page instead.
+- A switch opens every option that depends on it as its page: no field shows or hides through a `show_when` whose `equals` is `true` or `false`, whether the switch is a toggle page or a `page` field with runtime actions.
 
 ```toml
 schema_version = 1

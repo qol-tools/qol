@@ -27,15 +27,11 @@ sticky = "sticky"
 [field.open_behavior]
 type = "select"
 label = "Open behavior"
-description = "Pick whether opening moves to the next window. Applies when Reset selection on open is on."
-section = "behavior"
+description = "Pick whether opening moves to the next window while the reset is on."
+section = "selection_reset"
 default = "cycle_once"
 card_description = "What opening the switcher does."
 options = ["cycle_once", "show_only"]
-
-[field.open_behavior.show_when]
-field = "reset_selection_on_open"
-equals = true
 
 [field.open_behavior.option_labels]
 cycle_once = "Cycle once"
@@ -51,6 +47,11 @@ label = "Reset selection on open"
 description = "Start from the top of the list each time it opens."
 section = "behavior"
 default = true
+
+[section.selection_reset]
+label = "After the reset"
+description = "Which window is selected once the list is back at the top."
+page = "reset_selection_on_open"
 
 [section.windows]
 label = "Windows"

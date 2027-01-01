@@ -82,7 +82,13 @@ fn handle_request(runtime: &mut SessionManager, request: &DaemonRequest) -> Read
 
 fn session_status(runtime: &mut SessionManager) -> Result<serde_json::Value> {
     let mut status = to_value(runtime.status()?)?;
-    status["enabled"] = crate::config::load().activation.enabled.into();
+    let enabled = crate::config::load().activation.enabled;
+    status["shown"] = if enabled {
+        status["state"].clone()
+    } else {
+        "off".into()
+    };
+    status["enabled"] = enabled.into();
     Ok(status)
 }
 

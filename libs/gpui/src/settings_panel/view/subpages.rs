@@ -296,15 +296,17 @@ impl SettingsPanelView {
         } else {
             None
         };
+        let state = self.query_state_of(row);
+        let absent = state == RowQueryState::Absent;
         let text = match status {
             Some(status) if status.error.is_some() => "unavailable".to_string(),
             Some(status) => status
                 .label
                 .clone()
                 .unwrap_or_else(|| "\u{2013}".to_string()),
+            None if absent => "unavailable".to_string(),
             None => String::new(),
         };
-        let state = self.query_state_of(row);
         let description = row_description(row, &state, &self.applied_query_payloads);
         let loading = matches!(state, RowQueryState::Loading);
         let tone = status
@@ -331,7 +333,7 @@ impl SettingsPanelView {
                 ground,
                 self.kit,
             ));
-        } else if let Some(switch) = switch {
+        } else if let Some(switch) = switch.filter(|_| !absent) {
             let on = switch.active && switch.error.is_none();
             if switch.pending {
                 line = line.child(settings_action_spinner(

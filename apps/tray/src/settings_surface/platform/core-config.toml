@@ -78,16 +78,19 @@ description = "Your qol settings stay applied after qol stops."
 section = "host"
 default = false
 
+[section.kept_settings]
+label = "Kept settings"
+description = "What stays in force on this computer without qol."
+page = "residency"
+platforms = ["linux"]
+
 [field.hold_driver_updates]
 type = "boolean"
 label = "Hold NVIDIA driver updates"
 description = "Keeps the installed driver, so security fixes wait too. Asks for your password once per PC."
-section = "host"
+section = "kept_settings"
 platforms = ["linux"]
 default = true
-[field.hold_driver_updates.show_when]
-field = "residency"
-equals = true
 
 [section.testing]
 label = "Testing"

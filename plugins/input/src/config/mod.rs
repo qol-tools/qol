@@ -8,7 +8,7 @@ use crate::PLUGIN_ID;
 
 const CONFIG_CONTRACT: &str = qol_config::plugin_config_contract!();
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Config {
     pub cursor_per_mouse: bool,
     pub cursor_clicks_focus: bool,

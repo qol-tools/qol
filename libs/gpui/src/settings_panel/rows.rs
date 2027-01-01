@@ -1636,6 +1636,13 @@ pub(super) fn row_value_source(control: &RowControl) -> Option<(&str, Option<&st
             active_value_from,
             ..
         } => Some((query.as_str(), active_value_from.as_deref())),
+        RowControl::Subpage {
+            switch: Some(switch),
+            ..
+        } => Some((
+            switch.active_query.as_str(),
+            switch.active_value_from.as_deref(),
+        )),
         _ => None,
     }
 }

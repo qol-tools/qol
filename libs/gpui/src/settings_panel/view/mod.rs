@@ -7356,6 +7356,55 @@ active_value_from = "tap_to_click"
         );
     }
 
+    #[test]
+    fn a_page_switch_whose_value_answers_null_is_absent_and_says_why() {
+        let spec = qol_config::contract::parse_spec_str(
+            r#"
+schema_version = 1
+
+[section.main]
+label = "Cursors"
+
+[section.options]
+label = "Options"
+page = "cursors"
+
+[field.cursors]
+type = "page"
+section = "main"
+action = "cursors_on"
+active_action = "cursors_off"
+active_query = "cursors"
+active_value_from = "on"
+
+[field.size]
+type = "number"
+default = 12
+section = "options"
+"#,
+        )
+        .unwrap();
+        let resolved =
+            qol_config::normalized::resolve_config(&spec, &serde_json::json!({})).unwrap();
+        let rows = rows_from_resolved(&resolved, 0);
+        let row = rows.iter().find(|row| row.id == "cursors").unwrap();
+        for (on, expected, reason) in [
+            (
+                serde_json::json!(null),
+                RowQueryState::Absent,
+                Some("Needs X11."),
+            ),
+            (serde_json::json!(false), RowQueryState::Ready, None),
+        ] {
+            let answer = serde_json::json!({ "on": on, "unavailable": { "on": "Needs X11." } });
+            let applied = AppliedQueryPayloads::seeded(0, vec![("cursors".into(), Ok(answer))]);
+            let state = absent_when_null(RowQueryState::Ready, row, &applied);
+            assert_eq!(state, expected);
+            let description = row_description(row, &state, &applied).map(|text| text.to_string());
+            assert_eq!(description.as_deref(), reason);
+        }
+    }
+
     /// back null go unavailable, and they come back once the value does.
     #[test]
     fn a_row_whose_value_answers_null_is_absent_and_refuses_its_action() {

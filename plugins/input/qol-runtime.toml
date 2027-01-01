@@ -17,11 +17,11 @@ description = "How many milliseconds a held key waits before it repeats, and how
 poll_interval_ms = 2000
 
 [query.cursors]
-description = "Whether each mouse moves its own cursor, and whether a click with an added cursor takes the keyboard; null where it cannot be changed now, with the reason in unavailable"
+description = "Whether each mouse moves its own cursor, and whether a click with an added cursor takes the keyboard; null where this desktop cannot do it, with the reason in unavailable"
 poll_interval_ms = 2000
 
 [query.cursor_mice]
-description = "The mice while each one has its own cursor, with the cursor each one moves, the color and size of its dot and whether it can take the main cursor; empty while they share one"
+description = "The mice that have moved since Input started, with the cursor each one moves or gets once each has its own, the color and size of its dot and whether it can take the main cursor"
 poll_interval_ms = 2000
 
 [action.cursors_on]
