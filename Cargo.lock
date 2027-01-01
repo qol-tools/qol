@@ -6382,7 +6382,7 @@ dependencies = [
 
 [[package]]
 name = "qol-alt-tab"
-version = "0.155.1"
+version = "0.156.0"
 dependencies = [
  "block2",
  "core-foundation 0.10.0",
@@ -6493,7 +6493,7 @@ dependencies = [
 
 [[package]]
 name = "qol-bluetooth"
-version = "0.104.1"
+version = "0.105.0"
 dependencies = [
  "anyhow",
  "bluer",
@@ -6567,7 +6567,7 @@ dependencies = [
 
 [[package]]
 name = "qol-cli-sessions"
-version = "0.214.1"
+version = "0.215.0"
 dependencies = [
  "anyhow",
  "gpui",
@@ -6599,7 +6599,7 @@ dependencies = [
 
 [[package]]
 name = "qol-clipboard"
-version = "0.39.0"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -6680,7 +6680,7 @@ dependencies = [
 
 [[package]]
 name = "qol-controllers"
-version = "0.93.0"
+version = "0.94.0"
 dependencies = [
  "anyhow",
  "evdev",
@@ -6811,7 +6811,7 @@ dependencies = [
 
 [[package]]
 name = "qol-explorer"
-version = "0.59.1"
+version = "0.60.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7019,7 +7019,7 @@ dependencies = [
 
 [[package]]
 name = "qol-image-viewer"
-version = "0.13.1"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -7043,7 +7043,7 @@ dependencies = [
 
 [[package]]
 name = "qol-input"
-version = "0.43.1"
+version = "0.44.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -7076,7 +7076,7 @@ dependencies = [
 
 [[package]]
 name = "qol-keyremap"
-version = "1.105.0"
+version = "1.106.0"
 dependencies = [
  "anyhow",
  "core-foundation 0.10.0",
@@ -7107,7 +7107,7 @@ dependencies = [
 
 [[package]]
 name = "qol-launcher"
-version = "1.147.0"
+version = "1.148.0"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -7151,7 +7151,7 @@ dependencies = [
 
 [[package]]
 name = "qol-lights"
-version = "1.103.0"
+version = "1.104.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -7205,7 +7205,7 @@ dependencies = [
 
 [[package]]
 name = "qol-memory"
-version = "0.68.0"
+version = "0.69.0"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -7259,7 +7259,7 @@ dependencies = [
 
 [[package]]
 name = "qol-monitor"
-version = "0.77.0"
+version = "0.78.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7295,7 +7295,7 @@ dependencies = [
 
 [[package]]
 name = "qol-os-themes"
-version = "0.107.0"
+version = "0.108.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -7359,7 +7359,7 @@ dependencies = [
 
 [[package]]
 name = "qol-performance"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "gpui",
@@ -7502,7 +7502,7 @@ dependencies = [
 
 [[package]]
 name = "qol-pointz"
-version = "1.100.0"
+version = "1.101.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7587,7 +7587,7 @@ dependencies = [
 
 [[package]]
 name = "qol-removeapp"
-version = "0.130.1"
+version = "0.131.0"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -7666,7 +7666,7 @@ dependencies = [
 
 [[package]]
 name = "qol-session"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "anyhow",
  "qol-conventions",
@@ -7713,7 +7713,7 @@ dependencies = [
 
 [[package]]
 name = "qol-shot"
-version = "1.147.2"
+version = "1.148.0"
 dependencies = [
  "anyhow",
  "block2",
@@ -7763,7 +7763,7 @@ dependencies = [
 
 [[package]]
 name = "qol-sound"
-version = "0.60.1"
+version = "0.61.0"
 dependencies = [
  "anyhow",
  "log",
@@ -7851,7 +7851,7 @@ dependencies = [
 
 [[package]]
 name = "qol-tray"
-version = "3.179.0"
+version = "3.180.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -7947,7 +7947,7 @@ dependencies = [
 
 [[package]]
 name = "qol-update-manager"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7974,7 +7974,7 @@ dependencies = [
 
 [[package]]
 name = "qol-voice"
-version = "0.103.1"
+version = "0.104.0"
 dependencies = [
  "anyhow",
  "candle-core",
@@ -8016,7 +8016,7 @@ dependencies = [
 
 [[package]]
 name = "qol-window-actions"
-version = "2.97.0"
+version = "2.98.0"
 dependencies = [
  "log",
  "proptest",
