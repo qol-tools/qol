@@ -5,15 +5,16 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xinput::ConnectionExt as _;
 use x11rb::protocol::xproto::{ConnectionExt as _, Cursor, Visualid, Window};
 
-use super::dots::{Known, Overlay};
+use super::dots::{Known, Marker, Overlay};
 use super::motion::{Motion, Seat};
 use super::shape::{Area, Shape};
 use super::Display;
+use crate::pointers::Dot;
 
 pub(super) struct Primary {
     pub pointer: u16,
     pub motion: Motion,
-    dot: Overlay,
+    pub dot: Marker,
     picture: Overlay,
     bounds: Option<Area>,
     window: Option<Window>,
@@ -23,13 +24,13 @@ pub(super) struct Primary {
 }
 
 impl Primary {
-    pub fn new(display: &Display, visual: Visualid, pointer: u16, color: u32) -> Result<Self> {
+    pub fn new(display: &Display, visual: Visualid, pointer: u16, dot: Dot) -> Result<Self> {
         let now = Instant::now();
         Ok(Self {
             pointer,
             motion: Motion::starting(now),
             picture: Overlay::create(display, visual)?,
-            dot: Overlay::dot(display, visual, color)?,
+            dot: Marker::create(display, visual, dot)?,
             bounds: None,
             window: None,
             shape: None,
@@ -136,7 +137,7 @@ impl Primary {
     }
 
     pub fn overlays(&self) -> [Window; 2] {
-        [self.picture.0, self.dot.0]
+        [self.picture.0, self.dot.window()]
     }
 
     pub fn unpin(&mut self, display: &Display) -> Result<()> {

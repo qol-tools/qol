@@ -1,9 +1,10 @@
 use x11rb::protocol::xfixes::GetCursorImageAndNameReply;
 use x11rb::protocol::xproto::Atom;
 
-pub(super) const DOT: u16 = 12;
-const RING: f32 = 5.0;
-const FILL: f32 = 3.6;
+use crate::pointers::Dot;
+
+const RING: f32 = 5.0 / 12.0;
+const FILL: f32 = 0.3;
 const FAINT: u32 = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,8 +77,8 @@ impl Shape {
     }
 }
 
-pub(super) fn beside(cursor: Area, monitor: Area) -> (i32, i32) {
-    let size = i32::from(DOT);
+pub(super) fn beside(cursor: Area, monitor: Area, size: u16) -> (i32, i32) {
+    let size = i32::from(size);
     let x = if cursor.right + size <= monitor.right {
         cursor.right
     } else {
@@ -90,14 +91,15 @@ pub(super) fn beside(cursor: Area, monitor: Area) -> (i32, i32) {
     )
 }
 
-pub(super) fn dot(color: u32) -> Vec<u32> {
-    let center = (f32::from(DOT) - 1.0) / 2.0;
-    let mut pixels = Vec::with_capacity(usize::from(DOT).pow(2));
-    for y in 0..DOT {
-        for x in 0..DOT {
+pub(super) fn dot(Dot { color, size }: Dot) -> Vec<u32> {
+    let width = f32::from(size);
+    let center = (width - 1.0) / 2.0;
+    let mut pixels = Vec::with_capacity(usize::from(size).pow(2));
+    for y in 0..size {
+        for x in 0..size {
             let distance = (f32::from(x) - center).hypot(f32::from(y) - center);
             let covered = |radius: f32| (radius - distance + 0.5).clamp(0.0, 1.0);
-            let (ring, fill) = (covered(RING), covered(FILL));
+            let (ring, fill) = (covered(RING * width), covered(FILL * width));
             let blend = |value: u8| ((ring - fill) * 255.0 + fill * f32::from(value)).round() as u8;
             let [_, red, green, blue] = color.to_be_bytes();
             let alpha = (ring * 255.0).round() as u8;
@@ -131,18 +133,24 @@ mod tests {
 
     #[test]
     fn a_dot_is_a_filled_disc_with_a_white_ring_and_clear_corners() {
-        let pixels = dot(0xc53559);
-        let at = |x: u16, y: u16| pixels[usize::from(y * DOT + x)];
-        assert_eq!(at(6, 6), 0xffc53559);
-        assert_eq!(at(2, 3), 0xffffffff);
-        for corner in [(0, 0), (DOT - 1, 0), (0, DOT - 1), (DOT - 1, DOT - 1)] {
-            assert_eq!(at(corner.0, corner.1), 0);
+        let color = 0xc53559;
+        for size in Dot::SIZES {
+            let pixels = dot(Dot { color, size });
+            let at = |x: u16, y: u16| pixels[usize::from(y * size + x)];
+            assert_eq!(at(size / 2, size / 2), 0xffc53559, "{size}");
+            let last = size - 1;
+            for corner in [(0, 0), (last, 0), (0, last), (last, last)] {
+                assert_eq!(at(corner.0, corner.1), 0, "{size}");
+            }
         }
+        let pixels = dot(Dot { color, size: 12 });
+        assert_eq!(pixels[3 * 12 + 2], 0xffffffff);
     }
 
     #[test]
     fn dot_colors_never_exceed_their_opacity() {
-        for pixel in dot(0xffffff) {
+        let color = 0xffffff;
+        for pixel in Dot::SIZES.flat_map(|size| dot(Dot { color, size })) {
             for shift in [0, 8, 16] {
                 assert!((pixel >> shift) & 0xff <= pixel >> 24);
             }
@@ -157,12 +165,16 @@ mod tests {
             right: 0,
             bottom: 240,
         };
-        let size = i32::from(DOT);
-        for shape in [ARROW, BEAM] {
+        let sizes = [*Dot::SIZES.start(), 12, *Dot::SIZES.end()];
+        for (shape, dot) in [ARROW, BEAM]
+            .into_iter()
+            .flat_map(|shape| sizes.map(|dot| (shape, dot)))
+        {
+            let size = i32::from(dot);
             for x in monitor.left..monitor.right {
                 for y in monitor.top..monitor.bottom {
                     let cursor = shape.shifted((x, y));
-                    let (left, top) = beside(cursor, monitor);
+                    let (left, top) = beside(cursor, monitor, dot);
                     assert!(monitor.contains((left, top)), "{x} {y}");
                     assert!(
                         monitor.contains((left + size - 1, top + size - 1)),
@@ -192,7 +204,7 @@ mod tests {
             ((1279, 799), (1265, 788)),
             ((0, 799), (16, 788)),
         ] {
-            assert_eq!(beside(ARROW.shifted(point), monitor), expected);
+            assert_eq!(beside(ARROW.shifted(point), monitor, 12), expected);
         }
     }
 

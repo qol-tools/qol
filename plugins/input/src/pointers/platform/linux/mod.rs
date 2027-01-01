@@ -30,10 +30,9 @@ use x11rb::protocol::xproto::{ConnectionExt as _, Window};
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 
-use crate::pointers::{Device, Inventory, Mouse};
+use crate::pointers::{Device, Dot, Inventory, Mouse};
 
-pub(crate) use dots::color_name;
-pub(crate) use session::Stopper;
+pub(crate) use session::Remote;
 
 struct Display {
     conn: RustConnection,
@@ -116,13 +115,18 @@ pub(crate) fn inventory() -> Result<Inventory> {
 }
 
 pub(crate) fn run(mice: &[Mouse]) -> Result<()> {
-    run_until(mice, session::stop_on_signal)
+    let dots: Vec<_> = (0..=mice.len()).map(Dot::of_cursor).collect();
+    run_until(mice, &dots, session::stop_on_signal)
 }
 
-pub(crate) fn run_until(mice: &[Mouse], started: impl FnOnce(Stopper) -> Result<()>) -> Result<()> {
+pub(crate) fn run_until(
+    mice: &[Mouse],
+    dots: &[Dot],
+    started: impl FnOnce(Remote) -> Result<()>,
+) -> Result<()> {
     let display = Display::open()?;
     display.check_dots()?;
-    session::run(display, mice, started)
+    session::run(display, mice, dots, started)
 }
 
 pub(crate) fn watch(changed: impl Fn(Vec<Device>)) -> Result<()> {

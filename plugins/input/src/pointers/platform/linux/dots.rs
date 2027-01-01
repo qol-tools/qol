@@ -27,21 +27,10 @@ use super::in_use::InUse;
 use super::modifiers::Modifiers;
 use super::motion::{Motion, Seat};
 use super::primary::Primary;
-use super::shape::{beside, dot, Area, Shape, DOT};
+use super::session::Order;
+use super::shape::{beside, dot, Area, Shape};
 use super::Display;
-
-const COLORS: [(&str, u32); 6] = [
-    ("blue", 0x205ed2),
-    ("red", 0xc53559),
-    ("green", 0x087763),
-    ("purple", 0x7738c6),
-    ("orange", 0xa14b10),
-    ("slate", 0x26526e),
-];
-
-pub(crate) fn color_name(cursor: usize) -> &'static str {
-    COLORS[cursor % COLORS.len()].0
-}
+use crate::pointers::Dot;
 
 const COPIED: &[u8] = b"qol-input-copied";
 const ARROW: &[u8] = b"qol-input-arrow";
@@ -358,12 +347,6 @@ impl Overlay {
         Ok(Self(window))
     }
 
-    pub(super) fn dot(display: &Display, visual: Visualid, color: u32) -> Result<Self> {
-        let overlay = Self::create(display, visual)?;
-        overlay.fill(display, DOT, DOT, &dot(color))?;
-        Ok(overlay)
-    }
-
     pub(super) fn paint(&self, display: &Display, shape: &Shape) -> Result<()> {
         self.fill(display, shape.width, shape.height, &shape.pixels)
     }
@@ -400,6 +383,35 @@ impl Overlay {
         display.conn.configure_window(self.0, &geometry)?;
         Ok(())
     }
+}
+
+pub(super) struct Marker {
+    overlay: Overlay,
+    size: u16,
+}
+
+impl Marker {
+    pub(super) fn create(display: &Display, visual: Visualid, dot: Dot) -> Result<Self> {
+        let mut marker = Self {
+            overlay: Overlay::create(display, visual)?,
+            size: dot.size,
+        };
+        marker.paint(display, dot)?;
+        Ok(marker)
+    }
+
+    pub(super) fn paint(&mut self, display: &Display, look: Dot) -> Result<()> {
+        self.size = look.size;
+        self.overlay.fill(display, look.size, look.size, &dot(look))
+    }
+
+    pub(super) fn show(&self, display: &Display, visible: bool) -> Result<()> {
+        self.overlay.show(display, visible)
+    }
+
+    pub(super) fn window(&self) -> Window {
+        self.overlay.0
+    }
 
     pub(super) fn place_beside(
         &self,
@@ -413,14 +425,15 @@ impl Overlay {
             .find(|monitor| monitor.contains(point))
             .or(monitors.first())
             .context("no monitor holds the pointer")?;
-        self.place(display, beside(bounds.shifted(point), *monitor))
+        let corner = beside(bounds.shifted(point), *monitor, self.size);
+        self.overlay.place(display, corner)
     }
 }
 
 struct Marked {
     pointer: u16,
     picture: Overlay,
-    dot: Overlay,
+    dot: Marker,
     below: Vec<Window>,
     uncovered: Vec<Window>,
     own: Option<Shape>,
@@ -433,11 +446,11 @@ struct Marked {
 }
 
 impl Marked {
-    fn create(display: &Display, visual: Visualid, pointer: u16, color: u32) -> Result<Self> {
+    fn create(display: &Display, visual: Visualid, pointer: u16, dot: Dot) -> Result<Self> {
         Ok(Self {
             pointer,
             picture: Overlay::create(display, visual)?,
-            dot: Overlay::dot(display, visual, color)?,
+            dot: Marker::create(display, visual, dot)?,
             below: Vec::new(),
             uncovered: Vec::new(),
             own: None,
@@ -577,9 +590,12 @@ pub(super) fn track(
     display: &Display,
     plan: &Plan,
     pointers: &[u16],
+    dots: &[Dot],
     window: Window,
 ) -> Result<()> {
     let conn = &display.conn;
+    let (&main, added) = dots.split_first().context("the main cursor has no dot")?;
+    ensure!(added.len() == pointers.len(), "a cursor has no dot");
     let visual = display.transparent_visual()?;
     let known = Known {
         arrow: display.arrow()?,
@@ -595,14 +611,19 @@ pub(super) fn track(
         .check()?;
     conn.randr_select_input(display.root, NotifyMask::SCREEN_CHANGE)?
         .check()?;
-    let mut primary = Primary::new(display, visual, plan.core, COLORS[0].1)?;
+    let mut primary = Primary::new(display, visual, plan.core, main)?;
+    let cursors = pointers
+        .iter()
+        .zip(added)
+        .map(|(&pointer, &dot)| Marked::create(display, visual, pointer, dot))
+        .collect::<Result<Vec<_>>>()?;
     let mut drags = Drags::new(display, plan.core, pointers, known.others.cursor)?;
     let tracked = track_all(
         display,
         plan,
         window,
         &known,
-        visual,
+        cursors,
         &mut primary,
         &mut drags,
     );
@@ -624,7 +645,7 @@ fn track_all(
     plan: &Plan,
     window: Window,
     known: &Known,
-    visual: Visualid,
+    mut cursors: Vec<Marked>,
     primary: &mut Primary,
     drags: &mut Drags,
 ) -> Result<()> {
@@ -634,18 +655,15 @@ fn track_all(
     let mut in_use = InUse::starting(display, plan.core)?;
     let synthetic = synthetic_mice(&display.devices()?);
     let mut monitors = display.monitors()?;
-    let mut cursors = Vec::new();
-    for (&pointer, (_, color)) in drags.added.iter().zip(COLORS.into_iter().cycle().skip(1)) {
-        let mut cursor = Marked::create(display, visual, pointer, color)?;
-        display.set_cursor_everywhere(pointer, known.others.cursor)?;
-        let windows = display.windows_below(pointer)?;
+    for cursor in &mut cursors {
+        display.set_cursor_everywhere(cursor.pointer, known.others.cursor)?;
+        let windows = display.windows_below(cursor.pointer)?;
         cursor.read(display, known, windows, &[], (false, false), Instant::now())?;
         cursor.follow(display, &monitors)?;
-        cursors.push(cursor);
     }
     let overlays: Vec<Window> = cursors
         .iter()
-        .flat_map(|cursor| [cursor.picture.0, cursor.dot.0])
+        .flat_map(|cursor| [cursor.picture.0, cursor.dot.window()])
         .chain(primary.overlays())
         .collect();
     let drawn = DrawnCursors::on(conn, display.root, overlays.clone())?;
@@ -663,10 +681,25 @@ fn track_all(
         };
         let (mut uncovered, mut resized, mut left) = (false, false, 128);
         let mut moved = BTreeSet::new();
+        let mut painted = BTreeSet::new();
         let mut used = Vec::new();
         while let Some(event) = next {
             match event {
-                Event::ClientMessage(event) if event.window == window => return Ok(()),
+                Event::ClientMessage(event) if event.window == window => {
+                    match Order::read(event.data.as_data32()) {
+                        Order::Stop => return Ok(()),
+                        Order::Paint(0, dot) => {
+                            primary.dot.paint(display, dot)?;
+                            painted.insert(primary.pointer);
+                        }
+                        Order::Paint(cursor, dot) => {
+                            if let Some(cursor) = cursors.get_mut(cursor - 1) {
+                                cursor.dot.paint(display, dot)?;
+                                painted.insert(cursor.pointer);
+                            }
+                        }
+                    }
+                }
                 Event::ClientMessage(event) => drags.request(event),
                 Event::SelectionClear(event) if event.owner == window => {
                     bail!("lost multi-cursor ownership")
@@ -711,6 +744,7 @@ fn track_all(
                 monitors = found;
             }
         }
+        let moves = |pointer| resized || moved.contains(&pointer) || painted.contains(&pointer);
         let now = Instant::now();
         let mut started = false;
         for cursor in &mut cursors {
@@ -792,11 +826,11 @@ fn track_all(
             }
             display.raise(&overlays)?;
         }
-        if !staying && (look || resized || moved.contains(&primary.pointer)) {
+        if !staying && (look || moves(primary.pointer)) {
             primary.follow(display, &monitors)?;
         }
         for (cursor, read) in cursors.iter().zip(reads) {
-            if read || resized || moved.contains(&cursor.pointer) {
+            if read || moves(cursor.pointer) {
                 cursor.follow(display, &monitors)?;
             }
         }

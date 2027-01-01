@@ -1,11 +1,15 @@
 use anyhow::{bail, Result};
 
-use crate::pointers::{Device, Inventory, Mouse};
+use crate::pointers::{Device, Dot, Inventory, Mouse};
 
-pub(crate) enum Stopper {}
+pub(crate) enum Remote {}
 
-impl Stopper {
+impl Remote {
     pub(crate) fn stop(&self) {
+        match *self {}
+    }
+
+    pub(crate) fn paint(&self, _cursor: usize, _dot: Dot) {
         match *self {}
     }
 }
@@ -15,10 +19,6 @@ fn unavailable<T>() -> Result<T> {
         "Not available on {} yet.",
         qol_platform::os::current_label()
     )
-}
-
-pub(crate) fn color_name(_cursor: usize) -> &'static str {
-    "coloured"
 }
 
 pub(crate) fn supported() -> bool {
@@ -33,7 +33,11 @@ pub(crate) fn run(_: &[Mouse]) -> Result<()> {
     unavailable()
 }
 
-pub(crate) fn run_until(_: &[Mouse], _started: impl FnOnce(Stopper) -> Result<()>) -> Result<()> {
+pub(crate) fn run_until(
+    _: &[Mouse],
+    _dots: &[Dot],
+    _started: impl FnOnce(Remote) -> Result<()>,
+) -> Result<()> {
     unavailable()
 }
 

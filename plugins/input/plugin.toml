@@ -12,6 +12,7 @@ platforms = ["linux", "macos", "windows"]
 cursor_per_mouse = "device"
 cursor_clicks_focus = "device"
 cursor_main_mouse = "device"
+cursor_dots = "device"
 
 [runtime]
 command = "qol-input"
@@ -176,6 +177,20 @@ label = "Set main mouse"
 verb = "set"
 thing = "main mouse"
 args = ["main-mouse"]
+hotkey = false
+
+[action.cursor_dot_color]
+label = "Set a mouse's dot color"
+verb = "set"
+thing = "a mouse's dot color"
+args = ["cursor-dot-color"]
+hotkey = false
+
+[action.cursor_dot_size]
+label = "Set a mouse's dot size"
+verb = "set"
+thing = "a mouse's dot size"
+args = ["cursor-dot-size"]
 hotkey = false
 
 [action.settings]

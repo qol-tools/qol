@@ -40,7 +40,7 @@ On macOS:
 
 ## Multiple cursors on Linux
 
-Open Input in the qol settings, choose Mouse and turn on "A cursor for each mouse". A mouse gets its cursor once it moves, and gets it back when you plug it in again. Mice lists which mouse moves which cursor. Choose the mouse you use on the desktop there to give it the main cursor, the one your typing follows, so a game can have the other. A click with an added cursor moves your typing to the window under it, except to a fullscreen one, so a game never takes it. Turn off "Clicks take the keyboard" to keep your typing where it is on every click. The choice is kept until you turn it off. `qol-input cursors on`, `qol-input main-mouse "<name>"` and `qol-input cursor-focus off` do the same from a terminal.
+Open Input in the qol settings, choose Mouse and turn on "A cursor for each mouse". A mouse gets its cursor once it moves, and gets it back when you plug it in again. Mice lists which mouse moves which cursor. Choose the mouse you use on the desktop there to give it the main cursor, the one your typing follows, so a game can have the other. A click with an added cursor moves your typing to the window under it, except to a fullscreen one, so a game never takes it. Turn off "Clicks take the keyboard" to keep your typing where it is on every click. Choose a mouse in the list to set the colour and size of the dot beside its cursor; the mouse keeps them. The choice is kept until you turn it off. `qol-input cursors on`, `qol-input main-mouse "<name>"`, `qol-input cursor-dot-color "<name>" "#ffffff"`, `qol-input cursor-dot-size "<name>" 16` and `qol-input cursor-focus off` do the same from a terminal.
 
 While you drag or resize a window with one mouse, the other cursors keep their look and their moves do not reach that window. When an added mouse drags, the primary cursor waits where it was until you let go.
 
@@ -75,7 +75,7 @@ Explore multiseat separately. A seat could group a monitor, mouse, keyboard and 
 ## Settings
 
 - Mouse sets pointer speed, acceleration, swapped buttons, double-click time and natural scrolling.
-- On Linux, Mouse also gives each mouse its own cursor.
+- On Linux, Mouse also gives each mouse its own cursor, with a dot in the colour and size you choose.
 - Touchpad turns the touchpad on or off and sets tap to click, natural scrolling and pointer speed. Its rows read unavailable when no touchpad is connected.
 - Keyboard sets how long a held key waits before it repeats, and how fast it repeats.
 

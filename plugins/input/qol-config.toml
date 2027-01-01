@@ -27,6 +27,12 @@ description = "Whether your mice share one cursor."
 device_kind = "mouse"
 platforms = ["linux"]
 
+[section.mouse_own_cursors]
+label = "Your mice"
+description = "Choose a mouse to change its cursor."
+device_kind = "mouse"
+platforms = ["linux"]
+
 [section.touchpad_pointer]
 label = "Pointer"
 description = "Whether a touch moves the pointer, and how far."
@@ -127,13 +133,33 @@ variant = "toggle"
 [field.cursor_mice]
 type = "list"
 label = "Mice"
-description = "Which mouse moves which cursor."
-section = "mouse_cursors"
+section = "mouse_own_cursors"
+inline = true
 query = "cursor_mice"
-hide_when_empty = true
 row_label = "{name}"
 row_subtitle = "{detail}"
-card_description = "One entry per mouse."
+row_swatch = "{dot_color}"
+empty_message = "No mice with their own cursor"
+
+[[field.cursor_mice.row_controls]]
+control = "color"
+label = "Dot colour"
+description = "The dot beside this mouse's cursor."
+value_from = "dot_color"
+action = "cursor_dot_color"
+input = { id = "{id}", value = "{value}" }
+
+[[field.cursor_mice.row_controls]]
+control = "number"
+label = "Dot size"
+value_from = "dot_size"
+action = "cursor_dot_size"
+min = 8
+max = 32
+step = 1
+variant = "slider"
+unit = "px"
+input = { id = "{id}", value = "{value}" }
 
 [field.cursor_mice.row_action]
 action = "main_mouse"
@@ -173,6 +199,15 @@ type = "string"
 label = "Main mouse"
 section = "mouse_cursors"
 default = ""
+hidden = true
+
+[field.cursor_dots]
+type = "object_map"
+label = "Cursor dots"
+section = "mouse_cursors"
+key_label = "Mouse"
+entry_fields = { color = "string", size = "number" }
+default = {}
 hidden = true
 
 [field.touchpad]

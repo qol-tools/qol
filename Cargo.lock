@@ -6849,9 +6849,11 @@ dependencies = [
  "qol-config",
  "qol-fs",
  "qol-runtime",
+ "qol-search",
  "serde",
  "serde_json",
  "tempfile",
+ "toml 0.9.12+spec-1.1.0",
  "workspace-hack",
 ]
 
@@ -7032,13 +7034,14 @@ dependencies = [
 
 [[package]]
 name = "qol-input"
-version = "0.42.0"
+version = "0.43.0"
 dependencies = [
  "anyhow",
  "libc",
  "log",
  "objc2-core-foundation",
  "qol-apps",
+ "qol-color",
  "qol-config",
  "qol-conventions",
  "qol-desktop-settings",
@@ -7094,7 +7097,7 @@ dependencies = [
 
 [[package]]
 name = "qol-launcher"
-version = "1.146.1"
+version = "1.147.0"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -7132,14 +7135,13 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "toml 0.9.12+spec-1.1.0",
  "windows-sys 0.59.0",
  "workspace-hack",
 ]
 
 [[package]]
 name = "qol-lights"
-version = "1.102.0"
+version = "1.103.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -7247,7 +7249,7 @@ dependencies = [
 
 [[package]]
 name = "qol-monitor"
-version = "0.76.0"
+version = "0.77.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7283,7 +7285,7 @@ dependencies = [
 
 [[package]]
 name = "qol-os-themes"
-version = "0.106.0"
+version = "0.107.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -7638,7 +7640,6 @@ dependencies = [
 name = "qol-search"
 version = "0.2.1"
 dependencies = [
- "serde",
  "workspace-hack",
 ]
 
@@ -7840,7 +7841,7 @@ dependencies = [
 
 [[package]]
 name = "qol-tray"
-version = "3.178.1"
+version = "3.179.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -7963,7 +7964,7 @@ dependencies = [
 
 [[package]]
 name = "qol-voice"
-version = "0.102.0"
+version = "0.103.0"
 dependencies = [
  "anyhow",
  "candle-core",

@@ -17,17 +17,17 @@ use x11rb::CURRENT_TIME;
 
 use super::hierarchy::{unnoticed, Plan};
 use super::{dots, focus, handover, keys, Display};
-use crate::pointers::Mouse;
+use crate::pointers::{Dot, Mouse};
 
 const SESSION: &[u8] = b"_QOL_INPUT_POINTER_SESSION_V1";
 const REMOVED: &[u8] = b"_QOL_INPUT_POINTERS_REMOVED_V1";
 
-pub(crate) struct Stopper {
+pub(crate) struct Remote {
     display: Weak<Display>,
     window: Window,
 }
 
-impl Stopper {
+impl Remote {
     pub(crate) fn stop(&self) {
         let Some(display) = self.display.upgrade() else {
             return;
@@ -35,6 +35,46 @@ impl Stopper {
         if let Err(error) = display.wake(self.window) {
             log::warn!("could not ask the cursors to stop: {error:#}");
         }
+    }
+
+    pub(crate) fn paint(&self, cursor: usize, dot: Dot) {
+        let Some(display) = self.display.upgrade() else {
+            return;
+        };
+        if let Err(error) = display.tell(self.window, Order::Paint(cursor, dot)) {
+            log::warn!("could not repaint a cursor dot: {error:#}");
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Order {
+    Stop,
+    Paint(usize, Dot),
+}
+
+impl Order {
+    const PAINT: u32 = 1;
+
+    fn message(self) -> [u32; 5] {
+        match self {
+            Self::Stop => [0; 5],
+            Self::Paint(cursor, dot) => [
+                Self::PAINT,
+                cursor as u32,
+                dot.color,
+                u32::from(dot.size),
+                0,
+            ],
+        }
+    }
+
+    pub(super) fn read(message: [u32; 5]) -> Self {
+        let [Self::PAINT, cursor, color, size, _] = message else {
+            return Self::Stop;
+        };
+        let size = size as u16;
+        Self::Paint(cursor as usize, Dot { color, size })
     }
 }
 
@@ -130,7 +170,11 @@ impl Display {
     }
 
     pub(super) fn wake(&self, window: Window) -> Result<()> {
-        let event = ClientMessageEvent::new(32, window, AtomEnum::NONE, [0u32; 5]);
+        self.tell(window, Order::Stop)
+    }
+
+    fn tell(&self, window: Window, order: Order) -> Result<()> {
+        let event = ClientMessageEvent::new(32, window, AtomEnum::NONE, order.message());
         self.conn
             .send_event(false, window, EventMask::NO_EVENT, event)?
             .check()?;
@@ -182,13 +226,13 @@ pub(super) fn recover(display: &Display) -> Result<()> {
     })
 }
 
-pub(super) fn stop_on_signal(stopper: Stopper) -> Result<()> {
+pub(super) fn stop_on_signal(remote: Remote) -> Result<()> {
     let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])?;
     std::thread::Builder::new()
         .name("pointer-stop".into())
         .spawn(move || {
             if signals.forever().next().is_some() {
-                stopper.stop();
+                remote.stop();
             }
         })?;
     Ok(())
@@ -197,13 +241,14 @@ pub(super) fn stop_on_signal(stopper: Stopper) -> Result<()> {
 pub(super) fn run(
     display: Display,
     mice: &[Mouse],
-    started: impl FnOnce(Stopper) -> Result<()>,
+    dots: &[Dot],
+    started: impl FnOnce(Remote) -> Result<()>,
 ) -> Result<()> {
     let display = Arc::new(display);
     let selected: Vec<u16> = mice.iter().map(|mouse| mouse.id).collect();
     let window = display.control_window()?;
     let atom = display.atom(false, SESSION)?;
-    started(Stopper {
+    started(Remote {
         display: Arc::downgrade(&display),
         window,
     })?;
@@ -214,7 +259,8 @@ pub(super) fn run(
         let pointers = plan.start(&display);
         Ok((plan, pointers))
     })?;
-    let session = pointers.and_then(|pointers| follow(&display, &plan, &pointers, mice, window));
+    let session =
+        pointers.and_then(|pointers| follow(&display, &plan, &pointers, mice, dots, window));
     std::thread::sleep(unnoticed(plan.created(), SystemTime::now()));
     display
         .exclusive(|| {
@@ -241,6 +287,7 @@ fn follow(
     plan: &Plan,
     pointers: &[u16],
     mice: &[Mouse],
+    dots: &[Dot],
     window: Window,
 ) -> Result<()> {
     let focusing = pointers.iter().zip(mice).filter(|(_, mouse)| mouse.focus);
@@ -255,6 +302,22 @@ fn follow(
         .collect();
     let _holds = handover::follow_holds(plan, &added)?;
     keys::repeating(plan.keyboard, || {
-        dots::track(display, plan, pointers, window)
+        dots::track(display, plan, pointers, dots, window)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_order_arrives_as_it_was_sent() {
+        let dot = Dot {
+            color: 0xffffff,
+            size: 32,
+        };
+        for order in [Order::Stop, Order::Paint(0, dot), Order::Paint(5, dot)] {
+            assert_eq!(Order::read(order.message()), order);
+        }
+    }
 }

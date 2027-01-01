@@ -9,7 +9,7 @@ use qol_runtime::protocol::NotificationLevel;
 use qol_sync::Mutex;
 use serde::Serialize;
 
-use super::{platform, Device, Inventory, Mouse};
+use super::{platform, Device, Dot, Inventory, Mouse};
 use crate::config::Config;
 
 const SETTLED: Duration = Duration::from_secs(10);
@@ -26,6 +26,8 @@ pub(crate) struct Row {
     id: String,
     name: String,
     detail: String,
+    dot_color: String,
+    dot_size: u16,
     can_lead: bool,
 }
 
@@ -87,8 +89,11 @@ struct Fleet {
 impl Fleet {
     fn choose(&mut self, config: Config) {
         let on = config.cursor_per_mouse;
+        let repaints = |choice: &Config| on && choice.cursor_dots != config.cursor_dots;
+        if !self.choice.as_ref().is_some_and(repaints) {
+            self.failed = None;
+        }
         self.choice = on.then_some(config);
-        self.failed = None;
         if !on {
             self.known.retain(|mouse| mouse.present);
         }
@@ -135,18 +140,50 @@ impl Fleet {
             .or_else(|| present().next())
     }
 
+    fn order(&self) -> Vec<usize> {
+        let main = self.main();
+        let others =
+            (0..self.known.len()).filter(|&place| self.known[place].present && Some(place) != main);
+        main.into_iter().chain(others).collect()
+    }
+
     fn assigned(&self) -> Option<Vec<Mouse>> {
         let focus = self.choice.as_ref()?.cursor_clicks_focus;
-        let main = self.main();
-        let others = self.known.iter().enumerate();
-        let mice: Vec<_> = others
-            .filter(|&(place, mouse)| mouse.present && Some(place) != main)
-            .map(|(_, mouse)| Mouse {
-                id: mouse.id,
+        let added = self.order().into_iter().skip(1);
+        let mice: Vec<_> = added
+            .map(|place| Mouse {
+                id: self.known[place].id,
                 focus,
             })
             .collect();
         (!mice.is_empty()).then_some(mice)
+    }
+
+    fn dot(&self, place: usize, cursor: usize) -> Dot {
+        let usual = Dot::of_cursor(cursor);
+        let chosen = self
+            .choice
+            .as_ref()
+            .and_then(|choice| choice.cursor_dots.get(&self.key(place)));
+        let Some(chosen) = chosen else {
+            return usual;
+        };
+        let color = chosen.color.as_deref().and_then(qol_color::parse_hex_color);
+        Dot {
+            color: color.map_or(usual.color, |(red, green, blue)| {
+                qol_color::rgb24(red, green, blue)
+            }),
+            size: chosen.size.map_or(usual.size, |size| {
+                size.clamp(*Dot::SIZES.start(), *Dot::SIZES.end())
+            }),
+        }
+    }
+
+    fn dots(&self) -> Vec<Dot> {
+        let order = self.order().into_iter().enumerate();
+        order
+            .map(|(cursor, place)| self.dot(place, cursor))
+            .collect()
     }
 
     fn wanted(&mut self) -> Option<Vec<Mouse>> {
@@ -162,38 +199,33 @@ impl Fleet {
         if self.choice.is_none() {
             return Vec::new();
         }
-        let split = self.assigned().is_some();
-        let main = self.main();
-        let mut added = 1..;
+        let order = self.order();
         self.known
             .iter()
             .enumerate()
             .map(|(place, mouse)| {
-                let cursor = if Some(place) == main {
-                    Some(0)
-                } else {
-                    mouse.present.then(|| added.next()).flatten()
-                };
+                let cursor = order.iter().position(|&ordered| ordered == place);
+                let dot = self.dot(place, cursor.unwrap_or(place));
                 Row {
                     id: self.key(place),
                     name: mouse.name.clone(),
-                    detail: self.detail(cursor, split),
+                    detail: self.detail(cursor),
+                    dot_color: format!("#{:06x}", dot.color),
+                    dot_size: dot.size,
                     can_lead: cursor.is_some_and(|cursor| cursor > 0),
                 }
             })
             .collect()
     }
 
-    fn detail(&self, cursor: Option<usize>, split: bool) -> String {
+    fn detail(&self, cursor: Option<usize>) -> String {
         let Some(cursor) = cursor else {
             return "Unplugged. Its cursor comes back when you plug it in.".to_owned();
         };
-        let dot = platform::color_name(cursor);
         match (&self.failed, cursor) {
-            (None, 0) if split => format!("Main cursor, {dot} dot"),
-            (_, 0) => "Main cursor".to_owned(),
+            (_, 0) => "Main cursor, your typing follows it".to_owned(),
             (Some((_, error)), _) => format!("Shares the main cursor: {error}"),
-            (None, _) => format!("Own cursor, {dot} dot"),
+            (None, _) => "Own cursor".to_owned(),
         }
     }
 }
@@ -214,32 +246,39 @@ enum Message {
 struct Running {
     number: u32,
     mice: Vec<Mouse>,
+    dots: Vec<Dot>,
     since: Instant,
-    stopper: platform::Stopper,
+    remote: platform::Remote,
     thread: JoinHandle<Result<()>>,
 }
 
 impl Running {
-    fn start(number: u32, mice: Vec<Mouse>, messages: &Sender<Message>) -> Result<Self> {
+    fn start(
+        number: u32,
+        mice: Vec<Mouse>,
+        dots: Vec<Dot>,
+        messages: &Sender<Message>,
+    ) -> Result<Self> {
         let (ready, started) = mpsc::channel();
-        let (messages, selected) = (messages.clone(), mice.clone());
+        let (messages, selected, drawn) = (messages.clone(), mice.clone(), dots.clone());
         let thread = std::thread::Builder::new()
             .name("qol-cursors-run".into())
             .spawn(move || {
-                let result = platform::run_until(&selected, |stopper| {
+                let result = platform::run_until(&selected, &drawn, |remote| {
                     ready
-                        .send(stopper)
+                        .send(remote)
                         .map_err(|_| anyhow!("the cursors are no longer wanted"))
                 });
                 drop(messages.send(Message::Ended(number)));
                 result
             })?;
         match started.recv() {
-            Ok(stopper) => Ok(Self {
+            Ok(remote) => Ok(Self {
                 number,
                 mice,
+                dots,
                 since: Instant::now(),
-                stopper,
+                remote,
                 thread,
             }),
             Err(_) => {
@@ -249,8 +288,17 @@ impl Running {
         }
     }
 
+    fn paint(&mut self, dots: Vec<Dot>) {
+        for (cursor, (dot, drawn)) in dots.iter().zip(&self.dots).enumerate() {
+            if dot != drawn {
+                self.remote.paint(cursor, *dot);
+            }
+        }
+        self.dots = dots;
+    }
+
     fn stop(self) {
-        self.stopper.stop();
+        self.remote.stop();
         if let Err(error) = finish(self.thread) {
             log::warn!("the cursors did not stop cleanly: {error:#}");
         }
@@ -351,6 +399,7 @@ fn supervise(inbox: &Receiver<Message>, sender: &Sender<Message>, rows: &Mutex<V
             }
             Message::Stop => break,
         }
+        *rows.lock() = fleet.rows();
         let wanted = fleet.wanted();
         if running.as_ref().map(|run| &run.mice) != wanted.as_ref() {
             if let Some(run) = running.take() {
@@ -358,7 +407,7 @@ fn supervise(inbox: &Receiver<Message>, sender: &Sender<Message>, rows: &Mutex<V
             }
             if let Some(mice) = wanted {
                 runs += 1;
-                match Running::start(runs, mice.clone(), sender) {
+                match Running::start(runs, mice.clone(), fleet.dots(), sender) {
                     Ok(run) => running = Some(run),
                     Err(error) => {
                         let error = format!("{error:#}");
@@ -367,6 +416,9 @@ fn supervise(inbox: &Receiver<Message>, sender: &Sender<Message>, rows: &Mutex<V
                     }
                 }
             }
+        }
+        if let Some(run) = &mut running {
+            run.paint(fleet.dots());
         }
         *rows.lock() = fleet.rows();
     }
@@ -410,16 +462,19 @@ fn tell(error: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::DotChoice;
 
     const ON: Config = Config {
         cursor_per_mouse: true,
         cursor_clicks_focus: true,
         cursor_main_mouse: String::new(),
+        cursor_dots: BTreeMap::new(),
     };
     const OFF: Config = Config {
         cursor_per_mouse: false,
         cursor_clicks_focus: true,
         cursor_main_mouse: String::new(),
+        cursor_dots: BTreeMap::new(),
     };
 
     fn mice(found: &[(u16, &str)]) -> Vec<Device> {
@@ -500,7 +555,7 @@ mod tests {
         let shown = fleet.rows();
         let told: Vec<_> = shown.iter().map(|row| (&*row.id, row.can_lead)).collect();
         assert_eq!(told, [("A", true), ("B", true), ("B (2)", false)]);
-        assert!(shown[2].detail.starts_with("Main cursor, "));
+        assert!(shown[2].detail.starts_with("Main cursor"));
         fleet.plugged(mice(&found[..2]));
         assert_eq!(ids(fleet.wanted()), [16], "A stands in for the chosen one");
         fleet.plugged(mice(&[(10, "A"), (16, "B"), (22, "B")]));
@@ -531,17 +586,85 @@ mod tests {
         };
         let mut fleet = fleet(&[(10, "A"), (16, "B")]);
         let shown = details(&fleet);
-        assert!(shown[0].starts_with("Main cursor, "));
-        assert!(shown[1].starts_with("Own cursor, "));
+        assert!(shown[0].starts_with("Main cursor"));
+        assert_eq!(shown[1], "Own cursor");
         fleet.failed = Some((fleet.assigned().unwrap(), "taken".into()));
-        assert_eq!(
-            details(&fleet),
-            ["Main cursor", "Shares the main cursor: taken"]
-        );
+        assert_eq!(details(&fleet)[1], "Shares the main cursor: taken");
         fleet.plugged(mice(&[(10, "A")]));
         assert!(details(&fleet)[1].starts_with("Unplugged."));
         fleet.choose(OFF);
         assert!(fleet.rows().is_empty());
+    }
+
+    fn painted(name: &str, color: Option<&str>, size: Option<u16>) -> Config {
+        let color = color.map(str::to_owned);
+        Config {
+            cursor_dots: BTreeMap::from([(name.to_owned(), DotChoice { color, size })]),
+            ..ON
+        }
+    }
+
+    #[test]
+    fn a_dot_keeps_what_the_user_chose_for_its_mouse() {
+        let mut fleet = fleet(&[(10, "A"), (16, "B")]);
+        let usual = [Dot::of_cursor(0), Dot::of_cursor(1)];
+        assert_eq!(fleet.dots(), usual);
+        let (white, big) = (0xffffff, 20);
+        for (color, size, expected) in [
+            (
+                Some("#ffffff"),
+                None,
+                Dot {
+                    color: white,
+                    ..usual[1]
+                },
+            ),
+            (
+                None,
+                Some(big),
+                Dot {
+                    size: big,
+                    ..usual[1]
+                },
+            ),
+            (
+                Some("#ffffff"),
+                Some(big),
+                Dot {
+                    color: white,
+                    size: big,
+                },
+            ),
+            (
+                Some("blue-ish"),
+                Some(0),
+                Dot {
+                    size: 8,
+                    ..usual[1]
+                },
+            ),
+        ] {
+            fleet.choose(painted("B", color, size));
+            assert_eq!(fleet.dots(), [usual[0], expected], "{color:?} {size:?}");
+        }
+        fleet.choose(Config {
+            cursor_main_mouse: "B".into(),
+            ..painted("B", Some("#ffffff"), None)
+        });
+        assert_eq!(fleet.dots()[0].color, white, "the color follows the mouse");
+        let shown = fleet.rows();
+        assert_eq!((&*shown[1].dot_color, shown[1].dot_size), ("#ffffff", 12));
+    }
+
+    #[test]
+    fn a_new_dot_restarts_no_cursor_and_retries_no_failure() {
+        let mut fleet = fleet(&[(10, "A"), (16, "B")]);
+        let wanted = fleet.wanted();
+        fleet.choose(painted("B", Some("#ffffff"), None));
+        assert_eq!(fleet.wanted(), wanted);
+        fleet.failed = wanted.map(|mice| (mice, "taken".into()));
+        fleet.choose(painted("B", Some("#000000"), None));
+        assert_eq!(fleet.wanted(), None);
     }
 
     #[test]

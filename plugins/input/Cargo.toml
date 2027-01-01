@@ -8,11 +8,13 @@ log.workspace = true
 qol-log.workspace = true
 anyhow = "1"
 qol-apps.workspace = true
+qol-color.workspace = true
 qol-config.workspace = true
 qol-headless.workspace = true
 qol-host-fixes.workspace = true
 qol-host-session.workspace = true
 qol-platform.workspace = true
+qol-plugin-api.workspace = true
 qol-plugin-daemon.workspace = true
 qol-runtime.workspace = true
 qol-sync.workspace = true
@@ -43,9 +45,6 @@ windows-sys = { version = "0.59", features = [
 
 [build-dependencies]
 qol-conventions.workspace = true
-
-[dev-dependencies]
-qol-plugin-api.workspace = true
 
 [lints]
 workspace = true

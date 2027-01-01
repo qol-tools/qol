@@ -21,7 +21,7 @@ description = "Whether each mouse moves its own cursor, and whether a click with
 poll_interval_ms = 2000
 
 [query.cursor_mice]
-description = "The mice while each one has its own cursor, with the cursor each one moves and whether it can take the main cursor; empty while they share one"
+description = "The mice while each one has its own cursor, with the cursor each one moves, the color and size of its dot and whether it can take the main cursor; empty while they share one"
 poll_interval_ms = 2000
 
 [action.cursors_on]
@@ -39,6 +39,14 @@ description = "Leave the keyboard where it is when an added cursor clicks"
 [action.main_mouse]
 description = "Give the main cursor, the one your typing follows, to another mouse: input requires an id from cursor_mice"
 input = { id = "string" }
+
+[action.cursor_dot_color]
+description = "Set the color of the dot beside one mouse's cursor: input requires an id from cursor_mice and a value written as #rrggbb"
+input = { id = "string", value = "string" }
+
+[action.cursor_dot_size]
+description = "Set the size in pixels of the dot beside one mouse's cursor: input requires an id from cursor_mice and a value between 8 and 32"
+input = { id = "string", value = "number" }
 
 [action.set_pointer_speed]
 description = "Set how far the pointer travels when the mouse moves: input requires a value between 0 and 100"

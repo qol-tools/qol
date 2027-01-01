@@ -1,6 +1,7 @@
 pub(crate) mod cursors;
 mod platform;
 
+use std::ops::RangeInclusive;
 use std::str::FromStr;
 
 use anyhow::{bail, ensure, Result};
@@ -26,6 +27,25 @@ pub struct Inventory {
 pub struct Mouse {
     pub id: u16,
     pub focus: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Dot {
+    pub color: u32,
+    pub size: u16,
+}
+
+impl Dot {
+    pub const SIZES: RangeInclusive<u16> = 8..=32;
+    const SIZE: u16 = 12;
+    const COLORS: [u32; 6] = [0x205ed2, 0xc53559, 0x087763, 0x7738c6, 0xa14b10, 0x26526e];
+
+    pub fn of_cursor(cursor: usize) -> Self {
+        Self {
+            color: Self::COLORS[cursor % Self::COLORS.len()],
+            size: Self::SIZE,
+        }
+    }
 }
 
 impl FromStr for Mouse {
