@@ -2,10 +2,11 @@ use qol_sync::Mutex;
 
 use crate::config::{self, Config};
 
-static UNSAVED: Mutex<Unsaved> = Mutex::new(Unsaved { latest: None });
+static UNSAVED: Mutex<Unsaved> = Mutex::new(Unsaved::new());
 
 struct Unsaved {
     latest: Option<Config>,
+    writing: bool,
 }
 
 enum Changed {
@@ -15,23 +16,34 @@ enum Changed {
 }
 
 impl Unsaved {
+    const fn new() -> Self {
+        Self {
+            latest: None,
+            writing: false,
+        }
+    }
+
     fn current(&self, stored: impl FnOnce() -> Config) -> Config {
         self.latest.clone().unwrap_or_else(stored)
     }
 
     fn change(&mut self, before: &Config, wanted: Config) -> Changed {
-        if *before == wanted {
+        if *before == wanted && self.latest.is_none() {
             return Changed::Nothing;
         }
-        match self.latest.replace(wanted) {
-            Some(_) => Changed::Queued,
-            None => Changed::NeedsWriter,
+        self.latest = Some(wanted);
+        if std::mem::replace(&mut self.writing, true) {
+            return Changed::Queued;
         }
+        Changed::NeedsWriter
     }
 
-    fn written(&mut self, config: &Config) -> bool {
+    fn written(&mut self, config: &Config, saved: bool) -> bool {
         let last = self.latest.as_ref() == Some(config);
         if last {
+            self.writing = false;
+        }
+        if last && saved {
             self.latest = None;
         }
         last
@@ -59,7 +71,7 @@ pub(super) fn change(
     if matches!(unsaved.change(&before, wanted), Changed::NeedsWriter) {
         let writer = std::thread::Builder::new().name("qol-input-save".into());
         if let Err(error) = writer.spawn(write) {
-            unsaved.latest = None;
+            unsaved.writing = false;
             return Err(error.into());
         }
     }
@@ -71,10 +83,11 @@ fn write() {
         let Some(config) = UNSAVED.lock().latest.clone() else {
             return;
         };
-        if let Err(error) = config::save(&config) {
-            config::tell_unsaved(&error);
+        let saved = config::save(&config);
+        if let Err(error) = &saved {
+            config::tell_unsaved(error);
         }
-        if UNSAVED.lock().written(&config) {
+        if UNSAVED.lock().written(&config, saved.is_ok()) {
             return;
         }
     }
@@ -97,7 +110,7 @@ mod tests {
 
     #[test]
     fn a_change_during_a_save_is_saved_by_the_same_writer() {
-        let mut unsaved = Unsaved { latest: None };
+        let mut unsaved = Unsaved::new();
         let [stored, first, last] = ["", "A", "B"].map(main_mouse);
         assert!(matches!(
             unsaved.change(&stored, first.clone()),
@@ -108,14 +121,35 @@ mod tests {
             unsaved.change(&first, last.clone()),
             Changed::Queued
         ));
-        assert!(!unsaved.written(&first), "the last change is still unsaved");
-        assert!(unsaved.written(&last));
+        assert!(
+            !unsaved.written(&first, true),
+            "the last change is still unsaved"
+        );
+        assert!(unsaved.written(&last, true));
+        assert_eq!(unsaved.current(|| stored.clone()), stored);
+    }
+
+    #[test]
+    fn a_choice_that_was_not_saved_stays_and_is_saved_when_chosen_again() {
+        let mut unsaved = Unsaved::new();
+        let [stored, chosen] = ["", "A"].map(main_mouse);
+        assert!(matches!(
+            unsaved.change(&stored, chosen.clone()),
+            Changed::NeedsWriter
+        ));
+        assert!(unsaved.written(&chosen, false));
+        assert_eq!(unsaved.current(|| stored.clone()), chosen);
+        assert!(matches!(
+            unsaved.change(&chosen, chosen.clone()),
+            Changed::NeedsWriter
+        ));
+        assert!(unsaved.written(&chosen, true));
         assert_eq!(unsaved.current(|| stored.clone()), stored);
     }
 
     #[test]
     fn a_choice_made_twice_is_saved_once() {
-        let mut unsaved = Unsaved { latest: None };
+        let mut unsaved = Unsaved::new();
         let stored = main_mouse("A");
         assert!(matches!(
             unsaved.change(&stored, stored.clone()),
