@@ -432,8 +432,10 @@
     "calls": ["set_selection_owner"],
     "entry_points": ["claim", "release"],
     "allow": [
-      { "path": "libs/platform/src/native/platform/drawn_cursors/linux.rs", "text": "set_selection_owner", "why": "the selections say who photographs the screen and whether cursors are drawn; they carry no clipboard" },
-      { "path": "plugins/input/src/pointers/platform/linux/session.rs", "text": "set_selection_owner", "why": "the selection names the one live cursor session; it carries no clipboard" }
+      { "path": "libs/platform/src/native/platform/drawn_cursors/linux.rs", "text": "without_drawn_cursors", "why": "the selections say who photographs the screen and whether cursors are drawn; they carry no clipboard" },
+      { "path": "libs/platform/src/native/platform/drawn_cursors/linux.rs", "text": "show", "why": "the selections say who photographs the screen and whether cursors are drawn; they carry no clipboard" },
+      { "path": "plugins/input/src/pointers/platform/linux/session.rs", "text": "claim", "why": "the selection names the one live cursor session; it carries no clipboard" },
+      { "path": "plugins/input/src/pointers/platform/linux/session.rs", "text": "run", "why": "the selection names the one live cursor session; it carries no clipboard" }
     ]
   }
 }
