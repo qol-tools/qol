@@ -39,14 +39,14 @@ const screen = () => rect(10, 6, 76, 44, 4) + line(40, 56, 56, 56) + line(48, 50
 const toast = (x, y) => wash(x, y, 30, 11, 3, 0.3) + rect(x, y, 30, 11, 3) + dot(x + 5, y + 5.5, 1.6) + line(x + 10, y + 5.5, x + 25, y + 5.5);
 const bubble = (x, y) => rect(x, y, 30, 11, 5.5) + circle(x + 6, y + 5.5, 2.2) + line(x + 12, y + 5.5, x + 25, y + 5.5, SOFT);
 const letters = (t) => wash(30, 12, 36, 36, 8, 0.2) + rect(30, 12, 36, 36, 8) + text(48, 35, t, 13, 'middle', 'IBM Plex Sans, sans-serif', 600);
-const mic = (dx = 0) => rect(42 + dx, 8, 12, 24, 6) + path(`M${36 + dx} 24 Q${36 + dx} 38 ${48 + dx} 38 Q${60 + dx} 38 ${60 + dx} 24`) + line(48 + dx, 38, 48 + dx, 48) + line(40 + dx, 48, 56 + dx, 48);
-const deskMic = (dx) => rect(34 + dx, 6, 16, 28, 8) + [14, 19, 24].map((y) => line(38 + dx, y, 46 + dx, y, SOFT)).join('')
-  + path(`M${34 + dx} 20 H${30 + dx} V24 Q${30 + dx} 38 ${42 + dx} 38 Q${54 + dx} 38 ${54 + dx} 24 V20 H${50 + dx}`)
-  + line(42 + dx, 38, 42 + dx, 47) + rect(31 + dx, 47, 22, 5, 2.5);
+const mic = () => rect(42, 8, 12, 24, 6) + path('M36 24 Q36 38 48 38 Q60 38 60 24') + line(48, 38, 48, 48) + line(40, 48, 56, 48);
+const deskMic = () => rect(40, 6, 16, 28, 8) + [14, 19, 24].map((y) => line(44, y, 52, y, SOFT)).join('')
+  + path('M40 20 H36 V24 Q36 38 48 38 Q60 38 60 24 V20 H56') + line(48, 38, 48, 47) + rect(37, 47, 22, 5, 2.5);
 const usbLogo = (x) => line(x, 16, x, 43) + path(`M${x - 3.5} 19 L${x} 13 L${x + 3.5} 19 Z`, FILL) + dot(x, 45.5, 2.8)
   + path(`M${x} 37 L${x - 7} 31 V27.5`) + circle(x - 7, 25.5, 2) + path(`M${x} 32 L${x + 7} 26 V23`) + rect(x + 5, 18.5, 4, 4, 0.5);
-const speaker = () => path('M22 24 H30 L42 14 V46 L30 36 H22 Z') + path('M50 22 Q56 30 50 38') + path('M56 16 Q66 30 56 44', SOFT);
-const cans = () => path('M23.5 30 V27 Q23.5 8 48 8 Q72.5 8 72.5 27 V30') + [17, 66].map((x) => wash(x, 30, 13, 22, 5, 0.2) + rect(x, 30, 13, 22, 5)).join('');
+const cone = () => path('M28 24 H36 L48 14 V46 L36 36 H28 Z', ' fill="currentColor" fill-opacity=".2"');
+const speaker = () => cone() + path('M56 22 Q62 30 56 38') + path('M62 16 Q72 30 62 44', SOFT);
+const cans = () => path('M23.5 27 V24 Q23.5 5 48 5 Q72.5 5 72.5 24 V27') + [17, 66].map((x) => wash(x, 27, 13, 22, 5, 0.2) + rect(x, 27, 13, 22, 5)).join('');
 const bar = (y, fill) => rect(28, y, 56, 8, 4) + wash(28, y, 56 * fill, 8, 4, 0.55);
 const terminal = (inner) => rect(10, 8, 76, 44, 4) + line(10, 17, 86, 17, SOFT) + [16, 21, 26].map((x) => dot(x, 12.5, 1.2)).join('') + inner;
 const folder = (more = '') => path('M12 16 H36 L40 20 H84 V48 H12 Z', more);
@@ -71,7 +71,7 @@ const masked = (inner, cutout) => {
   return `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="96" height="60"><rect width="96" height="60" fill="#fff" stroke="none"/>${cutout}</mask><g mask="url(#${id})">${inner}</g>`;
 };
 const slashed = (inner, x1, y1, x2, y2) => masked(inner, line(x1, y1, x2, y2, ' stroke="#000" stroke-width="6.5"')) + line(x1, y1, x2, y2, ' stroke-width="2.2"');
-const copies = (front) => masked(rect(28, 8, 44, 32, 3, SOFT), rect(20, 16, 44, 32, 3, ' fill="#000" stroke="#000" stroke-width="3"')) + wash(20, 16, 44, 32, 3, 0.22) + rect(20, 16, 44, 32, 3) + front;
+const copies = (front) => masked(rect(30, 8, 44, 32, 3, SOFT), rect(22, 16, 44, 32, 3, ' fill="#000" stroke="#000" stroke-width="3"')) + wash(22, 16, 44, 32, 3, 0.22) + rect(22, 16, 44, 32, 3) + front;
 
 export const SLATE = { pane: '#16171a', rail: '#101114', edge: '#2a2b31', ink: '#f3f2f0', soft: '#8b8880', band: '#464a79', acc: '#8a93f7' };
 export const BONE = { pane: '#fffefb', rail: '#f5f2eb', edge: '#e2ded4', ink: '#1a1815', soft: '#78736a', band: '#bbb2d1', acc: '#6f5da8' };
@@ -79,8 +79,8 @@ const WEB_SLATE = { bg: '#111317', surface: '#1a1e26', raised: '#272d38', border
 const WEB_MIDNIGHT = { bg: '#090b19', surface: '#141626', raised: '#1b1e30', border: '#34374d', text: '#b2b6cc', muted: '#555974' };
 
 export const pic = {
-  holdToSwitch: () => svg(rect(3, 22, 19, 16, 2.5, SOFT) + rect(74, 22, 19, 16, 2.5, SOFT) + wash(26, 12, 44, 36, 3.5, 0.22) + rect(26, 12, 44, 36, 3.5, ' stroke-width="2.2"') + line(26, 19, 70, 19, SOFT)),
-  sticky: () => svg(rect(3, 18, 86, 32, 4.5) + [9, 36, 63].map((x, i) => (i === 1 ? wash(x, 24, 20, 20, 2.5, 0.22) : '') + rect(x, 24, 20, 20, 2.5, i === 1 ? ' stroke-width="2.2"' : SOFT)).join('') + pin(86, 24, 20)),
+  holdToSwitch: () => svg(rect(6, 22, 17, 16, 2.5, SOFT) + rect(73, 22, 17, 16, 2.5, SOFT) + wash(26, 12, 44, 36, 3.5, 0.22) + rect(26, 12, 44, 36, 3.5, ' stroke-width="2.2"') + line(26, 19, 70, 19, SOFT)),
+  sticky: () => svg(rect(6, 18, 82, 32, 4.5) + [12, 37, 62].map((x, i) => (i === 1 ? wash(x, 24, 20, 20, 2.5, 0.22) : '') + rect(x, 24, 20, 20, 2.5, i === 1 ? ' stroke-width="2.2"' : SOFT)).join('') + pin(82, 24, 20)),
   cycleOnce: () => svg(hopRight + strip(1, 28)),
   showOnly: () => svg(path('M11 16 Q20 8 29 16 Q20 24 11 16 Z') + dot(20, 16, 2.4) + strip(0, 28)),
   iconCorner: (right) => svg(wash(18, 8, 60, 44, 4) + rect(18, 8, 60, 44, 4) + line(24, 44, 56, 44, SOFT) + `<rect x="${right ? 63 : 24}" y="13" width="9" height="9" rx="2" fill="currentColor" stroke="none"/>`),
@@ -93,8 +93,8 @@ export const pic = {
   systemBubbles: () => svg(screen() + bubble(50, 10)),
   bothNotices: () => svg(screen() + bubble(50, 10) + toast(50, 34)),
   noBubbles: () => svg(slashed(screen() + bubble(50, 10), 52, 4.5, 78, 26.5)),
-  launchApp: () => svg([[26, 14], [44, 14], [26, 32], [44, 32]].map(([x, y], i) => (i === 0 ? wash(x, y, 14, 14, 3, 0.35) : '') + rect(x, y, 14, 14, 3)).join('') + path('M66 36 L80 22 M72 22 H80 V30')),
-  openUrl: () => svg(rect(10, 8, 76, 44, 4) + line(10, 18, 86, 18) + rect(22, 10.5, 52, 5, 2.5, SOFT) + text(48, 38, 'https://', 10)),
+  launchApp: () => svg([[21, 14], [39, 14], [21, 32], [39, 32]].map(([x, y], i) => (i === 0 ? wash(x, y, 14, 14, 3, 0.35) : '') + rect(x, y, 14, 14, 3)).join('') + path('M61 36 L75 22 M67 22 H75 V30')),
+  openUrl: () => svg(rect(10, 8, 76, 44, 4) + line(10, 17, 86, 17) + rect(22, 10, 52, 5, 2.5, SOFT) + text(48, 38, 'https://', 10)),
   bundleRef: (t) => svg(path('M10 20 H74 L84 30 L74 40 H10 Z') + text(43, 32.5, t, 7)),
   pathRef: (t) => svg(folder() + text(48, 38, t, 7)),
   nameRef: (t) => svg(rect(12, 20, 72, 20, 4) + text(45, 33.5, t, 9) + line(76, 24, 76, 36)),
@@ -115,30 +115,30 @@ export const pic = {
   scheduleOff: () => svg(dial(false, ' fill-opacity=".45"')),
   scheduleDaily: () => svg(dial(true)),
   micDefault: () => svg(screen() + shrink(mic(), 0.62, [48, 28])),
-  usbMic: () => svg(deskMic(-9) + usbLogo(66)),
+  usbMic: () => svg(deskMic() + usbLogo(77)),
   webcam: () => svg(rect(26, 12, 44, 28, 6) + circle(48, 26, 8) + dot(48, 26, 2.6) + line(48, 40, 48, 48) + line(38, 48, 58, 48)),
-  headset: () => svg(cans() + path('M72.5 52 Q72.5 56 67 56 H54') + rect(43, 53.5, 11, 5, 2.5, ' fill="currentColor" fill-opacity=".35"')),
-  speakerDefault: () => svg(screen() + shrink(speaker(), 0.62, [44, 30])),
+  headset: () => svg(cans() + path('M72.5 49 Q72.5 53 67 53 H54') + rect(43, 50.5, 11, 5, 2.5, ' fill="currentColor" fill-opacity=".35"')),
+  speakerDefault: () => svg(screen() + shrink(speaker(), 0.62, [48, 30])),
   speakers: () => svg(rect(16, 12, 20, 38, 3) + circle(26, 36, 6) + dot(26, 21, 2) + rect(60, 12, 20, 38, 3) + circle(70, 36, 6) + dot(70, 21, 2)),
-  hdmi: () => svg(rect(12, 10, 52, 32, 3) + line(32, 48, 44, 48) + line(38, 42, 38, 48) + path('M72 22 Q77 28 72 34') + path('M78 17 Q86 28 78 39', SOFT)),
+  hdmi: () => svg(screen() + path('M30 20 H66 V29 L60.5 36 H35.5 L30 29 Z', ' fill="currentColor" fill-opacity=".2"') + line(37, 26, 59, 26)),
   headphones: () => svg(cans()),
   preset: (speed, size) => svg(path('M18 7 L11 18 H16 L14 26 L22 14 H17 Z') + bar(12, speed) + path('M12 34 H18 L22 38 V48 H12 Z') + bar(37, size)),
   format: (ext) => svg(path('M28 5 H58 L68 15 V55 H28 Z') + path('M58 5 V15 H68') + path('M43 20 L43 32 L53 26 Z', ' fill="currentColor" stroke="none"') + text(48, 46, ext, 9)),
-  copyImage: () => svg(copies(path('M24 44 L34 32 L42 40 L48 34 L60 44') + circle(53, 24, 3))),
-  copyPath: () => svg(copies(text(42, 29, '~/Pictures', 7) + text(42, 40, 'shot.png', 7))),
+  copyImage: () => svg(copies(path('M26 44 L36 32 L44 40 L50 34 L62 44') + circle(55, 24, 3))),
+  copyPath: () => svg(copies(text(44, 29, '~/Pictures', 7) + text(44, 40, 'shot.png', 7))),
   noTerminal: () => svg(slashed(terminal(text(18, 38, '&gt;_', 11, 'start')), 18, 5, 78, 55)),
   terminalSession: (name) => svg(terminal(text(16, 30, '&gt; ' + name, 8, 'start') + line(16, 38, 62, 38, SOFT) + line(16, 45, 48, 45, SOFT))),
   insertOnly: () => svg(terminal(text(16, 34, '&gt; hello', 9, 'start') + rect(57, 26, 2, 11, 0, FILL))),
   insertSubmit: () => svg(terminal(text(16, 34, '&gt; hello', 9, 'start') + path('M73 24 V28.5 Q73 32 69.5 32 H60') + path('M63.5 28.5 L60 32 L63.5 35.5'))),
-  preferLocal: () => svg(dot(12, 30, 2.4) + path('M14 30 H24 L33 18 H50') + path('M46.5 14.5 L50 18 L46.5 21.5') + path('M24 30 L33 42 H50', ' stroke-dasharray="2.5 3.5"' + SOFT)
-    + rect(55, 9, 24, 18, 3) + [61, 67, 73].map((x) => line(x, 5.5, x, 9) + line(x, 27, x, 30.5)).join('')
-    + path('M60 50 H75 A5 5 0 0 0 75.5 40 A7 7 0 0 0 62.5 40.5 A4.75 4.75 0 0 0 60 50 Z', SOFT)),
+  preferLocal: () => svg(dot(15, 30, 2.4) + path('M17 30 H27 L36 18 H53') + path('M49.5 14.5 L53 18 L49.5 21.5') + path('M27 30 L36 42 H53', ' stroke-dasharray="2.5 3.5"' + SOFT)
+    + rect(58, 9, 24, 18, 3) + [64, 70, 76].map((x) => line(x, 5.5, x, 9) + line(x, 27, x, 30.5)).join('')
+    + path('M63 50 H78 A5 5 0 0 0 78.5 40 A7 7 0 0 0 65.5 40.5 A4.75 4.75 0 0 0 63 50 Z', SOFT)),
   localEngine: (label) => svg(chip(label)),
   remoteEngine: () => svg(rect(12, 16, 24, 28, 3) + line(17, 24, 31, 24, SOFT) + line(17, 30, 31, 30, SOFT) + rect(60, 16, 24, 28, 3) + line(65, 24, 79, 24, SOFT) + line(65, 30, 79, 30, SOFT) + path('M38 30 H58', ' stroke-dasharray="3 3"') + path('M53 26 L58 30 L53 34')),
   noModel: () => svg(folder(' stroke-dasharray="3 3"')),
   model: () => svg(folder() + path('M24 34 L28 28 L32 40 L36 24 L40 36 L44 30 L48 34 L52 29 L56 38 L60 32 L64 34')),
   family: (t) => svg(letters(t)),
   familyAuto: () => svg(folder(SOFT) + circle(50, 32, 10) + line(57.5, 39.5, 65, 47, ' stroke-width="2.6"') + path('M42.5 32 L45 29 L47.5 35.5 L50 26.5 L52.5 36 L55 30 L57.5 32')),
-  fixedSize: () => svg(rect(8, 6, 80, 46, 4) + wash(28, 14, 40, 30, 2) + rect(28, 14, 40, 30, 2) + text(48, 32, '1152×892', 7)),
-  relativeSize: () => svg(rect(8, 6, 80, 46, 4) + wash(22.5, 10.5, 51, 37, 2) + rect(22.5, 10.5, 51, 37, 2) + text(48, 32.5, '64%', 10))
+  fixedSize: () => svg(screen() + wash(28, 13, 40, 30, 2) + rect(28, 13, 40, 30, 2) + text(48, 30.5, '1152×892', 7)),
+  relativeSize: () => svg(screen() + wash(23.5, 10, 49, 36, 2) + rect(23.5, 10, 49, 36, 2) + text(48, 31.5, '64%', 10))
 };

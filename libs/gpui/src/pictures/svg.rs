@@ -1,6 +1,8 @@
 use std::cell::Cell;
 
 pub(crate) const SOFT: &str = " stroke-opacity=\".5\"";
+pub(crate) const SCREEN_WIDTH: f64 = 76.0;
+pub(crate) const SCREEN_HEIGHT: f64 = 44.0;
 pub(crate) const FILL: &str = " fill=\"currentColor\" stroke=\"none\"";
 
 pub(crate) const TICK_MARKUP: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"12\" viewBox=\"-6 0 16 12\" fill=\"none\"><path d=\"M7.5962 2.318L9.0104 3.7322L1.2322 11.5104L-3.0104 7.2678L-1.5962 5.8536L1.2322 8.682Z\" fill=\"currentColor\"/></svg>";
@@ -254,9 +256,19 @@ pub(crate) fn web_window(p: &WebPalette) -> String {
 }
 
 pub(crate) fn screen() -> String {
-    let mut out = rect(10.0, 6.0, 76.0, 44.0, 4.0, "");
-    out.push_str(&line(40.0, 56.0, 56.0, 56.0, ""));
-    out.push_str(&line(48.0, 50.0, 48.0, 56.0, ""));
+    screen_of(SCREEN_WIDTH, SCREEN_HEIGHT, "")
+}
+
+pub(crate) fn faint_screen() -> String {
+    screen_of(SCREEN_WIDTH, SCREEN_HEIGHT, SOFT)
+}
+
+pub(crate) fn screen_of(width: f64, height: f64, more: &str) -> String {
+    let left = rounded(48.0 - width / 2.0);
+    let top = rounded(50.0 - height);
+    let mut out = rect(left, top, width, height, 4.0, more);
+    out.push_str(&line(40.0, 56.0, 56.0, 56.0, more));
+    out.push_str(&line(48.0, 50.0, 48.0, 56.0, more));
     out
 }
 
@@ -291,40 +303,25 @@ pub(crate) fn letters(t: &str) -> String {
     out
 }
 
-pub(crate) fn mic(dx: f64) -> String {
-    let mut out = rect(42.0 + dx, 8.0, 12.0, 24.0, 6.0, "");
-    let cradle = format!(
-        "M{} 24 Q{} 38 {} 38 Q{} 38 {} 24",
-        number(36.0 + dx),
-        number(36.0 + dx),
-        number(48.0 + dx),
-        number(60.0 + dx),
-        number(60.0 + dx)
-    );
-    out.push_str(&path(&cradle, ""));
-    out.push_str(&line(48.0 + dx, 38.0, 48.0 + dx, 48.0, ""));
-    out.push_str(&line(40.0 + dx, 48.0, 56.0 + dx, 48.0, ""));
+pub(crate) fn mic() -> String {
+    let mut out = rect(42.0, 8.0, 12.0, 24.0, 6.0, "");
+    out.push_str(&path("M36 24 Q36 38 48 38 Q60 38 60 24", ""));
+    out.push_str(&line(48.0, 38.0, 48.0, 48.0, ""));
+    out.push_str(&line(40.0, 48.0, 56.0, 48.0, ""));
     out
 }
 
-pub(crate) fn desk_mic(dx: f64) -> String {
-    let mut out = rect(34.0 + dx, 6.0, 16.0, 28.0, 8.0, "");
+pub(crate) fn desk_mic() -> String {
+    let mut out = rect(40.0, 6.0, 16.0, 28.0, 8.0, "");
     for y in [14.0, 19.0, 24.0] {
-        out.push_str(&line(38.0 + dx, y, 46.0 + dx, y, SOFT));
+        out.push_str(&line(44.0, y, 52.0, y, SOFT));
     }
-    let arm = format!(
-        "M{} 20 H{} V24 Q{} 38 {} 38 Q{} 38 {} 24 V20 H{}",
-        number(34.0 + dx),
-        number(30.0 + dx),
-        number(30.0 + dx),
-        number(42.0 + dx),
-        number(54.0 + dx),
-        number(54.0 + dx),
-        number(50.0 + dx)
-    );
-    out.push_str(&path(&arm, ""));
-    out.push_str(&line(42.0 + dx, 38.0, 42.0 + dx, 47.0, ""));
-    out.push_str(&rect(31.0 + dx, 47.0, 22.0, 5.0, 2.5, ""));
+    out.push_str(&path(
+        "M40 20 H36 V24 Q36 38 48 38 Q60 38 60 24 V20 H56",
+        "",
+    ));
+    out.push_str(&line(48.0, 38.0, 48.0, 47.0, ""));
+    out.push_str(&rect(37.0, 47.0, 22.0, 5.0, 2.5, ""));
     out
 }
 
@@ -347,18 +344,25 @@ pub(crate) fn usb_logo(x: f64) -> String {
     out
 }
 
+pub(crate) fn cone() -> String {
+    path(
+        "M28 24 H36 L48 14 V46 L36 36 H28 Z",
+        " fill=\"currentColor\" fill-opacity=\".2\"",
+    )
+}
+
 pub(crate) fn speaker() -> String {
-    let mut out = path("M22 24 H30 L42 14 V46 L30 36 H22 Z", "");
-    out.push_str(&path("M50 22 Q56 30 50 38", ""));
-    out.push_str(&path("M56 16 Q66 30 56 44", SOFT));
+    let mut out = cone();
+    out.push_str(&path("M56 22 Q62 30 56 38", ""));
+    out.push_str(&path("M62 16 Q72 30 62 44", SOFT));
     out
 }
 
 pub(crate) fn cans() -> String {
-    let mut out = path("M23.5 30 V27 Q23.5 8 48 8 Q72.5 8 72.5 27 V30", "");
+    let mut out = path("M23.5 27 V24 Q23.5 5 48 5 Q72.5 5 72.5 24 V27", "");
     for x in [17.0, 66.0] {
-        out.push_str(&wash(x, 30.0, 13.0, 22.0, 5.0, 0.2));
-        out.push_str(&rect(x, 30.0, 13.0, 22.0, 5.0, ""));
+        out.push_str(&wash(x, 27.0, 13.0, 22.0, 5.0, 0.2));
+        out.push_str(&rect(x, 27.0, 13.0, 22.0, 5.0, ""));
     }
     out
 }
@@ -545,9 +549,9 @@ pub(crate) fn slashed(inner: &str, x1: f64, y1: f64, x2: f64, y2: f64) -> String
 }
 
 pub(crate) fn copies(front: &str) -> String {
-    let back = rect(28.0, 8.0, 44.0, 32.0, 3.0, SOFT);
+    let back = rect(30.0, 8.0, 44.0, 32.0, 3.0, SOFT);
     let cutout = rect(
-        20.0,
+        22.0,
         16.0,
         44.0,
         32.0,
@@ -555,8 +559,8 @@ pub(crate) fn copies(front: &str) -> String {
         " fill=\"#000\" stroke=\"#000\" stroke-width=\"3\"",
     );
     let mut out = masked(&back, &cutout);
-    out.push_str(&wash(20.0, 16.0, 44.0, 32.0, 3.0, 0.22));
-    out.push_str(&rect(20.0, 16.0, 44.0, 32.0, 3.0, ""));
+    out.push_str(&wash(22.0, 16.0, 44.0, 32.0, 3.0, 0.22));
+    out.push_str(&rect(22.0, 16.0, 44.0, 32.0, 3.0, ""));
     out.push_str(front);
     out
 }

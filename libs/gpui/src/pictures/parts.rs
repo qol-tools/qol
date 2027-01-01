@@ -121,33 +121,24 @@ pub(super) fn waves(x: f64, cy: f64) -> String {
     path(&near, "") + &path(&far, SOFT)
 }
 
-pub(super) fn bulb(cx: f64) -> String {
-    let glass = format!(
-        "M{} 39 C{} 34 {} 32 {} 24 A12 12 0 0 1 {} 24 C{} 32 {} 34 {} 39 Z",
-        n(cx - 5.0),
-        n(cx - 5.0),
-        n(cx - 12.0),
-        n(cx - 12.0),
-        n(cx + 12.0),
-        n(cx + 12.0),
-        n(cx + 5.0),
-        n(cx + 5.0)
-    );
-    path(&glass, " fill=\"currentColor\" fill-opacity=\".2\"")
-        + &line(cx - 5.0, 43.5, cx + 5.0, 43.5, "")
-        + &line(cx - 3.0, 48.0, cx + 3.0, 48.0, "")
+pub(super) fn bulb() -> String {
+    path(
+        "M43 39 C43 34 36 32 36 24 A12 12 0 0 1 60 24 C60 32 53 34 53 39 Z",
+        " fill=\"currentColor\" fill-opacity=\".2\"",
+    ) + &line(43.0, 43.5, 53.0, 43.5, "")
+        + &line(45.0, 48.0, 51.0, 48.0, "")
 }
 
-pub(super) fn bulb_rays(cx: f64) -> String {
+pub(super) fn bulb_rays() -> String {
     [
-        [0.0, 4.0, 0.0, 7.5],
-        [-15.0, 9.0, -12.5, 11.5],
-        [15.0, 9.0, 12.5, 11.5],
-        [-21.0, 24.0, -17.0, 24.0],
-        [21.0, 24.0, 17.0, 24.0],
+        [48.0, 4.0, 48.0, 7.5],
+        [33.0, 9.0, 35.5, 11.5],
+        [63.0, 9.0, 60.5, 11.5],
+        [27.0, 24.0, 31.0, 24.0],
+        [69.0, 24.0, 65.0, 24.0],
     ]
     .into_iter()
-    .map(|[x1, y1, x2, y2]| line(cx + x1, y1, cx + x2, y2, ""))
+    .map(|[x1, y1, x2, y2]| line(x1, y1, x2, y2, ""))
     .collect()
 }
 
@@ -185,20 +176,6 @@ pub(super) fn camera(cx: f64, cy: f64) -> String {
     boxed(cx - 14.0, top, 28.0, 18.0, 3.0) + &path(&hump, "") + &circle(cx, cy + 1.0, 5.0, "")
 }
 
-pub(super) fn cone(x: f64) -> String {
-    path(
-        &format!(
-            "M{} 24 H{} L{} 14 V46 L{} 36 H{} Z",
-            n(x),
-            n(x + 8.0),
-            n(x + 20.0),
-            n(x + 8.0),
-            n(x)
-        ),
-        " fill=\"currentColor\" fill-opacity=\".2\"",
-    )
-}
-
 pub(super) fn clock(cx: f64, cy: f64, r: f64) -> String {
     let hands = format!(
         "M{} {} V{} L{} {}",
@@ -228,9 +205,14 @@ pub(super) fn pointer(x: f64, y: f64, k: f64, more: &str) -> String {
     )
 }
 
-pub(super) fn mouse_body(x: f64) -> String {
-    let split = format!("M{} 23 H{} M{} 5 V23", n(x), n(x + 30.0), n(x + 15.0));
-    boxed(x, 5.0, 30.0, 50.0, 15.0) + &path(&split, "") + &rect(x + 13.0, 10.0, 4.0, 8.0, 2.0, FILL)
+pub(super) fn mouse_body() -> String {
+    boxed(33.0, 5.0, 30.0, 50.0, 15.0)
+        + &path("M33 23 H63 M48 5 V23", "")
+        + &rect(46.0, 10.0, 4.0, 8.0, 2.0, FILL)
+}
+
+pub(super) fn window_frame() -> String {
+    boxed(10.0, 8.0, 76.0, 44.0, 4.0) + &line(10.0, 17.0, 86.0, 17.0, "")
 }
 
 pub(super) fn cog(cx: f64, cy: f64) -> String {

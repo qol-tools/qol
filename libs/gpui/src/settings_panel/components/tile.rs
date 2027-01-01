@@ -36,6 +36,7 @@ pub struct TileLayout {
     pub per_row: usize,
     pub art_width: f32,
     pub art_height: f32,
+    pub art_top: f32,
     pub gap: f32,
     pub name_style: TextStyle,
 }
@@ -46,7 +47,8 @@ pub fn tile_layout(tile_count: usize) -> TileLayout {
             per_row: 3,
             art_width: 112.0,
             art_height: 70.0,
-            gap: qol_theme::SPACE_INSET,
+            art_top: qol_theme::SPACE_SNUG,
+            gap: qol_theme::SPACE_STACK,
             name_style: TextStyle::ListName,
         }
     } else if tile_count <= 8 {
@@ -54,7 +56,8 @@ pub fn tile_layout(tile_count: usize) -> TileLayout {
             per_row: 4,
             art_width: 104.0,
             art_height: 65.0,
-            gap: qol_theme::SPACE_INSET,
+            art_top: qol_theme::SPACE_INSET,
+            gap: qol_theme::SPACE_TIGHT,
             name_style: TextStyle::ListName,
         }
     } else {
@@ -62,6 +65,7 @@ pub fn tile_layout(tile_count: usize) -> TileLayout {
             per_row: 5,
             art_width: 88.0,
             art_height: 55.0,
+            art_top: qol_theme::SPACE_PAD,
             gap: qol_theme::SPACE_SNUG,
             name_style: TextStyle::Detail,
         }
@@ -410,7 +414,7 @@ impl RenderOnce for SettingsTile {
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
+            .pt(px(layout.art_top))
             .gap(px(layout.gap))
             .px(px(qol_theme::SPACE_SNUG))
             .rounded(px(qol_theme::RADIUS_CARD));
@@ -508,6 +512,7 @@ impl RenderOnce for SettingsTile {
 mod tests {
     use super::{
         tile_arts, tile_grid_gap, tile_layout, ChooseKey, ChooseMoment, TileArt, TileLayout,
+        TILE_HEIGHT,
     };
     use crate::key::Key;
     use crate::word::Word;
@@ -523,7 +528,8 @@ mod tests {
                     per_row: 3,
                     art_width: 112.0,
                     art_height: 70.0,
-                    gap: qol_theme::SPACE_INSET,
+                    art_top: qol_theme::SPACE_SNUG,
+                    gap: qol_theme::SPACE_STACK,
                     name_style: TextStyle::ListName,
                 },
             ),
@@ -533,7 +539,8 @@ mod tests {
                     per_row: 3,
                     art_width: 112.0,
                     art_height: 70.0,
-                    gap: qol_theme::SPACE_INSET,
+                    art_top: qol_theme::SPACE_SNUG,
+                    gap: qol_theme::SPACE_STACK,
                     name_style: TextStyle::ListName,
                 },
             ),
@@ -543,7 +550,8 @@ mod tests {
                     per_row: 4,
                     art_width: 104.0,
                     art_height: 65.0,
-                    gap: qol_theme::SPACE_INSET,
+                    art_top: qol_theme::SPACE_INSET,
+                    gap: qol_theme::SPACE_TIGHT,
                     name_style: TextStyle::ListName,
                 },
             ),
@@ -553,7 +561,8 @@ mod tests {
                     per_row: 4,
                     art_width: 104.0,
                     art_height: 65.0,
-                    gap: qol_theme::SPACE_INSET,
+                    art_top: qol_theme::SPACE_INSET,
+                    gap: qol_theme::SPACE_TIGHT,
                     name_style: TextStyle::ListName,
                 },
             ),
@@ -563,6 +572,7 @@ mod tests {
                     per_row: 5,
                     art_width: 88.0,
                     art_height: 55.0,
+                    art_top: qol_theme::SPACE_PAD,
                     gap: qol_theme::SPACE_SNUG,
                     name_style: TextStyle::Detail,
                 },
@@ -573,6 +583,7 @@ mod tests {
                     per_row: 5,
                     art_width: 88.0,
                     art_height: 55.0,
+                    art_top: qol_theme::SPACE_PAD,
                     gap: qol_theme::SPACE_SNUG,
                     name_style: TextStyle::Detail,
                 },
@@ -580,6 +591,20 @@ mod tests {
         ];
         for (count, expected) in cases {
             assert_eq!(tile_layout(count), expected, "count {count}");
+        }
+    }
+
+    #[test]
+    fn a_two_line_name_leaves_the_picture_where_it_is() {
+        for count in [6, 8, 9] {
+            let layout = tile_layout(count);
+            let name = layout.name_style.spec();
+            let line = name.size * name.line_height;
+            let used = layout.art_top + layout.art_height + layout.gap + 2.0 * line;
+            assert!(
+                used <= TILE_HEIGHT - 2.0 * qol_theme::LINE,
+                "{count}: {used}"
+            );
         }
     }
 

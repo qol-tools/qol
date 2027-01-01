@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use gpui::RenderImage;
 use qol_sync::Mutex;
 
-use super::{fitted, library, PictureContext, Tone};
+use super::{fitted, PictureContext, Tone};
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
@@ -38,7 +38,7 @@ pub fn image(
     }
     let source = super::markup(spec, context)?.replace("currentColor", &format!("#{ink:06x}"));
     let tree = parse(&source)?;
-    let transform = centred_transform(&tree, width_px, height_px)?;
+    let transform = scale_transform(&tree, width_px, height_px);
     raster(key, &tree, width_px, height_px, transform, false)
 }
 
@@ -130,28 +130,9 @@ pub fn fitted_image(
             tone == Tone::Rest,
         );
     }
-    let frame = fitted::markup(library::frame_of(spec), tone, width, height, context)?;
-    let bounds = drawn_bounds(&frame)?;
-    let (fit, _, _) = fitted::fit_transform(
-        bounds.x(),
-        bounds.y(),
-        bounds.width(),
-        bounds.height(),
-        width_px,
-        height_px,
-    );
-    let stroke = scale_factor / fit;
-    let source = fitted::with_default_stroke(&source, stroke);
+    let (scale, tx, ty) = fitted::fit_transform(fitted::SHEET, width_px, height_px);
+    let source = fitted::with_default_stroke(&source, scale_factor / scale);
     let tree = parse(&source)?;
-    let bounds = drawn_bounds(&fitted::with_default_stroke(&frame, stroke))?;
-    let (scale, tx, ty) = fitted::fit_transform(
-        bounds.x(),
-        bounds.y(),
-        bounds.width(),
-        bounds.height(),
-        width_px,
-        height_px,
-    );
     let transform = resvg::tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, tx, ty);
     raster(
         key,
@@ -219,23 +200,10 @@ fn stack_part(
     }
     let (width, height) = (fitted::STACK_WIDTH, fitted::STACK_HEIGHT);
     let drawing = fitted::markup(spec, tone, width, height, context)?;
-    let frame = fitted::markup(library::frame_of(spec), tone, width, height, context)?;
-    let bounds = drawn_bounds(&frame)?;
-    let fit = (width / bounds.width()).min(height / bounds.height());
+    let (_, _, sheet_width, sheet_height) = fitted::SHEET;
+    let fit = (width / sheet_width).min(height / sheet_height);
     let drawing = fitted::with_default_stroke(&drawing, 1.0 / fit);
-    let bounds = drawn_bounds(&fitted::with_default_stroke(&frame, 1.0 / fit))?;
-    fitted::stack_drawing(
-        &drawing,
-        x,
-        y,
-        (bounds.x(), bounds.y(), bounds.width(), bounds.height()),
-        prefix,
-    )
-}
-
-fn drawn_bounds(markup: &str) -> Option<resvg::tiny_skia::Rect> {
-    let bounds = parse(markup)?.root().abs_stroke_bounding_box();
-    (bounds.width() > 0.0 && bounds.height() > 0.0).then_some(bounds)
+    fitted::stack_drawing(&drawing, x, y, fitted::SHEET, prefix)
 }
 
 fn cached(key: &CacheKey) -> Option<Arc<RenderImage>> {
@@ -270,26 +238,6 @@ fn scale_transform(
         width_px as f32 / size.width(),
         height_px as f32 / size.height(),
     )
-}
-
-fn centred_transform(
-    tree: &resvg::usvg::Tree,
-    width_px: u32,
-    height_px: u32,
-) -> Option<resvg::tiny_skia::Transform> {
-    let scale = scale_transform(tree, width_px, height_px);
-    let mut drawn = resvg::tiny_skia::Pixmap::new(width_px, height_px)?;
-    resvg::render(tree, scale, &mut drawn.as_mut());
-    let width = width_px as usize;
-    let inked = |column: &usize| {
-        let mut pixels = drawn.pixels().iter().skip(*column).step_by(width);
-        pixels.any(|pixel| pixel.alpha() != 0)
-    };
-    let left = (0..width).find(inked)?;
-    let right = (0..width).rfind(inked)?;
-    let spare = width - 1 - right;
-    let shift = (spare as f32 - left as f32) / 2.0;
-    Some(scale.post_translate(shift.trunc(), 0.0))
 }
 
 fn raster(

@@ -66,6 +66,7 @@ pub(crate) fn tone_for(spec: &str, tone: Tone) -> Tone {
     }
 }
 
+pub(crate) const SHEET: (f32, f32, f32, f32) = (4.0, 2.0, 88.0, 56.0);
 pub(crate) const STACK_WIDTH: f32 = 44.0;
 pub(crate) const STACK_HEIGHT: f32 = 27.5;
 
@@ -253,10 +254,7 @@ pub(crate) fn with_default_stroke(markup: &str, width: f32) -> String {
 }
 
 pub(crate) fn fit_transform(
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
+    (x, y, width, height): (f32, f32, f32, f32),
     width_px: u32,
     height_px: u32,
 ) -> (f32, f32, f32) {
@@ -296,7 +294,7 @@ mod tests {
         let box_height = 35.0f32;
         let epsilon = 0.001f32;
         for (x, y, width, height) in cases {
-            let (scale, tx, ty) = fit_transform(x, y, width, height, 56, 35);
+            let (scale, tx, ty) = fit_transform((x, y, width, height), 56, 35);
             let left = x * scale + tx;
             let right = (x + width) * scale + tx;
             let top = y * scale + ty;
