@@ -3,7 +3,7 @@ use gpui::*;
 use super::layout::HEADER_HEIGHT;
 use super::trace;
 use super::LauncherView;
-use crate::discovery::search::{ResultSource, SearchMode};
+use crate::discovery::search::{ResultSource, Scored, SearchMode};
 use qol_gpui::icon::{icon, Icon};
 use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::page_of;
@@ -62,7 +62,7 @@ fn option_actions(source: Option<ResultSource>, boost: i32) -> Vec<OptionAction>
     if source.is_some_and(|source| matches!(source, ResultSource::App) || source.is_file()) {
         actions.push(OptionAction::OpenFolder);
     }
-    if matches!(source, Some(ResultSource::App)) {
+    if source.is_some() {
         actions.push(OptionAction::BoostUp);
         if boost > 0 {
             actions.push(OptionAction::BoostDown);
@@ -237,8 +237,8 @@ impl LauncherView {
     fn available_options(&self) -> Vec<OptionAction> {
         let selected = self.store.get(self.state.scroll_list.selected);
         option_actions(
-            selected.map(|scored| scored.source),
-            selected.map_or(0, |scored| scored.manual_boost),
+            selected.map(|scored| scored.row().source),
+            selected.map_or(0, Scored::raise),
         )
     }
 
@@ -464,6 +464,7 @@ mod tests {
                 OptionAction::Files,
                 OptionAction::Open,
                 OptionAction::OpenFolder,
+                OptionAction::BoostUp,
             ]
         );
         assert_eq!(
@@ -477,6 +478,18 @@ mod tests {
                 OptionAction::BoostDown,
             ]
         );
+        for source in [ResultSource::Flow, ResultSource::Action] {
+            assert_eq!(
+                option_actions(Some(source), 25),
+                vec![
+                    OptionAction::Apps,
+                    OptionAction::Files,
+                    OptionAction::Open,
+                    OptionAction::BoostUp,
+                    OptionAction::BoostDown,
+                ]
+            );
+        }
     }
 
     #[test]

@@ -30,7 +30,7 @@ use super::trace;
 use super::transitions::Prop;
 use super::view;
 use super::LauncherView;
-use crate::discovery::search::{ResultItem, SearchMode};
+use crate::discovery::search::{ResultItem, Scored, SearchMode};
 
 #[cfg(debug_assertions)]
 static LAST_RENDER_US: AtomicU64 = AtomicU64::new(0);
@@ -690,9 +690,7 @@ impl LauncherView {
         };
 
         let results = self.store.results();
-        let top_use = results
-            .first()
-            .map_or(0, |result| result.frecency_bonus + result.manual_boost);
+        let top_use = results.first().map_or(0, Scored::weight);
         let mut out = VisibleRows {
             rows: Vec::with_capacity(visible),
             heights: Vec::with_capacity(visible),
@@ -728,10 +726,7 @@ impl LauncherView {
                     )
                 }
                 item => {
-                    let strength = strength(sizing::usage_strength(
-                        scored.frecency_bonus + scored.manual_boost,
-                        top_use,
-                    ));
+                    let strength = strength(sizing::usage_strength(scored.weight(), top_use));
                     let (shot, entry) = match item {
                         Some(ResultItem::App(entry)) => {
                             if self.details.app(&entry.path).is_none() {

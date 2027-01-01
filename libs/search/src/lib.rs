@@ -1,9 +1,24 @@
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FuzzyMatch {
-    pub score: i32,
+    score: i32,
     pub positions: Vec<usize>,
+}
+
+impl FuzzyMatch {
+    pub fn score(&self) -> i32 {
+        self.score
+    }
+
+    pub fn behind(mut self, by: u32) -> Self {
+        self.score = self.score.saturating_add_unsigned(by);
+        self
+    }
+
+    pub fn and(mut self, other: Self) -> Self {
+        self.score += other.score;
+        self.positions.extend(other.positions);
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

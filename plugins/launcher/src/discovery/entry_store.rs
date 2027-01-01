@@ -1,22 +1,17 @@
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::discovery;
-use crate::frecency::{self, FrequencyData};
+use qol_frecency::ranking::{RankKey, Ranking};
 use qol_plugin_api::launcher_actions::ActionEntry;
 use qol_plugin_api::launcher_flows::FlowEntry;
 
 use super::search::{
-    self, EntrySlices, FrecencyConfig, Fuzziness, MatchKind, ResultItem, ResultSource, Scored,
-    SearchMode,
+    self, EntrySlices, Fuzziness, ResultItem, ResultSource, Row, Scored, SearchMode,
 };
 #[cfg(debug_assertions)]
 use super::trace::{self, FilterSample};
 
-const HALF_LIFE_DAYS: f64 = 7.0;
-const FREQUENCY_BONUS: i32 = 500;
 const MAX_FILTER_HISTORY: usize = 16;
 const MOST_USED_LIMIT: usize = 8;
 pub const RECENT_LIMIT: usize = 5;
@@ -42,9 +37,7 @@ pub struct EntryStore {
     cache: Vec<Scored>,
     cache_key: Option<FilterKey>,
     filter_history: Vec<(FilterKey, Vec<Scored>)>,
-    frecency: FrequencyData,
-    frecency_path: PathBuf,
-    boosts: HashMap<String, i32>,
+    ranking: Ranking,
     recent_entries: Vec<discovery::FileEntry>,
     before_typing: BeforeTyping,
 }
@@ -56,10 +49,9 @@ impl EntryStore {
         flow_entries: Arc<Vec<FlowEntry>>,
         action_entries: Arc<Vec<ActionEntry>>,
     ) -> Self {
-        let frecency_path = frecency::default_store_path(qol_conventions::launcher::WINDOW_TITLE);
-        discovery::legacy_store::move_legacy_store(&frecency_path);
-        let frecency = frecency::load(&frecency_path);
-        let boosts = load_boosts(&frecency_path);
+        let usage_path = qol_frecency::default_store_path(qol_conventions::launcher::WINDOW_TITLE);
+        discovery::legacy_store::move_legacy_store(&usage_path);
+        let raises_path = usage_path.with_file_name(qol_conventions::launcher::BOOSTS_FILE_NAME);
         Self {
             app_entries,
             file_entries,
@@ -68,9 +60,7 @@ impl EntryStore {
             cache: Vec::new(),
             cache_key: None,
             filter_history: Vec::new(),
-            frecency,
-            frecency_path,
-            boosts,
+            ranking: Ranking::load(usage_path, raises_path),
             recent_entries: Vec::new(),
             before_typing: BeforeTyping::default(),
         }
@@ -166,20 +156,9 @@ impl EntryStore {
         };
 
         self.cache = if incremental {
-            let frecency = self.frecency_config();
-            search::filtered_from_candidates(
-                EntrySlices {
-                    apps: &self.app_entries,
-                    files: &self.file_entries,
-                    flows: &self.flow_entries,
-                    actions: &self.action_entries,
-                },
-                &self.filter_history.last().unwrap().1,
-                query,
-                mode,
-                fuzziness,
-                Some(&frecency),
-            )
+            let (_, previous) = self.filter_history.last().unwrap();
+            let rows = previous.iter().map(Scored::row);
+            search::filtered(self.entries(), rows, query, fuzziness, &self.ranking)
         } else {
             self.filtered_full(query, mode, fuzziness)
         };
@@ -248,25 +227,27 @@ impl EntryStore {
     }
 
     pub fn name(&self, scored: &Scored) -> &str {
-        match scored.source {
-            ResultSource::App => &self.app_entries[scored.index].name,
-            ResultSource::File => &self.file_entries[scored.index].name,
-            ResultSource::Recent => &self.recent_entries[scored.index].name,
-            ResultSource::Flow => &self.flow_entries[scored.index].title,
-            ResultSource::Action => &self.action_entries[scored.index].label,
+        let Row { source, index } = scored.row();
+        match source {
+            ResultSource::App => &self.app_entries[index].name,
+            ResultSource::File => &self.file_entries[index].name,
+            ResultSource::Recent => &self.recent_entries[index].name,
+            ResultSource::Flow => &self.flow_entries[index].title,
+            ResultSource::Action => &self.action_entries[index].label,
         }
     }
 
     pub fn item(&self, scored: &Scored) -> Option<ResultItem<'_>> {
-        match scored.source {
-            ResultSource::App => self.app_entries.get(scored.index).map(ResultItem::App),
-            ResultSource::File => self.file_entries.get(scored.index).map(ResultItem::File),
-            ResultSource::Recent => self.recent_entries.get(scored.index).map(ResultItem::File),
-            ResultSource::Flow => self.flow_entries.get(scored.index).map(ResultItem::Flow),
-            ResultSource::Action => self
-                .action_entries
-                .get(scored.index)
-                .map(ResultItem::Action),
+        self.entries().item(scored.row())
+    }
+
+    fn entries(&self) -> EntrySlices<'_> {
+        EntrySlices {
+            apps: &self.app_entries,
+            files: &self.file_entries,
+            recent: &self.recent_entries,
+            flows: &self.flow_entries,
+            actions: &self.action_entries,
         }
     }
 
@@ -274,31 +255,9 @@ impl EntryStore {
         let previous_hint = search::extension_hint(&previous.query);
         previous.mode == next.mode
             && previous.fuzziness == next.fuzziness
-            && !previous.query.is_empty()
+            && !previous.query.trim().is_empty()
             && next.query.starts_with(&previous.query)
             && (previous_hint.is_none() || previous_hint == search::extension_hint(&next.query))
-    }
-
-    pub fn adjust_selected_boost(
-        &mut self,
-        selected: usize,
-        delta: i32,
-        query: &str,
-        mode: SearchMode,
-        fuzziness: Fuzziness,
-    ) -> Option<usize> {
-        let scored = self.get(selected)?;
-        if !matches!(scored.source, ResultSource::App) {
-            return None;
-        }
-        let app_index = scored.index;
-        let name = self.app_entries.get(app_index)?.name.clone();
-        self.adjust_boost(&name, delta);
-        self.invalidate_cache();
-        self.ensure_filtered(query, mode, fuzziness);
-        self.cache.iter().position(|result| {
-            matches!(result.source, ResultSource::App) && result.index == app_index
-        })
     }
 
     pub fn step_selected(
@@ -309,36 +268,14 @@ impl EntryStore {
         mode: SearchMode,
         fuzziness: Fuzziness,
     ) -> Option<usize> {
-        let score = self.get(selected)?.m.score;
-        let neighbour = if up {
-            self.get(selected.checked_sub(1)?)
-        } else {
-            self.get(selected + 1)
-        }?
-        .m
-        .score;
-        let delta = if up {
-            score - neighbour + 1
-        } else {
-            score - neighbour - 1
-        };
-        self.adjust_selected_boost(selected, delta, query, mode, fuzziness)
-    }
-
-    pub fn boost(&self, name: &str) -> i32 {
-        self.boosts.get(&name.to_lowercase()).copied().unwrap_or(0)
-    }
-
-    fn adjust_boost(&mut self, name: &str, delta: i32) {
-        let key = name.to_lowercase();
-        let current = self.boosts.get(&key).copied().unwrap_or(0);
-        let new_val = (current + delta).max(0);
-        if new_val == 0 {
-            self.boosts.remove(&key);
-        } else {
-            self.boosts.insert(key, new_val);
-        }
-        save_boosts(&self.frecency_path, &self.boosts);
+        let scored = *self.get(selected)?;
+        let key = RankKey::of(&self.item(&scored)?);
+        self.ranking.step(key, &self.cache, selected, up)?;
+        self.invalidate_cache();
+        self.ensure_filtered(query, mode, fuzziness);
+        self.cache
+            .iter()
+            .position(|result| result.row() == scored.row())
     }
 
     pub fn invalidate_cache(&mut self) {
@@ -347,21 +284,10 @@ impl EntryStore {
         self.filter_history.clear();
     }
 
-    pub fn record_launch(&mut self, name: &str) {
-        let key = name.to_lowercase();
-        let now = now_secs();
-        frecency::record(&mut self.frecency, key, now);
-        frecency::prune(&mut self.frecency, now, HALF_LIFE_DAYS);
-        frecency::save(&self.frecency_path, &self.frecency);
-    }
-
-    fn frecency_config(&self) -> FrecencyConfig<'_> {
-        FrecencyConfig {
-            data: &self.frecency,
-            now: now_secs(),
-            half_life_days: HALF_LIFE_DAYS,
-            bonus_weight: FREQUENCY_BONUS,
-            boosts: &self.boosts,
+    pub fn record_use(&mut self, scored: &Scored) {
+        if let Some(entry) = self.item(scored) {
+            let key = RankKey::of(&entry);
+            self.ranking.record(key);
         }
     }
 
@@ -369,119 +295,31 @@ impl EntryStore {
         if query.trim().is_empty() {
             return self.before_typing_results(mode);
         }
-        let frecency = self.frecency_config();
-        search::filtered(
-            EntrySlices {
-                apps: &self.app_entries,
-                files: &self.file_entries,
-                flows: &self.flow_entries,
-                actions: &self.action_entries,
-            },
-            query,
-            mode,
-            fuzziness,
-            Some(&frecency),
-        )
+        let entries = self.entries();
+        search::filtered(entries, entries.rows(mode), query, fuzziness, &self.ranking)
     }
-}
 
-impl EntryStore {
     fn before_typing_results(&self, mode: SearchMode) -> Vec<Scored> {
+        let entries = self.entries();
+        let listed = |rows: Vec<Row>| {
+            rows.into_iter()
+                .filter_map(move |row| Some((row, entries.item(row)?)))
+        };
         match mode {
-            SearchMode::Apps if self.before_typing.apps => self.most_used(),
-            SearchMode::Files if self.before_typing.files => (0..self.recent_entries.len())
-                .map(|index| unranked(ResultSource::Recent, index, index as i32, 0))
-                .collect(),
-            _ => Vec::new(),
+            SearchMode::Apps if self.before_typing.apps => self
+                .ranking
+                .most_used(listed(entries.rows(mode)), MOST_USED_LIMIT),
+            SearchMode::Files if self.before_typing.files => {
+                let recent = (0..entries.recent.len())
+                    .map(|index| Row {
+                        source: ResultSource::Recent,
+                        index,
+                    })
+                    .collect();
+                self.ranking.in_order(listed(recent))
+            }
+            SearchMode::Apps | SearchMode::Files => Vec::new(),
         }
-    }
-
-    fn most_used(&self) -> Vec<Scored> {
-        let now = now_secs();
-        let mut used: Vec<Scored> = self
-            .app_entries
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| {
-                let bonus = frecency::frequency_bonus(
-                    &entry.name.to_lowercase(),
-                    &self.frecency,
-                    now,
-                    HALF_LIFE_DAYS,
-                    FREQUENCY_BONUS,
-                );
-                let boost = self
-                    .boosts
-                    .get(&entry.name.to_lowercase())
-                    .copied()
-                    .unwrap_or(0);
-                (bonus > 0 || boost > 0).then(|| Scored {
-                    manual_boost: boost,
-                    ..unranked(ResultSource::App, index, -(bonus + boost), bonus)
-                })
-            })
-            .collect();
-        used.sort_by_key(|scored| scored.m.score);
-        used.truncate(MOST_USED_LIMIT);
-        used
-    }
-}
-
-fn unranked(source: ResultSource, index: usize, score: i32, frecency_bonus: i32) -> Scored {
-    Scored {
-        source,
-        index,
-        m: crate::FuzzyMatch {
-            score,
-            positions: Vec::new(),
-        },
-        match_kind: MatchKind::Prefix,
-        frecency_bonus,
-        manual_boost: 0,
-    }
-}
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-fn load_boosts(frecency_path: &Path) -> HashMap<String, i32> {
-    let boosts_path = frecency_path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(qol_conventions::launcher::BOOSTS_FILE_NAME);
-    let Ok(content) = std::fs::read_to_string(&boosts_path) else {
-        return HashMap::new();
-    };
-    let Ok(table) = content.parse::<toml::Table>() else {
-        return HashMap::new();
-    };
-    table
-        .into_iter()
-        .filter_map(|(k, v)| Some((k.to_lowercase(), v.as_integer()? as i32)))
-        .collect()
-}
-
-fn save_boosts(frecency_path: &Path, boosts: &HashMap<String, i32>) {
-    let boosts_path = frecency_path
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(qol_conventions::launcher::BOOSTS_FILE_NAME);
-    let table: toml::Table = boosts
-        .iter()
-        .map(|(k, v)| (k.clone(), toml::Value::Integer(*v as i64)))
-        .collect();
-    let Ok(content) = toml::to_string(&table) else {
-        return;
-    };
-    if let Err(error) = std::fs::write(&boosts_path, content) {
-        log::warn!(
-            "failed to save boosts to {}: {error}",
-            boosts_path.display()
-        );
     }
 }
 
@@ -490,161 +328,202 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    #[test]
-    fn repeated_boosts_follow_the_same_app_through_reordering() {
-        let temp = TempDir::new().unwrap();
-        let mut store = EntryStore {
-            app_entries: Arc::new(
-                ["Qol Rank Alpha", "Qol Rank Alpine"]
-                    .into_iter()
-                    .map(|name| discovery::AppEntry {
-                        name: name.to_string(),
-                        exec: vec!["/usr/bin/true".to_string()],
-                        path: PathBuf::from(format!("/{name}.desktop")),
-                    })
-                    .collect(),
-            ),
+    fn store(temp: &TempDir) -> EntryStore {
+        EntryStore {
+            app_entries: Arc::new(Vec::new()),
             file_entries: Arc::new(Vec::new()),
             flow_entries: Arc::new(Vec::new()),
             action_entries: Arc::new(Vec::new()),
             cache: Vec::new(),
             cache_key: None,
             filter_history: Vec::new(),
-            frecency: FrequencyData::default(),
-            frecency_path: temp.path().join("frequency.json"),
-            boosts: HashMap::new(),
+            ranking: Ranking::load(temp.path().join("usage"), temp.path().join("raises")),
             recent_entries: Vec::new(),
             before_typing: BeforeTyping::default(),
-        };
-        store.ensure_filtered("rank", SearchMode::Apps, Fuzziness::Balanced);
-        assert_eq!(store.name(&store.results()[0]), "Qol Rank Alpha");
-        let mut selected = 1;
-
-        for expected_boost in [25, 50] {
-            selected = store
-                .adjust_selected_boost(selected, 25, "rank", SearchMode::Apps, Fuzziness::Balanced)
-                .unwrap();
-            assert_eq!(store.name(store.get(selected).unwrap()), "Qol Rank Alpine");
-            assert_eq!(store.get(selected).unwrap().manual_boost, expected_boost);
-            assert_eq!(
-                load_boosts(&store.frecency_path)["qol rank alpine"],
-                expected_boost
-            );
-            assert!(!store.boosts.contains_key("qol rank alpha"));
         }
+    }
 
-        for expected_boost in [25, 0] {
-            selected = store
-                .adjust_selected_boost(selected, -25, "rank", SearchMode::Apps, Fuzziness::Balanced)
-                .unwrap();
-            assert_eq!(store.name(store.get(selected).unwrap()), "Qol Rank Alpine");
-            assert_eq!(store.get(selected).unwrap().manual_boost, expected_boost);
+    fn app(name: &str) -> discovery::AppEntry {
+        discovery::AppEntry {
+            name: name.to_string(),
+            exec: vec!["/usr/bin/true".to_string()],
+            path: PathBuf::from(format!("/{name}.desktop")),
         }
-        assert!(load_boosts(&store.frecency_path).is_empty());
+    }
 
-        let raised = store
-            .step_selected(1, true, "rank", SearchMode::Apps, Fuzziness::Balanced)
-            .unwrap();
-        assert_eq!(raised, 0);
-        assert_eq!(store.name(store.get(0).unwrap()), "Qol Rank Alpine");
-        let lowered = store
-            .step_selected(0, false, "rank", SearchMode::Apps, Fuzziness::Balanced)
-            .unwrap();
-        assert_eq!(lowered, 1);
-        assert_eq!(store.name(store.get(1).unwrap()), "Qol Rank Alpine");
-        assert!(store
-            .step_selected(0, true, "rank", SearchMode::Apps, Fuzziness::Balanced)
-            .is_none());
+    fn file(name: &str) -> discovery::FileEntry {
+        discovery::FileEntry {
+            name: name.to_string(),
+            path: PathBuf::from(format!("/work/{name}")),
+        }
+    }
+
+    fn flow(title: &str) -> FlowEntry {
+        FlowEntry {
+            plugin_id: "qol-flow".to_string(),
+            title: title.to_string(),
+            prompt: title.to_string(),
+            query: "rows".to_string(),
+            row_actions: Vec::new(),
+            icon: None,
+            enter: Default::default(),
+            panel: Default::default(),
+            detail: None,
+        }
+    }
+
+    fn action(label: &str, toggles: bool) -> ActionEntry {
+        ActionEntry {
+            plugin_id: "qol-sound".to_string(),
+            plugin: "Sound".to_string(),
+            action: label.to_lowercase().replace(' ', "-"),
+            label: label.to_string(),
+            picture: None,
+            toggles,
+        }
+    }
+
+    fn names(store: &EntryStore) -> Vec<String> {
+        store
+            .results()
+            .iter()
+            .map(|scored| store.name(scored).to_owned())
+            .collect()
+    }
+
+    fn every_kind(temp: &TempDir, mode: SearchMode) -> EntryStore {
+        let mut store = store(temp);
+        match mode {
+            SearchMode::Apps => {
+                store.app_entries = Arc::new(vec![app("Rank app"), app("Other rank app")]);
+                store.flow_entries = Arc::new(vec![flow("Rank flow")]);
+                store.action_entries =
+                    Arc::new(vec![action("Rank toggle", true), action("Rank on", false)]);
+            }
+            SearchMode::Files => {
+                store.file_entries = Arc::new(vec![file("rank.md"), file("old rank.md")]);
+            }
+        }
+        store
+    }
+
+    #[test]
+    fn every_kind_of_row_can_be_raised_to_the_top_and_lowered_again() {
+        for mode in [SearchMode::Apps, SearchMode::Files] {
+            let rows = every_kind(&TempDir::new().unwrap(), mode)
+                .entries()
+                .rows(mode);
+            for row in rows {
+                let temp = TempDir::new().unwrap();
+                let mut store = every_kind(&temp, mode);
+                store.ensure_filtered("rank", mode, Fuzziness::Balanced);
+                let place = |store: &EntryStore| {
+                    store
+                        .results()
+                        .iter()
+                        .position(|placed| placed.row() == row)
+                };
+                let first = place(&store).unwrap();
+                let mut selected = first;
+                while selected > 0 {
+                    let raised = store
+                        .step_selected(selected, true, "rank", mode, Fuzziness::Balanced)
+                        .unwrap();
+                    assert!(raised < selected, "{row:?} stayed at {selected}");
+                    selected = raised;
+                }
+                assert_eq!(place(&store), Some(0), "{row:?}");
+                let lowered = store.step_selected(0, false, "rank", mode, Fuzziness::Balanced);
+                assert_eq!(lowered > Some(0), first > 0, "{row:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn one_use_brings_every_kind_of_row_to_the_top() {
+        for mode in [SearchMode::Apps, SearchMode::Files] {
+            let rows = every_kind(&TempDir::new().unwrap(), mode)
+                .entries()
+                .rows(mode);
+            for row in rows {
+                let temp = TempDir::new().unwrap();
+                let mut store = every_kind(&temp, mode);
+                let key = RankKey::of(&store.entries().item(row).unwrap());
+                store.ranking.record(key);
+
+                store.ensure_filtered("rank", mode, Fuzziness::Balanced);
+
+                assert_eq!(store.results()[0].row(), row);
+            }
+        }
     }
 
     #[test]
     fn a_longer_extension_finds_files_the_shorter_one_filtered_out() {
         let temp = TempDir::new().unwrap();
-        let mut store = EntryStore {
-            app_entries: Arc::new(Vec::new()),
-            file_entries: Arc::new(
-                ["notes.r", "notes.rs", "notes.rst"]
-                    .into_iter()
-                    .map(|name| discovery::FileEntry {
-                        name: name.to_string(),
-                        path: PathBuf::from(format!("/work/{name}")),
-                    })
-                    .collect(),
-            ),
-            flow_entries: Arc::new(Vec::new()),
-            action_entries: Arc::new(Vec::new()),
-            cache: Vec::new(),
-            cache_key: None,
-            filter_history: Vec::new(),
-            frecency: FrequencyData::default(),
-            frecency_path: temp.path().join("frequency.json"),
-            boosts: HashMap::new(),
-            recent_entries: Vec::new(),
-            before_typing: BeforeTyping::default(),
-        };
-        let names = |store: &EntryStore| -> Vec<String> {
-            store
-                .results()
-                .iter()
-                .map(|scored| store.name(scored).to_owned())
-                .collect()
-        };
+        let mut store = store(&temp);
+        store.file_entries = Arc::new(["notes.r", "notes.rs", "notes.rst"].map(file).to_vec());
 
-        for (query, expected) in [
-            ("notes.r", "notes.r"),
-            ("notes.rs", "notes.rs"),
-            ("notes.rst", "notes.rst"),
-        ] {
+        for query in ["notes.r", "notes.rs", "notes.rst"] {
             store.ensure_filtered(query, SearchMode::Files, Fuzziness::Strict);
-            assert_eq!(names(&store), [expected], "query {query}");
+            assert_eq!(names(&store), [query], "query {query}");
         }
     }
 
     #[test]
-    fn boosts_raise_apps_in_the_most_used_list() {
+    fn typing_after_a_blank_searches_everything() {
         let temp = TempDir::new().unwrap();
-        let mut frecency = FrequencyData::default();
-        let now = now_secs();
-        for _ in 0..3 {
-            frecency::record(&mut frecency, "qol rank alpha".to_string(), now);
-        }
-        frecency::record(&mut frecency, "qol rank alpine".to_string(), now);
-        let mut store = EntryStore {
-            app_entries: Arc::new(
-                ["Qol Rank Alpha", "Qol Rank Alpine", "Qol Rank Unused"]
-                    .into_iter()
-                    .map(|name| discovery::AppEntry {
-                        name: name.to_string(),
-                        exec: vec!["/usr/bin/true".to_string()],
-                        path: PathBuf::from(format!("/{name}.desktop")),
-                    })
-                    .collect(),
-            ),
-            file_entries: Arc::new(Vec::new()),
-            flow_entries: Arc::new(Vec::new()),
-            action_entries: Arc::new(Vec::new()),
-            cache: Vec::new(),
-            cache_key: None,
-            filter_history: Vec::new(),
-            frecency,
-            frecency_path: temp.path().join("frequency.json"),
-            boosts: HashMap::new(),
-            recent_entries: Vec::new(),
-            before_typing: BeforeTyping {
-                apps: true,
-                files: false,
-            },
-        };
-        store.ensure_filtered("", SearchMode::Apps, Fuzziness::Balanced);
-        assert_eq!(store.result_count(), 2);
-        assert_eq!(store.name(&store.results()[0]), "Qol Rank Alpha");
+        let mut store = every_kind(&temp, SearchMode::Apps);
+        store.before_typing.apps = true;
+        store.ensure_filtered(" ", SearchMode::Apps, Fuzziness::Balanced);
+        assert_eq!(store.result_count(), 0);
 
-        let mut selected = 1;
-        while selected > 0 {
-            selected = store
-                .adjust_selected_boost(selected, 25, "", SearchMode::Apps, Fuzziness::Balanced)
-                .unwrap();
+        store.ensure_filtered(" rank", SearchMode::Apps, Fuzziness::Balanced);
+
+        let found = names(&store);
+        store.invalidate_cache();
+        store.ensure_filtered(" rank", SearchMode::Apps, Fuzziness::Balanced);
+        assert!(!found.is_empty());
+        assert_eq!(found, names(&store));
+    }
+
+    #[test]
+    fn the_most_used_list_holds_every_kind_in_order_of_use_and_raise() {
+        let temp = TempDir::new().unwrap();
+        let mut store = every_kind(&temp, SearchMode::Apps);
+        store.before_typing.apps = true;
+        let uses = [
+            (ResultSource::App, 3),
+            (ResultSource::Flow, 2),
+            (ResultSource::Action, 1),
+        ];
+        for (source, count) in uses {
+            for _ in 0..count {
+                let row = Row { source, index: 0 };
+                let key = RankKey::of(&store.entries().item(row).unwrap());
+                store.ranking.record(key);
+            }
         }
-        assert_eq!(store.name(&store.results()[0]), "Qol Rank Alpine");
+        store.ensure_filtered("", SearchMode::Apps, Fuzziness::Balanced);
+        assert_eq!(names(&store), ["Rank app", "Rank flow", "Rank toggle"]);
+
+        let raised = store.step_selected(2, true, "", SearchMode::Apps, Fuzziness::Balanced);
+
+        assert_eq!(raised, Some(1));
+        assert_eq!(names(&store), ["Rank app", "Rank toggle", "Rank flow"]);
+    }
+
+    #[test]
+    fn a_recent_file_can_be_raised() {
+        let temp = TempDir::new().unwrap();
+        let mut store = store(&temp);
+        store.before_typing.files = true;
+        store.set_recent_files(["a.md", "b.md", "c.md"].map(PathBuf::from).to_vec());
+        store.ensure_filtered("", SearchMode::Files, Fuzziness::Balanced);
+        assert_eq!(names(&store), ["a.md", "b.md", "c.md"]);
+
+        store.step_selected(2, true, "", SearchMode::Files, Fuzziness::Balanced);
+
+        assert_eq!(names(&store), ["a.md", "c.md", "b.md"]);
     }
 }

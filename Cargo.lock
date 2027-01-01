@@ -6848,9 +6848,11 @@ dependencies = [
  "qol-config",
  "qol-fs",
  "qol-runtime",
+ "qol-search",
  "serde",
  "serde_json",
  "tempfile",
+ "toml 0.9.12+spec-1.1.0",
  "workspace-hack",
 ]
 
@@ -7127,7 +7129,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "toml 0.9.12+spec-1.1.0",
  "windows-sys 0.59.0",
  "workspace-hack",
 ]
@@ -7632,7 +7633,6 @@ dependencies = [
 name = "qol-search"
 version = "0.2.1"
 dependencies = [
- "serde",
  "workspace-hack",
 ]
 

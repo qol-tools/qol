@@ -21,8 +21,8 @@ placeholder = "Folder to search"
 [field.most_used_apps]
 type = "boolean"
 config_key = "most_used_apps"
-label = "Most used apps before you type"
-description = "Show the apps you open most while the search is empty."
+label = "Most used before you type"
+description = "Show the apps and actions you use most while the search is empty."
 section = "launcher"
 default = true
 

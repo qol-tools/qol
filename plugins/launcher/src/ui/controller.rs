@@ -9,7 +9,7 @@ use super::input::InputEffect;
 use super::layout::{full_window_height, window_height_for_detail, WINDOW_WIDTH};
 use super::trace;
 use super::LauncherView;
-use crate::discovery::search::{ResultItem, ResultSource, SearchMode};
+use crate::discovery::search::{ResultItem, SearchMode};
 
 const DETAIL_SCROLL_STEP: f32 = 54.0;
 
@@ -238,11 +238,9 @@ impl LauncherView {
             return;
         };
         let name = self.store.name(scored).to_owned();
-        let cue = if !matches!(scored.source, ResultSource::App) {
-            Cue::NoRank { name }
-        } else if up && selected == 0 {
+        let cue = if up && selected == 0 {
             Cue::AlreadyTop { name }
-        } else if !up && self.store.boost(&name) == 0 {
+        } else if !up && scored.raise() == 0 {
             Cue::NotRaised { name }
         } else {
             let before = self.last_layout.clone();
@@ -275,7 +273,7 @@ impl LauncherView {
             self.state.mode,
             self.state.fuzziness,
         );
-        let Some(scored) = self.store.get(self.state.scroll_list.selected) else {
+        let Some(scored) = self.store.get(self.state.scroll_list.selected).copied() else {
             log::warn!(
                 "launch_selected: no scored item at index {}",
                 self.state.scroll_list.selected
@@ -285,28 +283,28 @@ impl LauncherView {
         log::debug!(
             "launch_selected: index={} source={:?} name={:?}",
             self.state.scroll_list.selected,
-            scored.source,
-            self.store.name(scored)
+            scored.row().source,
+            self.store.name(&scored)
         );
-        let Some(item) = self.store.item(scored) else {
+        let Some(item) = self.store.item(&scored) else {
             log::warn!("launch_selected: failed to resolve item");
             return;
         };
-        if let crate::discovery::search::ResultItem::Flow(entry) = item {
-            self.open_flow(entry.clone(), cx);
+        if let ResultItem::Flow(entry) = item {
+            let entry = entry.clone();
+            self.store.record_use(&scored);
+            self.open_flow(entry, cx);
             return;
         }
         if let ResultItem::Action(entry) = item {
             let entry = entry.clone();
-            self.store.record_launch(&entry.key());
+            self.store.record_use(&scored);
             self.press_once_hidden = Some(entry);
             self.yield_focus();
             self.request_dismiss("action");
             cx.notify();
             return;
         }
-        let is_app = matches!(scored.source, crate::discovery::search::ResultSource::App);
-        let name = self.store.name(scored).to_string();
         log::debug!("launching item...");
         trace::launch(self, "send", started);
         let launch_result = crate::launch::launch_item(&item);
@@ -320,9 +318,7 @@ impl LauncherView {
         self.yield_focus();
         self.request_dismiss("launch");
         cx.notify();
-        if is_app {
-            self.store.record_launch(&name);
-        }
+        self.store.record_use(&scored);
     }
 
     pub(super) fn open_selected_folder(&mut self, cx: &mut Context<Self>) {

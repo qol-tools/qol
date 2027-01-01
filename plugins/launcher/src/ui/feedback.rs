@@ -35,9 +35,6 @@ pub enum Cue {
     NotRaised {
         name: String,
     },
-    NoRank {
-        name: String,
-    },
     Level {
         level: Fuzziness,
         count: usize,
@@ -98,7 +95,6 @@ impl Cue {
             Self::Moved { name, .. }
             | Self::AlreadyTop { name }
             | Self::NotRaised { name }
-            | Self::NoRank { name }
             | Self::Copied { name, .. } => Some(name),
             Self::Level { .. } | Self::Strictest | Self::Loosest | Self::OpeningFolder { .. } => {
                 None
@@ -144,10 +140,7 @@ impl Cue {
     }
 
     pub fn nudges(&self) -> bool {
-        matches!(
-            self,
-            Self::AlreadyTop { .. } | Self::NotRaised { .. } | Self::NoRank { .. }
-        )
+        matches!(self, Self::AlreadyTop { .. } | Self::NotRaised { .. })
     }
 
     pub fn closes_after(&self) -> Option<Duration> {
@@ -281,10 +274,6 @@ mod tests {
             .closes_after(),
             Some(COPY_CLOSE)
         );
-        assert!(Cue::NoRank {
-            name: "notes.md".to_owned()
-        }
-        .nudges());
         assert_eq!(Cue::Strictest.closes_after(), None);
     }
 
