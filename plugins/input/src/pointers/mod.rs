@@ -14,7 +14,6 @@ pub struct Device {
     pub id: u16,
     pub name: String,
     pub pointer: u16,
-    pub moved: bool,
 }
 
 #[derive(Debug, Serialize)]

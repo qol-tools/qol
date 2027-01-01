@@ -29,7 +29,7 @@ platforms = ["linux"]
 
 [section.mouse_own_cursors]
 label = "Your mice"
-description = "Choose a mouse to change its cursor."
+description = "A mouse appears here once you move it. Choose one to change its cursor."
 device_kind = "mouse"
 platforms = ["linux"]
 
@@ -122,7 +122,7 @@ active_value_from = "double_click"
 type = "action"
 label = "A cursor for each mouse"
 active_label = "A cursor for each mouse"
-description = "Each mouse moves its own cursor, marked with a coloured dot."
+description = "A mouse gets its own cursor, marked with a coloured dot, once you move it."
 section = "mouse_cursors"
 action = "cursors_on"
 active_action = "cursors_off"

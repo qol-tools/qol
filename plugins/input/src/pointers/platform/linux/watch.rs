@@ -112,7 +112,6 @@ mod tests {
             id,
             name: name.into(),
             pointer: 2,
-            moved: true,
         }
     }
 

@@ -36,39 +36,26 @@ pub(crate) fn switches(config: Config) -> Switches {
 }
 
 fn answer(config: Config, inventory: Result<Inventory>) -> Switches {
-    let mice = inventory.map(|found| found.devices.iter().filter(|mouse| mouse.moved).count());
-    let refused = match mice {
-        Err(error) => {
-            let reason = format!("{error:#}");
-            Some((reason.clone(), reason))
-        }
-        Ok(mice) if !config.cursor_per_mouse => {
-            let focus = "Turn on a cursor for each mouse first.".to_owned();
-            if mice >= 2 {
-                return Switches {
-                    on: Some(false),
-                    focus: None,
-                    unavailable: BTreeMap::from([("focus", focus)]),
-                };
-            }
-            Some((
-                "Plug in or move a second mouse to use this.".to_owned(),
-                focus,
-            ))
-        }
-        Ok(_) => None,
-    };
-    match refused {
-        Some((on, focus)) => Switches {
+    if let Err(error) = inventory {
+        let reason = format!("{error:#}");
+        return Switches {
             on: None,
             focus: None,
-            unavailable: BTreeMap::from([("on", on), ("focus", focus)]),
-        },
-        None => Switches {
-            on: Some(true),
-            focus: Some(config.cursor_clicks_focus),
-            unavailable: BTreeMap::new(),
-        },
+            unavailable: BTreeMap::from([("on", reason.clone()), ("focus", reason)]),
+        };
+    }
+    if !config.cursor_per_mouse {
+        let reason = "Turn on a cursor for each mouse first.".to_owned();
+        return Switches {
+            on: Some(false),
+            focus: None,
+            unavailable: BTreeMap::from([("focus", reason)]),
+        };
+    }
+    Switches {
+        on: Some(true),
+        focus: Some(config.cursor_clicks_focus),
+        unavailable: BTreeMap::new(),
     }
 }
 
@@ -482,7 +469,6 @@ mod tests {
             id,
             name: name.into(),
             pointer: 2,
-            moved: true,
         };
         found.iter().map(device).collect()
     }
@@ -677,7 +663,7 @@ mod tests {
         };
         let cases = [
             ("two mice", OFF, found(2), Some(false), None, vec!["focus"]),
-            ("one mouse", OFF, found(1), None, None, vec!["focus", "on"]),
+            ("one mouse", OFF, found(1), Some(false), None, vec!["focus"]),
             ("on", ON, found(2), Some(true), Some(true), vec![]),
             (
                 "on with one mouse",

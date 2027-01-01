@@ -41,12 +41,6 @@ fn mouse(info: &Info) -> bool {
         }))
 }
 
-fn moved(info: &Info) -> bool {
-    info.classes.iter().any(|class| {
-        matches!(&class.data, DeviceClassData::Valuator(axis) if (axis.value.integral, axis.value.frac) != (0, 0))
-    })
-}
-
 pub(super) fn devices(all: &[Info]) -> Vec<Device> {
     all.iter()
         .filter(|info| mouse(info))
@@ -54,7 +48,6 @@ pub(super) fn devices(all: &[Info]) -> Vec<Device> {
             id: info.deviceid,
             name: String::from_utf8_lossy(&info.name).into_owned(),
             pointer: info.attachment,
-            moved: moved(info),
         })
         .collect()
 }
@@ -310,17 +303,6 @@ mod tests {
         all[3].enabled = true;
         all[3].classes.clear();
         assert!(Plan::new(&all, &[7], 1).is_err());
-    }
-
-    #[test]
-    fn a_mouse_that_never_moved_is_told_apart() {
-        let mut all = desktop();
-        let DeviceClassData::Valuator(axis) = &mut all[4].classes[1].data else {
-            panic!("the fixture has only axes")
-        };
-        axis.value.integral = 130;
-        let moved: Vec<_> = devices(&all).iter().map(|d| (d.id, d.moved)).collect();
-        assert_eq!(moved, [(7, false), (8, true), (9, false)]);
     }
 
     #[test]
