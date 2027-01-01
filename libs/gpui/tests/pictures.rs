@@ -257,6 +257,66 @@ fn every_picture_sits_in_the_middle_above_its_name() {
 }
 
 #[test]
+fn a_part_added_to_a_picture_never_moves_it() {
+    let context = context();
+    let specs = sample_specs();
+    let body = |spec: &String| {
+        let drawing = markup(spec, &context).unwrap_or_else(|| panic!("markup {spec}"));
+        let start = drawing.find('>').unwrap() + 1;
+        drawing[start..drawing.rfind("</svg>").unwrap()].to_owned()
+    };
+    let bodies: Vec<String> = specs.iter().map(body).collect();
+    let mut grown = Vec::new();
+    for (plain, plain_body) in specs.iter().zip(&bodies) {
+        for (added, added_body) in specs.iter().zip(&bodies) {
+            let Some(at) = added_body.find(plain_body.as_str()) else {
+                continue;
+            };
+            let shrunk_copy = added_body[..at].contains("scale(0.");
+            if plain_body.len() == added_body.len() || shrunk_copy {
+                continue;
+            }
+            grown.push((plain.as_str(), added.as_str()));
+            let may_cut = added_body.contains("<mask");
+            for [before, after] in alphas_of(plain, added, &context) {
+                let inked = before.iter().filter(|alpha| **alpha != 0).count();
+                let moved = before.iter().zip(&after).filter(|(b, a)| *b > *a).count();
+                let allowed = if may_cut { inked / 5 } else { 0 };
+                assert!(
+                    moved <= allowed,
+                    "{added} moves {plain}: {moved} of {inked} pixels"
+                );
+            }
+        }
+    }
+    assert!(grown.contains(&("headphones", "headset")), "{grown:?}");
+}
+
+fn alphas_of(plain: &str, added: &str, context: &PictureContext) -> Vec<[Vec<u8>; 2]> {
+    let tile = |spec: &str, width, height| image(spec, SLATE.ink, width, height, context);
+    let row =
+        |spec: &str, scale| fitted_image(spec, SLATE.ink, Tone::Awake, 44.0, 28.0, scale, context);
+    let stack = |spec: &str| {
+        let tone = Tone::Awake;
+        stacked_image(spec, "gear", SLATE.ink, tone, 44.0, 28.0, 2.0, context)
+    };
+    let alphas = |rendered: Option<std::sync::Arc<gpui::RenderImage>>| -> Vec<u8> {
+        let rendered = rendered.expect("rendered");
+        let bytes = rendered.as_bytes(0).expect("frame");
+        bytes.chunks(4).map(|pixel| pixel[3]).collect()
+    };
+    let mut pairs = Vec::new();
+    for (width, height) in [(112, 70), (104, 65), (88, 55), (224, 140)] {
+        pairs.push([plain, added].map(|spec| alphas(tile(spec, width, height))));
+    }
+    for scale in [1.0, 1.5, 2.0] {
+        pairs.push([plain, added].map(|spec| alphas(row(spec, scale))));
+    }
+    pairs.push([plain, added].map(|spec| alphas(stack(spec))));
+    pairs
+}
+
+#[test]
 fn no_two_pictures_draw_the_same() {
     let context = context();
     let mut drawn = std::collections::HashMap::new();

@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use gpui::RenderImage;
 use qol_sync::Mutex;
 
-use super::{fitted, PictureContext, Tone};
+use super::{fitted, library, PictureContext, Tone};
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
@@ -130,11 +130,8 @@ pub fn fitted_image(
             tone == Tone::Rest,
         );
     }
-    let first = parse(&source)?;
-    let bounds = first.root().abs_stroke_bounding_box();
-    if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
-        return None;
-    }
+    let frame = fitted::markup(library::frame_of(spec), tone, width, height, context)?;
+    let bounds = drawn_bounds(&frame)?;
     let (fit, _, _) = fitted::fit_transform(
         bounds.x(),
         bounds.y(),
@@ -146,10 +143,7 @@ pub fn fitted_image(
     let stroke = scale_factor / fit;
     let source = fitted::with_default_stroke(&source, stroke);
     let tree = parse(&source)?;
-    let bounds = tree.root().abs_stroke_bounding_box();
-    if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
-        return None;
-    }
+    let bounds = drawn_bounds(&fitted::with_default_stroke(&frame, stroke))?;
     let (scale, tx, ty) = fitted::fit_transform(
         bounds.x(),
         bounds.y(),
@@ -223,25 +217,13 @@ fn stack_part(
     if fitted::is_tile(spec) {
         return fitted::stack_tile(spec, tone, x, y, context);
     }
-    let drawing = fitted::markup(
-        spec,
-        tone,
-        fitted::STACK_WIDTH,
-        fitted::STACK_HEIGHT,
-        context,
-    )?;
-    let tree = parse(&drawing)?;
-    let bounds = tree.root().abs_stroke_bounding_box();
-    if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
-        return None;
-    }
-    let fit = (fitted::STACK_WIDTH / bounds.width()).min(fitted::STACK_HEIGHT / bounds.height());
+    let (width, height) = (fitted::STACK_WIDTH, fitted::STACK_HEIGHT);
+    let drawing = fitted::markup(spec, tone, width, height, context)?;
+    let frame = fitted::markup(library::frame_of(spec), tone, width, height, context)?;
+    let bounds = drawn_bounds(&frame)?;
+    let fit = (width / bounds.width()).min(height / bounds.height());
     let drawing = fitted::with_default_stroke(&drawing, 1.0 / fit);
-    let tree = parse(&drawing)?;
-    let bounds = tree.root().abs_stroke_bounding_box();
-    if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
-        return None;
-    }
+    let bounds = drawn_bounds(&fitted::with_default_stroke(&frame, 1.0 / fit))?;
     fitted::stack_drawing(
         &drawing,
         x,
@@ -249,6 +231,11 @@ fn stack_part(
         (bounds.x(), bounds.y(), bounds.width(), bounds.height()),
         prefix,
     )
+}
+
+fn drawn_bounds(markup: &str) -> Option<resvg::tiny_skia::Rect> {
+    let bounds = parse(markup)?.root().abs_stroke_bounding_box();
+    (bounds.width() > 0.0 && bounds.height() > 0.0).then_some(bounds)
 }
 
 fn cached(key: &CacheKey) -> Option<Arc<RenderImage>> {

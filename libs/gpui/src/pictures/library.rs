@@ -10,6 +10,14 @@ pub(crate) fn split_spec(spec: &str) -> (&str, &str) {
     }
 }
 
+pub(crate) fn frame_of(spec: &str) -> &str {
+    match spec {
+        "headphones" => "headset",
+        "qol-toasts" | "system-bubbles" | "both-notices" => "no-bubbles",
+        _ => spec,
+    }
+}
+
 pub(crate) fn markup_for(spec: &str, context: &PictureContext) -> Option<String> {
     let (name, argument) = split_spec(spec);
     let picture = match name {
@@ -372,14 +380,14 @@ fn webcam() -> String {
 }
 
 fn headset() -> String {
-    let mut out = svg::shrink(&svg::cans(), 1.0, 48.0, 30.0, 48.0, 26.0);
-    out.push_str(&svg::path("M72.5 48 V49 Q72.5 55 66.5 55 H54", ""));
+    let mut out = svg::cans();
+    out.push_str(&svg::path("M72.5 52 Q72.5 56 67 56 H54", ""));
     out.push_str(&svg::rect(
         43.0,
-        52.0,
+        53.5,
         11.0,
-        6.0,
-        3.0,
+        5.0,
+        2.5,
         " fill=\"currentColor\" fill-opacity=\".35\"",
     ));
     svg::svg(&out)
