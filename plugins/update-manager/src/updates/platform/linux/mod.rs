@@ -28,7 +28,6 @@ const INSTALL: Duration = Duration::from_secs(3600);
 const HISTORY: &str = "/var/log/apt/history.log";
 const HISTORY_ROTATED: &str = "/var/log/apt/history.log.1.gz";
 const ADMIN_GROUPS: [&str; 3] = ["sudo", "admin", "wheel"];
-const RUNS_SHOWN: usize = 2;
 
 pub(crate) fn read_updates() -> Updates {
     let running = boot::running();
@@ -56,10 +55,8 @@ pub(crate) fn read_updates() -> Updates {
 pub(crate) fn read_host() -> Host {
     let now = Local::now().naive_local();
     let running = boot::running();
-    let mut text = fs::read_to_string(HISTORY).unwrap_or_default();
-    if !text.contains("Start-Date") {
-        text = lenient("zcat", &["-f", HISTORY_ROTATED]);
-    }
+    let last_month = lenient("zcat", &["-f", HISTORY_ROTATED]);
+    let this_month = fs::read_to_string(HISTORY).unwrap_or_default();
     let bluetooth = lenient(
         "systemctl",
         &[
@@ -74,10 +71,9 @@ pub(crate) fn read_host() -> Host {
     Host {
         finish: boot::finish(&running, now),
         runs: history::parse(
-            &text,
+            &[&last_month, &this_month],
             boot::boot_time(now),
             mint::parse_stamp(bluetooth.trim()),
-            RUNS_SHOWN,
         ),
         mint: mint::read(),
         admin: groups
