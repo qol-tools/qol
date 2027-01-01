@@ -93,6 +93,7 @@ pub(super) fn date(binary: &Path, built: SystemTime) -> Result<()> {
 pub(super) fn probe(binary: &Path) -> Result<()> {
     let mut command = Command::new(binary);
     command.arg("help");
+    qol_process::hide_console_window(&mut command);
     let output = qol_process::run_eager_candidate(command, PROBE_TIMEOUT, PROBE_OUTPUT_LIMIT)
         .context("the new qol could not start")?;
     match output {
