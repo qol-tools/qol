@@ -1,0 +1,12 @@
+pub const HEADPHONES: &str = "headphones";
+pub const HEADSET: &str = "headset";
+pub const SPEAKER: &str = "speaker";
+pub const MICROPHONE: &str = "mic";
+pub const USB_MICROPHONE: &str = "usb-mic";
+pub const WEBCAM: &str = "webcam";
+pub const SCREEN: &str = "hdmi";
+pub const KEYBOARD: &str = "keyboard";
+pub const MOUSE: &str = "mouse";
+pub const TOUCHPAD: &str = "trackpad";
+pub const GAME_CONTROLLER: &str = "controller:pad";
+pub const PHONE: &str = "phone";

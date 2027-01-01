@@ -1,3 +1,5 @@
+use qol_device_kind::{from_stream_terminal, input_picture, output_picture, SoundFacts};
+
 use crate::devices::{AudioDevice, Device, Direction, Identity, Kind, Resolution, State};
 use crate::AudioError;
 
@@ -38,6 +40,24 @@ fn facts(id: ObjectId) -> Option<Facts> {
     })
 }
 
+fn picture(facts: &Facts, direction: Direction) -> &'static str {
+    let streams =
+        hal::read_ids(facts.id, Property::scoped(hal::STREAMS, direction)).unwrap_or_default();
+    let sound = SoundFacts {
+        reported: streams.into_iter().find_map(|stream| {
+            let terminal = hal::read_u32(stream, Property::global(hal::TERMINAL)).ok()?;
+            from_stream_terminal(terminal.to_be_bytes())
+        }),
+        port: None,
+        screen: facts.kind == Kind::Hdmi,
+        usb: facts.kind == Kind::Usb,
+    };
+    match direction {
+        Direction::Input => input_picture(sound),
+        Direction::Output => output_picture(sound),
+    }
+}
+
 fn active_facts(direction: Direction) -> Result<Vec<Facts>, AudioError> {
     Ok(hal::read_ids(hal::SYSTEM, Property::global(hal::DEVICES))?
         .into_iter()
@@ -61,7 +81,7 @@ pub(crate) fn list_audio_devices(direction: Direction) -> Result<Vec<AudioDevice
         .into_iter()
         .map(|facts| AudioDevice {
             value: facts.identity.as_str().to_owned(),
-            picture: facts.kind.picture(direction).to_owned(),
+            picture: picture(&facts, direction).to_owned(),
             label: facts.label,
             kind: facts.kind,
             identity: facts.identity,

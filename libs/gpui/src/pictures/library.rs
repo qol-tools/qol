@@ -70,29 +70,10 @@ pub(crate) fn markup_for(spec: &str, context: &PictureContext) -> Option<String>
         "trackpad" => trackpad(),
         "keyboard" => keyboard(),
         "switch" => switch(argument)?,
-        "numbered" => numbered(argument, context)?,
         "mark" => mark(argument),
         _ => return super::actions::markup_for(name, argument),
     };
     Some(picture)
-}
-
-fn numbered(argument: &str, context: &PictureContext) -> Option<String> {
-    let (place, spec) = argument.split_once(':')?;
-    let drawing = markup_for(spec, context)?;
-    let badge = svg::circle(82.0, 47.0, 13.0, " fill=\"#000\" stroke=\"none\"");
-    let mut out = svg::masked(svg::inside(&drawing)?, &badge);
-    out.push_str(&svg::circle(82.0, 47.0, 10.0, ""));
-    out.push_str(&svg::text(
-        82.0,
-        51.4,
-        place,
-        12.0,
-        "middle",
-        "IBM Plex Sans, sans-serif",
-        600,
-    ));
-    Some(svg::svg(&out))
 }
 
 fn mark(name: &str) -> String {
@@ -101,8 +82,8 @@ fn mark(name: &str) -> String {
 }
 
 fn hold_to_switch() -> String {
-    let mut out = svg::rect(3.0, 22.0, 19.0, 16.0, 2.5, SOFT);
-    out.push_str(&svg::rect(74.0, 22.0, 19.0, 16.0, 2.5, SOFT));
+    let mut out = svg::rect(6.0, 22.0, 17.0, 16.0, 2.5, SOFT);
+    out.push_str(&svg::rect(73.0, 22.0, 17.0, 16.0, 2.5, SOFT));
     out.push_str(&svg::wash(26.0, 12.0, 44.0, 36.0, 3.5, 0.22));
     out.push_str(&svg::rect(
         26.0,
@@ -117,8 +98,8 @@ fn hold_to_switch() -> String {
 }
 
 fn sticky() -> String {
-    let mut out = svg::rect(3.0, 18.0, 86.0, 32.0, 4.5, "");
-    for (index, x) in [9.0, 36.0, 63.0].into_iter().enumerate() {
+    let mut out = svg::rect(6.0, 18.0, 82.0, 32.0, 4.5, "");
+    for (index, x) in [12.0, 37.0, 62.0].into_iter().enumerate() {
         if index == 1 {
             out.push_str(&svg::wash(x, 24.0, 20.0, 20.0, 2.5, 0.22));
         }
@@ -129,7 +110,7 @@ fn sticky() -> String {
         };
         out.push_str(&svg::rect(x, 24.0, 20.0, 20.0, 2.5, more));
     }
-    out.push_str(&svg::pin(86.0, 24.0, 20.0));
+    out.push_str(&svg::pin(82.0, 24.0, 20.0));
     svg::svg(&out)
 }
 
@@ -254,19 +235,19 @@ fn no_bubbles() -> String {
 }
 
 fn launch_app() -> String {
-    let mut out = svg::wash(26.0, 14.0, 14.0, 14.0, 3.0, 0.35);
-    out.push_str(&svg::rect(26.0, 14.0, 14.0, 14.0, 3.0, ""));
-    out.push_str(&svg::rect(44.0, 14.0, 14.0, 14.0, 3.0, ""));
-    out.push_str(&svg::rect(26.0, 32.0, 14.0, 14.0, 3.0, ""));
-    out.push_str(&svg::rect(44.0, 32.0, 14.0, 14.0, 3.0, ""));
-    out.push_str(&svg::path("M66 36 L80 22 M72 22 H80 V30", ""));
+    let mut out = svg::wash(21.0, 14.0, 14.0, 14.0, 3.0, 0.35);
+    out.push_str(&svg::rect(21.0, 14.0, 14.0, 14.0, 3.0, ""));
+    out.push_str(&svg::rect(39.0, 14.0, 14.0, 14.0, 3.0, ""));
+    out.push_str(&svg::rect(21.0, 32.0, 14.0, 14.0, 3.0, ""));
+    out.push_str(&svg::rect(39.0, 32.0, 14.0, 14.0, 3.0, ""));
+    out.push_str(&svg::path("M61 36 L75 22 M67 22 H75 V30", ""));
     svg::svg(&out)
 }
 
 fn open_url() -> String {
     let mut out = svg::rect(10.0, 8.0, 76.0, 44.0, 4.0, "");
-    out.push_str(&svg::line(10.0, 18.0, 86.0, 18.0, ""));
-    out.push_str(&svg::rect(22.0, 10.5, 52.0, 5.0, 2.5, SOFT));
+    out.push_str(&svg::line(10.0, 17.0, 86.0, 17.0, ""));
+    out.push_str(&svg::rect(22.0, 10.0, 52.0, 5.0, 2.5, SOFT));
     out.push_str(&mono(48.0, 38.0, "https://", 10.0, "middle"));
     svg::svg(&out)
 }
@@ -373,12 +354,12 @@ fn schedule_daily() -> String {
 }
 
 fn mic_default() -> String {
-    let scaled = svg::shrink(&svg::mic(0.0), 0.62, 48.0, 28.0, 48.0, 28.0);
+    let scaled = svg::shrink(&svg::mic(), 0.62, 48.0, 28.0, 48.0, 28.0);
     svg::svg(&(svg::screen() + &scaled))
 }
 
 fn usb_mic() -> String {
-    svg::svg(&(svg::desk_mic(-9.0) + &svg::usb_logo(66.0)))
+    svg::svg(&(svg::desk_mic() + &svg::usb_logo(77.0)))
 }
 
 fn webcam() -> String {
@@ -391,50 +372,31 @@ fn webcam() -> String {
 }
 
 fn headset() -> String {
-    let mut cutout = svg::rect(
-        66.0,
-        30.0,
-        13.0,
-        22.0,
-        5.0,
-        " fill=\"#000\" stroke=\"none\"",
-    );
-    cutout.push_str(&svg::rect(
-        45.0,
-        52.5,
-        9.0,
-        5.5,
-        2.75,
-        " fill=\"#000\" stroke=\"none\"",
-    ));
-    let booth = svg::rect(
-        45.0,
-        52.5,
-        9.0,
-        5.5,
-        2.75,
-        " fill=\"currentColor\" fill-opacity=\".35\"",
-    );
     let mut out = svg::cans();
-    out.push_str(&svg::masked(
-        &svg::path("M68 43 Q62 54 51 55.2", ""),
-        &cutout,
+    out.push_str(&svg::path("M72.5 49 Q72.5 53 67 53 H54", ""));
+    out.push_str(&svg::rect(
+        43.0,
+        50.5,
+        11.0,
+        5.0,
+        2.5,
+        " fill=\"currentColor\" fill-opacity=\".35\"",
     ));
-    out.push_str(&booth);
     svg::svg(&out)
 }
 
 fn speaker_default() -> String {
-    let scaled = svg::shrink(&svg::speaker(), 0.62, 44.0, 30.0, 48.0, 28.0);
+    let scaled = svg::shrink(&svg::speaker(), 0.62, 48.0, 30.0, 48.0, 28.0);
     svg::svg(&(svg::screen() + &scaled))
 }
 
 fn hdmi() -> String {
-    let mut out = svg::rect(12.0, 10.0, 52.0, 32.0, 3.0, "");
-    out.push_str(&svg::line(32.0, 48.0, 44.0, 48.0, ""));
-    out.push_str(&svg::line(38.0, 42.0, 38.0, 48.0, ""));
-    out.push_str(&svg::path("M72 22 Q77 28 72 34", ""));
-    out.push_str(&svg::path("M78 17 Q86 28 78 39", SOFT));
+    let mut out = svg::screen();
+    out.push_str(&svg::path(
+        "M30 20 H66 V29 L60.5 36 H35.5 L30 29 Z",
+        " fill=\"currentColor\" fill-opacity=\".2\"",
+    ));
+    out.push_str(&svg::line(37.0, 26.0, 59.0, 26.0, ""));
     svg::svg(&out)
 }
 
@@ -493,14 +455,14 @@ fn format_picture(ext: &str) -> String {
 }
 
 fn copy_image() -> String {
-    let mut front = svg::path("M24 44 L34 32 L42 40 L48 34 L60 44", "");
-    front.push_str(&svg::circle(53.0, 24.0, 3.0, ""));
+    let mut front = svg::path("M26 44 L36 32 L44 40 L50 34 L62 44", "");
+    front.push_str(&svg::circle(55.0, 24.0, 3.0, ""));
     svg::svg(&svg::copies(&front))
 }
 
 fn copy_path() -> String {
-    let mut front = mono(42.0, 29.0, "~/Pictures", 7.0, "middle");
-    front.push_str(&mono(42.0, 40.0, "shot.png", 7.0, "middle"));
+    let mut front = mono(44.0, 29.0, "~/Pictures", 7.0, "middle");
+    front.push_str(&mono(44.0, 40.0, "shot.png", 7.0, "middle"));
     svg::svg(&svg::copies(&front))
 }
 
@@ -537,20 +499,20 @@ fn insert_submit() -> String {
 }
 
 fn prefer_local() -> String {
-    let mut out = svg::dot(12.0, 30.0, 2.4);
-    out.push_str(&svg::path("M14 30 H24 L33 18 H50", ""));
-    out.push_str(&svg::path("M46.5 14.5 L50 18 L46.5 21.5", ""));
+    let mut out = svg::dot(15.0, 30.0, 2.4);
+    out.push_str(&svg::path("M17 30 H27 L36 18 H53", ""));
+    out.push_str(&svg::path("M49.5 14.5 L53 18 L49.5 21.5", ""));
     out.push_str(&svg::path(
-        "M24 30 L33 42 H50",
+        "M27 30 L36 42 H53",
         " stroke-dasharray=\"2.5 3.5\" stroke-opacity=\".5\"",
     ));
-    out.push_str(&svg::rect(55.0, 9.0, 24.0, 18.0, 3.0, ""));
-    for x in [61.0, 67.0, 73.0] {
+    out.push_str(&svg::rect(58.0, 9.0, 24.0, 18.0, 3.0, ""));
+    for x in [64.0, 70.0, 76.0] {
         out.push_str(&svg::line(x, 5.5, x, 9.0, ""));
         out.push_str(&svg::line(x, 27.0, x, 30.5, ""));
     }
     out.push_str(&svg::path(
-        "M60 50 H75 A5 5 0 0 0 75.5 40 A7 7 0 0 0 62.5 40.5 A4.75 4.75 0 0 0 60 50 Z",
+        "M63 50 H78 A5 5 0 0 0 78.5 40 A7 7 0 0 0 65.5 40.5 A4.75 4.75 0 0 0 63 50 Z",
         SOFT,
     ));
     svg::svg(&out)
@@ -591,18 +553,18 @@ fn family_auto() -> String {
 }
 
 fn fixed_size() -> String {
-    let mut out = svg::rect(8.0, 6.0, 80.0, 46.0, 4.0, "");
-    out.push_str(&svg::wash(28.0, 14.0, 40.0, 30.0, 2.0, 0.14));
-    out.push_str(&svg::rect(28.0, 14.0, 40.0, 30.0, 2.0, ""));
-    out.push_str(&mono(48.0, 32.0, "1152\u{d7}892", 7.0, "middle"));
+    let mut out = svg::screen();
+    out.push_str(&svg::wash(28.0, 13.0, 40.0, 30.0, 2.0, 0.14));
+    out.push_str(&svg::rect(28.0, 13.0, 40.0, 30.0, 2.0, ""));
+    out.push_str(&mono(48.0, 30.5, "1152\u{d7}892", 7.0, "middle"));
     svg::svg(&out)
 }
 
 fn relative_size() -> String {
-    let mut out = svg::rect(8.0, 6.0, 80.0, 46.0, 4.0, "");
-    out.push_str(&svg::wash(22.5, 10.5, 51.0, 37.0, 2.0, 0.14));
-    out.push_str(&svg::rect(22.5, 10.5, 51.0, 37.0, 2.0, ""));
-    out.push_str(&mono(48.0, 32.5, "64%", 10.0, "middle"));
+    let mut out = svg::screen();
+    out.push_str(&svg::wash(23.5, 10.0, 49.0, 36.0, 2.0, 0.14));
+    out.push_str(&svg::rect(23.5, 10.0, 49.0, 36.0, 2.0, ""));
+    out.push_str(&mono(48.0, 31.5, "64%", 10.0, "middle"));
     svg::svg(&out)
 }
 
@@ -613,17 +575,11 @@ fn display_mode(argument: &str) -> Option<String> {
     if width == 0 || height == 0 {
         return None;
     }
-    let scale = (76.0 / width as f64).min(44.0 / height as f64);
-    let screen_width = svg::rounded(width as f64 * scale);
-    let screen_height = svg::rounded(height as f64 * scale);
-    let x = svg::rounded(48.0 - screen_width / 2.0);
-    let top = svg::rounded((60.0 - screen_height - 6.0) / 2.0);
-    let bottom = svg::rounded(top + screen_height);
-    let stand = svg::rounded(bottom + 6.0);
-    let mut out = svg::rect(x, top, screen_width, screen_height, 4.0, "");
-    out.push_str(&svg::line(48.0, bottom, 48.0, stand, ""));
-    out.push_str(&svg::line(40.0, stand, 56.0, stand, ""));
-    Some(svg::svg(&out))
+    let common_screen = svg::SCREEN_HEIGHT / svg::SCREEN_WIDTH * 16.0 / 9.0;
+    let (width, height) = (width as f64, height as f64 * common_screen);
+    let scale = (svg::SCREEN_WIDTH / width).min(svg::SCREEN_HEIGHT / height);
+    let (width, height) = (svg::rounded(width * scale), svg::rounded(height * scale));
+    Some(svg::svg(&svg::screen_of(width, height, "")))
 }
 
 fn mono(x: f64, y: f64, t: &str, size: f64, anchor: &str) -> String {

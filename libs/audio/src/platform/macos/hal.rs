@@ -17,6 +17,7 @@ pub(super) const DEFAULT_INPUT: [u8; 4] = *b"dIn ";
 pub(super) const DEVICE_UID: [u8; 4] = *b"uid ";
 pub(super) const NAME: [u8; 4] = *b"lnam";
 pub(super) const STREAMS: [u8; 4] = *b"stm#";
+pub(super) const TERMINAL: [u8; 4] = *b"term";
 pub(super) const TRANSPORT: [u8; 4] = *b"tran";
 pub(super) const CAN_BE_DEFAULT: [u8; 4] = *b"dflt";
 pub(super) const IS_ALIVE: [u8; 4] = *b"livn";

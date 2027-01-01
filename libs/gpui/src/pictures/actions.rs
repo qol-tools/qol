@@ -1,10 +1,10 @@
 use super::parts::{
-    arrow, arrow_both, boxed, bulb, bulb_rays, camera, clock, cog, cone, cross, glass, minus,
-    mouse_body, plus, pointer, power, sun, text_row, tick, turn, waves,
+    arrow, arrow_both, boxed, bulb, bulb_rays, camera, clock, cog, cross, glass, minus, mouse_body,
+    plus, pointer, power, sun, text_row, tick, turn, waves, window_frame,
 };
 use super::svg::{
-    self, chip_frame, circle, desk_mic, dot, folder, line, mic, moon, path, rect, rune, screen,
-    shrink, slashed, speaker, terminal, FILL, SOFT,
+    self, chip_frame, circle, cone, desk_mic, dot, faint_screen, folder, line, mic, moon, path,
+    rect, rune, screen, shrink, slashed, speaker, terminal, wash, FILL, SOFT,
 };
 
 const TINT: &str = " fill=\"currentColor\" fill-opacity=\".2\"";
@@ -17,7 +17,7 @@ pub(super) fn markup_for(name: &str, argument: &str) -> Option<String> {
         "window-move" => window_move(argument)?,
         "window-glide" => window_glide(argument)?,
         "light" => light(argument)?,
-        "light-preset" => bulb(32.0) + &label(70.0, 38.5, argument, 24.0),
+        "light-preset" => bulb() + &label(77.0, 38.5, argument, 24.0),
         "bluetooth" => bluetooth(argument)?,
         "sessions" => sessions(argument)?,
         "clipboard" => clipboard(argument)?,
@@ -42,10 +42,10 @@ pub(super) fn markup_for(name: &str, argument: &str) -> Option<String> {
 
 fn single(name: &str) -> Option<String> {
     Some(match name {
-        "run" => path("M36 12 L68 30 L36 48 Z", TINT),
+        "run" => path("M32 12 L64 30 L32 48 Z", TINT),
         "pointer-speed" => pointer_speed(),
         "swap-buttons" => swap_buttons(),
-        "mouse-scroll" => mouse_body(21.0) + &arrow_both(68.0, 14.0, 68.0, 46.0),
+        "mouse-scroll" => mouse_body() + &arrow_both(77.0, 14.0, 77.0, 46.0),
         "tap-click" => tap_click(),
         "touchpad" => touchpad(),
         "touchpad-scroll" => touchpad_scroll(),
@@ -58,13 +58,13 @@ fn single(name: &str) -> Option<String> {
         "speed" => speed(),
         "cursor-grow" => cursor_grow(),
         "theme-toggle" => circle(48.0, 30.0, 21.0, "") + &path("M48 9 A21 21 0 0 1 48 51 Z", FILL),
-        "phone" => shrink(&phone(), 1.0, 35.0, 30.0, 48.0, 30.0),
-        "pair-phone" => phone() + &waves(57.0, 30.0) + &plus(82.0, 30.0),
+        "phone" => phone(),
+        "pair-phone" => phone() + &waves(66.0, 28.0) + &plus(85.0, 28.0),
         "layout" => layout(),
         "screen-reload" => screen() + &turn(48.0, 28.0, 11.0),
         "next-output" => next_output(),
-        "mic-mute" => slashed(&desk_mic(6.0), 24.0, 8.0, 72.0, 50.0),
-        "mic" => mic(0.0),
+        "mic-mute" => slashed(&desk_mic(), 24.0, 8.0, 72.0, 50.0),
+        "mic" => mic(),
         "speaker" => speaker(),
         "app" => app(),
         "engine" => chip_frame() + &path("M36 30 H41 L44 23 L49 37 L52 30 H60", ""),
@@ -77,24 +77,25 @@ fn label(x: f64, y: f64, text: &str, size: f64) -> String {
     svg::text(x, y, text, size, "middle", "IBM Plex Sans, sans-serif", 600)
 }
 
-fn desk() -> String {
-    rect(8.0, 6.0, 80.0, 48.0, 4.0, SOFT)
-}
-
 fn window(place: &str) -> Option<String> {
     Some(match place {
-        "left" => desk() + &boxed(8.0, 6.0, 40.0, 48.0, 4.0) + &arrow(36.0, 30.0, 18.0, 30.0),
-        "right" => desk() + &boxed(48.0, 6.0, 40.0, 48.0, 4.0) + &arrow(60.0, 30.0, 78.0, 30.0),
-        "bottom" => desk() + &boxed(8.0, 30.0, 80.0, 24.0, 4.0) + &arrow(48.0, 35.0, 48.0, 48.0),
+        "left" => {
+            faint_screen() + &boxed(10.0, 6.0, 38.0, 44.0, 4.0) + &arrow(37.0, 28.0, 19.0, 28.0)
+        }
+        "right" => {
+            faint_screen() + &boxed(48.0, 6.0, 38.0, 44.0, 4.0) + &arrow(59.0, 28.0, 77.0, 28.0)
+        }
+        "bottom" => {
+            faint_screen() + &boxed(10.0, 28.0, 76.0, 22.0, 4.0) + &arrow(48.0, 32.5, 48.0, 45.0)
+        }
         "maximize" => {
-            boxed(8.0, 6.0, 80.0, 48.0, 4.0)
-                + &arrow(42.0, 25.0, 22.0, 15.0)
-                + &arrow(54.0, 35.0, 74.0, 45.0)
+            screen()
+                + &wash(10.0, 6.0, 76.0, 44.0, 4.0, 0.2)
+                + &arrow(42.0, 23.0, 22.0, 14.0)
+                + &arrow(54.0, 33.0, 74.0, 42.0)
         }
         "minimize" => {
-            rect(20.0, 6.0, 56.0, 32.0, 4.0, SOFT)
-                + &arrow(48.0, 16.0, 48.0, 42.0)
-                + &boxed(32.0, 47.0, 32.0, 7.0, 2.0)
+            faint_screen() + &arrow(48.0, 13.0, 48.0, 33.0) + &boxed(32.0, 39.0, 32.0, 7.0, 2.0)
         }
         "restore" => {
             path(
@@ -104,9 +105,9 @@ fn window(place: &str) -> Option<String> {
                 + &line(14.0, 27.0, 62.0, 27.0, "")
         }
         "center" => {
-            desk()
-                + &boxed(30.0, 19.0, 36.0, 22.0, 3.0)
-                + &path("M48 6 V13 M48 47 V54 M8 30 H23 M73 30 H88", "")
+            faint_screen()
+                + &boxed(31.0, 17.0, 34.0, 22.0, 3.0)
+                + &path("M48 6 V12 M48 44 V50 M10 28 H24 M72 28 H86", "")
         }
         _ => return None,
     })
@@ -156,66 +157,68 @@ fn window_glide(way: &str) -> Option<String> {
 
 fn light(what: &str) -> Option<String> {
     Some(match what {
-        "one" => bulb(48.0),
+        "one" => bulb(),
         "auto" => {
-            bulb(38.0)
-                + &path("M68 8 Q69.5 16.5 78 18 Q69.5 19.5 68 28 Q66.5 19.5 58 18 Q66.5 16.5 68 8 Z", FILL)
-                + &path("M76 32 Q77 37 82 38 Q77 39 76 44 Q75 39 70 38 Q75 37 76 32 Z", FILL)
+            bulb()
+                + &path("M76 8 Q77.5 16.5 86 18 Q77.5 19.5 76 28 Q74.5 19.5 66 18 Q74.5 16.5 76 8 Z", FILL)
+                + &path("M84 32 Q85 37 90 38 Q85 39 84 44 Q83 39 78 38 Q83 37 84 32 Z", FILL)
         }
-        "toggle" => bulb(30.0) + &power(70.0, 31.0, 11.0),
-        "brighter" => bulb(32.0) + &bulb_rays(32.0) + &plus(76.0, 30.0),
-        "dimmer" => bulb(32.0) + &minus(70.0, 30.0),
+        "toggle" => bulb() + &power(77.0, 31.0, 11.0),
+        "brighter" => bulb() + &bulb_rays() + &plus(80.0, 32.0),
+        "dimmer" => bulb() + &minus(80.0, 32.0),
         "warmer" => {
-            bulb(30.0)
+            bulb()
                 + &path(
-                    "M70 10 C72 18 82 22 82 34 A12 12 0 0 1 58 34 C58 28 61 25 63 21 C64 26 66 27 68 27 C71 22 68 16 70 10 Z",
+                    "M78 10 C80 18 90 22 90 34 A12 12 0 0 1 66 34 C66 28 69 25 71 21 C72 26 74 27 76 27 C79 22 76 16 78 10 Z",
                     TINT,
                 )
         }
         "cooler" => {
-            bulb(30.0)
+            bulb()
                 + &path(
-                    "M70 14 V46 M56.1 22 L83.9 38 M83.9 22 L56.1 38 M66 17 L70 21 L74 17 M66 43 L70 39 L74 43",
+                    "M77 16 V44 M64.9 23 L89.1 37 M89.1 23 L64.9 37 M73.5 18.5 L77 22 L80.5 18.5 M73.5 41.5 L77 38 L80.5 41.5",
                     "",
                 )
         }
         "color" => {
-            bulb(28.0)
-                + &circle(70.0, 23.0, 9.0, TINT)
-                + &circle(63.5, 35.0, 9.0, TINT)
-                + &circle(76.5, 35.0, 9.0, TINT)
+            bulb()
+                + &circle(77.0, 24.0, 7.5, TINT)
+                + &circle(71.5, 34.0, 7.5, TINT)
+                + &circle(82.5, 34.0, 7.5, TINT)
         }
         "brightness" => {
-            bulb(28.0)
-                + &line(52.0, 30.0, 88.0, 30.0, SOFT)
-                + &line(52.0, 30.0, 74.0, 30.0, " stroke-width=\"3.5\"")
-                + &dot(74.0, 30.0, 6.0)
+            bulb()
+                + &line(66.0, 30.0, 90.0, 30.0, SOFT)
+                + &line(66.0, 30.0, 80.0, 30.0, " stroke-width=\"3.5\"")
+                + &dot(80.0, 30.0, 5.0)
         }
         "temperature" => {
-            bulb(30.0)
-                + &path("M66 34 V14 A4 4 0 0 1 74 14 V34 A8 8 0 1 1 66 34 Z", "")
-                + &dot(70.0, 41.0, 4.5)
-                + &line(70.0, 24.0, 70.0, 40.0, BOLD)
+            bulb()
+                + &path("M73 34 V14 A4 4 0 0 1 81 14 V34 A8 8 0 1 1 73 34 Z", "")
+                + &dot(77.0, 41.0, 4.5)
+                + &line(77.0, 24.0, 77.0, 40.0, BOLD)
         }
-        "pair" => bulb(26.0) + &waves(48.0, 28.0) + &plus(78.0, 28.0),
-        "stop-pair" => bulb(26.0) + &waves(48.0, 28.0) + &rect(71.0, 21.0, 14.0, 14.0, 2.0, FILL),
-        "reconnect" => bulb(30.0) + &turn(70.0, 30.0, 12.0),
+        "pair" => bulb() + &waves(66.0, 28.0) + &plus(85.0, 28.0),
+        "stop-pair" => bulb() + &waves(66.0, 28.0) + &rect(80.0, 23.0, 10.0, 10.0, 2.0, FILL),
+        "reconnect" => bulb() + &turn(77.0, 30.0, 11.0),
         _ => return None,
     })
 }
 
 fn bluetooth(what: &str) -> Option<String> {
-    let sign = rune(30.0, 30.0, 2.0);
+    let sign = rune(48.0, 30.0, 2.0);
     Some(match what {
         "device" => boxed(26.0, 5.0, 44.0, 50.0, 9.0) + &rune(48.0, 30.0, 1.5),
-        "reconnect" => sign + &turn(68.0, 30.0, 12.0),
+        "reconnect" => sign + &turn(77.0, 30.0, 11.0),
         "trusted" => {
-            sign + &path("M68 12 L83 17 V30 Q83 43 68 49 Q53 43 53 30 V17 Z", TINT)
-                + &tick(68.0, 30.0)
+            sign + &path(
+                "M77 12 L90 16.5 V30 Q90 42 77 48 Q64 42 64 30 V16.5 Z",
+                TINT,
+            ) + &tick(77.0, 30.0)
         }
-        "power" => sign + &power(68.0, 31.0, 12.0),
-        "search" => sign + &glass(66.0, 27.0, 11.0),
-        "stop-search" => sign + &slashed(&glass(66.0, 27.0, 11.0), 51.0, 46.0, 85.0, 12.0),
+        "power" => sign + &power(77.0, 31.0, 11.0),
+        "search" => sign + &glass(74.0, 27.0, 9.5),
+        "stop-search" => sign + &slashed(&glass(74.0, 27.0, 9.5), 62.0, 42.0, 89.0, 13.0),
         _ => return None,
     })
 }
@@ -256,17 +259,19 @@ fn clipboard(what: &str) -> Option<String> {
 
 fn controller(what: &str) -> Option<String> {
     let pad = path(
-        "M22 20 Q24 13 32 13 H58 Q66 13 68 20 L74 40 Q75 48 69 48 Q65 48 62 42 L59 38 H31 L28 42 Q25 48 21 48 Q15 48 16 40 Z",
+        "M25 20 Q27 13 35 13 H61 Q69 13 71 20 L77 40 Q78 48 72 48 Q68 48 65 42 L62 38 H34 L31 42 Q28 48 24 48 Q18 48 19 40 Z",
         TINT,
-    ) + &path("M31 20 V30 M26 25 H36", "")
-        + &dot(61.0, 22.0, 2.2)
-        + &dot(56.0, 28.0, 2.2);
+    ) + &path("M34 20 V30 M29 25 H39", "")
+        + &dot(64.0, 22.0, 2.2)
+        + &dot(59.0, 28.0, 2.2);
     Some(match what {
         "pad" => pad,
-        "fix" => shrink(&pad, 0.9, 45.0, 30.0, 34.0, 30.0) + &tick(80.0, 30.0),
+        "fix" => pad + &tick(48.0, 49.0),
         "reclaim" => {
-            shrink(&pad, 0.9, 45.0, 30.0, 34.0, 30.0)
-                + &path("M72 38 H80 A8 8 0 0 0 80 22 H71 M76 17 L71 22 L76 27", "")
+            pad + &path(
+                "M42 55 H51 A5 5 0 0 0 51 45 H41 M44.5 41.5 L41 45 L44.5 48.5",
+                "",
+            )
         }
         _ => return None,
     })
@@ -299,10 +304,10 @@ fn screenshot(what: &str) -> Option<String> {
         "area" => rect(14.0, 7.0, 68.0, 46.0, 3.0, DASHED) + &camera(48.0, 31.0),
         "screen" => screen() + &camera(48.0, 29.0),
         "preview" => {
-            desk()
-                + &boxed(40.0, 22.0, 42.0, 27.0, 3.0)
-                + &path("M44 45 L54 34 L62 41 L67 36 L78 45", "")
-                + &circle(71.0, 29.0, 2.6, "")
+            faint_screen()
+                + &boxed(40.0, 19.0, 42.0, 27.0, 3.0)
+                + &path("M44 42 L54 31 L62 38 L67 33 L78 42", "")
+                + &circle(71.0, 26.0, 2.6, "")
         }
         _ => return None,
     })
@@ -310,21 +315,21 @@ fn screenshot(what: &str) -> Option<String> {
 
 fn volume(what: &str) -> Option<String> {
     Some(match what {
-        "louder" => cone(12.0) + &waves(39.0, 30.0) + &plus(74.0, 30.0),
-        "quieter" => cone(12.0) + &waves(39.0, 30.0) + &minus(74.0, 30.0),
-        "mute" => cone(24.0) + &cross(66.0, 30.0, 8.0),
+        "louder" => speaker() + &plus(82.0, 30.0),
+        "quieter" => speaker() + &minus(82.0, 30.0),
+        "mute" => cone() + &cross(62.0, 30.0, 7.0),
         _ => return None,
     })
 }
 
 fn listen(what: &str) -> Option<String> {
     let mark = match what {
-        "start" => waves(56.0, 24.0),
-        "stop" => rect(59.0, 17.0, 16.0, 16.0, 2.0, FILL),
-        "toggle" => power(69.0, 28.0, 11.0),
+        "start" => waves(68.0, 24.0),
+        "stop" => rect(70.0, 17.0, 14.0, 14.0, 2.0, FILL),
+        "toggle" => power(77.0, 28.0, 11.0),
         _ => return None,
     };
-    Some(mic(-16.0) + &mark)
+    Some(mic() + &mark)
 }
 
 fn motion(what: &str) -> Option<String> {
@@ -332,7 +337,7 @@ fn motion(what: &str) -> Option<String> {
         "system" => {
             screen() + &dot(62.0, 28.0, 7.0) + &path("M26 20 H46 M20 28 H46 M26 36 H46", SOFT)
         }
-        "on" => dot(68.0, 30.0, 11.0) + &path("M22 18 H48 M10 30 H48 M22 42 H48", ""),
+        "on" => dot(71.0, 30.0, 11.0) + &path("M26 18 H51 M14 30 H51 M26 42 H51", ""),
         "off" => circle(48.0, 32.0, 11.0, TINT) + &line(20.0, 47.0, 76.0, 47.0, ""),
         _ => return None,
     })
@@ -340,13 +345,13 @@ fn motion(what: &str) -> Option<String> {
 
 fn corner(what: &str) -> Option<String> {
     let (x, y) = match what {
-        "top-left" => (13.0, 11.0),
-        "top-right" => (51.0, 11.0),
-        "bottom-left" => (13.0, 31.0),
-        "bottom-right" => (51.0, 31.0),
+        "top-left" => (13.0, 9.0),
+        "top-right" => (51.0, 9.0),
+        "bottom-left" => (13.0, 29.0),
+        "bottom-right" => (51.0, 29.0),
         _ => return None,
     };
-    Some(desk() + &boxed(x, y, 32.0, 18.0, 3.0))
+    Some(faint_screen() + &boxed(x, y, 32.0, 18.0, 3.0))
 }
 
 fn level(filled: usize) -> String {
@@ -406,40 +411,36 @@ fn sort(what: &str) -> Option<String> {
 }
 
 fn wheel(what: &str) -> Option<String> {
-    let mouse = mouse_body(12.0);
+    let mouse = mouse_body();
     Some(match what {
         "scroll" => {
-            mouse + &boxed(56.0, 8.0, 28.0, 44.0, 3.0) + &arrow_both(70.0, 15.0, 70.0, 45.0)
+            mouse + &boxed(68.0, 8.0, 21.0, 44.0, 3.0) + &arrow_both(78.5, 15.0, 78.5, 45.0)
         }
         "sideways" => {
-            mouse + &boxed(50.0, 16.0, 40.0, 28.0, 3.0) + &arrow_both(56.0, 30.0, 84.0, 30.0)
+            mouse + &boxed(67.0, 16.0, 23.0, 28.0, 3.0) + &arrow_both(70.5, 30.0, 86.5, 30.0)
         }
-        "zoom" => mouse + &glass(66.0, 27.0, 12.0) + &path("M66 21.5 V32.5 M60.5 27 H71.5", ""),
+        "zoom" => mouse + &glass(77.0, 27.0, 8.5) + &path("M77 23 V31 M73 27 H81", ""),
         "step" => {
             mouse
-                + &rect(49.0, 14.0, 18.0, 20.0, 2.0, SOFT)
-                + &boxed(73.0, 14.0, 18.0, 20.0, 2.0)
-                + &arrow_both(54.0, 45.0, 86.0, 45.0)
+                + &rect(67.0, 14.0, 10.0, 20.0, 2.0, SOFT)
+                + &boxed(80.0, 14.0, 10.0, 20.0, 2.0)
+                + &arrow_both(67.0, 45.0, 90.0, 45.0)
         }
-        "nothing" => slashed(&mouse_body(33.0), 22.0, 8.0, 74.0, 52.0),
+        "nothing" => slashed(&mouse_body(), 22.0, 8.0, 74.0, 52.0),
         _ => return None,
     })
 }
 
 fn night(what: &str) -> Option<String> {
     Some(match what {
-        "toggle" => screen() + &moon(48.0, 28.0, 1.7, ""),
+        "toggle" => screen() + &moon(48.0, 28.0, 1.6, ""),
         "take-over" => {
-            moon(22.0, 30.0, 1.9, "")
-                + &arrow(56.0, 30.0, 38.0, 30.0)
-                + &rect(60.0, 14.0, 30.0, 32.0, 3.0, SOFT)
-                + &line(60.0, 22.0, 90.0, 22.0, SOFT)
+            moon(18.0, 30.0, 1.6, "")
+                + &arrow(53.0, 30.0, 35.0, 30.0)
+                + &rect(57.0, 14.0, 30.0, 32.0, 3.0, SOFT)
+                + &line(57.0, 22.0, 87.0, 22.0, SOFT)
         }
-        "leave-alone" => {
-            boxed(18.0, 7.0, 60.0, 46.0, 4.0)
-                + &line(18.0, 16.0, 78.0, 16.0, "")
-                + &moon(48.0, 34.0, 1.6, "")
-        }
+        "leave-alone" => window_frame() + &moon(48.0, 34.0, 1.6, ""),
         _ => return None,
     })
 }
@@ -455,7 +456,7 @@ fn model_family(what: &str) -> Option<String> {
             })
             .collect(),
         "nemo-transducer" => {
-            path("M34 52 V27 A15 15 0 0 1 63 22 L74 28 Q75 38 64 36 V52", TINT) + &dot(52.0, 24.0, 2.6)
+            path("M28 52 V27 A15 15 0 0 1 57 22 L68 28 Q69 38 58 36 V52", TINT) + &dot(46.0, 24.0, 2.6)
         }
         "whisper" => {
             path("M18 10 H78 A5 5 0 0 1 83 15 V37 A5 5 0 0 1 78 42 H42 L30 53 V42 H18 A5 5 0 0 1 13 37 V15 A5 5 0 0 1 18 10 Z", "")
@@ -480,7 +481,7 @@ fn model_family(what: &str) -> Option<String> {
                 + &rect(71.0, 21.0, 18.0, 18.0, 3.0, DASHED)
         }
         "moonshine" => {
-            moon(28.0, 30.0, 2.2, "") + &path("M50 30 L55 22 L61 40 L67 18 L73 38 L78 30 H84", "")
+            moon(24.0, 30.0, 1.6, "") + &path("M46 30 L51 22 L57 40 L63 18 L69 38 L74 30 H80", "")
         }
         _ => return None,
     })
@@ -502,7 +503,7 @@ fn touchpad_scroll() -> String {
 }
 
 fn pointer_speed() -> String {
-    mouse_body(50.0) + &path("M14 18 H40 M6 30 H40", "") + &path("M20 42 H40", SOFT)
+    mouse_body() + &path("M13 18 H27 M6 30 H27", "") + &path("M18 42 H27", SOFT)
 }
 
 fn swap_buttons() -> String {
@@ -510,8 +511,7 @@ fn swap_buttons() -> String {
         "M48 5 A15 15 0 0 1 63 20 V23 H48 Z",
         " fill=\"currentColor\" fill-opacity=\".6\" stroke=\"none\"",
     );
-    shrink(&(mouse_body(33.0) + &filled), 0.8, 48.0, 30.0, 48.0, 36.0)
-        + &path("M34 13 Q48 -2 62 13 M34 6 V13 H41 M62 6 V13 H55", "")
+    mouse_body() + &filled + &arrow(28.0, 14.0, 10.0, 14.0) + &arrow(68.0, 14.0, 86.0, 14.0)
 }
 
 fn search() -> String {
@@ -561,7 +561,7 @@ fn cursor_grow() -> String {
 }
 
 fn phone() -> String {
-    boxed(20.0, 4.0, 30.0, 52.0, 5.0) + &line(31.0, 49.0, 39.0, 49.0, "")
+    boxed(33.0, 4.0, 30.0, 52.0, 5.0) + &line(44.0, 49.0, 52.0, 49.0, "")
 }
 
 fn layout() -> String {
@@ -574,21 +574,20 @@ fn layout() -> String {
 
 fn next_output() -> String {
     shrink(
-        &(cone(22.0) + &path("M50 22 Q56 30 50 38", "")),
+        &(cone() + &path("M56 22 Q62 30 56 38", "")),
         0.8,
-        36.0,
+        42.0,
         30.0,
-        20.0,
+        17.5,
         30.0,
-    ) + &arrow(40.0, 30.0, 55.0, 30.0)
-        + &shrink(&svg::cans(), 0.55, 48.0, 30.0, 76.0, 30.0)
+    ) + &arrow(37.0, 30.0, 52.0, 30.0)
+        + &shrink(&svg::cans(), 0.55, 48.0, 27.0, 73.0, 30.0)
 }
 
 fn app() -> String {
-    boxed(12.0, 7.0, 72.0, 46.0, 4.0)
-        + &line(12.0, 17.0, 84.0, 17.0, "")
-        + &dot(18.0, 12.0, 1.4)
-        + &dot(23.0, 12.0, 1.4)
+    window_frame()
+        + &dot(16.0, 12.5, 1.4)
+        + &dot(21.0, 12.5, 1.4)
         + &path("M42 43 V26 L58 23 V40", "")
         + &dot(39.0, 43.0, 3.2)
         + &dot(55.0, 40.0, 3.2)

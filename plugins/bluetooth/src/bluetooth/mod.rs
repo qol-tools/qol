@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use anyhow::{bail, Result};
+use qol_device_kind::DeviceKind;
 use qol_runtime::{could_not, CouldNot};
 
 pub mod daemon;
@@ -462,7 +463,7 @@ pub fn devices_payload(
                 "can_untrust": capabilities.separate_trust_flag && device.trusted,
                 "connected": device.connected,
                 "detail": detail,
-                "kind": find::device_kind(device).unwrap_or(UNKNOWN_DEVICE_KIND),
+                "kind": find::device_kind(device).map_or(UNKNOWN_DEVICE_KIND, DeviceKind::word),
                 "managed": managed.contains(&device.address),
                 "name": device.alias,
                 "paired": device.paired,
@@ -502,7 +503,9 @@ pub fn managed_device_options(devices: &[DeviceInfo]) -> Vec<DeviceOption> {
         .map(|device| DeviceOption {
             value: device.address.clone(),
             label: format!("{} · {}", device.alias, device.address),
-            picture: find::device_picture(device).map(str::to_string),
+            picture: find::device_kind(device)
+                .and_then(DeviceKind::picture)
+                .map(str::to_string),
         })
         .collect()
 }

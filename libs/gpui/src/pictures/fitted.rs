@@ -66,6 +66,7 @@ pub(crate) fn tone_for(spec: &str, tone: Tone) -> Tone {
     }
 }
 
+pub(crate) const SHEET: (f32, f32, f32, f32) = (4.0, 2.0, 88.0, 56.0);
 pub(crate) const STACK_WIDTH: f32 = 44.0;
 pub(crate) const STACK_HEIGHT: f32 = 27.5;
 
@@ -253,10 +254,7 @@ pub(crate) fn with_default_stroke(markup: &str, width: f32) -> String {
 }
 
 pub(crate) fn fit_transform(
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
+    (x, y, width, height): (f32, f32, f32, f32),
     width_px: u32,
     height_px: u32,
 ) -> (f32, f32, f32) {
@@ -296,7 +294,7 @@ mod tests {
         let box_height = 35.0f32;
         let epsilon = 0.001f32;
         for (x, y, width, height) in cases {
-            let (scale, tx, ty) = fit_transform(x, y, width, height, 56, 35);
+            let (scale, tx, ty) = fit_transform((x, y, width, height), 56, 35);
             let left = x * scale + tx;
             let right = (x + width) * scale + tx;
             let top = y * scale + ty;
@@ -354,8 +352,8 @@ mod tests {
     #[test]
     fn rest_drawing_leaves_masks_alone() {
         let context = PictureContext::for_accent(ThemeMode::Dark, "violet");
-        let awake = markup("headset", Tone::Awake, 56.0, 35.0, &context).unwrap();
-        let rest = markup("headset", Tone::Rest, 56.0, 35.0, &context).unwrap();
+        let awake = markup("no-terminal", Tone::Awake, 56.0, 35.0, &context).unwrap();
+        let rest = markup("no-terminal", Tone::Rest, 56.0, 35.0, &context).unwrap();
         let masks = mask_elements(&awake);
         assert!(!masks.is_empty());
         assert_eq!(mask_elements(&rest), masks);
@@ -425,7 +423,14 @@ mod tests {
     #[test]
     fn stack_drawing_nests_the_drawing_in_its_box() {
         let context = PictureContext::for_accent(ThemeMode::Dark, "violet");
-        let drawing = markup("headset", Tone::Awake, STACK_WIDTH, STACK_HEIGHT, &context).unwrap();
+        let drawing = markup(
+            "no-terminal",
+            Tone::Awake,
+            STACK_WIDTH,
+            STACK_HEIGHT,
+            &context,
+        )
+        .unwrap();
         let nested = stack_drawing(&drawing, 12.0, 0.0, (0.0, 0.0, 96.0, 60.0), "back").unwrap();
         assert!(nested.starts_with(
             "<svg x=\"12\" y=\"0\" width=\"44\" height=\"27.5\" viewBox=\"0 0 96 60\""

@@ -6482,6 +6482,7 @@ dependencies = [
  "mio",
  "objc2",
  "pulseaudio",
+ "qol-device-kind",
  "qol-platform",
  "socket2",
  "tempfile",
@@ -6511,6 +6512,7 @@ dependencies = [
  "qol-build-identity",
  "qol-config",
  "qol-conventions",
+ "qol-device-kind",
  "qol-fs",
  "qol-headless",
  "qol-host-fixes",
@@ -6800,6 +6802,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "qol-device-kind"
+version = "1.0.0"
+dependencies = [
+ "workspace-hack",
+]
+
+[[package]]
 name = "qol-explorer"
 version = "0.59.1"
 dependencies = [
@@ -7043,6 +7052,7 @@ dependencies = [
  "qol-config",
  "qol-conventions",
  "qol-desktop-settings",
+ "qol-device-kind",
  "qol-headless",
  "qol-host-fixes",
  "qol-host-session",

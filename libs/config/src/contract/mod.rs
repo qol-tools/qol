@@ -8,10 +8,7 @@ mod v1;
 pub use cross_validate::validate_contracts;
 pub use indexmap::IndexMap;
 pub use peer::{PeerExposure, PeerReplay};
-pub use pictures::{
-    audio_device_picture, is_picture_spec, numbered_picture, AudioDirection, CARD_DESCRIPTION_MAX,
-    PICTURE_FAMILIES, PICTURE_NAMES,
-};
+pub use pictures::{is_picture_spec, CARD_DESCRIPTION_MAX, PICTURE_FAMILIES, PICTURE_NAMES};
 pub use row_action::{
     interpolate_row_template, resolve_row_actions, resolve_row_control_action, resolve_row_toggle,
     resolve_slider_action, row_template_keys, ResolvedRowAction, ResolvedRowConfirm,

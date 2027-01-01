@@ -26,6 +26,7 @@ qol-conventions = { path = "libs/conventions" }
 qol-desktop-settings = { path = "libs/desktop-settings" }
 qol-desktop-sim = { path = "libs/desktop-sim" }
 qol-dev-build = { path = "libs/dev-build" }
+qol-device-kind = { path = "libs/device-kind" }
 qol-dev-env = { path = "libs/dev-env" }
 qol-dev-guest = { path = "libs/dev-guest" }
 qol-dev-orchestrator = { path = "libs/dev-orchestrator" }

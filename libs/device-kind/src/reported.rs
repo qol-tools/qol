@@ -1,0 +1,9 @@
+pub const FORM_FACTOR: &str = "device.form_factor";
+pub const HEADPHONES_ICON: &str = "audio-headphones";
+pub const HEADSET_ICON: &str = "audio-headset";
+pub const SPEAKERS_ICON: &str = "audio-speakers";
+pub const OTHER_SOUND_ICON: &str = "audio-card";
+pub const KEYBOARD_ICON: &str = "input-keyboard";
+pub const MOUSE_ICON: &str = "input-mouse";
+pub const GAME_CONTROLLER_ICON: &str = "input-gaming";
+pub const TABLET_ICON: &str = "input-tablet";

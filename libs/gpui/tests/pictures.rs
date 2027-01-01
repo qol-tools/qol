@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::slice;
 
 use qol_gpui::pictures::{
     chevron, fitted_image, image, letters_for, markup, stacked_image, tick, PictureContext, Tone,
@@ -230,6 +231,107 @@ fn every_picture_name_fits_whole_in_both_tones() {
 }
 
 #[test]
+fn every_picture_has_its_thing_in_the_middle_above_its_name() {
+    let context = context();
+    let mut aside = Vec::new();
+    for spec in sample_specs() {
+        let written = markup(&spec, &context).is_some_and(|drawing| drawing.contains("<text"));
+        if written || spec.starts_with("mark:") {
+            continue;
+        }
+        let parts = parts_of(&spec, &context);
+        let centred = (1..=parts.len()).any(|count| {
+            let [left, top, right, bottom] = ink_of(&parts[..count]);
+            let big = (right - left).max(bottom - top) >= 28.0;
+            big && (left + right - 96.0).abs() <= 2.0
+        });
+        if !centred {
+            aside.push(format!("{spec} {:?}", ink_of(&parts)));
+        }
+    }
+    assert!(aside.is_empty(), "{}", aside.join("\n"));
+}
+
+#[test]
+fn no_picture_leaves_the_sheet_a_row_shows() {
+    let context = context();
+    let mut outside = Vec::new();
+    for spec in sample_specs() {
+        let parts = parts_of(&spec, &context);
+        let [left, top, right, bottom] = ink_of(&parts);
+        let whole = left >= 4.75 && top >= 2.75 && right <= 91.25 && bottom <= 57.25;
+        let full_tile = matches!(
+            spec.split(':').next(),
+            Some("swatch" | "letters" | "empty" | "aa")
+        );
+        if !whole && !full_tile && !parts.is_empty() {
+            outside.push(format!("{spec} {:?}", [left, top, right, bottom]));
+        }
+    }
+    assert!(outside.is_empty(), "{}", outside.join("\n"));
+}
+
+#[test]
+fn a_part_added_to_a_picture_never_moves_it() {
+    let context = context();
+    let specs = sample_specs();
+    let body = |spec: &String| {
+        let drawing = markup(spec, &context).unwrap_or_else(|| panic!("markup {spec}"));
+        let start = drawing.find('>').unwrap() + 1;
+        drawing[start..drawing.rfind("</svg>").unwrap()].to_owned()
+    };
+    let bodies: Vec<String> = specs.iter().map(body).collect();
+    let mut grown = Vec::new();
+    for (plain, plain_body) in specs.iter().zip(&bodies) {
+        for (added, added_body) in specs.iter().zip(&bodies) {
+            let Some(at) = added_body.find(plain_body.as_str()) else {
+                continue;
+            };
+            let shrunk_copy = added_body[..at].contains("scale(0.");
+            if plain_body.len() == added_body.len() || shrunk_copy {
+                continue;
+            }
+            grown.push((plain.as_str(), added.as_str()));
+            let may_cut = added_body.contains("<mask");
+            for [before, after] in alphas_of(plain, added, &context) {
+                let inked = before.iter().filter(|alpha| **alpha != 0).count();
+                let moved = before.iter().zip(&after).filter(|(b, a)| *b > *a).count();
+                let allowed = if may_cut { inked / 5 } else { 0 };
+                assert!(
+                    moved <= allowed,
+                    "{added} moves {plain}: {moved} of {inked} pixels"
+                );
+            }
+        }
+    }
+    assert!(grown.contains(&("headphones", "headset")), "{grown:?}");
+}
+
+fn alphas_of(plain: &str, added: &str, context: &PictureContext) -> Vec<[Vec<u8>; 2]> {
+    let tile = |spec: &str, width, height| image(spec, SLATE.ink, width, height, context);
+    let row =
+        |spec: &str, scale| fitted_image(spec, SLATE.ink, Tone::Awake, 44.0, 28.0, scale, context);
+    let stack = |spec: &str| {
+        let tone = Tone::Awake;
+        stacked_image(spec, "gear", SLATE.ink, tone, 44.0, 28.0, 2.0, context)
+    };
+    let alphas = |rendered: Option<std::sync::Arc<gpui::RenderImage>>| -> Vec<u8> {
+        let rendered = rendered.expect("rendered");
+        let bytes = rendered.as_bytes(0).expect("frame");
+        bytes.chunks(4).map(|pixel| pixel[3]).collect()
+    };
+    let mut pairs = Vec::new();
+    for (width, height) in [(112, 70), (104, 65), (88, 55), (224, 140)] {
+        pairs.push([plain, added].map(|spec| alphas(tile(spec, width, height))));
+    }
+    for scale in [1.0, 1.5, 2.0] {
+        pairs.push([plain, added].map(|spec| alphas(row(spec, scale))));
+    }
+    pairs.push([plain, added].map(|spec| alphas(stack(spec))));
+    pairs
+}
+
+#[test]
 fn no_two_pictures_draw_the_same() {
     let context = context();
     let mut drawn = std::collections::HashMap::new();
@@ -266,11 +368,13 @@ fn a_plugin_mark_stays_clear_of_its_box_edges() {
 fn display_modes_draw_a_screen_in_their_own_shape() {
     let context = context();
     let wide = markup("display-mode:2560x1440", &context).unwrap_or_else(|| panic!("wide mode"));
-    assert!(wide.contains("<rect x=\"10\" y=\"5.63\" width=\"76\" height=\"42.75\" rx=\"4\"/>"));
+    let hdmi = markup("hdmi", &context).unwrap_or_else(|| panic!("hdmi"));
+    let screen = "<rect x=\"10\" y=\"6\" width=\"76\" height=\"44\" rx=\"4\"/>";
+    assert!(wide.contains(screen) && hdmi.contains(screen));
     let tall = markup("display-mode:1280x1024", &context).unwrap_or_else(|| panic!("tall mode"));
-    assert!(tall.contains("<rect x=\"20.5\" y=\"5\" width=\"55\" height=\"44\" rx=\"4\"/>"));
-    assert!(tall.contains("<line x1=\"48\" y1=\"49\" x2=\"48\" y2=\"55\"/>"));
-    assert!(tall.contains("<line x1=\"40\" y1=\"55\" x2=\"56\" y2=\"55\"/>"));
+    assert!(tall.contains("<rect x=\"21.28\" y=\"6\" width=\"53.44\" height=\"44\" rx=\"4\"/>"));
+    assert!(tall.contains("<line x1=\"48\" y1=\"50\" x2=\"48\" y2=\"56\"/>"));
+    assert!(tall.contains("<line x1=\"40\" y1=\"56\" x2=\"56\" y2=\"56\"/>"));
 }
 
 #[test]
@@ -419,14 +523,7 @@ fn sample_specs() -> Vec<String> {
     let marks = qol_theme::Mark::ALL
         .iter()
         .map(|mark| format!("mark:{}", mark.name()));
-    let numbered = [
-        "numbered:2:mouse",
-        "numbered:3:mouse",
-        "numbered:99:light:one",
-    ]
-    .into_iter()
-    .map(str::to_owned);
-    names.chain(families).chain(marks).chain(numbered).collect()
+    names.chain(families).chain(marks).collect()
 }
 
 fn sample_spec(name: &str) -> String {
@@ -456,4 +553,174 @@ fn every_launcher_mark_renders() {
             mark.name()
         );
     }
+}
+
+#[derive(Clone, Debug)]
+struct Part {
+    ink: [f32; 4],
+    strokes: Vec<std::mem::Discriminant<resvg::tiny_skia::PathSegment>>,
+    points: Vec<[f32; 2]>,
+}
+
+fn parts_of(spec: &str, context: &PictureContext) -> Vec<Part> {
+    let drawing = markup(spec, context).unwrap_or_else(|| panic!("markup {spec}"));
+    let tree = resvg::usvg::Tree::from_str(&drawing, &resvg::usvg::Options::default())
+        .unwrap_or_else(|error| panic!("parse {spec}: {error}"));
+    let mut parts = Vec::new();
+    collect_parts(tree.root(), &mut parts);
+    parts
+}
+
+fn collect_parts(group: &resvg::usvg::Group, parts: &mut Vec<Part>) {
+    for node in group.children() {
+        match node {
+            resvg::usvg::Node::Group(inner) => collect_parts(inner, parts),
+            resvg::usvg::Node::Path(path) => parts.push(Part {
+                ink: {
+                    let ink = path.abs_bounding_box();
+                    [ink.left(), ink.top(), ink.right(), ink.bottom()]
+                },
+                strokes: path
+                    .data()
+                    .segments()
+                    .map(|segment| std::mem::discriminant(&segment))
+                    .collect(),
+                points: path
+                    .data()
+                    .points()
+                    .iter()
+                    .map(|point| {
+                        let to = path.abs_transform();
+                        [
+                            point.x * to.sx + point.y * to.kx + to.tx,
+                            point.x * to.ky + point.y * to.sy + to.ty,
+                        ]
+                    })
+                    .collect(),
+            }),
+            _ => {}
+        }
+    }
+}
+
+fn box_of(parts: &[Part]) -> [f32; 4] {
+    let points = parts.iter().flat_map(|part| &part.points);
+    points.fold(
+        [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+        |bounds, [x, y]| {
+            [
+                bounds[0].min(*x),
+                bounds[1].min(*y),
+                bounds[2].max(*x),
+                bounds[3].max(*y),
+            ]
+        },
+    )
+}
+
+fn ink_of(parts: &[Part]) -> [f32; 4] {
+    let start = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    parts.iter().fold(start, |all, part| {
+        let ink = part.ink;
+        [
+            all[0].min(ink[0]),
+            all[1].min(ink[1]),
+            all[2].max(ink[2]),
+            all[3].max(ink[3]),
+        ]
+    })
+}
+
+fn placed(parts: &[Part], within: [f32; 4]) -> Vec<[f32; 2]> {
+    let [left, top, right, bottom] = within;
+    parts
+        .iter()
+        .flat_map(|part| &part.points)
+        .map(|[x, y]| [(x - left) / (right - left), (y - top) / (bottom - top)])
+        .collect()
+}
+
+fn is_a_thing(parts: &[Part]) -> bool {
+    let bounds = box_of(parts);
+    let big = bounds[2] - bounds[0] >= 18.0 && bounds[3] - bounds[1] >= 28.0;
+    let inside = |at: &f32| (0.1..=0.9).contains(at);
+    let inner = |[x, y]: &&[f32; 2]| inside(x) && inside(y);
+    big && placed(parts, bounds).iter().any(|point| inner(&point))
+}
+
+fn same_thing(one: &[Part], other: &[Part]) -> bool {
+    let near =
+        |a: &[f32; 2], b: &[f32; 2]| (a[0] - b[0]).abs() < 0.07 && (a[1] - b[1]).abs() < 0.07;
+    let (one_box, other_box) = (box_of(one), box_of(other));
+    let (one, other) = (placed(one, one_box), placed(other, other_box));
+    let alike = (shape_of(one_box) / shape_of(other_box) - 1.0).abs() < 0.2;
+    alike && one.iter().zip(&other).all(|(a, b)| near(a, b))
+}
+
+fn shape_of([left, top, right, bottom]: [f32; 4]) -> f32 {
+    (right - left) / (bottom - top)
+}
+
+fn holds(parts: &[Part], thing: &[Part]) -> bool {
+    parts.windows(thing.len()).any(|run| {
+        let same_strokes = run.iter().zip(thing).all(|(a, b)| a.strokes == b.strokes);
+        same_strokes && !is_apart(box_of(run), box_of(thing)) && same_thing(run, thing)
+    })
+}
+
+fn is_apart(one: [f32; 4], other: [f32; 4]) -> bool {
+    one.iter().zip(other).any(|(a, b)| (a - b).abs() > 0.05)
+}
+
+#[test]
+fn one_thing_has_one_size_and_one_place() {
+    let context = context();
+    let drawn: Vec<(String, Vec<Part>)> = sample_specs()
+        .into_iter()
+        .filter(|spec| !spec.starts_with("mark:"))
+        .map(|spec| {
+            let parts = parts_of(&spec, &context);
+            (spec, parts)
+        })
+        .collect();
+    let mut moved = Vec::new();
+    for (index, (spec, parts)) in drawn.iter().enumerate() {
+        for (other_spec, other) in &drawn[index + 1..] {
+            if let Some([here, there]) = thing_at_two_places(parts, other) {
+                moved.push(format!("{spec} {here:?} / {other_spec} {there:?}"));
+            }
+        }
+    }
+    assert!(moved.is_empty(), "{}\n{}", moved.len(), moved.join("\n"));
+}
+
+fn thing_at_two_places(one: &[Part], other: &[Part]) -> Option<[[f32; 4]; 2]> {
+    for start in 0..one.len() {
+        for other_start in 0..other.len() {
+            let alike = one[start..]
+                .iter()
+                .zip(&other[other_start..])
+                .take_while(|(a, b)| a.strokes == b.strokes)
+                .count();
+            for length in (1..=alike).rev() {
+                let here = &one[start..start + length];
+                let there = &other[other_start..other_start + length];
+                let (at, to) = (box_of(here), box_of(there));
+                let both_things = is_a_thing(here) && is_a_thing(there);
+                let whole_moved = here
+                    .iter()
+                    .zip(there)
+                    .all(|(a, b)| is_apart(box_of(slice::from_ref(a)), box_of(slice::from_ref(b))));
+                if whole_moved
+                    && both_things
+                    && same_thing(here, there)
+                    && !holds(other, here)
+                    && !holds(one, there)
+                {
+                    return Some([at, to]);
+                }
+            }
+        }
+    }
+    None
 }
