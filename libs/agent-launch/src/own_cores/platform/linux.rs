@@ -1,14 +1,20 @@
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use qol_process::{run_owned_with_output_timeout, BoundedCommandOutput};
 use qol_terminal_sessions::cli::CliLaunchProgram;
 
 const GROUPS: &str = "/sys/fs/cgroup";
 const PROCESSES: &str = "cgroup.procs";
 const LIMIT: &str = "cpu.max";
 const UNLIMITED: &str = "max";
+const AGENTS: &str = "agents.slice";
+const NO_QUOTA: &str = "infinity";
+const ANSWER_WAIT: Duration = Duration::from_secs(5);
+const ANSWER_LIMIT: usize = 4096;
 const SLICE: &str = "qol-switchboard.slice";
 const OWN_QUOTA: &str = "CPUQuota=100%";
 const SEND_BACK_EVERY: Duration = Duration::from_millis(250);
@@ -19,11 +25,21 @@ pub struct OwnCores {
 
 impl OwnCores {
     pub fn beside_a_limit() -> Option<Self> {
-        let limited = group_of("self")?;
-        if !is_limited(&limited, Path::new(GROUPS)) {
+        let groups = Path::new(GROUPS);
+        let group = group_of("self")?;
+        let limited = is_limited(&group, groups);
+        if !limited && !agents_are_limited() {
             return None;
         }
-        crate::cap::probe_scope(&scope_args()).then_some(Self { limited })
+        if !crate::cap::probe_scope(&scope_args()) {
+            return None;
+        }
+        let limited = if limited {
+            group
+        } else {
+            join_the_agents(&group, groups)?
+        };
+        Some(Self { limited })
     }
 
     pub fn wrap(&self, launch: &CliLaunchProgram) -> CliLaunchProgram {
@@ -83,6 +99,85 @@ fn scope_args() -> Vec<String> {
         "-p".to_owned(),
         OWN_QUOTA.to_owned(),
     ]
+}
+
+fn join_the_agents(from: &Path, groups: &Path) -> Option<PathBuf> {
+    let pid = std::process::id();
+    let wait_for_join = ["--user", "start", &join_scope(pid)].map(str::to_owned);
+    let joined = answer("busctl", &join_args(pid))
+        .and_then(|_| answer("systemctl", &wait_for_join))
+        .and_then(|_| group_of("self"))
+        .filter(|group| is_limited(group, groups));
+    if joined.is_none() {
+        go_back(from, pid);
+    }
+    joined
+}
+
+fn go_back(from: &Path, pid: u32) {
+    if let Err(error) = std::fs::write(from.join(PROCESSES), pid.to_string()) {
+        log::warn!("the switchboard may stay under the agents' CPU limit: {error}");
+    }
+}
+
+fn agents_are_limited() -> bool {
+    let show = [
+        "--user",
+        "show",
+        AGENTS,
+        "--value",
+        "-p",
+        "CPUQuotaPerSecUSec",
+    ];
+    answer("systemctl", &show.map(str::to_owned)).is_some_and(|shown| is_quota(&shown))
+}
+
+fn answer(program: &str, args: &[String]) -> Option<Vec<u8>> {
+    let mut command = Command::new(program);
+    command.args(args);
+    match run_owned_with_output_timeout(command, ANSWER_WAIT, ANSWER_LIMIT) {
+        Ok(BoundedCommandOutput::Completed(output)) if output.status.success() => {
+            Some(output.stdout.into_bytes())
+        }
+        _ => None,
+    }
+}
+
+fn is_quota(shown: &[u8]) -> bool {
+    let shown = String::from_utf8_lossy(shown);
+    let quota = shown.trim();
+    !quota.is_empty() && quota != NO_QUOTA
+}
+
+fn join_scope(pid: u32) -> String {
+    format!("qol-switchboard-launch-{pid}.scope")
+}
+
+fn join_args(pid: u32) -> Vec<String> {
+    let scope = join_scope(pid);
+    let pid = pid.to_string();
+    [
+        "--user",
+        "call",
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "StartTransientUnit",
+        "ssa(sv)a(sa(sv))",
+        scope.as_str(),
+        "fail",
+        "2",
+        "Slice",
+        "s",
+        AGENTS,
+        "PIDs",
+        "au",
+        "1",
+        pid.as_str(),
+        "0",
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 fn group_of(process: &str) -> Option<PathBuf> {
@@ -145,6 +240,44 @@ mod tests {
             std::fs::write(window.join(LIMIT), inner).unwrap();
             assert_eq!(is_limited(&window, root.path()), limited, "{outer} {inner}");
         }
+    }
+
+    #[test]
+    fn only_a_slice_with_a_quota_limits_the_agents() {
+        for (shown, limited) in [("2.800000s\n", true), ("infinity\n", false), ("\n", false)] {
+            assert_eq!(is_quota(shown.as_bytes()), limited, "{shown:?}");
+        }
+    }
+
+    #[test]
+    fn the_launcher_joins_the_agents_in_a_scope_of_its_own() {
+        let args = join_args(41);
+        assert!(args.contains(&"qol-switchboard-launch-41.scope".to_owned()));
+        assert!(args.ends_with(
+            &["Slice", "s", "agents.slice", "PIDs", "au", "1", "41", "0"].map(str::to_owned)
+        ));
+    }
+
+    #[test]
+    fn a_launcher_that_could_not_join_returns_to_its_group() {
+        let root = tempfile::tempdir().unwrap();
+        go_back(root.path(), 41);
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(PROCESSES)).unwrap(),
+            "41"
+        );
+    }
+
+    #[test]
+    fn only_a_command_that_succeeds_answers() {
+        for (script, expected) in [
+            ("printf yes", Some(b"yes".to_vec())),
+            ("printf no; exit 1", None),
+        ] {
+            let args = ["-c".to_owned(), script.to_owned()];
+            assert_eq!(answer("sh", &args), expected, "{script}");
+        }
+        assert_eq!(answer("/nonexistent/program", &[]), None);
     }
 
     #[test]

@@ -499,6 +499,10 @@ pub fn spawn_detached(command: &mut Command) -> io::Result<()> {
     platform::spawn_detached(command, Stdio::null())
 }
 
+pub fn spawn_detached_as_app(command: &mut Command) -> io::Result<()> {
+    platform::spawn_detached_as_app(command)
+}
+
 pub fn spawn_detached_with_stdin(command: &mut Command, stdin: Stdio) -> io::Result<()> {
     platform::spawn_detached(command, stdin)
 }

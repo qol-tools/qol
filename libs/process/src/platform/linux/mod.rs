@@ -1,3 +1,4 @@
+mod app_scope;
 mod containment;
 
 use std::io;
@@ -15,6 +16,7 @@ pub(crate) use super::unix::{
     signal_term_pid, spawn_detached, system_program_path, terminate_group, terminate_owned,
     terminate_pid, try_wait_pid, wait_for_stop_request, wait_pid, CurrentProcessTreeGuard,
 };
+pub(crate) use app_scope::spawn_detached_as_app;
 pub(crate) use containment::{
     is_pid_zombie, isolate_owned_session, own_current_process_tree_with_guardian, process_identity,
     process_identity_matches, process_start_time, process_tree_containment_support,

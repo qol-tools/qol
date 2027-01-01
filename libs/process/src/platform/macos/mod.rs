@@ -3,7 +3,7 @@ use std::io;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 
 use crate::ProcessEntry;
 
@@ -22,6 +22,10 @@ pub(crate) use super::unix_containment::{
 };
 
 const PID_HEADROOM: usize = 64;
+
+pub(crate) fn spawn_detached_as_app(command: &mut Command) -> io::Result<()> {
+    spawn_detached(command, Stdio::null())
+}
 
 pub(crate) fn isolate_owned_session(command: &mut Command) -> io::Result<()> {
     unsafe {

@@ -1468,6 +1468,10 @@ pub(crate) fn spawn_detached(command: &mut Command, stdin: Stdio) -> io::Result<
     Ok(())
 }
 
+pub(crate) fn spawn_detached_as_app(command: &mut Command) -> io::Result<()> {
+    spawn_detached(command, Stdio::null())
+}
+
 fn open_process(pid: u32, access: u32) -> io::Result<OwnedHandle> {
     if pid == 0 {
         return Err(invalid_pid());
