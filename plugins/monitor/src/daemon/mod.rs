@@ -920,7 +920,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         {
             self.night_settle_until_unix = Some(now.unix + HOST_NIGHT_LIGHT_SETTLE_SECS);
         }
-        self.evaluate_night(true);
+        self.follow_schedule(true);
         recovery
     }
 
@@ -936,6 +936,24 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                 Some(error.to_string()),
             ),
         }
+    }
+
+    fn follow_schedule(&mut self, force: bool) {
+        let before = self.night_decision;
+        self.evaluate_night(force);
+        let Some((before, after)) = before.zip(self.night_decision) else {
+            return;
+        };
+        let scheduled = before.active != after.active && after.reason == Reason::Schedule;
+        if !scheduled || !self.config().notify_on_change {
+            return;
+        }
+        let title = if after.active {
+            "Night mode started"
+        } else {
+            "Night mode ended"
+        };
+        (self.banner)(title, "On schedule", None);
     }
 
     fn evaluate_night(&mut self, force: bool) {
@@ -1040,16 +1058,6 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         self.night_decision = Some(decision);
         if night_transition {
             self.reset_all_gamma_reclaims();
-        }
-        if changed
-            && previous.map(|state| state.0).unwrap_or(false) != decision.active
-            && config.notify_on_change
-        {
-            if decision.active {
-                (self.banner)("Night mode on", "", Some("on"));
-            } else {
-                (self.banner)("Night mode off", "", Some("off"));
-            }
         }
         trace_night(
             decision,
@@ -1760,7 +1768,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
             }
         };
         let report = self.reassert_gamma(&handles);
-        self.evaluate_night(true);
+        self.follow_schedule(true);
         let night_active = self
             .night_decision
             .map(|decision| decision.active)
@@ -2054,7 +2062,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                 true
             }
             Command::Tick => {
-                self.evaluate_night(false);
+                self.follow_schedule(false);
                 self.check_gamma_ownership();
                 self.release_unowned_applets();
                 true
@@ -2100,7 +2108,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
             }
         }
         self.night_coordination = NightCoordination::parse(Some(&self.config().night_coordination));
-        self.evaluate_night(true);
+        self.follow_schedule(true);
         self.release_unowned_applets();
     }
 
@@ -5080,6 +5088,48 @@ mod tests {
         assert_eq!(control.tints()[1].1, Tint::NEUTRAL);
         assert_eq!(runtime.night_payload()["reason"], "schedule");
         assert_eq!(runtime.night_payload()["state"], "inactive");
+    }
+
+    #[test]
+    fn only_the_schedule_announces_night_mode() {
+        for (notify_on_change, expected) in [
+            (true, vec!["Night mode ended · On schedule"]),
+            (false, vec![]),
+        ] {
+            let (_session_dir, store) = runtime_store();
+            let control = Arc::new(FakeControl::new(
+                vec![handle("id-1", "card0-DP-1")],
+                70,
+                BrightnessSource::Ddc,
+            ));
+            let clock = Arc::new(StdMutex::new(Now {
+                unix: 100_000,
+                minute: Minute(21 * 60),
+            }));
+            let now = clock.clone();
+            let (runtime, toasts) = runtime_with_toasts(control, store);
+            let mut runtime = runtime.with_clock(move || *now.lock().unwrap());
+            runtime.start(&DeviceConfig {
+                night_schedule: "daily".to_string(),
+                notify_on_change,
+                ..DeviceConfig::default()
+            });
+            for request in [NightRequest::Off, NightRequest::On, NightRequest::Toggle] {
+                runtime.handle(Command::Night(request));
+            }
+            runtime.handle(Command::Night(NightRequest::On));
+            assert!(
+                toasts.lock().unwrap().is_empty(),
+                "a press is announced by qol, not by the plugin"
+            );
+            *clock.lock().unwrap() = Now {
+                unix: 136_000,
+                minute: Minute(7 * 60),
+            };
+            runtime.handle(Command::Tick);
+            runtime.handle(Command::Tick);
+            assert_eq!(toasts.lock().unwrap().as_slice(), expected);
+        }
     }
 
     #[test]

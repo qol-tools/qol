@@ -945,7 +945,7 @@ fn a_switch_runs_nothing_when_the_state_is_unreadable() {
     let (result, asked) = press_lamp_switch(serde_json::json!({ "lamp": { "lit": null } }));
 
     assert!(
-        matches!(&result, Err(ActionExecutionError::ActionRejected(message)) if message.contains("on or off")),
+        matches!(&result, Err(ActionExecutionError::SwitchStateUnknown { action_id, .. }) if action_id == "toggle_lamp"),
         "{result:?}"
     );
     assert_eq!(asked, ["status"]);

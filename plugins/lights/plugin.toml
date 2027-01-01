@@ -4,7 +4,7 @@ uid = "368871df-de60-4a7a-ab7c-8d33fcd22511"
 name = "Lights"
 icon = "lights"
 description = "Control your lights from your computer"
-version = "1.102.0"
+version = "1.103.0"
 author = "KMRH47"
 platforms = ["linux", "macos", "windows"]
 
@@ -25,8 +25,7 @@ label = "Toggle main light"
 verb = "toggle"
 thing = "main light"
 picture = "light:toggle"
-args = ["toggle_main"]
-switch = { on = "on_main", off = "off_main" }
+switch = { on = "on_main", off = "off_main", query = "main_light", value = "on" }
 
 [action.on_main]
 label = "Turn main light on"

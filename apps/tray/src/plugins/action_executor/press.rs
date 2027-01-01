@@ -1,12 +1,16 @@
-use super::{try_execute_action_with_input, ActionExecutionError};
+use super::{run_action, ActionExecutionError};
 use crate::plugins::{PluginUid, SharedPluginManager};
-use qol_runtime::protocol::{NotificationLevel, NotificationMeta, ReadinessPhase};
+use qol_runtime::protocol::{
+    NotificationLayout, NotificationLevel, NotificationMeta, ReadinessPhase,
+};
 use qol_runtime::{could_not, CouldNot};
 use serde_json::Value;
 use std::io;
 use std::process::ExitStatus;
 
 const FAILED_KEY: &str = "press-failed";
+const STATE_KEY: &str = "switch-state";
+const STATE_SHOWN_MS: u64 = 2500;
 const UNKNOWN: &str = "run the hotkey";
 
 pub(crate) fn press(
@@ -39,9 +43,10 @@ pub(crate) fn press_plugin(
     input: Value,
 ) {
     let told = starts_a_press(&input);
-    let Err(error) = try_execute_action_with_input(plugin_manager, plugin_id, action_id, input)
-    else {
-        return;
+    let error = match run_action(plugin_manager, plugin_id, action_id, input) {
+        Ok(ran) if told => return show_state(plugin_manager, plugin_id, &ran.action_id),
+        Ok(_) => return,
+        Err(error) => error,
     };
     if !told {
         log::debug!("{plugin_id}::{action_id} still fails while its key is held: {error}");
@@ -63,6 +68,31 @@ pub(super) fn report_exit(plugin_id: &str, action_id: &str, ended: io::Result<Ex
     let failure = could_not(attempt(plugin_id, action_id))
         .logged(format!("{plugin_id}::{action_id} ended with {status}"));
     show(Some(plugin_id), &failure);
+}
+
+fn show_state(plugin_manager: &SharedPluginManager, plugin_id: &str, ran: &str) {
+    let state = plugin_manager
+        .lock()
+        .get(plugin_id)
+        .and_then(|plugin| plugin.manifest.switched_state(ran));
+    let Some(state) = state else {
+        return;
+    };
+    crate::surfaces::show_plugin_notification(
+        Some(plugin_id),
+        &state,
+        "",
+        NotificationLevel::Info,
+        None,
+        None,
+        Some(NotificationLayout::banner(None)),
+        None,
+        NotificationMeta {
+            key: Some(STATE_KEY.to_string()),
+            duration_ms: Some(STATE_SHOWN_MS),
+            ..NotificationMeta::default()
+        },
+    );
 }
 
 fn starts_a_press(input: &Value) -> bool {
@@ -89,6 +119,9 @@ fn explain(attempt: &str, error: &ActionExecutionError) -> CouldNot {
             phase: ReadinessPhase::Starting | ReadinessPhase::Warming,
             ..
         } => failure.because("It is still starting. Try again in a moment"),
+        ActionExecutionError::SwitchStateUnknown { .. } => {
+            failure.because("The plugin does not know whether it is on or off")
+        }
         ActionExecutionError::ActionRejected(reason) if CouldNot::is_told(reason) => {
             failure.because(reason)
         }
@@ -162,6 +195,13 @@ mod tests {
                     "Could not mute the sound. No speaker is connected.".to_string(),
                 ),
                 "Could not mute the sound. No speaker is connected.",
+            ),
+            (
+                ActionExecutionError::SwitchStateUnknown {
+                    plugin_id: PluginId::new("qol-sound"),
+                    action_id: "mute".to_string(),
+                },
+                "Could not run \"Mute\". The plugin does not know whether it is on or off.",
             ),
             (
                 ActionExecutionError::SpawnFailed("exec format error".to_string()),

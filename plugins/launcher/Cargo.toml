@@ -1,6 +1,6 @@
 [package]
 name = "qol-launcher"
-version = "1.146.1"
+version = "1.147.0"
 edition = "2021"
 description = "Application and file launcher plugin for QoL Tray"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -33,7 +33,6 @@ qol-process.workspace = true
 qol-color.workspace = true
 qol-config.workspace = true
 qol-conventions.workspace = true
-toml.workspace = true
 workspace-hack.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

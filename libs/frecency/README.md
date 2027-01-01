@@ -14,21 +14,20 @@ qol-frecency.workspace = true
 ```
 
 ```rust
-use qol_frecency::{record, frequency_bonus, load, save, default_store_path};
-use std::time::{SystemTime, UNIX_EPOCH};
+use qol_frecency::default_store_path;
+use qol_frecency::ranking::{RankKey, Ranking};
 
-let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-let path = default_store_path("my-plugin");
-let mut data = load(&path);
+let usage = default_store_path("my-plugin");
+let raises = usage.with_file_name("my-plugin-raises.toml");
+let mut ranking = Ranking::load(usage, raises);
 
-record(&mut data, "firefox".into(), now);
-let bonus = frequency_bonus("firefox", &data, now, 7.0, -20);
-save(&path, &data);
+let placed = ranking.searched("fire", found_rows);
+ranking.record(RankKey::of(&entry));
 ```
 
 ## About
 
-Tracks how often and how recently items were accessed, then applies exponential decay so stale entries fade out naturally.
+Places every row of a list by how well it matches, how often and how recently it was used, and how far the user raised it. Old use fades out by exponential decay. A list's rows implement `Ranked`, so no kind of row is left out.
 
 ## License
 

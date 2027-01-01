@@ -118,6 +118,16 @@
       { "path": "apps/tray/src/features/launcher_apps/mod.rs", "text": "launcher_actions::write_actions", "why": "the one writer: the tray fills the list from every installed plugin's manifest" }
     ]
   },
+  "list ranking": {
+    "owner": ["libs/frecency/src/", "libs/search/src/"],
+    "use": "qol_frecency::ranking: give the list's row type a Ranked key and place every row with Ranking (searched, most_used or in_order), record every use with Ranking::record and every raise with Ranking::step; a row that matches worse takes FuzzyMatch::behind, and nothing but use and the user's own raise lifts one, so no kind of row is left out of the ranking or jumps ahead of it",
+    "scope": "production",
+    "paths": ["frequency_bonus", "effective_count", "FrequencyData", "FrequencyEntry", "BOOSTS_FILE_NAME"],
+    "allow": [
+      { "path": "plugins/launcher/src/discovery/legacy_store.rs", "text": "BOOSTS_FILE_NAME", "why": "moves the ranking files out of the cache folder they used before; delete with the move" },
+      { "path": "plugins/launcher/src/discovery/entry_store.rs", "text": "BOOSTS_FILE_NAME", "why": "names the launcher's own file when it loads its Ranking" }
+    ]
+  },
   "action marks": {
     "owner": "libs/gpui/",
     "use": "a kit part in libs/gpui that draws the mark: › is the only mark a settings row ends in and means enter opens a page, a list or another app, and a row that acts right here ends in nothing; elsewhere + adds, ⋯ more, the dots are busy, the tick is the one in use, × closes, the reveal and copy marks belong to launcher and screenshot actions (qol_gpui::ActionMark names them); a row never carries a button",

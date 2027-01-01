@@ -1,11 +1,11 @@
 #[cfg(debug_assertions)]
 use super::trace;
 use crate::discovery::{AppEntry, FileEntry};
-use crate::frecency::FrequencyData;
+use qol_frecency::ranking::{Found, Placed, Ranked, Ranking};
 use qol_plugin_api::launcher_actions::ActionEntry;
 use qol_plugin_api::launcher_flows::FlowEntry;
 use qol_search::{fuzzy_match_prepared, prepare_fuzzy_query, FuzzyMatch, PreparedFuzzyQuery};
-use std::collections::HashMap;
+use std::borrow::Cow;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +70,27 @@ pub enum ResultItem<'a> {
     Action(&'a ActionEntry),
 }
 
-#[derive(Clone, Copy, Debug)]
+impl Ranked for ResultItem<'_> {
+    fn rank_key(&self) -> Cow<'_, str> {
+        match self {
+            Self::App(entry) => Cow::Borrowed(&entry.name),
+            Self::File(entry) => entry.path.to_string_lossy(),
+            Self::Flow(entry) => Cow::Owned(format!("{}?{}", entry.plugin_id, entry.query)),
+            Self::Action(entry) => Cow::Owned(entry.key()),
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::App(entry) => &entry.name,
+            Self::File(entry) => &entry.name,
+            Self::Flow(entry) => &entry.title,
+            Self::Action(entry) => &entry.label,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ResultSource {
     App,
     File,
@@ -85,147 +105,76 @@ impl ResultSource {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MatchKind {
-    Prefix,
-    Contains,
-    Fuzzy,
-}
-
-pub struct Scored {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Row {
     pub source: ResultSource,
     pub index: usize,
-    pub m: FuzzyMatch,
-    pub match_kind: MatchKind,
-    pub frecency_bonus: i32,
-    pub manual_boost: i32,
 }
+
+pub type Scored = Placed<Row>;
 
 #[derive(Clone, Copy)]
 pub struct EntrySlices<'a> {
     pub apps: &'a [AppEntry],
     pub files: &'a [FileEntry],
+    pub recent: &'a [FileEntry],
     pub flows: &'a [FlowEntry],
     pub actions: &'a [ActionEntry],
 }
 
+impl<'a> EntrySlices<'a> {
+    pub fn item(self, row: Row) -> Option<ResultItem<'a>> {
+        match row.source {
+            ResultSource::App => self.apps.get(row.index).map(ResultItem::App),
+            ResultSource::File => self.files.get(row.index).map(ResultItem::File),
+            ResultSource::Recent => self.recent.get(row.index).map(ResultItem::File),
+            ResultSource::Flow => self.flows.get(row.index).map(ResultItem::Flow),
+            ResultSource::Action => self.actions.get(row.index).map(ResultItem::Action),
+        }
+    }
+
+    pub fn rows(self, mode: SearchMode) -> Vec<Row> {
+        let sources = match mode {
+            SearchMode::Apps => vec![
+                (ResultSource::App, self.apps.len()),
+                (ResultSource::Flow, self.flows.len()),
+                (ResultSource::Action, self.actions.len()),
+            ],
+            SearchMode::Files => vec![(ResultSource::File, self.files.len())],
+        };
+        sources
+            .into_iter()
+            .flat_map(|(source, count)| (0..count).map(move |index| Row { source, index }))
+            .collect()
+    }
+}
+
 pub fn filtered(
     entries: EntrySlices<'_>,
+    rows: impl IntoIterator<Item = Row>,
     query: &str,
-    mode: SearchMode,
     fuzziness: Fuzziness,
-    frecency: Option<&FrecencyConfig>,
+    ranking: &Ranking,
 ) -> Vec<Scored> {
     if query.trim().is_empty() {
         return Vec::new();
     }
     let prepared = PreparedQuery::new(query);
-
-    let boosts = frecency.map(|f| f.boosts).unwrap_or(&*EMPTY_BOOSTS);
-    let results: Vec<Scored> = match mode {
-        SearchMode::Apps => entries
-            .apps
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| {
-                let name_key = lowercased_name(&entry.name);
-                let bonus = frecency_bonus_for_key(&name_key, &prepared, frecency);
-                let boost = boosts.get(&name_key).copied().unwrap_or(0);
-                score_app(index, &entry.name, &name_key, &prepared, bonus, boost)
+    ranking.searched(
+        query,
+        rows.into_iter().filter_map(|row| {
+            let entry = entries.item(row)?;
+            let matched = match_entry(&entry, &prepared, fuzziness)?;
+            Some(Found {
+                row,
+                entry,
+                matched,
             })
-            .chain(
-                entries
-                    .flows
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, entry)| score_flow(index, &entry.title, &prepared)),
-            )
-            .chain(
-                entries
-                    .actions
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, entry)| score_action(index, entry, &prepared, frecency)),
-            )
-            .collect(),
-        SearchMode::Files => entries
-            .files
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| score_file(index, &entry.name, &prepared, fuzziness))
-            .collect(),
-    };
-    sort_by_score(results)
-}
-
-pub fn filtered_from_candidates(
-    entries: EntrySlices<'_>,
-    candidates: &[Scored],
-    query: &str,
-    mode: SearchMode,
-    fuzziness: Fuzziness,
-    frecency: Option<&FrecencyConfig>,
-) -> Vec<Scored> {
-    if query.trim().is_empty() {
-        return Vec::new();
-    }
-    let prepared = PreparedQuery::new(query);
-
-    let results: Vec<Scored> = match mode {
-        SearchMode::Apps => {
-            let boosts = frecency.map(|f| f.boosts).unwrap_or(&*EMPTY_BOOSTS);
-            candidates
-                .iter()
-                .filter(|candidate| !matches!(candidate.source, ResultSource::File))
-                .filter_map(|candidate| match candidate.source {
-                    ResultSource::App => {
-                        let entry = entries.apps.get(candidate.index)?;
-                        let name_key = lowercased_name(&entry.name);
-                        let bonus = frecency_bonus_for_key(&name_key, &prepared, frecency);
-                        let boost = boosts.get(&name_key).copied().unwrap_or(0);
-                        score_app(
-                            candidate.index,
-                            &entry.name,
-                            &name_key,
-                            &prepared,
-                            bonus,
-                            boost,
-                        )
-                    }
-                    ResultSource::Flow => {
-                        let entry = entries.flows.get(candidate.index)?;
-                        score_flow(candidate.index, &entry.title, &prepared)
-                    }
-                    ResultSource::Action => {
-                        let entry = entries.actions.get(candidate.index)?;
-                        score_action(candidate.index, entry, &prepared, frecency)
-                    }
-                    ResultSource::File | ResultSource::Recent => None,
-                })
-                .collect()
-        }
-        SearchMode::Files => candidates
-            .iter()
-            .filter(|candidate| matches!(candidate.source, ResultSource::File))
-            .filter_map(|candidate| {
-                let entry = entries.files.get(candidate.index)?;
-                score_file(candidate.index, &entry.name, &prepared, fuzziness)
-            })
-            .collect(),
-    };
-    sort_by_score(results)
-}
-
-pub struct FrecencyConfig<'a> {
-    pub data: &'a FrequencyData,
-    pub now: u64,
-    pub half_life_days: f64,
-    pub bonus_weight: i32,
-    pub boosts: &'a HashMap<String, i32>,
+        }),
+    )
 }
 
 struct PreparedQuery<'a> {
-    lower: String,
     hint: Option<&'a str>,
     fuzzy: PreparedFuzzyQuery,
     words: Vec<(String, PreparedFuzzyQuery)>,
@@ -234,7 +183,6 @@ struct PreparedQuery<'a> {
 impl<'a> PreparedQuery<'a> {
     fn new(query: &'a str) -> Self {
         Self {
-            lower: lowercased_query(query),
             hint: extension_hint(query),
             fuzzy: prepare_fuzzy_query(query),
             words: query
@@ -251,149 +199,52 @@ fn lowercased_name(name: &str) -> String {
     name.to_lowercase()
 }
 
-fn lowercased_query(query: &str) -> String {
-    #[cfg(debug_assertions)]
-    trace::count_query_lower();
-    query.trim().to_lowercase()
-}
-
-fn frecency_bonus_for_key(
-    name_key: &str,
-    query: &PreparedQuery<'_>,
-    config: Option<&FrecencyConfig>,
-) -> i32 {
-    let Some(cfg) = config else { return 0 };
-    let raw = crate::frecency::frequency_bonus(
-        name_key,
-        cfg.data,
-        cfg.now,
-        cfg.half_life_days,
-        cfg.bonus_weight,
-    );
-    cap_frecency_bonus_prepared(raw, name_key, &query.lower)
-}
-
-static EMPTY_BOOSTS: std::sync::LazyLock<HashMap<String, i32>> =
-    std::sync::LazyLock::new(HashMap::new);
-
-fn score_app(
-    index: usize,
-    name: &str,
-    name_key: &str,
-    query: &PreparedQuery<'_>,
-    frecency_bonus: i32,
-    manual_boost: i32,
-) -> Option<Scored> {
-    #[cfg(debug_assertions)]
-    trace::count_fuzzy_call();
-    let mut m = fuzzy_match_prepared(&query.fuzzy, name)?;
-    let match_kind = classify_lowered_match(name_key, &query.lower);
-    m.score -= frecency_bonus + manual_boost;
-    Some(Scored {
-        source: ResultSource::App,
-        index,
-        m,
-        match_kind,
-        frecency_bonus,
-        manual_boost,
-    })
-}
-
-fn score_file(
-    index: usize,
-    name: &str,
+fn match_entry(
+    entry: &ResultItem<'_>,
     query: &PreparedQuery<'_>,
     fuzziness: Fuzziness,
-) -> Option<Scored> {
-    #[cfg(debug_assertions)]
-    trace::count_fuzzy_call();
-    let mut m = fuzzy_match_prepared(&query.fuzzy, name)?;
-    let name_key = lowercased_name(name);
-    let match_kind = classify_lowered_match(&name_key, &query.lower);
-    apply_extension_rule(name, query.hint, fuzziness, &mut m)?;
-    Some(Scored {
-        source: ResultSource::File,
-        index,
-        m,
-        match_kind,
-        frecency_bonus: 0,
-        manual_boost: 0,
-    })
-}
-
-const FLOW_PIN_BONUS: i32 = 10_000;
-
-fn score_flow(index: usize, title: &str, query: &PreparedQuery<'_>) -> Option<Scored> {
-    #[cfg(debug_assertions)]
-    trace::count_fuzzy_call();
-    let mut m = fuzzy_match_prepared(&query.fuzzy, title)?;
-    let title_key = lowercased_name(title);
-    if title_key.starts_with(&query.lower)
-        || title_key
-            .split_whitespace()
-            .any(|word| word.starts_with(&query.lower))
-        || contains_at_word_boundary(&title_key, &query.lower)
-    {
-        m.score -= FLOW_PIN_BONUS;
+) -> Option<FuzzyMatch> {
+    match entry {
+        ResultItem::App(app) => match_text(&query.fuzzy, &app.name),
+        ResultItem::Flow(flow) => match_text(&query.fuzzy, &flow.title),
+        ResultItem::Action(action) => match_action(action, query),
+        ResultItem::File(file) => match_text(&query.fuzzy, &file.name)
+            .and_then(|matched| match_extension(matched, &file.name, query.hint, fuzziness)),
     }
-    Some(Scored {
-        source: ResultSource::Flow,
-        index,
-        m,
-        match_kind: classify_lowered_match(&title_key, &query.lower),
-        frecency_bonus: 0,
-        manual_boost: 0,
-    })
 }
 
-const ACTION_BEHIND_APPS: i32 = 40;
-const PLUGIN_NAME_ONLY: i32 = 60;
-const TOGGLE_FIRST: i32 = 30;
+fn match_text(query: &PreparedFuzzyQuery, text: &str) -> Option<FuzzyMatch> {
+    #[cfg(debug_assertions)]
+    trace::count_fuzzy_call();
+    fuzzy_match_prepared(query, text)
+}
 
-fn score_action(
-    index: usize,
-    entry: &ActionEntry,
-    query: &PreparedQuery<'_>,
-    frecency: Option<&FrecencyConfig>,
-) -> Option<Scored> {
+const ACTION_BEHIND_APPS: u32 = 10;
+const SIDE_BEHIND_TOGGLE: u32 = 30;
+const PLUGIN_NAME_ONLY: u32 = 60;
+
+fn match_action(entry: &ActionEntry, query: &PreparedQuery<'_>) -> Option<FuzzyMatch> {
     let label_key = lowercased_name(&entry.label);
     let plugin_key = lowercased_name(&entry.plugin);
-    let mut score = ACTION_BEHIND_APPS;
-    for (word, fuzzy) in &query.words {
-        #[cfg(debug_assertions)]
-        trace::count_fuzzy_call();
-        score += if starts_a_word(&label_key, word) {
-            fuzzy_match_prepared(fuzzy, &entry.label)?.score
-        } else if starts_a_word(&plugin_key, word) {
-            fuzzy_match_prepared(fuzzy, &entry.plugin)?.score + PLUGIN_NAME_ONLY
-        } else {
-            return None;
-        };
-    }
+    let matched = query
+        .words
+        .iter()
+        .map(|(word, fuzzy)| {
+            if starts_a_word(&label_key, word) {
+                return match_text(fuzzy, &entry.label);
+            }
+            if starts_a_word(&plugin_key, word) {
+                return match_text(fuzzy, &entry.plugin)
+                    .map(|matched| matched.behind(PLUGIN_NAME_ONLY));
+            }
+            None
+        })
+        .reduce(|all, next| Some(all?.and(next?)))??
+        .behind(ACTION_BEHIND_APPS);
     if entry.toggles {
-        score -= TOGGLE_FIRST;
+        return Some(matched);
     }
-    let raw_bonus = frecency.map_or(0, |cfg| {
-        crate::frecency::frequency_bonus(
-            &entry.key().to_lowercase(),
-            cfg.data,
-            cfg.now,
-            cfg.half_life_days,
-            cfg.bonus_weight,
-        )
-    });
-    let frecency_bonus = cap_frecency_bonus_prepared(raw_bonus, &label_key, &query.lower);
-    Some(Scored {
-        source: ResultSource::Action,
-        index,
-        m: FuzzyMatch {
-            score: score - frecency_bonus,
-            positions: Vec::new(),
-        },
-        match_kind: classify_lowered_match(&label_key, &query.lower),
-        frecency_bonus,
-        manual_boost: 0,
-    })
+    Some(matched.behind(SIDE_BEHIND_TOGGLE))
 }
 
 fn starts_a_word(text: &str, word: &str) -> bool {
@@ -405,97 +256,22 @@ fn starts_a_word(text: &str, word: &str) -> bool {
     })
 }
 
-fn apply_extension_rule(
+const OTHER_EXTENSION: u32 = 240;
+
+fn match_extension(
+    matched: FuzzyMatch,
     name: &str,
     hint: Option<&str>,
     fuzziness: Fuzziness,
-    m: &mut FuzzyMatch,
-) -> Option<()> {
-    let Some(hint) = hint else {
-        return Some(());
-    };
-    let ext_match = matches_extension(name, hint);
+) -> Option<FuzzyMatch> {
+    if hint.is_none_or(|hint| matches_extension(name, hint)) {
+        return Some(matched);
+    }
     match fuzziness {
-        Fuzziness::Strict if !ext_match => None,
-        Fuzziness::Balanced if ext_match => {
-            m.score -= 120;
-            Some(())
-        }
-        Fuzziness::Balanced => {
-            m.score += 120;
-            Some(())
-        }
-        _ => Some(()),
+        Fuzziness::Strict => None,
+        Fuzziness::Balanced => Some(matched.behind(OTHER_EXTENSION)),
+        Fuzziness::Loose => Some(matched),
     }
-}
-
-fn sort_by_score(mut results: Vec<Scored>) -> Vec<Scored> {
-    results.sort_by_key(|s| s.m.score);
-    results
-}
-
-#[cfg(test)]
-fn cap_frecency_bonus(raw_bonus: i32, name: &str, query: &str) -> i32 {
-    let query = lowercased_query(query);
-    let name = lowercased_name(name);
-    cap_frecency_bonus_prepared(raw_bonus, &name, &query)
-}
-
-fn cap_frecency_bonus_prepared(raw_bonus: i32, name: &str, query: &str) -> i32 {
-    if raw_bonus <= 0 {
-        return 0;
-    }
-
-    if query.is_empty() {
-        return 0;
-    }
-
-    let base_cap = (query.chars().count() as i32 * 40).clamp(80, 240);
-    let cap = if name.starts_with(query) || contains_at_word_boundary(name, query) {
-        base_cap
-    } else if name.contains(query) {
-        base_cap / 2
-    } else {
-        base_cap / 3
-    };
-
-    raw_bonus.min(cap.max(0))
-}
-
-fn contains_at_word_boundary(name: &str, query: &str) -> bool {
-    let name_chars: Vec<char> = name.chars().collect();
-    let query_chars: Vec<char> = query.chars().collect();
-    if query_chars.len() > name_chars.len() {
-        return false;
-    }
-    for start in 0..=name_chars.len() - query_chars.len() {
-        if !query_chars
-            .iter()
-            .zip(name_chars[start..start + query_chars.len()].iter())
-            .all(|(q, c)| q == c)
-        {
-            continue;
-        }
-        let end = start + query_chars.len();
-        let at_word_start = start == 0 || matches!(name_chars[start - 1], ' ' | '-' | '_' | '/');
-        let at_word_end =
-            end == name_chars.len() || matches!(name_chars[end], ' ' | '-' | '_' | '/');
-        if at_word_start && at_word_end {
-            return true;
-        }
-    }
-    false
-}
-
-fn classify_lowered_match(name: &str, query: &str) -> MatchKind {
-    if name.starts_with(query) {
-        return MatchKind::Prefix;
-    }
-    if name.contains(query) {
-        return MatchKind::Contains;
-    }
-
-    MatchKind::Fuzzy
 }
 
 pub(super) fn extension_hint(query: &str) -> Option<&str> {
@@ -526,6 +302,26 @@ mod tests {
     use proptest::prelude::*;
     use std::path::PathBuf;
 
+    fn no_history() -> Ranking {
+        Ranking::load(
+            PathBuf::from("/nowhere/usage"),
+            PathBuf::from("/nowhere/raises"),
+        )
+    }
+
+    fn search(entries: EntrySlices<'_>, query: &str, mode: SearchMode) -> Vec<Row> {
+        filtered(
+            entries,
+            entries.rows(mode),
+            query,
+            Fuzziness::Strict,
+            &no_history(),
+        )
+        .iter()
+        .map(Placed::row)
+        .collect()
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(300))]
 
@@ -545,17 +341,16 @@ mod tests {
                 FileEntry { name: "gamma".to_string(), path: PathBuf::from("/tmp/gamma") },
             ];
             let query = format!("{query_stem}.{ext}");
-            let results = filtered(
+            let results = search(
                 EntrySlices {
                     apps: &apps,
                     files: &files,
+                    recent: &[],
                     flows: &flows,
                     actions: &[],
                 },
                 &query,
                 SearchMode::Files,
-                Fuzziness::Strict,
-                None,
             );
 
             for result in results {
@@ -575,13 +370,13 @@ mod tests {
     }
 
     #[test]
-    fn flow_title_prefix_ranks_before_apps() {
-        let apps = vec![DesktopEntry {
-            name: "Memory Manager".to_string(),
+    fn only_the_match_decides_between_a_flow_and_an_app() {
+        let app = |name: &str| DesktopEntry {
+            name: name.to_string(),
             exec: vec!["x".to_string()],
             path: PathBuf::from("/a/mem"),
-        }];
-        let files: Vec<FileEntry> = Vec::new();
+        };
+        let apps = vec![app("Memory Manager"), app("Team Maker")];
         let flows = vec![FlowEntry {
             plugin_id: "qol-memory".to_string(),
             title: "qol memory".to_string(),
@@ -593,39 +388,20 @@ mod tests {
             panel: Default::default(),
             detail: None,
         }];
+        let entries = EntrySlices {
+            apps: &apps,
+            files: &[],
+            recent: &[],
+            flows: &flows,
+            actions: &[],
+        };
 
-        let results = filtered(
-            EntrySlices {
-                apps: &apps,
-                files: &files,
-                flows: &flows,
-                actions: &[],
-            },
-            "mem",
-            SearchMode::Apps,
-            Fuzziness::Balanced,
-            None,
-        );
-        assert_eq!(results.len(), 2);
-        assert!(matches!(results[0].source, ResultSource::Flow));
-        assert_eq!(flows[results[0].index].title, "qol memory");
-        assert!(matches!(results[1].source, ResultSource::App));
+        let names: Vec<String> = search(entries, "mem", SearchMode::Apps)
+            .into_iter()
+            .map(|row| entries.item(row).unwrap().name().to_owned())
+            .collect();
 
-        let results = filtered(
-            EntrySlices {
-                apps: &apps,
-                files: &files,
-                flows: &flows,
-                actions: &[],
-            },
-            "manager",
-            SearchMode::Apps,
-            Fuzziness::Balanced,
-            None,
-        );
-        assert_eq!(results.len(), 1);
-        assert!(matches!(results[0].source, ResultSource::App));
-        assert_eq!(apps[results[0].index].name, "Memory Manager");
+        assert_eq!(names, ["Memory Manager", "qol memory"]);
     }
 
     fn action(plugin: &str, action: &str, label: &str, toggles: bool) -> ActionEntry {
@@ -654,15 +430,13 @@ mod tests {
         let entries = EntrySlices {
             apps,
             files: &[],
+            recent: &[],
             flows: &[],
             actions,
         };
-        filtered(entries, query, SearchMode::Apps, Fuzziness::Balanced, None)
-            .iter()
-            .map(|scored| match scored.source {
-                ResultSource::App => apps[scored.index].name.clone(),
-                _ => actions[scored.index].label.clone(),
-            })
+        search(entries, query, SearchMode::Apps)
+            .into_iter()
+            .map(|row| entries.item(row).unwrap().name().to_owned())
             .collect()
     }
 
@@ -703,47 +477,15 @@ mod tests {
         let entries = EntrySlices {
             apps: &apps,
             files: &[],
+            recent: &[],
             flows: &[],
             actions: &actions,
         };
         for query in ["m", "mute", "output", "mute output"] {
-            let results = filtered(entries, query, SearchMode::Apps, Fuzziness::Balanced, None);
+            let results = search(entries, query, SearchMode::Apps);
             assert_eq!(results.len(), 2, "query {query}");
-            assert!(
-                matches!(results[0].source, ResultSource::App),
-                "query {query}"
-            );
+            assert_eq!(results[0].source, ResultSource::App, "query {query}");
         }
-    }
-
-    #[test]
-    fn an_action_used_often_comes_before_its_neighbours() {
-        let actions = sound_actions();
-        let mut data = FrequencyData::default();
-        for _ in 0..5 {
-            crate::frecency::record(&mut data, "qol-sound/mic-mute".to_string(), 100);
-        }
-        let frecency = FrecencyConfig {
-            data: &data,
-            now: 100,
-            half_life_days: 7.0,
-            bonus_weight: 500,
-            boosts: &EMPTY_BOOSTS,
-        };
-        let entries = EntrySlices {
-            apps: &[],
-            files: &[],
-            flows: &[],
-            actions: &actions,
-        };
-        let results = filtered(
-            entries,
-            "mute",
-            SearchMode::Apps,
-            Fuzziness::Balanced,
-            Some(&frecency),
-        );
-        assert_eq!(actions[results[0].index].label, "Mute microphone");
     }
 
     proptest! {
@@ -753,18 +495,15 @@ mod tests {
             split in 1usize..12,
         ) {
             let actions = sound_actions();
-            let entries = EntrySlices { apps: &[], files: &[], flows: &[], actions: &actions };
+            let entries = EntrySlices {
+                apps: &[], files: &[], recent: &[], flows: &[], actions: &actions,
+            };
             let start = &query[..split.min(query.len())];
             prop_assume!(!start.trim().is_empty());
-            let first = filtered(entries, start, SearchMode::Apps, Fuzziness::Balanced, None);
-            let grown = filtered_from_candidates(
-                entries, &first, &query, SearchMode::Apps, Fuzziness::Balanced, None,
-            );
-            let fresh = filtered(entries, &query, SearchMode::Apps, Fuzziness::Balanced, None);
-            let rows = |results: &[Scored]| {
-                results.iter().map(|scored| (scored.index, scored.m.score)).collect::<Vec<_>>()
-            };
-            prop_assert_eq!(rows(&grown), rows(&fresh));
+            let first = search(entries, start, SearchMode::Apps);
+            let grown = filtered(entries, first, &query, Fuzziness::Strict, &no_history());
+            let fresh = search(entries, &query, SearchMode::Apps);
+            prop_assert_eq!(grown.iter().map(Placed::row).collect::<Vec<_>>(), fresh);
         }
     }
 
@@ -777,33 +516,5 @@ mod tests {
         assert_eq!(labels.len(), 2);
         assert!(labels.iter().all(|label| !label.is_empty()));
         assert_ne!(labels[0], labels[1]);
-    }
-
-    #[test]
-    fn frecency_bonus_is_strongly_capped_for_non_contiguous_matches() {
-        // "ter" fuzzy in "Update Manager": base_cap = (3*40).clamp(80,240) = 120, /3 = 40
-        let capped = cap_frecency_bonus(2000, "Update Manager", "ter");
-        assert_eq!(capped, 40);
-    }
-
-    #[test]
-    fn frecency_bonus_allows_more_for_prefix_matches() {
-        // "ter" prefix of "Terminal": base_cap = 120
-        let capped = cap_frecency_bonus(2000, "Terminal", "ter");
-        assert_eq!(capped, 120);
-    }
-
-    #[test]
-    fn frecency_cap_word_boundary_gets_full_cap() {
-        let capped = cap_frecency_bonus(2000, "Visual Studio Code", "code");
-        let base_cap = (4 * 40_i32).clamp(80, 240);
-        assert_eq!(capped, base_cap);
-    }
-
-    #[test]
-    fn frecency_cap_mid_word_gets_halved() {
-        let capped = cap_frecency_bonus(2000, "Barcode", "code");
-        let base_cap = (4 * 40_i32).clamp(80, 240);
-        assert_eq!(capped, base_cap / 2);
     }
 }

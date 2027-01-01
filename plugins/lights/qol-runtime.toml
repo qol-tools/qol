@@ -99,6 +99,10 @@ input = { id = "string", value = "number" }
 description = "Lights paired with the dongle, each with its power, color and brightness"
 poll_interval_ms = 1000
 
+[query.main_light]
+description = "Whether the main light is on, as last set from this computer"
+poll_interval_ms = 1000
+
 [query.find_lights]
 description = "Pairing state and the lights that joined during the current or last search"
 poll_interval_ms = 500

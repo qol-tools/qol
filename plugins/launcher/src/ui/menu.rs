@@ -3,7 +3,7 @@ use gpui::*;
 use super::layout::HEADER_HEIGHT;
 use super::trace;
 use super::LauncherView;
-use crate::discovery::search::{ResultSource, SearchMode};
+use crate::discovery::search::{ResultSource, Scored, SearchMode};
 use qol_gpui::icon::{icon, Icon};
 use qol_gpui::list_keys::ListStep;
 use qol_gpui::scroll_list::page_of;
@@ -54,7 +54,7 @@ impl OptionAction {
     }
 }
 
-fn option_actions(source: Option<ResultSource>, boost: i32) -> Vec<OptionAction> {
+fn option_actions(source: Option<ResultSource>, raised: bool) -> Vec<OptionAction> {
     let mut actions = vec![OptionAction::Apps, OptionAction::Files];
     if source.is_some() {
         actions.push(OptionAction::Open);
@@ -62,9 +62,9 @@ fn option_actions(source: Option<ResultSource>, boost: i32) -> Vec<OptionAction>
     if source.is_some_and(|source| matches!(source, ResultSource::App) || source.is_file()) {
         actions.push(OptionAction::OpenFolder);
     }
-    if matches!(source, Some(ResultSource::App)) {
+    if source.is_some() {
         actions.push(OptionAction::BoostUp);
-        if boost > 0 {
+        if raised {
             actions.push(OptionAction::BoostDown);
         }
     }
@@ -237,8 +237,8 @@ impl LauncherView {
     fn available_options(&self) -> Vec<OptionAction> {
         let selected = self.store.get(self.state.scroll_list.selected);
         option_actions(
-            selected.map(|scored| scored.source),
-            selected.map_or(0, |scored| scored.manual_boost),
+            selected.map(|scored| scored.row().source),
+            selected.is_some_and(Scored::is_raised),
         )
     }
 
@@ -454,20 +454,21 @@ mod tests {
     #[test]
     fn options_match_selected_result_capabilities() {
         assert_eq!(
-            option_actions(None, 0),
+            option_actions(None, false),
             vec![OptionAction::Apps, OptionAction::Files]
         );
         assert_eq!(
-            option_actions(Some(ResultSource::File), 0),
+            option_actions(Some(ResultSource::File), false),
             vec![
                 OptionAction::Apps,
                 OptionAction::Files,
                 OptionAction::Open,
                 OptionAction::OpenFolder,
+                OptionAction::BoostUp,
             ]
         );
         assert_eq!(
-            option_actions(Some(ResultSource::App), 25),
+            option_actions(Some(ResultSource::App), true),
             vec![
                 OptionAction::Apps,
                 OptionAction::Files,
@@ -477,6 +478,18 @@ mod tests {
                 OptionAction::BoostDown,
             ]
         );
+        for source in [ResultSource::Flow, ResultSource::Action] {
+            assert_eq!(
+                option_actions(Some(source), true),
+                vec![
+                    OptionAction::Apps,
+                    OptionAction::Files,
+                    OptionAction::Open,
+                    OptionAction::BoostUp,
+                    OptionAction::BoostDown,
+                ]
+            );
+        }
     }
 
     #[test]

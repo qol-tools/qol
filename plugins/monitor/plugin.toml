@@ -4,7 +4,7 @@ uid = "d3d4cda9-f9cf-44dc-aacd-07419b5b5ea0"
 name = "Display"
 icon = "display"
 description = "Control display brightness, night mode and resolution"
-version = "0.76.0"
+version = "0.77.0"
 author = "KMRH47"
 platforms = ["linux", "macos", "windows"]
 
@@ -91,8 +91,7 @@ label = "Toggle night mode"
 verb = "toggle"
 thing = "night mode"
 picture = "night:toggle"
-args = ["night_toggle"]
-switch = { on = "night_on", off = "night_off" }
+switch = { on = "night_on", off = "night_off", query = "night_mode", value = "active" }
 
 [action.night_on]
 label = "Turn night mode on"
