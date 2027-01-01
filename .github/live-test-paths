@@ -1,6 +1,7 @@
 plugins/*/src/ui/**
 plugins/*/src/pages/**
 plugins/*/qol-config.toml
+plugins/*/plugin.toml
 plugins/pointz/src/qol/pages/**
 plugins/pointz/src/app/panel/**
 plugins/alt-tab/src/app/**

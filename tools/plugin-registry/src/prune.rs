@@ -184,6 +184,8 @@ mod tests {
             version(11, &["qol-tray-macos-v3.101.4"]),
             version(12, &["qol-tray-macos-v3.101.10"]),
             version(13, &["qol-tray-macos-v3.101.9"]),
+            version(15, &["qol-shot-v1.0.0-linux"]),
+            version(16, &["qol-shot-v0.1.0-macos"]),
         ];
         type Case<'a> = (usize, &'a [&'a str], &'a [u64]);
         let cases: &[Case] = &[

@@ -1,10 +1,9 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use qol_conventions::pr_try::{short_sha, ListedBuild};
 use std::path::Path;
 
 use crate::platform::Build;
 
-pub const WORKFLOW: &str = "live-test.yml";
 pub const BUILD_JOB: &str = "Build for the live test";
 pub const RUN_LIMIT: u32 = 20;
 pub const LIST_LIMIT: u32 = 100;
@@ -50,7 +49,7 @@ impl std::error::Error for MissingArtifact {}
 
 pub trait Source {
     fn pull_request(&self, number: u64) -> Result<PullRequest>;
-    fn live_test_runs(&self, pull: &PullRequest) -> Result<Vec<Run>>;
+    fn live_test_runs(&self, pull: &PullRequest, workflow: &str) -> Result<Vec<Run>>;
     fn job_succeeded(&self, run: &Run, job: &str) -> Result<bool>;
     fn download(&self, run: &Run, artifact: &str, dir: &Path) -> Result<()>;
     fn open_pulls(&self, job: &str) -> Result<Vec<OpenPull>>;
@@ -58,18 +57,18 @@ pub trait Source {
 
 pub(crate) fn trusted(pull: PullRequest, repo: &str, number: u64) -> Result<PullRequest> {
     if pull.from_fork {
-        bail!(
+        refuse!(
             "pull request #{number} comes from a fork, so its build is code from outside {repo}; only branches of {repo} are tried"
         );
     }
     if pull.head_sha.is_empty() {
-        bail!("pull request #{number} has no head commit");
+        refuse!("pull request #{number} has no head commit");
     }
     Ok(pull)
 }
 
 pub(crate) fn live_test_run(source: &dyn Source, pull: &PullRequest, build: &Build) -> Result<Run> {
-    let runs = source.live_test_runs(pull)?;
+    let runs = source.live_test_runs(pull, build.workflow)?;
     latest_run(runs, &pull.head_sha, &pull.head_branch, |run| {
         source.job_succeeded(run, build.job)
     })
@@ -86,7 +85,7 @@ fn latest_run(
         .filter(|run| run.head_branch == branch)
         .collect();
     if runs.is_empty() {
-        bail!("no live test run of {branch} exists for {head} yet");
+        refuse!("no live test run of {branch} exists for {head} yet");
     }
     let mut usable = None;
     for (index, run) in runs.iter().enumerate() {
@@ -100,19 +99,19 @@ fn latest_run(
     }
     let newest = runs.swap_remove(0);
     if newest.status == COMPLETED && newest.conclusion == SUCCESS {
-        bail!(
+        refuse!(
             "the live test run for {head} built nothing for this machine: `{BUILD_JOB}` did not run, since no changed file is on .github/live-test-paths: {}",
             newest.url
         );
     }
     if newest.status != COMPLETED {
-        bail!(
+        refuse!(
             "the live test run for {head} is still {}; try again when `{BUILD_JOB}` finishes: {}",
             newest.status,
             newest.url
         );
     }
-    bail!(
+    refuse!(
         "the live test run for {head} ended {} before this machine's build finished: {}",
         newest.conclusion,
         newest.url
@@ -215,7 +214,7 @@ mod tests {
             Ok(pull(false))
         }
 
-        fn live_test_runs(&self, _pull: &PullRequest) -> Result<Vec<Run>> {
+        fn live_test_runs(&self, _pull: &PullRequest, _workflow: &str) -> Result<Vec<Run>> {
             Ok(Vec::new())
         }
 

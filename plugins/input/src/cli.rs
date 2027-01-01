@@ -777,7 +777,7 @@ mod tests {
         let log: Log = Arc::new(Mutex::new(Vec::new()));
         let app = sentinel_app(&log);
         let mut expected = Vec::new();
-        for action in manifest.executable_actions() {
+        for action in manifest.plugin_actions() {
             let argv = manifest
                 .catalog_runtime_args(&action.id)
                 .expect("executable action must have runtime args");

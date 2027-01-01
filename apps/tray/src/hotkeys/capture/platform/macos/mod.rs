@@ -15,6 +15,7 @@ use qol_hotkeys::grammar::{Key, Modifier as Mod};
 use qol_hotkeys::macos_keycode;
 use qol_runtime::event_tap_trace::{TraceSink, QUEUE_DEPTH};
 use qol_runtime::keyremap_marker::{self, KeyRemapMarker};
+use qol_runtime::{could_not, CouldNot};
 use qol_sync::RwLock;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,8 +31,10 @@ pub(crate) const KEEP_REGISTERED_ONE_SHOTS: bool = false;
 
 /// Shown when shortcut recording could not start: the key tap needs
 /// Accessibility permission.
-pub(crate) const RECORDING_UNAVAILABLE: &str =
-    "Recording is off. Allow qol under Accessibility in System Settings, then try again.";
+pub(crate) fn recording_unavailable() -> CouldNot {
+    could_not("record the key")
+        .because("Allow qol under Accessibility in System Settings, then try again.")
+}
 
 pub(crate) fn start_recording(session_id: u64, events: Arc<crate::daemon::EventBus>) -> bool {
     recorder::global().start(session_id, events)

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use qol_theme::{
     contrast_ratio, count_disc, dark_accent_presets, dark_theme_with_accent_key,
     light_accent_presets, light_theme_with_accent_key, status_look, Alpha, Grounds, StatusTone,
@@ -33,11 +35,7 @@ fn every_status_ink_clears_its_wash_on_every_ground() {
     let mut problems = Vec::new();
     for (name, mode, palette) in palettes() {
         let grounds = Grounds::from_theme(mode, palette);
-        for (ground_name, ground) in [
-            ("pane", grounds.pane),
-            ("band", grounds.band),
-            ("band_hover", grounds.band_hover),
-        ] {
+        for (ground_name, ground) in [("pane", grounds.pane), ("band", grounds.band)] {
             for tone in StatusTone::ALL {
                 let look = status_look(tone, ground, palette);
                 let ratio = contrast_ratio(look.ink, look.wash.over(ground.bg));
@@ -79,7 +77,6 @@ fn every_count_reads_on_its_disc() {
             ("rail", grounds.rail),
             ("menu", grounds.menu),
             ("band", grounds.band),
-            ("band_hover", grounds.band_hover),
             ("attention", grounds.attention),
             ("invalid", grounds.invalid),
         ] {
@@ -88,6 +85,37 @@ fn every_count_reads_on_its_disc() {
                 problems.push(format!(
                     "{name} {ground_name} count reads at {ratio:.2}, floor {TEXT_FLOOR}"
                 ));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn every_word_a_ground_draws_has_a_lit_tone_that_reads_no_worse() {
+    let mut problems = Vec::new();
+    for (name, mode, palette) in palettes() {
+        let grounds = Grounds::from_theme(mode, palette);
+        let tones: HashMap<u32, u32> = grounds.word_tones(palette).into_iter().collect();
+        for ground in grounds.all() {
+            for (rest, lit, under) in [
+                (ground.soft, ground.ink, ground.bg),
+                (ground.faint, ground.ink, ground.bg),
+                (ground.on_mark_soft(), ground.on_mark, ground.mark),
+                (palette.solid_soft(), palette.solid_ink, palette.solid_fill),
+            ] {
+                if rest == lit {
+                    continue;
+                }
+                if tones.get(&rest) != Some(&lit) {
+                    problems.push(format!(
+                        "{name} {rest:06x} lights as {:06x?}, not {lit:06x}",
+                        tones.get(&rest)
+                    ));
+                }
+                if contrast_ratio(lit, under) < contrast_ratio(rest, under) {
+                    problems.push(format!("{name} {rest:06x} reads worse lit on {under:06x}"));
+                }
             }
         }
     }

@@ -4,7 +4,7 @@ uid = "a7f48ac7-3cd5-4402-a1fe-d517fbce0fd6"
 name = "Alt Tab"
 icon = "alt-tab"
 description = "Switch between open windows with previews."
-version = "0.149.0"
+version = "0.155.1"
 author = "KMRH47"
 platforms = ["linux", "macos", "windows"]
 
@@ -20,12 +20,16 @@ label = "core"
 command = "qol-alt-tab"
 
 [action.open]
-label = "Alt Tab (Open/Next)"
+label = "Switch to next window"
+verb = "switch-to"
+thing = "next window"
 picture = "next-window"
 args = ["--show"]
 
 [action.open-reverse]
-label = "Alt Tab (Previous)"
+label = "Switch to previous window"
+verb = "switch-to"
+thing = "previous window"
 picture = "previous-window"
 args = ["--show-reverse"]
 

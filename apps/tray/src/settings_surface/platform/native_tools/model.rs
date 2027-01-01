@@ -5,6 +5,7 @@ use qol_hotkeys::grammar::{self, Hotkey, Modifier};
 
 use qol_gpui::settings_panel::components::SettingsQuestion;
 use qol_gpui::settings_panel::number_slider::{CompactSlider, NumberSpec};
+use qol_gpui::text_edit::Clipboard;
 
 use crate::hotkeys::hold::{clamp_hold_ms, HOLD_MS_MAX, HOLD_MS_STEP};
 use crate::hotkeys::HotkeyBinding;
@@ -333,9 +334,37 @@ impl ShortcutDraft {
 }
 
 pub(super) const MANAGED_FIELD_COUNT: usize = 2;
-pub(super) const HOTKEY_FIELDS: usize = 6;
 pub(super) const HOLD_FIELD: usize = 4;
 pub(super) const OS_ONLY_FIELD: usize = 5;
+pub(super) const SWITCH_FIELD: usize = 6;
+pub(super) const HOTKEY_FIELDS: &[usize] = &[0, 1, 2, 3, HOLD_FIELD, OS_ONLY_FIELD];
+pub(super) const SWITCH_HOTKEY_FIELDS: &[usize] =
+    &[0, 1, 2, SWITCH_FIELD, 3, HOLD_FIELD, OS_ONLY_FIELD];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SwitchSide {
+    Toggle,
+    On,
+    Off,
+}
+
+impl SwitchSide {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Toggle => "Toggle",
+            Self::On => "On",
+            Self::Off => "Off",
+        }
+    }
+
+    pub(super) fn picture(self) -> &'static str {
+        match self {
+            Self::Toggle => "switch:toggle",
+            Self::On => "switch:on",
+            Self::Off => "switch:off",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HoldKey {
@@ -367,7 +396,7 @@ impl HotkeyDraft {
         let action = plugins
             .iter()
             .find(|plugin| plugin.uid == plugin_uid)
-            .and_then(|plugin| available_actions(plugin, hotkeys, None).first().cloned())
+            .and_then(|plugin| action_cards(plugin, hotkeys, None).first().cloned())
             .map(|action| action.id)
             .unwrap_or_else(|| "run".to_string());
         Self {
@@ -447,18 +476,17 @@ impl HotkeyDraft {
     pub(super) fn hold_key(
         &mut self,
         hold: &mut CompactSlider,
-        key: &str,
-        key_char: Option<&str>,
-        coarse: bool,
+        keystroke: &Keystroke,
+        clipboard: &dyn Clipboard,
     ) -> HoldKey {
         if !hold.editing(&()) {
-            if matches!(key, "enter" | "return" | "space") {
+            if matches!(keystroke.key.as_str(), "enter" | "return" | "space") {
                 hold.begin((), &self.hold_number());
                 return HoldKey::Held;
             }
             return HoldKey::Passed;
         }
-        let answer = hold.key(&(), key, key_char, coarse, &self.hold_number());
+        let answer = hold.key(&(), keystroke, clipboard, &self.hold_number());
         if let Some(value) = answer.commit {
             self.set_hold(value);
         }
@@ -522,8 +550,9 @@ pub(super) fn available_actions(
         return vec![ActionOption {
             id: "run".to_string(),
             label: "Run".to_string(),
-            picture: None,
+            picture: Some("run".to_string()),
             hotkey: true,
+            switch: None,
         }];
     }
     let assigned = hotkeys
@@ -539,6 +568,78 @@ pub(super) fn available_actions(
         .filter(|action| action.hotkey && !assigned.contains(action.id.as_str()))
         .cloned()
         .collect()
+}
+
+pub(super) fn action_cards(
+    plugin: &PluginOption,
+    hotkeys: &[HotkeyBinding],
+    editing_id: Option<&str>,
+) -> Vec<ActionOption> {
+    let free = available_actions(plugin, hotkeys, editing_id);
+    let mut shown = HashSet::new();
+    free.iter()
+        .filter_map(|action| {
+            let Some(switch) = switch_of(plugin, &action.id) else {
+                return Some(action.clone());
+            };
+            if !shown.insert(switch.id.as_str()) {
+                return None;
+            }
+            let (_, id) = switch_sides(switch, &free).into_iter().next()?;
+            Some(ActionOption {
+                id,
+                label: switch_name(switch),
+                ..switch.clone()
+            })
+        })
+        .collect()
+}
+
+pub(super) fn switch_of<'a>(plugin: &'a PluginOption, action: &str) -> Option<&'a ActionOption> {
+    plugin.actions.iter().find(|candidate| {
+        candidate.switch.as_ref().is_some_and(|switch| {
+            [&candidate.id, &switch.on, &switch.off]
+                .into_iter()
+                .any(|id| id == action)
+        })
+    })
+}
+
+pub(super) fn switch_sides(
+    toggle: &ActionOption,
+    free: &[ActionOption],
+) -> Vec<(SwitchSide, String)> {
+    let Some(switch) = &toggle.switch else {
+        return Vec::new();
+    };
+    [
+        (SwitchSide::Toggle, &toggle.id),
+        (SwitchSide::On, &switch.on),
+        (SwitchSide::Off, &switch.off),
+    ]
+    .into_iter()
+    .filter(|(_, id)| free.iter().any(|action| action.id == **id))
+    .map(|(side, id)| (side, id.clone()))
+    .collect()
+}
+
+pub(super) fn switch_name(toggle: &ActionOption) -> String {
+    let name = toggle
+        .label
+        .strip_prefix("Toggle ")
+        .unwrap_or(&toggle.label);
+    let mut letters = name.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
+pub(super) fn same_card(plugin: &PluginOption, left: &str, right: &str) -> bool {
+    left == right
+        || switch_of(plugin, left)
+            .zip(switch_of(plugin, right))
+            .is_some_and(|(left, right)| left.id == right.id)
 }
 
 pub(super) fn chord_from_keystroke(keystroke: &Keystroke) -> Option<String> {
@@ -629,7 +730,9 @@ fn derive_shortcut_id(name: &str, existing_ids: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::manifest::SwitchDeclaration;
     use gpui::Modifiers;
+    use qol_gpui::text_edit::MemoryClipboard;
 
     #[test]
     fn shortcut_ids_match_the_web_slug_and_collision_contract() {
@@ -773,18 +876,21 @@ mod tests {
             uid: "qol-sound".to_string(),
             name: "Sound".to_string(),
             loaded: true,
+            picture: None,
             actions: vec![
                 ActionOption {
                     id: "volume_up".to_string(),
                     label: "Volume Up".to_string(),
                     picture: None,
                     hotkey: true,
+                    switch: None,
                 },
                 ActionOption {
                     id: "set_volume".to_string(),
                     label: "Set Sound Volume".to_string(),
                     picture: None,
                     hotkey: false,
+                    switch: None,
                 },
             ],
         };
@@ -798,6 +904,88 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["volume_up"]
         );
+    }
+
+    fn night_plugin() -> PluginOption {
+        let action = |id: &str, label: &str, switch| ActionOption {
+            id: id.to_string(),
+            label: label.to_string(),
+            picture: None,
+            hotkey: true,
+            switch,
+        };
+        let night = SwitchDeclaration {
+            on: "night_on".to_string(),
+            off: "night_off".to_string(),
+            query: None,
+            value: None,
+        };
+        PluginOption {
+            uid: "qol-monitor".to_string(),
+            name: "Monitor".to_string(),
+            loaded: true,
+            picture: None,
+            actions: vec![
+                action("reload", "Reload display settings", None),
+                action("night_off", "Turn night mode off", None),
+                action("night_on", "Turn night mode on", None),
+                action("night_toggle", "Toggle night mode", Some(night)),
+            ],
+        }
+    }
+
+    fn night_hotkey(action: &str) -> HotkeyBinding {
+        HotkeyDraft {
+            plugin_uid: "qol-monitor".to_string(),
+            action: action.to_string(),
+            key: "Ctrl+Alt+N".to_string(),
+            ..HotkeyDraft::blank(&[], &[])
+        }
+        .build(1)
+    }
+
+    #[test]
+    fn a_switch_is_one_card_that_starts_on_toggle() {
+        let cards = action_cards(&night_plugin(), &[], None);
+
+        let shown: Vec<_> = cards
+            .iter()
+            .map(|card| (card.id.as_str(), card.label.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("reload", "Reload display settings"),
+                ("night_toggle", "Night mode")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_side_another_hotkey_holds_is_left_out() {
+        let plugin = night_plugin();
+        let toggle = switch_of(&plugin, "night_on").unwrap();
+        let taken = [night_hotkey("night_toggle")];
+        let free = available_actions(&plugin, &taken, None);
+
+        let sides: Vec<_> = switch_sides(toggle, &free)
+            .into_iter()
+            .map(|(side, _)| side)
+            .collect();
+
+        assert_eq!(sides, [SwitchSide::On, SwitchSide::Off]);
+        assert_eq!(action_cards(&plugin, &taken, None)[1].id, "night_on");
+        let all = ["night_toggle", "night_on", "night_off"].map(night_hotkey);
+        assert_eq!(action_cards(&plugin, &all, None).len(), 1);
+    }
+
+    #[test]
+    fn the_three_actions_of_a_switch_share_a_card() {
+        let plugin = night_plugin();
+
+        assert!(same_card(&plugin, "night_toggle", "night_off"));
+        assert!(same_card(&plugin, "reload", "reload"));
+        assert!(!same_card(&plugin, "reload", "night_on"));
     }
 
     #[test]
@@ -901,10 +1089,7 @@ mod tests {
 
     #[test]
     fn the_hold_field_sits_after_the_key_and_the_computer_toggle_moved_down() {
-        assert_eq!(HOTKEY_FIELDS, 6);
-        assert_eq!(HOLD_FIELD, 4);
-        assert_eq!(OS_ONLY_FIELD, 5);
-        assert_eq!(OS_ONLY_FIELD, HOTKEY_FIELDS - 1);
+        assert_eq!(HOTKEY_FIELDS, [0, 1, 2, 3, HOLD_FIELD, OS_ONLY_FIELD]);
         assert_eq!(HotkeyDraft::blank(&[], &[]).selected, 3);
     }
 
@@ -955,6 +1140,22 @@ mod tests {
 
     fn named(key: &'static str, shift: bool) -> Press {
         (key, None, shift)
+    }
+
+    fn press_hold(
+        draft: &mut HotkeyDraft,
+        hold: &mut CompactSlider,
+        (key, key_char, shift): Press,
+    ) -> HoldKey {
+        let keystroke = Keystroke {
+            modifiers: Modifiers {
+                shift,
+                ..Modifiers::default()
+            },
+            key: key.to_string(),
+            key_char: key_char.map(str::to_string),
+        };
+        draft.hold_key(hold, &keystroke, &MemoryClipboard::default())
     }
 
     #[test]
@@ -1025,8 +1226,8 @@ mod tests {
             let mut draft = HotkeyDraft::blank(&[], &[]);
             let mut hold = CompactSlider::default();
             draft.hold_ms = start;
-            for (key, key_char, shift) in &keys {
-                draft.hold_key(&mut hold, key, *key_char, *shift);
+            for press in &keys {
+                press_hold(&mut draft, &mut hold, *press);
             }
             assert_eq!(draft.hold_ms, stored, "{start:?} {keys:?}");
             assert!(!hold.editing(&()), "{start:?} {keys:?}");
@@ -1038,7 +1239,7 @@ mod tests {
         let mut draft = HotkeyDraft::blank(&[], &[]);
         let mut hold = CompactSlider::default();
         draft.hold_ms = Some(1000);
-        for ((key, key_char, shift), expected) in [
+        for (press, expected) in [
             (named("right", false), HoldKey::Passed),
             (ENTER, HoldKey::Held),
             (typed("x"), HoldKey::Held),
@@ -1051,9 +1252,9 @@ mod tests {
             (named("escape", false), HoldKey::Passed),
         ] {
             assert_eq!(
-                draft.hold_key(&mut hold, key, key_char, shift),
+                press_hold(&mut draft, &mut hold, press),
                 expected,
-                "{key}"
+                "{press:?}"
             );
         }
         assert_eq!(draft.hold_ms, Some(1000));
@@ -1063,13 +1264,13 @@ mod tests {
     fn a_key_the_hold_edit_does_not_own_applies_it_and_passes_on() {
         let mut draft = HotkeyDraft::blank(&[], &[]);
         let mut hold = CompactSlider::default();
-        draft.hold_key(&mut hold, "enter", None, false);
+        press_hold(&mut draft, &mut hold, ENTER);
         for digit in ["5", "0", "0"] {
-            draft.hold_key(&mut hold, digit, Some(digit), false);
+            press_hold(&mut draft, &mut hold, typed(digit));
         }
         assert_eq!(draft.hold_ms, None, "typing only previews");
         assert_eq!(
-            draft.hold_key(&mut hold, "up", None, false),
+            press_hold(&mut draft, &mut hold, named("up", false)),
             HoldKey::Passed
         );
         assert_eq!(draft.hold_ms, Some(500));

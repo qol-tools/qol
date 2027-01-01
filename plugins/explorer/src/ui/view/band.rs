@@ -11,6 +11,7 @@ use qol_gpui::kit::{kit, Kit};
 use qol_gpui::settings_panel::components::settings_band_bar;
 use qol_gpui::surface::PanelDragArea;
 use qol_gpui::text::{laid_out_width, TextStyled};
+use qol_gpui::text_edit::TextPress;
 use qol_gpui::theme::{TextStyle, HEIGHT_INLINE, LINE, SPACE_GUTTER, SPACE_TIGHT};
 use qol_gpui::CrumbTrail;
 
@@ -65,7 +66,6 @@ pub(super) fn render(
     let on_crumb = cx.entity().downgrade();
     let on_edit = on_crumb.clone();
     let on_suggestion = on_crumb.clone();
-    let on_caret = on_crumb.clone();
     let on_folds = on_crumb.clone();
     let crumb_gesture = view.drag_gesture.clone();
     let edit_gesture = view.drag_gesture.clone();
@@ -107,9 +107,6 @@ pub(super) fn render(
     .on_suggestion(move |index, _window, cx| {
         let _ = on_suggestion.update(cx, |view, cx| view.pick_suggestion(index, cx));
     })
-    .on_caret(move |index, _window, cx| {
-        let _ = on_caret.update(cx, |view, cx| view.place_caret(index, cx));
-    })
     .folds(view.folds_open, move |open, _window, cx| {
         if open && folds_gesture.borrow().is_moving() {
             return;
@@ -119,13 +116,26 @@ pub(super) fn render(
     let band = settings_band_bar(BAND, kit);
     let band = match editing {
         Some(edit) => {
-            crumb_trail = crumb_trail.editing(edit, width);
+            crumb_trail = crumb_trail.editing(
+                edit,
+                width,
+                cx.listener(|view, press: &TextPress, _window, cx| {
+                    view.browser.press_path(press);
+                    cx.notify();
+                }),
+            );
             band
         }
         None => band.panel_drag_after(&view.drag_gesture),
     };
     let trail = targets::trail(div().flex_1().min_w_0(), spans, cx);
-    let filter_field = filtering.map(|field| filter::render(field, "Filter names", window));
+    let filter_field = filtering.map(|field| {
+        let on_press = cx.listener(|view: &mut ExplorerView, press: &TextPress, _window, cx| {
+            view.browser.press_filter(press);
+            cx.notify();
+        });
+        filter::render(field, "Filter names", on_press, window)
+    });
     let browsing = editing.is_none();
     band.when(browsing, |band| {
         band.on_mouse_down(

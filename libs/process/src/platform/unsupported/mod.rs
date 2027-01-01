@@ -1,5 +1,5 @@
 use std::io;
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 use crate::{PlatformSpawnFailure, PreparedSpawnCleanup};
@@ -213,7 +213,7 @@ pub(crate) fn release_host_lifetime() -> io::Result<()> {
     Err(unsupported())
 }
 
-pub(crate) fn spawn_detached(_command: &mut Command) -> io::Result<()> {
+pub(crate) fn spawn_detached(_command: &mut Command, _stdin: Stdio) -> io::Result<()> {
     Err(unsupported())
 }
 

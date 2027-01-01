@@ -4,7 +4,7 @@ uid = "e8208e3e-58b3-4f8c-ad4b-ddbecafa3375"
 name = "Shot"
 icon = "shot"
 description = "Capture screenshots and record screen regions"
-version = "1.141.0"
+version = "1.147.1"
 author = "KMRH47"
 platforms = ["linux", "macos", "windows"]
 
@@ -25,31 +25,52 @@ title_bar = "os"
 command = "qol-shot"
 
 [action.record]
-label = "Start/Stop Recording"
+label = "Start or stop screen recording"
+verb = "start-or-stop"
+thing = "screen recording"
+picture = "record:area"
 args = ["record"]
 
 [action.screenshot]
-label = "Take Screenshot"
+label = "Take screenshot"
+verb = "take"
+thing = "screenshot"
+picture = "screenshot:area"
 args = ["screenshot"]
 
 [action.screenshot-monitor]
-label = "Screenshot Active Monitor"
+label = "Take screenshot of active monitor"
+verb = "take"
+thing = "screenshot of active monitor"
+picture = "screenshot:screen"
 args = ["screenshot-monitor"]
 
 [action.record-monitor]
-label = "Record Active Monitor"
+label = "Record active monitor"
+verb = "record"
+thing = "active monitor"
+picture = "record:screen"
 args = ["record-monitor"]
 
 [action.preview]
-label = "Preview Last Screenshot"
+label = "Preview last screenshot"
+verb = "preview"
+thing = "last screenshot"
+picture = "screenshot:preview"
 args = ["preview"]
 
 [action.copy]
-label = "Copy Screenshot"
+label = "Copy screenshot"
+verb = "copy"
+thing = "screenshot"
+picture = "copy-image"
 args = ["copy"]
 
 [action.copy-path]
-label = "Copy Screenshot Path"
+label = "Copy screenshot path"
+verb = "copy"
+thing = "screenshot path"
+picture = "copy-path"
 args = ["copy-path"]
 
 [action.settings]

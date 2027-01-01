@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use qol_host_fixes::residency::HostResidency;
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
 use qol_runtime::protocol::DaemonRequest;
+use qol_runtime::{could_not, CouldNot};
 
 use crate::config::{self, DeviceConfig};
 use crate::display_color::backends;
@@ -27,10 +28,7 @@ use crate::monitor::{
     BRIGHTNESS_MIN, BRIGHTNESS_STEP,
 };
 use crate::platform::{install_signal_handlers, MonitorControl};
-use crate::session::{
-    LayoutSnapshot, LutProvider, ModeRecord, OwnedGamma, PlacementRecord, RestoreMode, Session,
-    SessionStore, Snapshot,
-};
+use crate::session::{LutProvider, OwnedGamma, RestoreMode, Session, SessionStore, Snapshot};
 use crate::PLUGIN_ID;
 use qol_windowing::display::{DisplayHandle, DisplayPlacement, DisplaySnapshot};
 
@@ -849,39 +847,49 @@ impl<C: DisplayControl + GammaStateControl + ?Sized> Runtime<C> {
         };
         for handle in handles {
             if self.session.control().warned(&handle) {
-                (self.notify)(
-                    "Display",
-                    &format!(
-                        "Brightness could not be restored on {}: another program is controlling it",
-                        handle.connector()
-                    ),
+                self.tell(
+                    &could_not(format!("restore the brightness on {}", handle.connector()))
+                        .because("Another program is controlling it"),
                 );
             }
         }
     }
+
+    fn tell(&self, failure: &CouldNot) {
+        (self.notify)(failure.title(), failure.detail());
+    }
+
+    fn tell_error(&self, what: &str, error: &MonitorError) {
+        let failure = could_not(what).logged(error);
+        let failure = match error {
+            MonitorError::DisplayNotFound(_) => failure.because("That display is not connected"),
+            MonitorError::Refused {
+                capability: "modes",
+                ..
+            } => failure.because("Pick a mode the display has, with its refresh rate"),
+            MonitorError::Refused {
+                capability: "layout",
+                ..
+            } => failure.because("Check that every display is connected and one is primary"),
+            MonitorError::Unsupported { .. }
+            | MonitorError::Refused { .. }
+            | MonitorError::Display(_)
+            | MonitorError::I2c(_) => failure,
+        };
+        self.tell(&failure);
+    }
 }
 
 impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C> {
-    fn restore_layout(&self, mode: RestoreMode) {
-        let report = self
-            .session
-            .restore_layout_guarded(mode, |handle| self.gamma_write_allowed(handle));
-        trace_layout_restore(&report);
-        if report.failed > 0 {
-            (self.notify)(
-                "Monitor",
-                "Display layout could not be restored; the saved layout is kept",
-            );
-        }
-    }
-
     pub fn start(&mut self, config: &DeviceConfig) -> crate::session::RestoreReport {
+        if let Err(error) = self.session.store().discard_retired_layout() {
+            log::warn!("the retired display layout record could not be removed: {error:#}");
+        }
         let handoffs = self.startup_snapshots();
         self.night_coordination = NightCoordination::parse(Some(&config.night_coordination));
         let recovery = if self.is_resident() {
             crate::session::RestoreReport::default()
         } else {
-            self.restore_layout(RestoreMode::Recovery);
             let recovery = self.session.restore_all(RestoreMode::Recovery);
             self.surface_gamma_warnings(&recovery);
             if let Err(error) = self.host_night_light.release(RestoreMode::Recovery) {
@@ -903,7 +911,6 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         *self.config.lock() = policy_config(config);
         self.preferred = config::load_preferred(self.config_root.as_deref());
         self.adopt_startup_snapshots(&handoffs);
-        self.session.adopt_layout_handoff();
         self.apply_preferred_map();
         self.night = config::load_night_state(self.config_root.as_deref());
         let (schedule, _) = self.parsed_schedule();
@@ -1716,85 +1723,12 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         applied
     }
 
-    fn layout_snapshot(&self, snapshots: &[DisplaySnapshot]) -> LayoutSnapshot {
-        LayoutSnapshot {
-            schema_version: crate::session::LAYOUT_SCHEMA_VERSION,
-            layout_id: crate::session::LAYOUT_SNAPSHOT_ID.to_string(),
-            placements: snapshots
-                .iter()
-                .map(|snapshot| PlacementRecord {
-                    id: snapshot.handle.id().to_string(),
-                    connector: snapshot.handle.connector().to_string(),
-                    x: snapshot.bounds.x.round() as i32,
-                    y: snapshot.bounds.y.round() as i32,
-                    primary: snapshot.primary,
-                })
-                .collect(),
-            modes: snapshots
-                .iter()
-                .filter_map(|snapshot| {
-                    snapshot.mode.as_ref().map(|mode| ModeRecord {
-                        id: snapshot.handle.id().to_string(),
-                        connector: snapshot.handle.connector().to_string(),
-                        token: mode.token,
-                        width: mode.width,
-                        height: mode.height,
-                        refresh_hz: mode.refresh_hz,
-                    })
-                })
-                .collect(),
-            mutations: 0,
-            handoff: false,
-            adopt_generation: None,
-        }
-    }
-
-    fn display_snapshots(&self, failure_prefix: &str) -> Option<Vec<DisplaySnapshot>> {
+    fn display_snapshots(&self, what: &str) -> Option<Vec<DisplaySnapshot>> {
         match self.session.control().snapshot() {
             Ok(snapshots) => Some(snapshots),
             Err(error) => {
-                (self.notify)(
-                    "Monitor",
-                    &format!("{failure_prefix}: display state is unavailable: {error}"),
-                );
+                self.tell_error(what, &error);
                 None
-            }
-        }
-    }
-
-    fn claim_layout(&self, snapshots: &[DisplaySnapshot], failure_prefix: &str) -> bool {
-        let capture = self.layout_snapshot(snapshots);
-        match self
-            .session
-            .store()
-            .claim_layout_in_topology(&capture, snapshots)
-        {
-            Ok(()) => true,
-            Err(error) => {
-                log::error!("the restore snapshot could not be written: {error:#}");
-                (self.notify)(
-                    "Monitor",
-                    &format!(
-                        "{failure_prefix}: your current layout could not be saved for recovery"
-                    ),
-                );
-                false
-            }
-        }
-    }
-
-    fn record_layout_mutation(&self, failure_prefix: &str) -> bool {
-        match self.session.store().touch_layout() {
-            Ok(()) => true,
-            Err(error) => {
-                log::error!("the restore snapshot could not be updated: {error:#}");
-                (self.notify)(
-                    "Monitor",
-                    &format!(
-                        "{failure_prefix}: your current layout could not be saved for recovery"
-                    ),
-                );
-                false
             }
         }
     }
@@ -1844,18 +1778,11 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
 
     fn apply_placements(
         &self,
-        snapshots: &[DisplaySnapshot],
         placements: &[DisplayPlacement],
-        failure_prefix: &str,
+        what: &str,
         op: &str,
         display: &str,
     ) -> bool {
-        if !self.claim_layout(snapshots, failure_prefix) {
-            return false;
-        }
-        if !self.record_layout_mutation(failure_prefix) {
-            return false;
-        }
         if let Err(error) = self.session.control().set_layout(placements) {
             qol_runtime::probe!(
                 "MONITOR_DISPLAY_WRITE",
@@ -1864,7 +1791,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                 qol_runtime::probe::token(display),
                 qol_runtime::probe::quoted(&error.to_string(), 160)
             );
-            (self.notify)("Monitor", &format!("{failure_prefix}: {error}"));
+            self.tell_error(what, &error);
             return false;
         }
         true
@@ -1878,36 +1805,30 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         height: u32,
         refresh: Option<u32>,
     ) -> bool {
-        let Some(snapshots) = self.display_snapshots("Mode not set") else {
+        let Some(snapshots) = self.display_snapshots("set the display mode") else {
             return false;
         };
         let target = match snapshot_for(&snapshots, display) {
             Ok(target) => target,
             Err(error) => {
-                (self.notify)("Monitor", &format!("Mode not set: {error}"));
+                self.tell_error("set the display mode", &error);
                 return false;
             }
         };
         let modes = match self.session.control().list_modes(&target.handle) {
             Ok(modes) => modes,
             Err(error) => {
-                (self.notify)("Monitor", &format!("Mode not set: {error}"));
+                self.tell_error("set the display mode", &error);
                 return false;
             }
         };
         let mode = match resolve_requested_mode(&modes, token, width, height, refresh) {
             Ok(mode) => mode,
             Err(error) => {
-                (self.notify)("Monitor", &format!("Mode not set: {error}"));
+                self.tell_error("set the display mode", &error);
                 return false;
             }
         };
-        if !self.claim_layout(&snapshots, "Mode not set") {
-            return false;
-        }
-        if !self.record_layout_mutation("Mode not set") {
-            return false;
-        }
         if let Err(error) = self.session.control().set_mode(&target.handle, &mode) {
             qol_runtime::probe!(
                 "MONITOR_DISPLAY_WRITE",
@@ -1915,7 +1836,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                 qol_runtime::probe::token(target.handle.id()),
                 qol_runtime::probe::quoted(&error.to_string(), 160)
             );
-            (self.notify)("Monitor", &format!("Mode not set: {error}"));
+            self.tell_error("set the display mode", &error);
             return false;
         }
         if self.config().notify_on_change {
@@ -1928,13 +1849,13 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
     }
 
     fn apply_primary(&self, display: &str) -> bool {
-        let Some(snapshots) = self.display_snapshots("Primary not set") else {
+        let Some(snapshots) = self.display_snapshots("set the primary display") else {
             return false;
         };
         let target = match snapshot_for(&snapshots, display) {
             Ok(target) => target,
             Err(error) => {
-                (self.notify)("Monitor", &format!("Primary not set: {error}"));
+                self.tell_error("set the primary display", &error);
                 return false;
             }
         };
@@ -1943,9 +1864,8 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
             placement.primary = placement.handle.id() == target.handle.id();
         }
         let applied = self.apply_placements(
-            &snapshots,
             &placements,
-            "Primary not set",
+            "set the primary display",
             "primary",
             target.handle.id(),
         );
@@ -1959,23 +1879,17 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
     }
 
     fn apply_arrange(&self, requested: &[ArrangeRequest], primary: Option<&str>) -> bool {
-        let Some(snapshots) = self.display_snapshots("Layout not applied") else {
+        let Some(snapshots) = self.display_snapshots("arrange the displays") else {
             return false;
         };
         let placements = match resolve_arrange(&snapshots, requested, primary) {
             Ok(placements) => placements,
             Err(error) => {
-                (self.notify)("Monitor", &format!("Layout not applied: {error}"));
+                self.tell_error("arrange the displays", &error);
                 return false;
             }
         };
-        let applied = self.apply_placements(
-            &snapshots,
-            &placements,
-            "Layout not applied",
-            "layout",
-            "none",
-        );
+        let applied = self.apply_placements(&placements, "arrange the displays", "layout", "none");
         if applied && self.config().notify_on_change {
             (self.notify)(
                 "Monitor",
@@ -1994,23 +1908,17 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         if layout.is_empty() {
             return false;
         }
-        let Some(snapshots) = self.display_snapshots("Layout not applied") else {
+        let Some(snapshots) = self.display_snapshots("arrange the displays") else {
             return false;
         };
         let placements = match resolve_config_layout(&snapshots, &layout) {
             Ok(placements) => placements,
             Err(error) => {
-                (self.notify)("Monitor", &format!("Layout not applied: {error}"));
+                self.tell_error("arrange the displays", &error);
                 return false;
             }
         };
-        let applied = self.apply_placements(
-            &snapshots,
-            &placements,
-            "Layout not applied",
-            "layout",
-            "none",
-        );
+        let applied = self.apply_placements(&placements, "arrange the displays", "layout", "none");
         if applied && self.config().notify_on_change {
             (self.notify)(
                 "Monitor",
@@ -2049,10 +1957,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
             Command::SetBrightness { display, value } => {
                 let applied = self.set_brightness(&display, value);
                 if applied.is_empty() {
-                    (self.notify)(
-                        "Monitor",
-                        "Brightness could not be set on the selected display",
-                    );
+                    self.tell(&could_not("set the brightness of the selected display"));
                     return true;
                 }
                 for (id, set) in &applied {
@@ -2112,7 +2017,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                 if let Err(error) =
                     qol_apps::desktop_integration::open_plugin_settings_via_tray(crate::PLUGIN_ID)
                 {
-                    log::warn!("failed to open settings page: {error}");
+                    self.tell(&could_not("open the settings").logged(error));
                 }
                 true
             }
@@ -2156,7 +2061,6 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
             }
             Command::Kill => {
                 if !self.is_resident() {
-                    self.restore_layout(RestoreMode::Exit);
                     let report = self.session.restore_all(RestoreMode::Exit);
                     self.surface_gamma_warnings(&report);
                     if let Err(error) = self.host_night_light.release(RestoreMode::Exit) {
@@ -2411,7 +2315,7 @@ pub fn run() -> Result<(), String> {
     let runtime = Arc::new(Mutex::new(build_runtime(config_root, &device)));
     let (tx, rx) = mpsc::channel();
     if !core_daemon::start_request_listener(&DAEMON_CONFIG, tx.clone(), parse_request) {
-        return Err(format!("failed to start {PLUGIN_ID} daemon listener"));
+        return Err(format!("the {PLUGIN_ID} daemon listener did not start"));
     }
     set_live_state(Arc::clone(&runtime));
     let recovery = runtime.lock().start(&device);
@@ -2485,19 +2389,6 @@ fn trace_startup(recovery: &crate::session::RestoreReport) {
     );
     #[cfg(not(debug_assertions))]
     let _ = recovery;
-}
-
-fn trace_layout_restore(report: &crate::session::RestoreReport) {
-    #[cfg(debug_assertions)]
-    qol_runtime::probe!(
-        "MONITOR_SESSION",
-        "event=layout_restore restored={} skipped={} failed={}",
-        report.restored,
-        report.skipped_display_gone,
-        report.failed
-    );
-    #[cfg(not(debug_assertions))]
-    let _ = report;
 }
 
 fn trace_gamma_reassert(report: &crate::session::RestoreReport) {
@@ -2771,8 +2662,6 @@ mod tests {
         gamma_table: StdMutex<Option<Arc<StdMutex<GammaTable>>>>,
         gamma_base: StdMutex<Option<GammaTable>>,
         snapshot_fail: AtomicBool,
-        claim_checks: StdMutex<Vec<Option<Option<u32>>>>,
-        layout_store: StdMutex<Option<SessionStore>>,
         events: StdMutex<Vec<String>>,
         snapshot_gate: StdMutex<Option<Arc<SnapshotGate>>>,
         guarded_drift: Arc<StdMutex<bool>>,
@@ -2809,8 +2698,6 @@ mod tests {
                 gamma_table: StdMutex::new(None),
                 gamma_base: StdMutex::new(None),
                 snapshot_fail: AtomicBool::new(false),
-                claim_checks: StdMutex::new(Vec::new()),
-                layout_store: StdMutex::new(None),
                 events: StdMutex::new(Vec::new()),
                 snapshot_gate: StdMutex::new(None),
                 guarded_drift: Arc::new(StdMutex::new(false)),
@@ -2842,28 +2729,9 @@ mod tests {
             self
         }
 
-        fn with_store(self, store: SessionStore) -> Self {
-            *self.layout_store.lock().unwrap() = Some(store);
-            self
-        }
-
         fn with_snapshot_gate(self, gate: Arc<SnapshotGate>) -> Self {
             *self.snapshot_gate.lock().unwrap() = Some(gate);
             self
-        }
-
-        fn observe_claim(&self) {
-            let state = {
-                let store = self.layout_store.lock().unwrap();
-                store.as_ref().map(|store| {
-                    store
-                        .load_layout()
-                        .ok()
-                        .flatten()
-                        .map(|snapshot| snapshot.mutations)
-                })
-            };
-            self.claim_checks.lock().unwrap().push(state);
         }
 
         fn mode_calls(&self) -> Vec<(String, DisplayMode)> {
@@ -2876,10 +2744,6 @@ mod tests {
 
         fn gamma_calls(&self) -> Vec<(String, u8, Tint)> {
             self.gamma_calls.lock().unwrap().clone()
-        }
-
-        fn claim_checks(&self) -> Vec<Option<Option<u32>>> {
-            self.claim_checks.lock().unwrap().clone()
         }
 
         fn events(&self) -> Vec<String> {
@@ -3123,7 +2987,6 @@ mod tests {
         }
 
         fn set_mode(&self, handle: &DisplayHandle, mode: &DisplayMode) -> Result<(), MonitorError> {
-            self.observe_claim();
             if self.mode_fail.load(Ordering::SeqCst) {
                 return Err(MonitorError::refused("mode", "injected"));
             }
@@ -3166,7 +3029,6 @@ mod tests {
         }
 
         fn set_layout(&self, placements: &[DisplayPlacement]) -> Result<(), MonitorError> {
-            self.observe_claim();
             if self.layout_fail.load(Ordering::SeqCst) {
                 return Err(MonitorError::refused("layout", "injected"));
             }
@@ -3393,6 +3255,13 @@ mod tests {
 
     type Toasts = Arc<StdMutex<Vec<String>>>;
 
+    fn told(title: &str, body: &str) -> String {
+        if title.starts_with("Could not") {
+            return format!("{title}. {body}");
+        }
+        body.to_string()
+    }
+
     fn runtime_with_toasts(
         control: Arc<FakeControl>,
         store: SessionStore,
@@ -3404,8 +3273,8 @@ mod tests {
             control,
             store,
             Arc::new(NoLutProvider),
-            move |_title, body| {
-                sink.lock().unwrap().push(body.to_string());
+            move |title, body| {
+                sink.lock().unwrap().push(told(title, body));
             },
             None,
             |_preferred| Ok(()),
@@ -4506,8 +4375,7 @@ mod tests {
                 0.0,
                 false,
                 None,
-            ))
-            .with_store(store.clone()),
+            )),
         );
         let mut runtime = Runtime::new(
             control.clone(),
@@ -5792,8 +5660,8 @@ mod tests {
             control.clone(),
             store,
             Arc::new(NoLutProvider),
-            move |_title, body| {
-                sink.lock().unwrap().push(body.to_string());
+            move |title, body| {
+                sink.lock().unwrap().push(told(title, body));
             },
             Some(config_root.clone()),
             |_preferred| Ok(()),
@@ -5813,7 +5681,7 @@ mod tests {
         );
         assert_eq!(
             toasts.lock().unwrap().as_slice(),
-            ["Brightness could not be set on the selected display"]
+            ["Could not set the brightness of the selected display. Try again."]
         );
     }
 
@@ -6104,8 +5972,8 @@ mod tests {
             control.clone(),
             store,
             Arc::new(NoLutProvider),
-            move |_title, body| {
-                sink.lock().unwrap().push(body.to_string());
+            move |title, body| {
+                sink.lock().unwrap().push(told(title, body));
             },
             None,
             |_preferred| Ok(()),
@@ -7091,7 +6959,7 @@ mod tests {
         });
         assert_eq!(
             toasts.lock().unwrap().as_slice(),
-            ["Brightness could not be set on the selected display"],
+            ["Could not set the brightness of the selected display. Try again."],
             "error toasts stay unconditional"
         );
     }
@@ -7353,7 +7221,7 @@ mod tests {
         let notified = Arc::new(StdMutex::new(Vec::<String>::new()));
         let notify = {
             let notified = notified.clone();
-            move |_title: &str, body: &str| notified.lock().unwrap().push(body.to_string())
+            move |title: &str, body: &str| notified.lock().unwrap().push(told(title, body))
         };
         let mut runtime = Runtime::new(
             control,
@@ -7381,7 +7249,7 @@ mod tests {
         assert!(
             bodies
                 .iter()
-                .any(|body| body.contains("another program is controlling it")),
+                .any(|body| body.contains("Another program is controlling it")),
             "the warn-at-3 mismatch must surface through the production restore path: {bodies:?}"
         );
     }
@@ -7470,26 +7338,14 @@ mod tests {
             control,
             store,
             Arc::new(NoLutProvider),
-            move |_title, body| {
-                sink.lock().unwrap().push(body.to_string());
+            move |title, body| {
+                sink.lock().unwrap().push(told(title, body));
             },
             None,
             |_preferred| Ok(()),
             move || resident,
         );
         (runtime, toasts)
-    }
-
-    fn layout_capture(placements: Vec<PlacementRecord>, modes: Vec<ModeRecord>) -> LayoutSnapshot {
-        LayoutSnapshot {
-            schema_version: crate::session::LAYOUT_SCHEMA_VERSION,
-            layout_id: crate::session::LAYOUT_SNAPSHOT_ID.to_string(),
-            placements,
-            modes,
-            mutations: 0,
-            handoff: false,
-            adopt_generation: None,
-        }
     }
 
     fn gamma_lut() -> GammaTable {
@@ -7750,8 +7606,7 @@ mod tests {
                     display_mode(1, 1920, 1080, 60),
                     display_mode(2, 1280, 720, 60),
                 ],
-            )
-            .with_store(store.clone()),
+            ),
         );
         let (mut runtime, _toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&DeviceConfig::default());
@@ -7762,11 +7617,6 @@ mod tests {
             height: 720,
             refresh: Some(60),
         });
-        assert_eq!(
-            control.claim_checks(),
-            vec![Some(Some(1))],
-            "the mutation is recorded before the mode write"
-        );
         assert_eq!(
             control.mode_calls(),
             vec![("id-1".to_string(), display_mode(2, 1280, 720, 60))]
@@ -7780,10 +7630,89 @@ mod tests {
             control.gamma_calls(),
             vec![("id-1".to_string(), 40, Tint::NEUTRAL)]
         );
-        let snapshot = store.load_layout().unwrap().unwrap();
-        assert_eq!(snapshot.mutations, 1);
-        assert_eq!(snapshot.placements[0].id, "id-1");
-        assert_eq!(snapshot.modes[0].token, 1);
+    }
+
+    #[test]
+    fn a_chosen_display_setting_survives_every_stop_and_the_next_start() {
+        let stops: [fn() -> Command; 4] = [
+            || Command::Kill,
+            || Command::Handoff,
+            || Command::Evicted,
+            || Command::HandoffSuccessor {
+                generation: Some("next".into()),
+            },
+        ];
+        for resident in [false, true] {
+            for stop in stops {
+                let (_dir, store) = runtime_store();
+                let control = Arc::new(
+                    FakeControl::new(
+                        vec![handle("id-1", "card0-DP-1")],
+                        70,
+                        BrightnessSource::Ddc,
+                    )
+                    .with_snapshot(display_snapshot(
+                        "id-1",
+                        "card0-DP-1",
+                        0.0,
+                        0.0,
+                        true,
+                        Some(display_mode(1, 1920, 1080, 60)),
+                    ))
+                    .with_modes(
+                        "id-1",
+                        vec![
+                            display_mode(1, 1920, 1080, 60),
+                            display_mode(2, 1920, 1080, 144),
+                        ],
+                    ),
+                );
+                let (mut runtime, _toasts) =
+                    layout_runtime(control.clone(), store.clone(), resident);
+                runtime.start(&DeviceConfig::default());
+                runtime.handle(Command::SetMode {
+                    display: "id-1".into(),
+                    token: Some(2),
+                    width: 1920,
+                    height: 1080,
+                    refresh: Some(144),
+                });
+                runtime.handle(Command::SetPrimary {
+                    display: "id-1".into(),
+                });
+                assert!(!runtime.handle(stop()));
+                drop(runtime);
+                let (mut next, _toasts) = layout_runtime(control.clone(), store.clone(), resident);
+                next.start(&DeviceConfig::default());
+                assert_eq!(
+                    control.mode_calls(),
+                    vec![("id-1".to_string(), display_mode(2, 1920, 1080, 144))],
+                    "only the user's choice writes a mode"
+                );
+                assert_eq!(control.layout_calls().len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_layout_record_of_an_older_version_is_removed_without_a_display_write() {
+        for resident in [false, true] {
+            let (_dir, store) = runtime_store();
+            let record = store.dir().join("layout").join("layout.json");
+            std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+            std::fs::write(&record, b"{}").unwrap();
+            let control = Arc::new(FakeControl::new(
+                vec![handle("id-1", "card0-DP-1")],
+                70,
+                BrightnessSource::Ddc,
+            ));
+            let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), resident);
+            runtime.start(&DeviceConfig::default());
+            assert!(!record.exists());
+            assert!(control.mode_calls().is_empty());
+            assert!(control.layout_calls().is_empty());
+            assert!(toasts.lock().unwrap().is_empty());
+        }
     }
 
     #[test]
@@ -7833,8 +7762,7 @@ mod tests {
                     display_mode(1, 1920, 1080, 60),
                     display_mode(2, 1280, 720, 60),
                 ],
-            )
-            .with_store(store.clone()),
+            ),
         );
         let (mut runtime, _toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&DeviceConfig::default());
@@ -7891,8 +7819,7 @@ mod tests {
                     display_mode(1, 1920, 1080, 60),
                     display_mode(2, 1280, 720, 60),
                 ],
-            )
-            .with_store(store.clone()),
+            ),
         );
         let clock = Arc::new(StdMutex::new(Now {
             unix: 100_000,
@@ -7955,8 +7882,7 @@ mod tests {
                     display_mode(1, 1920, 1080, 60),
                     display_mode(2, 1280, 720, 60),
                 ],
-            )
-            .with_store(store.clone()),
+            ),
         );
         control.mode_fail.store(true, Ordering::SeqCst);
         let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
@@ -7978,11 +7904,11 @@ mod tests {
             .unwrap()
             .last()
             .unwrap()
-            .contains("Mode not set"));
+            .contains("Could not set the display mode"));
     }
 
     #[test]
-    fn set_mode_refuses_an_ambiguous_resolution_without_claiming_or_writing() {
+    fn set_mode_refuses_an_ambiguous_resolution_without_writing() {
         let (_dir, store) = runtime_store();
         let control = Arc::new(
             FakeControl::new(
@@ -8004,8 +7930,7 @@ mod tests {
                     display_mode(1, 1920, 1080, 60),
                     display_mode(2, 1920, 1080, 50),
                 ],
-            )
-            .with_store(store.clone()),
+            ),
         );
         let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&DeviceConfig::default());
@@ -8016,28 +7941,23 @@ mod tests {
             height: 1080,
             refresh: None,
         });
-        assert!(store.load_layout().unwrap().is_none());
-        assert!(control.claim_checks().is_empty());
         assert!(control.mode_calls().is_empty());
         assert!(toasts
             .lock()
             .unwrap()
             .last()
             .unwrap()
-            .contains("ambiguous without a refresh rate"));
+            .contains("with its refresh rate"));
     }
 
     #[test]
-    fn set_mode_reports_an_unknown_display_without_claiming() {
+    fn set_mode_reports_an_unknown_display() {
         let (_dir, store) = runtime_store();
-        let control = Arc::new(
-            FakeControl::new(
-                vec![handle("id-1", "card0-DP-1")],
-                70,
-                BrightnessSource::Ddc,
-            )
-            .with_store(store.clone()),
-        );
+        let control = Arc::new(FakeControl::new(
+            vec![handle("id-1", "card0-DP-1")],
+            70,
+            BrightnessSource::Ddc,
+        ));
         let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&DeviceConfig::default());
         runtime.handle(Command::SetMode {
@@ -8047,9 +7967,12 @@ mod tests {
             height: 720,
             refresh: None,
         });
-        assert!(store.load_layout().unwrap().is_none());
-        assert!(control.claim_checks().is_empty());
-        assert!(toasts.lock().unwrap().last().unwrap().contains("id-gone"));
+        assert!(toasts
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("That display is not connected"));
     }
 
     #[test]
@@ -8075,8 +7998,7 @@ mod tests {
                     display_mode(10, 1920, 1080, 60),
                     display_mode(11, 1920, 1080, 60),
                 ],
-            )
-            .with_store(store.clone()),
+            ),
         );
         let (mut runtime, _toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&DeviceConfig::default());
@@ -8092,11 +8014,10 @@ mod tests {
             vec![("id-1".to_string(), display_mode(11, 1920, 1080, 60))],
             "the second colliding row must address its own token"
         );
-        assert_eq!(store.load_layout().unwrap().unwrap().mutations, 1);
     }
 
     #[test]
-    fn set_mode_refuses_an_unknown_token_without_claiming() {
+    fn set_mode_refuses_an_unknown_token_without_writing() {
         let (_dir, store) = runtime_store();
         let control = Arc::new(
             FakeControl::new(
@@ -8112,8 +8033,7 @@ mod tests {
                 true,
                 Some(display_mode(10, 1920, 1080, 60)),
             ))
-            .with_modes("id-1", vec![display_mode(10, 1920, 1080, 60)])
-            .with_store(store.clone()),
+            .with_modes("id-1", vec![display_mode(10, 1920, 1080, 60)]),
         );
         let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&DeviceConfig::default());
@@ -8124,10 +8044,13 @@ mod tests {
             height: 1080,
             refresh: Some(60),
         });
-        assert!(store.load_layout().unwrap().is_none());
-        assert!(control.claim_checks().is_empty());
         assert!(control.mode_calls().is_empty());
-        assert!(toasts.lock().unwrap().last().unwrap().contains("token 99"));
+        assert!(toasts
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("a mode the display has"));
     }
 
     #[test]
@@ -8155,8 +8078,7 @@ mod tests {
                 0.0,
                 false,
                 None,
-            ))
-            .with_store(store.clone()),
+            )),
         );
         let (mut runtime, _toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&DeviceConfig::default());
@@ -8167,13 +8089,6 @@ mod tests {
         assert_eq!(calls.len(), 1);
         assert!(!calls[0][0].primary);
         assert!(calls[0][1].primary);
-        assert_eq!(control.claim_checks(), vec![Some(Some(1))]);
-        let snapshot = store.load_layout().unwrap().unwrap();
-        assert_eq!(snapshot.mutations, 1);
-        assert!(snapshot
-            .placements
-            .iter()
-            .any(|record| record.id == "id-1" && record.primary));
         assert_eq!(
             control.events(),
             vec!["set_layout:2".to_string(), "gamma:id-2".to_string()],
@@ -8186,7 +8101,7 @@ mod tests {
     }
 
     #[test]
-    fn arrange_unknown_display_refuses_without_claiming() {
+    fn arrange_unknown_display_refuses_without_writing() {
         let (_dir, store) = runtime_store();
         let control = Arc::new(
             FakeControl::new(
@@ -8194,8 +8109,14 @@ mod tests {
                 70,
                 BrightnessSource::Ddc,
             )
-            .with_snapshot(display_snapshot("id-1", "card0-DP-1", 0.0, 0.0, true, None))
-            .with_store(store.clone()),
+            .with_snapshot(display_snapshot(
+                "id-1",
+                "card0-DP-1",
+                0.0,
+                0.0,
+                true,
+                None,
+            )),
         );
         let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&DeviceConfig::default());
@@ -8207,10 +8128,13 @@ mod tests {
             }],
             primary: None,
         });
-        assert!(store.load_layout().unwrap().is_none());
-        assert!(control.claim_checks().is_empty());
         assert!(control.layout_calls().is_empty());
-        assert!(toasts.lock().unwrap().last().unwrap().contains("id-gone"));
+        assert!(toasts
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("every display is connected"));
     }
 
     #[test]
@@ -8222,8 +8146,14 @@ mod tests {
                 70,
                 BrightnessSource::Ddc,
             )
-            .with_snapshot(display_snapshot("id-1", "card0-DP-1", 0.0, 0.0, true, None))
-            .with_store(store.clone()),
+            .with_snapshot(display_snapshot(
+                "id-1",
+                "card0-DP-1",
+                0.0,
+                0.0,
+                true,
+                None,
+            )),
         );
         let config = DeviceConfig {
             layout_position: BTreeMap::from([(
@@ -8244,11 +8174,10 @@ mod tests {
         assert_eq!(calls[0][0].x, 640);
         assert_eq!(calls[0][0].y, 0);
         assert!(calls[0][0].primary);
-        assert_eq!(store.load_layout().unwrap().unwrap().mutations, 1);
     }
 
     #[test]
-    fn apply_layout_without_a_primary_refuses_and_claims_nothing() {
+    fn apply_layout_without_a_primary_refuses_and_writes_nothing() {
         let (_dir, store) = runtime_store();
         let control = Arc::new(
             FakeControl::new(
@@ -8263,8 +8192,7 @@ mod tests {
                 0.0,
                 false,
                 None,
-            ))
-            .with_store(store.clone()),
+            )),
         );
         let config = DeviceConfig {
             layout_position: BTreeMap::from([(
@@ -8280,8 +8208,6 @@ mod tests {
         let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&config);
         runtime.handle(Command::ApplyLayout);
-        assert!(store.load_layout().unwrap().is_none());
-        assert!(control.claim_checks().is_empty());
         assert!(control.layout_calls().is_empty());
         assert!(toasts.lock().unwrap().last().unwrap().contains("primary"));
     }
@@ -8319,8 +8245,7 @@ mod tests {
                 0.0,
                 false,
                 None,
-            ))
-            .with_store(store.clone()),
+            )),
         );
         let (_root, config_root) = preferred_root();
         let clock = Arc::new(StdMutex::new(Now {
@@ -8359,7 +8284,6 @@ mod tests {
         assert_eq!(calls.len(), 1, "the configured layout must be written");
         assert_eq!(calls[0][0].x, 0);
         assert_eq!(calls[0][1].x, 1920);
-        assert_eq!(store.load_layout().unwrap().unwrap().mutations, 1);
         let gamma = control.gamma_calls();
         let reapplied = &gamma[before..];
         let reasserted: HashSet<&str> = reapplied.iter().map(|(id, _, _)| id.as_str()).collect();
@@ -8391,8 +8315,14 @@ mod tests {
                 70,
                 BrightnessSource::Ddc,
             )
-            .with_snapshot(display_snapshot("id-1", "card0-DP-1", 0.0, 0.0, true, None))
-            .with_store(store.clone()),
+            .with_snapshot(display_snapshot(
+                "id-1",
+                "card0-DP-1",
+                0.0,
+                0.0,
+                true,
+                None,
+            )),
         );
         let (mut runtime, _toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&DeviceConfig::default());
@@ -8409,218 +8339,22 @@ mod tests {
     }
 
     #[test]
-    fn resident_start_and_kill_skip_layout_restore() {
+    fn a_failed_layout_write_names_the_operation() {
         let (_dir, store) = runtime_store();
-        store
-            .claim_layout(&layout_capture(
-                vec![PlacementRecord {
-                    id: "id-1".into(),
-                    connector: "card0-DP-1".into(),
-                    x: 3840,
-                    y: 0,
-                    primary: true,
-                }],
-                vec![],
-            ))
-            .unwrap();
-        store.touch_layout().unwrap();
         let control = Arc::new(
             FakeControl::new(
                 vec![handle("id-1", "card0-DP-1")],
                 70,
                 BrightnessSource::Ddc,
             )
-            .with_snapshot(display_snapshot("id-1", "card0-DP-1", 0.0, 0.0, true, None))
-            .with_store(store.clone()),
-        );
-        let (mut runtime, _toasts) = layout_runtime(control.clone(), store.clone(), true);
-        runtime.start(&DeviceConfig::default());
-        assert!(control.layout_calls().is_empty());
-        assert!(control.claim_checks().is_empty());
-        assert!(
-            store.load_layout().unwrap().is_some(),
-            "a resident host leaves the pending layout snapshot alone"
-        );
-        assert!(!runtime.handle(Command::Kill));
-        assert!(control.layout_calls().is_empty());
-        assert!(store.load_layout().unwrap().is_some());
-    }
-
-    #[test]
-    fn reload_handoff_does_not_restore_the_layout_on_the_successor_start() {
-        let (_dir, store) = runtime_store();
-        let main = display_snapshot("id-1", "card0-DP-1", 0.0, 0.0, true, None);
-        let secondary = display_snapshot("id-2", "card0-HDMI-1", 1920.0, 0.0, false, None);
-        let control = Arc::new(
-            FakeControl::new(
-                vec![handle("id-1", "card0-DP-1"), handle("id-2", "card0-HDMI-1")],
-                70,
-                BrightnessSource::Ddc,
-            )
-            .with_snapshot(main)
-            .with_snapshot(secondary),
-        );
-        let mut predecessor = runtime_with_generation(control.clone(), store.clone(), "gen-a");
-        predecessor.start(&DeviceConfig::default());
-        predecessor.handle(Command::SetPrimary {
-            display: "id-2".into(),
-        });
-        assert_eq!(control.layout_calls().len(), 1);
-        assert_eq!(store.load_layout().unwrap().unwrap().mutations, 1);
-        assert!(
-            !predecessor.handle(Command::Handoff),
-            "SIGHUP ends the loop"
-        );
-        drop(predecessor);
-        assert!(
-            store.load_layout().unwrap().unwrap().handoff,
-            "SIGHUP must mark the layout handoff"
-        );
-
-        control.layout_calls.lock().unwrap().clear();
-        let mut successor = runtime_with_generation(control.clone(), store.clone(), "gen-a");
-        successor.start(&DeviceConfig::default());
-        assert!(
-            control.layout_calls().is_empty(),
-            "the reload successor must adopt the layout without restoring it"
-        );
-        assert!(
-            !store.load_layout().unwrap().unwrap().handoff,
-            "the successor clears the layout handoff marker"
-        );
-        assert!(!successor.handle(Command::Kill));
-        let restored = control.layout_calls();
-        assert_eq!(
-            restored.len(),
-            1,
-            "a real exit still restores the captured layout"
-        );
-        assert_eq!(restored[0][0].handle.id(), "id-1");
-        assert!(restored[0][0].primary);
-        assert_eq!(restored[0][1].handle.id(), "id-2");
-        assert!(!restored[0][1].primary);
-        assert!(
-            store.load_layout().unwrap().is_none(),
-            "the exit restore clears the snapshot"
-        );
-    }
-
-    #[test]
-    fn a_layout_capture_failure_aborts_before_the_write_with_the_operation_name() {
-        let (_dir, store) = runtime_store();
-        std::fs::create_dir_all(store.dir()).unwrap();
-        std::fs::write(store.dir().join("layout"), b"blocked").unwrap();
-        let control = Arc::new(
-            FakeControl::new(
-                vec![handle("id-1", "card0-DP-1")],
-                70,
-                BrightnessSource::Ddc,
-            )
-            .with_snapshot(display_snapshot("id-1", "card0-DP-1", 0.0, 0.0, true, None))
-            .with_modes(
+            .with_snapshot(display_snapshot(
                 "id-1",
-                vec![
-                    display_mode(1, 1920, 1080, 60),
-                    display_mode(2, 1280, 720, 60),
-                ],
-            )
-            .with_store(store.clone()),
-        );
-        let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
-        runtime.start(&DeviceConfig {
-            notify_on_change: false,
-            ..DeviceConfig::default()
-        });
-        let commands = [
-            (
-                Command::SetMode {
-                    display: "id-1".into(),
-                    token: None,
-                    width: 1280,
-                    height: 720,
-                    refresh: Some(60),
-                },
-                "Mode not set",
-            ),
-            (
-                Command::SetPrimary {
-                    display: "id-1".into(),
-                },
-                "Primary not set",
-            ),
-            (
-                Command::Arrange {
-                    placements: vec![ArrangeRequest {
-                        id: "id-1".into(),
-                        x: 0,
-                        y: 0,
-                    }],
-                    primary: None,
-                },
-                "Layout not applied",
-            ),
-        ];
-        for (command, expected) in commands {
-            runtime.handle(command);
-            let bodies = toasts.lock().unwrap().clone();
-            assert!(
-                bodies.last().unwrap().contains(expected),
-                "expected `{expected}` in {bodies:?}"
-            );
-        }
-        assert!(control.mode_calls().is_empty());
-        assert!(control.layout_calls().is_empty());
-        assert!(store.load_layout().unwrap().is_none());
-    }
-
-    #[test]
-    fn a_layout_mutation_failure_aborts_with_the_operation_name() {
-        let (_dir, store) = runtime_store();
-        store
-            .claim_layout(&layout_capture(
-                vec![PlacementRecord {
-                    id: "id-1".into(),
-                    connector: "card0-DP-1".into(),
-                    x: 0,
-                    y: 0,
-                    primary: true,
-                }],
-                vec![],
-            ))
-            .unwrap();
-        let path = store.dir().join("layout").join("layout.json");
-        std::fs::remove_file(&path).unwrap();
-        std::fs::create_dir(&path).unwrap();
-        let control = Arc::new(FakeControl::new(
-            vec![handle("id-1", "card0-DP-1")],
-            70,
-            BrightnessSource::Ddc,
-        ));
-        let (runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
-        assert!(!runtime.record_layout_mutation("Layout not applied"));
-        let bodies = toasts.lock().unwrap().clone();
-        assert!(
-            bodies.last().unwrap().contains("Layout not applied")
-                && bodies
-                    .last()
-                    .unwrap()
-                    .contains("could not be saved for recovery"),
-            "{bodies:?}"
-        );
-        assert!(path.is_dir());
-    }
-
-    #[test]
-    fn a_failed_layout_write_keeps_the_recorded_mutation() {
-        let (_dir, store) = runtime_store();
-        let control = Arc::new(
-            FakeControl::new(
-                vec![handle("id-1", "card0-DP-1")],
-                70,
-                BrightnessSource::Ddc,
-            )
-            .with_snapshot(display_snapshot("id-1", "card0-DP-1", 0.0, 0.0, true, None))
-            .with_store(store.clone()),
+                "card0-DP-1",
+                0.0,
+                0.0,
+                true,
+                None,
+            )),
         );
         control.layout_fail.store(true, Ordering::SeqCst);
         let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
@@ -8628,17 +8362,12 @@ mod tests {
         runtime.handle(Command::SetPrimary {
             display: "id-1".into(),
         });
-        let snapshot = store.load_layout().unwrap().unwrap();
-        assert_eq!(
-            snapshot.mutations, 1,
-            "the recorded mutation survives a refused hardware write"
-        );
         assert!(toasts
             .lock()
             .unwrap()
             .last()
             .unwrap()
-            .contains("Primary not set"));
+            .contains("Could not set the primary display"));
     }
 
     #[test]
@@ -8686,42 +8415,8 @@ mod tests {
     }
 
     #[test]
-    fn apply_layout_with_an_empty_config_map_claims_and_writes_nothing() {
+    fn apply_layout_with_an_empty_config_map_writes_nothing() {
         let (_dir, store) = runtime_store();
-        let control = Arc::new(
-            FakeControl::new(
-                vec![handle("id-1", "card0-DP-1")],
-                70,
-                BrightnessSource::Ddc,
-            )
-            .with_snapshot(display_snapshot("id-1", "card0-DP-1", 0.0, 0.0, true, None))
-            .with_store(store.clone()),
-        );
-        let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
-        runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::ApplyLayout);
-        assert!(store.load_layout().unwrap().is_none());
-        assert!(control.claim_checks().is_empty());
-        assert!(control.layout_calls().is_empty());
-        assert!(toasts.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_failed_layout_restore_notifies_and_keeps_the_snapshot() {
-        let (_dir, store) = runtime_store();
-        store
-            .claim_layout(&layout_capture(
-                vec![PlacementRecord {
-                    id: "id-1".into(),
-                    connector: "card0-DP-1".into(),
-                    x: 100,
-                    y: 0,
-                    primary: true,
-                }],
-                vec![],
-            ))
-            .unwrap();
-        store.touch_layout().unwrap();
         let control = Arc::new(
             FakeControl::new(
                 vec![handle("id-1", "card0-DP-1")],
@@ -8737,17 +8432,11 @@ mod tests {
                 None,
             )),
         );
-        control.layout_fail.store(true, Ordering::SeqCst);
         let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&DeviceConfig::default());
-        let bodies = toasts.lock().unwrap().clone();
-        assert!(
-            bodies
-                .iter()
-                .any(|body| body.contains("Display layout could not be restored")),
-            "{bodies:?}"
-        );
-        assert!(store.load_layout().unwrap().is_some());
+        runtime.handle(Command::ApplyLayout);
+        assert!(control.layout_calls().is_empty());
+        assert!(toasts.lock().unwrap().is_empty());
     }
 
     #[test]

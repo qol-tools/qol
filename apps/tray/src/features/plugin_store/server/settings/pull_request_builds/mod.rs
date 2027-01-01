@@ -4,6 +4,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use qol_pr_try::{Host, Places, RestartsTray, TrayBack, Try, REPO};
+use qol_runtime::{could_not, Refusal};
 use qol_sync::Mutex;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -22,10 +23,9 @@ use qol_conventions::pr_try::{
 
 const BUSY: &str = "A pull request build is already loading";
 const NO_NUMBER: &str = "Choose a pull request";
-const NO_PLACES: &str = "Couldn't find where qol keeps its files";
-const NO_START: &str = "Couldn't start getting the build";
-const LIST_FAILED: &str = "Couldn't list the pull request builds";
-const LIST_SLOW: &str = "Listing the pull request builds took too long";
+const NO_PLACES: &str = "qol cannot find where it keeps its files";
+const LIST_UNREADABLE: &str = "The list of pull request builds is unreadable";
+const LIST_SLOW: &str = "GitHub took too long to answer. Try again.";
 const LIST_DEADLINE: Duration = Duration::from_secs(25);
 const CHECK_POLL: Duration = Duration::from_millis(250);
 const OFF: &str = "Trying pull request builds is turned off";
@@ -115,19 +115,22 @@ pub(super) async fn get_list() -> Response {
     }
     let runtime = tokio::runtime::Handle::current();
     let listing = http_json::blocking("pull request builds query", move || {
-        let source = signed_in(runtime).ok_or_else(|| Box::new(unavailable(SIGN_IN)))?;
+        let source = signed_in(runtime).ok_or_else(|| Box::new(told(SIGN_IN)))?;
         let ready = qol_pr_try::host_build()
             .and_then(|build| qol_pr_try::ready(&source, build))
             .map_err(|error| {
                 log::warn!("{LOG} listing failed: {error:#}");
-                Box::new(unavailable(&format!("{LIST_FAILED}: {error:#}")))
+                Box::new(match Refusal::within(error.as_ref()) {
+                    Some(refusal) => told(&refusal.to_string()),
+                    None => (StatusCode::BAD_GATEWAY, format!("{error:#}")).into_response(),
+                })
             })?;
-        let json = http_json::encode_json(&ready, LIST_FAILED)?;
+        let json = http_json::encode_json(&ready, LIST_UNREADABLE)?;
         Ok(http_json::json_response(json))
     });
     tokio::time::timeout(LIST_DEADLINE, listing)
         .await
-        .unwrap_or_else(|_| unavailable(LIST_SLOW))
+        .unwrap_or_else(|_| told(LIST_SLOW))
 }
 
 fn signed_in(runtime: tokio::runtime::Handle) -> Option<Actions> {
@@ -198,6 +201,13 @@ impl Run {
         }
     }
 
+    fn attempt(self) -> String {
+        match self {
+            Self::Try(tried) => format!("get pull request #{}", tried.number),
+            Self::Off => "put the installed version back".to_string(),
+        }
+    }
+
     fn finished(self, result: &Result<()>) -> Option<Job> {
         let error = result.as_ref().err()?;
         if let Self::Try(tried) = self {
@@ -208,7 +218,7 @@ impl Run {
             }
         }
         Some(Job::Failed {
-            message: format!("{error:#}"),
+            message: could_not(self.attempt()).caused_by(error).into(),
         })
     }
 }
@@ -246,10 +256,10 @@ fn start(state: &AppState, run: Run) -> Response {
                         crate::installer::trial::current().map(|trial| trial.pull_request);
                     match qol_pr_try::try_build(&source, &mut host, tried, build, &places)? {
                         qol_pr_try::Tried::Installed => Ok(()),
-                        qol_pr_try::Tried::Nothing => Err(nothing_tried(number, replaced)),
+                        qol_pr_try::Tried::Nothing => Err(nothing_tried(number, replaced).into()),
                     }
                 }),
-                (Run::Try(_), None) => Err(anyhow::anyhow!(SIGN_IN)),
+                (Run::Try(_), None) => Err(Refusal::new(SIGN_IN).into()),
                 (Run::Off, _) => qol_pr_try::turn_off(&mut host, &places)
                     .map(|put_back| host.catch_up(&put_back)),
             };
@@ -262,25 +272,25 @@ fn start(state: &AppState, run: Run) -> Response {
         log::warn!("{LOG} could not start {run:?}: {error}");
         return action_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("{NO_START}: {error}"),
+            could_not("start getting the build"),
         );
     }
     *job = Some(run.job());
     action_ok("Started")
 }
 
-fn nothing_tried(number: u64, replaced: Option<u64>) -> anyhow::Error {
-    match replaced {
-        Some(other) if other == number => anyhow::anyhow!(
+fn nothing_tried(number: u64, replaced: Option<u64>) -> Refusal {
+    Refusal::new(match replaced {
+        Some(other) if other == number => format!(
             "the new head of pull request #{number} changes no plugin installed here; the builds its earlier head swapped in were put back"
         ),
-        Some(other) => anyhow::anyhow!(
+        Some(other) => format!(
             "pull request #{number} changes no plugin installed here; the builds of #{other} were put back and nothing else changed"
         ),
-        None => anyhow::anyhow!(
+        None => format!(
             "pull request #{number} changes no plugin installed here, so nothing was swapped"
         ),
-    }
+    })
 }
 
 fn places() -> Option<Places> {
@@ -385,8 +395,8 @@ fn installed_unless_tried(current: PathBuf, downloads: &Path) -> Option<PathBuf>
     (!current.starts_with(downloads)).then_some(current)
 }
 
-fn unavailable(message: &str) -> Response {
-    (StatusCode::BAD_GATEWAY, message.to_string()).into_response()
+fn told(message: &str) -> Response {
+    (StatusCode::CONFLICT, message.to_string()).into_response()
 }
 
 #[cfg(test)]
@@ -424,19 +434,19 @@ mod tests {
         assert_eq!(
             keep.finished(&Err(anyhow::anyhow!("offline").context("listing runs"))),
             Some(Job::Failed {
-                message: "listing runs: offline".into()
+                message: "Could not get pull request #621. Try again.".into()
             })
         );
         assert_eq!(
             tried(621, false).finished(&Err(RestartsTray::Carries(621).into())),
             Some(Job::Failed {
-                message: RestartsTray::Carries(621).to_string()
+                message: "Could not get pull request #621. Try again.".into()
             })
         );
         assert_eq!(
             Run::Off.finished(&Err(anyhow::anyhow!("no record"))),
             Some(Job::Failed {
-                message: "no record".into()
+                message: "Could not put the installed version back. Try again.".into()
             })
         );
     }

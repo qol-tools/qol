@@ -2,6 +2,7 @@ pub mod commit;
 mod devices;
 mod display_layout;
 mod entry_form;
+pub mod failure;
 mod form_nav;
 mod navigation;
 pub mod number_slider;
@@ -11,6 +12,7 @@ mod persistence;
 mod query_events;
 mod rows;
 mod scroll_memory;
+mod section_pointer;
 mod stream;
 mod view;
 
@@ -21,9 +23,7 @@ pub use components::{
     settings_rows, settings_tag, SettingsGroupHeader, SettingsRow, SettingsValueTone,
     SETTINGS_LIST_GAP,
 };
-pub use form_nav::{
-    adjacent_visible_row, escape_step, intent, wrapping_visible_row, EscapeStep, Intent,
-};
+pub use form_nav::{escape_step, intent, wrapping_visible_row, EscapeStep, Intent};
 pub use navigation::{
     CustomHints, CustomPanelInvalidator, CustomSettingsBreadcrumbs, SettingsDestination,
 };
@@ -517,11 +517,7 @@ impl SettingsWindowHost {
         let visible = active.surface.is_visible();
         fit_to_page(&mut active.surface, &prepared, cx)?;
         active.surface.handle.update(cx, move |root, window, cx| {
-            let carried = root.inner.update(cx, |view, cx| {
-                view.window_left(cx);
-                view.pause_runtime_poll();
-                view.take_pages()
-            });
+            let carried = root.inner.update(cx, |view, cx| view.hand_over(cx));
             let inner = cx.new(|cx| {
                 SettingsPanelView::new_carrying(
                     prepared.panel,

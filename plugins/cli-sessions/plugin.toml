@@ -4,7 +4,7 @@ uid = "98f8b9fe-2115-4890-a8cc-89b6d4483d75"
 name = "CLI Sessions"
 icon = "cli-sessions"
 description = "Watch all your running CLI sessions in one panel"
-version = "0.206.0"
+version = "0.214.1"
 author = "KMRH47"
 platforms = ["linux", "macos", "windows"]
 
@@ -19,28 +19,44 @@ title_bar = "os"
 command = "qol-cli-sessions"
 
 [action.open]
-label = "Open Overview"
+label = "Open session overview"
+verb = "open"
+thing = "session overview"
+picture = "sessions:list"
 args = ["open"]
 
 [action.next]
-label = "Jump to Next Alert"
+label = "Jump to next alert"
+verb = "jump-to"
+thing = "next alert"
+picture = "sessions:next"
 args = ["next"]
 
 [action.snapshot]
-label = "Snapshot All Sessions"
+label = "Snapshot all sessions"
+verb = "snapshot"
+thing = "all sessions"
+picture = "sessions:snapshot"
 args = ["snapshot"]
 
 [action.switchboard]
-label = "Switchboard"
+label = "Open switchboard"
+verb = "open"
+thing = "switchboard"
+picture = "sessions:switchboard"
 args = ["switchboard"]
 
 [action.focus]
-label = "Focus Session"
+label = "Focus session"
+verb = "focus"
+thing = "session"
 args = ["focus"]
 hotkey = false
 
 [action.reopen]
-label = "Reopen Parked Session"
+label = "Reopen parked session"
+verb = "reopen"
+thing = "parked session"
 args = ["reopen"]
 hotkey = false
 
@@ -68,24 +84,6 @@ items = []
 id = "open"
 name = "CLI Sessions"
 action = "open"
-export_to_launcher = true
-
-[[shortcuts]]
-id = "next"
-name = "CLI Sessions: Next Alert"
-action = "next"
-export_to_launcher = true
-
-[[shortcuts]]
-id = "snapshot"
-name = "CLI Sessions: Snapshot All"
-action = "snapshot"
-export_to_launcher = true
-
-[[shortcuts]]
-id = "switchboard"
-name = "Switchboard"
-action = "switchboard"
 export_to_launcher = true
 
 [[dependencies.binaries]]

@@ -247,6 +247,44 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn a_candidate_still_open_for_writing_starts_once_it_is_released() {
+        use std::os::unix::fs::PermissionsExt;
+        for (held_for, starts) in [(Some(Duration::from_millis(150)), true), (None, false)] {
+            let root = tempfile::tempdir().unwrap();
+            let candidate = root.path().join("candidate");
+            let mut writer = std::fs::File::create(&candidate).unwrap();
+            writer.write_all(b"#!/bin/sh\nexit 0\n").unwrap();
+            writer
+                .set_permissions(std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+            let (finished, probe_finished) = std::sync::mpsc::channel::<()>();
+            let holder = std::thread::spawn(move || {
+                let _ = match held_for {
+                    Some(held_for) => probe_finished.recv_timeout(held_for).ok(),
+                    None => probe_finished.recv().ok(),
+                };
+                drop(writer);
+            });
+
+            let result = run_eager_candidate(Command::new(&candidate), Duration::from_secs(5), 64);
+
+            drop(finished);
+            holder.join().unwrap();
+            match result {
+                Ok(BoundedCommandOutput::Completed(output)) => {
+                    assert!(starts && output.status.success(), "{held_for:?}")
+                }
+                Ok(BoundedCommandOutput::TimedOut { .. }) => panic!("timed out: {held_for:?}"),
+                Err(error) => {
+                    assert!(!starts, "{held_for:?}: {error}");
+                    assert_eq!(error.kind(), io::ErrorKind::ExecutableFileBusy);
+                }
+            }
+        }
+    }
+
+    #[test]
     #[cfg(any(unix, windows))]
     fn owned_runner_preserves_successful_output() {
         let output = run_owned_with_output_timeout(

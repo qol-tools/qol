@@ -1,6 +1,6 @@
 [package]
 name = "qol-update-manager"
-version = "0.44.0"
+version = "0.50.0"
 edition = "2021"
 
 [dependencies]
@@ -17,6 +17,7 @@ qol-headless.workspace = true
 qol-host-fixes.workspace = true
 qol-plugin-daemon.workspace = true
 qol-process.workspace = true
+qol-runtime.workspace = true
 qol-sync.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -11,6 +11,7 @@ use qol_platform::native::input::key_held;
 use qol_platform::native::security::process_elevated;
 use qol_runtime::hook_liveness::SeenInput;
 use qol_runtime::keyremap_marker::KeyRemapMarker;
+use qol_runtime::{could_not, CouldNot};
 use qol_sync::RwLock;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -37,7 +38,9 @@ mod recorder;
 pub(crate) const KEEP_REGISTERED_ONE_SHOTS: bool = true;
 
 /// Shown when shortcut recording could not start.
-pub(crate) const RECORDING_UNAVAILABLE: &str = "Shortcut recording could not start. Try again.";
+pub(crate) fn recording_unavailable() -> CouldNot {
+    could_not("record the key")
+}
 
 const MENU_MASK_KEY: VIRTUAL_KEY = 0xE8;
 const LIVENESS_INTERVAL_MS: u32 = 10_000;

@@ -1,9 +1,12 @@
+use super::action_name::{action_name, DeclaredVerb};
 pub use qol_conventions::plugin_id::{PluginId, PluginUid};
 pub use qol_platform::Permission;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
 
 pub type ActionCatalog = indexmap::IndexMap<String, ActionDeclaration>;
+
+const OPEN_ACTION: &str = "open";
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -67,6 +70,7 @@ pub struct DeclaredAction {
     pub kind: ActionType,
     pub picture: Option<String>,
     pub hotkey: bool,
+    pub switch: Option<SwitchDeclaration>,
 }
 
 impl PluginManifest {
@@ -76,6 +80,19 @@ impl PluginManifest {
         }
 
         self.legacy_menu_executable_actions()
+    }
+
+    pub fn plugin_actions(&self) -> Vec<DeclaredAction> {
+        let flipped_by_tray = |action: &DeclaredAction| {
+            action
+                .switch
+                .as_ref()
+                .is_some_and(|switch| switch.state().is_some())
+        };
+        self.executable_actions()
+            .into_iter()
+            .filter(|action| !flipped_by_tray(action))
+            .collect()
     }
 
     pub fn executable_action_ids(&self) -> BTreeSet<String> {
@@ -90,6 +107,25 @@ impl PluginManifest {
             .into_iter()
             .filter(|action| action.hotkey)
             .map(|action| action.id)
+            .collect()
+    }
+
+    pub fn launcher_actions(&self) -> Vec<DeclaredAction> {
+        let only_while_held = |id: &str| {
+            self.actions
+                .get(id)
+                .is_some_and(|declared| declared.while_held)
+        };
+        let has_own_entry = |id: &str| {
+            let exported = self.shortcuts.iter().any(|shortcut| {
+                shortcut.enabled && shortcut.export_to_launcher && shortcut.action == id
+            });
+            exported || (self.launcher.is_some() && id == OPEN_ACTION)
+        };
+        self.executable_actions()
+            .into_iter()
+            .filter(|action| action.kind == ActionType::Run && action.hotkey)
+            .filter(|action| !only_while_held(&action.id) && !has_own_entry(&action.id))
             .collect()
     }
 
@@ -108,15 +144,23 @@ impl PluginManifest {
     }
 
     fn catalog_executable_actions(&self) -> Vec<DeclaredAction> {
+        let toggle_picture = |side: &str| {
+            self.actions.values().find_map(|toggle| {
+                let switch = toggle.switch.as_ref()?;
+                let flips = switch.on == side || switch.off == side;
+                flips.then(|| toggle.picture.clone())?
+            })
+        };
         self.actions
             .iter()
             .filter(|(_, action)| action.kind.is_executable())
             .map(|(id, action)| DeclaredAction {
                 id: id.clone(),
-                label: action.label.clone(),
+                label: action_name(&self.actions, id).unwrap_or_else(|| action.label.clone()),
                 kind: action.kind,
-                picture: action.picture.clone(),
+                picture: action.picture.clone().or_else(|| toggle_picture(id)),
                 hotkey: action.hotkey,
+                switch: action.switch.clone(),
             })
             .collect()
     }
@@ -177,10 +221,16 @@ pub struct RuntimeConfig {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ActionDeclaration {
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verb: Option<DeclaredVerb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thing: Option<String>,
     #[serde(default = "default_action_kind")]
     pub kind: ActionType,
     #[serde(default)]
     pub continuous: bool,
+    #[serde(default)]
+    pub while_held: bool,
     #[serde(default)]
     pub args: Option<Vec<String>>,
     #[serde(default)]
@@ -192,7 +242,34 @@ pub struct ActionDeclaration {
     #[serde(default = "default_true")]
     pub hotkey: bool,
     #[serde(default)]
+    pub switch: Option<SwitchDeclaration>,
+    #[serde(default)]
     pub peer: Option<qol_config::contract::PeerExposure>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SwitchDeclaration {
+    pub on: String,
+    pub off: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
+impl SwitchDeclaration {
+    pub fn state(&self) -> Option<(&str, &str)> {
+        self.query.as_deref().zip(self.value.as_deref())
+    }
+
+    pub fn other_side(&self, answer: &serde_json::Value) -> Option<&str> {
+        let (_, value) = self.state()?;
+        let on = value
+            .split('.')
+            .try_fold(answer, |answer, key| answer.get(key))?
+            .as_bool()?;
+        Some(if on { &self.off } else { &self.on })
+    }
 }
 
 fn default_action_kind() -> ActionType {
@@ -224,7 +301,7 @@ fn default_true() -> bool {
 }
 
 fn default_shortcut_action() -> String {
-    "open".to_string()
+    OPEN_ACTION.to_string()
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -389,6 +466,7 @@ fn collect_legacy_menu_executable_actions(items: &[MenuItem], actions: &mut Vec<
                 kind: *action,
                 picture: None,
                 hotkey: true,
+                switch: None,
             }),
             MenuItem::Submenu { items, .. } => {
                 collect_legacy_menu_executable_actions(items, actions);

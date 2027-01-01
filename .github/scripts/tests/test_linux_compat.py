@@ -11,6 +11,11 @@ import linux_compat as lc
 
 
 class LinuxCompatibilityTests(unittest.TestCase):
+    def setUp(self):
+        preset = patch.dict("os.environ", {"CARGO_TARGET_DIR": ""})
+        preset.start()
+        self.addCleanup(preset.stop)
+
     def test_glibc_versions_are_ordered_numerically_and_unknown_abis_fail_closed(self):
         for text, expected in [
             ("", (0, 0, 0)),

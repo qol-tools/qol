@@ -15,7 +15,7 @@ pub(crate) fn socket_path() -> PathBuf {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CoreTool {
+pub enum CoreTool {
     AddHotkey,
     AddShortcut,
     Hotkeys,
@@ -89,15 +89,11 @@ pub fn request(plugin_id: &str) -> anyhow::Result<bool> {
     platform::request(plugin_id)
 }
 
-pub(crate) fn request_core_tool(tool: CoreTool) -> anyhow::Result<bool> {
+pub fn request_core_tool(tool: CoreTool) -> anyhow::Result<bool> {
     if crate::headless_mode::active() {
         return Err(anyhow::anyhow!(HEADLESS_REFUSAL));
     }
     platform::request(tool.wire_id())
-}
-
-pub fn open_updates() -> anyhow::Result<bool> {
-    request_core_tool(CoreTool::Updates)
 }
 
 pub fn stop() {

@@ -4,7 +4,7 @@ use qol_terminal_sessions::parking::{launched_with_parking, ParkingStore};
 use qol_terminal_sessions::TerminalSessionService;
 
 use crate::park::store::ParkStore;
-use crate::park::{calling_session, target, Target};
+use crate::park::{target, Target};
 
 pub const USAGE: &str = "qol-cli-sessions parking [toggle|on|off|status] [--id CONVERSATION_ID]";
 
@@ -82,7 +82,8 @@ fn apply(parking: &ParkingStore, id: &str, launch_default: bool, change: Change)
 
 fn calling_conversation() -> Result<String> {
     let terminals = TerminalSessionService::system();
-    let binding = calling_session(&terminals)
+    let binding = terminals
+        .current_binding()
         .context("parking must run inside the harness terminal it changes, or name it with --id")?;
     let Target::Live(facts) = target(&terminals, &binding) else {
         bail!("`{}` is no longer present", binding.token());

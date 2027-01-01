@@ -98,8 +98,8 @@ pub fn expired(copied_at_ms: u64, now_ms: u64, ttl: Duration) -> bool {
 }
 
 pub fn countdown(remaining: Duration) -> String {
-    let seconds = remaining.as_millis().div_ceil(1000);
-    format!("clears in {seconds} s")
+    let seconds = remaining.as_millis().div_ceil(1000) as u64;
+    format!("clears in {}", qol_config::text::format_duration(seconds))
 }
 
 #[cfg(test)]

@@ -1,19 +1,23 @@
+use std::sync::LazyLock;
+
 use crate::key::Key;
+use crate::keymap::{Binding, Command, Hint, Keymap};
+use crate::settings_panel::CustomHints;
 use crate::text::TextStyled;
+use crate::word::Word;
 use gpui::prelude::*;
 use gpui::{
-    div, img, px, rgb, rgba, AnyElement, App, ClickEvent, CursorStyle, Div, ElementId, RenderOnce,
+    div, img, px, rgb, rgba, AnyElement, App, ClickEvent, Div, ElementId, Keystroke, RenderOnce,
     SharedString, Window,
 };
 use qol_theme::TextStyle;
 
-use qol_config::contract::is_picture_spec;
+use qol_config::contract::{is_picture_spec, numbered_picture};
 
 use crate::kit::kit;
 use crate::kit::Kit;
 use crate::pictures::{self, PictureContext};
 
-use super::hint_bar::SettingsHint;
 use super::{settings_tile_spinner, RowGround};
 
 pub const TILE_HEIGHT: f32 = 116.0;
@@ -71,59 +75,190 @@ pub fn tile_grid_gap(per_row: usize) -> f32 {
     }
 }
 
+const LETTERS: &str = "letters:";
+
+pub(in crate::settings_panel) fn is_lettered(spec: &str) -> bool {
+    spec.starts_with(LETTERS)
+}
+
+pub fn tile_art(name: &str) -> String {
+    match tile_arts(&[name], &[]).pop() {
+        Some(TileArt::Picture(spec)) => spec,
+        _ => format!("{LETTERS}?"),
+    }
+}
+
 pub fn tile_arts(names: &[&str], pictures: &[Option<&str>]) -> Vec<TileArt> {
     let letters = pictures::letters_for(names);
+    let picture_at = |index: usize| {
+        pictures
+            .get(index)
+            .copied()
+            .flatten()
+            .filter(|picture| is_picture_spec(picture))
+    };
     (0..names.len())
         .map(|index| {
-            let picture = pictures
-                .get(index)
-                .copied()
-                .flatten()
-                .filter(|picture| is_picture_spec(picture));
-            if let Some(picture) = picture {
-                return TileArt::Picture(picture.to_string());
+            if let Some(picture) = picture_at(index) {
+                let place = (0..=index)
+                    .filter(|earlier| picture_at(*earlier) == Some(picture))
+                    .count();
+                let numbered = numbered_picture(place, picture);
+                return TileArt::Picture(numbered.unwrap_or_else(|| picture.to_string()));
             }
             let spec = format!(
-                "letters:{}",
+                "{LETTERS}{}",
                 letters.get(index).map(String::as_str).unwrap_or_default()
             );
             if is_picture_spec(&spec) {
                 TileArt::Picture(spec)
             } else {
-                TileArt::Picture("letters:?".to_string())
+                TileArt::Picture(format!("{LETTERS}?"))
             }
         })
         .collect()
 }
 
-pub fn choose_step(highlighted: usize, count: usize, per_row: usize, key: &str) -> Option<usize> {
-    if count == 0 || per_row == 0 {
-        return None;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChooseCommand {
+    Choose,
+    Left,
+    Right,
+    Up,
+    Down,
+    Back,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChooseKey {
+    Choose,
+    Moved(usize),
+    Back,
+    Held,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ChooseMoment {
+    pub highlighted: usize,
+    pub count: usize,
+    pub enter: Option<Word>,
+}
+
+impl ChooseMoment {
+    fn per_row(&self) -> usize {
+        tile_layout(self.count).per_row
     }
-    match key {
-        "left" => highlighted.checked_sub(1),
-        "right" => (highlighted + 1 < count).then_some(highlighted + 1),
-        "up" => highlighted.checked_sub(per_row),
-        "down" => {
-            if highlighted + per_row < count {
-                Some(highlighted + per_row)
-            } else {
-                let last = count - 1;
-                (last / per_row > highlighted / per_row).then_some(last)
-            }
+
+    pub fn on_key(&self, keystroke: &Keystroke) -> ChooseKey {
+        let next = match KEYS.action(keystroke, self) {
+            Some(ChooseCommand::Choose) => return ChooseKey::Choose,
+            Some(ChooseCommand::Back) => return ChooseKey::Back,
+            Some(ChooseCommand::Left) => self.highlighted.checked_sub(1),
+            Some(ChooseCommand::Right) => Some(self.highlighted + 1),
+            Some(ChooseCommand::Up) => self.highlighted.checked_sub(self.per_row()),
+            Some(ChooseCommand::Down) => Some(self.row_below()),
+            None => None,
+        };
+        next.filter(|next| *next < self.count && *next != self.highlighted)
+            .map_or(ChooseKey::Held, ChooseKey::Moved)
+    }
+
+    fn row_below(&self) -> usize {
+        let per_row = self.per_row();
+        let last = self.count - 1;
+        if self.highlighted + per_row <= last {
+            return self.highlighted + per_row;
         }
-        _ => None,
+        if last / per_row > self.highlighted / per_row {
+            return last;
+        }
+        self.highlighted
+    }
+
+    pub fn hints(&self) -> CustomHints {
+        KEYS.settings_hints(self)
     }
 }
 
-pub fn choose_hints(count: usize) -> Vec<SettingsHint> {
-    let movement = if count > tile_layout(count).per_row {
-        SettingsHint::new(Key::ARROWS, "move")
-    } else {
-        SettingsHint::new(Key::LEFT_RIGHT, "move")
-    };
-    vec![SettingsHint::new(Key::ENTER, "choose"), movement]
+impl Command<ChooseMoment> for ChooseCommand {
+    fn enabled(self, now: &ChooseMoment) -> bool {
+        match self {
+            Self::Choose => now.enter.is_some(),
+            Self::Left | Self::Right => now.count > 1,
+            Self::Up | Self::Down => in_rows(now),
+            Self::Back => true,
+        }
+    }
 }
+
+fn in_rows(now: &ChooseMoment) -> bool {
+    now.count > now.per_row()
+}
+
+static KEYS: LazyLock<Keymap<ChooseCommand, ChooseMoment>> =
+    LazyLock::new(|| Keymap::fixed(CHOOSE_KEYS));
+
+const CHOOSE_KEYS: &[Binding<ChooseCommand, ChooseMoment>] = &[
+    Binding {
+        id: "choose",
+        action: Some(ChooseCommand::Choose),
+        keys: &["Enter", "Space"],
+        shown: None,
+        hint: Some(Hint::asks(
+            |now: &ChooseMoment| now.enter.map(Into::into),
+            2,
+        )),
+        when: |_| true,
+    },
+    Binding {
+        id: "next",
+        action: Some(ChooseCommand::Right),
+        keys: &["Right"],
+        shown: Some(Key::LEFT_RIGHT),
+        hint: Some(Hint::new(Word::MOVE, 1)),
+        when: |now| !in_rows(now),
+    },
+    Binding {
+        id: "next_in_rows",
+        action: Some(ChooseCommand::Right),
+        keys: &["Right"],
+        shown: Some(Key::ARROWS),
+        hint: Some(Hint::new(Word::MOVE, 1)),
+        when: in_rows,
+    },
+    Binding {
+        id: "previous",
+        action: Some(ChooseCommand::Left),
+        keys: &["Left"],
+        shown: None,
+        hint: None,
+        when: |_| true,
+    },
+    Binding {
+        id: "up",
+        action: Some(ChooseCommand::Up),
+        keys: &["Up"],
+        shown: None,
+        hint: None,
+        when: |_| true,
+    },
+    Binding {
+        id: "down",
+        action: Some(ChooseCommand::Down),
+        keys: &["Down"],
+        shown: None,
+        hint: None,
+        when: |_| true,
+    },
+    Binding {
+        id: "back",
+        action: Some(ChooseCommand::Back),
+        keys: &["Escape"],
+        shown: None,
+        hint: Some(Hint::pinned(Word::BACK)),
+        when: |_| true,
+    },
+];
 
 pub fn settings_tile_rows(per_row: usize, tiles: Vec<AnyElement>) -> Vec<Div> {
     let mut rows = Vec::new();
@@ -365,8 +500,8 @@ impl RenderOnce for SettingsTile {
 
         let mut tile = tile.child(art_box).child(words).children(tick);
         if let Some(on_click) = on_click {
-            tile = tile
-                .cursor(CursorStyle::PointingHand)
+            tile = kit
+                .pointable(tile)
                 .on_click(move |event, window, cx| on_click(event, window, cx));
         }
         tile
@@ -376,9 +511,11 @@ impl RenderOnce for SettingsTile {
 #[cfg(test)]
 mod tests {
     use super::{
-        choose_hints, choose_step, tile_arts, tile_grid_gap, tile_layout, TileArt, TileLayout,
+        tile_arts, tile_grid_gap, tile_layout, ChooseKey, ChooseMoment, TileArt, TileLayout,
     };
     use crate::key::Key;
+    use crate::word::Word;
+    use gpui::Keystroke;
     use qol_theme::TextStyle;
 
     #[test]
@@ -476,61 +613,101 @@ mod tests {
     }
 
     #[test]
-    fn choose_step_stops_at_every_edge() {
+    fn a_repeated_picture_is_numbered_so_no_two_tiles_look_the_same() {
+        let names = ["Desk", "Hall", "Lamp", "Porch"];
+        let light = Some("light:one");
+        let arts = tile_arts(&names, &[light, Some("gear"), light, light]);
+        let expected = [
+            "light:one",
+            "gear",
+            "numbered:2:light:one",
+            "numbered:3:light:one",
+        ];
+        assert_eq!(
+            arts,
+            expected.map(|spec| TileArt::Picture(spec.to_string()))
+        );
+    }
+
+    fn tiles(highlighted: usize, count: usize) -> ChooseMoment {
+        ChooseMoment {
+            highlighted,
+            count,
+            enter: Some(Word::CHOOSE),
+        }
+    }
+
+    fn press(now: &ChooseMoment, key: &str) -> ChooseKey {
+        now.on_key(&Keystroke::parse(key).expect("a readable key"))
+    }
+
+    #[test]
+    fn choosing_steps_stop_at_every_edge() {
+        assert_eq!(tile_layout(7).per_row, 4);
         let cases = [
             (0usize, "left", None),
             (0, "right", Some(1)),
             (0, "up", None),
-            (0, "down", Some(3)),
+            (0, "down", Some(4)),
             (1, "left", Some(0)),
             (1, "right", Some(2)),
             (1, "up", None),
-            (1, "down", Some(4)),
+            (1, "down", Some(5)),
             (2, "left", Some(1)),
             (2, "right", Some(3)),
             (2, "up", None),
-            (2, "down", Some(5)),
+            (2, "down", Some(6)),
             (3, "left", Some(2)),
             (3, "right", Some(4)),
-            (3, "up", Some(0)),
+            (3, "up", None),
             (3, "down", Some(6)),
             (4, "left", Some(3)),
             (4, "right", Some(5)),
-            (4, "up", Some(1)),
-            (4, "down", Some(6)),
+            (4, "up", Some(0)),
+            (4, "down", None),
             (5, "left", Some(4)),
             (5, "right", Some(6)),
-            (5, "up", Some(2)),
-            (5, "down", Some(6)),
+            (5, "up", Some(1)),
+            (5, "down", None),
             (6, "left", Some(5)),
             (6, "right", None),
-            (6, "up", Some(3)),
+            (6, "up", Some(2)),
             (6, "down", None),
         ];
         for (highlighted, key, expected) in cases {
             assert_eq!(
-                choose_step(highlighted, 7, 3, key),
-                expected,
+                press(&tiles(highlighted, 7), key),
+                expected.map_or(ChooseKey::Held, ChooseKey::Moved),
                 "tile {highlighted} on {key}"
             );
         }
-        assert_eq!(choose_step(0, 7, 3, "escape"), None);
+        assert_eq!(press(&tiles(0, 7), "escape"), ChooseKey::Back);
+        assert_eq!(press(&tiles(0, 7), "enter"), ChooseKey::Choose);
     }
 
     #[test]
-    fn choose_hints_follow_the_tile_grid() {
-        let three = choose_hints(3);
-        assert_eq!(three.len(), 2);
-        assert_eq!(three[0].key, Some(Key::ENTER));
-        assert_eq!(three[0].label, "choose");
-        assert_eq!(three[1].key, Some(Key::LEFT_RIGHT));
-        assert_eq!(three[1].label, "move");
+    fn the_hints_follow_the_tile_grid() {
+        for (count, key) in [(3, Key::LEFT_RIGHT), (10, Key::ARROWS)] {
+            let hints = tiles(0, count).hints();
+            assert_eq!(hints.left.len(), 2);
+            assert_eq!(hints.left[0].key, Some(Key::ENTER));
+            assert_eq!(hints.left[0].label, "choose");
+            assert_eq!(hints.left[1].key, Some(key));
+            assert_eq!(hints.left[1].label, "move");
+            assert_eq!(hints.right[0].key, Some(Key::ESC));
+        }
+    }
 
-        let ten = choose_hints(10);
-        assert_eq!(ten.len(), 2);
-        assert_eq!(ten[0].key, Some(Key::ENTER));
-        assert_eq!(ten[0].label, "choose");
-        assert_eq!(ten[1].key, Some(Key::ARROWS));
-        assert_eq!(ten[1].label, "move");
+    #[test]
+    fn a_lone_or_waiting_tile_offers_nothing_it_cannot_do() {
+        let lone = tiles(0, 1).hints();
+        assert_eq!(lone.left.len(), 1);
+        assert_eq!(press(&tiles(0, 1), "right"), ChooseKey::Held);
+        let waiting = ChooseMoment {
+            enter: None,
+            ..tiles(0, 3)
+        };
+        assert_eq!(waiting.hints().left.len(), 1);
+        assert_eq!(press(&waiting, "enter"), ChooseKey::Held);
     }
 }

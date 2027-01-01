@@ -83,8 +83,11 @@ A setting this computer cannot change reads unavailable, and its row says why in
 
 ## Hotkeys
 
-- Toggle Touchpad turns the touchpad off when it is on, and on when it is off.
-- Turn Touchpad On and Turn Touchpad Off set it either way.
+- Toggle touchpad turns the touchpad off when it is on, and on when it is off.
+- Turn touchpad on and Turn touchpad off set it either way.
+- On Linux with X11, Toggle cursor per mouse gives each mouse its own cursor, or puts all mice back on one.
+- Toggle typing at added cursor clicks sets whether a click with an added cursor also moves your typing there.
+- Both have a Turn on and a Turn off action that set them either way.
 
 ## License
 

@@ -31,10 +31,10 @@ Sound works from a terminal on its own. qol-tray is one way to use it, not a req
 
 ## Hotkeys
 
-- Next Sound Output switches to the next connected output and remembers it.
-- Volume Up raises the volume of the output everything plays on by 5 percent.
-- Volume Down lowers the volume of the output everything plays on by 5 percent.
-- Mute Output, Unmute Output, Mute Microphone and Unmute Microphone silence or restore one side.
+- Next sound output switches to the next connected output and remembers it.
+- Volume up raises the volume of the output everything plays on by 5 percent.
+- Volume down lowers the volume of the output everything plays on by 5 percent.
+- Mute output, Unmute output, Mute microphone and Unmute microphone silence or restore one side.
 
 ## License
 

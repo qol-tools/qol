@@ -13,6 +13,7 @@ pub(super) fn dispatch(
             if let Some(network) = &active.network {
                 let _ = network.open_to_nearby();
             }
+            finish_own_links(active)?;
             list(active)
         }
         NearbyRequest::Link {
@@ -58,6 +59,35 @@ pub(super) fn dispatch(
     }
 }
 
+fn finish_own_links(active: &ActiveAuthority) -> Result<(), Error> {
+    let Some(network) = &active.network else {
+        return Ok(());
+    };
+    for (peer, _, link) in network.nearby_links()? {
+        if !matches!(link.state, NearbyState::Confirm {}) || answers(active, peer)? {
+            continue;
+        }
+        let revision = active.authority.projection()?.revision;
+        let result = network.confirm_nearby(&active.authority, revision, peer);
+        qol_runtime::probe!(
+            "TRAY_PEERS",
+            "event=nearby_link_sent peer={} error={:?}",
+            peer,
+            result.err()
+        );
+    }
+    Ok(())
+}
+
+fn answers(active: &ActiveAuthority, peer: PeerId) -> Result<bool, Error> {
+    Ok(active
+        .authority
+        .inbound_nearby()?
+        .iter()
+        .any(|request| request.peer_id == peer)
+        && !joins(active, peer)?)
+}
+
 fn inbound(active: &ActiveAuthority, peer: PeerId) -> Result<bool, Error> {
     Ok(active
         .authority
@@ -97,17 +127,19 @@ fn list(active: &ActiveAuthority) -> Result<Response, Error> {
             upsert(&mut devices, peer, name, Some(link));
         }
     }
+    let mut asking = Vec::new();
     for request in active.authority.inbound_nearby()? {
         if !request.redeemed || joins(active, request.peer_id)? {
             continue;
         }
+        asking.push(request.peer_id);
         let link = NearbyLink {
             code: Some(request.code),
             state: NearbyState::Confirm {},
         };
         upsert(&mut devices, request.peer_id, request.name, Some(link));
     }
-    devices.retain(|device| !linked.contains(&device.peer_id));
+    devices.retain(|device| asking.contains(&device.peer_id) || !linked.contains(&device.peer_id));
     devices.sort_by(|left, right| {
         (left.name.to_lowercase(), left.peer_id.to_string())
             .cmp(&(right.name.to_lowercase(), right.peer_id.to_string()))

@@ -653,7 +653,7 @@ mod tests {
         let manifest =
             PluginManifest::load_and_validate("plugin.toml").expect("plugin.toml invalid");
 
-        for action in manifest.executable_actions() {
+        for action in manifest.plugin_actions() {
             let args = manifest
                 .catalog_runtime_args(&action.id)
                 .expect("executable action must have runtime args");

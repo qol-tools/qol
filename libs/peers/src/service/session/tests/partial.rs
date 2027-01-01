@@ -7,9 +7,7 @@ use tokio::{
 
 use crate::service::framing::{read_idle_json, write_json, FrameLimit};
 
-use super::{
-    frame, heartbeat, rename, Fixture, Message, NormalSession, SessionError, SessionOutcome,
-};
+use super::{frame, heartbeat, open, rename, Fixture, Message, SessionError, SessionOutcome};
 
 #[tokio::test(start_paused = true)]
 async fn partial_prefix_and_payload_survive_authority_notifications_and_outbound_heartbeat() {
@@ -91,7 +89,7 @@ async fn hello_deadline_includes_quiet_time_and_partial_prefix() {
         let fixture = Fixture::new();
         let (left, mut right) = fixture.connections(4096).await;
         let start = Instant::now();
-        let (result, ()) = tokio::join!(NormalSession::open(left, fixture.left.clone()), async {
+        let (result, ()) = tokio::join!(open(left, fixture.left.clone()), async {
             if let Some(second) = first_byte {
                 sleep(Duration::from_secs(second)).await;
                 right.write_all(&[0]).await.unwrap();

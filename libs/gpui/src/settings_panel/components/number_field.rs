@@ -8,7 +8,7 @@ use crate::deck::with_alpha;
 use crate::kit::Kit;
 use crate::theme::Ground;
 
-use super::{ground_bg, ground_text, settings_selected_text, RowGround};
+use super::{settings_selected_text, RowGround};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::settings_panel) enum SliderFlavor {
@@ -49,8 +49,6 @@ impl NumberCue {
     };
 }
 
-const CARET_WIDTH: f32 = 2.0;
-const CARET_HEIGHT: f32 = 18.0;
 const LEVEL_LOUD_FROM: f32 = 0.7;
 const LEVEL_PEAK_FROM: f32 = 0.9;
 const BOLT: f32 = 18.0;
@@ -110,13 +108,7 @@ fn tone_fill(tone: LevelTone, ground: Ground) -> gpui::Rgba {
     with_alpha(tone, qol_theme::OPACITY_FILL_HELD)
 }
 
-fn level_meter(
-    level: f32,
-    fraction: f32,
-    cue: &NumberCue,
-    ground: Ground,
-    hover: Option<Ground>,
-) -> gpui::AnyElement {
+fn level_meter(level: f32, fraction: f32, cue: &NumberCue, ground: Ground) -> gpui::AnyElement {
     let radius = qol_theme::RADIUS_CONTROL;
     let bands = div()
         .absolute()
@@ -136,11 +128,7 @@ fn level_meter(
                 LevelTone::Loud => band,
                 LevelTone::Peak => band.rounded_r(px(radius)),
             };
-            ground_bg(
-                band,
-                tone_fill(tone, ground),
-                hover.map(|hover| tone_fill(tone, hover)),
-            )
+            band.bg(tone_fill(tone, ground))
         }));
     settling(
         bands,
@@ -162,14 +150,13 @@ fn number_value(
     unit: Option<SharedString>,
     cue: &NumberCue,
     ground: Ground,
-    hover: Option<Ground>,
     kit: Kit,
 ) -> gpui::Div {
     let shown = div().absolute().top_0().right_0().text(TextStyle::Value);
     let shown = if text.selected {
         settings_selected_text(shown, kit)
     } else {
-        ground_text(shown, rgb(ground.ink), hover.map(|hover| rgb(hover.ink)))
+        shown.text_color(rgb(ground.ink))
     };
     let caret = cue.editing && !text.selected;
     let digits = div()
@@ -180,23 +167,22 @@ fn number_value(
         .child(
             div()
                 .relative()
-                .child(ground_text(div().text(TextStyle::Value), rgba(0), None).child(text.widest))
+                .child(
+                    div()
+                        .text(TextStyle::Value)
+                        .text_color(rgba(0))
+                        .child(text.widest),
+                )
                 .child(shown.child(text.shown)),
         )
         .when(caret, |digits| {
-            digits.child(ground_bg(
-                div().flex_none().w(px(CARET_WIDTH)).h(px(CARET_HEIGHT)),
-                rgb(ground.ink),
-                hover.map(|hover| rgb(hover.ink)),
-            ))
+            digits.child(
+                crate::text_edit::caret_bar()
+                    .flex_none()
+                    .bg(rgb(ground.cursor())),
+            )
         });
-    let faint = |style: TextStyle| {
-        ground_text(
-            div().text(style),
-            rgb(ground.faint),
-            hover.map(|hover| rgb(hover.faint)),
-        )
-    };
+    let faint = |style: TextStyle| div().text(style).text_color(rgb(ground.faint));
     let after = match (&cue.limit, unit) {
         (Some(limit), _) => Some(faint(TextStyle::Key).child(limit.clone())),
         (None, Some(unit)) => Some(faint(TextStyle::Detail).child(unit)),
@@ -234,13 +220,8 @@ fn bloom(ink: u32) -> impl IntoElement {
     crate::icon::svg("settings-number-bloom", BLOOM_MARKUP, BLOOM, ink)
 }
 
-fn marker_mark(
-    fraction: f32,
-    cue: &NumberCue,
-    ground: Ground,
-    hover: Option<Ground>,
-) -> gpui::AnyElement {
-    let ink = hover.unwrap_or(ground).ink;
+fn marker_mark(fraction: f32, cue: &NumberCue, ground: Ground) -> gpui::AnyElement {
+    let ink = ground.ink;
     let strength = if cue.glowing { 1.0 } else { 0.0 };
     let seat = SLIDER_HEIGHT - BOLT / 2.0;
     let halo = settling(
@@ -287,7 +268,6 @@ fn scrub_field(
     flavor: SliderFlavor,
     cue: &NumberCue,
     ground: Ground,
-    hover: Option<Ground>,
     kit: Kit,
 ) -> gpui::Div {
     let width = SLIDER_WIDTH;
@@ -298,16 +278,13 @@ fn scrub_field(
     };
     let radius = qol_theme::RADIUS_CONTROL;
     let fill = settling(
-        ground_bg(
-            div()
-                .absolute()
-                .left_0()
-                .top_0()
-                .h_full()
-                .rounded_l(px(radius)),
-            with_alpha(ground.mark, strength),
-            hover.map(|hover| with_alpha(hover.mark, strength)),
-        ),
+        div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .h_full()
+            .rounded_l(px(radius))
+            .bg(with_alpha(ground.mark, strength)),
         "settings-number-fill",
         fraction,
         cue.settle,
@@ -323,38 +300,31 @@ fn scrub_field(
     );
     let meter = match flavor {
         SliderFlavor::Plain => None,
-        SliderFlavor::Level(level) => Some(level_meter(level, fraction, cue, ground, hover)),
+        SliderFlavor::Level(level) => Some(level_meter(level, fraction, cue, ground)),
     };
-    let field = ground_bg(
-        div()
-            .absolute()
-            .inset_0()
-            .rounded(px(qol_theme::RADIUS_CONTROL))
-            .overflow_hidden(),
-        rgba(ground.well.packed()),
-        hover.map(|hover| rgba(hover.well.packed())),
-    )
-    .child(fill)
-    .children(meter)
-    .children(cue.marked.then(|| {
-        settling(
-            ground_bg(
-                div().absolute().w(px(qol_theme::LINE)),
-                rgb(ground.ink),
-                hover.map(|hover| rgb(hover.ink)),
-            ),
-            "settings-number-pin",
-            fraction,
-            cue.settle,
-            |pin, at| {
-                let left = (marker_centre(at) - qol_theme::LINE / 2.0)
-                    .clamp(0.0, SLIDER_WIDTH - qol_theme::LINE);
-                pin.left(px(left))
-                    .top(px(marker_inset(left)))
-                    .bottom(px(BOLT / 2.0))
-            },
-        )
-    }));
+    let field = div()
+        .absolute()
+        .inset_0()
+        .rounded(px(qol_theme::RADIUS_CONTROL))
+        .overflow_hidden()
+        .bg(rgba(ground.well.packed()))
+        .child(fill)
+        .children(meter)
+        .children(cue.marked.then(|| {
+            settling(
+                div().absolute().w(px(qol_theme::LINE)).bg(rgb(ground.ink)),
+                "settings-number-pin",
+                fraction,
+                cue.settle,
+                |pin, at| {
+                    let left = (marker_centre(at) - qol_theme::LINE / 2.0)
+                        .clamp(0.0, SLIDER_WIDTH - qol_theme::LINE);
+                    pin.left(px(left))
+                        .top(px(marker_inset(left)))
+                        .bottom(px(BOLT / 2.0))
+                },
+            )
+        }));
     div()
         .relative()
         .flex_none()
@@ -364,9 +334,7 @@ fn scrub_field(
         .when(cue.editing, |track| {
             kit.ringed(track, ground, qol_theme::RADIUS_CONTROL)
         })
-        .children(
-            (cue.marked || cue.bloom.is_some()).then(|| marker_mark(fraction, cue, ground, hover)),
-        )
+        .children((cue.marked || cue.bloom.is_some()).then(|| marker_mark(fraction, cue, ground)))
         .child(
             div()
                 .absolute()
@@ -389,16 +357,12 @@ pub(in crate::settings_panel) fn number_field(
     kit: Kit,
 ) -> gpui::Div {
     let ground = row.rest(kit);
-    let hover = row.hover(kit);
     if let Some((fraction, flavor)) = track {
         text.widest = text.shown.clone();
-        let value =
-            number_value(text, unit, &cue, ground, hover, kit).gap(px(qol_theme::SPACE_TIGHT));
-        return interact(scrub_field(
-            value, fraction, flavor, &cue, ground, hover, kit,
-        ));
+        let value = number_value(text, unit, &cue, ground, kit).gap(px(qol_theme::SPACE_TIGHT));
+        return interact(scrub_field(value, fraction, flavor, &cue, ground, kit));
     }
-    let value = number_value(text, unit, &cue, ground, hover, kit);
+    let value = number_value(text, unit, &cue, ground, kit);
     let chip = div()
         .flex()
         .flex_row()
@@ -410,11 +374,11 @@ pub(in crate::settings_panel) fn number_field(
         .when(cue.editing, |chip| {
             kit.ringed(chip, ground, qol_theme::RADIUS_CONTROL)
         });
-    div().flex().flex_row().items_center().child(ground_bg(
-        chip,
-        rgba(ground.well.packed()),
-        hover.map(|hover| rgba(hover.well.packed())),
-    ))
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .child(chip.bg(rgba(ground.well.packed())))
 }
 
 #[cfg(test)]

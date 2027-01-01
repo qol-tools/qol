@@ -1,6 +1,7 @@
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
+use qol_config::text::format_age;
 use qol_headless::{
     Command, CommandContext, DoctorCheck, DoctorCheckResult, HeadlessApp, PlainTextOutput,
 };
@@ -198,10 +199,10 @@ fn list_text(search: &str) -> Result<PlainTextOutput> {
 fn list_line(clip: &Clip, now: u64) -> String {
     let pinned = if clip.pinned { "  pinned" } else { "" };
     format!(
-        "{}  {:<7}  {:>6}  {}{pinned}",
+        "{}  {:<7}  {:>9}  {}{pinned}",
         clip.id,
         clip.kind.id(),
-        rows::age(now.saturating_sub(clip.copied_at_ms)),
+        format_age(now.saturating_sub(clip.copied_at_ms) / 1000),
         rows::title(clip)
     )
 }

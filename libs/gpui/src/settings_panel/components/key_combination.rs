@@ -6,7 +6,7 @@ use qol_theme::TextStyle;
 use crate::kit::kit;
 use crate::kit::Kit;
 
-use super::{ground_bg, ground_text, RowGround};
+use super::RowGround;
 
 const KEY_CAP_HEIGHT: f32 = qol_theme::HEIGHT_INLINE - 2.0 * qol_theme::SPACE_STACK;
 const PLUS_ARM: f32 = 7.0;
@@ -62,17 +62,9 @@ impl SettingsKeyCombination {
 impl RenderOnce for SettingsKeyCombination {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let ground = self.row.rest(self.kit);
-        let hover = self.row.hover(self.kit);
         let editing = self.focused || self.recording;
         let well = rgba(ground.well.packed());
-        let well_hover = hover.map(|hover| rgba(hover.well.packed()));
-        let plus_bar = |bar: gpui::Div| {
-            ground_bg(
-                bar.absolute(),
-                rgb(ground.faint),
-                hover.map(|hover| rgb(hover.faint)),
-            )
-        };
+        let plus_bar = |bar: gpui::Div| bar.absolute().bg(rgb(ground.faint));
         let plus = || {
             let middle = ((PLUS_ARM - qol_theme::LINE) / 2.0).floor();
             div()
@@ -105,19 +97,10 @@ impl RenderOnce for SettingsKeyCombination {
             })
             .text(TextStyle::Key);
         let Some(caps) = key_caps(&self.text).filter(|_| !self.recording) else {
-            return ground_bg(
-                combo.px(px(qol_theme::SPACE_INSET + qol_theme::SPACE_STACK)),
-                well,
-                well_hover,
-            )
-            .child(
-                ground_text(
-                    div(),
-                    rgb(ground.faint),
-                    hover.map(|hover| rgb(hover.faint)),
-                )
-                .child(self.text.clone()),
-            );
+            return combo
+                .px(px(qol_theme::SPACE_INSET + qol_theme::SPACE_STACK))
+                .bg(well)
+                .child(div().text_color(rgb(ground.faint)).child(self.text.clone()));
         };
         let mut keys = Vec::new();
         for (index, cap) in caps.into_iter().enumerate() {
@@ -135,8 +118,9 @@ impl RenderOnce for SettingsKeyCombination {
                 .rounded(px(qol_theme::RADIUS_KEYCAP))
                 .shadow(crate::kit::key_cast());
             keys.push(
-                ground_bg(key, well, well_hover).child(
-                    ground_text(div(), rgb(ground.ink), hover.map(|hover| rgb(hover.ink)))
+                key.bg(well).child(
+                    div()
+                        .text_color(rgb(ground.ink))
                         .child(SharedString::from(cap.to_owned())),
                 ),
             );

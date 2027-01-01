@@ -2829,15 +2829,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fsevent-sys"
-version = "4.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76ee7a02da4d231650c7cea31349b889be2f45ddb3ef3032d2ec8185f6313fd2"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "funty"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5098,20 +5089,21 @@ dependencies = [
 
 [[package]]
 name = "notify"
-version = "8.2.0"
+version = "8.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d3d07927151ff8575b7087f245456e549fea62edf0ec4e565a5ee50c8402bc3"
+checksum = "c41a04a5f59df9322cc657286dd2d79f90816119b22c5f847607c850110205ab"
 dependencies = [
  "bitflags 2.13.0",
- "fsevent-sys",
  "inotify",
  "kqueue",
  "libc",
  "log",
  "mio",
  "notify-types",
+ "objc2-core-foundation",
+ "objc2-core-services",
  "walkdir",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5394,6 +5386,16 @@ checksum = "e5d563b38d2b97209f8e861173de434bd0214cf020e3423a52624cd1d989f006"
 dependencies = [
  "objc2",
  "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-core-services"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "583300ad934cba24ff5292aee751ecc070f7ca6b39a574cc21b7b5e588e06a0b"
+dependencies = [
+ "libc",
+ "objc2-core-foundation",
 ]
 
 [[package]]
@@ -6309,6 +6311,7 @@ dependencies = [
  "qol-apps",
  "qol-artifact",
  "qol-build-identity",
+ "qol-clipboard-owner",
  "qol-config",
  "qol-conventions",
  "qol-dev-build",
@@ -6380,7 +6383,7 @@ dependencies = [
 
 [[package]]
 name = "qol-alt-tab"
-version = "0.149.0"
+version = "0.155.1"
 dependencies = [
  "block2",
  "core-foundation 0.10.0",
@@ -6490,7 +6493,7 @@ dependencies = [
 
 [[package]]
 name = "qol-bluetooth"
-version = "0.98.0"
+version = "0.104.0"
 dependencies = [
  "anyhow",
  "bluer",
@@ -6563,7 +6566,7 @@ dependencies = [
 
 [[package]]
 name = "qol-cli-sessions"
-version = "0.206.0"
+version = "0.214.1"
 dependencies = [
  "anyhow",
  "gpui",
@@ -6595,7 +6598,7 @@ dependencies = [
 
 [[package]]
 name = "qol-clipboard"
-version = "0.33.0"
+version = "0.39.0"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -6604,6 +6607,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "qol-apps",
+ "qol-clipboard-owner",
  "qol-config",
  "qol-conventions",
  "qol-fs",
@@ -6619,6 +6623,20 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml 0.9.12+spec-1.1.0",
+ "workspace-hack",
+ "x11rb",
+]
+
+[[package]]
+name = "qol-clipboard-owner"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "log",
+ "qol-platform",
+ "qol-process",
+ "serde_json",
  "workspace-hack",
  "x11rb",
 ]
@@ -6661,7 +6679,7 @@ dependencies = [
 
 [[package]]
 name = "qol-controllers"
-version = "0.87.0"
+version = "0.93.0"
 dependencies = [
  "anyhow",
  "evdev",
@@ -6675,6 +6693,7 @@ dependencies = [
  "qol-platform",
  "qol-plugin-api",
  "qol-plugin-daemon",
+ "qol-runtime",
  "qol-sync",
  "serde_json",
  "tempfile",
@@ -6784,7 +6803,7 @@ dependencies = [
 
 [[package]]
 name = "qol-explorer"
-version = "0.53.0"
+version = "0.59.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6990,7 +7009,7 @@ dependencies = [
 
 [[package]]
 name = "qol-image-viewer"
-version = "0.7.0"
+version = "0.13.1"
 dependencies = [
  "anyhow",
  "futures",
@@ -7014,7 +7033,7 @@ dependencies = [
 
 [[package]]
 name = "qol-input"
-version = "0.36.0"
+version = "0.42.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -7045,7 +7064,7 @@ dependencies = [
 
 [[package]]
 name = "qol-keyremap"
-version = "1.99.0"
+version = "1.105.0"
 dependencies = [
  "anyhow",
  "core-foundation 0.10.0",
@@ -7076,7 +7095,7 @@ dependencies = [
 
 [[package]]
 name = "qol-launcher"
-version = "1.140.0"
+version = "1.146.1"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -7121,7 +7140,7 @@ dependencies = [
 
 [[package]]
 name = "qol-lights"
-version = "1.96.0"
+version = "1.102.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -7175,7 +7194,7 @@ dependencies = [
 
 [[package]]
 name = "qol-memory"
-version = "0.62.0"
+version = "0.68.0"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -7229,7 +7248,7 @@ dependencies = [
 
 [[package]]
 name = "qol-monitor"
-version = "0.70.0"
+version = "0.76.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7265,7 +7284,7 @@ dependencies = [
 
 [[package]]
 name = "qol-os-themes"
-version = "0.100.0"
+version = "0.106.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -7329,7 +7348,7 @@ dependencies = [
 
 [[package]]
 name = "qol-performance"
-version = "0.6.0"
+version = "0.12.1"
 dependencies = [
  "anyhow",
  "gpui",
@@ -7472,7 +7491,7 @@ dependencies = [
 
 [[package]]
 name = "qol-pointz"
-version = "1.94.0"
+version = "1.100.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7515,6 +7534,7 @@ dependencies = [
  "qol-fs",
  "qol-platform",
  "qol-process",
+ "qol-runtime",
  "serde",
  "serde_json",
  "tempfile",
@@ -7556,7 +7576,7 @@ dependencies = [
 
 [[package]]
 name = "qol-removeapp"
-version = "0.124.0"
+version = "0.130.1"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -7576,6 +7596,7 @@ dependencies = [
  "qol-plugin-api",
  "qol-plugin-daemon",
  "qol-process",
+ "qol-runtime",
  "qol-sync",
  "qol-windowing",
  "serde",
@@ -7635,7 +7656,7 @@ dependencies = [
 
 [[package]]
 name = "qol-session"
-version = "0.12.0"
+version = "0.17.0"
 dependencies = [
  "anyhow",
  "qol-conventions",
@@ -7682,7 +7703,7 @@ dependencies = [
 
 [[package]]
 name = "qol-shot"
-version = "1.141.0"
+version = "1.147.1"
 dependencies = [
  "anyhow",
  "block2",
@@ -7697,6 +7718,7 @@ dependencies = [
  "qol-apps",
  "qol-audio",
  "qol-cinnamon",
+ "qol-clipboard-owner",
  "qol-color",
  "qol-config",
  "qol-conventions",
@@ -7731,7 +7753,7 @@ dependencies = [
 
 [[package]]
 name = "qol-sound"
-version = "0.54.0"
+version = "0.60.0"
 dependencies = [
  "anyhow",
  "log",
@@ -7819,7 +7841,7 @@ dependencies = [
 
 [[package]]
 name = "qol-tray"
-version = "3.172.2"
+version = "3.178.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -7915,7 +7937,7 @@ dependencies = [
 
 [[package]]
 name = "qol-update-manager"
-version = "0.44.0"
+version = "0.50.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -7933,6 +7955,7 @@ dependencies = [
  "qol-plugin-api",
  "qol-plugin-daemon",
  "qol-process",
+ "qol-runtime",
  "qol-sync",
  "serde",
  "serde_json",
@@ -7941,7 +7964,7 @@ dependencies = [
 
 [[package]]
 name = "qol-voice"
-version = "0.96.0"
+version = "0.102.0"
 dependencies = [
  "anyhow",
  "candle-core",
@@ -7983,7 +8006,7 @@ dependencies = [
 
 [[package]]
 name = "qol-window-actions"
-version = "2.91.0"
+version = "2.97.0"
 dependencies = [
  "log",
  "proptest",
@@ -12070,6 +12093,7 @@ dependencies = [
  "strum 0.26.3",
  "subtle",
  "syn 2.0.118",
+ "syn 3.0.6",
  "thiserror 2.0.18",
  "time",
  "tokio",
@@ -12330,9 +12354,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.16.0"
+version = "5.19.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eee682d202a77e4a9f3b2c2bdf48a7b28af5c08c34ddf66f98c93e5e39464285"
+checksum = "02fe17943936ef422f1e867126531aff27e0380c0d7e4485deb083601536085b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -12365,14 +12389,14 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.16.0"
+version = "5.19.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adf1bd45a81a103745b1757754762a26e8cd01e4532e4d6c8ec431624b80d1d6"
+checksum = "3d49a8f2c32a21402df58d0ac294716baf057c957baddef07664074211a2c7cf"
 dependencies = [
  "proc-macro-crate 3.5.0",
  "proc-macro2",
  "quote",
- "syn 2.0.118",
+ "syn 3.0.6",
  "zbus_names",
  "zvariant",
  "zvariant_utils",
@@ -12380,13 +12404,22 @@ dependencies = [
 
 [[package]]
 name = "zbus_names"
-version = "4.3.2"
+version = "4.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7074f3e50b894eac91750142016d30d0a89be8e67dbfd9704fb875825760e52d"
+checksum = "812a12be4ead7a59e18ea8f047d08add0066b73bc62fc1467066a2472ae088dd"
 dependencies = [
  "serde",
  "winnow 1.0.3",
  "zvariant",
+]
+
+[[package]]
+name = "zcheapstr"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -12677,9 +12710,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant"
-version = "5.12.0"
+version = "5.15.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a192a0bde63360d77a7523c833d4b4ce6070a927e2c53246e4c540b1a3e27be0"
+checksum = "89693053b5268f840c5acca0a1308d41ada7e0ff3cfe51b32848f94543dc2a7a"
 dependencies = [
  "endi",
  "enumflags2",
@@ -12687,32 +12720,33 @@ dependencies = [
  "url",
  "uuid",
  "winnow 1.0.3",
+ "zcheapstr",
  "zvariant_derive",
  "zvariant_utils",
 ]
 
 [[package]]
 name = "zvariant_derive"
-version = "5.12.0"
+version = "5.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "90bc6cde9c01c511074be97f7ccb6c19d0da89e3f8662e812e999dcfd4638737"
+checksum = "ef2672456ba1cb54b5eaec136e63135b3c7495fb938e53b28a62e633496d486d"
 dependencies = [
  "proc-macro-crate 3.5.0",
  "proc-macro2",
  "quote",
- "syn 2.0.118",
+ "syn 3.0.6",
  "zvariant_utils",
 ]
 
 [[package]]
 name = "zvariant_utils"
-version = "3.4.0"
+version = "4.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e8535915cfa75547e559d8c68e8139909a4aeee076831e4ef7fc59d8172c4d6"
+checksum = "dce5c3075f91f12275475657f548c88e9eae55d43a9ea00de470c17b9b8a847b"
 dependencies = [
  "proc-macro2",
  "quote",
  "serde",
- "syn 2.0.118",
+ "syn 3.0.6",
  "winnow 1.0.3",
 ]

@@ -1,6 +1,7 @@
 use crate::host::project_of;
 use crate::session::status::Status;
 use crate::session::tool::{is_generic, Tool};
+use qol_runtime::could_not;
 use qol_runtime::protocol::{DaemonRequest, NotificationLayout};
 use qol_sessions_engine::fork_watch::{ForkWatch, WatchState};
 use qol_terminal_sessions::park::{ParkRecord, ParkState};
@@ -47,7 +48,10 @@ impl Notice {
 
     pub fn failed_park(record: &ParkRecord) -> Self {
         let reason = record.detail.as_deref().unwrap_or("no reason was recorded");
-        Self::park_notice(record, &format!("Could not resume: {reason}"))
+        let failure = could_not("resume the session")
+            .logged(reason)
+            .because("Click to try again.");
+        Self::park_notice(record, &failure.to_string())
     }
 
     fn park_notice(record: &ParkRecord, text: &str) -> Self {

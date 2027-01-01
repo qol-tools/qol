@@ -9,6 +9,7 @@ use qol_profile_sync::{
     SyncActionResult, SyncBackupEntry, SyncBackupPreview, SyncConnectRequest, SyncIncident,
     SyncIncidentKind, SyncLock, SyncPaths, SyncStateFile, SyncStatus, SyncToggles,
 };
+use qol_runtime::{could_not, Refusal};
 use qol_sync::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -144,6 +145,7 @@ impl SyncService {
 
     pub async fn disconnect(&self) -> Result<SyncActionResult> {
         let _operation = self.operation_lock.lock().await;
+        crate::features::profile::choice::record_made()?;
         clear_sync_target()?;
         let repo_path = crate::paths::profile_dir()?;
         let lock_path = SyncPaths::new(repo_path.clone()).lock_path();
@@ -511,7 +513,7 @@ impl SyncService {
         let state = self.snapshot_state();
         let target = load_sync_target().ok().flatten();
         Ok(SyncActionResult {
-            message: format!("Sync failed: {error:#}"),
+            message: could_not("sync").caused_by(&error).into(),
             applied_remote: false,
             status: self.build_status_with(&state, target.as_ref()),
         })
@@ -523,12 +525,13 @@ impl SyncService {
         target: Option<&SyncTarget>,
     ) -> Result<SyncActionResult> {
         let mut state = self.state.lock();
-        state.last_error = Some(format!("{error:#}"));
+        let failure = could_not("sync").caused_by(&error);
+        state.last_error = Some(failure.detail().to_string());
         save_state_file(&sync_paths()?, &state)?;
         let saved = state.clone();
         drop(state);
         Ok(SyncActionResult {
-            message: format!("Sync failed: {error:#}"),
+            message: failure.into(),
             applied_remote: false,
             status: self.build_status_with(&saved, target),
         })
@@ -595,7 +598,7 @@ pub(crate) fn has_github_access() -> bool {
 fn require_github_token() -> Result<String> {
     let token = crate::features::github_auth::oauth_access_token()
         .or_else(crate::credentials::github_bearer_token)
-        .context("GitHub account is not connected")?;
+        .ok_or_else(|| Refusal::new("GitHub account is not connected"))?;
     crate::features::auth::ensure_scope(crate::features::auth::Scope::GitHub(
         crate::features::auth::GitHubScope::Repo,
     ))?;
@@ -1329,6 +1332,7 @@ mod tests {
 
     #[test]
     fn promotion_advances_profile_generation() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let staging = tmp.path().join("staging");
         let profile = tmp.path().join("profile");
@@ -1348,6 +1352,7 @@ mod tests {
 
     #[test]
     fn promotion_waits_for_autostart_profile_read() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let staging = tmp.path().join("staging");
         let profile = tmp.path().join("profile");
@@ -1434,6 +1439,7 @@ mod tests {
 
     #[test]
     fn fast_forward_profile_apply_invalidates_generation_for_remote_state() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let url = init_bare_origin(&tmp.path().join("origin.git"));
         let remote_path = tmp.path().join("remote/profile");
@@ -1577,6 +1583,7 @@ options = ["top-left", "top-right"]
 
     #[test]
     fn fetch_waits_for_scoped_write_before_checkout_apply() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let url = init_bare_origin(&tmp.path().join("origin.git"));
         let remote_path = tmp.path().join("remote/profile");

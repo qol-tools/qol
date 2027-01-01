@@ -4,6 +4,7 @@ mod platform;
 use crate::plugins::{Plugin, SharedPluginManager};
 use crate::shortcuts::model::{Shortcut, ShortcutAction, ShortcutSource};
 use icon::{LauncherIcon, MarkFiles, PluginMarks};
+use qol_plugin_api::launcher_actions::{self, ActionEntry};
 use qol_plugin_api::launcher_flows::{self, FlowEntry};
 use qol_plugin_api::manifest::LauncherKind;
 use qol_sync::Mutex;
@@ -200,6 +201,28 @@ pub fn collect_flow_entries<'a>(
         .collect()
 }
 
+pub fn collect_action_entries<'a>(
+    plugins: impl IntoIterator<Item = &'a Plugin>,
+) -> Vec<ActionEntry> {
+    plugins
+        .into_iter()
+        .flat_map(|plugin| {
+            plugin
+                .manifest
+                .launcher_actions()
+                .into_iter()
+                .map(|action| ActionEntry {
+                    plugin_id: plugin.id.to_string(),
+                    plugin: plugin.manifest.plugin.name.clone(),
+                    action: action.id,
+                    label: action.label,
+                    picture: action.picture,
+                    toggles: action.switch.is_some(),
+                })
+        })
+        .collect()
+}
+
 pub fn sync_entries(entries: Vec<LauncherEntry>, binary_path: &Path, marks: &MarkFiles) {
     if let Err(e) = platform::sync(&entries, binary_path, marks) {
         log::error!("Failed to sync launcher apps: {}", e);
@@ -211,12 +234,13 @@ pub fn trigger_full_sync_with_manager(plugin_manager: &SharedPluginManager) {
         log::warn!("Skipping launcher sync: no data directory");
         return;
     };
-    let (plugin_settings_entries, flows, plugin_marks, app_windows) = {
+    let (plugin_settings_entries, flows, actions, plugin_marks, app_windows) = {
         let manager = plugin_manager.lock();
         reconcile_plugin_shortcuts(manager.plugins());
         (
             collect_plugin_settings_entries(manager.plugins()),
             collect_flow_entries(manager.plugins(), &marks),
+            collect_action_entries(manager.plugins()),
             icon::plugin_marks(manager.plugins()),
             app_window_shortcuts(manager.plugins()),
         )
@@ -224,6 +248,7 @@ pub fn trigger_full_sync_with_manager(plugin_manager: &SharedPluginManager) {
     sync_launcher_entries(
         plugin_settings_entries,
         flows,
+        actions,
         &plugin_marks,
         &app_windows,
         marks,
@@ -242,6 +267,7 @@ fn reconcile_plugin_shortcuts<'a>(plugins: impl IntoIterator<Item = &'a Plugin>)
 fn sync_launcher_entries(
     plugin_settings_entries: Vec<LauncherEntry>,
     flows: Vec<FlowEntry>,
+    actions: Vec<ActionEntry>,
     plugin_marks: &PluginMarks,
     app_windows: &AppWindows,
     marks: MarkFiles,
@@ -273,6 +299,7 @@ fn sync_launcher_entries(
         }
         sync_entries(entries, &bin, &marks);
         write_flow_entries(&flows);
+        write_action_entries(&actions);
         platform::publish_synced();
     });
 }
@@ -284,6 +311,16 @@ fn write_flow_entries(entries: &[FlowEntry]) {
     };
     if let Err(error) = launcher_flows::write_flows(&path, entries) {
         log::error!("Failed to write launcher flows: {}", error);
+    }
+}
+
+fn write_action_entries(entries: &[ActionEntry]) {
+    let Some(path) = launcher_actions::actions_path() else {
+        log::warn!("Skipping launcher action sync: no data directory");
+        return;
+    };
+    if let Err(error) = launcher_actions::write_actions(&path, entries) {
+        log::error!("Failed to write launcher actions: {}", error);
     }
 }
 
@@ -424,6 +461,34 @@ mod tests {
         let classes: Vec<_> = entries.iter().map(|e| e.window_class.as_deref()).collect();
 
         assert_eq!(classes, [Some("qol-explorer"), None, None]);
+    }
+
+    #[test]
+    fn every_action_a_key_can_run_reaches_the_launcher_with_its_plugin_and_picture() {
+        let manifest = manifest(
+            "[plugin]\nid = \"qol-sound\"\nname = \"Sound\"\ndescription = \"\"\nversion = \"1.0.0\"\n[menu]\nlabel = \"\"\nitems = []\n[action.mute]\nlabel = \"Mute output\"\n[action.unmute]\nlabel = \"Unmute output\"\nhotkey = false\n[action.toggle]\nlabel = \"Toggle output mute\"\npicture = \"speaker\"\nswitch = { on = \"mute\", off = \"unmute\" }\n",
+        );
+        let plugins = [Plugin::new(
+            PluginId::new("qol-sound"),
+            manifest,
+            "/a/b/qol-sound".into(),
+        )];
+        let entry = |action: &str, label: &str, picture: Option<&str>, toggles| ActionEntry {
+            plugin_id: "qol-sound".to_string(),
+            plugin: "Sound".to_string(),
+            action: action.to_string(),
+            label: label.to_string(),
+            picture: picture.map(str::to_string),
+            toggles,
+        };
+
+        assert_eq!(
+            collect_action_entries(plugins.iter()),
+            [
+                entry("mute", "Mute output", Some("speaker"), false),
+                entry("toggle", "Toggle output mute", Some("speaker"), true),
+            ]
+        );
     }
 
     #[test]

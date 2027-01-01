@@ -179,43 +179,6 @@ impl SettingsPanelView {
         self.level().entries.as_ref().and_then(|card| card.carry)
     }
 
-    pub(super) fn on_carry_key(&mut self, event: &KeyDownEvent) -> bool {
-        let key = event.keystroke.key.as_str();
-        if self.carrying().is_some() {
-            match key {
-                "up" => self.carry_step(-1),
-                "down" => self.carry_step(1),
-                "enter" | "return" | "space" => self.put_down(),
-                "escape" => self.put_back(),
-                _ => {}
-            }
-            return true;
-        }
-        let reorders = self
-            .level()
-            .entries
-            .as_ref()
-            .is_some_and(|card| card.reorder);
-        if !reorders || self.level().selected == 0 {
-            return false;
-        }
-        let modifiers = &event.keystroke.modifiers;
-        let ctrl_only =
-            modifiers.control && !modifiers.alt && !modifiers.shift && !modifiers.platform;
-        match key {
-            "up" | "down" if ctrl_only => {
-                self.pick_up(Held::Ctrl);
-                self.carry_step(if key == "up" { -1 } else { 1 });
-                true
-            }
-            "enter" | "return" | "space" => {
-                self.pick_up(Held::Enter);
-                true
-            }
-            _ => false,
-        }
-    }
-
     pub(super) fn on_carry_modifiers(
         &mut self,
         event: &ModifiersChangedEvent,
@@ -261,7 +224,7 @@ impl SettingsPanelView {
         }
     }
 
-    fn put_back(&mut self) {
+    pub(super) fn put_back(&mut self) {
         let index = self.stack.len() - 1;
         let from = self.stack[index].selected;
         let Some(carry) = self.stack[index]
@@ -279,7 +242,7 @@ impl SettingsPanelView {
         }
     }
 
-    fn carry_step(&mut self, step: isize) {
+    pub(super) fn carry_step(&mut self, step: isize) {
         let from = self.level().selected;
         let count = level_entries_len(self.level());
         let Some(to) = from

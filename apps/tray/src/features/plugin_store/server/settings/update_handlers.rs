@@ -24,7 +24,7 @@ const HOST_UPDATE: Operation = Operation::Host {
     update_plugins: Vec::new(),
 };
 const ATTENTION_AFTER_SECS: u64 = 24 * 60 * 60;
-const PLUGIN_LIST_FAILED: &str = "Couldn't load the plugin list";
+const PLUGIN_LIST_FAILED: &str = "Could not load the plugin list";
 const NO_UPDATE: &str = "No update is available";
 const DEV_LINKED_PLUGIN: &str = "A dev-linked plugin can't be updated here";
 const RUNNING_UPDATE_KEEPS_GOING: &str = "The current update can't be stopped";
@@ -1033,7 +1033,7 @@ mod tests {
         );
         assert_eq!(
             check_error(None, true).as_deref(),
-            Some("Couldn't load the plugin list")
+            Some("Could not load the plugin list")
         );
         assert_eq!(check_error(None, false), None);
     }

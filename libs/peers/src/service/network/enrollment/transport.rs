@@ -7,7 +7,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::{nearby, Job, Owner, MAX_EXCHANGES};
+use super::{dial, nearby, Job, Owner, IO_DEADLINE, MAX_EXCHANGES};
 use crate::admin::{AttemptState, EnrollmentFailure};
 use crate::network::{IdleReason, ListenerStatus, NetworkFailure};
 use crate::service::enrollment::{EnrollmentError, EnrollmentOutcome, Invitation, NearbyOffer};
@@ -15,7 +15,6 @@ use crate::service::network::{discovery::cancelled, NetworkSnapshot};
 use crate::service::{PeerAuthority, PeerPin};
 use crate::PeerId;
 
-const IO_DEADLINE: Duration = Duration::from_secs(5);
 const EXCHANGE_DEADLINE: Duration = Duration::from_secs(130);
 const RECHECK: Duration = Duration::from_secs(1);
 
@@ -265,7 +264,7 @@ async fn send(authority: PeerAuthority, mut job: Job) -> AttemptState {
     }
 }
 
-async fn exchange(
+pub(super) async fn exchange(
     authority: &PeerAuthority,
     pin: &PeerPin,
     transaction: crate::enrollment::TransactionId,
@@ -274,18 +273,12 @@ async fn exchange(
 ) -> Result<EnrollmentOutcome, EnrollmentError> {
     authority.outbound_join(transaction, pin)?;
     let config = authority.enrollment_client_config(pin.clone())?;
-    let mut connected = None;
-    for endpoint in endpoints {
-        if let Ok(Ok(stream)) = timeout(IO_DEADLINE, TcpStream::connect(endpoint)).await {
-            connected = Some(stream);
-            break;
-        }
-    }
-    let stream = connected.ok_or(EnrollmentError::Transport)?;
-    let connection = timeout(IO_DEADLINE, config.connect(stream))
-        .await
-        .map_err(|_| EnrollmentError::Transport)?
-        .map_err(|_| EnrollmentError::Transport)?;
+    let connection = dial::first_verified(endpoints, move |stream| {
+        let config = config.clone();
+        async move { config.connect(stream).await }
+    })
+    .await
+    .ok_or(EnrollmentError::Transport)?;
     if let Some(document) = document {
         let invitation = Invitation::import(document.expose())?;
         return authority

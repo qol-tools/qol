@@ -23,6 +23,7 @@ pub struct Config {
     pub shrink_ms: u32,
     #[serde(default)]
     pub tuning_revision: u32,
+    pub turn_off_animations: bool,
 }
 
 pub fn load(plugin_id: &str) -> Config {
@@ -99,13 +100,13 @@ fn persist_tuning_reset(config: &Config, id: &str) {
 }
 
 #[cfg(test)]
-fn contract_defaults() -> Config {
+pub(crate) fn contract_defaults() -> Config {
     qol_config::typed_defaults_from_contract(CONFIG_CONTRACT).expect("contract defaults must parse")
 }
 
 fn log_config(config: &Config) {
     log::info!(
-        "config: enabled={} pause_in_games={} fullscreen={} strictness={} regrow={} min_extent={}px regrow_extent={}px window_ms={} scale={} calm_ms={} grow_ms={} shrink_ms={} tuning_rev={}",
+        "config: enabled={} pause_in_games={} fullscreen={} strictness={} regrow={} min_extent={}px regrow_extent={}px window_ms={} scale={} calm_ms={} grow_ms={} shrink_ms={} tuning_rev={} animations_off={}",
         config.enabled,
         config.pause_in_games,
         config.pause_in_fullscreen,
@@ -119,6 +120,7 @@ fn log_config(config: &Config) {
         config.grow_ms,
         config.shrink_ms,
         config.tuning_revision,
+        config.turn_off_animations,
     );
 }
 
@@ -148,6 +150,10 @@ mod tests {
         assert_eq!(defaults.calm_duration_ms, 100);
         assert_eq!(defaults.grow_ms, 120);
         assert_eq!(defaults.shrink_ms, 100);
+        assert!(
+            !defaults.turn_off_animations,
+            "the default must leave the OS animations alone"
+        );
         assert_eq!(
             defaults.tuning_revision, 0,
             "tuning_revision is daemon-owned and serde-defaults to 0 in the contract"
@@ -170,6 +176,7 @@ mod tests {
             grow_ms: 200,
             shrink_ms: 225,
             tuning_revision: 0,
+            turn_off_animations: false,
         };
         reset_tuning(&mut config);
         let defaults = contract_defaults();

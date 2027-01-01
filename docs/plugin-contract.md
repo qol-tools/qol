@@ -103,11 +103,34 @@ Sections:
   `actions: { <action-id> = [argv...] }`. The host also exposes runtime queries
   over HTTP as `POST /api/plugins/{id}/queries/{query}` with a JSON body.
 - `[action.<id>]` (`ActionDeclaration`): canonical activation-surface action
-  catalog. `label` is required. `kind` defaults to `run` and may be `run`,
+  catalog. Every action except `kind = "settings"` is named by `verb`, one entry of
+  the closed `Verb` list in `libs/plugin-api/src/manifest/action_name.rs`, and
+  `thing`, what the verb acts on: `verb = "clear"`, `thing = "clipboard history"`
+  reads "Clear clipboard history" in the hotkey list and the launcher alike.
+  `Verb::name` holds the whole phrase of each verb. A switch gives `toggle` or
+  `toggle-mute` and its thing, and its two sides give neither: "Toggle night mode"
+  also names "Turn night mode on" and "Turn night mode off". `label` stays
+  required and repeats the built name, because a host shows it when it does not
+  know the verb; `check_action_names` refuses a shipped manifest whose label
+  differs, whose verb is not listed, or whose on or off action has no switch.
+  `kind` defaults to `run` and may be `run`,
   `settings`, or `toggle-config`. `args` supplies runtime argv for `run` and
   `settings` actions; omit it to use `[id]`. `toggle-config` entries require
-  `config_key` and are not executable/hotkey-bindable. `picture` optionally
-  names a picture spec (section 2.2) drawn on the action's card. Dashboard
+  `config_key` and are not executable/hotkey-bindable. `hotkey = false` keeps an
+  action out of the hotkey list; every action that takes input needs it, since a
+  key press carries none. Every `run` action a key can run is also listed in the
+  launcher under its `label` and the plugin's name, with no entry of its own to
+  write. `while_held = true` marks a `continuous` action that only makes sense
+  while its key is down, such as a window glide, and keeps it out of the
+  launcher; it needs `continuous = true`. `switch = { on = "<action-id>", off = "<action-id>" }` marks
+  the action whose two sides are other `run` actions; the hotkey
+  list folds the three into one card with Toggle, On and Off. A plugin that
+  cannot flip by itself adds `query` and `value` (a dotted path to a boolean in
+  the query's answer) and leaves `args` out: the tray reads the state and runs
+  the other side, so the plugin never receives the toggle's own id. When the
+  answer holds no boolean, nothing runs. `picture` optionally
+  names a picture spec (section 2.2) drawn on the action's card and its
+  launcher row; an on or off side without one takes its toggle's. Dashboard
   actions, hotkey choices, shortcut validation, and runtime argv resolution
   use this catalog first.
 - `[menu]` (`MenuConfig`): `label`, optional `icon`, and `items` (may be `[]`).
@@ -117,7 +140,10 @@ Sections:
   AND an `action` of type `ActionType` (`run` | `settings` | `toggle-config`,
   TOML spelling `"toggle-config"`).
 - `[[shortcuts]]` (`ShortcutDeclaration`): `id`, `name`, `enabled` (default true),
-  `export_to_launcher` (default true), `action` (default `"open"`). `action` must
+  `export_to_launcher` (default true), `action` (default `"open"`). Only the
+  `open` action keeps an exported shortcut, because it is the app itself in the
+  launcher and the system's app menu; every other action reaches the launcher from
+  its `[action.<id>]` entry. `action` must
   reference an existing executable `[action.<id>]` entry when the catalog is
   present, otherwise an existing executable menu action id.
   `app_window` (default false) marks the one shortcut that opens the plugin's own
@@ -223,7 +249,9 @@ platforms = ["linux", "macos"]
 command = "qol-template"
 
 [action.run]
-label = "Run"
+label = "Run My Plugin"
+verb = "run"
+thing = "My Plugin"
 args = ["run"]
 
 [action.settings]
@@ -251,7 +279,8 @@ Schema in `libs/config/src/contract/v1.rs` (`ConfigSpecV1`, `SectionSpec`,
 
 - Top level: `schema_version` (must be `1`), optional `title`, `description`.
 - `[section.<id>]`: `label`, `description`, optional `actions` (section-level
-  buttons referencing runtime action names). Order preserved.
+  buttons referencing runtime action names), optional `page` (see "Pages"
+  below). Order preserved.
 - `[devices]`: `query` (a declared runtime query) and `kinds`, an ordered table
   of kind id to group label (`kinds = { mouse = "Mouse", keyboard = "Keyboard" }`).
   The panel draws a device list beside the body, grouped under those labels, and
@@ -265,9 +294,10 @@ Schema in `libs/config/src/contract/v1.rs` (`ConfigSpecV1`, `SectionSpec`,
   `[pages]`.
 - `[field.<id>]`: required `type` (`FieldKind`, snake_case: `boolean`, `string`,
   `number`, `select`, `string_array`, `object_array`, `object_map`, `color`,
-  `placement`, `action`, `list`, `status`, `qr_code`, `display_layout`), plus
+  `placement`, `action`, `list`, `status`, `qr_code`, `display_layout`, `page`), plus
   `config_key`, `label`,
-  `description`, `placeholder`, `section`, `default`, `lookup_label`, `show_when`, `align`,
+  `description`, `placeholder`, `section`, `default`, `lookup_label`,
+  `lookup_picture`, `show_when`, `align`,
   `span`.
 
 Per-kind rules (validated, not ignored):
@@ -305,6 +335,9 @@ Per-kind rules (validated, not ignored):
   the lookup is still finding; until the query answers, its card shows a
   waiting tile named "Looking for {lookup_label}". `option_pictures` maps
   every `select` option (from `options` and `option_labels`) to a picture spec.
+  `lookup_picture` is the picture spec for every found option that brings none
+  of its own; it goes with a `query`. On a list with a `[field.<id>.lead]` it is
+  the picture of a found item without a `picture`.
   A nested `string_array` under `item.fields` or `entry_fields` whose key does
   not end in `_mods` needs a `[field.<id>.lists.<key>]` entry carrying
   `item_label` and `card_description`; the description may use the literal
@@ -337,9 +370,42 @@ Per-kind rules (validated, not ignored):
   (`amber`/`green`/`cyan`/`magenta`/`blue`/`violet`), `letters` (1 to 3 chars, no
   whitespace), `preset` (two integers 0..=100 joined by a comma), `format` (1 to
   5 chars, no whitespace), `terminal-session` (1 to 24 chars), `local-engine`
-  (1 to 12 chars); every other name takes no argument. A looked-up option object
+  (1 to 12 chars), `switch` (`toggle`/`on`/`off`), `mark` (the name of a
+  `qol_theme::Mark`), `numbered` (2..=99, a colon and another spec, as in
+  `numbered:2:light:one`); every other name takes no argument.
+  `qol_config::contract::PICTURE_FAMILIES` lists the families that take one of a
+  fixed set of arguments, such as `light:brighter`. A looked-up option object
   may carry `"picture": "<spec>"` next to `value`, `label` and `accent`; without
-  one the panel draws a letter tile.
+  one the panel draws the field's `lookup_picture`. Tiles on one card that would
+  look the same are numbered by the panel, so a plugin never sends `numbered`.
+  Only a choice with no picture at all, from a plugin outside qol, gets letters.
+
+#### Pages
+
+A section with `page = "<field id>"` is not drawn on the first page.
+The named field's row opens a page that holds every section naming it.
+The named field is a `page` field or a stored `boolean`.
+
+- A `page` field holds no stored value and takes no `default`.
+  Its row can state a status (`query`, `value_from`).
+  It can also carry a switch that runs runtime actions (`action`, `active_action`, `active_query`, `active_value_from`).
+  Every `page` field must be named by a section.
+- A `boolean` makes a toggle page: one row with the switch and the open part.
+  Left, Right or a click on the switch flip the stored value, and Enter, Space or a click on the row open the page.
+  The field keeps its kind, `config_key` and default, so moving existing settings onto its page migrates nothing.
+  Where no section on the page has a field for the current system, the row is a plain switch.
+- A field that opens a page cannot be `hidden` and cannot sit in a section drawn on its own page.
+  A field on a toggle page must not `show_when` the switch that opens the page, because the page stays reachable while the switch is off.
+- The settings filter finds rows on a page and lands on them.
+
+A qol-tray release older than the toggle page refuses a contract whose section names a boolean.
+
+Two rules hold every contract in this repository (`libs/config/tests/contract_cards.rs`):
+
+- A first page shows at most 8 rows at once, on every system and for every combination of `show_when` values.
+  A `[devices]` page is counted per device kind.
+  Rows that only show while something needs the user (a `status` with `hide_values`, a `list` with `hide_when_empty`), `detached` fields, `item_card` fields and `dev_only` sections do not count.
+- A switch that hides two or more rows through `show_when` with `equals = true` opens them as a toggle page instead.
 
 ```toml
 schema_version = 1
@@ -532,6 +598,11 @@ The same transport carries config **queries**.
   daemon/runtime target. `ActionType::ToggleConfig` is not executable or
   hotkey-bindable; checkbox `checked` is the manifest-declared initial value, not
   live config.
+- The launcher reads the actions a key can run from `launcher-actions.json`, which
+  the tray writes from `PluginManifest::launcher_actions` on every launcher sync.
+  Enter closes the launcher and then sends `POST
+  /api/plugins/{id}/actions/{action}/press`, which answers at once, runs the action
+  as a key press would and shows the same pop-up when it fails.
 - Launcher export (`export_to_launcher`) is a third concept, orthogonal to hotkeys
   and to shortcuts: it writes a macOS `.app` / Linux `.desktop` that runs
   `qol-tray exec shortcut <id>` (Windows no-op, honoring "leave host as found").
@@ -869,7 +940,7 @@ The exact "basics" that get re-learned. To add an action `foo` that a user can b
 a global hotkey to:
 
 1. **Manifest** (`plugin.toml`) - declare the executable action once:
-   - `[action.foo]` with `label = "Do Foo"` and `args = ["foo"]` (omit `args` only
+   - `[action.foo]` with a listed `verb`, its `thing`, the `label` they build and `args = ["foo"]` (omit `args` only
      when the runtime argv should be `["foo"]`).
    - `[[shortcuts]]` add `{ id = "foo", name = "My Plugin: Foo", action = "foo" }`.
    - Keep `[runtime] command = "plugin-binary"`; do not add `[runtime.actions]`

@@ -9,6 +9,7 @@ use super::{
 };
 use crate::kit::Kit;
 use crate::search_mark::MarkState;
+use crate::settings_panel::section_pointer;
 
 #[derive(IntoElement)]
 pub struct SettingsGroupHeader {
@@ -74,15 +75,21 @@ impl SettingsGroupHeader {
 }
 
 impl RenderOnce for SettingsGroupHeader {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let name = SharedString::from(self.title.to_lowercase());
+        let section = section_pointer::enter(&name, cx);
+        let lit = section_pointer::lit(&section, self.current, cx);
         let title = kit().heading_title(
             TextStyle::Heading,
-            SharedString::from(self.title.to_lowercase()),
+            name.clone(),
             self.detail
                 .map(|detail| SharedString::from(detail.to_lowercase())),
-            self.current,
+            lit,
         );
         div()
+            .debug_selector(|| format!("section {name}"))
+            .relative()
+            .child(section_pointer::record(section))
             .flex_none()
             .flex()
             .flex_col()

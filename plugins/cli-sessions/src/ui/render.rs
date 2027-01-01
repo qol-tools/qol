@@ -1,18 +1,19 @@
 use gpui::prelude::*;
 use gpui::{
     div, px, rgb, rgba, AnyElement, ClickEvent, Context, CursorStyle, KeyDownEvent, KeyUpEvent,
-    Modifiers, SharedString, Window,
+    Keystroke, SharedString, Window,
 };
 use qol_gpui::kit::Chip;
+use qol_gpui::list_keys::ListStep;
 use qol_gpui::surface::{DragGestureState, PanelDragArea};
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::TextStyle;
-use qol_gpui::Key;
 use qol_terminal_sessions::SessionId;
 
 use crate::session::registry::{meaningful_name, SessionState};
 use crate::session::status::Status;
 use crate::ui::collapse;
+use crate::ui::keys::{pressed, PanelCommand, PanelMoment, PANEL};
 use crate::ui::SessionsView;
 
 const CLOSE_KEY_REASON: &str = "close-key";
@@ -24,19 +25,6 @@ fn now_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-fn format_elapsed(since: u64) -> String {
-    let secs = now_secs().saturating_sub(since);
-    if secs < 5 {
-        "now".to_string()
-    } else if secs < 60 {
-        format!("{secs}s")
-    } else if secs < 3600 {
-        format!("{}m", secs / 60)
-    } else {
-        format!("{}h", secs / 3600)
-    }
 }
 
 fn is_idle(status: Status) -> bool {
@@ -99,7 +87,7 @@ fn header(
                 .cursor(CursorStyle::OpenHand)
                 .when(!collapsed, |title| title.panel_drag_area())
                 .when(collapsed, |title| {
-                    title
+                    kit.pointable(title)
                         .panel_drag_after(&view.drag_gesture)
                         .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                             if strip_click_activates(event, &this.drag_gesture.borrow()) {
@@ -130,7 +118,7 @@ fn header(
 
 fn empty_state() -> impl IntoElement {
     qol_gpui::kit::kit().empty(
-        "No sessions running",
+        qol_runtime::no("sessions running"),
         Some("Sessions you start will appear here.".into()),
     )
 }
@@ -179,7 +167,6 @@ fn header_control(
         .id(id)
         .focusable()
         .tab_stop(true)
-        .cursor(CursorStyle::PointingHand)
         .focus(|style| style.bg(rgba(kit.washes.fill_hover.packed())))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             if matches!(event, ClickEvent::Mouse(_)) {
@@ -195,15 +182,6 @@ fn header_control(
                 cx.stop_propagation();
             }
         }))
-}
-
-fn footer() -> impl IntoElement {
-    let kit = qol_gpui::kit::kit();
-    kit.hint_bar()
-        .child(kit.hint(Key::ENTER, "focus"))
-        .child(kit.hint(Key::letter('a'), "ack"))
-        .child(kit.hint(Key::letter('w'), "wake"))
-        .child(kit.hint(Key::letter('s').alt(), "fold"))
 }
 
 fn session_summary(s: &SessionState, cx: &mut Context<SessionsView>) -> AnyElement {
@@ -238,9 +216,7 @@ fn session_summary(s: &SessionState, cx: &mut Context<SessionsView>) -> AnyEleme
                         qol_gpui::theme::TEXT_NANO,
                         tone,
                     ))
-                    .id(SharedString::from(format!("ack-{}", s.id)))
-                    .cursor(CursorStyle::PointingHand),
-                    rgb(kit.grounds.pane.lift),
+                    .id(SharedString::from(format!("ack-{}", s.id))),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.acknowledge(&id);
@@ -282,12 +258,11 @@ fn agent_chip(
 ) -> impl IntoElement {
     let kit = qol_gpui::kit::kit();
     let driver = session.id.clone();
-    kit.chip(
+    kit.pointable(kit.chip(
         Chip::Count(session.driving.len(), SharedString::default()),
         kit.grounds.pane,
-    )
+    ))
     .id(("cycle-agents", index))
-    .cursor(CursorStyle::PointingHand)
     .on_click(cx.listener(move |this, _, _, cx| {
         this.cycle_implementers_of(&driver, true, cx);
         cx.stop_propagation();
@@ -324,7 +299,6 @@ fn session_row(
     let row = kit
         .row_compact_described()
         .id(SharedString::from(format!("session-row-{}", s.id)))
-        .group("session-row")
         .flex_none()
         .pl(px(
             qol_gpui::vertical_label::WIDTH + qol_gpui::theme::SPACE_INSET
@@ -332,7 +306,6 @@ fn session_row(
         .pr(px(qol_gpui::theme::SPACE_PAD))
         .overflow_hidden()
         .gap(px(qol_gpui::theme::SPACE_CELL))
-        .cursor(CursorStyle::PointingHand)
         .child(kit.vertical_identity_tab(s.tool.label.clone(), s.tool.accent.rgb24()))
         .child(status_dot_el(
             &kit,
@@ -380,7 +353,9 @@ fn session_row(
                         .flex_none()
                         .text(TextStyle::Code)
                         .text_color(rgb(kit.palette.text_muted))
-                        .child(format_elapsed(s.last_activity)),
+                        .child(qol_gpui::format_age(
+                            now_secs().saturating_sub(s.last_activity),
+                        )),
                 ),
         )
         .when(!selected, |row| row.child(kit.row_separator()))
@@ -389,20 +364,6 @@ fn session_row(
             cx.notify();
         }));
     kit.highlight(row, selected)
-}
-
-enum StripAction {
-    Expand,
-    Dismiss,
-}
-
-fn strip_key_action(key: &str, modifiers: &Modifiers) -> Option<StripAction> {
-    match key {
-        "s" if modifiers.alt => Some(StripAction::Expand),
-        "enter" | "space" | "up" => Some(StripAction::Expand),
-        "escape" => Some(StripAction::Dismiss),
-        _ => None,
-    }
 }
 
 fn strip_click_activates(event: &ClickEvent, gesture: &DragGestureState) -> bool {
@@ -418,6 +379,82 @@ fn strip_click_activates(event: &ClickEvent, gesture: &DragGestureState) -> bool
 }
 
 impl SessionsView {
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.rows();
+        let order: Vec<SessionId> = rows.iter().map(|row| row.id.clone()).collect();
+        let selected = self.selection().highlight_index(&order);
+        let now = PanelMoment::of(&rows, selected, self.is_collapsed());
+        let Some(command) = pressed(&event.keystroke, &now) else {
+            return;
+        };
+        self.run(command, &event.keystroke, window, cx);
+    }
+
+    fn run(
+        &mut self,
+        command: PanelCommand,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = keystroke.key.as_str();
+        match command {
+            PanelCommand::NextControl => window.focus_next(),
+            PanelCommand::PreviousControl => window.focus_prev(),
+            PanelCommand::Unfold => {
+                if self.key_repeat_guard(key) {
+                    self.expand_panel(window, cx);
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }
+            PanelCommand::LeaveStrip => {
+                self.dismiss_with_reason(STRIP_ESCAPE_REASON, window, cx);
+            }
+            PanelCommand::Step => {
+                if let Some(step) = ListStep::bound(keystroke) {
+                    self.move_selection(step);
+                    cx.notify();
+                }
+            }
+            PanelCommand::NextImplementer => {
+                self.cycle_implementers(true, cx);
+                cx.notify();
+            }
+            PanelCommand::PreviousImplementer => {
+                self.cycle_implementers(false, cx);
+                cx.notify();
+            }
+            PanelCommand::Focus => {
+                if self.key_repeat_guard(key) {
+                    self.focus_selected(cx);
+                    cx.notify();
+                }
+            }
+            PanelCommand::Acknowledge => {
+                if self.key_repeat_guard(key) {
+                    self.acknowledge_selected();
+                    cx.notify();
+                }
+            }
+            PanelCommand::Wake => {
+                if self.key_repeat_guard(key) {
+                    self.wake_selected();
+                }
+            }
+            PanelCommand::Fold => {
+                self.collapse_panel(window, cx);
+                cx.notify();
+            }
+            PanelCommand::Close => {
+                self.dismiss_with_reason(CLOSE_KEY_REASON, window, cx);
+            }
+            PanelCommand::Leave => {
+                self.dismiss_with_reason(ESCAPE_REASON, window, cx);
+            }
+        }
+    }
+
     fn render_panel(
         &self,
         rows: &[SessionState],
@@ -426,6 +463,7 @@ impl SessionsView {
     ) -> AnyElement {
         let order: Vec<SessionId> = rows.iter().map(|s| s.id.clone()).collect();
         let highlight = self.selection().highlight_index(&order);
+        let now = PanelMoment::of(rows, highlight, self.is_collapsed());
         let is_empty = rows.is_empty();
         if body_visible {
             self.list_scroll.follow(highlight, None, px(0.));
@@ -446,81 +484,7 @@ impl SessionsView {
             .tab_stop(true)
             .flex()
             .flex_col()
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                if this.is_collapsed() && ev.keystroke.key != "tab" {
-                    match strip_key_action(&ev.keystroke.key, &ev.keystroke.modifiers) {
-                        Some(StripAction::Expand) => {
-                            if this.key_repeat_guard(&ev.keystroke.key) {
-                                this.expand_panel(window, cx);
-                                cx.notify();
-                            }
-                            cx.stop_propagation();
-                        }
-                        Some(StripAction::Dismiss) => {
-                            this.dismiss_with_reason(STRIP_ESCAPE_REASON, window, cx);
-                        }
-                        None => {}
-                    }
-                    return;
-                }
-                match ev.keystroke.key.as_str() {
-                    "tab" => {
-                        if ev.keystroke.modifiers.shift {
-                            window.focus_prev();
-                        } else {
-                            window.focus_next();
-                        }
-                    }
-                    "down" | "j" => {
-                        this.move_selection_down();
-                        cx.notify();
-                    }
-                    "up" | "k" => {
-                        this.move_selection_up();
-                        cx.notify();
-                    }
-                    "right" | "l" => {
-                        this.cycle_implementers(true, cx);
-                        cx.notify();
-                    }
-                    "left" | "h" => {
-                        this.cycle_implementers(false, cx);
-                        cx.notify();
-                    }
-                    "enter" => {
-                        if this.key_repeat_guard("enter") {
-                            this.focus_selected(cx);
-                            cx.notify();
-                        }
-                    }
-                    "a" => {
-                        if ev.keystroke.modifiers == Modifiers::default()
-                            && this.key_repeat_guard("a")
-                        {
-                            this.acknowledge_selected();
-                            cx.notify();
-                        }
-                    }
-                    "w" if ev.keystroke.modifiers.platform => {
-                        this.dismiss_with_reason(CLOSE_KEY_REASON, window, cx);
-                    }
-                    "w" => {
-                        if ev.keystroke.modifiers == Modifiers::default()
-                            && this.key_repeat_guard("w")
-                        {
-                            this.wake_selected();
-                        }
-                    }
-                    "s" if ev.keystroke.modifiers.alt => {
-                        this.collapse_panel(window, cx);
-                        cx.notify();
-                    }
-                    "escape" => {
-                        this.dismiss_with_reason(ESCAPE_REASON, window, cx);
-                    }
-                    _ => {}
-                }
-            }))
+            .on_key_down(cx.listener(Self::on_key))
             .on_key_up(cx.listener(|this, ev: &KeyUpEvent, _window, _cx| {
                 this.key_released(&ev.keystroke.key);
             }))
@@ -553,7 +517,7 @@ impl SessionsView {
                                 kit.grounds.pane,
                             )),
                     )
-                    .child(footer())
+                    .child(PANEL.legend_bar(&now, f32::INFINITY))
             })
             .into_any_element()
     }
@@ -668,37 +632,6 @@ mod tests {
     }
 
     #[test]
-    fn strip_key_mapping_keeps_the_panel_contract() {
-        let plain = Modifiers::default();
-        for key in ["enter", "space", "up"] {
-            assert!(
-                matches!(strip_key_action(key, &plain), Some(StripAction::Expand)),
-                "{key}"
-            );
-        }
-        assert!(matches!(
-            strip_key_action("escape", &plain),
-            Some(StripAction::Dismiss)
-        ));
-        for key in ["tab", "down", "a", "x"] {
-            assert!(strip_key_action(key, &plain).is_none(), "{key}");
-        }
-    }
-
-    #[test]
-    fn the_strip_answers_the_collapse_chord_it_advertises() {
-        let alt = Modifiers {
-            alt: true,
-            ..Modifiers::default()
-        };
-        assert!(matches!(
-            strip_key_action("s", &alt),
-            Some(StripAction::Expand)
-        ));
-        assert!(strip_key_action("s", &Modifiers::default()).is_none());
-    }
-
-    #[test]
     fn dismiss_reasons_are_distinct_per_surface() {
         assert_eq!(CLOSE_KEY_REASON, "close-key");
         assert_eq!(ESCAPE_REASON, "escape");
@@ -730,6 +663,47 @@ mod tests {
             unread: 0,
             open_asks: 0,
             park: None,
+        }
+    }
+
+    fn offered(rows: &[SessionState], selected: Option<usize>) -> Vec<String> {
+        PANEL
+            .offers(&PanelMoment::of(rows, selected, false))
+            .iter()
+            .map(|offer| offer.label.text().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_footer_offers_only_what_the_selected_session_answers() {
+        let keyed = |key: &str, status| SessionState {
+            key: Some(key.to_owned()),
+            ..state(status)
+        };
+        let cases = [
+            (Vec::new(), None, vec!["fold"]),
+            (
+                vec![state(Status::YourTurn)],
+                Some(0),
+                vec!["focus", "ack", "fold"],
+            ),
+            (vec![state(Status::Working)], Some(0), vec!["focus", "fold"]),
+            (
+                vec![keyed("lane", Status::Acknowledged)],
+                Some(0),
+                vec!["focus", "wake", "fold"],
+            ),
+            (
+                vec![keyed(
+                    qol_sessions_engine::SWITCHBOARD_KEY,
+                    Status::Acknowledged,
+                )],
+                Some(0),
+                vec!["focus", "fold"],
+            ),
+        ];
+        for (rows, selected, expected) in cases {
+            assert_eq!(offered(&rows, selected), expected, "{rows:?}");
         }
     }
 

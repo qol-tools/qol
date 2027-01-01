@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use crate::SessionFacts;
 
+pub(crate) use builtins::calling_client;
 pub use builtins::{
     claude_tool, codex_tool, generic_tool, kimi_tool, pi_tool, search_transcripts,
     session_file_containing_marker, session_file_for_external_id, CLAUDE_TOOL_ACCENT,
@@ -86,6 +87,10 @@ pub trait CliSessionStrategy: Send + Sync {
     }
 
     fn matches(&self, session: &SessionFacts) -> bool;
+
+    fn calling_client(&self) -> Option<i32> {
+        None
+    }
 
     fn describe(&self, session: &SessionFacts) -> CliSessionDescriptor;
 

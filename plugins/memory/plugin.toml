@@ -4,7 +4,7 @@ uid = "a2d9cb99-1d62-4f73-ab8e-51de1fa7ac63"
 name = "Memory"
 icon = "memory"
 description = "Look up facts from your past AI coding sessions"
-version = "0.62.0"
+version = "0.68.0"
 author = "KMRH47"
 platforms = ["linux", "macos", "windows"]
 
@@ -22,20 +22,32 @@ command = "qol-memory"
 socket = "/tmp/qol-memory.sock"
 
 [action.status]
-label = "Status"
+label = "Show memory status"
+verb = "show"
+thing = "memory status"
+picture = "memory"
 args = ["status"]
 
 [action.capture]
-label = "Capture"
+label = "Capture memory"
+verb = "capture"
+thing = "memory"
 args = ["capture"]
+hotkey = false
 
 [action.supersede]
-label = "Supersede"
+label = "Supersede memory"
+verb = "supersede"
+thing = "memory"
 args = ["supersede"]
+hotkey = false
 
 [action.forget]
-label = "Forget"
+label = "Forget memory"
+verb = "forget"
+thing = "memory"
 args = ["forget"]
+hotkey = false
 
 [action.settings]
 label = "Settings"

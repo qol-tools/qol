@@ -1,12 +1,13 @@
 use gpui::prelude::*;
 use gpui::{
-    div, px, relative, rgb, rgba, App, ClickEvent, CursorStyle, Div, MouseButton, ScrollHandle,
-    SharedString, Window,
+    div, px, relative, rgb, rgba, App, ClickEvent, Div, MouseButton, ScrollHandle, SharedString,
+    Window,
 };
 use qol_theme::{translucent, Alpha, TextStyle};
 
 use crate::key::Key;
 use crate::kit::Kit;
+use crate::list_keys::ListStep;
 use crate::scrollbar::ScrollSource;
 use crate::settings_panel::{intent, Intent};
 use crate::text::TextStyled;
@@ -48,7 +49,7 @@ impl SettingsConfirmation {
         if held {
             return None;
         }
-        match intent(key, None, false) {
+        match intent(key) {
             Some(Intent::Activate) => return Some(self.selected),
             Some(Intent::Close) => return Some(Cancel),
             Some(Intent::Tab) => {
@@ -58,11 +59,13 @@ impl SettingsConfirmation {
                     Confirm
                 }
             }
-            Some(Intent::Up) => self.selected = Confirm,
-            Some(Intent::Down) => self.selected = Cancel,
             _ if key == "left" => self.selected = Cancel,
             _ if key == "right" => self.selected = Confirm,
-            _ => {}
+            None => {
+                if let Some(step) = ListStep::named(key) {
+                    self.selected = if step.back() { Confirm } else { Cancel };
+                }
+            }
         }
         None
     }
@@ -93,7 +96,6 @@ impl SettingsConfirmation {
                     self.button(answer, kit)
                         .id(id)
                         .debug_selector(|| id.into())
-                        .cursor(CursorStyle::PointingHand)
                         .on_click(click(answer))
                 }),
             );
@@ -174,7 +176,7 @@ impl SettingsConfirmation {
         let (button, key) = if answer == self.selected {
             (
                 kit.button_solid(label),
-                kit.key_name(&[Key::ENTER], kit.palette.solid_ink),
+                kit.key_name(&[Key::ENTER], kit.palette.solid_soft()),
             )
         } else if answer == ConfirmationAnswer::Cancel {
             (

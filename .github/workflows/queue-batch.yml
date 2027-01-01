@@ -11,7 +11,7 @@ name: queue batch
 
 on:
   workflow_run:
-    workflows: [tests]
+    workflows: [tests, tests linux, tests macos, tests windows]
     types: [completed]
 
 permissions:

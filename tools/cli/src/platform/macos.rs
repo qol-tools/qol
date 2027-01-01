@@ -24,7 +24,7 @@ impl PlatformOps for Platform {
     }
 
     fn copy_to_clipboard(&self, text: &str) -> Result<()> {
-        super::pipe_to_clipboard("pbcopy", &[], text)
+        super::pipe::pipe_to_clipboard("pbcopy", &[], text)
     }
 
     fn available_memory_mb(&self) -> Option<u64> {

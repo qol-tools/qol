@@ -22,6 +22,10 @@ Peer details show current grants and available peer-exposed local operations fro
 
 Connection labels use authenticated sessions. Discovery advertisements and stored trust do not mean connected. On failed or inconsistent refresh, stop presenting old connection state as current. Pagination and asynchronous replies are bound to authority identity/activation/revision; network session pagination also uses its network revision. Late replies cannot overwrite a newer view or a mutation result.
 
+Failures use the shared failure words through the host notifier. A native page
+draws no notice bar and words no failure of its own; the `page notices` and
+`failure words` rules in `.qac/owners.json` hold that.
+
 ## Local API and automatic invitation addresses
 
 Add a thin authenticated settings route under the existing API middleware. Forward canonical peer administration through PlatformStateClient to the existing host, using this runtime generation's socket. Return the canonical response and preserve typed transport uncertainty. Apply the existing message bound before deserialization, no-store response headers, and the established token/origin policy; no public enrollment/admin HTTP listener or new network channel.

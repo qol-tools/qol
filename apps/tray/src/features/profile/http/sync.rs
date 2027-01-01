@@ -12,12 +12,14 @@ struct SyncStatusResponse {
     #[serde(flatten)]
     status: crate::features::profile::sync::SyncStatus,
     github_connect: crate::features::profile::sync::GitHubConnectState,
+    profile_choice: crate::features::profile::choice::ProfileChoice,
 }
 
 pub(crate) async fn get_sync_status(State(state): State<super::ProfileHttpState>) -> Response {
     match tokio::task::spawn_blocking(move || SyncStatusResponse {
         status: state.sync_service.status(),
         github_connect: state.github_connect.state(),
+        profile_choice: crate::features::profile::choice::current(),
     })
     .await
     {
@@ -49,7 +51,7 @@ pub(crate) async fn set_auto_sync(
     };
     match tokio::task::spawn_blocking(move || state.sync_service.set_auto_sync(toggles)).await {
         Ok(Ok(status)) => Json(status).into_response(),
-        Ok(Err(error)) => sync_error_response(error),
+        Ok(Err(error)) => super::failed_response(&error),
         Err(error) => {
             log::error!("set_auto_sync join error: {}", error);
             (StatusCode::INTERNAL_SERVER_ERROR, "auto sync join error").into_response()
@@ -74,7 +76,7 @@ pub(crate) async fn connect_sync(
         };
     match state.sync_service.connect(request).await {
         Ok(result) => sync_result_response(&state, result),
-        Err(error) => sync_error_response(error),
+        Err(error) => super::failed_response(&error),
     }
 }
 
@@ -83,35 +85,35 @@ pub(crate) async fn bootstrap_sync_github(
 ) -> impl IntoResponse {
     match state.sync_service.bootstrap_github_connect().await {
         Ok(result) => sync_result_response(&state, result),
-        Err(error) => sync_error_response(error),
+        Err(error) => super::failed_response(&error),
     }
 }
 
 pub(crate) async fn connect_sync_github(State(state): State<super::ProfileHttpState>) -> Response {
     match state.github_connect.start().await {
         Ok(connect) => Json(connect).into_response(),
-        Err(error) => (StatusCode::BAD_GATEWAY, format!("{error:#}")).into_response(),
+        Err(error) => super::failed_response(&error),
     }
 }
 
 pub(crate) async fn sync_now(State(state): State<super::ProfileHttpState>) -> impl IntoResponse {
     match state.sync_service.sync_now().await {
         Ok(result) => sync_result_response(&state, result),
-        Err(error) => sync_error_response(error),
+        Err(error) => super::failed_response(&error),
     }
 }
 
 pub(crate) async fn pull_sync(State(state): State<super::ProfileHttpState>) -> impl IntoResponse {
     match state.sync_service.manual_pull().await {
         Ok(result) => sync_result_response(&state, result),
-        Err(error) => sync_error_response(error),
+        Err(error) => super::failed_response(&error),
     }
 }
 
 pub(crate) async fn push_sync(State(state): State<super::ProfileHttpState>) -> impl IntoResponse {
     match state.sync_service.manual_push().await {
         Ok(result) => sync_result_response(&state, result),
-        Err(error) => sync_error_response(error),
+        Err(error) => super::failed_response(&error),
     }
 }
 
@@ -120,7 +122,7 @@ pub(crate) async fn disconnect_sync(
 ) -> impl IntoResponse {
     match state.sync_service.disconnect().await {
         Ok(result) => Json(result).into_response(),
-        Err(error) => sync_error_response(error),
+        Err(error) => super::failed_response(&error),
     }
 }
 
@@ -153,7 +155,7 @@ pub(crate) async fn resolve_sync_conflicts(
     };
     match state.sync_service.resolve_conflicts(request.choices).await {
         Ok(result) => sync_result_response(&state, result),
-        Err(error) => sync_error_response(error),
+        Err(error) => super::failed_response(&error),
     }
 }
 
@@ -205,7 +207,7 @@ where
 {
     match tokio::task::spawn_blocking(work).await {
         Ok(Ok(value)) => into_ok(value),
-        Ok(Err(error)) => sync_error_response(error),
+        Ok(Err(error)) => super::failed_response(&error),
         Err(error) => {
             log::error!("sync backup join error: {}", error);
             (StatusCode::INTERNAL_SERVER_ERROR, "sync backup join error").into_response()
@@ -218,37 +220,7 @@ fn sync_result_response(
     result: crate::features::profile::sync::SyncActionResult,
 ) -> Response {
     if result.applied_remote {
-        super::reload_after_profile_apply(state);
+        crate::features::profile::host::apply_profile(&state.plugin_manager, &state.daemon);
     }
     Json(result).into_response()
-}
-
-fn sync_error_response(error: anyhow::Error) -> Response {
-    let message = format!("{:#}", error);
-    log::error!("sync error: {:#}", error);
-    let status = if looks_like_bad_request(&message) {
-        StatusCode::BAD_REQUEST
-    } else if looks_like_upstream_error(&message) {
-        StatusCode::BAD_GATEWAY
-    } else {
-        StatusCode::INTERNAL_SERVER_ERROR
-    };
-    (status, message).into_response()
-}
-
-fn looks_like_bad_request(message: &str) -> bool {
-    let normalized = message.to_lowercase();
-    normalized.contains("required")
-        || normalized.contains("invalid")
-        || normalized.contains("not configured")
-        || normalized.contains("not connected")
-        || normalized.contains("cannot be empty")
-        || normalized.contains("unsupported")
-}
-
-fn looks_like_upstream_error(message: &str) -> bool {
-    let normalized = message.to_lowercase();
-    normalized.contains("github")
-        || normalized.contains("upstream")
-        || normalized.contains("authentication failed")
 }

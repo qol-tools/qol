@@ -4,7 +4,7 @@ uid = "1236ab1d-880a-49c7-b50a-4ff0970117b4"
 name = "Voice"
 icon = "voice"
 description = "Speak and have your words typed into terminal sessions"
-version = "0.96.0"
+version = "0.102.0"
 author = "KMRH47"
 platforms = ["linux", "windows"]
 
@@ -29,16 +29,34 @@ segmentation = "os"
 command = "qol-voice"
 
 [action.start_listening]
-label = "Start Listening"
+label = "Start listening"
+verb = "start"
+thing = "listening"
+picture = "listen:start"
 args = ["session", "start"]
 
 [action.stop_listening]
-label = "Stop Listening"
+label = "Stop listening"
+verb = "stop"
+thing = "listening"
+picture = "listen:stop"
 args = ["session", "stop"]
 
 [action.toggle_activation]
-label = "Toggle Voice"
+label = "Toggle voice"
+verb = "toggle"
+thing = "voice"
+picture = "listen:toggle"
 args = ["session", "toggle"]
+switch = { on = "voice_on", off = "voice_off" }
+
+[action.voice_on]
+label = "Turn voice on"
+args = ["session", "activate", "on"]
+
+[action.voice_off]
+label = "Turn voice off"
+args = ["session", "activate", "off"]
 
 [action.settings]
 label = "Settings"

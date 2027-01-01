@@ -1780,13 +1780,8 @@ pub(super) fn session_liveness<'a>(
 }
 
 pub(super) fn driver_token(terminals: &TerminalSessionService) -> String {
-    let Ok(sessions) = terminals.discover() else {
-        return String::new();
-    };
-    sessions
-        .into_iter()
-        .filter_map(|session| session.binding().ok())
-        .find(|binding| terminals.is_current(binding).unwrap_or(false))
+    terminals
+        .current_binding()
         .map(|binding| binding.token())
         .unwrap_or_default()
 }
@@ -2953,8 +2948,8 @@ mod tests {
             1
         );
         assert_eq!(get_text, outcome.reads + 2);
-        assert_eq!(ls, outcome.reads / 10 + 6);
-        assert!(ls - 5 <= outcome.reads.div_ceil(10) + 1);
+        assert_eq!(ls, outcome.reads / 10 + 5);
+        assert!(ls - 4 <= outcome.reads.div_ceil(10) + 1);
     }
 
     #[test]

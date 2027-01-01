@@ -1,3 +1,5 @@
+use qol_gpui::theme::hues;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum FileKind {
     Text,
@@ -108,30 +110,30 @@ impl FileKind {
 
     pub(crate) fn tag_color(self) -> u32 {
         match self {
-            Self::Text => 0xa9a49a,
-            Self::Document => 0xe5675c,
-            Self::Sheet => 0x5cbf7a,
-            Self::Markdown => 0xcfcbc3,
-            Self::Log => 0x8b8880,
-            Self::Config => 0x9daac0,
-            Self::Data => 0xa77ef0,
-            Self::Book => 0xd98ad6,
-            Self::Slides => 0xe8a53a,
-            Self::Image => 0x45b8b0,
-            Self::Video => 0xe8668c,
-            Self::Audio => 0x4cb6e6,
-            Self::Font => 0xd6b98a,
-            Self::Code => 0xde7a45,
-            Self::Script => 0x78c896,
-            Self::Web => 0x4f8ff0,
-            Self::Binary => 0xf0cf4a,
-            Self::Archive => 0xb8875a,
-            Self::Package => 0x8fa36a,
-            Self::Disc => 0xb7bcc6,
-            Self::Database => 0x7d9bb8,
-            Self::Key => 0xa6c85a,
-            Self::Link => 0x9bb0c4,
-            Self::Unknown => 0x8b8880,
+            Self::Text => hues::FILE_TEXT,
+            Self::Document => hues::FILE_DOCUMENT,
+            Self::Sheet => hues::FILE_SHEET,
+            Self::Markdown => hues::FILE_MARKDOWN,
+            Self::Log => hues::FILE_LOG,
+            Self::Config => hues::FILE_CONFIG,
+            Self::Data => hues::FILE_DATA,
+            Self::Book => hues::FILE_BOOK,
+            Self::Slides => hues::FILE_SLIDES,
+            Self::Image => hues::FILE_IMAGE,
+            Self::Video => hues::FILE_VIDEO,
+            Self::Audio => hues::FILE_AUDIO,
+            Self::Font => hues::FILE_FONT,
+            Self::Code => hues::FILE_CODE,
+            Self::Script => hues::FILE_SCRIPT,
+            Self::Web => hues::FILE_WEB,
+            Self::Binary => hues::FILE_BINARY,
+            Self::Archive => hues::FILE_ARCHIVE,
+            Self::Package => hues::FILE_PACKAGE,
+            Self::Disc => hues::FILE_DISC,
+            Self::Database => hues::FILE_DATABASE,
+            Self::Key => hues::FILE_KEY,
+            Self::Link => hues::FILE_LINK,
+            Self::Unknown => hues::FILE_UNKNOWN,
         }
     }
 

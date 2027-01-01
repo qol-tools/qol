@@ -20,7 +20,7 @@ use std::{
 
 use tokio::sync::watch;
 
-use super::PeerAuthority;
+use super::{PeerAuthority, WeakPeerAuthority};
 use crate::{
     admin::NetworkRevision,
     network::{NetworkFailure, NetworkStatus},
@@ -60,6 +60,7 @@ pub struct NetworkControl {
     enrollment: enrollment::Control,
     view: watch::Receiver<NetworkSnapshot>,
     operations: Weak<operations::Hub>,
+    authority: WeakPeerAuthority,
 }
 
 impl NetworkControl {
@@ -186,6 +187,9 @@ impl NetworkControl {
     }
 
     pub fn stop(&self) {
+        if let Some(authority) = self.authority.upgrade() {
+            authority.end_session();
+        }
         if let Some(operations) = self.operations.upgrade() {
             operations.stop();
         }
@@ -225,6 +229,7 @@ fn prepare_inner(
         nearby: Vec::new(),
     });
     let (enrollment, owner) = enrollment::prepare(options.bind, options.allow_loopback_hints);
+    let session = authority.downgrade();
     let task = Box::pin(run(
         authority,
         options,
@@ -240,6 +245,7 @@ fn prepare_inner(
             enrollment,
             view: snapshot,
             operations: Arc::downgrade(&operations),
+            authority: session,
         },
         task,
     )

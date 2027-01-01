@@ -16,7 +16,10 @@ use qol_conventions::operations::OperationKey;
 use qol_sync::{Mutex, MutexGuard};
 
 use super::{Identity, NormalServerConfig, PeerPin, TrustPolicy};
-use crate::{AuthorityProjection, AuthorityStatus, PeerId, PeerProjection, StoreRevision};
+use crate::enrollment::OutboundEnrollmentState;
+use crate::{
+    AuthorityLifetime, AuthorityProjection, AuthorityStatus, PeerId, PeerProjection, StoreRevision,
+};
 use state::{validate_grant, validate_grants, validate_name, State};
 use storage::Storage;
 
@@ -61,7 +64,10 @@ struct Inner {
 
 impl PeerAuthority {
     pub fn session(name: String, now: SystemTime) -> Result<Self, AuthorityError> {
-        Self::fresh(name, now, Storage::Session)
+        let state = Self::fresh(name, now)?;
+        let mut storage = Storage::Session;
+        storage.commit(&state)?;
+        Ok(Self::from_state(state, storage))
     }
 
     pub fn create_persistent(
@@ -69,8 +75,9 @@ impl PeerAuthority {
         name: String,
         now: SystemTime,
     ) -> Result<Self, AuthorityError> {
-        validate_name(&name)?;
-        Self::fresh(name, now, Storage::create(root)?)
+        let state = Self::fresh(name, now)?;
+        let storage = Storage::create(root, &state)?;
+        Ok(Self::from_state(state, storage))
     }
 
     pub fn open_persistent(root: &Path, now: SystemTime) -> Result<Self, AuthorityError> {
@@ -89,7 +96,7 @@ impl PeerAuthority {
         Ok(Self::from_state(state, storage))
     }
 
-    fn fresh(name: String, now: SystemTime, mut storage: Storage) -> Result<Self, AuthorityError> {
+    fn fresh(name: String, now: SystemTime) -> Result<State, AuthorityError> {
         validate_name(&name)?;
         let state = State {
             identity: Arc::new(Identity::generate(now).map_err(|_| AuthorityError::Identity)?),
@@ -102,8 +109,7 @@ impl PeerAuthority {
             pointz: None,
         };
         state.validate()?;
-        storage.commit(&state)?;
-        Ok(Self::from_state(state, storage))
+        Ok(state)
     }
 
     fn from_state(state: State, storage: Storage) -> Self {
@@ -125,6 +131,42 @@ impl PeerAuthority {
             inner: Arc::downgrade(&self.inner),
             changes: self.changes.clone(),
         }
+    }
+
+    pub fn persist(&self, root: &Path) -> Result<StoreRevision, AuthorityError> {
+        let mut inner = self.lock();
+        inner.ensure_ready()?;
+        if inner.storage.lifetime() == AuthorityLifetime::Persistent {
+            return Ok(inner.state.revision);
+        }
+        let mut candidate = inner.state.clone();
+        candidate.receipts.clear();
+        candidate.outbound.clear();
+        candidate.revision = next_revision(candidate.revision)?;
+        let storage = Storage::create(root, &candidate)?;
+        let revision = candidate.revision;
+        inner.storage = storage;
+        inner.state = candidate;
+        inner.invitations.clear();
+        self.changes.send_replace(());
+        Ok(revision)
+    }
+
+    pub(in crate::service) fn end_session(&self) {
+        {
+            let inner = self.lock();
+            if inner.storage.lifetime() != AuthorityLifetime::Session
+                || inner.state.peers.is_empty()
+            {
+                return;
+            }
+        }
+        let _ = self.mutate_current(|state| {
+            state.peers.clear();
+            state.receipts.clear();
+            state.outbound.clear();
+            Ok(())
+        });
     }
 
     pub fn projection(&self) -> Result<AuthorityProjection, AuthorityError> {
@@ -213,6 +255,14 @@ impl PeerAuthority {
 
     pub(in crate::service) fn unlinked_by(&self, peer: PeerId) -> Result<(), AuthorityError> {
         self.mutate_current(|state| forget(state, peer)).map(|_| ())
+    }
+
+    pub(in crate::service) fn refused_by(
+        &self,
+        peer: PeerId,
+        dialed: StoreRevision,
+    ) -> Result<(), AuthorityError> {
+        self.mutate(dialed, |state| forget(state, peer)).map(|_| ())
     }
 
     #[cfg(test)]
@@ -323,6 +373,15 @@ impl TrustPolicy for PeerAuthority {
                 .state
                 .peer(pin.peer_id())
                 .is_some_and(|peer| peer.pin == *pin)
+    }
+
+    fn is_unlinked(&self, pin: &PeerPin) -> bool {
+        let inner = self.lock();
+        inner.status == AuthorityStatus::Ready
+            && inner.state.peer(pin.peer_id()).is_none()
+            && !inner.state.outbound.iter().any(|join| {
+                join.pin == *pin && matches!(join.state, OutboundEnrollmentState::Pending {})
+            })
     }
 }
 

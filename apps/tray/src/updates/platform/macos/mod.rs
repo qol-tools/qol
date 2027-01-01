@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::daemon::{DaemonEvent, EventBus};
+use crate::features::plugin_store::release_integrity::IndexedHostRelease;
 use crate::plugins::SharedPluginManager;
 
 use super::super::{verify_host_update, FoundUpdate};
@@ -21,6 +22,10 @@ fn extract_tar_gz_dir(archive: &Path, dir_name: &str) -> Result<PathBuf> {
 }
 
 pub(super) fn recover_interrupted_update() {}
+
+pub(super) fn can_install(_release: &IndexedHostRelease) -> bool {
+    true
+}
 
 pub(super) fn detect_install_kind() -> InstallKind {
     let executable = std::env::current_exe()

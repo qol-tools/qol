@@ -1,4 +1,3 @@
-use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 use super::layout::HEADER_HEIGHT;
@@ -6,11 +5,14 @@ use super::trace;
 use super::LauncherView;
 use crate::discovery::search::{ResultSource, SearchMode};
 use qol_gpui::icon::{icon, Icon};
+use qol_gpui::list_keys::ListStep;
+use qol_gpui::scroll_list::page_of;
 use qol_gpui::text::{cased, TextStyled};
 use qol_gpui::theme::TextStyle;
 use qol_gpui::Key;
 
 const HELP_ROW_HEIGHT: f32 = 17.0;
+const OPTIONS_WIDTH: f32 = 280.0;
 type HelpRows = &'static [(&'static str, &'static [Key])];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +84,7 @@ const HELP_SEARCH_RIGHT_ROWS: HelpRows = &[
     ("Lower rank in list", &[Key::LEFT.secondary()]),
     ("Narrow", &[Key::UP.secondary()]),
     ("Broaden", &[Key::DOWN.secondary()]),
+    ("Jump a page", &[Key::PAGE_UP, Key::PAGE_DOWN]),
 ];
 
 const HELP_QUERY_ROWS: HelpRows = &[
@@ -104,6 +107,7 @@ const HELP_QUERY_ROWS: HelpRows = &[
 const HELP_FLOW_LEFT_ROWS: HelpRows = &[
     ("Flow results", &[]),
     ("Move through results", &[Key::UP, Key::DOWN]),
+    ("Jump a page", &[Key::PAGE_UP, Key::PAGE_DOWN]),
     ("Open detail", &[Key::ENTER]),
     ("Dislike result", &[Key::letter('x').alt()]),
     ("Back to search", &[Key::ESC]),
@@ -213,13 +217,10 @@ impl LauncherView {
             self.menu_kind = None;
             return false;
         }
-        if matches!(key, "up" | "down") {
-            let len = self.available_options().len();
-            self.menu_selected = if key == "down" {
-                (self.menu_selected + 1) % len
-            } else {
-                (self.menu_selected + len - 1) % len
-            };
+        if let Some(step) = ListStep::of(&event.keystroke) {
+            let count = self.available_options().len();
+            let page = page_of(&self.menu_scroll, count);
+            self.menu_selected = step.along(count, self.menu_selected, page);
             cx.notify();
             return true;
         }
@@ -258,16 +259,15 @@ impl LauncherView {
     pub(super) fn menu_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let kit = qol_gpui::kit::kit();
         let kind = self.menu_kind.expect("menu overlay requires an open menu");
-        let frame = div()
-            .id("launcher-menu")
-            .absolute()
-            .h(px(self.menu_height()));
         let (frame, ground) = if kind == MenuKind::Help {
             (
-                frame
+                div()
+                    .absolute()
                     .top(px(HEADER_HEIGHT))
                     .left_0()
                     .right_0()
+                    .py(px(qol_gpui::theme::SPACE_TIGHT))
+                    .px(px(qol_gpui::theme::SPACE_PAD))
                     .border_b(px(qol_gpui::theme::LINE))
                     .border_color(rgba(kit.washes.hairline.packed()))
                     .bg(super::view::bg_color()),
@@ -275,26 +275,19 @@ impl LauncherView {
             )
         } else {
             (
-                frame
-                    .top(px(HEADER_HEIGHT + 4.0))
-                    .right(px(8.0))
-                    .w(px(280.0))
-                    .border(px(qol_gpui::theme::LINE))
-                    .border_color(rgba(kit.washes.hairline_strong.packed()))
-                    .bg(rgb(kit.palette.surface_raised))
-                    .shadow(qol_gpui::kit::float_shadow(kit.washes.cast.rgb)),
+                kit.menu(OPTIONS_WIDTH)
+                    .absolute()
+                    .top(px(HEADER_HEIGHT + qol_gpui::theme::SPACE_TIGHT))
+                    .right(px(qol_gpui::theme::SPACE_INSET)),
                 kit.grounds.menu,
             )
         };
+        let frame = frame.id("launcher-menu").h(px(self.menu_height()));
         let items = self.menu_items(kind, cx);
         let children = items.len();
         let panel = div()
             .id("launcher-menu-scroll")
             .size_full()
-            .p(px(qol_gpui::theme::SPACE_TIGHT))
-            .when(kind == MenuKind::Help, |panel| {
-                panel.px(px(qol_gpui::theme::SPACE_PAD))
-            })
             .track_scroll(&self.menu_scroll)
             .overflow_y_scroll()
             .flex()
@@ -434,23 +427,16 @@ fn option_row(
     } else {
         kit.key_name(action.shortcut(), ink).into_any_element()
     };
-    let row = div()
-        .id(SharedString::from(format!("launcher-option-{action:?}")))
-        .h(px(qol_gpui::theme::HEIGHT_INLINE))
-        .px(px(qol_gpui::theme::SPACE_INSET))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(qol_gpui::theme::SPACE_SNUG))
-        .cursor_pointer()
-        .text_color(rgb(kit.palette.text_primary))
-        .text(TextStyle::ListName)
-        .child(div().flex_1().min_w_0().child(action.label()))
-        .child(mark)
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.activate_option(action, cx);
-        }));
-    kit.highlight(row, selected)
+    kit.menu_row(
+        SharedString::from(format!("launcher-option-{action:?}")),
+        action.label(),
+        None,
+        selected,
+    )
+    .child(mark)
+    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        this.activate_option(action, cx);
+    }))
 }
 
 #[cfg(test)]
@@ -546,7 +532,7 @@ mod tests {
                 .any(|(name, _)| *name == label));
             let mut state = LauncherState::new();
             state.list_focused = true;
-            assert_eq!(state.apply_key(key, &modifiers, 1), effect, "{label}");
+            assert_eq!(state.press_key(key, &modifiers, 1), effect, "{label}");
         }
     }
 

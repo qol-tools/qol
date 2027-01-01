@@ -77,10 +77,16 @@ impl ProcessTracker {
         crate::desktop_state::add_ignore_pid(pid);
     }
 
-    pub(super) fn untrack_action_process(&self, plugin_id: &str, action_id: &str, pid: u32) {
-        self.remove_action_process(plugin_id, pid);
+    pub(super) fn untrack_action_process(
+        &self,
+        plugin_id: &str,
+        action_id: &str,
+        pid: u32,
+    ) -> bool {
+        let ended_by_itself = self.remove_action_process(plugin_id, pid);
         self.forget_running_action(plugin_id, action_id, pid);
         crate::desktop_state::remove_ignore_pid(pid);
+        ended_by_itself
     }
 
     fn clear_running_actions(&self) {
@@ -127,12 +133,16 @@ impl ProcessTracker {
         running.insert(action_key(plugin_id, action_id), pid);
     }
 
-    fn remove_action_process(&self, plugin_id: &str, pid: u32) {
+    fn remove_action_process(&self, plugin_id: &str, pid: u32) -> bool {
         let mut processes = self.action_processes.lock();
+        let tracked = processes
+            .get(plugin_id)
+            .is_some_and(|pids| pids.contains(&pid));
         let remove_entry = process_entry_empty(plugin_id, pid, &mut processes);
         if remove_entry {
             processes.remove(plugin_id);
         }
+        tracked
     }
 
     fn forget_running_action(&self, plugin_id: &str, action_id: &str, pid: u32) {

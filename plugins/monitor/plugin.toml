@@ -4,7 +4,7 @@ uid = "d3d4cda9-f9cf-44dc-aacd-07419b5b5ea0"
 name = "Display"
 icon = "display"
 description = "Control display brightness, night mode and resolution"
-version = "0.70.0"
+version = "0.76.0"
 author = "KMRH47"
 platforms = ["linux", "macos", "windows"]
 
@@ -22,53 +22,84 @@ notify_on_change = "core"
 command = "qol-monitor"
 
 [action.brightness-up]
-label = "Brightness Up"
+label = "Turn brightness up"
+verb = "turn-up"
+thing = "brightness"
+picture = "brightness:brighter"
 args = ["up"]
 continuous = true
 
 [action.brightness-down]
-label = "Brightness Down"
+label = "Turn brightness down"
+verb = "turn-down"
+thing = "brightness"
+picture = "brightness:dimmer"
 args = ["down"]
 continuous = true
 
 [action.set_brightness]
-label = "Set Brightness"
+label = "Set brightness"
+verb = "set"
+thing = "brightness"
 args = ["set_brightness"]
+hotkey = false
 
 [action.set_mode]
-label = "Set Display Mode"
+label = "Set display mode"
+verb = "set"
+thing = "display mode"
 args = ["set-mode"]
+hotkey = false
 
 [action.set_primary]
-label = "Set Primary Display"
+label = "Set primary display"
+verb = "set"
+thing = "primary display"
 args = ["primary"]
+hotkey = false
 
 [action.arrange]
-label = "Arrange Displays"
+label = "Arrange displays"
+verb = "arrange"
+thing = "displays"
 args = ["arrange"]
+hotkey = false
 
 [action.apply_layout]
-label = "Apply Display Positions"
+label = "Apply display positions"
+verb = "apply"
+thing = "display positions"
+picture = "layout"
 args = ["apply-layout"]
 
 [action.apply]
-label = "Apply Preferred Brightness"
+label = "Apply preferred brightness"
+verb = "apply"
+thing = "preferred brightness"
+picture = "brightness:preferred"
 args = ["apply"]
 
 [action.reload]
-label = "Reload Display Settings"
+label = "Reload display settings"
+verb = "reload"
+thing = "display settings"
+picture = "screen-reload"
 args = ["reload"]
 
 [action.night_toggle]
-label = "Toggle Night Mode"
+label = "Toggle night mode"
+verb = "toggle"
+thing = "night mode"
+picture = "night:toggle"
 args = ["night_toggle"]
+switch = { on = "night_on", off = "night_off" }
 
 [action.night_on]
-label = "Turn Night Mode On"
+label = "Turn night mode on"
 args = ["night_on"]
 
 [action.night_off]
-label = "Turn Night Mode Off"
+label = "Turn night mode off"
 args = ["night_off"]
 
 [action.settings]

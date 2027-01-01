@@ -1,0 +1,27 @@
+name: tests windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: windows
+    uses: ./.github/workflows/platform-ci.yml
+    with:
+      platform: windows
+      runner: windows-latest
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: read
+      issues: write

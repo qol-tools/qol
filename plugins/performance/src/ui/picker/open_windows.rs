@@ -1,12 +1,13 @@
 use gpui::SharedString;
 use qol_gpui::source_grid::{GroupLayout, SourceGroup, SourceTile};
+use qol_runtime::no;
 use qol_windowing::clients::Client;
 use qol_windowing::snapshot::SnapshotTarget;
 
 use crate::PLUGIN_ID;
 
 pub(super) const GROUP_TITLE: &str = "Open windows";
-pub(super) const GROUP_EMPTY: &str = "No window is open";
+pub(super) const GROUP_EMPTY: &str = "open windows";
 const ID_PREFIX: &str = "window:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,7 +140,7 @@ pub(super) fn group(rows: &[WindowRow]) -> SourceGroup {
         title: GROUP_TITLE.into(),
         layout: GroupLayout::Grid,
         tiles: rows.iter().map(tile).collect(),
-        empty: GROUP_EMPTY.into(),
+        empty: no(GROUP_EMPTY),
     }
 }
 

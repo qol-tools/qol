@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     session::{AuthenticatedSession, SessionGeneration, SessionNonce},
-    AuthorityError, PeerId,
+    AuthorityError, PeerId, StoreRevision,
 };
 use wire::{Message, Version};
 
@@ -67,6 +67,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NormalSession<S> {
         authority: PeerAuthority,
         peer: PeerId,
     ) -> Result<Self, SessionError> {
+        let dialed = authority.projection().map_err(authority_error)?.revision;
         let config = authority
             .normal_client_config(peer)
             .map_err(authority_error)?;
@@ -74,21 +75,23 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NormalSession<S> {
             .await
             .map_err(|_| SessionError::Transport)?
             .map_err(|_| SessionError::Transport)?;
-        Self::open(connection, authority).await
+        Self::open(connection, authority, dialed).await
     }
 
     pub async fn accept(io: S, authority: PeerAuthority) -> Result<Self, SessionError> {
+        let dialed = authority.projection().map_err(authority_error)?.revision;
         let config = authority.server_config().map_err(authority_error)?;
         let connection = timeout(Duration::from_secs(5), config.accept(io))
             .await
             .map_err(|_| SessionError::Transport)?
             .map_err(|_| SessionError::Transport)?;
-        Self::open(connection, authority).await
+        Self::open(connection, authority, dialed).await
     }
 
     async fn open(
         mut connection: PeerConnection<S>,
         authority: PeerAuthority,
+        dialed: StoreRevision,
     ) -> Result<Self, SessionError> {
         if connection.session_kind() != SessionKind::Normal {
             return Err(SessionError::WrongMode);
@@ -128,7 +131,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> NormalSession<S> {
             tokio::select! {
                 biased;
                 error = watch_authority(&authority, &pin, changes) => return Err(error),
-                result = timeout(Duration::from_secs(5), exchange) => result.map_err(|_| SessionError::HelloTimeout)??,
+                result = timeout(Duration::from_secs(5), exchange) => result.unwrap_or(Err(SessionError::HelloTimeout)),
+            }
+        };
+        let received = match received {
+            Ok(received) => received,
+            Err(error) => {
+                if error == SessionError::Transport && connection.refused_as_unlinked().await {
+                    let _ = authority.refused_by(pin.peer_id(), dialed);
+                    return Err(SessionError::Untrusted);
+                }
+                return Err(error);
             }
         };
         authority

@@ -1,6 +1,6 @@
 [package]
 name = "qol-removeapp"
-version = "0.124.0"
+version = "0.130.1"
 edition = "2021"
 description = "Uninstall an app and its leftovers for QoL Tray"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -19,6 +19,7 @@ qol-headless.workspace = true
 qol-plugin-daemon.workspace = true
 qol-apps.workspace = true
 qol-platform.workspace = true
+qol-runtime.workspace = true
 qol-fs.workspace = true
 gpui.workspace = true
 qol-gpui.workspace = true

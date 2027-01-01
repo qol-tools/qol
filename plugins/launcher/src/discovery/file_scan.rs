@@ -437,6 +437,7 @@ mod tests {
                 apps: &[],
                 files: &files,
                 flows: &[],
+                actions: &[],
             },
             "budget",
             SearchMode::Files,

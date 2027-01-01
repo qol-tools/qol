@@ -12,6 +12,9 @@ impl Store {
     pub fn open(_: &Path) -> Result<Self, AuthorityError> {
         Err(AuthorityError::UnsupportedPlatform)
     }
+    pub fn publish(self, _: &Path) -> Result<Self, AuthorityError> {
+        Err(AuthorityError::UnsupportedPlatform)
+    }
     pub fn read(&self) -> Result<Zeroizing<Vec<u8>>, AuthorityError> {
         Err(AuthorityError::UnsupportedPlatform)
     }

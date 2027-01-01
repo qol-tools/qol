@@ -48,6 +48,17 @@ pub(crate) fn push(id: &str, operation: Operation) -> Result<(), String> {
         .map_err(|_| refusal(QUEUE.get(id).map(|entry| entry.state)).to_string())
 }
 
+pub(crate) fn update_after_failed_host(queue: &WorkQueue<Operation>, plugins: &[String]) {
+    for id in plugins {
+        if queue
+            .push_behind(id, Operation::Update, Run::InOrder)
+            .is_err()
+        {
+            log::warn!("{id} already has a job, so Update all left it alone");
+        }
+    }
+}
+
 fn refusal(own: Option<State>) -> &'static str {
     match own {
         Some(State::Queued | State::Running) => ALREADY_QUEUED,
@@ -86,6 +97,8 @@ fn update_job(entry: Entry<Operation>) -> UpdateJob {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::time::Duration;
 
     fn entry(state: State, task: Operation) -> Entry<Operation> {
         Entry {
@@ -103,6 +116,41 @@ mod tests {
         assert_eq!(refusal(Some(State::Running)), "Already queued or updating");
         assert_eq!(refusal(Some(State::Failed)), "An update is already running");
         assert_eq!(refusal(None), "An update is already running");
+    }
+
+    #[tokio::test]
+    async fn the_plugins_of_update_all_still_update_when_qol_tray_fails() {
+        let plugins = vec!["qol-launcher".to_string(), "qol-lights".to_string()];
+        let queue = Arc::new(WorkQueue::new());
+        let host = Operation::Host {
+            confirm_after_restart: true,
+            update_plugins: plugins.clone(),
+        };
+        queue.push(HOST_ID, host, Run::Alone).unwrap();
+        let (sender, mut updated) = tokio::sync::mpsc::unbounded_channel();
+        let worker = Arc::clone(&queue);
+        tokio::spawn(async move {
+            worker
+                .run(|id, operation| {
+                    let (sender, queue) = (sender.clone(), Arc::clone(&worker));
+                    async move {
+                        let Operation::Host { update_plugins, .. } = operation else {
+                            sender.send(id).unwrap();
+                            return Ok(());
+                        };
+                        update_after_failed_host(&queue, &update_plugins);
+                        Err("no password".to_string())
+                    }
+                })
+                .await
+        });
+        for plugin in plugins {
+            let id = tokio::time::timeout(Duration::from_secs(5), updated.recv()).await;
+            assert_eq!(id.unwrap(), Some(plugin));
+        }
+        let host = queue.get(HOST_ID).unwrap();
+        assert_eq!(host.state, State::Failed);
+        assert_eq!(host.reason.as_deref(), Some("no password"));
     }
 
     #[test]

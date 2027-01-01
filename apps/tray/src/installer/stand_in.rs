@@ -39,7 +39,7 @@ fn installed_for(record: &TryRecord, current: &Path) -> Option<PathBuf> {
         .filter(|installed| !paths_equal_canonicalized(installed, current))
 }
 
-fn current_executable() -> std::io::Result<PathBuf> {
+pub(crate) fn current_executable() -> std::io::Result<PathBuf> {
     std::env::current_exe().map(qol_conventions::artifact::normalized_executable)
 }
 

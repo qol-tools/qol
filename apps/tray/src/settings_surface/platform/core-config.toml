@@ -63,9 +63,9 @@ on = "Always on"
 off = "Off"
 
 [field.animations.option_pictures]
-system = "letters:sys"
-on = "letters:on"
-off = "letters:off"
+system = "motion:system"
+on = "motion:on"
+off = "motion:off"
 
 [section.host]
 label = "When qol stops"
@@ -77,6 +77,17 @@ label = "Keep settings in place"
 description = "Your qol settings stay applied after qol stops."
 section = "host"
 default = false
+
+[field.hold_driver_updates]
+type = "boolean"
+label = "Hold NVIDIA driver updates"
+description = "Keeps the installed driver, so security fixes wait too. Asks for your password once per PC."
+section = "host"
+platforms = ["linux"]
+default = true
+[field.hold_driver_updates.show_when]
+field = "residency"
+equals = true
 
 [section.testing]
 label = "Testing"

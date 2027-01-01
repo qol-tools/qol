@@ -110,7 +110,7 @@ impl Cue {
         match self {
             Self::Moved { place, .. } => Some(ordinal(place + 1)),
             Self::AlreadyTop { .. } => Some("Already first".to_owned()),
-            Self::NotRaised { .. } => Some("Can't raise".to_owned()),
+            Self::NotRaised { .. } => Some("Could not raise".to_owned()),
             _ => None,
         }
     }

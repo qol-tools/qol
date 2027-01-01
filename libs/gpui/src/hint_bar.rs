@@ -1,3 +1,4 @@
+use crate::word::HintLabel;
 use qol_hotkeys::chord::Cap;
 use qol_theme::{SPACE_GUTTER, SPACE_PAD, SPACE_SNUG, TEXT_KEYCAP, TEXT_MICRO};
 
@@ -7,35 +8,35 @@ const KEYCAP_BORDER: f32 = 1.0;
 const LABEL_ADVANCE_PER_CHAR: f32 = 0.62;
 const KEYCAP_ADVANCE_PER_CHAR: f32 = 0.62;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct HintDescriptor {
     pub key: Key,
-    pub label: &'static str,
+    pub label: HintLabel,
     pub priority: u8,
     pub pinned: bool,
 }
 
 impl HintDescriptor {
-    pub fn new(key: Key, label: &'static str, priority: u8) -> Self {
+    pub fn new(key: Key, label: impl Into<HintLabel>, priority: u8) -> Self {
         Self {
             key,
-            label,
+            label: label.into(),
             priority,
             pinned: false,
         }
     }
 
-    pub fn pinned(key: Key, label: &'static str) -> Self {
+    pub fn pinned(key: Key, label: impl Into<HintLabel>) -> Self {
         Self {
             key,
-            label,
+            label: label.into(),
             priority: 0,
             pinned: true,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum BarItem {
     Hint(HintDescriptor),
     FixedWidth(f32),
@@ -70,7 +71,7 @@ fn estimated_item_width(item: &BarItem) -> f32 {
         BarItem::Hint(descriptor) => {
             estimated_keycap_width(descriptor.key)
                 + SPACE_SNUG
-                + estimated_label_width(descriptor.label)
+                + estimated_label_width(descriptor.label.text())
         }
         BarItem::FixedWidth(width) => *width,
         BarItem::Spacer => 0.0,
@@ -110,16 +111,17 @@ fn droppable_hint_index(items: &[BarItem]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::word::Word;
 
     fn launcher_items() -> Vec<BarItem> {
         vec![
-            BarItem::Hint(HintDescriptor::new(Key::ENTER, "open", 2)),
-            BarItem::Hint(HintDescriptor::new(Key::UP_DOWN, "move", 2)),
-            BarItem::Hint(HintDescriptor::new(Key::TAB, "mode", 1)),
+            BarItem::Hint(HintDescriptor::new(Key::ENTER, Word::OPEN, 2)),
+            BarItem::Hint(HintDescriptor::new(Key::UP_DOWN, Word::MOVE, 2)),
+            BarItem::Hint(HintDescriptor::new(Key::TAB, Word::SWITCH, 1)),
             BarItem::FixedWidth(estimated_chip_width("Apps")),
-            BarItem::Hint(HintDescriptor::new(Key::TYPE, "search", 0)),
+            BarItem::Hint(HintDescriptor::new(Key::TYPE, Word::FILTER, 0)),
             BarItem::Spacer,
-            BarItem::Hint(HintDescriptor::pinned(Key::ESC, "dismiss")),
+            BarItem::Hint(HintDescriptor::pinned(Key::ESC, Word::CLOSE)),
         ]
     }
 
@@ -187,8 +189,8 @@ mod tests {
     #[test]
     fn equal_priority_drops_the_later_hint_first() {
         let items = vec![
-            BarItem::Hint(HintDescriptor::new(Key::letter('a'), "x", 1)),
-            BarItem::Hint(HintDescriptor::new(Key::letter('b'), "y", 1)),
+            BarItem::Hint(HintDescriptor::new(Key::letter('a'), Word::ON, 1)),
+            BarItem::Hint(HintDescriptor::new(Key::letter('b'), Word::ON, 1)),
         ];
         let fit = fit_hints(100.0, &items);
         assert_eq!(hint_keys(&fit), [Key::letter('a')]);
@@ -196,7 +198,7 @@ mod tests {
 
     #[test]
     fn the_pinned_hint_is_never_dropped() {
-        let pinned_only = vec![BarItem::Hint(HintDescriptor::pinned(Key::ESC, "dismiss"))];
+        let pinned_only = vec![BarItem::Hint(HintDescriptor::pinned(Key::ESC, Word::CLOSE))];
         assert_eq!(fit_hints(0.0, &pinned_only), pinned_only);
         let fit = fit_hints(1.0, &launcher_items());
         assert_eq!(hint_keys(&fit), [Key::ESC]);
@@ -210,7 +212,7 @@ mod tests {
         let floor = estimated_bar_width(&[
             BarItem::FixedWidth(estimated_chip_width("Apps")),
             BarItem::Spacer,
-            BarItem::Hint(HintDescriptor::pinned(Key::ESC, "dismiss")),
+            BarItem::Hint(HintDescriptor::pinned(Key::ESC, Word::CLOSE)),
         ]);
         for width in [
             floor,

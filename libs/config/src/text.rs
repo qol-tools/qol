@@ -2,6 +2,52 @@ pub fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
+pub fn capitalised(text: &str) -> String {
+    let mut characters = text.chars();
+    characters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(characters).collect()
+    })
+}
+
+const MINUTE: u64 = 60;
+const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+const MONTH: u64 = 30 * DAY;
+const YEAR: u64 = 365 * DAY;
+
+pub fn format_age(seconds: u64) -> String {
+    if seconds < MINUTE {
+        return "now".to_string();
+    }
+    span(seconds)
+}
+
+pub fn format_ago(seconds: u64) -> String {
+    if seconds < MINUTE {
+        return "just now".to_string();
+    }
+    format!("{} ago", span(seconds))
+}
+
+pub fn format_duration(seconds: u64) -> String {
+    let minutes = seconds % HOUR / MINUTE;
+    if !(HOUR..DAY).contains(&seconds) || minutes == 0 {
+        return span(seconds);
+    }
+    format!("{} {minutes} min", span(seconds))
+}
+
+fn span(seconds: u64) -> String {
+    match seconds {
+        0..MINUTE => format!("{seconds} s"),
+        MINUTE..HOUR => format!("{} min", seconds / MINUTE),
+        HOUR..DAY => format!("{} h", seconds / HOUR),
+        DAY..MONTH => plural((seconds / DAY) as usize, "day", "days"),
+        MONTH..YEAR => plural((seconds / MONTH) as usize, "month", "months"),
+        YEAR.. => plural((seconds / YEAR) as usize, "year", "years"),
+    }
+}
+
 const STEP: f64 = 1_000.0;
 const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
 
@@ -25,7 +71,44 @@ pub fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_bytes, plural};
+    use super::{capitalised, format_age, format_ago, format_bytes, format_duration, plural};
+
+    const HOUR: u64 = 3_600;
+    const DAY: u64 = 24 * HOUR;
+
+    #[test]
+    fn ages_and_durations_read_the_same_units() {
+        let cases = [
+            (0, "now", "just now", "0 s"),
+            (59, "now", "just now", "59 s"),
+            (60, "1 min", "1 min ago", "1 min"),
+            (HOUR - 1, "59 min", "59 min ago", "59 min"),
+            (HOUR, "1 h", "1 h ago", "1 h"),
+            (15_135, "4 h", "4 h ago", "4 h 12 min"),
+            (DAY - 1, "23 h", "23 h ago", "23 h 59 min"),
+            (DAY, "1 day", "1 day ago", "1 day"),
+            (3 * DAY + 90, "3 days", "3 days ago", "3 days"),
+            (30 * DAY, "1 month", "1 month ago", "1 month"),
+            (364 * DAY, "12 months", "12 months ago", "12 months"),
+            (800 * DAY, "2 years", "2 years ago", "2 years"),
+        ];
+        for (seconds, age, ago, duration) in cases {
+            assert_eq!(format_age(seconds), age, "seconds: {seconds}");
+            assert_eq!(format_ago(seconds), ago, "seconds: {seconds}");
+            assert_eq!(format_duration(seconds), duration, "seconds: {seconds}");
+        }
+    }
+
+    #[test]
+    fn capitalised_raises_only_the_first_letter() {
+        for (text, expected) in [
+            ("", ""),
+            ("just now", "Just now"),
+            ("5 min ago", "5 min ago"),
+        ] {
+            assert_eq!(capitalised(text), expected);
+        }
+    }
 
     #[test]
     fn plural_picks_the_singular_only_for_one() {

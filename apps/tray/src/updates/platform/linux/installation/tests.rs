@@ -131,3 +131,20 @@ fn incompatible_release_cannot_replace_a_working_installation() {
         std::fs::read(&compatible).unwrap()
     );
 }
+
+#[test]
+fn a_download_with_the_right_identity_must_also_run_as_its_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("qol-tray");
+    for (reply, accepted) in [("1.2.3", true), ("1.2.4", false)] {
+        std::fs::write(&binary, format!("#!/bin/sh\necho 'qol-tray {reply}'\n")).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let result = verify_with(&binary, Some("1.2.3"), |_, _| Ok(()));
+        assert_eq!(result.is_ok(), accepted, "{reply}: {result:?}");
+        if let Err(error) = result {
+            assert!(error.is::<crate::updates::IncompatibleUpdate>());
+        }
+        let foreign = verify_with(&binary, Some("1.2.3"), |_, _| bail!("another program"));
+        assert_eq!(foreign.unwrap_err().to_string(), "another program");
+    }
+}

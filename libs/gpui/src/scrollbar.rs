@@ -7,7 +7,7 @@ use qol_theme::Motion;
 
 const BAR_REST_WIDTH: f32 = 3.0;
 const BAR_NEAR_WIDTH: f32 = qol_theme::SPACE_INSET;
-const BAR_INSET: f32 = 2.0;
+const BAR_INSET: f32 = qol_theme::SPACE_STACK;
 const BAR_THUMB_MIN: f32 = 24.0;
 const BAR_REACH: f32 = qol_theme::SPACE_PAD;
 

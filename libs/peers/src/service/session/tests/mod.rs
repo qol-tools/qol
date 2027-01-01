@@ -89,8 +89,8 @@ impl Fixture {
     async fn sessions(&self, capacity: usize) -> (NormalSession<Tracked>, NormalSession<Tracked>) {
         let (left, right) = self.connections(capacity).await;
         let (left, right) = tokio::join!(
-            NormalSession::open(left, self.left.clone()),
-            NormalSession::open(right, self.right.clone()),
+            open(left, self.left.clone()),
+            open(right, self.right.clone()),
         );
         (left.unwrap(), right.unwrap())
     }
@@ -103,13 +103,21 @@ impl Fixture {
         SessionGeneration,
     ) {
         let (left, mut right) = self.connections(4096).await;
-        let (session, ()) = tokio::join!(NormalSession::open(left, self.left.clone()), async {
+        let (session, ()) = tokio::join!(open(left, self.left.clone()), async {
             answer_hello(&mut right, &self.right).await;
         });
         let session = session.unwrap();
         let generation = session.authenticated().unwrap().generation;
         (session, right, generation)
     }
+}
+
+async fn open<S: AsyncRead + AsyncWrite + Unpin>(
+    connection: PeerConnection<S>,
+    authority: PeerAuthority,
+) -> Result<NormalSession<S>, SessionError> {
+    let dialed = authority.projection().unwrap().revision;
+    NormalSession::open(connection, authority, dialed).await
 }
 
 fn link(local: &PeerAuthority, remote: &PeerAuthority) {

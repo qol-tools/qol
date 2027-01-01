@@ -1,6 +1,8 @@
 use anyhow::Result;
 use qol_platform::Os;
 
+pub(in crate::features::plugin_store) use qol_plugin_index::AssetArch as SupportedArch;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::features::plugin_store) struct PlatformTarget {
     pub(in crate::features::plugin_store) os: SupportedOs,
@@ -10,27 +12,9 @@ pub(in crate::features::plugin_store) struct PlatformTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::features::plugin_store) struct SupportedOs(Os);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::features::plugin_store) enum SupportedArch {
-    X86_64,
-    Aarch64,
-}
-
 impl PlatformTarget {
     pub(in crate::features::plugin_store) fn current() -> Result<Self> {
         super::super::platform::release_target()
-    }
-
-    fn os_token(self) -> &'static str {
-        self.os.token()
-    }
-
-    fn arch_token(self) -> &'static str {
-        self.arch.token()
-    }
-
-    fn executable_extension(self) -> &'static str {
-        self.os.executable_extension()
     }
 }
 
@@ -41,44 +25,13 @@ impl SupportedOs {
             None => anyhow::bail!("unsupported OS for release asset resolution: {}", token),
         }
     }
-
-    fn token(self) -> &'static str {
-        self.0.name()
-    }
-
-    fn executable_extension(self) -> &'static str {
-        match self.0 {
-            Os::Windows => ".exe",
-            Os::Linux | Os::Macos => "",
-        }
-    }
-}
-
-impl SupportedArch {
-    pub(in crate::features::plugin_store) fn from_token(token: &str) -> Result<Self> {
-        match token {
-            "x86_64" => Ok(Self::X86_64),
-            "aarch64" => Ok(Self::Aarch64),
-            other => anyhow::bail!("unsupported CPU architecture for release assets: {}", other),
-        }
-    }
-
-    fn token(self) -> &'static str {
-        match self {
-            Self::X86_64 => "x86_64",
-            Self::Aarch64 => "aarch64",
-        }
-    }
 }
 
 pub(in crate::features::plugin_store) fn resolve_asset_pattern(
     pattern: &str,
     target: PlatformTarget,
 ) -> String {
-    pattern
-        .replace("{os}", target.os_token())
-        .replace("{arch}", target.arch_token())
-        + target.executable_extension()
+    qol_plugin_index::asset_name(pattern, target.os.0, target.arch)
 }
 
 #[cfg(test)]

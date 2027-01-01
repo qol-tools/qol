@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::daemon::{DaemonEvent, EventBus};
+use crate::features::plugin_store::release_integrity::IndexedHostRelease;
 use crate::plugins::SharedPluginManager;
 
 use super::super::{verify_host_update, verify_release_binary, FoundUpdate};
@@ -49,6 +50,10 @@ fn restore(
     mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     rename(retired, target).or_else(|_| std::fs::copy(retired, target).map(drop))
+}
+
+pub(super) fn can_install(_release: &IndexedHostRelease) -> bool {
+    true
 }
 
 pub(super) fn detect_install_kind() -> InstallKind {

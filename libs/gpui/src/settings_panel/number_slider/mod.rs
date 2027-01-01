@@ -21,7 +21,7 @@ use numbers::{
 };
 
 pub use compact::{CompactField, CompactSlider, SliderChange, SliderKey};
-pub(crate) use edit::{edit_key, number_key, EditAnswer, NumberEdit, NumberKey};
+pub(crate) use edit::{edit_key, EditAnswer, NumberEdit, NumberKey};
 pub(crate) use numbers::NumberRelease;
 pub use numbers::NumberSpec;
 pub(crate) use track::compact_track;

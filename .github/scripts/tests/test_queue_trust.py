@@ -38,6 +38,7 @@ GRAPH = {
     "app-ab": {"dir": "apps/ab", "deps": {"lib-a", "lib-b"}, "doctest": False},
 }
 PASSED_RUN = {"id": 30}
+PLATFORM_RUN = {"id": 40}
 GATE_PASSED = [{"name": "merge gate", "conclusion": "success"}]
 
 
@@ -48,6 +49,7 @@ def pr_plan(crates):
 class QueueTrustTests(unittest.TestCase):
     def setUp(self):
         self.runs = [PASSED_RUN]
+        self.platform_runs = {platform: [PLATFORM_RUN] for platform in ("linux", "macos", "windows")}
         self.jobs = GATE_PASSED
         self.record = {"head": PR_HEAD, "base": TESTED_BASE, "plan": pr_plan({"app-a"})}
         self.downloaded = True
@@ -75,6 +77,12 @@ class QueueTrustTests(unittest.TestCase):
             self.assertIn(f"head_sha={PR_HEAD}", args)
             self.assertIn("event=pull_request", args)
             return {"workflow_runs": self.runs}
+        for platform, runs in self.platform_runs.items():
+            if path == f"repos/{REPO}/actions/workflows/ci-{platform}.yml/runs":
+                self.assertIn(f"head_sha={PR_HEAD}", args)
+                self.assertIn("event=pull_request", args)
+                self.assertIn("status=success", args)
+                return {"workflow_runs": runs}
         if path.startswith(f"repos/{REPO}/actions/runs/") and "/jobs" in path:
             return {"jobs": self.jobs}
         raise AssertionError(f"unexpected gh api call: {args}")
@@ -93,8 +101,8 @@ class QueueTrustTests(unittest.TestCase):
             ac.main()
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    def decide(self):
-        return qt.decide(REPO, HEAD_REF, QUEUE_BASE, QUEUE_HEAD)
+    def decide(self, platform="linux"):
+        return qt.decide(REPO, platform, HEAD_REF, QUEUE_BASE, QUEUE_HEAD)
 
     def assert_runs_the_queue_plan(self, plan):
         self.assertIs(plan["trusted"], False)
@@ -113,6 +121,30 @@ class QueueTrustTests(unittest.TestCase):
                 self.runs, self.jobs, self.downloads = runs, jobs, []
                 self.assert_runs_the_queue_plan(self.decide())
                 self.assertEqual(self.downloads, [])
+
+    def test_a_platform_is_trusted_only_on_its_own_passed_pull_request_run(self):
+        self.diffs[(TESTED_BASE, QUEUE_BASE)] = []
+        self.platform_runs["macos"] = []
+        self.assert_runs_the_queue_plan(self.decide("macos"))
+        self.assertEqual(self.downloads, [])
+        for platform in ("linux", "windows"):
+            with self.subTest(platform=platform):
+                self.assertIs(self.decide(platform)["trusted"], True)
+
+    def test_the_tested_base_comes_from_the_platforms_own_run(self):
+        self.platform_runs["macos"] = [{"id": 41}, {"id": 44}]
+        self.decide("macos")
+        self.assertEqual(self.downloads[-1][3], "44")
+
+    def test_a_trusted_plan_says_whether_the_pull_request_run_had_work(self):
+        self.diffs[(TESTED_BASE, QUEUE_BASE)] = []
+        cases = [("app-a", True), ("", False)]
+        for crate, worked in cases:
+            with self.subTest(crate=crate):
+                self.record = {**self.record, "plan": pr_plan({crate} if crate else set())}
+                plan = self.decide()
+                self.assertIs(plan["trusted"], True)
+                self.assertIs(plan["tested"], worked)
 
     def test_missing_or_foreign_record_runs_the_queue_plan(self):
         cases = [
@@ -150,7 +182,7 @@ class QueueTrustTests(unittest.TestCase):
             self.assert_runs_the_queue_plan(self.decide())
 
     def test_queue_branch_without_a_pull_request_runs_the_queue_plan(self):
-        plan = qt.decide(REPO, "refs/heads/main", QUEUE_BASE, QUEUE_HEAD)
+        plan = qt.decide(REPO, "linux", "refs/heads/main", QUEUE_BASE, QUEUE_HEAD)
         self.assert_runs_the_queue_plan(plan)
 
     def test_disjoint_closures_trust_the_pull_request_run(self):
@@ -218,7 +250,7 @@ class QueueTrustTests(unittest.TestCase):
                 "BASE_SHA": QUEUE_BASE,
                 "HEAD_SHA": QUEUE_HEAD,
             }
-            with patch.dict(os.environ, env, clear=True), patch.object(sys, "argv", ["queue_trust.py"]):
+            with patch.dict(os.environ, env, clear=True), patch.object(sys, "argv", ["queue_trust.py", "linux"]):
                 self.assertEqual(qt.main(), 0)
             lines = output.read_text().splitlines()
         self.assertIn("trusted=true", lines)

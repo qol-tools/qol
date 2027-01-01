@@ -1,5 +1,5 @@
 use super::{OpenPathOutcome, PlatformOps};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,10 +30,7 @@ impl PlatformOps for Platform {
     }
 
     fn copy_to_clipboard(&self, text: &str) -> Result<()> {
-        super::pipe_to_clipboard("wl-copy", &[], text)
-            .or_else(|_| super::pipe_to_clipboard("xclip", &["-selection", "clipboard"], text))
-            .or_else(|_| super::pipe_to_clipboard("xsel", &["--clipboard", "--input"], text))
-            .map_err(|_| anyhow!("no clipboard tool found (install wl-copy, xclip, or xsel)"))
+        qol_clipboard_owner::put_text("qol", text)
     }
 
     fn available_memory_mb(&self) -> Option<u64> {

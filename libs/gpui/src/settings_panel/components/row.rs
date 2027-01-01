@@ -1,14 +1,13 @@
 use gpui::prelude::*;
 use gpui::{div, px, rgb, AnyElement, App, ClickEvent, ElementId, RenderOnce, Window};
 
-use crate::kit::kit;
 use crate::kit::Kit;
 
 use super::choice_value::SettingsChevron;
 use super::launch::{Launch, SettingsLaunch};
 use super::{
-    attention_dot, paint_settings_attention, paint_settings_selection, RowGround, DIMMED_OPACITY,
-    SETTINGS_ROW_GROUP,
+    attention_dot, paint_settings_attention, paint_settings_selection, settings_row_lit,
+    settings_row_pointable, RowGround, DIMMED_OPACITY, SETTINGS_ROW_GROUP,
 };
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -36,6 +35,7 @@ pub struct SettingsRow {
     launch: Option<Launch>,
     readout: bool,
     clickable: bool,
+    only_selects: bool,
     children: Vec<AnyElement>,
     on_click: Option<ClickHandler>,
 }
@@ -72,6 +72,7 @@ impl SettingsRow {
             launch: None,
             readout: false,
             clickable: true,
+            only_selects: false,
             children: Vec::new(),
             on_click: None,
         }
@@ -126,6 +127,11 @@ impl SettingsRow {
         self
     }
 
+    pub fn only_selects(mut self, only_selects: bool) -> Self {
+        self.only_selects = only_selects;
+        self
+    }
+
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.children.push(child.into_any_element());
         self
@@ -162,7 +168,6 @@ impl RenderOnce for SettingsRow {
             !(self.readout && self.on_click.is_some()),
             "a readout row takes no click"
         );
-        let shared = kit();
         let attention = self.attention && !(self.selected && self.focused);
         let height = match self.kind {
             RowKind::Lead => qol_theme::HEIGHT_SETTING_ROW + 2.0 * qol_theme::SPACE_GUTTER,
@@ -226,17 +231,12 @@ impl RenderOnce for SettingsRow {
             row = row.shadow(shadow);
         }
         if let Some(on_click) = self.on_click.filter(|_| self.clickable) {
-            let ground = if self.selected && self.focused {
-                self.kit.grounds.band
+            let row = if self.only_selects {
+                settings_row_lit(row, self.kit)
             } else {
-                self.kit.grounds.pane
+                settings_row_pointable(row, self.kit)
             };
-            row = shared
-                .pointable(
-                    row.cursor(gpui::CursorStyle::PointingHand),
-                    rgb(ground.lift),
-                )
-                .on_click(move |event, window, cx| on_click(event, window, cx));
+            return row.on_click(move |event, window, cx| on_click(event, window, cx));
         }
         row
     }

@@ -1,6 +1,7 @@
 use tokio::time::Instant;
 
 use super::super::{
+    forget,
     state::{validate_name, LinkedPeer, MAX_PEERS},
     AuthorityError, PeerAuthority,
 };
@@ -110,17 +111,13 @@ impl PeerAuthority {
         }
         check_remote(inner, &reserved.pin)?;
         let nearby = invitation.nearby.is_some();
-        if inner.state.peer(key.peer).is_some()
-            || inner
-                .state
-                .outbound
-                .iter()
-                .any(|entry| blocks(entry, &reserved.pin, nearby))
+        if inner
+            .state
+            .outbound
+            .iter()
+            .any(|entry| blocks(entry, &reserved.pin, nearby))
         {
             return Err(EnrollmentError::Rejected(EnrollmentRejection::Conflict));
-        }
-        if inner.state.receipts.len() >= MAX_RECEIPTS || inner.state.peers.len() >= MAX_PEERS {
-            return Err(EnrollmentError::Rejected(EnrollmentRejection::Capacity));
         }
         let receipt = EnrollmentReceipt {
             invitation: key.invitation,
@@ -133,6 +130,15 @@ impl PeerAuthority {
             joiner_lifetime: reserved.lifetime,
         };
         let mut candidate = inner.state.clone();
+        if candidate.peer(key.peer).is_some() {
+            forget(&mut candidate, key.peer)?;
+            candidate
+                .operations
+                .retain(|link| link.peer != key.peer || link.active());
+        }
+        if candidate.receipts.len() >= MAX_RECEIPTS || candidate.peers.len() >= MAX_PEERS {
+            return Err(EnrollmentError::Rejected(EnrollmentRejection::Capacity));
+        }
         for entry in candidate
             .outbound
             .iter_mut()
@@ -142,6 +148,7 @@ impl PeerAuthority {
                 entry.state = OutboundEnrollmentState::Abandoned {};
             }
         }
+        let linked = reserved.pin.clone();
         candidate.peers.push(LinkedPeer {
             pin: reserved.pin.clone(),
             name: reserved.name.clone(),
@@ -157,7 +164,9 @@ impl PeerAuthority {
             }
             Ok(())
         })?;
-        inner.invitations.retain(|entry| entry.id != key.invitation);
+        inner
+            .invitations
+            .retain(|entry| entry.id != key.invitation && !entry.offers_to(&linked));
         Ok(receipt)
     }
 
@@ -198,7 +207,9 @@ impl PeerAuthority {
             ));
         };
         validate_name(name)?;
-        if inner.state.receipts.len() >= MAX_RECEIPTS || inner.state.peers.len() >= MAX_PEERS {
+        if inner.state.receipts.len() >= MAX_RECEIPTS
+            || (inner.state.peers.len() >= MAX_PEERS && inner.state.peer(pin.peer_id()).is_none())
+        {
             return Err(EnrollmentError::Rejected(EnrollmentRejection::Capacity));
         }
         let now = Instant::now();
@@ -206,12 +217,11 @@ impl PeerAuthority {
             .invitations
             .iter()
             .any(|entry| entry.id == request.invitation && entry.nearby.is_some());
-        if inner.state.peer(pin.peer_id()).is_some()
-            || inner
-                .state
-                .receipts
-                .iter()
-                .any(|entry| entry.receipt.transaction == request.transaction)
+        if inner
+            .state
+            .receipts
+            .iter()
+            .any(|entry| entry.receipt.transaction == request.transaction)
             || inner.state.outbound.iter().any(|entry| {
                 entry.transaction == request.transaction
                     || entry.invitation == request.invitation
@@ -335,12 +345,7 @@ impl PeerAuthority {
 }
 
 fn blocks(entry: &super::OutboundJoin, pin: &PeerPin, nearby: bool) -> bool {
-    entry.pin == *pin
-        && match entry.state {
-            OutboundEnrollmentState::Abandoned {} => false,
-            OutboundEnrollmentState::Pending {} => !nearby,
-            OutboundEnrollmentState::Committed { .. } => true,
-        }
+    !nearby && entry.pin == *pin && matches!(entry.state, OutboundEnrollmentState::Pending {})
 }
 
 fn matching_receipt(

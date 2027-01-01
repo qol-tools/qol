@@ -35,20 +35,22 @@ pub fn backend_id() -> &'static BackendId {
 pub struct KittyBackend {
     runner: Arc<dyn CommandRunner>,
     endpoints: Arc<dyn EndpointSource>,
+    calling_client: fn() -> Option<i32>,
 }
 
 impl KittyBackend {
     #[cfg(test)]
     fn with_runner(runner: Arc<dyn CommandRunner>) -> Self {
-        Self {
-            runner,
-            endpoints: Arc::new(LegacyEndpointSource),
-        }
+        Self::with_parts(runner, Arc::new(LegacyEndpointSource))
     }
 
     #[cfg(test)]
     fn with_parts(runner: Arc<dyn CommandRunner>, endpoints: Arc<dyn EndpointSource>) -> Self {
-        Self { runner, endpoints }
+        Self {
+            runner,
+            endpoints,
+            calling_client: || None,
+        }
     }
 
     fn run_at(
@@ -201,6 +203,7 @@ impl Default for KittyBackend {
         Self {
             runner: Arc::new(SystemCommandRunner::default()),
             endpoints: Arc::new(SystemEndpointSource),
+            calling_client: crate::cli::calling_client,
         }
     }
 }
@@ -240,16 +243,8 @@ impl TerminalBackend for KittyBackend {
     }
 
     fn current_session_id(&self) -> Option<SessionId> {
-        current_session_id(
-            std::env::var("KITTY_WINDOW_ID").ok().as_deref(),
-            &self.endpoints.current(),
-        )
+        self.caller_session_id(current_window_id())
     }
-}
-
-fn current_session_id(native: Option<&str>, endpoint: &Endpoint) -> Option<SessionId> {
-    let window_id = native?.parse().ok()?;
-    SessionId::new(backend_id().clone(), endpoint.native_id(window_id)).ok()
 }
 
 impl SessionInventory for KittyBackend {
@@ -481,20 +476,44 @@ impl SessionSpawner for KittyBackend {
     fn spawn(&self, request: &SpawnRequest) -> Result<SessionId, TerminalError> {
         self.spawn_at(
             request,
-            current_window_id(),
+            self.caller_window(current_window_id()),
             std::env::var("PATH").ok().as_deref(),
         )
     }
 }
 
 impl KittyBackend {
+    fn caller_session_id(&self, own_window_id: Option<u64>) -> Option<SessionId> {
+        let (endpoint, window_id) = self.caller_window(own_window_id)?;
+        SessionId::new(backend_id().clone(), endpoint.native_id(window_id)).ok()
+    }
+
+    fn caller_window(&self, own_window_id: Option<u64>) -> Option<(Endpoint, u64)> {
+        if let Some(window_id) = own_window_id {
+            return Some((self.endpoints.current(), window_id));
+        }
+        let client = (self.calling_client)()?;
+        self.endpoints.endpoints().into_iter().find_map(|endpoint| {
+            let session = self
+                .sessions_at(&endpoint)
+                .ok()?
+                .into_iter()
+                .find(|session| session.foreground_pids.contains(&client))?;
+            let window_id = session.id.native().rsplit('.').next()?.parse().ok()?;
+            Some((endpoint, window_id))
+        })
+    }
+
     fn spawn_at(
         &self,
         request: &SpawnRequest,
-        caller_window_id: Option<u64>,
+        caller: Option<(Endpoint, u64)>,
         path: Option<&str>,
     ) -> Result<SessionId, TerminalError> {
-        let endpoint = self.endpoints.current();
+        let (endpoint, caller_window_id) = match caller {
+            Some((endpoint, window_id)) => (endpoint, Some(window_id)),
+            None => (self.endpoints.current(), None),
+        };
         let layout = self.layout_at(&endpoint);
         let keep_focus = layout.as_ref().is_none_or(KittyLs::has_focus);
         let anchor_window_id = match request.in_active_window {
@@ -722,8 +741,8 @@ mod tests {
 
     use super::endpoint::{Endpoint, EndpointSource};
     use super::{
-        current_session_id, routed_args, strings, wait_with_timeout, CommandOutput, CommandRunner,
-        KittyBackend, SystemCommandRunner,
+        routed_args, strings, wait_with_timeout, CommandOutput, CommandRunner, KittyBackend,
+        SystemCommandRunner,
     };
     use crate::cli::{CliLaunchProgram, CliToolId};
     use crate::{
@@ -799,23 +818,64 @@ mod tests {
 
     #[test]
     fn current_session_identity_uses_the_backend_contract() {
-        let endpoint = Endpoint::legacy();
+        let backend = KittyBackend::with_runner(FakeRunner::with_outputs(Vec::new()));
         assert_eq!(
-            current_session_id(Some("42"), &endpoint).unwrap(),
+            backend.caller_session_id(Some(42)).unwrap(),
             SessionId::new(backend_id().clone(), "42").unwrap()
         );
-        assert!(current_session_id(None, &endpoint).is_none());
-        assert!(current_session_id(Some("bad:id"), &endpoint).is_none());
+        assert!(backend.caller_session_id(None).is_none());
     }
 
     #[test]
     fn current_session_identity_includes_the_terminal_instance() {
-        let endpoint = Endpoint::fixture("k1_2", "unix:/tmp/kitty-1");
+        let backend = KittyBackend::with_parts(
+            FakeRunner::with_outputs(Vec::new()),
+            FixedEndpointSource::new(vec![Endpoint::fixture("k1_2", "unix:/tmp/kitty-1")]),
+        );
 
         assert_eq!(
-            current_session_id(Some("42"), &endpoint).unwrap(),
+            backend.caller_session_id(Some(42)).unwrap(),
             SessionId::new(backend_id().clone(), "k1_2.42").unwrap()
         );
+    }
+
+    #[test]
+    fn a_chat_without_a_window_of_its_own_is_the_window_that_shows_it() {
+        let shown = |pid: i32| {
+            format!(
+                r#"[{{"tabs":[{{"windows":[{{"id":42,"title":"Chat","cwd":"/a","pid":900,"foreground_processes":[{{"pid":{pid},"cmdline":["claude"]}}]}}]}}]}}]"#
+            )
+        };
+        let endpoints = || {
+            FixedEndpointSource::new(vec![
+                Endpoint::fixture("k1_1", "unix:/tmp/kitty-1"),
+                Endpoint::fixture("k1_2", "unix:/tmp/kitty-2"),
+            ])
+        };
+        let cases = [
+            ([shown(7), shown(4242)], Some("k1_2.42")),
+            ([shown(4242), shown(7)], Some("k1_1.42")),
+            ([shown(7), shown(8)], None),
+        ];
+        for (screens, expected) in cases {
+            let runner = FakeRunner::with_outputs(screens.into_iter().map(success).collect());
+            let mut backend = KittyBackend::with_parts(runner, endpoints());
+            backend.calling_client = || Some(4242);
+
+            let current = backend.caller_session_id(None);
+
+            assert_eq!(current.as_ref().map(SessionId::native), expected);
+        }
+    }
+
+    #[test]
+    fn a_window_of_its_own_wins_over_the_window_that_shows_the_chat() {
+        let runner = FakeRunner::with_outputs(Vec::new());
+        let mut backend = KittyBackend::with_runner(runner.clone());
+        backend.calling_client = || Some(4242);
+
+        assert_eq!(backend.caller_session_id(Some(7)).unwrap().native(), "7");
+        assert!(runner.calls.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -1466,7 +1526,7 @@ mod tests {
         let session = backend
             .spawn_at(
                 &spawn_request(SpawnSurface::Tab),
-                Some(42),
+                Some((Endpoint::fixture("k1_2", "unix:/tmp/kitty-2"), 42)),
                 Some("/usr/bin:/bin"),
             )
             .unwrap();
@@ -1518,7 +1578,9 @@ mod tests {
         let mut request = spawn_request(SpawnSurface::Tab);
         request.in_active_window = true;
 
-        backend.spawn_at(&request, Some(42), None).unwrap();
+        backend
+            .spawn_at(&request, Some((Endpoint::legacy(), 42)), None)
+            .unwrap();
 
         let calls = runner.calls.lock().unwrap();
         assert_eq!(
@@ -1676,7 +1738,11 @@ mod tests {
             let backend = KittyBackend::with_runner(runner.clone());
 
             backend
-                .spawn_at(&spawn_request(SpawnSurface::Tab), Some(42), None)
+                .spawn_at(
+                    &spawn_request(SpawnSurface::Tab),
+                    Some((Endpoint::legacy(), 42)),
+                    None,
+                )
                 .unwrap();
 
             let calls = runner.calls.lock().unwrap();

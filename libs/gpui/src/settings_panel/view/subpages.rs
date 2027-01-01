@@ -1,3 +1,4 @@
+use crate::word::Word;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -18,8 +19,8 @@ use super::super::rows::{
 use super::super::SettingsDestination;
 use super::list_card::{item_card_rows, item_card_sync, value_tone};
 use super::{
-    action_refresh_payload, horizontal_step_direction, opens_a_card, parsed_color, row_description,
-    Level, LevelHeader, SettingsPanelView,
+    action_refresh_payload, opens_a_card, opens_a_page, parsed_color, row_description, Level,
+    LevelHeader, SettingsPanelView,
 };
 use crate::phantom_nav::NavAxis;
 
@@ -27,7 +28,7 @@ const INLINE_ID_STRIDE: usize = 1000;
 
 pub(super) struct PendingToggle {
     pub(super) prompt: SettingsConfirmation,
-    row_index: usize,
+    pub(super) row_index: usize,
     item_id: String,
     turn_on: bool,
 }
@@ -41,10 +42,10 @@ pub(super) enum InlineBehavior {
 }
 
 impl InlineBehavior {
-    pub(super) fn hint(self) -> Option<&'static str> {
+    pub(super) fn hint(self) -> Option<Word> {
         match self {
-            Self::Open | Self::Feature(_) => Some("open"),
-            Self::Toggle(_) => Some("flip"),
+            Self::Open | Self::Feature(_) => Some(Word::OPEN),
+            Self::Toggle(_) => Some(Word::FLIP),
             Self::ReadOnly => None,
         }
     }
@@ -71,7 +72,7 @@ fn toggle_question(
     confirm_question(&toggle, turn_on)
 }
 
-fn card_toggle_item(
+pub(super) fn card_toggle_item(
     root_rows: &[Row],
     origin_row: usize,
     slot: usize,
@@ -110,6 +111,33 @@ pub(super) fn inline_behavior(
         (false, Some(on)) => InlineBehavior::Toggle(on),
         (false, None) => InlineBehavior::ReadOnly,
     }
+}
+
+pub(super) fn selected_member(root_rows: &[Row], level: &Level) -> Option<(usize, String, String)> {
+    item_member_at(root_rows, level, level.selected)
+}
+
+pub(super) fn item_member_at(
+    root_rows: &[Row],
+    level: &Level,
+    index: usize,
+) -> Option<(usize, String, String)> {
+    let card = level.list_item.as_ref()?;
+    let RowControl::List { actions, items, .. } = &root_rows.get(card.origin_row)?.control else {
+        return None;
+    };
+    let item = items.iter().find(|item| item.id == card.item_id)?;
+    let action = list_item_actions(actions, item).into_iter().nth(index)?;
+    let (field, member) = action.member_of.zip(action.member)?;
+    Some((card.origin_row, field, member))
+}
+
+fn inline_state(root_rows: &[Row], row_index: usize, item_id: &str) -> Option<bool> {
+    let RowControl::List { actions, items, .. } = &root_rows.get(row_index)?.control else {
+        return None;
+    };
+    let item = items.iter().find(|item| item.id == item_id)?;
+    Some(resolve_row_toggle(actions.row_toggle.as_ref()?, &item.data).on)
 }
 
 fn confirm_question(toggle: &ResolvedRowToggle, turn_on: bool) -> Option<SettingsConfirmation> {
@@ -250,9 +278,7 @@ impl SettingsPanelView {
 
     pub(super) fn opens_after_landing(&self, row: usize) -> bool {
         self.level_rows().get(row).is_some_and(|row| {
-            opens_a_card(&row.control)
-                || matches!(row.control, RowControl::Subpage { .. })
-                || is_inline_list(&row.control)
+            opens_a_card(&row.control) || opens_a_page(&row.control) || is_inline_list(&row.control)
         })
     }
 
@@ -264,6 +290,11 @@ impl SettingsPanelView {
         let (status, switch) = match &row.control {
             RowControl::Subpage { status, switch } => (status.as_deref(), switch.as_deref()),
             _ => (None, None),
+        };
+        let stored = if let RowControl::PageToggle(on) = row.control {
+            Some(on)
+        } else {
+            None
         };
         let text = match status {
             Some(status) if status.error.is_some() => "unavailable".to_string(),
@@ -287,6 +318,7 @@ impl SettingsPanelView {
             .selected(selected, focused)
             .child(label_group)
             .child(self.row_bounds_canvas(index))
+            .only_selects(!self.click_acts(index))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if !event.standard_click() {
                     return;
@@ -307,19 +339,31 @@ impl SettingsPanelView {
                     self.kit,
                 ));
             }
-            line = line.child(SettingsFeature::new(on, None, ground, self.kit).on_toggle(
-                ("settings-page-switch", index),
-                cx.listener(move |this, _, _, cx| {
-                    this.level_mut().selected = index;
-                    this.take_pointer_keys();
-                    this.dispatch_page_switch(index, None, cx);
-                    cx.notify();
-                }),
-            ));
+            line = line.child(self.page_feature(index, on, ground, cx));
+        } else if let Some(on) = stored {
+            line = line.child(self.page_feature(index, on, ground, cx));
         } else {
             line = line.opens(true);
         }
         line
+    }
+
+    fn page_feature(
+        &self,
+        index: usize,
+        on: bool,
+        ground: RowGround,
+        cx: &mut Context<Self>,
+    ) -> SettingsFeature {
+        SettingsFeature::new(on, None, ground, self.kit).on_toggle(
+            ("settings-page-switch", index),
+            cx.listener(move |this, _, _, cx| {
+                this.level_mut().selected = index;
+                this.take_pointer_keys();
+                this.dispatch_page_switch(index, None, cx);
+                cx.notify();
+            }),
+        )
     }
 
     pub(super) fn dispatch_page_switch(
@@ -328,6 +372,14 @@ impl SettingsPanelView {
         turn_on: Option<bool>,
         cx: &mut Context<Self>,
     ) {
+        if matches!(
+            self.level_rows().get(row_index).map(|row| &row.control),
+            Some(RowControl::PageToggle(_))
+        ) {
+            self.level_mut().selected = row_index;
+            self.toggle(turn_on);
+            return;
+        }
         let ready = matches!(self.row_query_state(row_index), RowQueryState::Ready);
         let Some(row) = self.level_rows().get(row_index) else {
             return;
@@ -436,40 +488,31 @@ impl SettingsPanelView {
         }
     }
 
-    pub(super) fn step_inline_slot(&mut self, direction: isize) -> bool {
-        let selected = self.level().selected;
+    pub(super) fn selectable_lines(&self) -> Vec<(usize, usize)> {
         let needle = self.filter_needle();
-        let count = match self.level_rows().get(selected) {
+        let slots = |index: usize| match self.level_rows().get(index) {
             Some(row) if is_inline_list(&row.control) => {
-                inline_item_indices(&row.control, needle.as_deref()).len()
+                inline_item_indices(&row.control, needle.as_deref())
+                    .len()
+                    .max(1)
             }
-            _ => return false,
+            _ => 1,
         };
-        let slot = self.inline_slot(selected) as isize;
-        let next = slot + direction;
-        if count == 0 || next < 0 || next >= count as isize {
-            return false;
-        }
-        self.set_inline_slot(selected, next as usize);
-        self.sync_scroll();
-        true
+        self.selectable_rows()
+            .into_iter()
+            .flat_map(|index| (0..slots(index)).map(move |slot| (index, slot)))
+            .collect()
     }
 
-    pub(super) fn enter_inline_row(&mut self, direction: isize) {
-        let selected = self.level().selected;
-        let needle = self.filter_needle();
-        let count = match self.level_rows().get(selected) {
-            Some(row) if is_inline_list(&row.control) => {
-                inline_item_indices(&row.control, needle.as_deref()).len()
-            }
-            _ => return,
-        };
-        let slot = if direction < 0 {
-            count.saturating_sub(1)
-        } else {
-            0
-        };
-        self.set_inline_slot(selected, slot);
+    pub(super) fn enter_line(&mut self, (index, slot): (usize, usize)) {
+        self.level_mut().selected = index;
+        if self
+            .level_rows()
+            .get(index)
+            .is_some_and(|row| is_inline_list(&row.control))
+        {
+            self.set_inline_slot(index, slot);
+        }
     }
 
     fn selected_inline_item(&self, row_index: usize) -> Option<(&ListItem, InlineBehavior)> {
@@ -483,7 +526,7 @@ impl SettingsPanelView {
         Some((item, inline_behavior(&self.root().rows, row_index, item)))
     }
 
-    pub(super) fn inline_enter_hint(&self, row_index: usize) -> Option<&'static str> {
+    pub(super) fn inline_enter_hint(&self, row_index: usize) -> Option<Word> {
         let (_, behavior) = self.selected_inline_item(row_index)?;
         behavior.hint()
     }
@@ -532,14 +575,6 @@ impl SettingsPanelView {
         let slot = level.selected.checked_sub(self.list_card_offset())?;
         let (item, behavior) = card_toggle_item(&self.root().rows, origin_row, slot)?;
         Some((origin_row, item, behavior))
-    }
-
-    pub(super) fn card_toggle_hint(&self) -> Option<&'static str> {
-        let (_, item, behavior) = self.selected_card_toggle()?;
-        if item.pending {
-            return None;
-        }
-        behavior.hint()
     }
 
     pub(super) fn toggle_card_item(&mut self, cx: &mut Context<Self>) -> bool {
@@ -648,6 +683,7 @@ impl SettingsPanelView {
                 let mut line = SettingsRow::setting(("settings-inline-item", key), self.kit)
                     .selected(selected, focused)
                     .opens(behavior == InlineBehavior::Open)
+                    .only_selects(behavior == InlineBehavior::ReadOnly)
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         if !event.standard_click() {
                             return;
@@ -808,7 +844,8 @@ impl SettingsPanelView {
         let selected = level.selected;
         let row = self.level_rows().get(selected)?;
         match &row.control {
-            RowControl::Subpage {
+            RowControl::PageToggle(_)
+            | RowControl::Subpage {
                 switch: Some(_), ..
             } => Some(SwitchTarget::Page(selected)),
             RowControl::List { actions, .. } if actions.inline && actions.row_toggle.is_some() => {
@@ -820,21 +857,35 @@ impl SettingsPanelView {
                     item_id: item.id.clone(),
                 })
             }
-            _ => None,
+            RowControl::Page
+            | RowControl::Subpage { .. }
+            | RowControl::Toggle(_)
+            | RowControl::Select { .. }
+            | RowControl::MultiSelect { .. }
+            | RowControl::Number { .. }
+            | RowControl::Text(_)
+            | RowControl::TextList(_)
+            | RowControl::Color(_)
+            | RowControl::Placement(_)
+            | RowControl::Action { .. }
+            | RowControl::Status { .. }
+            | RowControl::QrCode { .. }
+            | RowControl::List { .. }
+            | RowControl::Gamepad { .. }
+            | RowControl::DisplayLayout(_)
+            | RowControl::ObjectArray(_)
+            | RowControl::Unsupported { .. } => None,
         }
     }
 
-    pub(super) fn on_switch_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let Some(direction) = horizontal_step_direction(key) else {
-            return false;
-        };
+    pub(super) fn turn_switch(&mut self, turn_on: bool, cx: &mut Context<Self>) {
         let Some(target) = self.switch_target() else {
-            return false;
+            return;
         };
+        let direction = if turn_on { 1.0 } else { -1.0 };
         if self.nav_guard.swallow(NavAxis::Horizontal, direction) {
-            return true;
+            return;
         }
-        let turn_on = direction > 0.0;
         match target {
             SwitchTarget::Page(row) => self.dispatch_page_switch(row, Some(turn_on), cx),
             SwitchTarget::Inline { row, item_id } => {
@@ -847,7 +898,6 @@ impl SettingsPanelView {
                 self.flip_item_control(Some(turn_on), cx);
             }
         }
-        true
     }
 
     pub(super) fn flip_item_control(
@@ -883,24 +933,8 @@ impl SettingsPanelView {
         turn_on: Option<bool>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(card) = self.level().list_item.as_ref() else {
-            return false;
-        };
-        let origin_row = card.origin_row;
-        let item_id = card.item_id.clone();
-        let selected = self.level().selected;
-        let Some(RowControl::List { actions, items, .. }) =
-            self.root().rows.get(origin_row).map(|row| &row.control)
+        let Some((origin_row, field, member)) = selected_member(&self.root().rows, self.level())
         else {
-            return false;
-        };
-        let Some(item) = items.iter().find(|item| item.id == item_id) else {
-            return false;
-        };
-        let Some(action) = list_item_actions(actions, item).into_iter().nth(selected) else {
-            return false;
-        };
-        let Some((field, member)) = action.member_of.zip(action.member) else {
             return false;
         };
         let now = member_on(&self.root().rows, origin_row, &field, &member);
@@ -960,8 +994,37 @@ impl SettingsPanelView {
         true
     }
 
-    pub(super) fn switch_hint(&self) -> bool {
-        self.switch_target().is_some()
+    pub(super) fn switch_state(&self) -> Option<bool> {
+        let level = self.level();
+        match self.switch_target()? {
+            SwitchTarget::Page(row) => self.page_switch_state(row),
+            SwitchTarget::Inline { row, item_id } => inline_state(&self.root().rows, row, &item_id),
+            SwitchTarget::Member => {
+                let rows = &self.root().rows;
+                let (origin_row, field, member) = selected_member(rows, level)?;
+                Some(member_on(rows, origin_row, &field, &member))
+            }
+            SwitchTarget::Control => {
+                let row = level.rows.get(level.selected)?;
+                Some(matches!(row.control, RowControl::Toggle(true)))
+            }
+        }
+    }
+
+    fn page_switch_state(&self, row_index: usize) -> Option<bool> {
+        let row = self.level_rows().get(row_index)?;
+        if let RowControl::PageToggle(on) = &row.control {
+            return Some(*on);
+        }
+        let RowControl::Subpage {
+            switch: Some(switch),
+            ..
+        } = &row.control
+        else {
+            return None;
+        };
+        let ready = matches!(self.row_query_state(row_index), RowQueryState::Ready);
+        page_switch_plan(switch, ready, None).map(|_| switch.active)
     }
 }
 
@@ -984,6 +1047,7 @@ mod tests {
         row_is_selectable, toggle_question, InlineBehavior,
     };
     use super::{Row, RowControl, RowSection};
+    use crate::word::Word;
     use qol_config::contract::{
         resolve_row_toggle, RowControlKind, RowControlSpec, RowToggleConfirmSpec, RowToggleSpec,
     };
@@ -1093,7 +1157,7 @@ mod tests {
         });
         let behavior = inline_behavior(&[row], 0, &item("a"));
         assert_eq!(behavior, InlineBehavior::Feature(false));
-        assert_eq!(behavior.hint(), Some("open"));
+        assert_eq!(behavior.hint(), Some(Word::OPEN));
     }
 
     fn apps_rows() -> Vec<Row> {
@@ -1145,7 +1209,7 @@ mod tests {
             let (item, behavior) = card_toggle_item(&rows, apps, slot).expect("app row");
             assert_eq!(item.id, id);
             assert_eq!(behavior, InlineBehavior::Toggle(on));
-            assert_eq!(behavior.hint(), Some("flip"));
+            assert_eq!(behavior.hint(), Some(Word::FLIP));
         }
         assert!(card_toggle_item(&rows, apps, 2).is_none());
         assert!(card_toggle_item(&rows, apps + 100, 0).is_none());
@@ -1237,7 +1301,7 @@ mod tests {
         items.push(item("a"));
         let (_, behavior) = card_toggle_item(&[row], 0, 0).expect("row");
         assert_eq!(behavior, InlineBehavior::Feature(false));
-        assert_eq!(behavior.hint(), Some("open"));
+        assert_eq!(behavior.hint(), Some(Word::OPEN));
         assert_ne!(behavior, InlineBehavior::Toggle(false));
     }
 

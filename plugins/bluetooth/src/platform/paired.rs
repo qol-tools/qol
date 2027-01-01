@@ -4,17 +4,18 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use qol_host_fixes::{findings_payload, HostFixes};
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 use qol_runtime::protocol::DaemonRequest;
 use qol_sync::RwLock;
 
 use crate::bluetooth::{
     adapter_options, connection_ready, device_address, devices_payload, forget_failed_pair,
-    managed_device_options, nearby_payload, normalize_address, pair_address,
+    managed_device_options, nearby_payload, normalize_address, pair_address, power_attempt,
     retry::{RetryPolicy, RetryState},
     search_status_payload, AdapterHealth, AdapterInfo, DaemonAction, DaemonHooks, DaemonReply,
     DeviceActionState, DeviceInfo, DeviceIntent, DeviceOption, DiscoveryState, ReconnectFailure,
-    ReconnectReport, ReconnectSelection,
+    ReconnectReport, ReconnectSelection, RECONNECT_ATTEMPT, SEARCH_ATTEMPT,
 };
 use crate::config::ReconnectConfig;
 use crate::hostfix::{problems_payload, BluetoothHostFixes};
@@ -376,8 +377,7 @@ fn spawn_host_fix(id: String) {
             }
             Err(error) => {
                 qol_runtime::probe!("BLUETOOTH_HOST_FIX", "stage=apply fix={id} outcome=failed");
-                log::warn!("Bluetooth host fix {id} failed: {error:#}");
-                send_notification("Bluetooth", &format!("{error:#}"));
+                send_failure(&could_not("apply the Bluetooth fix").caused_by(&error));
             }
         }
     }));
@@ -428,9 +428,9 @@ fn run_device_command(address: &str, label: &str, action: impl FnOnce() -> Resul
     finish_device_action(address, label, &result);
 }
 
-fn report_daemon_failure(label: &str, result: Result<()>) {
+fn tell_failure(attempt: &str, result: Result<()>) {
     if let Err(error) = result {
-        log::warn!("Bluetooth {label} failed: {error:#}");
+        send_failure(&could_not(attempt).caused_by(&error));
     }
 }
 
@@ -443,8 +443,8 @@ fn handle_daemon_command<S: PairedStack>(
     match command {
         DaemonCommand::Kill => return false,
         DaemonCommand::Reload(fresh) => *config = fresh,
-        DaemonCommand::SetAdapterPower(powered) => report_daemon_failure(
-            "adapter power change",
+        DaemonCommand::SetAdapterPower(powered) => tell_failure(
+            power_attempt(powered),
             S::set_adapter_powered(powered).map(std::mem::drop),
         ),
         DaemonCommand::Pair(address) => run_device_command(&address, "pair", || {
@@ -467,8 +467,9 @@ fn handle_daemon_command<S: PairedStack>(
             Ok(())
         }),
         DaemonCommand::StartSearch => {
-            if S::search_devices(config).is_err() {
+            if let Err(error) = S::search_devices(config) {
                 reset_discovery_state();
+                send_failure(&could_not(SEARCH_ATTEMPT).caused_by(&error));
             }
         }
         DaemonCommand::StopSearch => mark_search_stopped(),
@@ -479,12 +480,14 @@ fn handle_daemon_command<S: PairedStack>(
             } else {
                 ReconnectSelection::Managed
             };
-            report_daemon_failure(
-                "reconnect",
-                reconnect_devices::<S>(config, selection).map(std::mem::drop),
-            )
+            let told = reconnect_devices::<S>(config, selection).map(|report| {
+                if let Some(failure) = report.unanswered() {
+                    send_failure(&failure);
+                }
+            });
+            tell_failure(RECONNECT_ATTEMPT, told)
         }
-        DaemonCommand::Settings => report_daemon_failure("settings", (hooks.open_settings_page)()),
+        DaemonCommand::Settings => tell_failure("open the settings", (hooks.open_settings_page)()),
     }
     true
 }

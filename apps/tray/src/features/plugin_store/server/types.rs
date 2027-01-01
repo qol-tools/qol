@@ -7,6 +7,7 @@ use super::restart::RestartPort;
 use crate::daemon::Daemon;
 #[cfg(feature = "dev")]
 use crate::dev::state::DiscoveredPluginInfo;
+use crate::plugins::manifest::SwitchDeclaration;
 use crate::plugins::{ActionType, PluginId, PluginLoader, SharedPluginManager};
 use axum::extract::FromRef;
 use qol_sync::{Mutex, RwLock};
@@ -81,6 +82,11 @@ impl AppState {
         let github_connect = Arc::new(crate::features::profile::sync::GitHubConnect::new(
             github_auth_service.clone(),
             sync_service.clone(),
+            Arc::new(crate::features::profile::host::TrayProfileHost {
+                plugins_dir: plugins_dir.clone(),
+                plugin_manager: plugin_manager.clone(),
+                daemon: daemon.clone(),
+            }),
         ));
         let state = Self {
             plugins_dir,
@@ -196,6 +202,8 @@ pub(super) struct PluginAction {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) picture: Option<String>,
     pub(super) hotkey: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) switch: Option<SwitchDeclaration>,
 }
 
 #[derive(Clone, Serialize)]
@@ -205,6 +213,7 @@ pub(super) struct InstalledPlugin {
     pub(super) name: String,
     pub(super) description: String,
     pub(super) version: String,
+    pub(super) picture: String,
     pub(super) loaded: bool,
     pub(super) load_error: Option<String>,
     pub(super) has_cover: bool,

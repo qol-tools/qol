@@ -1,8 +1,10 @@
+use super::held_pins;
 use super::import::{
-    normalize_and_validate_imported_plugin_configs, project_plugin_configs_to_dir,
+    missing_plugins, normalize_and_validate_imported_plugin_configs, project_plugin_configs_to_dir,
     remove_live_plugin_configs_missing_from_profile,
 };
-use super::plugins_lock::build_plugins_lock;
+use super::pin_resolver::pins_from_indexes;
+use super::plugins_lock::{build_plugins_lock, sync_plugins_lock_from_imported_state};
 use super::storage::{
     read_installed_plugin_configs_from_dir, read_plugin_configs_from_dirs,
     read_profile_plugin_configs_from_dir, replace_plugin_configs_in_dir,
@@ -13,7 +15,7 @@ use crate::plugins::manifest::{Capabilities, MenuConfig, PluginInfo};
 use crate::plugins::{Plugin, PluginId, PluginManifest, PluginSource, PluginUid};
 use qol_platform::Os;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -141,6 +143,26 @@ fn test_lock_entry(id: &str, uid: &str) -> PluginLockEntry {
         version: "1.0.0".to_string(),
         platforms: None,
     }
+}
+
+#[test]
+fn only_plugins_this_computer_lacks_are_installed_from_the_profile() {
+    let tmp = TempDir::new().unwrap();
+    let plugins_dir = tmp.path().join("plugins");
+    fs::create_dir_all(plugins_dir.join("plugin-on-disk")).unwrap();
+    let lock = vec![
+        test_lock_entry("plugin-loaded", "u-loaded"),
+        test_lock_entry("plugin-on-disk", "u-on-disk"),
+        test_lock_entry("plugin-absent", "u-absent"),
+    ];
+    let loaded = HashSet::from(["plugin-loaded".to_string()]);
+
+    let missing: Vec<String> = missing_plugins(&plugins_dir, &lock, &loaded)
+        .into_iter()
+        .map(|entry| entry.id)
+        .collect();
+
+    assert_eq!(missing, vec!["plugin-absent".to_string()]);
 }
 
 #[test]
@@ -405,7 +427,7 @@ fn profile_export_bundle_serializes_flat_hotkeys_and_shortcuts() {
 }
 
 #[test]
-fn build_plugins_lock_preserves_unsupported_entries_and_resolves_repo_sources() {
+fn build_plugins_lock_keeps_missing_entries_and_resolves_repo_sources() {
     let existing = PluginsLock {
         version: CURRENT_PROFILE_VERSION,
         plugins: vec![
@@ -457,6 +479,7 @@ fn build_plugins_lock_preserves_unsupported_entries_and_resolves_repo_sources() 
             "plugin-default",
             "plugin-dev",
             "plugin-existing",
+            "plugin-missing",
             "plugin-unsupported",
         ]
     );
@@ -479,10 +502,53 @@ fn build_plugins_lock_preserves_unsupported_entries_and_resolves_repo_sources() 
     assert_eq!(version_for(&lock, "plugin-existing"), "1.2.3");
     assert_eq!(version_for(&lock, "plugin-dev"), "8.8.8");
     assert_eq!(version_for(&lock, "plugin-unsupported"), "9.9.9");
-    assert!(!lock
-        .plugins
-        .iter()
-        .any(|plugin| plugin.id == "plugin-missing"));
+    assert_eq!(version_for(&lock, "plugin-missing"), "4.5.6");
+}
+
+#[test]
+fn a_renamed_plugin_leaves_no_entry_under_its_old_id() {
+    let old = test_lock_entry("plugin-lights", "plugin-lights");
+    let new = test_lock_entry("qol-lights", "qol-lights");
+    let installed = || test_plugin("qol-lights", "2.0.0", PluginSource::Installed, None);
+    let cases = [
+        (vec![old.clone()], vec![installed()]),
+        (vec![old.clone()], Vec::new()),
+        (vec![old.clone(), new.clone()], Vec::new()),
+        (vec![new, old], vec![installed()]),
+    ];
+    for (stored, plugins) in cases {
+        let existing = PluginsLock {
+            version: CURRENT_PROFILE_VERSION,
+            plugins: stored.clone(),
+        };
+
+        let lock = build_plugins_lock(plugins.iter(), &existing, &HashMap::new());
+
+        let ids = lock
+            .plugins
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec!["qol-lights"], "stored: {stored:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_install_keeps_its_entry_through_the_next_rebuild() {
+    let (_guard, _root, _env, plugins_dir) = setup_profile_env().await;
+    ensure_profile_dirs().unwrap();
+    let stored = PluginsLock {
+        version: CURRENT_PROFILE_VERSION,
+        plugins: vec![test_lock_entry("qol-lights", "u-lights-0001")],
+    };
+    save_plugins_lock(&stored).unwrap();
+    let _source_guard = crate::features::plugin_store::source::test_seam::install(Vec::new());
+
+    let results = install_missing_plugins(&plugins_dir, &stored.plugins, &HashSet::new()).await;
+    sync_plugins_lock_from_plugins(std::iter::empty::<&Plugin>()).unwrap();
+
+    assert_eq!(results[0].status, "failed");
+    assert_eq!(load_plugins_lock().unwrap().plugins, stored.plugins);
 }
 
 #[test]
@@ -2397,4 +2463,164 @@ fn plugin_lock_entry_round_trips_through_json() {
     let serialized = serde_json::to_string(&original).unwrap();
     let deserialized: PluginLockEntry = serde_json::from_str(&serialized).unwrap();
     assert_eq!(original, deserialized);
+}
+
+fn pinned_at(version: &str) -> PluginLockEntry {
+    PluginLockEntry {
+        version: version.to_string(),
+        ..test_lock_entry("qol-shot", "qol-shot")
+    }
+}
+
+fn locked_version() -> String {
+    load_plugins_lock().unwrap().plugins[0].version.clone()
+}
+
+#[tokio::test]
+async fn a_held_pin_stays_in_the_lock_until_the_installed_plugin_moves() {
+    let (_guard, _root, _env, plugins_dir) = setup_profile_env().await;
+    ensure_profile_dirs().unwrap();
+    write_installed_plugin_manifest(&plugins_dir, "qol-shot", "1.9.0");
+    held_pins::record(&[pinned_at("1.10.0")], &[pinned_at("1.9.0")]).unwrap();
+    sync_plugins_lock_from_imported_state(&plugins_dir, &[pinned_at("1.10.0")]).unwrap();
+    assert_eq!(locked_version(), "1.10.0");
+
+    for (installed, expected) in [
+        ("1.9.0", "1.10.0"),
+        ("1.11.0", "1.11.0"),
+        ("1.9.0", "1.9.0"),
+    ] {
+        let plugin = test_plugin("qol-shot", installed, PluginSource::Installed, None);
+        let exported =
+            PluginsLock::for_export(&plugins_dir, [&plugin], &load_plugins_lock().unwrap());
+        assert_eq!(exported.plugins[0].version, expected, "export {installed}");
+        sync_plugins_lock_from_plugins([&plugin]).unwrap();
+        assert_eq!(locked_version(), expected, "sync {installed}");
+    }
+}
+
+#[tokio::test]
+async fn an_import_writes_the_requested_pin_over_a_held_substitute() {
+    let (_guard, _root, _env, plugins_dir) = setup_profile_env().await;
+    ensure_profile_dirs().unwrap();
+    write_installed_plugin_manifest(&plugins_dir, "qol-shot", "1.9.0");
+    held_pins::record(&[pinned_at("1.10.0")], &[pinned_at("1.9.0")]).unwrap();
+
+    for pin in ["1.10.0", "1.9.0", "1.11.0"] {
+        held_pins::record(&[pinned_at(pin)], &[pinned_at(pin)]).unwrap();
+        sync_plugins_lock_from_imported_state(&plugins_dir, &[pinned_at(pin)]).unwrap();
+        assert_eq!(locked_version(), pin, "{pin}");
+    }
+}
+
+#[tokio::test]
+async fn configs_are_checked_against_the_installed_substitute_of_a_held_pin() {
+    let (_guard, _root, _env, plugins_dir) = setup_profile_env().await;
+    ensure_profile_dirs().unwrap();
+    held_pins::record(&[pinned_at("1.10.0")], &[pinned_at("1.9.0")]).unwrap();
+
+    for (installed, expected) in [("1.9.0", "1.9.0"), ("1.8.0", "1.10.0")] {
+        write_installed_plugin_manifest(&plugins_dir, "qol-shot", installed);
+        let checked = held_pins::as_installed(&plugins_dir, &[pinned_at("1.10.0")]);
+        assert_eq!(checked[0].version, expected, "{installed}");
+    }
+}
+
+fn index_holding_only_older_builds_here(ids: &[&str]) -> qol_plugin_index::IndexDocument {
+    let here = qol_platform::os::current_name();
+    let other = Os::ALL
+        .map(Os::name)
+        .into_iter()
+        .find(|os| *os != here)
+        .unwrap();
+    let blob = json!({ "digest": "sha256:b", "size": 1 });
+    let listed = |id: &str, number: &str| {
+        let assets = [
+            "linux-x86_64",
+            "linux-aarch64",
+            "macos-aarch64",
+            "macos-x86_64",
+            "windows-x86_64.exe",
+        ]
+        .map(|suffix| (format!("{id}-{suffix}"), blob.clone()));
+        let mut versions = serde_json::Map::new();
+        versions.insert(
+            number.to_string(),
+            json!({
+                "manifest_digest": "sha256:m",
+                "dir": id,
+                "plugin_toml": format!(
+                    "[plugin]\nid = \"{id}\"\nname = \"{id}\"\ndescription = \"test\"\nversion = \"{number}\"\nplatforms = [\"linux\", \"macos\", \"windows\"]\n\n[menu]\nlabel = \"{id}\"\nitems = []\n\n[runtime]\ncommand = \"{id}\"\n\n[[dependencies.binaries]]\nname = \"{id}\"\nrepo = \"qol-tools/{id}\"\npattern = \"{id}-{{os}}-{{arch}}\"\n"
+                ),
+                "tree": blob.clone(),
+                "assets": assets.into_iter().collect::<serde_json::Map<_, _>>(),
+            }),
+        );
+        json!({ "latest": number, "versions": versions })
+    };
+    let mut plugins = serde_json::Map::new();
+    let mut partial = serde_json::Map::new();
+    for id in ids {
+        plugins.insert(id.to_string(), listed(id, "1.0.0"));
+        partial.insert(id.to_string(), json!({ other: listed(id, "2.0.0") }));
+    }
+    serde_json::from_value(json!({
+        "schema": 1,
+        "serial": 1,
+        "registry": { "url": "https://registry.invalid", "repository": "qol-tools/plugins" },
+        "plugins": plugins,
+        "partial": partial,
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn pins_from_one_source_read_its_index_once() {
+    let (_guard, _root, _env, plugins_dir) = setup_profile_env().await;
+    let location = crate::features::plugin_store::IndexLocation {
+        url: "https://index.invalid/index.signed.json".to_string(),
+        public_key: String::new(),
+        registry: None,
+    };
+    let _source_guard = crate::features::plugin_store::source::test_seam::install(vec![
+        crate::features::plugin_store::source::PluginSource::new(
+            "fixture",
+            "qol-tools/qol",
+            "main",
+        )
+        .with_signed_index(location),
+    ]);
+    let ids = ["qol-one", "qol-two", "qol-three"];
+    let pinned = ids.map(|id| PluginLockEntry {
+        version: "2.0.0".to_string(),
+        ..test_lock_entry(id, id)
+    });
+
+    let cases = [
+        ("answered", true, false, 1, 3, "1.0.0"),
+        ("unreachable", false, false, 1, 0, "2.0.0"),
+        ("nothing to ask", true, true, 0, 0, "2.0.0"),
+    ];
+    for (case, reachable, installed, expected_loads, expected_held, expected) in cases {
+        if installed {
+            for id in ids {
+                write_installed_plugin_manifest(&plugins_dir, id, "2.0.0");
+            }
+        }
+        let loads = std::cell::Cell::new(0);
+        let (plugins, held_back) = pins_from_indexes(&plugins_dir, &pinned, |_| {
+            loads.set(loads.get() + 1);
+            let answer = reachable
+                .then(|| index_holding_only_older_builds_here(&ids))
+                .ok_or_else(|| anyhow::anyhow!("offline"));
+            async move { answer }
+        })
+        .await;
+        assert_eq!(loads.get(), expected_loads, "{case}");
+        assert_eq!(held_back.len(), expected_held, "{case}");
+        assert!(
+            plugins.iter().all(|plugin| plugin.version == expected),
+            "{case}: {plugins:?}"
+        );
+    }
 }

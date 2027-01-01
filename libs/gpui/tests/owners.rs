@@ -414,10 +414,10 @@ fn the_apply_step_guards_the_retired_words_and_every_word_the_module_owns() {
         );
     }
     for owned in [
-        words::CONFIRM,
+        words::CONFIRM.text(),
         words::SAVE_QUESTION_TITLE,
         words::SAVE_ANSWER,
-        words::SAVE_VERB,
+        words::SAVE_VERB.text(),
         words::DISCARD_ANSWER,
     ] {
         assert!(
@@ -555,5 +555,24 @@ fn the_popup_reaches_the_foreground_owner_only_through_its_listed_exceptions() {
             ]
             .map(str::to_string)
         )
+    );
+}
+
+#[test]
+fn page_failure_rules_follow_what_the_settings_panel_declares() {
+    let prefixes = strings(&entry("failure words")["prefixes"]);
+    for text in [
+        qol_gpui::settings_panel::failure::LOAD_FAILED,
+        qol_gpui::settings_panel::failure::ACTION_FAILED,
+    ] {
+        assert!(
+            prefixes.iter().any(|prefix| text.starts_with(prefix)),
+            "{text}"
+        );
+    }
+    let notice = std::any::type_name::<qol_gpui::settings_panel::components::SettingsFeedback>();
+    assert_eq!(
+        strings(&entry("page notices")["paths"]),
+        [notice.rsplit("::").next().unwrap()]
     );
 }

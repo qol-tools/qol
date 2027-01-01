@@ -4,7 +4,7 @@ uid = "80f36718-0744-402b-b96d-23a853564a3b"
 name = "Performance"
 icon = "performance"
 description = "Run apps on the faster paths this computer offers, once you turn them on"
-version = "0.6.0"
+version = "0.12.1"
 author = "KMRH47"
 platforms = ["linux"]
 
@@ -24,16 +24,25 @@ picture = "gear"
 args = ["settings"]
 
 [action.open_settings]
-label = "Open Performance Settings"
+label = "Open Performance settings"
+verb = "open"
+thing = "Performance settings"
+picture = "speed"
 args = ["settings"]
 
 [action.turn_on]
-label = "Turn On the Faster Path"
+label = "Turn the faster path on"
+verb = "turn-on"
+thing = "the faster path"
 args = ["turn_on"]
+hotkey = false
 
 [action.turn_off]
-label = "Turn Off the Faster Path"
+label = "Turn the faster path off"
+verb = "turn-off"
+thing = "the faster path"
 args = ["turn_off"]
+hotkey = false
 
 [daemon]
 enabled = true

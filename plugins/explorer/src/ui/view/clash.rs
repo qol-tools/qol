@@ -210,12 +210,11 @@ fn clash_row(
             kit.segment(text, clash.choice == choice)
                 .id(("explorer-clash-choice", row * per_row + index))
                 .when(applies, |segment| {
-                    segment
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |view, _, _window, cx| {
-                            view.choose_clash(row, choice, cx);
-                        }))
+                    segment.on_click(cx.listener(move |view, _, _window, cx| {
+                        view.choose_clash(row, choice, cx);
+                    }))
                 })
+                .when(!applies, |segment| kit.unpressable(segment))
         });
     let element = div()
         .id(("explorer-clash", row))
@@ -262,7 +261,7 @@ fn clash_row(
         .when(!applies, |element| {
             element.opacity(qol_gpui::theme::OPACITY_DISABLED)
         });
-    kit.highlight(element, selected).into_any_element()
+    kit.highlight_pick(element, selected).into_any_element()
 }
 
 fn stamp_cell(text: String, ink: u32) -> gpui::Div {
@@ -317,13 +316,12 @@ pub(super) fn buttons(
     let cancel = kit
         .button_ghost("Cancel")
         .id("explorer-clash-cancel")
-        .cursor_pointer()
         .on_click(cx.listener(move |view, _, _window, cx| on_cancel(view, cx)));
     let go = kit
         .button_inked(kit.grounds.pane)
         .id("explorer-clash-apply")
         .when(!blocked, |go| {
-            go.cursor_pointer()
+            kit.pointable(go)
                 .on_click(cx.listener(move |view, _, _window, cx| on_apply(view, cx)))
         })
         .when(blocked, |go| go.opacity(qol_gpui::theme::OPACITY_DISABLED))

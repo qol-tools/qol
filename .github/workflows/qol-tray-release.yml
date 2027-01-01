@@ -26,13 +26,16 @@ jobs:
     name: Verify exact release candidate
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: read
+      actions: read
     outputs:
-      candidate_run: ${{ steps.verify.outputs.run_id }}
+      linux_run: ${{ steps.verify.outputs.linux_run }}
+      macos_run: ${{ steps.verify.outputs.macos_run }}
+      windows_run: ${{ steps.verify.outputs.windows_run }}
       published: ${{ steps.existing.outputs.published }}
     steps:
-      # Tray releases are immutable, so a second run for a tag that is already
-      # published, such as a rerun of Versioning's tag_and_dispatch, has
-      # nothing to do and would only fail against it.
       - name: Check for a published release
         id: existing
         shell: bash
@@ -81,6 +84,7 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --sha "$(git rev-parse HEAD)" \
             --tag "${RELEASE_TAG}" \
+            --root . \
             --report "${RUNNER_TEMP}/release-verification-report.json"
 
   release:
@@ -93,13 +97,29 @@ jobs:
       contents: write
       actions: read
     steps:
-      - name: Download candidate files
+      - name: Download the Linux files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          run-id: ${{ needs.gate.outputs.candidate_run }}
+          run-id: ${{ needs.gate.outputs.linux_run }}
           github-token: ${{ github.token }}
-          pattern: dist-${{ env.RELEASE_TAG }}-*
-          path: artifacts
+          name: dist-${{ env.RELEASE_TAG }}-linux
+          path: artifacts/dist-${{ env.RELEASE_TAG }}-linux
+
+      - name: Download the macOS files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ needs.gate.outputs.macos_run }}
+          github-token: ${{ github.token }}
+          name: dist-${{ env.RELEASE_TAG }}-macos
+          path: artifacts/dist-${{ env.RELEASE_TAG }}-macos
+
+      - name: Download the Windows files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ needs.gate.outputs.windows_run }}
+          github-token: ${{ github.token }}
+          name: dist-${{ env.RELEASE_TAG }}-windows
+          path: artifacts/dist-${{ env.RELEASE_TAG }}-windows
 
       - name: Require every platform
         shell: bash
@@ -122,6 +142,11 @@ jobs:
           previous="$( { grep '^qol-tray-v' <<<"${tags}" || true; echo "${RELEASE_TAG}"; } \
             | sort -uV | grep -B1 -Fx "${RELEASE_TAG}" | grep -vFx "${RELEASE_TAG}" || true)"
           echo "tag=${previous}" >> "${GITHUB_OUTPUT}"
+          highest="$( { grep '^qol-tray-v' <<<"${tags}" || true; echo "${RELEASE_TAG}"; } \
+            | sort -uV | tail -n 1)"
+          latest=false
+          if [[ "${highest}" == "${RELEASE_TAG}" ]]; then latest=true; fi
+          echo "latest=${latest}" >> "${GITHUB_OUTPUT}"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,10 +181,11 @@ jobs:
           fail_on_unmatched_files: true
           draft: true
           prerelease: false
-          make_latest: true
+          make_latest: ${{ steps.previous.outputs.latest }}
 
       - name: Publish immutable release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release edit "${RELEASE_TAG}" --draft=false --latest=true
+          LATEST: ${{ steps.previous.outputs.latest }}
+        run: gh release edit "${RELEASE_TAG}" --draft=false --latest="${LATEST}"

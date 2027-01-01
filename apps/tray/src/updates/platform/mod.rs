@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use super::FoundUpdate;
 use crate::daemon::EventBus;
+use crate::features::plugin_store::release_integrity::IndexedHostRelease;
 use crate::plugins::SharedPluginManager;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -42,6 +43,13 @@ pub(super) async fn download_and_install(
 
 pub(super) fn index_os() -> &'static str {
     qol_platform::os::current_name()
+}
+
+pub(super) async fn can_install(release: &IndexedHostRelease) -> bool {
+    let release = release.clone();
+    tokio::task::spawn_blocking(move || active::can_install(&release))
+        .await
+        .unwrap_or(true)
 }
 
 pub(crate) fn detect_install_kind() -> InstallKind {

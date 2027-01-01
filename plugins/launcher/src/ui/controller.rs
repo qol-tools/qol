@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{px, size, AppContext as _, AsyncApp, ClipboardItem, Context, KeyDownEvent, WeakEntity};
+use qol_runtime::could_not;
 
 use super::feedback::{Copied, Cue, Feedback, Placed};
 use super::input::InputEffect;
@@ -15,12 +16,6 @@ const DETAIL_SCROLL_STEP: f32 = 54.0;
 enum CopyPart {
     Path,
     Name,
-}
-
-enum ClipboardShortcut {
-    Copy,
-    Cut,
-    Paste,
 }
 
 impl LauncherView {
@@ -40,7 +35,7 @@ impl LauncherView {
         let key = event.keystroke.key.as_str();
         let secondary = event.keystroke.modifiers.secondary();
 
-        if self.handle_clipboard_shortcut(key, secondary, cx) {
+        if secondary && key == "c" && self.copy_chosen(cx) {
             return;
         }
         let flow_active = self.state.flow.is_some();
@@ -57,9 +52,7 @@ impl LauncherView {
             self.store.result_count()
         };
         let selected_before = self.state.scroll_list.selected;
-        let effect = self
-            .state
-            .apply_key(key, &event.keystroke.modifiers, result_count);
+        let effect = self.state.apply_key(&event.keystroke, cx, result_count);
         trace::input(
             self,
             key,
@@ -107,30 +100,17 @@ impl LauncherView {
         }
     }
 
-    fn handle_clipboard_shortcut(
-        &mut self,
-        key: &str,
-        secondary: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(shortcut) = Self::clipboard_shortcut(key, secondary) else {
+    fn copy_chosen(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.state.flow.is_some() || !self.state.list_focused {
             return false;
-        };
-        let in_results = self.state.flow.is_none() && self.state.list_focused;
-        if in_results && matches!(shortcut, ClipboardShortcut::Copy) {
-            let copied = match self.state.mode {
-                SearchMode::Files => {
-                    self.copy_chosen_file(CopyPart::Path, cx);
-                    true
-                }
-                SearchMode::Apps => self.copy_chosen_app_path(cx),
-            };
-            if copied {
-                return true;
-            }
         }
-        self.apply_clipboard_shortcut(shortcut, cx);
-        true
+        match self.state.mode {
+            SearchMode::Files => {
+                self.copy_chosen_file(CopyPart::Path, cx);
+                true
+            }
+            SearchMode::Apps => self.copy_chosen_app_path(cx),
+        }
     }
 
     fn copy_chosen_file(&mut self, part: CopyPart, cx: &mut Context<Self>) {
@@ -241,55 +221,6 @@ impl LauncherView {
         self.show_cue(cue, Vec::new(), cx);
     }
 
-    fn clipboard_shortcut(key: &str, secondary: bool) -> Option<ClipboardShortcut> {
-        if !secondary {
-            return None;
-        }
-        match key {
-            "c" => Some(ClipboardShortcut::Copy),
-            "x" => Some(ClipboardShortcut::Cut),
-            "v" => Some(ClipboardShortcut::Paste),
-            _ => None,
-        }
-    }
-
-    fn apply_clipboard_shortcut(&mut self, shortcut: ClipboardShortcut, cx: &mut Context<Self>) {
-        match shortcut {
-            ClipboardShortcut::Copy => self.copy_selection(cx),
-            ClipboardShortcut::Cut => self.cut_selection(cx),
-            ClipboardShortcut::Paste => self.paste_from_clipboard(cx),
-        }
-    }
-
-    fn copy_selection(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = self.state.query.selection_text() else {
-            return;
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-    }
-
-    fn cut_selection(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = self.state.query.cut_selection() else {
-            return;
-        };
-        self.state.clear_launch_error();
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.state.reset_results_position();
-        cx.notify();
-    }
-
-    fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-            return;
-        };
-        match self.state.apply_paste(&text) {
-            InputEffect::QueryChanged | InputEffect::FlowQueryChanged => {
-                self.dispatch_query_change(cx)
-            }
-            _ => {}
-        }
-    }
-
     pub(super) fn dispatch_query_change(&mut self, cx: &mut Context<Self>) {
         self.state.clear_launch_error();
         self.state.reset_results_position();
@@ -365,6 +296,15 @@ impl LauncherView {
             self.open_flow(entry.clone(), cx);
             return;
         }
+        if let ResultItem::Action(entry) = item {
+            let entry = entry.clone();
+            self.store.record_launch(&entry.key());
+            self.press_once_hidden = Some(entry);
+            self.yield_focus();
+            self.request_dismiss("action");
+            cx.notify();
+            return;
+        }
         let is_app = matches!(scored.source, crate::discovery::search::ResultSource::App);
         let name = self.store.name(scored).to_string();
         log::debug!("launching item...");
@@ -372,8 +312,7 @@ impl LauncherView {
         let launch_result = crate::launch::launch_item(&item);
         trace::launch(self, "sent", started);
         if let Err(error) = launch_result {
-            log::warn!("launch error: {error}");
-            self.state.set_launch_error(error.to_string());
+            self.state.set_launch_error(error.failure());
             cx.notify();
             return;
         }
@@ -411,7 +350,7 @@ impl LauncherView {
         if !path.exists() {
             trace::open_folder(source, "missing", "");
             self.state
-                .set_launch_error("Selected item no longer exists".to_owned());
+                .set_launch_error(could_not("open the folder").because("It no longer exists"));
             cx.notify();
             return;
         }
@@ -430,9 +369,8 @@ impl LauncherView {
             }
             Err(error) => {
                 trace::open_folder(source, "error", &error.to_string());
-                log::warn!("could not open containing folder: {error}");
                 self.state
-                    .set_launch_error("Could not open the folder.".to_string());
+                    .set_launch_error(could_not("open the folder").logged(error));
                 cx.notify();
             }
         }
@@ -451,9 +389,8 @@ impl LauncherView {
         match qol_apps::desktop_integration::open_with_default_app(url) {
             Ok(()) => self.hide_to_ghost("website", window),
             Err(error) => {
-                log::warn!("could not open {url}: {error}");
                 self.state
-                    .set_launch_error(format!("Could not open {url}."));
+                    .set_launch_error(could_not(format!("open {url}")).logged(error));
                 cx.notify();
             }
         }
@@ -512,6 +449,7 @@ impl LauncherView {
         let generation = flow.generation;
         let epoch = flow.epoch;
         let entry = flow.entry.clone();
+        let searched = text.clone();
         flow.in_flight = true;
         trace::flow(self, "queried");
         cx.spawn(move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -538,7 +476,9 @@ impl LauncherView {
                             Vec::new(),
                             crate::flow::FlowVerdict::Answered,
                             None,
-                            Some(message),
+                            Some(
+                                could_not(format!("load {}", session.entry.title)).logged(message),
+                            ),
                         ),
                     };
                     if verdict == crate::flow::FlowVerdict::Checking {
@@ -551,6 +491,11 @@ impl LauncherView {
                     }
                     session.rows = rows;
                     session.verdict = verdict;
+                    session.searched = if failure.is_none() {
+                        searched
+                    } else {
+                        String::new()
+                    };
                     session.status = status;
                     session.pending = false;
                     if session.rows.is_empty() {
@@ -563,8 +508,8 @@ impl LauncherView {
                         view.state.list_focused = false;
                     }
                     view.state.sync_result_window(count);
-                    if let Some(message) = failure {
-                        view.state.set_launch_error(message);
+                    if let Some(failure) = failure {
+                        view.state.set_launch_error(failure);
                     }
                     trace::flow(view, "rows");
                     cx.notify();
@@ -654,10 +599,10 @@ impl LauncherView {
             return;
         }
         if !entry.row_actions.is_empty() {
-            if let Err(message) =
+            if let Err(failure) =
                 crate::app::host::run_row_action(entry, &entry.row_actions[0], row)
             {
-                self.state.set_launch_error(message);
+                self.state.set_launch_error(failure);
                 cx.notify();
                 return;
             }
@@ -714,7 +659,7 @@ fn reveal_target(item: ResultItem<'_>) -> Option<(PathBuf, &'static str)> {
     match item {
         ResultItem::App(entry) => Some((entry.path.clone(), "app")),
         ResultItem::File(entry) => Some((entry.path.clone(), "file")),
-        ResultItem::Flow(_) => None,
+        ResultItem::Flow(_) | ResultItem::Action(_) => None,
     }
 }
 

@@ -4,6 +4,8 @@ use futures::future::{FutureExt, LocalBoxFuture};
 use gpui::AsyncApp;
 use qol_gpui::monitor::MonitorTracker;
 use qol_headless::CommandResult;
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 
 use crate::config::{contract, load_alt_tab_config, AltTabConfig};
 use crate::picker::run::PickerHost;
@@ -36,7 +38,7 @@ pub(super) fn execute(operation: Operation) -> CommandResult {
 
 fn open_settings_page() {
     if let Err(error) = qol_apps::desktop_integration::open_plugin_settings_via_tray(PLUGIN_ID) {
-        log::warn!("Failed to open settings page: {error}");
+        send_failure(&could_not("open the settings").logged(error));
     }
 }
 

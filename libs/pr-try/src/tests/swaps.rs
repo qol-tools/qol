@@ -20,7 +20,7 @@ impl Source for Fake {
         })
     }
 
-    fn live_test_runs(&self, _pull: &PullRequest) -> Result<Vec<Run>> {
+    fn live_test_runs(&self, _pull: &PullRequest, _workflow: &str) -> Result<Vec<Run>> {
         Ok(vec![Run {
             id: 7,
             status: "completed".into(),
@@ -500,7 +500,7 @@ impl Source for Building {
         .pull_request(number)
     }
 
-    fn live_test_runs(&self, _pull: &PullRequest) -> Result<Vec<Run>> {
+    fn live_test_runs(&self, _pull: &PullRequest, _workflow: &str) -> Result<Vec<Run>> {
         Ok(vec![Run {
             id: 8,
             status: "in_progress".into(),
@@ -563,12 +563,12 @@ impl Source for Adds {
         .pull_request(number)
     }
 
-    fn live_test_runs(&self, pull: &PullRequest) -> Result<Vec<Run>> {
+    fn live_test_runs(&self, pull: &PullRequest, workflow: &str) -> Result<Vec<Run>> {
         Fake {
             number: 412,
             tray: self.tray,
         }
-        .live_test_runs(pull)
+        .live_test_runs(pull, workflow)
     }
 
     fn job_succeeded(&self, _run: &Run, _job: &str) -> Result<bool> {
@@ -794,6 +794,36 @@ fn a_tray_that_reloads_starts_and_stops_the_added_plugin() {
         format!("  {NEW}: removed; {TRAY_STOPPED_IT}"),
     ] {
         assert!(host.lines.contains(&line), "{line}: {:?}", host.lines);
+    }
+}
+
+#[test]
+fn a_changed_plugin_toml_is_swapped_and_read_again_and_off_puts_it_back() {
+    for (reloads, ends) in [(true, TRAY_STARTED_IT), (false, RESTART_TO_READ)] {
+        let at = machine();
+        let folder = new_folder(&at);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(NEW), b"installed").unwrap();
+        fs::write(folder.join("plugin.toml"), "installed").unwrap();
+        let mut host = Recorder {
+            reloads,
+            ..Recorder::default()
+        };
+        let plugin_toml = || fs::read_to_string(folder.join("plugin.toml")).unwrap();
+        let said = |host: &Recorder, start: &str| {
+            host.lines
+                .iter()
+                .any(|line| line.starts_with(start) && line.ends_with(ends))
+        };
+
+        try_adding(&at, &mut host, true);
+        assert_eq!(plugin_toml(), "[plugin]\nid = \"qol-new\"\n");
+        assert!(said(&host, "  qol-new 0.1.0: "), "{:?}", host.lines);
+        turn_off(&mut host, &at.places).unwrap();
+        assert_eq!(plugin_toml(), "installed");
+        assert!(said(&host, "  qol-new: put back; "), "{:?}", host.lines);
+        assert_eq!(host.reloaded, [NEW, NEW]);
+        assert_eq!(fs::read(folder.join(NEW)).unwrap(), b"installed");
     }
 }
 

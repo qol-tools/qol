@@ -306,6 +306,7 @@ impl PeerAuthority {
             receipt: receipt.clone(),
         };
         self.publish(&mut inner, candidate)?;
+        inner.invitations.retain(|entry| !entry.offers_to(pin));
         Ok(())
     }
 }

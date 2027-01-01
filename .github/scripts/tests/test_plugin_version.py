@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 _SPEC = importlib.util.spec_from_file_location(
     "plugin_version", Path(__file__).resolve().parents[1] / "plugin_version.py"
@@ -703,6 +704,92 @@ class RebuildScopeTests(unittest.TestCase):
             (plan.old_version, plan.new_version, plan.tag), ("0.1.1", "0.1.1", "qol-alpha-v0.1.1")
         )
         self.assertFalse(pv.apply_plans(self.root, [plan]))
+
+    def lanes(self):
+        (self.root / ".github" / "workflows").mkdir(parents=True)
+        self.commit("ci(ci): release lanes", ".github/workflows/release-lane.yml")
+
+    def assigned_to_a_lane(self):
+        self.lanes()
+        self.commit("fix(alpha): a", "plugins/alpha/lib.rs")
+        self.bump("alpha", "0.1.1")
+        return git(self.root, "rev-parse", "HEAD")
+
+    def alpha_version(self, failed=lambda sha, tag: False, selected=None):
+        plans = {plan.unit.id: plan for plan in pv.compute_plans(self.root, selected, failed)}
+        return plans["qol-alpha"].new_version if "qol-alpha" in plans else None
+
+    def test_a_version_a_lane_is_building_is_not_planned_again(self):
+        self.assigned_to_a_lane()
+        self.assertIsNone(self.alpha_version())
+        self.commit("chore(alpha): a note", "plugins/alpha/note.rs")
+        self.assertIsNone(self.alpha_version())
+
+    def test_work_on_top_of_an_untagged_lane_version_takes_the_next_one(self):
+        cases = [("fix(alpha): b", "0.1.2"), ("feat(alpha): b", "0.2.0")]
+        self.assigned_to_a_lane()
+        for subject, expected in cases:
+            with self.subTest(subject=subject):
+                base = git(self.root, "rev-parse", "HEAD")
+                self.commit(subject, "plugins/alpha/more.rs")
+                self.assertEqual(self.alpha_version(), expected)
+                git(self.root, "reset", "--quiet", "--hard", base)
+
+    def test_a_failed_lane_is_replaced_by_the_next_commit_of_any_type(self):
+        bump = self.assigned_to_a_lane()
+        asked = []
+
+        def failed(sha, tag):
+            asked.append((sha, tag))
+            return True
+
+        self.assertIsNone(self.alpha_version(failed))
+        self.commit("chore(alpha): repair the build", "plugins/alpha/build.rs")
+        self.assertEqual(self.alpha_version(failed), "0.1.2")
+        self.assertIn((bump, "qol-alpha-v0.1.1"), asked)
+
+    def test_a_tagged_version_with_a_failed_lane_takes_a_patch_on_any_commit(self):
+        bump = self.assigned_to_a_lane()
+        git(self.root, "tag", "qol-alpha-v0.1.1")
+        self.commit("chore(alpha): repair the build", "plugins/alpha/build.rs")
+        self.assertIsNone(self.alpha_version())
+        self.assertEqual(self.alpha_version(lambda sha, tag: (sha, tag) == (bump, "qol-alpha-v0.1.1")), "0.1.2")
+
+    def test_a_selected_unit_still_retries_its_untagged_version(self):
+        self.assigned_to_a_lane()
+        self.assertEqual(self.alpha_version(selected="qol-alpha"), "0.1.1")
+
+    def test_a_number_written_by_hand_is_still_released_as_written(self):
+        self.lanes()
+        self.commit("fix(alpha): a", "plugins/alpha/lib.rs")
+        crate = self.root / "plugins" / "alpha"
+        pv.update_table_version(crate / "Cargo.toml", "package", "0.3.0")
+        pv.update_table_version(crate / "plugin.toml", "plugin", "0.3.0")
+        self.commit("chore(alpha): prepare 0.3.0")
+        self.assertEqual(self.alpha_version(), "0.3.0")
+
+    def test_only_a_failure_of_that_tag_counts(self):
+        rows = (
+            "qol/release-candidate/qol-alpha-v0.1.1/linux\tsuccess\t2026-01-01T00:00:00Z\n"
+            "qol/release-candidate/qol-alpha-v0.1.1/macos\tfailure\t2026-01-01T00:00:00Z\n"
+            "qol/release-candidate/qol-beta-v0.1.1/linux\tfailure\t2026-01-01T00:00:00Z\n"
+        )
+        cases = [
+            ("qol-alpha-v0.1.1", rows, True),
+            ("qol-alpha-v0.1.2", rows, False),
+            ("qol-alpha-v0.1.1", rows + "qol/release-candidate/qol-alpha-v0.1.1/macos\tsuccess\t2026-01-02T00:00:00Z\n", False),
+        ]
+        for tag, output, expected in cases:
+            with self.subTest(tag=tag, expected=expected):
+                result = subprocess.CompletedProcess(args=[], returncode=0, stdout=output, stderr="")
+                with patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}), patch.object(pv.subprocess, "run", return_value=result):
+                    self.assertEqual(pv.release_failed("a" * 40, tag), expected)
+
+    def test_unreadable_statuses_stop_the_plan(self):
+        result = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="HTTP 403")
+        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}), patch.object(pv.subprocess, "run", return_value=result):
+            with self.assertRaisesRegex(RuntimeError, "403"):
+                pv.release_failed("a" * 40, "qol-alpha-v0.1.1")
 
     def test_a_version_tagged_off_main_is_skipped(self):
         git(self.root, "checkout", "--quiet", "-b", "abandoned")

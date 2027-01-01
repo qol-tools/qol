@@ -1,8 +1,8 @@
+use crate::word::{HintLabel, Word};
 use qol_config::pages::{Control, Enter, Go, Page, Pages, Row};
 
+use crate::list_keys::ListStep;
 use crate::scroll_list::SelectionScroll;
-
-use super::super::form_nav::adjacent_visible_row;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Item {
@@ -76,31 +76,51 @@ pub(super) fn settle(page: &Page, place: &Place) -> Option<usize> {
     resolve(page, &wanted, place.index)
 }
 
-pub(super) fn step(page: &Page, current: usize, direction: isize) -> Option<usize> {
-    let items = items(page);
-    let selectable = selectable(page, &items);
-    if selectable.is_empty() {
-        return None;
-    }
-    Some(adjacent_visible_row(&selectable, current, direction))
+pub(super) fn step(page: &Page, place: &Place, step: ListStep) -> Option<usize> {
+    let rows = selectable(page, &items(page));
+    step.walk(&rows, place.index, place.scroll.page(rows.len()))
 }
 
-pub(super) fn enter_verb(row: &Row) -> Option<String> {
+pub(super) fn moves(page: &Page, current: usize) -> bool {
+    selectable(page, &items(page))
+        .iter()
+        .any(|index| *index != current)
+}
+
+pub(super) fn enter_verb(row: &Row) -> Option<HintLabel> {
     match (&row.control, &row.enter) {
         (_, None) => None,
-        (Some(Control::Toggle(_)), _) => Some("flip".into()),
-        (Some(Control::Button(label)), _) => Some(label.trim_end_matches('…').to_string()),
-        (Some(Control::Destroy { verb, .. }), _) => Some(verb.clone()),
-        (_, Some(Enter::Press)) if row.opens => Some("open".into()),
-        (_, Some(Enter::Open(_) | Enter::Replace(_))) => Some("open".into()),
-        (_, Some(Enter::Back)) => Some("back".into()),
-        (_, Some(Enter::Press)) => Some("choose".into()),
+        (Some(Control::Toggle(_)), _) => Some(Word::FLIP.into()),
+        (Some(Control::Button(label)), _) => Some(HintLabel::from_plugin(label)),
+        (Some(Control::Destroy { verb, .. }), _) => Some(HintLabel::from_plugin(verb)),
+        (_, Some(Enter::Press)) if row.opens => Some(Word::OPEN.into()),
+        (_, Some(Enter::Open(_) | Enter::Replace(_))) => Some(Word::OPEN.into()),
+        (_, Some(Enter::Back)) => Some(Word::BACK.into()),
+        (_, Some(Enter::Press)) => Some(Word::CHOOSE.into()),
+    }
+}
+
+pub(super) fn enter_label(row: &Row, asking: bool, waits: bool) -> Option<HintLabel> {
+    let verb = enter_verb(row)?;
+    match &row.control {
+        Some(Control::Destroy { ask, .. }) if asking => {
+            (!waits).then(|| HintLabel::from_plugin(ask))
+        }
+        Some(Control::Destroy { .. }) => Some(verb),
+        Some(
+            Control::Toggle(_)
+            | Control::Button(_)
+            | Control::Check
+            | Control::Feature { .. }
+            | Control::Qr(_),
+        )
+        | None => (!waits).then_some(verb),
     }
 }
 
 /// Whether enter on this row opens a page, so the row ends in the open part.
 pub(super) fn opens(row: &Row) -> bool {
-    enter_verb(row).as_deref() == Some("open")
+    enter_verb(row) == Some(Word::OPEN.into())
 }
 
 #[derive(Clone, Debug)]
@@ -264,46 +284,71 @@ mod tests {
 
     #[test]
     fn steps_skip_headers_and_stop_at_the_ends() {
-        assert_eq!(step(&page(), 2, 1), Some(4));
-        assert_eq!(step(&page(), 4, 1), Some(5));
-        assert_eq!(step(&page(), 5, -1), Some(4));
-        assert_eq!(step(&page(), 5, 1), Some(5));
-        assert_eq!(step(&page(), 1, -1), Some(1));
+        for (from, key, to) in [
+            (2, ListStep::Down, 4),
+            (4, ListStep::Down, 5),
+            (5, ListStep::Up, 4),
+            (5, ListStep::Down, 5),
+            (1, ListStep::Up, 1),
+            (1, ListStep::Last, 5),
+            (5, ListStep::First, 1),
+        ] {
+            let mut place = Place::new("restart");
+            place.index = from;
+            assert_eq!(step(&page(), &place, key), Some(to), "{key:?} from {from}");
+        }
     }
 
     #[test]
     fn enter_verbs_name_what_enter_does() {
         let rows: Vec<Row> = page().rows().cloned().collect();
-        let verbs: Vec<Option<String>> = rows.iter().map(enter_verb).collect();
+        let verbs: Vec<Option<HintLabel>> = rows.iter().map(enter_verb).collect();
         assert_eq!(
             verbs,
             [
-                Some("open".to_string()),
-                Some("flip".to_string()),
+                Some(Word::OPEN.into()),
+                Some(Word::FLIP.into()),
                 None,
-                Some("restart".to_string()),
+                Some(Word::RESTART.into()),
             ]
         );
         assert_eq!(
-            enter_verb(&Row::new("cancel", "Cancel").back()).as_deref(),
-            Some("back")
+            enter_verb(&Row::new("cancel", "Cancel").back()),
+            Some(Word::BACK.into())
         );
         assert_eq!(
-            enter_verb(&Row::new("c", "02:00").check(true).press()).as_deref(),
-            Some("choose")
+            enter_verb(&Row::new("c", "02:00").check(true).press()),
+            Some(Word::CHOOSE.into())
         );
         let pair = Row::new("pair", "Pair a phone").press_open();
-        assert_eq!(enter_verb(&pair).as_deref(), Some("open"));
+        assert_eq!(enter_verb(&pair), Some(Word::OPEN.into()));
         assert!(opens(&pair));
         let remove = Row::new("remove", "Remove this phone").destroy("remove", "remove Pixel 8");
-        assert_eq!(enter_verb(&remove).as_deref(), Some("remove"));
+        assert_eq!(enter_verb(&remove), Some(Word::REMOVE.into()));
         assert!(!opens(&remove));
         let server = Row::new("server", "PointZerver").feature(true, "1 phone", "pointzerver");
-        assert_eq!(enter_verb(&server).as_deref(), Some("open"));
+        assert_eq!(enter_verb(&server), Some(Word::OPEN.into()));
         assert_eq!(
             enter_verb(&Row::new("app", "Get the phone app").qr("https://example.com")),
             None
         );
+    }
+
+    #[test]
+    fn a_row_that_waits_names_nothing_but_a_removal_still_asks_first() {
+        let restart = Row::new("now", "Restart now").button("restart…").press();
+        assert_eq!(
+            enter_label(&restart, false, false),
+            Some(Word::RESTART.into())
+        );
+        assert_eq!(enter_label(&restart, false, true), None);
+        let remove = Row::new("remove", "Remove this phone").destroy("remove", "remove Pixel 8");
+        assert_eq!(enter_label(&remove, false, true), Some(Word::REMOVE.into()));
+        assert_eq!(
+            enter_label(&remove, true, false),
+            Some(HintLabel::from_plugin("remove Pixel 8"))
+        );
+        assert_eq!(enter_label(&remove, true, true), None);
     }
 
     fn stack(pages: &[&str]) -> Vec<Place> {

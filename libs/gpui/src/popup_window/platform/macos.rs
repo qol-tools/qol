@@ -1734,6 +1734,8 @@ pub fn window_holds_input_focus(title: &str) -> Option<bool> {
     Some(frontmost == number)
 }
 
+pub fn wait_until_behind(_title: &str) {}
+
 type DispatchFunction = unsafe extern "C" fn(*mut c_void);
 
 extern "C" {

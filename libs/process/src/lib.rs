@@ -20,7 +20,7 @@ pub use bounded_output::{
 
 use std::io;
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -496,7 +496,11 @@ pub fn release_host_lifetime() -> io::Result<()> {
 /// Spawns a command without inherited standard streams or a parent-owned child
 /// process that needs later cleanup.
 pub fn spawn_detached(command: &mut Command) -> io::Result<()> {
-    platform::spawn_detached(command)
+    platform::spawn_detached(command, Stdio::null())
+}
+
+pub fn spawn_detached_with_stdin(command: &mut Command, stdin: Stdio) -> io::Result<()> {
+    platform::spawn_detached(command, stdin)
 }
 
 #[cfg(test)]
@@ -1171,6 +1175,28 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(std::fs::read_to_string(marker).unwrap(), "ready");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn detached_spawn_reads_the_stdin_it_is_given() {
+        use std::io::{Read, Write};
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+
+        let (mut link, theirs) = UnixStream::pair().unwrap();
+        link.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        {
+            let mut command = Command::new("sh");
+            command.args(["-c", "read -r line && printf '%s' \"$line\" >&0"]);
+            spawn_detached_with_stdin(&mut command, Stdio::from(OwnedFd::from(theirs))).unwrap();
+        }
+        link.write_all(b"handed over\n").unwrap();
+        link.shutdown(std::net::Shutdown::Write).unwrap();
+
+        let mut echoed = String::new();
+        link.read_to_string(&mut echoed).unwrap();
+        assert_eq!(echoed, "handed over");
     }
 
     #[test]

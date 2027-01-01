@@ -1,7 +1,5 @@
 use anyhow::{bail, Context, Result};
-use qol_pr_try::{
-    MissingArtifact, OpenPull, PullRequest, Run, Source, LIST_LIMIT, RUN_LIMIT, WORKFLOW,
-};
+use qol_pr_try::{MissingArtifact, OpenPull, PullRequest, Run, Source, LIST_LIMIT, RUN_LIMIT};
 use serde::Deserialize;
 use std::path::Path;
 use std::process::Command;
@@ -83,7 +81,7 @@ impl Source for Gh {
         viewed_pull(&view)
     }
 
-    fn live_test_runs(&self, pull: &PullRequest) -> Result<Vec<Run>> {
+    fn live_test_runs(&self, pull: &PullRequest, workflow: &str) -> Result<Vec<Run>> {
         let limit = RUN_LIMIT.to_string();
         let listing = gh(&[
             "run",
@@ -91,7 +89,7 @@ impl Source for Gh {
             "--repo",
             self.repo,
             "--workflow",
-            WORKFLOW,
+            workflow,
             "--commit",
             &pull.head_sha,
             "--branch",

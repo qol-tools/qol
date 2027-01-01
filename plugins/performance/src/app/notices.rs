@@ -1,4 +1,5 @@
 use qol_plugin_daemon::notification::{self, Notification, NotificationLevel};
+use qol_runtime::could_not;
 
 use crate::capture_path::PathError;
 use crate::start::Notice;
@@ -60,21 +61,27 @@ pub(super) fn shim_toast(notice: &Notice) -> Option<Notification> {
 }
 
 fn switched_off_toast(reason: &str) -> Notification {
+    let failure = could_not("share the screen from the graphics card")
+        .logged(reason)
+        .because(
+            "It stopped twice in a row, so apps share the old way from their next start until \
+             the next login",
+        );
     warning(
         SWITCHED_OFF_KEY.into(),
-        "Screen sharing from the graphics card is off".into(),
-        format!(
-            "Two shares in a row failed ({reason}). Apps share the old way from their next start, \
-             until the next login."
-        ),
+        failure.title().into(),
+        failure.detail().into(),
     )
 }
 
 fn claim_failed_toast(error: &PathError) -> Notification {
+    let failure = could_not("share the screen from the graphics card")
+        .logged(error)
+        .because("Apps share the old way");
     warning(
         CLAIM_FAILED_KEY.into(),
-        "Screen sharing from the graphics card is off".into(),
-        format!("Apps share the old way: {error}."),
+        failure.title().into(),
+        failure.detail().into(),
     )
 }
 
@@ -150,14 +157,18 @@ mod tests {
         }
         let toast = claim_failed_toast(&PathError::Route("the frontend did not restart".into()));
         assert_eq!(toast.meta.key.as_deref(), Some(CLAIM_FAILED_KEY));
-        assert!(toast.body.contains("the frontend did not restart"));
+        assert_eq!(
+            toast.title,
+            "Could not share the screen from the graphics card"
+        );
+        assert_eq!(toast.body, "Apps share the old way.");
     }
 
     #[test]
-    fn the_switch_off_toast_names_why_under_its_own_key() {
+    fn the_switch_off_toast_keeps_the_raw_reason_out_under_its_own_key() {
         let off = switched_off_toast("the stream stopped");
 
         assert_eq!(off.meta.key.as_deref(), Some(SWITCHED_OFF_KEY));
-        assert!(off.body.contains("the stream stopped"));
+        assert!(!off.body.contains("the stream stopped"));
     }
 }

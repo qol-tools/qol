@@ -102,15 +102,17 @@ fn terminate_process(pid: i32, target: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::argument_count;
+    use super::{argument_count, pid_exe_path};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
     fn settled_argument_count(pid: i32) -> Option<usize> {
         let deadline = Instant::now() + Duration::from_secs(2);
+        let test_program = std::env::current_exe().unwrap();
         loop {
+            let started = pid_exe_path(pid).is_some_and(|program| program != test_program);
             let counted = argument_count(pid);
-            if counted != Some(0) || Instant::now() >= deadline {
+            if (started && counted != Some(0)) || Instant::now() >= deadline {
                 return counted;
             }
             std::thread::sleep(Duration::from_millis(5));

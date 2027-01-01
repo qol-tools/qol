@@ -1,6 +1,7 @@
 use std::sync::mpsc::Sender;
 
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
+use qol_runtime::could_not;
 use qol_runtime::protocol::DaemonRequest;
 use qol_terminal_sessions::SessionId;
 
@@ -68,13 +69,9 @@ fn open_switchboard() {
         let profile = crate::config::load().switchboard_profile();
         match qol_sessions_engine::switchboard::open(&profile) {
             Ok(opened) => log::info!("{}", opened.summary()),
-            Err(error) => {
-                log::error!("switchboard: {error:#}");
-                qol_plugin_daemon::notification::send_notification(
-                    "Switchboard",
-                    &format!("{error:#}"),
-                );
-            }
+            Err(error) => qol_plugin_daemon::notification::send_failure(
+                &could_not("open the switchboard").caused_by(&error),
+            ),
         }
     });
 }

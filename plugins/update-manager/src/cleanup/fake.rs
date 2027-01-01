@@ -12,7 +12,7 @@ const MINT: Owner = Owner {
 };
 const KEPT: &str = "Old kernels stay until you remove them.";
 const MINT_ON: &str =
-    "Weekly and 3 hours after each startup. Also removes other packages nothing needs.";
+    "Weekly and 3 h after each startup. Also removes other packages nothing needs.";
 const BY_HAND_ON: &str =
     "Each cleanup removes them too. The running kernel and the two newest stay.";
 

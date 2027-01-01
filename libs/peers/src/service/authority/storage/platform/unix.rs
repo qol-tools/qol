@@ -45,6 +45,25 @@ impl Store {
         Self::acquire(root, false)
     }
 
+    pub fn publish(mut self, root: &Path) -> Result<Self, AuthorityError> {
+        qol_fs::rename_noreplace(&self.canonical_root, root).map_err(publish_error)?;
+        if let Err(error) = self.settle(root) {
+            let _ = fs::remove_dir_all(root);
+            return Err(error);
+        }
+        Ok(self)
+    }
+
+    fn settle(&mut self, root: &Path) -> Result<(), AuthorityError> {
+        self.canonical_root = root.canonicalize().map_err(io_error)?;
+        self.validate()?;
+        let parent = self
+            .canonical_root
+            .parent()
+            .ok_or(AuthorityError::UnsafeStore)?;
+        open_directory(parent)?.sync_all().map_err(io_error)
+    }
+
     fn acquire(root: &Path, create: bool) -> Result<Self, AuthorityError> {
         let root: PathBuf = root.components().collect();
         let metadata = fs::symlink_metadata(&root).map_err(io_error)?;
@@ -226,6 +245,13 @@ fn same_inode(left: &Metadata, right: &Metadata) -> Result<(), AuthorityError> {
         return Err(AuthorityError::UnsafeStore);
     }
     Ok(())
+}
+
+fn publish_error(error: io::Error) -> AuthorityError {
+    if error.kind() == io::ErrorKind::AlreadyExists {
+        return AuthorityError::AlreadyExists;
+    }
+    io_error(error)
 }
 
 pub(super) fn io_error(error: io::Error) -> AuthorityError {

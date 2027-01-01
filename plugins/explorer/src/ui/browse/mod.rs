@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use gpui::Keystroke;
-use qol_gpui::text_edit::{apply_edit_key, Clipboard, EditKey, TextField};
+use qol_gpui::text_edit::{apply_edit_key, Clipboard, EditKey, TextField, TextPress};
 use qol_gpui::{PathEdit, PathKey};
 use qol_watch::WatchError;
 
@@ -308,8 +308,20 @@ impl Browser {
         self.filter.as_ref()
     }
 
+    pub fn press_filter(&mut self, press: &TextPress) {
+        if let Some(field) = self.filter.as_mut() {
+            field.press_text(press);
+        }
+    }
+
     pub fn filter_open(&self) -> bool {
         self.filter.is_some()
+    }
+
+    pub fn unmatched_filter(&self) -> Option<&str> {
+        let typed = self.filter_text();
+        let searched = *self.listing.state() == ListingState::Done && !typed.is_empty();
+        (searched && self.rows.is_empty()).then_some(typed)
     }
 
     fn filter_text(&self) -> &str {
@@ -843,12 +855,10 @@ impl Browser {
         self.submit_path(scroll)
     }
 
-    pub fn place_caret(&mut self, index: usize) -> bool {
-        let Some(field) = self.path.as_mut() else {
-            return false;
-        };
-        field.place_caret(index);
-        true
+    pub fn press_path(&mut self, press: &TextPress) {
+        if let Some(field) = self.path.as_mut() {
+            field.press_text(press);
+        }
     }
 
     fn submit_path(&mut self, scroll: f32) -> PathStep {
@@ -1180,18 +1190,12 @@ impl Browser {
 
     fn stepped(&self, step: Step, page: usize, columns: usize) -> usize {
         let last = self.rows.len().saturating_sub(1);
-        let columns = columns.max(1);
         let across = columns > 1;
         match step {
-            Step::Up => self.cursor.saturating_sub(columns),
-            Step::Down => (self.cursor + columns).min(last),
+            Step::List(step) => step.across(columns, self.rows.len(), self.cursor, page),
             Step::Left if across => self.cursor.saturating_sub(1),
             Step::Right if across => (self.cursor + 1).min(last),
             Step::Left | Step::Right => self.cursor,
-            Step::PageUp => self.cursor.saturating_sub(page * columns),
-            Step::PageDown => (self.cursor + page * columns).min(last),
-            Step::Home => 0,
-            Step::End => last,
         }
     }
 }

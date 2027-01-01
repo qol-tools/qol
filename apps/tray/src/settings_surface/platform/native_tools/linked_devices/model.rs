@@ -2,6 +2,7 @@ use super::snapshot::Snapshot;
 use crate::features::linked_devices::settings::{CatalogOperation, InvitationInfo};
 use crate::plugins::PluginId;
 use qol_gpui::settings_panel::SettingsValueTone;
+use qol_gpui::Word;
 use qol_peers::admin::{
     AuthoritySummary, EnrollmentFailure, EnrollmentRequest, ExpectedAuthority, Lifecycle,
     NearbyRequest, NearbyState, PointzRequest, PointzStatus, Request,
@@ -10,6 +11,7 @@ use qol_peers::enrollment::{EnrollmentRejection, ExportedInvitation, OutboundEnr
 use qol_peers::pointz::{PointzDevice, PointzPlugin, PointzTransport};
 use qol_peers::{AuthorityLifetime, AuthorityStatus, PeerId};
 use qol_plugin_api::operations::OperationKey;
+use qol_runtime::{could_not, no};
 
 #[cfg(test)]
 #[path = "model_tests.rs"]
@@ -17,6 +19,8 @@ mod tests;
 
 pub(super) const NAME_RULE: &str =
     "A name cannot be empty, start or end with a space, or be very long.";
+
+const ENDS_WITH_QOL: &str = "The link ends when qol stops";
 
 #[derive(Clone)]
 pub(super) enum Action {
@@ -41,10 +45,10 @@ pub(super) struct Row {
     pub label: String,
     pub detail: String,
     pub control: Control,
-    pub verb: Option<&'static str>,
+    pub verb: Option<Word>,
     pub opens: bool,
     pub action: Option<Action>,
-    pub remove: Option<(&'static str, Action)>,
+    pub remove: Option<(Word, Action)>,
     pub header: bool,
 }
 
@@ -76,30 +80,45 @@ impl Row {
 
     fn toggle(mut self, on: bool) -> Self {
         self.control = Control::Toggle(on);
-        self.verb = Some(if on { "turn off" } else { "turn on" });
+        self.verb = Some(if on { Word::TURN_OFF } else { Word::TURN_ON });
         self
     }
 
-    fn chip(mut self, verb: &'static str) -> Self {
+    fn chip(mut self, verb: Word) -> Self {
         self.control = Control::Chip;
         self.verb = Some(verb);
         self
     }
 
-    fn verb(mut self, verb: &'static str) -> Self {
+    fn verb(mut self, verb: Word) -> Self {
         self.verb = Some(verb);
         self
     }
 
     fn opens(mut self) -> Self {
-        self.verb = Some("open");
+        self.verb = Some(Word::OPEN);
         self.opens = true;
         self
     }
 
-    fn remove(mut self, verb: &'static str, action: Action) -> Self {
+    fn remove(mut self, verb: Word, action: Action) -> Self {
         self.remove = Some((verb, action));
         self
+    }
+}
+
+pub(super) fn wants_enable(snapshot: &Snapshot) -> bool {
+    match snapshot.status.lifecycle {
+        Lifecycle::Inactive => true,
+        Lifecycle::Active => snapshot
+            .status
+            .authority
+            .as_ref()
+            .is_some_and(|authority| authority.lifetime == AuthorityLifetime::Session),
+        Lifecycle::Standby
+        | Lifecycle::Stopping
+        | Lifecycle::Unavailable { .. }
+        | Lifecycle::Shutdown => false,
     }
 }
 
@@ -107,20 +126,20 @@ pub(super) fn rows(
     snapshot: Option<&Snapshot>,
     source: Option<&(ExportedInvitation, InvitationInfo)>,
     invitation: Option<&qol_peers::admin::Response>,
-    catalog: Option<&[CatalogOperation]>,
-    withheld: &[PluginId],
 ) -> Vec<Row> {
     let mut rows = vec![Row::header(
         "this computer",
         "how other devices see this one",
     )];
     let Some(snapshot) = snapshot else {
-        rows.push(Row::new("Refresh", "Check for changes", Some(Action::Refresh)).chip("refresh"));
+        rows.push(
+            Row::new("Refresh", "Check for changes", Some(Action::Refresh)).chip(Word::REFRESH),
+        );
         return rows;
     };
     let Some(authority) = &snapshot.status.authority else {
         let detail = match snapshot.status.lifecycle {
-            Lifecycle::Unavailable { error } => format!("Linking could not start: {error}"),
+            Lifecycle::Unavailable { .. } => String::from(could_not("start linking")),
             _ => "Links this computer to your other devices".into(),
         };
         let row = match snapshot.status.lifecycle {
@@ -143,7 +162,7 @@ pub(super) fn rows(
     )
     .value(authority.name.clone(), SettingsValueTone::Normal);
     if ready {
-        name = name.verb("rename");
+        name = name.verb(Word::RENAME);
     }
     rows.push(name);
     rows.push(if ready {
@@ -164,9 +183,15 @@ pub(super) fn rows(
     }
 
     rows.extend(request_rows(snapshot, expected));
-    rows.extend(nearby_rows(snapshot, catalog, withheld, expected));
+    rows.extend(nearby_rows(snapshot, authority.lifetime, expected));
     rows.extend(linked_rows(snapshot, expected));
-    rows.extend(invitation_rows(snapshot, source, invitation, expected));
+    rows.extend(invitation_rows(
+        snapshot,
+        source,
+        invitation,
+        authority.lifetime,
+        expected,
+    ));
     if let Some(pointz) = &snapshot.pointz {
         rows.extend(phone_rows(pointz, &snapshot.phones, expected));
     }
@@ -188,16 +213,20 @@ fn request_rows(snapshot: &Snapshot, expected: ExpectedAuthority) -> Vec<Row> {
                     Some(Action::Open(device.peer_id)),
                 )
                 .opens()
-                .remove("decline", decline),
+                .remove(Word::DECLINE, decline),
             ),
             NearbyState::WaitingForPeer {} => rows.push(
                 Row::new(
                     request_label(device),
-                    format!("Now choose Link on {}", device.name),
+                    format!(
+                        "Choose Link on {} if it shows {}",
+                        device.name,
+                        link_code(device)
+                    ),
                     None,
                 )
                 .value("waiting", SettingsValueTone::Muted)
-                .remove("cancel", decline),
+                .remove(Word::CANCEL, decline),
             ),
             NearbyState::Connecting {} | NearbyState::Failed { .. } => {}
         }
@@ -255,7 +284,7 @@ pub(super) fn card(
     if let Some(device) = request {
         return Some((
             device.name.clone(),
-            request_card(device, catalog, withheld, expected),
+            request_card(device, catalog, withheld, authority.lifetime, expected),
         ));
     }
     let peer = snapshot.peers.iter().find(|peer| peer.peer_id == peer_id)?;
@@ -269,12 +298,16 @@ fn request_card(
     device: &qol_peers::admin::NearbyDevice,
     catalog: Option<&[CatalogOperation]>,
     withheld: &[PluginId],
+    lifetime: AuthorityLifetime,
     expected: ExpectedAuthority,
 ) -> Vec<Row> {
     let grants = grants(catalog, withheld);
     let mut rows = vec![Row::new(
         "Link",
-        format!("Only if {} shows {}", device.name, link_code(device)),
+        before_linking(
+            &format!("Only if {} shows {}", device.name, link_code(device)),
+            lifetime,
+        ),
         Some(Action::Send(Request::Nearby {
             request: NearbyRequest::Confirm {
                 expected,
@@ -283,7 +316,7 @@ fn request_card(
             },
         })),
     )
-    .chip("link")];
+    .chip(Word::LINK)];
     rows.extend(new_link_permissions(catalog, withheld));
     rows.push(
         Row::new(
@@ -291,7 +324,7 @@ fn request_card(
             "Neither device links",
             Some(decline(device.peer_id, expected)),
         )
-        .chip("decline"),
+        .chip(Word::DECLINE),
     );
     rows
 }
@@ -305,10 +338,16 @@ fn grants(catalog: Option<&[CatalogOperation]>, withheld: &[PluginId]) -> Vec<Op
         .collect()
 }
 
+fn before_linking(detail: &str, lifetime: AuthorityLifetime) -> String {
+    match lifetime {
+        AuthorityLifetime::Session => format!("{detail}. {ENDS_WITH_QOL}"),
+        AuthorityLifetime::Persistent => detail.to_owned(),
+    }
+}
+
 fn nearby_rows(
     snapshot: &Snapshot,
-    catalog: Option<&[CatalogOperation]>,
-    withheld: &[PluginId],
+    lifetime: AuthorityLifetime,
     expected: ExpectedAuthority,
 ) -> Vec<Row> {
     let mut rows = vec![Row::header("nearby", "devices on this network")];
@@ -317,20 +356,24 @@ fn nearby_rows(
             request: NearbyRequest::Link {
                 expected,
                 peer_id: device.peer_id,
-                grants: grants(catalog, withheld),
+                grants: Vec::new(),
             },
         });
         match device.link.as_ref().map(|link| link.state) {
             None => rows.push(
-                Row::new(&device.name, "On this network, not linked", Some(link)).chip("link"),
+                Row::new(
+                    &device.name,
+                    before_linking("On this network, not linked", lifetime),
+                    Some(link),
+                )
+                .chip(Word::LINK),
             ),
             Some(NearbyState::Connecting {}) => rows.push(
                 Row::new(&device.name, "Asking it for a code", None)
                     .value("connecting", SettingsValueTone::Muted),
             ),
-            Some(NearbyState::Failed { error }) => {
-                rows.push(Row::new(&device.name, failure_detail(error), Some(link)).chip("retry"))
-            }
+            Some(NearbyState::Failed { error }) => rows
+                .push(Row::new(&device.name, failure_detail(error), Some(link)).chip(Word::RETRY)),
             Some(NearbyState::Confirm {} | NearbyState::WaitingForPeer {}) => {}
         }
     }
@@ -381,7 +424,7 @@ fn linked_rows(snapshot: &Snapshot, expected: ExpectedAuthority) -> Vec<Row> {
     )];
     if snapshot.peers.is_empty() {
         rows.push(Row::new(
-            "No linked devices yet",
+            no("linked devices"),
             "Link one from the nearby list",
             None,
         ));
@@ -395,7 +438,7 @@ fn linked_rows(snapshot: &Snapshot, expected: ExpectedAuthority) -> Vec<Row> {
             )
             .opens()
             .remove(
-                "unlink",
+                Word::UNLINK,
                 Action::Send(Request::Revoke {
                     expected,
                     peer_id: peer.peer_id,
@@ -489,19 +532,19 @@ fn linked_card(
                     .cloned()
                     .collect()),
             )
-            .chip("remove"),
+            .chip(Word::REMOVE),
         );
     }
     if catalog.is_none() {
         rows.push(Row::new(
-            "Permissions could not be loaded",
+            "Could not load the permissions",
             "Refresh to retry. Existing permissions are retained.",
             None,
         ));
     }
     if catalog.is_some_and(|operations| operations.is_empty()) {
         rows.push(Row::new(
-            "Nothing to allow yet",
+            no("permissions to allow"),
             "Existing permissions are retained.",
             None,
         ));
@@ -515,7 +558,7 @@ fn linked_card(
                 peer_id: peer.peer_id,
             })),
         )
-        .chip("unlink"),
+        .chip(Word::UNLINK),
     );
     rows
 }
@@ -524,11 +567,12 @@ fn invitation_rows(
     snapshot: &Snapshot,
     source: Option<&(ExportedInvitation, InvitationInfo)>,
     invitation: Option<&qol_peers::admin::Response>,
+    lifetime: AuthorityLifetime,
     expected: ExpectedAuthority,
 ) -> Vec<Row> {
     let mut rows = vec![Row::header(
         "other networks",
-        "when the devices cannot see each other",
+        "only when the devices cannot see each other",
     )];
     let current = invitation.filter(|response| {
         matches!(response, qol_peers::admin::Response::Invitation { authority, .. }
@@ -540,10 +584,10 @@ fn invitation_rows(
             rows.push(
                 Row::new(
                     "Copy invitation",
-                    "Paste it on the other device within two minutes",
+                    "Step 2 of 3: paste it on the other device within two minutes",
                     Some(Action::Copy),
                 )
-                .chip("copy"),
+                .chip(Word::COPY),
             );
             rows.push(
                 enroll(
@@ -554,35 +598,44 @@ fn invitation_rows(
                         invitation: *invitation,
                     },
                 )
-                .chip("cancel"),
+                .chip(Word::CANCEL),
             );
         }
-        _ => rows.push(
-            enroll(
-                "Create invitation",
-                "Make a one-time invitation to paste on the other device",
-                EnrollmentRequest::CreateInvitation {
-                    expected,
-                    addresses: Vec::new(),
-                },
-            )
-            .chip("create"),
-        ),
+        _ => {
+            rows.push(
+                enroll(
+                    "Create invitation",
+                    &before_linking(
+                        "Step 1 of 3: make one here, then paste it on the other device",
+                        lifetime,
+                    ),
+                    EnrollmentRequest::CreateInvitation {
+                        expected,
+                        addresses: Vec::new(),
+                    },
+                )
+                .chip(Word::CREATE),
+            );
+            rows.push(
+                Row::new(
+                    "Paste invitation",
+                    before_linking(
+                        "Have one already? Copy it on the other device, then paste it here",
+                        lifetime,
+                    ),
+                    Some(Action::Paste),
+                )
+                .chip(Word::PASTE),
+            );
+        }
     }
-    rows.push(
-        Row::new(
-            "Paste invitation",
-            "Link using an invitation copied on the other device",
-            Some(Action::Paste),
-        )
-        .chip("paste"),
-    );
     for pending in &snapshot.pending {
-        let detail = format!(
+        let requester = format!(
             "{} \u{b7} {}",
             pending.name,
             lifetime_label(pending.remote_lifetime)
         );
+        let detail = before_linking(&format!("Step 3 of 3: {requester}"), lifetime);
         rows.push(
             enroll(
                 "Approve request",
@@ -592,7 +645,7 @@ fn invitation_rows(
                     key: pending.key,
                 },
             )
-            .chip("approve"),
+            .chip(Word::APPROVE),
         );
         rows.push(
             enroll(
@@ -603,7 +656,7 @@ fn invitation_rows(
                     key: pending.key,
                 },
             )
-            .chip("reject"),
+            .chip(Word::REJECT),
         );
     }
     for item in &snapshot.outbound {
@@ -633,7 +686,7 @@ fn outbound_rows(
         .find(|(id, _)| *id == transaction)
         .map(|(_, state)| state);
     let detail = format!(
-        "Waiting on the other device \u{b7} {}",
+        "Approve it on the other device \u{b7} {}",
         attempt
             .map(crate::features::linked_devices::enrollment::attempt_name)
             .unwrap_or("unavailable")
@@ -653,7 +706,7 @@ fn outbound_rows(
                     endpoints: info.endpoints.clone(),
                 },
             )
-            .chip("recover"),
+            .chip(Word::RECOVER),
         );
     }
     rows.push(
@@ -665,7 +718,7 @@ fn outbound_rows(
                 transaction,
             },
         )
-        .chip("abandon"),
+        .chip(Word::ABANDON),
     );
     rows
 }
@@ -724,7 +777,7 @@ fn phone_rows(
     }
     if phones.is_empty() {
         rows.push(Row::new(
-            "No paired phones",
+            no("paired phones"),
             "Pair a phone from PointZerver settings",
             None,
         ));
@@ -741,7 +794,7 @@ fn phone_rows(
                     },
                 },
             )
-            .chip("remove"),
+            .chip(Word::REMOVE),
         );
     }
     rows
@@ -761,7 +814,7 @@ fn failure_detail(error: EnrollmentFailure) -> &'static str {
         EnrollmentFailure::Rejected(EnrollmentRejection::Capacity)
         | EnrollmentFailure::Capacity => "It is busy with other requests. Retry in a moment.",
         EnrollmentFailure::Abandoned => "Cancelled here",
-        _ => "Linking failed. Retry to start again.",
+        _ => "Could not link. Retry to start again.",
     }
 }
 
@@ -801,7 +854,7 @@ fn lifetime_label(lifetime: AuthorityLifetime) -> &'static str {
 
 fn lifetime_detail(lifetime: AuthorityLifetime) -> &'static str {
     match lifetime {
-        AuthorityLifetime::Session => "Links end when qol stops",
+        AuthorityLifetime::Session => "Links end when qol stops. Keep settings in place keeps them",
         AuthorityLifetime::Persistent => "Links stay after qol stops",
     }
 }

@@ -1048,7 +1048,7 @@ mod tests {
         ];
 
         let mut expected = Vec::new();
-        for action in manifest.executable_actions() {
+        for action in manifest.plugin_actions() {
             let args = manifest
                 .catalog_runtime_args(&action.id)
                 .expect("executable action must have runtime args");

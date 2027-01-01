@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Context, Result};
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::{could_not, Refusal};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -188,6 +189,11 @@ pub fn start_recording_after_countdown(selected: Rect, config: &Config) -> Resul
 }
 
 fn start_recording(selected: Rect, config: &Config, feedback: StartedFeedback) -> Result<()> {
+    record(selected, config, feedback)
+        .inspect_err(|error| send_failure(&could_not("start the recording").caused_by(error)))
+}
+
+fn record(selected: Rect, config: &Config, feedback: StartedFeedback) -> Result<()> {
     qol_runtime::probe!("SHOT_RECORD_SELECTION", "selected={}", rect_label(selected));
     let rect = prepare_recording_rect(selected)?;
     qol_runtime::probe!(
@@ -234,11 +240,10 @@ fn start_recording(selected: Rect, config: &Config, feedback: StartedFeedback) -
     } else {
         let _ = platform::stop_capture(&session);
         remove_state_file();
-        send_notification(
-            "Recording failed",
-            &format!("Check {}", platform::capture_log_path().display()),
-        );
-        return Err(anyhow!("capture process exited immediately"));
+        return Err(anyhow!(
+            "the capture process left at once, see {}",
+            platform::capture_log_path().display()
+        ));
     }
 
     Ok(())
@@ -270,13 +275,6 @@ fn prepare_recording_rect(selected: Rect) -> Result<Rect> {
     let rect = geometry::prepare_recording_rect(selected, &monitors, fallback_bounds);
     let even = geometry::even_dimensions(rect);
     if even.w < MIN_RECORDING_DIMENSION_PX || even.h < MIN_RECORDING_DIMENSION_PX {
-        send_notification(
-            "Recording failed",
-            &format!(
-                "Selected area is too small: {}x{} (minimum {}x{})",
-                even.w, even.h, MIN_RECORDING_DIMENSION_PX, MIN_RECORDING_DIMENSION_PX
-            ),
-        );
         qol_runtime::probe!(
             "SHOT_RECORD_RECT",
             "selected={} result=rejected reason=too-small prepared={} minimum={}x{}",
@@ -285,13 +283,11 @@ fn prepare_recording_rect(selected: Rect) -> Result<Rect> {
             MIN_RECORDING_DIMENSION_PX,
             MIN_RECORDING_DIMENSION_PX
         );
-        return Err(anyhow!(
-            "recording area {}x{} is smaller than {}x{}",
-            even.w,
-            even.h,
-            MIN_RECORDING_DIMENSION_PX,
-            MIN_RECORDING_DIMENSION_PX
-        ));
+        return Err(anyhow::Error::new(Refusal::new(format!(
+            "The area must be at least {MIN_RECORDING_DIMENSION_PX} by \
+             {MIN_RECORDING_DIMENSION_PX} pixels"
+        )))
+        .context(format!("the area is {}x{}", even.w, even.h)));
     }
 
     qol_runtime::probe!(
@@ -315,7 +311,7 @@ fn stop_capture_processes(state: &platform::CaptureSession, config: &Config) -> 
             state.pid_list()
         );
         if platform::session_alive(state) {
-            send_notification("Recording failed", "Could not stop capture process");
+            send_failure(&could_not("stop the recording"));
             return Err(error).context("capture process is still running after stop request");
         }
     }

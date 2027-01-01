@@ -140,7 +140,7 @@ fn a_park_that_could_not_resume_says_why_and_retries_on_click() {
     assert_eq!(notice.title, "Mac bugs");
     assert_eq!(
         notice.body,
-        "Could not resume: secret `claude-personal` cannot be read"
+        "Could not resume the session. Click to try again."
     );
     assert_eq!(notice.activate().input["park"], "park-3-4");
 }

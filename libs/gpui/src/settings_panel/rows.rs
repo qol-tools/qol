@@ -5,6 +5,7 @@ use qol_config::contract::{
 use qol_config::normalized::{ResolvedConfig, ResolvedField, ResolvedSection, ResolvedShowWhen};
 use qol_config::object_array::item_schema;
 use qol_config::placement::Spot;
+use qol_runtime::no;
 
 use super::display_layout::{DisplayLayoutBindings, DisplayLayoutState};
 use super::object_array_row::ObjectArrayState;
@@ -158,6 +159,7 @@ pub(super) struct ListActions {
     pub(super) row_toggle: Option<RowToggleSpec>,
     pub(super) controls: Vec<RowControlSpec>,
     pub(super) swatch: Option<String>,
+    pub(super) picture: Option<String>,
     pub(super) detached: bool,
     pub(super) answered: bool,
 }
@@ -188,6 +190,22 @@ pub(super) struct PageSwitch {
 pub(super) struct OptionQuery {
     name: String,
     seeded: Vec<SelectOption>,
+    picture: Option<String>,
+}
+
+impl OptionQuery {
+    fn options(&self, fetched: &[SelectOption], current: &[String]) -> Vec<SelectOption> {
+        self.pictured(merge_options(&self.seeded, fetched, current))
+    }
+
+    fn pictured(&self, mut options: Vec<SelectOption>) -> Vec<SelectOption> {
+        for option in &mut options {
+            if option.picture.is_none() {
+                option.picture = self.picture.clone();
+            }
+        }
+        options
+    }
 }
 
 #[derive(Debug)]
@@ -236,6 +254,7 @@ pub(super) enum RowControl {
         switch: Option<Box<PageSwitch>>,
     },
     Toggle(bool),
+    PageToggle(bool),
     Select {
         options: Vec<SelectOption>,
         index: usize,
@@ -400,6 +419,7 @@ pub(super) fn rows_from_resolved(config: &ResolvedConfig, source: usize) -> Vec<
     let context = RowContext {
         field_values: &field_values,
         stores: &stores,
+        page_links: filled_page_links(config),
     };
     let mut rows = Vec::new();
     for section in leads(&config.sections) {
@@ -523,6 +543,16 @@ fn hidden_member_stores(
 struct RowContext<'a> {
     field_values: &'a std::collections::BTreeMap<String, FieldDefault>,
     stores: &'a std::collections::BTreeMap<String, MemberStore>,
+    page_links: std::collections::BTreeSet<&'a str>,
+}
+
+fn filled_page_links(config: &ResolvedConfig) -> std::collections::BTreeSet<&str> {
+    config
+        .sections
+        .iter()
+        .filter(|section| section.fields.iter().any(|field| !field.hidden))
+        .filter_map(|section| section.page.as_deref())
+        .collect()
 }
 
 fn push_section_rows(
@@ -559,7 +589,7 @@ fn push_row(
     if field.hidden {
         return;
     }
-    let control = control_for(field, context.stores);
+    let control = control_for(field, context);
     let visibility = field.show_when.clone().and_then(|show_when| {
         context
             .field_values
@@ -636,10 +666,8 @@ pub(super) fn visible_row_indices(rows: &[Row]) -> Vec<usize> {
         .collect()
 }
 
-fn control_for(
-    field: &ResolvedField,
-    stores: &std::collections::BTreeMap<String, MemberStore>,
-) -> RowControl {
+fn control_for(field: &ResolvedField, context: &RowContext) -> RowControl {
+    let stores = context.stores;
     match field.kind {
         FieldKind::Page => RowControl::Subpage {
             status: field.query.as_ref().map(|query| {
@@ -678,6 +706,9 @@ fn control_for(
             ),
         },
         FieldKind::Boolean => match field.value {
+            FieldDefault::Boolean(value) if context.page_links.contains(field.id.as_str()) => {
+                RowControl::PageToggle(value)
+            }
             FieldDefault::Boolean(value) => RowControl::Toggle(value),
             _ => unsupported_mismatch(field),
         },
@@ -833,6 +864,7 @@ fn control_for(
                     row_toggle: field.row_toggle.clone(),
                     controls: field.row_controls.clone(),
                     swatch: field.row_swatch.clone(),
+                    picture: field.lookup_picture.clone(),
                     detached: field.detached,
                     answered: false,
                 }),
@@ -1038,12 +1070,15 @@ fn field_options(
     current: &[String],
 ) -> (Vec<SelectOption>, Option<OptionQuery>) {
     let seeded = seeded_options(field);
-    let options = merge_options(&seeded, &[], current);
-    let dynamic = field.query.as_ref().map(|name| OptionQuery {
-        name: name.clone(),
+    let Some(name) = field.query.clone() else {
+        return (merge_options(&seeded, &[], current), None);
+    };
+    let query = OptionQuery {
+        name,
         seeded,
-    });
-    (options, dynamic)
+        picture: field.lookup_picture.clone(),
+    };
+    (query.options(&[], current), Some(query))
 }
 
 fn seeded_options(field: &ResolvedField) -> Vec<SelectOption> {
@@ -1141,7 +1176,7 @@ pub(super) fn merged_config<'a>(
 pub(super) fn row_value_json(control: &RowControl) -> Option<serde_json::Value> {
     match control {
         RowControl::Page | RowControl::Subpage { .. } => None,
-        RowControl::Toggle(value) => Some(serde_json::json!(value)),
+        RowControl::Toggle(value) | RowControl::PageToggle(value) => Some(serde_json::json!(value)),
         RowControl::Select {
             options,
             index,
@@ -1192,7 +1227,9 @@ fn object_array_value(state: &ObjectArrayState) -> FieldDefault {
 fn row_value(control: &RowControl) -> Option<FieldDefault> {
     match control {
         RowControl::Page | RowControl::Subpage { .. } => None,
-        RowControl::Toggle(value) => Some(FieldDefault::Boolean(*value)),
+        RowControl::Toggle(value) | RowControl::PageToggle(value) => {
+            Some(FieldDefault::Boolean(*value))
+        }
         RowControl::Select { options, index, .. } => {
             Some(FieldDefault::String(options[*index].value.clone()))
         }
@@ -1303,11 +1340,7 @@ pub(super) fn apply_runtime_query(
                             .map(|option| option.value.clone())
                             .unwrap_or_default();
                         let fetched = options_from_value(value);
-                        *options = merge_options(
-                            &dynamic.seeded,
-                            &fetched,
-                            std::slice::from_ref(&current),
-                        );
+                        *options = dynamic.options(&fetched, std::slice::from_ref(&current));
                         *index = options
                             .iter()
                             .position(|option| option.value == current)
@@ -1326,7 +1359,10 @@ pub(super) fn apply_runtime_query(
                                     &[],
                                     std::slice::from_ref(&text),
                                 );
-                                *options = merged;
+                                *options = match dynamic.as_ref() {
+                                    Some(dynamic) => dynamic.pictured(merged),
+                                    None => merged,
+                                };
                             }
                             *index = options
                                 .iter()
@@ -1361,7 +1397,7 @@ pub(super) fn apply_runtime_query(
                         .map(|(option, _)| option.value.clone())
                         .collect::<Vec<_>>();
                     let fetched = options_from_value(value);
-                    *options = merge_options(&dynamic.seeded, &fetched, &current);
+                    *options = dynamic.options(&fetched, &current);
                     *selected = options
                         .iter()
                         .map(|option| current.contains(&option.value))
@@ -1800,7 +1836,7 @@ pub(super) fn inline_empty_text(control: &RowControl) -> String {
     } else if !actions.answered {
         "Loading".to_string()
     } else {
-        empty_message.clone().unwrap_or_else(|| "None".to_string())
+        empty_message.clone().unwrap_or_else(|| no("items").into())
     }
 }
 
@@ -2707,6 +2743,115 @@ default = true
                 .collect::<Vec<_>>(),
             vec!["Main"]
         );
+    }
+
+    #[test]
+    fn a_boolean_that_a_section_pages_onto_draws_as_a_page_switch_and_keeps_its_key() {
+        let elsewhere = qol_platform::Os::ALL
+            .into_iter()
+            .filter(|os| !os.is_current())
+            .map(|os| format!("{:?}", os.name()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let spec = qol_config::contract::parse_spec_str(&format!(
+            r#"
+schema_version = 1
+
+[section.main]
+label = "Recording"
+
+[section.sound]
+label = "Sources"
+page = "record_audio"
+
+[section.screen]
+label = "Screen"
+page = "record_screen"
+
+[field.record_audio]
+type = "boolean"
+config_key = "audio.enabled"
+section = "main"
+default = true
+
+[field.record_screen]
+type = "boolean"
+section = "main"
+default = true
+
+[field.device]
+type = "string"
+config_key = "audio.device"
+section = "sound"
+default = "default"
+
+[field.monitor]
+type = "string"
+section = "screen"
+default = "all"
+platforms = [{elsewhere}]
+"#
+        ))
+        .unwrap();
+        let stored = serde_json::json!({ "audio": { "enabled": false, "device": "mic" } });
+        let resolved = qol_config::normalized::resolve_config(&spec, &stored).unwrap();
+        let rows = rows_from_resolved(&resolved, 0);
+        let sections = sections_from_resolved(&resolved, &rows, 0);
+
+        assert!(matches!(rows[0].control, RowControl::PageToggle(false)));
+        assert!(
+            matches!(rows[1].control, RowControl::Toggle(true)),
+            "a page with no setting on this system leaves a plain switch"
+        );
+        assert_eq!(page_chain(&rows, &sections, 2), [0]);
+        assert_eq!(
+            merged_config(&stored, &rows),
+            serde_json::json!({
+                "audio": { "enabled": false, "device": "mic" },
+                "record_screen": true
+            })
+        );
+    }
+
+    #[test]
+    fn shake_to_grow_is_one_switch_whose_page_keeps_every_stored_option() {
+        let contract = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins/os-themes/qol-config.toml");
+        let spec = qol_config::contract::parse_spec(&contract).expect("os themes contract");
+        let stored = serde_json::json!({
+            "enabled": false,
+            "pause_in_games": false,
+            "pause_in_fullscreen": false,
+            "shake_strictness": 6.5,
+            "regrow_strictness": 3.5,
+            "regrow_min_extent_px": 70,
+            "shake_min_extent_px": 160,
+            "shake_window_ms": 650,
+            "scale_factor": 5,
+            "calm_duration_ms": 125,
+            "grow_ms": 130,
+            "shrink_ms": 105
+        });
+        let resolved = qol_config::normalized::resolve_config(&spec, &stored).unwrap();
+        let rows = rows_from_resolved(&resolved, 0);
+        let sections = sections_from_resolved(&resolved, &rows, 0);
+        let index = |id: &str| rows.iter().position(|row| row.id == id).expect(id);
+        let switch = index("enabled");
+
+        assert!(matches!(
+            rows[switch].control,
+            RowControl::PageToggle(false)
+        ));
+        for key in stored.as_object().expect("stored settings").keys() {
+            if key == "enabled" {
+                continue;
+            }
+            assert_eq!(page_chain(&rows, &sections, index(key)), [switch], "{key}");
+        }
+        let merged = merged_config(&stored, &rows);
+        for (key, value) in stored.as_object().expect("stored settings") {
+            assert_eq!(&merged[key], value, "{key}");
+        }
     }
 
     #[test]

@@ -67,13 +67,17 @@ fn make_catalog_plugin(
         action_id.to_string(),
         ActionDeclaration {
             label: "Action".to_string(),
+            verb: None,
+            thing: None,
             kind: ActionType::Run,
             continuous: false,
+            while_held: false,
             args: Some(args),
             config_key: None,
             checked: false,
             picture: None,
             hotkey: true,
+            switch: None,
             peer: None,
         },
     );
@@ -922,4 +926,90 @@ fn query_reply_loss_never_performs_readiness_recovery_or_query_retry() {
         listener.accept().err().unwrap().kind(),
         std::io::ErrorKind::WouldBlock
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_switch_reads_the_state_and_picks_the_other_side() {
+    for (lit, side) in [(true, "lamp_off"), (false, "lamp_on")] {
+        let (result, asked) = press_lamp_switch(serde_json::json!({ "lamp": { "lit": lit } }));
+
+        assert_eq!(result.unwrap().as_deref(), Some(side), "lit={lit}");
+        assert_eq!(asked, ["status"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_switch_runs_nothing_when_the_state_is_unreadable() {
+    let (result, asked) = press_lamp_switch(serde_json::json!({ "lamp": { "lit": null } }));
+
+    assert!(
+        matches!(&result, Err(ActionExecutionError::ActionRejected(message)) if message.contains("on or off")),
+        "{result:?}"
+    );
+    assert_eq!(asked, ["status"]);
+}
+
+#[cfg(unix)]
+fn press_lamp_switch(
+    answer: serde_json::Value,
+) -> (Result<Option<String>, ActionExecutionError>, Vec<String>) {
+    use std::io::{BufReader, Write};
+    use std::os::unix::net::UnixListener;
+    let dir = TempDir::new_in("/tmp").unwrap();
+    let _paths = crate::paths::push_test_path_root(dir.path());
+    let socket = crate::dev_generation::daemon_socket_path("switch.sock");
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let listener = UnixListener::bind(&socket).unwrap();
+    let mut plugin = make_plugin(
+        &dir,
+        "unused",
+        None,
+        Some(DaemonConfig {
+            enabled: true,
+            command: "absent".into(),
+            socket: Some("switch.sock".into()),
+            port: None,
+            extra_ports: vec![],
+            inherit_listener: false,
+        }),
+    );
+    plugin.manifest.actions = toml::from_str(
+        r#"
+        lamp_on = { label = "Turn lamp on" }
+        lamp_off = { label = "Turn lamp off" }
+
+        [toggle_lamp]
+        label = "Toggle lamp"
+        switch = { on = "lamp_on", off = "lamp_off", query = "status", value = "lamp.lit" }
+        "#,
+    )
+    .unwrap();
+    let id = plugin.id.to_string();
+    let mut manager = PluginManager::new();
+    manager.insert_plugin_for_test(plugin);
+    let manager = manager.into_shared();
+    let server = std::thread::spawn(move || {
+        let mut asked = Vec::new();
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let line = qol_runtime::local_ipc::read_line(&mut BufReader::new(&stream))
+                .unwrap()
+                .unwrap();
+            let request: qol_runtime::protocol::DaemonRequest =
+                serde_json::from_str(&line).unwrap();
+            if request.action == "stop" {
+                break;
+            }
+            let data = (request.action == "status").then(|| answer.clone());
+            asked.push(request.action);
+            let reply = qol_runtime::protocol::DaemonResponse::Handled { data };
+            writeln!(stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+        }
+        asked
+    });
+    let result = switched_action(&manager, &id, "toggle_lamp");
+    let _ = dispatch_query(&manager, &id, "stop");
+    (result, server.join().unwrap())
 }

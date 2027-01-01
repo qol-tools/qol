@@ -23,6 +23,12 @@ pub(in crate::service::authority) struct PendingInvitation {
     pub nearby: Option<NearbyBinding>,
 }
 
+impl PendingInvitation {
+    pub(in crate::service::authority) fn offers_to(&self, pin: &PeerPin) -> bool {
+        self.nearby.as_ref().is_some_and(|bound| bound.pin == *pin)
+    }
+}
+
 pub(in crate::service::authority) struct NearbyBinding {
     pub pin: PeerPin,
     pub name: String,

@@ -1,3 +1,4 @@
+use crate::word::{HintLabel, Word};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -5,8 +6,9 @@ use gpui::*;
 use qol_config::contract::{is_picture_spec, resolve_slider_action, ResolvedRowAction};
 
 use super::super::components::{
-    settings_action_spinner, settings_tag, settings_tagged_label_group, ChoiceArt, FinderPickEnd,
-    RowGround, SettingsFinderLead, SettingsFinderPick, SettingsRow, SettingsValueTone,
+    settings_action_spinner, settings_tag, settings_tagged_label_group, tile_art, ChoiceArt,
+    FinderPickEnd, RowGround, SettingsFinderLead, SettingsFinderPick, SettingsRow,
+    SettingsValueTone,
 };
 use super::super::rows::{
     begin_list_item_action, filtered_list_items, item_control_rows, list_item_actions,
@@ -16,8 +18,8 @@ use super::super::rows::{
 };
 use super::super::SettingsDestination;
 use super::card_slider::CardSlider;
-use super::subpages::{inline_behavior, InlineBehavior};
-use super::{horizontal_step_direction, Level, LevelHeader, ListItemCard, SettingsPanelView};
+use super::subpages::{card_toggle_item, inline_behavior, item_member_at, InlineBehavior};
+use super::{Level, LevelHeader, ListItemCard, SettingsPanelView};
 use crate::phantom_nav::NavAxis;
 use crate::pictures::PictureContext;
 use crate::search_mark::MarkState;
@@ -30,12 +32,17 @@ pub(super) const SLIDER_HOLD_DURATION: std::time::Duration = std::time::Duration
 pub(super) const FINDER_LEAD_ROW: &str = "finder:lead";
 const FINDER_GROUP_KEY: &str = "group";
 const FINDER_SIGNAL_KEY: &str = "signal";
+const FINDER_PICTURE_KEY: &str = "picture";
 const FINDER_SIGNAL_BARS: u64 = 4;
 
 pub(super) struct FinderBody {
     pub(super) summary: Option<(String, bool)>,
-    pub(super) empty_title: String,
-    pub(super) empty_detail: Option<String>,
+    pub(super) empty: FinderEmpty,
+}
+
+pub(super) enum FinderEmpty {
+    Unmatched(String),
+    Told(String, Option<String>),
 }
 
 impl SettingsPanelView {
@@ -100,46 +107,35 @@ impl SettingsPanelView {
         }
     }
 
-    pub(super) fn on_list_card_key(
-        &mut self,
-        key: &str,
-        _key_char: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if let Some(direction) = horizontal_step_direction(key) {
-            if self.card_list_has_slider() {
-                if self.nav_guard.swallow(NavAxis::Horizontal, direction) {
-                    return true;
-                }
-                if self.step_card_list_slider(direction, cx) {
-                    cx.notify();
-                    return true;
-                }
-            }
-            return false;
+    pub(super) fn slide_list_card(&mut self, direction: f64, cx: &mut Context<Self>) {
+        if self.nav_guard.swallow(NavAxis::Horizontal, direction) {
+            return;
         }
-        match key {
-            "enter" | "return" | "space" => {
-                self.open_list_card_item(cx);
-                cx.notify();
-                true
-            }
-            "backspace" | "delete" => true,
-            _ => false,
-        }
+        self.step_card_list_slider(direction, cx);
     }
 
-    pub(super) fn card_list_has_slider(&self) -> bool {
-        let Some(origin_row) = self.level().origin_row else {
+    pub(super) fn list_card_slides(&self) -> bool {
+        if !self.level().list_card {
+            return false;
+        }
+        let row = self
+            .level()
+            .origin_row
+            .and_then(|origin_row| self.root().rows.get(origin_row));
+        let Some(RowControl::List {
+            actions,
+            slider: Some(_),
+            items,
+            filter,
+            ..
+        }) = row.map(|row| &row.control)
+        else {
             return false;
         };
-        matches!(
-            self.root().rows.get(origin_row).map(|row| &row.control),
-            Some(RowControl::List {
-                slider: Some(_),
-                ..
-            })
-        )
+        self.level()
+            .selected
+            .checked_sub(self.list_card_offset())
+            .is_some_and(|slot| selected_list_item(actions, items, filter, slot).is_some())
     }
 
     pub(super) fn open_list_card_item(&mut self, cx: &mut Context<Self>) {
@@ -157,24 +153,9 @@ impl SettingsPanelView {
             return;
         }
         let slot = self.level().selected;
-        let Some(RowControl::List {
-            actions,
-            items,
-            filter,
-            item_card,
-            ..
-        }) = self.root().rows.get(origin_row).map(|row| &row.control)
-        else {
+        let Some(item) = openable_item(&self.root().rows, origin_row, slot) else {
             return;
         };
-        let Some(item) = selected_list_item(actions, items, filter, slot) else {
-            return;
-        };
-        if item.pending
-            || (item_card.is_none() && primary_list_item_action(actions, item).is_none())
-        {
-            return;
-        }
         let item_id = item.id.clone();
         self.open_item_card(origin_row, &item_id, cx);
     }
@@ -321,15 +302,7 @@ impl SettingsPanelView {
         item_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(source) = self.root().rows.get(origin_row).map(|row| row.source) else {
-            return;
-        };
-        let Some(target) = self
-            .root()
-            .rows
-            .iter()
-            .position(|row| row.source == source && row.id == field)
-        else {
+        let Some(target) = list_target(&self.root().rows, origin_row, field) else {
             return;
         };
         let slot = match &self.root().rows[target].control {
@@ -364,7 +337,7 @@ impl SettingsPanelView {
         cx.notify();
     }
 
-    pub(super) fn finder_enter_hint(&self) -> Option<String> {
+    pub(super) fn finder_enter_hint(&self) -> Option<HintLabel> {
         let finder = self.finder()?;
         let Some(slot) = self.level().selected.checked_sub(1) else {
             if finder.pending {
@@ -374,7 +347,7 @@ impl SettingsPanelView {
                 .actions()
                 .into_iter()
                 .next()
-                .map(|action| action.label.to_lowercase());
+                .map(|action| HintLabel::from_plugin(&action.label));
         };
         let origin_row = self.level().origin_row?;
         let RowControl::List {
@@ -392,15 +365,13 @@ impl SettingsPanelView {
         }
         let action = primary_list_item_action(actions, item)?;
         let Some(field) = action.open.as_deref() else {
-            return Some(action.label.to_lowercase());
+            return Some(HintLabel::from_plugin(&action.label));
         };
-        let target = self
-            .root()
-            .rows
-            .iter()
-            .find(|row| row.id == field)
-            .map(|row| row.label.to_lowercase())?;
-        Some(format!("{} in {target}", action.label.to_lowercase()))
+        let rows = &self.root().rows;
+        let target = rows[list_target(rows, origin_row, field)?]
+            .label
+            .to_lowercase();
+        Some(HintLabel::from_plugin(&action.label).within(&target))
     }
 
     pub(super) fn finder_body(&self) -> Option<FinderBody> {
@@ -409,7 +380,7 @@ impl SettingsPanelView {
         let RowControl::List { items, .. } = &self.root().rows.get(origin_row)?.control else {
             return None;
         };
-        let typed = self.filter.trim();
+        let typed = self.filter.text().trim();
         let filtering = !typed.is_empty();
         let shown = self
             .current_visible_rows()
@@ -425,23 +396,15 @@ impl SettingsPanelView {
                 .clone()
                 .map(|summary| (summary, state == MarkState::Live))
         };
-        let (empty_title, empty_detail) = if filtering && !items.is_empty() && shown == 0 {
-            (
-                format!("Nothing matches \u{201c}{typed}\u{201d}"),
-                Some("esc clears the filter.".to_string()),
-            )
+        let empty = if filtering && !items.is_empty() && shown == 0 {
+            FinderEmpty::Unmatched(typed.to_string())
         } else {
-            finder
-                .empty
-                .as_ref()
-                .map(|empty| (empty.title.clone(), empty.detail.clone()))
-                .unwrap_or_else(|| (finder.items_label.clone(), None))
+            finder.empty.as_ref().map_or_else(
+                || FinderEmpty::Told(finder.items_label.clone(), None),
+                |empty| FinderEmpty::Told(empty.title.clone(), empty.detail.clone()),
+            )
         };
-        Some(FinderBody {
-            summary,
-            empty_title,
-            empty_detail,
-        })
+        Some(FinderBody { summary, empty })
     }
 
     fn render_finder_row(
@@ -492,7 +455,6 @@ impl SettingsPanelView {
                 .id(("settings-finder-empty", index))
                 .into_any_element();
         };
-        let visible = filtered_list_items(actions, items, filter);
         let context = PictureContext::for_accent(
             qol_theme::runtime_theme().mode,
             qol_theme::runtime_accent_key(),
@@ -506,7 +468,7 @@ impl SettingsPanelView {
         SettingsFinderPick::new(
             ("settings-finder-pick", index),
             item.label.clone(),
-            list_item_art(items, &visible, slot),
+            finder_art(actions, item),
             context,
             self.kit,
             click,
@@ -608,25 +570,15 @@ impl SettingsPanelView {
             self.flip_item_member(None, cx);
             return;
         }
-        let Some(action_id) = self.level_rows().get(selected).map(|row| row.id.clone()) else {
+        let Some((item, action)) = item_action_at(&self.root().rows, self.level(), selected) else {
             return;
         };
-        let Some(RowControl::List { actions, items, .. }) =
-            self.root().rows.get(origin_row).map(|row| &row.control)
-        else {
-            return;
-        };
-        let Some(item) = items.iter().find(|item| item.id == item_id) else {
-            return;
-        };
-        let Some(action) = list_item_actions(actions, item)
-            .into_iter()
-            .find(|action| item_action_row_id(action) == action_id)
-        else {
-            return;
-        };
+        let pending = item.pending;
         if let Some(field) = action.open.clone() {
             self.open_list_target(origin_row, &field, &item_id, cx);
+            return;
+        }
+        if pending {
             return;
         }
         self.dispatch_resolved_list_action(origin_row, &item_id, action, cx);
@@ -649,12 +601,12 @@ impl SettingsPanelView {
         item.error = Some(error);
     }
 
-    fn step_card_list_slider(&mut self, direction: f64, cx: &mut Context<Self>) -> bool {
+    fn step_card_list_slider(&mut self, direction: f64, cx: &mut Context<Self>) {
         let Some(origin_row) = self.level().origin_row else {
-            return false;
+            return;
         };
         let Some(slot) = self.level().selected.checked_sub(self.list_card_offset()) else {
-            return false;
+            return;
         };
         let Some(RowControl::List {
             actions,
@@ -668,13 +620,13 @@ impl SettingsPanelView {
             .get_mut(origin_row)
             .map(|row| &mut row.control)
         else {
-            return false;
+            return;
         };
         let Some(slider) = slider else {
-            return false;
+            return;
         };
         let Some(item) = selected_list_item(actions, items, filter, slot) else {
-            return false;
+            return;
         };
         if step_list_slider(slider, item, direction) {
             let item_id = item.id.clone();
@@ -682,7 +634,6 @@ impl SettingsPanelView {
                 this.dispatch_list_slider(row, &id, cx)
             });
         }
-        true
     }
 
     fn set_list_slider_value(
@@ -873,8 +824,6 @@ impl SettingsPanelView {
         };
         let selected = index == self.level().selected;
         let row = RowGround::of(selected, self.body_has_focus());
-        let visible = filtered_list_items(actions, items, filter);
-        let art = list_item_art(items, &visible, index);
         let word = list_item_value_text(item);
         let tag = (!word.is_empty())
             .then(|| settings_tag(word, list_card_word_tone(item), row, self.kit));
@@ -886,6 +835,7 @@ impl SettingsPanelView {
         let mut line = SettingsRow::rule(("settings-list-card-item", index), self.kit)
             .selected(selected, self.body_has_focus())
             .opens(behavior == InlineBehavior::Open)
+            .only_selects(list_item_word(&self.root().rows, origin_row, index).is_none())
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if !event.standard_click() {
                     return;
@@ -911,7 +861,7 @@ impl SettingsPanelView {
         line = self.inline_behavior_end(
             line,
             behavior,
-            Some(art),
+            None,
             row,
             ("settings-list-card-switch", index),
             cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -937,21 +887,14 @@ impl SettingsPanelView {
     }
 }
 
-fn list_item_art(items: &[ListItem], visible: &[usize], slot: usize) -> ChoiceArt {
-    let labels = visible
-        .iter()
-        .map(|index| items[*index].label.as_str())
-        .collect::<Vec<_>>();
-    let letters = crate::pictures::letters_for(&labels);
-    let spec = format!(
-        "letters:{}",
-        letters.get(slot).map(String::as_str).unwrap_or_default()
-    );
-    if is_picture_spec(&spec) {
-        ChoiceArt::Picture(spec)
-    } else {
-        ChoiceArt::Picture("letters:?".to_string())
-    }
+fn finder_art(actions: &ListActions, item: &ListItem) -> ChoiceArt {
+    let own = item
+        .data
+        .get(FINDER_PICTURE_KEY)
+        .and_then(serde_json::Value::as_str)
+        .filter(|picture| is_picture_spec(picture));
+    let picture = own.or(actions.picture.as_deref());
+    ChoiceArt::Picture(picture.map_or_else(|| tile_art(&item.label), str::to_string))
 }
 
 fn list_card_word_tone(item: &ListItem) -> SettingsValueTone {
@@ -1230,6 +1173,67 @@ fn list_card_level(
         question: None,
         list_item: None,
     }
+}
+
+fn openable_item(root_rows: &[Row], origin_row: usize, slot: usize) -> Option<&ListItem> {
+    let RowControl::List {
+        actions,
+        items,
+        filter,
+        item_card,
+        ..
+    } = &root_rows.get(origin_row)?.control
+    else {
+        return None;
+    };
+    let item = selected_list_item(actions, items, filter, slot)?;
+    let opens = item_card.is_some() || primary_list_item_action(actions, item).is_some();
+    (opens && !item.pending).then_some(item)
+}
+
+pub(super) fn list_item_word(root_rows: &[Row], origin_row: usize, slot: usize) -> Option<Word> {
+    if let Some((item, InlineBehavior::Toggle(_))) = card_toggle_item(root_rows, origin_row, slot) {
+        return (!item.pending).then_some(Word::FLIP);
+    }
+    openable_item(root_rows, origin_row, slot).map(|_| Word::OPEN)
+}
+
+fn list_target(root_rows: &[Row], origin_row: usize, field: &str) -> Option<usize> {
+    let source = root_rows.get(origin_row)?.source;
+    root_rows
+        .iter()
+        .position(|row| row.source == source && row.id == field)
+        .filter(|target| matches!(root_rows[*target].control, RowControl::List { .. }))
+}
+
+fn item_action_at<'a>(
+    root_rows: &'a [Row],
+    level: &Level,
+    index: usize,
+) -> Option<(&'a ListItem, ResolvedRowAction)> {
+    let card = level.list_item.as_ref()?;
+    let action_id = &level.rows.get(index)?.id;
+    let RowControl::List { actions, items, .. } = &root_rows.get(card.origin_row)?.control else {
+        return None;
+    };
+    let item = items.iter().find(|item| item.id == card.item_id)?;
+    let action = list_item_actions(actions, item)
+        .into_iter()
+        .find(|action| item_action_row_id(action) == *action_id)?;
+    Some((item, action))
+}
+
+pub(super) fn item_action_word(root_rows: &[Row], level: &Level, index: usize) -> Option<Word> {
+    let card = level.list_item.as_ref()?;
+    if level.rows.get(index)?.variant.as_deref() == Some(ITEM_ROW_MEMBER) {
+        return item_member_at(root_rows, level, index).map(|_| Word::FLIP);
+    }
+    let (item, action) = item_action_at(root_rows, level, index)?;
+    let runs = match action.open.as_deref() {
+        Some(field) => list_target(root_rows, card.origin_row, field).is_some(),
+        None => !item.pending,
+    };
+    runs.then_some(Word::RUN)
 }
 
 fn item_action_row_id(action: &ResolvedRowAction) -> String {
@@ -1542,13 +1546,14 @@ mod tests {
     use super::super::tests::{level, list_row};
     use super::super::Level;
     use super::{
-        item_card_input_sync, item_card_sync, list_card_slider_value, list_item_art,
-        list_item_card_level, step_list_slider, stepped_slider_value,
+        finder_art, item_card_input_sync, item_card_sync, list_card_slider_value,
+        list_item_card_level, step_list_slider, stepped_slider_value, ListActions,
     };
     use crate::phantom_nav::{NavAxis, PhantomNavGuard};
     use crate::settings_panel::components::ChoiceArt;
     use crate::settings_panel::number_slider::numbers::slider_value_from_fraction;
     use crate::settings_panel::view::card_slider::range_percent;
+    use crate::word::Word;
     use qol_config::contract::RowActionSpec;
 
     #[test]
@@ -1647,6 +1652,15 @@ mod tests {
             data: serde_json::Value::Null,
             pending: false,
             error: None,
+        }
+    }
+
+    fn hold(row: &mut Row) {
+        let RowControl::List { items, .. } = &mut row.control else {
+            unreachable!();
+        };
+        for item in items {
+            item.pending = true;
         }
     }
 
@@ -2056,36 +2070,96 @@ mod tests {
     }
 
     #[test]
-    fn card_enter_hints_open_list_cards_and_run_item_cards() {
-        let (_, list) = list_card_fixture();
-        assert_eq!(super::super::card_enter_hint(&list), Some("open"));
-        let (_, item) = item_card_fixture();
-        assert_eq!(super::super::card_enter_hint(&item), Some("run"));
-        let (_, mut pad) = pad_card(Some("input_test"), "Pro Controller", &[]);
+    fn a_lone_pad_has_no_next_pad() {
+        for (names, expected) in [
+            (vec![], None),
+            (vec!["Pro Controller"], None),
+            (vec!["Pro Controller", "Xbox Controller"], Some(Word::NEXT)),
+        ] {
+            let word = super::super::moment::next_pad_word(&input_row(&names));
+            assert_eq!(word, expected, "{names:?}");
+        }
+    }
+
+    #[test]
+    fn an_item_action_that_opens_a_list_needs_that_list() {
+        let (mut root, mut item) = item_card_fixture();
+        let RowControl::List { actions, .. } = &mut root[0].control else {
+            unreachable!();
+        };
+        actions.primary = Some(RowActionSpec {
+            open: Some("nowhere".into()),
+            ..action_spec("", "Show", None, None)
+        });
+        item.rows[0].id = "open:nowhere".into();
+        assert_eq!(super::item_action_word(&root, &item, item.selected), None);
+        let mut target = list_row();
+        target.id = "nowhere".into();
+        target.source = root[0].source;
+        root.push(target);
+        assert_eq!(
+            super::item_action_word(&root, &item, item.selected),
+            Some(Word::RUN)
+        );
+    }
+
+    #[test]
+    fn enter_words_follow_what_an_item_can_do() {
+        let (mut root, _) = item_card_fixture();
+        assert_eq!(super::list_item_word(&root, 0, 0), Some(Word::OPEN));
+        assert_eq!(super::list_item_word(&root, 0, 1), None, "no such item");
+        hold(&mut root[0]);
+        assert_eq!(super::list_item_word(&root, 0, 0), None, "still running");
+        let (plain, _) = list_card_fixture();
+        assert_eq!(
+            super::list_item_word(&plain, 0, 0),
+            None,
+            "an item without a card or an action opens nothing"
+        );
+
+        let (mut root, item) = item_card_fixture();
+        assert_eq!(
+            super::item_action_word(&root, &item, item.selected),
+            Some(Word::RUN)
+        );
+        hold(&mut root[0]);
+        assert_eq!(
+            super::item_action_word(&root, &item, item.selected),
+            None,
+            "still running"
+        );
+        let (root, mut pad) = pad_card(Some("input_test"), "Pro Controller", &[]);
         pad.selected = pad.rows.len() - 1;
         assert_eq!(
-            super::super::card_enter_hint(&pad),
+            super::item_action_word(&root, &pad, pad.selected),
             None,
             "the card's input test has nothing to run"
         );
     }
 
     #[test]
-    fn list_item_art_letters_every_visible_label() {
-        let items = vec![list_item("a", "Alpha"), list_item("b", "Beta")];
-        assert_eq!(
-            list_item_art(&items, &[0, 1], 0),
-            ChoiceArt::Picture("letters:A".to_string())
-        );
-        assert_eq!(
-            list_item_art(&items, &[0, 1], 1),
-            ChoiceArt::Picture("letters:B".to_string())
-        );
-        let empty = vec![list_item("c", "")];
-        assert_eq!(
-            list_item_art(&empty, &[0], 0),
-            ChoiceArt::Picture("letters:?".to_string())
-        );
+    fn a_found_thing_shows_its_own_picture_then_its_lists_then_letters() {
+        let list = |picture: Option<&str>| ListActions {
+            picture: picture.map(str::to_string),
+            ..ListActions::default()
+        };
+        let plain = list_item("a", "Alpha");
+        let mut own = list_item("b", "Beta");
+        own.data = serde_json::json!({ "picture": "mouse" });
+        let mut unknown = list_item("c", "Gamma");
+        unknown.data = serde_json::json!({ "picture": "no-such-picture" });
+        let cases = [
+            (Some("bluetooth:device"), &own, "mouse"),
+            (Some("bluetooth:device"), &plain, "bluetooth:device"),
+            (Some("bluetooth:device"), &unknown, "bluetooth:device"),
+            (None, &plain, "letters:A"),
+        ];
+        for (picture, item, expected) in cases {
+            assert_eq!(
+                finder_art(&list(picture), item),
+                ChoiceArt::Picture(expected.to_string())
+            );
+        }
     }
 
     #[test]
@@ -2471,7 +2545,7 @@ when = "can_pair"
             working,
         };
         let pairing = serde_json::json!({ "badge": "Pairing", "action_pending": true });
-        let failed = serde_json::json!({ "badge": "Couldn't pair", "badge_tone": "danger" });
+        let failed = serde_json::json!({ "badge": "Could not pair", "badge_tone": "danger" });
         let paired = serde_json::json!({ "badge": "Paired", "badge_tone": "success" });
         let cases = [
             (
@@ -2493,7 +2567,7 @@ when = "can_pair"
             (
                 failed,
                 false,
-                word("Couldn't pair", SettingsValueTone::Danger, false),
+                word("Could not pair", SettingsValueTone::Danger, false),
             ),
             (
                 paired,

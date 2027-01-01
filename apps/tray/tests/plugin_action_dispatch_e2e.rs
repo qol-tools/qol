@@ -236,7 +236,7 @@ async fn action_dispatch_skips_runtime_when_daemon_replies_handled() {
     let _server = FakeDaemon::start(&socket_path, r#"{"status":"handled"}"#);
 
     let manager = loaded_manager();
-    action_executor::execute_action(&manager, plugin_id, "do-thing");
+    action_executor::try_execute_action(&manager, plugin_id, "do-thing").unwrap();
 
     thread::sleep(Duration::from_millis(300));
     assert!(

@@ -5,6 +5,7 @@ fn is_clock(trigger: &Trigger) -> bool {
         Trigger::Startup
         | Trigger::Event(_)
         | Trigger::Promoted
+        | Trigger::SettingsChanged
         | Trigger::Marked
         | Trigger::UserRequested => false,
     }

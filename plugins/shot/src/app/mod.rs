@@ -12,6 +12,8 @@ use futures::StreamExt;
 use gpui::*;
 use qol_gpui::monitor::MonitorTracker;
 use qol_gpui::window::ActiveWindows;
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::{could_not, CouldNot};
 
 use crate::capture::geometry::rect_label;
 use crate::capture::monitor::{RECORD_MONITOR_ACTION, SCREENSHOT_MONITOR_ACTION};
@@ -19,6 +21,7 @@ use crate::capture::screenshot::PreviewCapture;
 use crate::ui::preview::PreviewWindows;
 
 const APP_ID: &str = "qol-tray-shot";
+const NO_MONITOR: &str = "qol cannot find the active monitor";
 const RECORDING_COUNTDOWN_STEP: Duration = Duration::from_secs(1);
 const CAPTURE_STATUS_TIMEOUT: Duration = Duration::from_millis(2_800);
 const PREWARM_RETRY_INTERVAL: Duration = Duration::from_millis(500);
@@ -312,10 +315,11 @@ async fn resolve_screenshot_area(
         CaptureArea::ActiveMonitor => {
             let rect = active_monitor_rect(state);
             if rect.is_none() {
-                show_screenshot_failure(
+                show_failure(
                     cx,
                     &state.capture_status,
-                    "Could not find the active monitor",
+                    "screenshot",
+                    &could_not("take the screenshot").because(NO_MONITOR),
                 );
             }
             rect
@@ -342,12 +346,12 @@ async fn capture_area_and_preview(
     let capture = match captured {
         Ok(capture) => capture,
         Err(error) => {
-            log::warn!("capture failed: {error:#}");
             incident_flow.cancel();
-            show_screenshot_failure(
+            show_failure(
                 cx,
                 &state.capture_status,
-                "Could not capture the selected area",
+                "screenshot",
+                &could_not("take the screenshot").caused_by(&error),
             );
             return;
         }
@@ -378,9 +382,13 @@ async fn complete_screenshot(
 ) {
     let result = cx.background_spawn(async move { file_ready.wait() }).await;
     if let Err(error) = result {
-        log::warn!("screenshot completion failed: {error:#}");
         incident_flow.cancel();
-        show_screenshot_failure(cx, &status, "Could not save the selected area");
+        show_failure(
+            cx,
+            &status,
+            "screenshot",
+            &could_not("save the screenshot").caused_by(&error),
+        );
         return;
     }
     crate::capture::flow::file_saved();
@@ -400,19 +408,20 @@ fn announce_saved_feedback(completion: &crate::capture::completion::PreviewCompl
     completion.announce_saved();
 }
 
-fn show_screenshot_failure(
+fn show_failure(
     cx: &AsyncApp,
     status: &crate::ui::capture_status::CaptureStatusUi,
-    subtitle: &'static str,
+    context: &'static str,
+    failure: &CouldNot,
 ) {
     show_capture_status(
         cx,
         status,
         crate::ui::capture_status::CaptureStatus::timed(
-            "screenshot",
+            context,
             "failed",
-            "Screenshot failed",
-            subtitle,
+            failure.title(),
+            failure.detail(),
             CAPTURE_STATUS_TIMEOUT,
         )
         .tone(qol_gpui::toast::ToastTone::Danger),
@@ -445,17 +454,11 @@ async fn resolve_recording_area(
         CaptureArea::ActiveMonitor => {
             let rect = active_monitor_rect(state);
             if rect.is_none() {
-                show_capture_status(
+                show_failure(
                     cx,
                     &state.capture_status,
-                    crate::ui::capture_status::CaptureStatus::timed(
-                        "recording",
-                        "failed",
-                        "Recording not started",
-                        "Could not find the active monitor",
-                        CAPTURE_STATUS_TIMEOUT,
-                    )
-                    .tone(qol_gpui::toast::ToastTone::Danger),
+                    "recording",
+                    &could_not("start the recording").because(NO_MONITOR),
                 );
             }
             rect
@@ -591,7 +594,7 @@ async fn preview_latest(cx: &AsyncApp, state: &State) {
                 },
             );
         }
-        Err(error) => log::warn!("no screenshot to preview: {error:#}"),
+        Err(error) => send_failure(&could_not("show the screenshot").caused_by(&error)),
     }
 }
 
@@ -698,7 +701,7 @@ fn present(cx: &AsyncApp, state: &State, capture: PreviewCapture) -> bool {
     let tracker = state.tracker.clone();
     cx.update(|cx| {
         if let Err(error) = crate::ui::preview::show_capture(&windows, &tracker, capture, cx) {
-            log::warn!("preview failed: {error:#}");
+            send_failure(&could_not("show the screenshot").caused_by(&error));
             return false;
         }
         true
@@ -782,7 +785,13 @@ async fn run_cli(cx: &AsyncApp, state: &State, action: String) {
             }
             Err(error) => {
                 qol_runtime::probe!("SHOT_SETTINGS_PANEL", "result=fallback error={error:#}");
-                log::warn!("settings panel failed, opening browser: {error:#}");
+                log::warn!("the settings panel could not open here: {error:#}");
+                if let Err(error) =
+                    qol_apps::desktop_integration::open_plugin_settings_via_tray(crate::PLUGIN_ID)
+                {
+                    send_failure(&could_not("open the settings").logged(error));
+                }
+                return;
             }
         }
     }
@@ -865,7 +874,7 @@ async fn toggle_recording(cx: &AsyncApp, state: &State, area: CaptureArea) {
             qol_runtime::probe!("SHOT_RECORD_TOGGLE", "source=daemon state=idle")
         }
         Err(error) => {
-            log::warn!("recording stop failed: {error:#}");
+            send_failure(&could_not("stop the recording").caused_by(&error));
             qol_runtime::probe!("SHOT_RECORD_TOGGLE", "source=daemon result=stop-error");
             return;
         }
@@ -912,17 +921,11 @@ async fn toggle_recording(cx: &AsyncApp, state: &State, area: CaptureArea) {
                 "SHOT_RECORD_TOGGLE",
                 "source=daemon result=countdown-visible"
             );
-            show_capture_status(
+            show_failure(
                 cx,
                 &state.capture_status,
-                crate::ui::capture_status::CaptureStatus::timed(
-                    "recording",
-                    "failed",
-                    "Recording not started",
-                    "The countdown could not close safely",
-                    CAPTURE_STATUS_TIMEOUT,
-                )
-                .tone(qol_gpui::toast::ToastTone::Danger),
+                "recording",
+                &could_not("start the recording"),
             );
             return;
         }
@@ -932,8 +935,7 @@ async fn toggle_recording(cx: &AsyncApp, state: &State, area: CaptureArea) {
             crate::capture::recording::start_recording_after_countdown(selected, &config)
         })
         .await;
-    if let Err(error) = result {
-        log::warn!("recording start failed: {error:#}");
+    if result.is_err() {
         qol_runtime::probe!("SHOT_RECORD_TOGGLE", "source=daemon result=start-error");
         return;
     }

@@ -85,7 +85,9 @@ pub fn after_pin_open(title: &str) {
 }
 
 pub fn run_internal_mode() -> Option<std::process::ExitCode> {
-    recording::run_internal_capture_helper().or_else(app_audio::run_internal_helper)
+    qol_clipboard_owner::run_holder()
+        .or_else(recording::run_internal_capture_helper)
+        .or_else(app_audio::run_internal_helper)
 }
 
 pub(crate) fn detectable_window_rects(

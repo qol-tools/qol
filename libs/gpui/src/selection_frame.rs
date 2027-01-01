@@ -8,7 +8,7 @@ pub const EDGE: f32 = LINE * 2.0;
 
 const RING_MIN_SIDE: f32 = LINE * 4.0;
 const LABEL_HEIGHT: f32 = 26.0;
-const LABEL_INSET: f32 = 12.0;
+const LABEL_INSET: f32 = qol_theme::SPACE_CELL;
 
 pub fn frame(bounds: Bounds<Pixels>) -> Div {
     let system = runtime_theme().system;

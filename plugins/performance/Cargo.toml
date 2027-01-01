@@ -1,6 +1,6 @@
 [package]
 name = "qol-performance"
-version = "0.6.0"
+version = "0.12.1"
 edition = "2021"
 
 [dependencies]
@@ -31,7 +31,7 @@ qol-host-defaults.workspace = true
 qol-host-session.workspace = true
 sha2.workspace = true
 signal-hook = "0.3"
-zbus = { version = "5.16.0", features = ["blocking-api"] }
+zbus = { version = "5.19.1", features = ["blocking-api"] }
 
 [build-dependencies]
 qol-conventions.workspace = true
@@ -41,7 +41,7 @@ qol-plugin-api.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 tempfile = "3"
-zbus = { version = "5.16.0", features = ["blocking-api", "p2p"] }
+zbus = { version = "5.19.1", features = ["blocking-api", "p2p"] }
 zvariant = { version = "5", features = ["uuid"] }
 
 [lints]

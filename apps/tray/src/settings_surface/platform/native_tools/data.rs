@@ -1,11 +1,13 @@
 use std::time::Duration;
 
-use anyhow::{bail, Context};
+use anyhow::{anyhow, Context};
 use qol_runtime::local_http::{Client, Method};
+use qol_runtime::Refusal;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::hotkeys::{HotkeyBinding, HotkeyConfig};
+use crate::plugins::manifest::SwitchDeclaration;
 use crate::shortcuts::model::{Shortcut, ShortcutsConfig};
 
 pub(in super::super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -18,6 +20,8 @@ pub(super) struct PluginOption {
     #[serde(default)]
     pub(super) loaded: bool,
     #[serde(default)]
+    pub(super) picture: Option<String>,
+    #[serde(default)]
     pub(super) actions: Vec<ActionOption>,
 }
 
@@ -29,6 +33,8 @@ pub(super) struct ActionOption {
     pub(super) picture: Option<String>,
     #[serde(default = "default_true")]
     pub(super) hotkey: bool,
+    #[serde(default)]
+    pub(super) switch: Option<SwitchDeclaration>,
 }
 
 fn default_true() -> bool {
@@ -156,14 +162,25 @@ pub(in super::super) fn request_text(
     body: Option<&str>,
     timeout: Duration,
 ) -> anyhow::Result<String> {
+    let (status, body) = exchange(method, route, body, timeout)?;
+    match status {
+        200..=299 => Ok(body),
+        400..=499 => Err(Refusal::new(body.trim()).into()),
+        _ => Err(anyhow!("{route} answered {status}: {}", body.trim())),
+    }
+}
+
+pub(super) fn exchange(
+    method: Method,
+    route: &str,
+    body: Option<&str>,
+    timeout: Duration,
+) -> anyhow::Result<(u16, String)> {
     let token = std::env::var(qol_conventions::ENV_HTTP_TOKEN)
         .context("tray HTTP authentication token is unavailable")?;
     let response = Client::tray(token)
         .with_io_timeout(timeout)
         .request(method, route, body)
         .with_context(|| format!("request to {route} failed"))?;
-    if !(200..300).contains(&response.status) {
-        bail!("{}", response.body.trim());
-    }
-    Ok(response.body)
+    Ok((response.status, response.body))
 }

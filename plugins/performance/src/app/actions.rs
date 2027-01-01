@@ -4,6 +4,7 @@ use std::thread;
 
 use qol_plugin_daemon::daemon::ReadResult;
 use qol_plugin_daemon::notification::{Notification, NotificationLevel};
+use qol_runtime::could_not;
 use qol_runtime::protocol::DaemonRequest;
 use qol_sync::Mutex;
 use serde_json::Value;
@@ -166,7 +167,7 @@ fn outcome(app: &AppRow, level: NotificationLevel, title: String, body: String) 
 
 fn copies_words(count: usize) -> String {
     match count {
-        1 => "A running copy".into(),
+        1 => "a running copy".into(),
         count => format!("{count} running copies"),
     }
 }
@@ -185,8 +186,7 @@ fn turned_on_toast(app: &AppRow, result: &Result<Applied, ChangeError>) -> Notif
             NotificationLevel::Warn,
             format!("{name} is set up, but needs a restart"),
             format!(
-                "{} of {name} could not be restarted and still runs the usual way. Quit {name} \
-                 and start it again.",
+                "Could not restart {} of {name}. Quit {name} and start it again.",
                 copies_words(copies.len())
             ),
         ),
@@ -218,7 +218,7 @@ fn turned_off_toast(app: &AppRow, result: &Result<Undone, ChangeError>) -> Notif
             NotificationLevel::Warn,
             format!("Restart {name} to finish turning off GPU capture"),
             format!(
-                "{} of {name} could not be restarted. Quit {name} and open it again.",
+                "Could not restart {} of {name}. Quit {name} and open it again.",
                 copies_words(copies.len())
             ),
         ),
@@ -256,7 +256,10 @@ fn reopen_failed(app: &AppRow, state: &str, reason: &str) -> Notification {
         app,
         NotificationLevel::Warn,
         format!("GPU capture {state} for {name}"),
-        format!("QoL couldn't reopen {name} ({reason}). Open it again manually."),
+        could_not(format!("reopen {name}"))
+            .logged(reason)
+            .because("Open it again")
+            .into(),
     )
 }
 
@@ -400,7 +403,7 @@ mod tests {
                     started: 2,
                 }])),
                 "Discord is set up, but needs a restart",
-                Some("A running copy of Discord could not be restarted"),
+                Some("Could not restart a running copy of Discord"),
             ),
             (
                 Ok(Applied::DoneAppsStillOld(vec![
@@ -486,7 +489,7 @@ mod tests {
             (
                 Ok(Undone::Restored(Applied::ReopenFailed("failed".into()))),
                 "GPU capture disabled for Discord",
-                Some("couldn't reopen Discord"),
+                Some("Could not reopen Discord. Open it again."),
             ),
             (
                 Ok(Undone::LeftUserChange("the file differs".into())),

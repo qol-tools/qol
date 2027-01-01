@@ -20,7 +20,7 @@ const HOME: &str = include_str!("../../../assets/pictograms/home-16.svg");
 const DRIVE: &str = include_str!("../../../assets/pictograms/drive-16.svg");
 const PLAY: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path fill="currentColor" d="M4 2.5v7l5.5-3.5z"/></svg>"#;
 const SVG_END: &str = "</svg>";
-const TAG_INK: u32 = 0x16171a;
+const TAG_INK: u32 = qol_gpui::theme::hues::FILE_TAG_INK;
 const HALO_WIDTH: f32 = 2.6;
 const RAIL_SIZE: f32 = 16.0;
 

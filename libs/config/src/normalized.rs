@@ -49,6 +49,8 @@ pub struct ResolvedField {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lookup_label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub lookup_picture: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub add_label: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reorder: bool,
@@ -199,6 +201,7 @@ pub fn resolve_config_for(
             card_description: field.card_description.clone(),
             item_label: field.item_label.clone(),
             lookup_label: field.lookup_label.clone(),
+            lookup_picture: field.lookup_picture.clone(),
             add_label: field.add_label.clone(),
             reorder: field.reorder.unwrap_or(false),
             option_pictures: field

@@ -43,7 +43,6 @@ impl Grounds {
             pane: still(self.pane),
             rail: still(self.rail),
             band: still(self.band),
-            band_hover: still(self.band_hover),
             menu: still(self.menu),
             attention: still(self.attention),
             invalid: still(self.invalid),

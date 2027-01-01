@@ -4,7 +4,7 @@ uid = "eb274823-d360-47bb-a668-6bf047ba8baf"
 name = "Controllers"
 icon = "controllers"
 description = "Inspect connected game controllers and apply relevant driver-specific fixes"
-version = "0.87.0"
+version = "0.93.0"
 author = "KMRH47"
 platforms = ["linux", "windows"]
 
@@ -12,11 +12,17 @@ platforms = ["linux", "windows"]
 command = "qol-controllers"
 
 [action.apply_fixes]
-label = "Apply Relevant Controller Fixes"
+label = "Apply relevant controller fixes"
+verb = "apply"
+thing = "relevant controller fixes"
+picture = "controller:fix"
 args = ["apply_fixes"]
 
 [action.reclaim_controller]
-label = "Fix Stuck Controller"
+label = "Fix stuck controller"
+verb = "fix"
+thing = "stuck controller"
+picture = "controller:reclaim"
 args = ["reclaim"]
 
 [action.settings]

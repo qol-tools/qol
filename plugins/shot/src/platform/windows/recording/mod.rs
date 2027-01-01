@@ -71,11 +71,10 @@ pub fn start_capture(rect: &Rect, config: &Config, output_file: &Path) -> Result
         if let Err(stop_error) = qol_process::terminate_owned(&mut child, HELPER_STOP_GRACE) {
             log::warn!("failed to stop the capture helper: {stop_error}");
         }
-        send_notification(
-            "Recording failed",
-            &format!("Check {}", crate::platform::capture_log_path().display()),
-        );
-        return Err(error);
+        return Err(error.context(format!(
+            "see {}",
+            crate::platform::capture_log_path().display()
+        )));
     }
     Ok(CaptureSession {
         output_file: Some(output_file.to_path_buf()),

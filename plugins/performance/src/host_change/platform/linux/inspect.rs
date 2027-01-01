@@ -135,10 +135,14 @@ fn untouched(launcher: PathBuf, text: &str, real: &Path) -> Inspection {
             ))
         }
         Err(error) => {
-            return Inspection::Unavailable(format!(
-                "Could not check whether {} can be changed: {error}",
+            log::warn!(
+                "cannot tell whether {} is read-only: {error}",
                 dir.display()
-            ))
+            );
+            return Inspection::Unavailable(format!(
+                "qol cannot tell whether {} can be changed.",
+                dir.display()
+            ));
         }
     }
     match dpkg::owns(text) {

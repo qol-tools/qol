@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::{send_failure, send_notification};
+use qol_runtime::{could_not, Refusal};
 
 use crate::detection::clash::{
     classify, holders_label, LinkEvidence, LinkState, TIMEOUT_THRESHOLD,
@@ -98,7 +99,7 @@ impl ReclaimJob {
         let running = Arc::clone(&self.running);
         std::thread::spawn(move || {
             if let Err(error) = reclaim_once() {
-                send_notification("Controller fix failed", &format!("{error:#}"));
+                send_failure(&could_not("fix the controller").caused_by(&error));
             }
             running.store(false, Ordering::Release);
         });
@@ -283,7 +284,7 @@ fn reclaim() -> Result<String> {
         .map(|(device, _)| device)
         .collect::<Vec<_>>();
     if stuck.is_empty() {
-        bail!("every controller is responding");
+        bail!(Refusal::new("Every controller is responding"));
     }
     hidraw_guard::ensure()?;
     let mut messages = Vec::new();

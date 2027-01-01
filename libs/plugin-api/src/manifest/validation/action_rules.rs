@@ -12,6 +12,7 @@ pub(super) fn validate_action_catalog(
         validate_action_id(action_id)?;
         validate_action_declaration(action_id, action)?;
         validate_peer_declaration(action_id, action, uid)?;
+        validate_switch(action_id, action, actions)?;
         if action.kind.is_executable() {
             executable.insert(action_id.clone());
         }
@@ -38,6 +39,54 @@ fn validate_peer_declaration(
         bail!(
             "action catalog entry {:?} cannot declare peer exposure without a frozen [plugin].uid",
             action_id
+        );
+    }
+    Ok(())
+}
+
+fn validate_switch(
+    action_id: &str,
+    action: &ActionDeclaration,
+    actions: &ActionCatalog,
+) -> Result<()> {
+    let Some(switch) = &action.switch else {
+        return Ok(());
+    };
+    if action.kind != ActionType::Run || action.continuous {
+        bail!(
+            "action catalog entry {:?} can only declare a switch when it runs once",
+            action_id
+        );
+    }
+    if switch.query.is_some() != switch.value.is_some() {
+        bail!(
+            "action catalog entry {:?} must name both the switch query and its value, or neither",
+            action_id
+        );
+    }
+    if switch.query.is_some() && action.args.is_some() {
+        bail!(
+            "action catalog entry {:?} cannot set args when the tray reads its switch",
+            action_id
+        );
+    }
+    let sides = [&switch.on, &switch.off];
+    if switch.on == switch.off || sides.iter().any(|side| side.as_str() == action_id) {
+        bail!(
+            "action catalog entry {:?} needs two other actions for on and off",
+            action_id
+        );
+    }
+    let runs = |side: &&String| {
+        actions
+            .get(side.as_str())
+            .is_some_and(|action| action.kind == ActionType::Run && action.switch.is_none())
+    };
+    if let Some(side) = sides.into_iter().find(|side| !runs(side)) {
+        bail!(
+            "action catalog entry {:?} switches to {:?}, which is not a run action",
+            action_id,
+            side
         );
     }
     Ok(())
@@ -76,6 +125,12 @@ fn validate_kind_contract(action_id: &str, action: &ActionDeclaration) -> Result
     if action.continuous && !action.kind.is_executable() {
         bail!(
             "action catalog entry {:?} cannot be continuous unless it is executable",
+            action_id
+        );
+    }
+    if action.while_held && !action.continuous {
+        bail!(
+            "action catalog entry {:?} cannot set while_held unless it is continuous",
             action_id
         );
     }

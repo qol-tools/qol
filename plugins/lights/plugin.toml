@@ -4,7 +4,7 @@ uid = "368871df-de60-4a7a-ab7c-8d33fcd22511"
 name = "Lights"
 icon = "lights"
 description = "Control your lights from your computer"
-version = "1.96.0"
+version = "1.102.0"
 author = "KMRH47"
 platforms = ["linux", "macos", "windows"]
 
@@ -21,63 +21,103 @@ presets = "core"
 command = "qol-lights"
 
 [action.toggle_main]
-label = "Toggle Main Light"
+label = "Toggle main light"
+verb = "toggle"
+thing = "main light"
+picture = "light:toggle"
 args = ["toggle_main"]
+switch = { on = "on_main", off = "off_main" }
 
 [action.on_main]
-label = "Turn Main Light On"
+label = "Turn main light on"
 args = ["on_main"]
 
 [action.off_main]
-label = "Turn Main Light Off"
+label = "Turn main light off"
 args = ["off_main"]
 
 [action.brighter_main]
-label = "Brighten Main Light"
+label = "Brighten main light"
+verb = "brighten"
+thing = "main light"
+picture = "light:brighter"
 args = ["brighter_main"]
 
 [action.dimmer_main]
-label = "Dim Main Light"
+label = "Dim main light"
+verb = "dim"
+thing = "main light"
+picture = "light:dimmer"
 args = ["dimmer_main"]
 
 [action.warmer_main]
-label = "Warm Main Light"
+label = "Warm main light"
+verb = "warm"
+thing = "main light"
+picture = "light:warmer"
 args = ["warmer_main"]
 
 [action.cooler_main]
-label = "Cool Main Light"
+label = "Cool main light"
+verb = "cool"
+thing = "main light"
+picture = "light:cooler"
 args = ["cooler_main"]
 
 [action.preset_1]
-label = "Preset 1"
+label = "Use light preset 1"
+verb = "use"
+thing = "light preset 1"
+picture = "light-preset:1"
 args = ["preset_1"]
 
 [action.preset_2]
-label = "Preset 2"
+label = "Use light preset 2"
+verb = "use"
+thing = "light preset 2"
+picture = "light-preset:2"
 args = ["preset_2"]
 
 [action.preset_3]
-label = "Preset 3"
+label = "Use light preset 3"
+verb = "use"
+thing = "light preset 3"
+picture = "light-preset:3"
 args = ["preset_3"]
 
 [action.preset_4]
-label = "Preset 4"
+label = "Use light preset 4"
+verb = "use"
+thing = "light preset 4"
+picture = "light-preset:4"
 args = ["preset_4"]
 
 [action.preset_5]
-label = "Preset 5"
+label = "Use light preset 5"
+verb = "use"
+thing = "light preset 5"
+picture = "light-preset:5"
 args = ["preset_5"]
 
 [action.preset_6]
-label = "Preset 6"
+label = "Use light preset 6"
+verb = "use"
+thing = "light preset 6"
+picture = "light-preset:6"
 args = ["preset_6"]
 
 [action.preset_7]
-label = "Preset 7"
+label = "Use light preset 7"
+verb = "use"
+thing = "light preset 7"
+picture = "light-preset:7"
 args = ["preset_7"]
 
 [action.preset_8]
-label = "Preset 8"
+label = "Use light preset 8"
+verb = "use"
+thing = "light preset 8"
+picture = "light-preset:8"
 args = ["preset_8"]
 
 [action.settings]
@@ -87,84 +127,144 @@ picture = "gear"
 args = ["settings"]
 
 [action.pair]
-label = "Pair Device"
+label = "Pair light"
+verb = "pair"
+thing = "light"
+picture = "light:pair"
 args = ["pair"]
 
 [action.stop_pair]
-label = "Stop Pairing"
+label = "Stop light pairing"
+verb = "stop"
+thing = "light pairing"
+picture = "light:stop-pair"
 args = ["stop_pair"]
 
 [action.set_color_main]
-label = "Set Main Light Color"
+label = "Set main light color"
+verb = "set"
+thing = "main light color"
+picture = "light:color"
 args = ["set_color_main"]
 
 [action.set_brightness_main]
-label = "Set Main Light Brightness"
+label = "Set main light brightness"
+verb = "set"
+thing = "main light brightness"
+picture = "light:brightness"
 args = ["set_brightness_main"]
 
 [action.set_colortemp_main]
-label = "Set Main Light Color Temperature"
+label = "Set main light color temperature"
+verb = "set"
+thing = "main light color temperature"
+picture = "light:temperature"
 args = ["set_colortemp_main"]
 
 [action.reload]
-label = "Reconnect"
+label = "Reconnect lights"
+verb = "reconnect"
+thing = "lights"
+picture = "light:reconnect"
 args = ["reload"]
 
 [action.light_on]
-label = "Turn a Light On"
+label = "Turn a light on"
+verb = "turn-on"
+thing = "a light"
 args = ["light_on"]
+hotkey = false
 
 [action.light_off]
-label = "Turn a Light Off"
+label = "Turn a light off"
+verb = "turn-off"
+thing = "a light"
 args = ["light_off"]
+hotkey = false
 
 [action.set_light_color]
-label = "Set a Light's Color"
+label = "Set a light's color"
+verb = "set"
+thing = "a light's color"
 args = ["set_light_color"]
+hotkey = false
 
 [action.set_light_brightness]
-label = "Set a Light's Brightness"
+label = "Set a light's brightness"
+verb = "set"
+thing = "a light's brightness"
 args = ["set_light_brightness"]
+hotkey = false
 
 [action.set_light_colortemp]
-label = "Set a Light's Color Temperature"
+label = "Set a light's color temperature"
+verb = "set"
+thing = "a light's color temperature"
 args = ["set_light_colortemp"]
+hotkey = false
 
 [action.remove_light]
-label = "Remove a Light"
+label = "Remove a light"
+verb = "remove"
+thing = "a light"
 args = ["remove_light"]
+hotkey = false
 
 [action.add_preset]
-label = "Add a Preset"
+label = "Add a preset"
+verb = "add"
+thing = "a preset"
 args = ["add_preset"]
+hotkey = false
 
 [action.remove_preset]
-label = "Remove a Preset"
+label = "Remove a preset"
+verb = "remove"
+thing = "a preset"
 args = ["remove_preset"]
+hotkey = false
 
 [action.set_preset_name]
-label = "Rename a Preset"
+label = "Rename a preset"
+verb = "rename"
+thing = "a preset"
 args = ["set_preset_name"]
+hotkey = false
 
 [action.preset_power_on]
-label = "Make a Preset Turn the Light On"
+label = "Set a preset to turn the light on"
+verb = "set"
+thing = "a preset to turn the light on"
 args = ["preset_power_on"]
+hotkey = false
 
 [action.preset_power_off]
-label = "Make a Preset Turn the Light Off"
+label = "Set a preset to turn the light off"
+verb = "set"
+thing = "a preset to turn the light off"
 args = ["preset_power_off"]
+hotkey = false
 
 [action.set_preset_color]
-label = "Set a Preset's Color"
+label = "Set a preset's color"
+verb = "set"
+thing = "a preset's color"
 args = ["set_preset_color"]
+hotkey = false
 
 [action.set_preset_brightness]
-label = "Set a Preset's Brightness"
+label = "Set a preset's brightness"
+verb = "set"
+thing = "a preset's brightness"
 args = ["set_preset_brightness"]
+hotkey = false
 
 [action.set_preset_colortemp]
-label = "Set a Preset's Color Temperature"
+label = "Set a preset's color temperature"
+verb = "set"
+thing = "a preset's color temperature"
 args = ["set_preset_colortemp"]
+hotkey = false
 
 [capabilities]
 gpui = true

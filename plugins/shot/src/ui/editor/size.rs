@@ -222,13 +222,7 @@ impl EditorView {
             }
         }
         let number = self.size_number();
-        let answer = self.size_slider.key(
-            &target,
-            &keystroke.key,
-            keystroke.key_char.as_deref(),
-            keystroke.modifiers.shift,
-            &number,
-        );
+        let answer = self.size_slider.key(&target, keystroke, cx, &number);
         if !open {
             return false;
         }

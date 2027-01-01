@@ -8,6 +8,7 @@ use super::super::card;
 use super::super::shape::InputShape;
 use super::super::{pile, RowId, SlabSnapshotRow, Tick, AGE_TICK};
 use super::SlabPresenter;
+use crate::format_age;
 use crate::popup_window::{EscapeGrab, InputEvent, PointerOnWindow};
 use crate::surface::SurfaceDismisser;
 use crate::text::TextStyled as _;
@@ -32,7 +33,6 @@ pub(super) struct SlabToastView {
     dismisser: SurfaceDismisser,
     inside: bool,
     hovered: Option<RowId>,
-    lit: bool,
     grow: pile::Tween,
     open: pile::Tween,
     focus: Vec<(RowId, pile::Tween)>,
@@ -71,7 +71,6 @@ impl SlabToastView {
             dismisser,
             inside: false,
             hovered: None,
-            lit: false,
             grow: pile::Tween::at(0.0),
             open: pile::Tween::at(open),
             focus: Vec::new(),
@@ -113,16 +112,15 @@ impl SlabToastView {
 
     fn sweep(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if self.touches(position) {
-            self.point(None, false, cx);
+            self.point(None, cx);
         } else {
             self.leave(cx);
         }
     }
 
-    fn point(&mut self, hovered: Option<RowId>, lit: bool, cx: &mut Context<Self>) {
-        if self.hovered != hovered || self.lit != lit {
+    fn point(&mut self, hovered: Option<RowId>, cx: &mut Context<Self>) {
+        if self.hovered != hovered {
             self.hovered = hovered;
-            self.lit = lit;
             cx.notify();
         }
         self.enter(cx);
@@ -148,7 +146,6 @@ impl SlabToastView {
         }
         self.inside = false;
         self.hovered = None;
-        self.lit = false;
         self.host.set_hovering(false);
         self.host.restart_timers(cx);
         cx.notify();
@@ -480,7 +477,9 @@ impl Render for SlabToastView {
                                 scale: frame.scale,
                                 content: frame.content,
                                 interactive: false,
-                                age: card::age_label(now.saturating_duration_since(row.created)),
+                                age: format_age(
+                                    now.saturating_duration_since(row.created).as_secs(),
+                                ),
                                 full_text: ghost.full_text,
                             },
                             kit,
@@ -499,29 +498,24 @@ impl Render for SlabToastView {
             let left = left_of(row, view, counting);
             let id = row.id;
             let interactive = index == 0 || open;
-            let ground = if index > 0 && view.lit && !open {
-                card::row_lift(row, kit)
-            } else {
-                rgb(card::row_ground(row, kit))
-            };
-            let mut window = kit.window().bg(ground);
+            let mut window = kit.window().bg(rgb(card::row_ground(row, kit)));
             if interactive && (row.toast.activation.is_some() || row.toast.preview_action.is_some())
             {
-                window = kit.pointable(window, card::row_lift(row, kit));
+                window = kit.lit(window);
             }
             let mut element = place(div().id(card::card_id(id)), frame.frame)
                 .opacity(frame.opacity * edge_fade(frame.frame))
                 .occlude()
-                .on_mouse_move(cx.listener(move |view, _: &MouseMoveEvent, _, cx| {
-                    view.point(Some(id), false, cx)
-                }))
+                .on_mouse_move(
+                    cx.listener(move |view, _: &MouseMoveEvent, _, cx| view.point(Some(id), cx)),
+                )
                 .on_scroll_wheel(
                     cx.listener(|view, event: &ScrollWheelEvent, _, cx| view.scroll_by(event, cx)),
                 );
             if index > 0 && !open {
                 let opener = view.host.clone();
-                element = element
-                    .cursor_pointer()
+                element = kit
+                    .pressable(element)
                     .on_click(move |_, _, cx| opener.set_expanded(true, cx));
             }
             element
@@ -532,7 +526,7 @@ impl Render for SlabToastView {
                             scale: frame.scale,
                             content: frame.content,
                             interactive,
-                            age: card::age_label(now.saturating_duration_since(row.created)),
+                            age: format_age(now.saturating_duration_since(row.created).as_secs()),
                             full_text: full_text[index],
                         },
                         kit,
@@ -596,7 +590,7 @@ impl Render for SlabToastView {
                 place_on_window(div().id("toast-strip"), strip.frame)
                     .occlude()
                     .on_mouse_move(cx.listener(move |view, _: &MouseMoveEvent, _, cx| {
-                        view.point(Some(newest), false, cx)
+                        view.point(Some(newest), cx)
                     }))
                     .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
                         view.scroll_by(event, cx)
@@ -646,7 +640,6 @@ impl Render for SlabToastView {
                             .when(up, |bar| bar.top_0())
                             .when(!up, |bar| bar.bottom_0())
                             .occlude()
-                            .cursor_pointer()
                             .bg(crate::scrollbar::overflow_fade(
                                 edge,
                                 veil,
@@ -661,10 +654,6 @@ impl Render for SlabToastView {
                                         .items_center()
                                         .justify_center()
                                         .gap(px(qol_theme::SPACE_SNUG)),
-                                    rgba(qol_theme::translucent(
-                                        kit.palette.accent,
-                                        qol_theme::Alpha::Halo,
-                                    )),
                                 )
                                 .text(qol_theme::TextStyle::Detail)
                                 .text_color(rgb(kit.palette.accent))
@@ -713,12 +702,11 @@ impl Render for SlabToastView {
         if let Some(band) = current.band.filter(|_| current.words > 0.01) {
             let host = self.host.clone();
             layers.push(
-                place_on_window(div().id("toast-show-all"), band)
+                kit.pressable(place_on_window(div().id("toast-show-all"), band))
                     .when(hangs, |band| band.flex().flex_col().justify_end())
                     .occlude()
-                    .cursor_pointer()
                     .on_mouse_move(
-                        cx.listener(|view, _: &MouseMoveEvent, _, cx| view.point(None, true, cx)),
+                        cx.listener(|view, _: &MouseMoveEvent, _, cx| view.point(None, cx)),
                     )
                     .on_click(move |_, _, cx| host.set_expanded(true, cx))
                     .child(card::show_all(current.words, hangs, kit))

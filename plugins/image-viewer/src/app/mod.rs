@@ -10,6 +10,8 @@ use futures::StreamExt;
 use gpui::{App, AppContext, Application, AsyncApp};
 use qol_gpui::monitor::MonitorTracker;
 use qol_gpui::settings_panel::SettingsRuntime;
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 
 use crate::ui::Viewer;
 use crate::PLUGIN_ID;
@@ -133,7 +135,7 @@ async fn open_settings(tracker: MonitorTracker, cx: &AsyncApp) {
     .await;
     match opened {
         Ok(()) => qol_runtime::probe!("IMAGE_VIEWER_SETTINGS", "result=shown"),
-        Err(error) => log::warn!("the settings panel could not open: {error:#}"),
+        Err(error) => send_failure(&could_not("open the settings").caused_by(&error)),
     }
 }
 

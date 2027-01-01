@@ -23,7 +23,7 @@ section = "controllers"
 query = "controllers_snapshot"
 row_label = "{name}"
 row_subtitle = "{transport} · {driver} · {verdict}"
-empty_message = "No controllers detected."
+empty_message = "No controllers detected"
 card_description = "Controllers this computer can see."
 item_card_field = "input_test"
 

@@ -12,6 +12,7 @@ import os
 import re
 import sys
 
+import platforms
 from queue_verdict import gh_json, queued_pull
 
 STATUS_CONTEXT = "merge queue"
@@ -58,7 +59,22 @@ def comment(failed: list[tuple[dict, list[str]]], run_url: str) -> str:
     return "\n\n".join(parts)
 
 
-def report(repo: str, head_ref: str, run_id: str, run_url: str, cause: tuple[str, dict | None] = ("own", None)) -> str:
+def entry_failures(repo: str, sha: str, run_id: str) -> list[dict]:
+    own = gh_json([f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"])["jobs"]
+    lanes = platforms.queue_lane_jobs(repo, sha, gh_json) if sha else []
+    jobs = failed_jobs(lanes + own)
+    named = [job for job in jobs if job["name"] != platforms.VERDICT_JOB]
+    return named or jobs
+
+
+def report(
+    repo: str,
+    head_ref: str,
+    run_id: str,
+    run_url: str,
+    cause: tuple[str, dict | None] = ("own", None),
+    sha: str = "",
+) -> str:
     number = queued_pull(head_ref)
     if number is None:
         return f"no pull request in {head_ref}"
@@ -67,7 +83,7 @@ def report(repo: str, head_ref: str, run_id: str, run_url: str, cause: tuple[str
         return f"#{number} has a newer queue commit: this run reports nothing"
     if kind == "inherited":
         return f"#{number} inherits the failure of #{ahead['number']} ahead of it: GitHub rebuilds it once that leaves"
-    jobs = failed_jobs(gh_json([f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"])["jobs"])
+    jobs = entry_failures(repo, sha, run_id)
     failed = [(job, errors(gh_json([f"repos/{repo}/check-runs/{job['id']}/annotations"]))) for job in jobs]
     head = gh_json([f"repos/{repo}/pulls/{number}"])["head"]["sha"]
     waiting = f" while #{ahead['number']} ahead still runs" if kind == "pending" else ""
@@ -100,7 +116,7 @@ def main() -> int:
 
     try:
         cause = judge(repo, live_entries(repo), os.environ["GITHUB_SHA"])
-        print(report(repo, os.environ["HEAD_REF"], run_id, run_url, cause))
+        print(report(repo, os.environ["HEAD_REF"], run_id, run_url, cause, os.environ["GITHUB_SHA"]))
         if cause[0] == "own":
             print(dequeue(repo, queued_pull(os.environ["HEAD_REF"])))
     except (RuntimeError, KeyError, json.JSONDecodeError) as error:

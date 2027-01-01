@@ -11,44 +11,13 @@ use x11rb::rust_connection::RustConnection;
 use super::DisplayEnumerator;
 use crate::display::{
     validate_layout, DisplayError, DisplayHandle, DisplayMode, DisplayOps, DisplayPlacement,
-    DisplaySnapshot, Persistence,
+    DisplaySnapshot,
 };
 use crate::geometry::MonitorBounds;
 
 const BASE_EDID_BYTES: usize = 128;
 
 pub struct Platform;
-
-impl Platform {
-    pub fn set_mode_as(
-        &self,
-        handle: &DisplayHandle,
-        mode: &DisplayMode,
-        persistence: Persistence,
-    ) -> Result<(), DisplayError> {
-        let mut bus = X11Bus::open()?;
-        match muffin::SessionMuffin::connect() {
-            Some(mut muffin) => {
-                muffin::set_mode_with(&mut muffin, &mut bus, handle, mode, persistence)
-            }
-            None => set_mode_from(&mut bus, handle, mode),
-        }
-    }
-
-    pub fn set_layout_as(
-        &self,
-        placements: &[DisplayPlacement],
-        persistence: Persistence,
-    ) -> Result<(), DisplayError> {
-        let mut bus = X11Bus::open()?;
-        match muffin::SessionMuffin::connect() {
-            Some(mut muffin) => {
-                muffin::set_layout_with(&mut muffin, &mut bus, placements, persistence)
-            }
-            None => set_layout_from(&mut bus, placements),
-        }
-    }
-}
 
 impl DisplayEnumerator for Platform {
     fn enumerate(&self) -> Result<Vec<DisplayHandle>, DisplayError> {
@@ -71,11 +40,19 @@ impl DisplayOps for Platform {
     }
 
     fn set_mode(&self, handle: &DisplayHandle, mode: &DisplayMode) -> Result<(), DisplayError> {
-        self.set_mode_as(handle, mode, Persistence::Session)
+        let mut bus = X11Bus::open()?;
+        match muffin::SessionMuffin::connect() {
+            Some(mut muffin) => muffin::set_mode_with(&mut muffin, &mut bus, handle, mode),
+            None => set_mode_from(&mut bus, handle, mode),
+        }
     }
 
     fn set_layout(&self, placements: &[DisplayPlacement]) -> Result<(), DisplayError> {
-        self.set_layout_as(placements, Persistence::Session)
+        let mut bus = X11Bus::open()?;
+        match muffin::SessionMuffin::connect() {
+            Some(mut muffin) => muffin::set_layout_with(&mut muffin, &mut bus, placements),
+            None => set_layout_from(&mut bus, placements),
+        }
     }
 }
 
@@ -2124,23 +2101,20 @@ mod tests {
     }
 
     #[test]
-    fn set_mode_through_muffin_uses_the_method_for_the_persistence() {
-        for (persistence, method) in [(Persistence::Session, 1), (Persistence::Saved, 2)] {
-            let mut bus = fake_bus(fake_state());
-            let mut muffin = fake_muffin(true);
-            muffin::set_mode_with(
-                &mut muffin,
-                &mut bus,
-                &fake_handle("card0-DP-1"),
-                &requested_mode(10),
-                persistence,
-            )
-            .unwrap();
-            assert_eq!(muffin.applied.len(), 1);
-            assert_eq!(muffin.applied[0].0, 3);
-            assert_eq!(muffin.applied[0].1, method);
-            assert!(bus.writes.is_empty());
-        }
+    fn set_mode_through_muffin_is_saved_by_the_desktop() {
+        let mut bus = fake_bus(fake_state());
+        let mut muffin = fake_muffin(true);
+        muffin::set_mode_with(
+            &mut muffin,
+            &mut bus,
+            &fake_handle("card0-DP-1"),
+            &requested_mode(10),
+        )
+        .unwrap();
+        assert_eq!(muffin.applied.len(), 1);
+        assert_eq!(muffin.applied[0].0, 3);
+        assert_eq!(muffin.applied[0].1, 2);
+        assert!(bus.writes.is_empty());
     }
 
     #[test]
@@ -2152,7 +2126,6 @@ mod tests {
             &mut bus,
             &fake_handle("card0-DP-1"),
             &requested_mode(11),
-            Persistence::Saved,
         );
         let sent = &muffin.applied[0].2;
         assert_eq!(sent[0].monitors[0].mode_id, "1920x1080i@60.000");
@@ -2169,7 +2142,6 @@ mod tests {
             &mut bus,
             &fake_handle("card0-DP-1"),
             &requested_mode(11),
-            Persistence::Saved,
         )
         .unwrap_err();
         match error {
@@ -2193,7 +2165,6 @@ mod tests {
             &mut bus,
             &fake_handle("card0-DP-1"),
             &requested_mode(12),
-            Persistence::Saved,
         )
         .unwrap();
         assert_eq!(
@@ -2212,7 +2183,6 @@ mod tests {
                 &mut bus,
                 &fake_handle("card0-DP-1"),
                 &requested_mode(21),
-                Persistence::Saved,
             ),
             Err(DisplayError::LayoutInvalid { .. })
         ));
@@ -2222,7 +2192,6 @@ mod tests {
                 &mut bus,
                 &fake_handle("card0-DP-9"),
                 &requested_mode(10),
-                Persistence::Saved,
             ),
             Err(DisplayError::NotFound { .. })
         ));
@@ -2238,7 +2207,6 @@ mod tests {
             &mut bus,
             &fake_handle("card0-DP-1"),
             &requested_mode(11),
-            Persistence::Saved,
         )
         .unwrap();
         assert!(muffin.applied.is_empty());
@@ -2247,16 +2215,13 @@ mod tests {
     }
 
     #[test]
-    fn set_layout_through_muffin_uses_the_method_for_the_persistence() {
-        for (persistence, method) in [(Persistence::Session, 1), (Persistence::Saved, 2)] {
-            let mut bus = fake_bus(fake_state());
-            let mut muffin = fake_muffin(true);
-            muffin::set_layout_with(&mut muffin, &mut bus, &current_placements(), persistence)
-                .unwrap();
-            assert_eq!(muffin.applied.len(), 1);
-            assert_eq!(muffin.applied[0].1, method);
-            assert!(bus.writes.is_empty());
-        }
+    fn set_layout_through_muffin_is_saved_by_the_desktop() {
+        let mut bus = fake_bus(fake_state());
+        let mut muffin = fake_muffin(true);
+        muffin::set_layout_with(&mut muffin, &mut bus, &current_placements()).unwrap();
+        assert_eq!(muffin.applied.len(), 1);
+        assert_eq!(muffin.applied[0].1, 2);
+        assert!(bus.writes.is_empty());
     }
 
     #[test]
@@ -2267,8 +2232,7 @@ mod tests {
             fake_placement("card0-DP-1", 0, 0, true),
             fake_placement("card0-DP-2", 1920, 100, false),
         ];
-        let error = muffin::set_layout_with(&mut muffin, &mut bus, &placements, Persistence::Saved)
-            .unwrap_err();
+        let error = muffin::set_layout_with(&mut muffin, &mut bus, &placements).unwrap_err();
         assert!(matches!(error, DisplayError::LayoutInvalid { .. }));
         assert_eq!(muffin.applied.len(), 1);
         assert_eq!(muffin.applied[0].2[1].y, 100);
@@ -2288,7 +2252,7 @@ mod tests {
         ];
         for placements in [out_of_range, no_primary] {
             assert!(matches!(
-                muffin::set_layout_with(&mut muffin, &mut bus, &placements, Persistence::Saved),
+                muffin::set_layout_with(&mut muffin, &mut bus, &placements),
                 Err(DisplayError::LayoutInvalid { .. })
             ));
         }
@@ -2299,13 +2263,7 @@ mod tests {
     fn set_layout_falls_back_to_randr_without_a_muffin_owner() {
         let mut bus = fake_bus(fake_state());
         let mut muffin = fake_muffin(false);
-        muffin::set_layout_with(
-            &mut muffin,
-            &mut bus,
-            &current_placements(),
-            Persistence::Saved,
-        )
-        .unwrap();
+        muffin::set_layout_with(&mut muffin, &mut bus, &current_placements()).unwrap();
         assert!(muffin.applied.is_empty());
         assert_eq!(bus.writes.len(), 2);
     }
@@ -2315,13 +2273,7 @@ mod tests {
         let mut bus = fake_bus(fake_state());
         let mut muffin = fake_muffin(true);
         muffin.state.layout_mode = Some(1);
-        muffin::set_layout_with(
-            &mut muffin,
-            &mut bus,
-            &current_placements(),
-            Persistence::Saved,
-        )
-        .unwrap();
+        muffin::set_layout_with(&mut muffin, &mut bus, &current_placements()).unwrap();
         assert!(muffin.applied.is_empty());
         assert_eq!(bus.writes.len(), 2);
     }

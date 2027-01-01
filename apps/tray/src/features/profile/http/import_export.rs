@@ -1,4 +1,4 @@
-use axum::{extract::State, http::StatusCode, response::IntoResponse, response::Response, Json};
+use axum::{extract::State, response::IntoResponse, response::Response, Json};
 
 pub(crate) async fn export_config(
     State(state): State<super::ProfileHttpState>,
@@ -10,7 +10,7 @@ pub(crate) async fn export_config(
     );
     match bundle {
         Ok(bundle) => Json(bundle).into_response(),
-        Err(error) => export_server_error(error),
+        Err(error) => super::failed_response(&error),
     }
 }
 
@@ -35,8 +35,8 @@ async fn import_bundle(
 ) -> Result<crate::features::profile::core::ApplyProfileResult, Box<Response>> {
     let result = crate::features::profile::core::apply_import_bundle(&state.plugins_dir, &bundle)
         .await
-        .map_err(|error| Box::new(import_server_error(error)))?;
-    super::reload_after_profile_apply(state);
+        .map_err(|error| Box::new(super::failed_response(&error)))?;
+    crate::features::profile::host::apply_profile(&state.plugin_manager, &state.daemon);
     Ok(result)
 }
 
@@ -52,22 +52,6 @@ fn export_plugins(
         &stored,
     )
     .plugins
-}
-
-fn export_server_error(error: anyhow::Error) -> Response {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        format!("Failed to export profile: {error:#}"),
-    )
-        .into_response()
-}
-
-fn import_server_error(error: anyhow::Error) -> Response {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        format!("Failed to import profile: {error:#}"),
-    )
-        .into_response()
 }
 
 #[cfg(test)]
@@ -125,6 +109,11 @@ items = []
             github_connect: Arc::new(crate::features::profile::sync::GitHubConnect::new(
                 Arc::new(crate::features::github_auth::GitHubAuthService::new()),
                 sync_service.clone(),
+                Arc::new(crate::features::profile::host::TrayProfileHost {
+                    plugins_dir: plugins_dir.clone(),
+                    plugin_manager: crate::plugins::PluginManager::new().into_shared(),
+                    daemon: crate::daemon::Daemon::new(),
+                }),
             )),
             sync_service,
         };

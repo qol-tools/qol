@@ -261,6 +261,51 @@ fn parse_action_picture_and_default() {
 }
 
 #[test]
+fn an_on_or_off_side_shows_its_toggles_picture_unless_it_has_its_own() {
+    let toml = r#"
+        [plugin]
+        id = "test-plugin"
+        name = "Pictures"
+        description = ""
+        version = "0.0.1"
+
+        [menu]
+        label = "M"
+        items = []
+
+        [action.mute]
+        label = "Mute output"
+
+        [action.next]
+        label = "Next output"
+
+        [action.toggle]
+        label = "Toggle output mute"
+        picture = "speaker-mute"
+        switch = { on = "mute", off = "unmute" }
+
+        [action.unmute]
+        label = "Unmute output"
+        picture = "speaker"
+    "#;
+
+    let manifest: PluginManifest = toml::from_str(toml).unwrap();
+    let pictures: Vec<(String, Option<String>)> = manifest
+        .executable_actions()
+        .into_iter()
+        .map(|action| (action.id, action.picture))
+        .collect();
+    let expected = [
+        ("mute", Some("speaker-mute")),
+        ("next", None),
+        ("toggle", Some("speaker-mute")),
+        ("unmute", Some("speaker")),
+    ]
+    .map(|(id, picture)| (id.to_string(), picture.map(str::to_string)));
+    assert_eq!(pictures, expected);
+}
+
+#[test]
 fn action_hotkey_defaults_to_true() {
     let toml = r#"
         [plugin]
@@ -962,4 +1007,77 @@ fn default_for_defaults_to_empty() {
     let manifest: PluginManifest = toml::from_str(toml).unwrap();
 
     assert!(manifest.default_for.is_empty());
+}
+
+#[test]
+fn the_launcher_lists_what_a_key_can_run_once() {
+    let toml = r#"
+        [plugin]
+        id = "test-plugin"
+        name = "P"
+        description = ""
+        version = "0.0.1"
+
+        [menu]
+        label = "M"
+        items = []
+
+        [action.open]
+        label = "Open"
+
+        [action.lock]
+        label = "Lock screen"
+
+        [action.volume-up]
+        label = "Volume up"
+        continuous = true
+
+        [action.glide-left]
+        label = "Glide left"
+        continuous = true
+        while_held = true
+
+        [action.capture]
+        label = "Capture"
+        hotkey = false
+
+        [action.settings]
+        label = "Settings"
+        kind = "settings"
+
+        [action.audio]
+        label = "Audio"
+        kind = "toggle-config"
+        config_key = "audio"
+    "#;
+    let flow = r#"
+        [launcher]
+        kind = "flow"
+        title = "p"
+        query = "rows"
+    "#;
+    let shortcut = |rest: &str| format!("[[shortcuts]]\nid = \"s\"\nname = \"S\"\n{rest}\n");
+    let cases = [
+        (String::new(), vec!["open", "lock", "volume-up"]),
+        (shortcut(""), vec!["lock", "volume-up"]),
+        (
+            shortcut("export_to_launcher = false"),
+            vec!["open", "lock", "volume-up"],
+        ),
+        (
+            shortcut("enabled = false"),
+            vec!["open", "lock", "volume-up"],
+        ),
+        (shortcut("action = \"lock\""), vec!["open", "volume-up"]),
+        (flow.to_string(), vec!["lock", "volume-up"]),
+    ];
+    for (extra, expected) in cases {
+        let manifest: PluginManifest = toml::from_str(&format!("{toml}\n{extra}")).unwrap();
+        let listed: Vec<String> = manifest
+            .launcher_actions()
+            .into_iter()
+            .map(|action| action.id)
+            .collect();
+        assert_eq!(listed, expected, "{extra}");
+    }
 }

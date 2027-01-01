@@ -6,6 +6,7 @@ pub use behavior::{FlowEnter, FlowPanel};
 pub use detail::{DetailText, FlowDetail};
 pub use rows::{thumb_url, Badge, FlowRow, FlowRows, Preview, Tag, Tone};
 
+use crate::launcher_list;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,30 +32,15 @@ pub struct FlowEntry {
 }
 
 pub fn flows_path() -> Option<PathBuf> {
-    qol_config::data_dir().map(|dir| dir.join(FLOWS_FILE_NAME))
+    launcher_list::path(FLOWS_FILE_NAME)
 }
 
 pub fn write_flows(path: &Path, entries: &[FlowEntry]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-
-    let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    let json = serde_json::to_vec_pretty(entries)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, path)
+    launcher_list::write(path, entries)
 }
 
 pub fn read_flows(path: &Path) -> Vec<FlowEntry> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
+    launcher_list::read(path)
 }
 
 #[cfg(test)]

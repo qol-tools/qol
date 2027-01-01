@@ -2,8 +2,10 @@ use super::feedback::Feedback;
 use super::layout::{visible_rows, PREVIEW_ROWS};
 use crate::discovery::search::{Fuzziness, SearchMode};
 use crate::flow::{FlowEntry, FlowRow, FlowVerdict};
-use qol_gpui::text_edit::TextField;
+use qol_gpui::list_keys::ListStep;
+use qol_gpui::text_edit::{TextField, TextPress};
 use qol_plugin_api::launcher_flows::{Badge, FlowDetail, FlowPanel};
+use qol_runtime::CouldNot;
 use std::time::{Duration, Instant};
 
 const NAV_FAST_WINDOW: Duration = Duration::from_millis(95);
@@ -26,6 +28,14 @@ pub enum NavDirection {
 }
 
 impl NavDirection {
+    pub fn of(step: ListStep) -> Self {
+        if step.back() {
+            Self::Up
+        } else {
+            Self::Down
+        }
+    }
+
     pub fn value(self) -> f64 {
         match self {
             NavDirection::Up => -1.0,
@@ -75,6 +85,7 @@ pub struct FlowSession {
     pub entry: FlowEntry,
     pub rows: Vec<FlowRow>,
     pub verdict: FlowVerdict,
+    pub searched: String,
     pub generation: u64,
     pub pending: bool,
     pub in_flight: bool,
@@ -98,6 +109,7 @@ pub struct LauncherState {
     pub scroll_list: qol_gpui::scroll_list::ScrollList,
     pub flow_scroll: qol_gpui::scroll_list::SelectionScroll,
     pub trail_wheel: f32,
+    pub detail_overflows: bool,
     pub previous_selected: Option<usize>,
     pub edge_hit: Option<EdgeHit>,
     pub nav_direction: Option<NavDirection>,
@@ -128,6 +140,7 @@ impl LauncherState {
             scroll_list: qol_gpui::scroll_list::ScrollList::new(visible_rows(SearchMode::Apps)),
             flow_scroll: qol_gpui::scroll_list::SelectionScroll::new(),
             trail_wheel: 0.0,
+            detail_overflows: false,
             previous_selected: None,
             edge_hit: None,
             nav_direction: None,
@@ -152,6 +165,7 @@ impl LauncherState {
             entry,
             rows: Vec::new(),
             verdict: FlowVerdict::Answered,
+            searched: String::new(),
             generation: 0,
             pending: false,
             in_flight: false,
@@ -303,6 +317,19 @@ impl LauncherState {
             .unwrap_or(FlowVerdict::Answered)
     }
 
+    pub fn unmatched(&self, result_count: usize, searchable: bool) -> Option<&str> {
+        let typed = self.query.text();
+        if result_count > 0 || typed.trim().is_empty() {
+            return None;
+        }
+        let Some(session) = &self.flow else {
+            return searchable.then_some(typed);
+        };
+        let told =
+            session.entry.panel == FlowPanel::Preview || session.verdict == FlowVerdict::NoMemory;
+        (told && !session.searched.trim().is_empty()).then_some(session.searched.as_str())
+    }
+
     pub fn cycle_mode(&mut self, _reverse: bool) {
         self.set_mode(self.mode.next());
     }
@@ -325,12 +352,19 @@ impl LauncherState {
         self.fuzziness != before
     }
 
-    pub fn set_launch_error(&mut self, error: String) {
-        self.launch_error = Some(error);
+    pub fn set_launch_error(&mut self, failure: CouldNot) {
+        self.launch_error = Some(failure.into());
     }
 
     pub fn clear_launch_error(&mut self) {
         self.launch_error = None;
+    }
+
+    pub fn press_text(&mut self, press: &TextPress) {
+        if press.starts() {
+            self.list_focused = false;
+        }
+        self.query.press_text(press);
     }
 
     pub fn reset_results_position(&mut self) {
@@ -542,6 +576,44 @@ mod tests {
     }
 
     #[test]
+    fn a_search_without_a_result_is_told_with_its_word() {
+        let mut state = LauncherState::new();
+        assert_eq!(state.unmatched(0, true), None);
+        state.query = TextField::with_text("  ");
+        assert_eq!(state.unmatched(0, true), None);
+        state.query = TextField::with_text("zzq");
+        assert_eq!(state.unmatched(0, true), Some("zzq"));
+        assert_eq!(state.unmatched(0, false), None, "nothing is loaded yet");
+        assert_eq!(state.unmatched(1, true), None);
+    }
+
+    #[test]
+    fn a_flow_tells_the_word_it_searched_and_not_the_one_being_typed() {
+        let answered = FlowVerdict::Answered;
+        let no_memory = FlowVerdict::NoMemory;
+        for (panel, verdict, searched, expected) in [
+            (FlowPanel::None, answered, "zzq", None),
+            (FlowPanel::None, no_memory, "zzq", Some("zzq")),
+            (FlowPanel::Preview, answered, "", None),
+            (FlowPanel::Preview, answered, "zzq", Some("zzq")),
+        ] {
+            let mut state = LauncherState::new();
+            state.enter_flow(FlowEntry {
+                panel,
+                ..flow_entry("flow")
+            });
+            state.query = TextField::with_text("zzqx");
+            let session = state.flow.as_mut().unwrap();
+            session.verdict = verdict;
+            session.searched = searched.to_string();
+            assert_eq!(state.unmatched(0, true), expected, "{panel:?} {verdict:?}");
+            assert_eq!(state.unmatched(1, true), None);
+            state.query.clear();
+            assert_eq!(state.unmatched(0, true), None);
+        }
+    }
+
+    #[test]
     fn a_preview_flow_shows_its_card_window_and_exit_restores_the_mode_window() {
         let mut state = LauncherState::new();
         state.enter_flow(flow_entry("qol memory"));
@@ -591,7 +663,7 @@ mod tests {
     fn enter_flow_clears_query_and_exit_flow_clears_session() {
         let mut state = LauncherState::new();
         state.query = TextField::with_text("leftover");
-        state.set_launch_error("stale".to_string());
+        state.set_launch_error(qol_runtime::could_not("open the file"));
 
         state.enter_flow(flow_entry("qol memory"));
         assert!(state.flow.is_some());

@@ -94,6 +94,9 @@ impl ClientCertVerifier for ClientPolicy {
     ) -> Result<ClientCertVerified, Error> {
         let pin = verified_pin(end_entity, intermediates, now)?;
         if let Self::Normal(policy) = self {
+            if policy.is_unlinked(&pin) {
+                return Err(Error::InvalidCertificate(rustls::CertificateError::Revoked));
+            }
             if !policy.is_trusted(&pin) {
                 return Err(untrusted());
             }

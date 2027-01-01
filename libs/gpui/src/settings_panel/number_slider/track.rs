@@ -33,13 +33,13 @@ where
     let bounds_for_down = bounds.clone();
     let key_for_down = key.clone();
     let view = cx.weak_entity();
-    div()
+    crate::kit::kit()
+        .pressable(div())
         .absolute()
         .top_0()
         .bottom_0()
         .left_0()
         .right_0()
-        .cursor(CursorStyle::PointingHand)
         .child(
             canvas(
                 move |area, _, _| bounds.set(Some(area)),

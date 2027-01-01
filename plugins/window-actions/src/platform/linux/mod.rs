@@ -4,6 +4,7 @@ mod glide;
 mod monitor_move;
 mod scripts;
 mod system;
+mod x11;
 
 use std::env;
 use std::path::PathBuf;

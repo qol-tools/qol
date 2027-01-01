@@ -139,7 +139,7 @@ pub fn resolve_spawn_cap(config: SpawnCapConfig) -> Option<SpawnCapConfig> {
     None
 }
 
-fn probe_scope(args: &[String]) -> bool {
+pub(crate) fn probe_scope(args: &[String]) -> bool {
     let mut command = process::Command::new("systemd-run");
     command
         .args(args)

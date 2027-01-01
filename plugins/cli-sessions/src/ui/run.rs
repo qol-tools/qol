@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use gpui::{px, size, App, AppContext, Application, AsyncApp};
 use qol_gpui::surface::{window_keys, OpenedSurface, Surface, WindowMemory};
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 use qol_sync::Mutex;
 use qol_terminal_sessions::cli::CliSessionInterpreter;
 use qol_terminal_sessions::{SessionBinding, SessionId};
@@ -162,7 +164,7 @@ fn snapshot_now(host: &Arc<dyn TerminalHost + Send + Sync>, registry: &Arc<Mutex
         .collect();
     match snapshot::capture_all(host.as_ref(), &panel, &dir, now_secs()) {
         Ok(path) => log::debug!("snapshot -> {}", path.display()),
-        Err(e) => log::warn!("snapshot failed: {e}"),
+        Err(error) => send_failure(&could_not("save the snapshot").logged(error)),
     }
 }
 
@@ -197,7 +199,7 @@ fn open_panel(
     let opened = match result {
         Ok(opened) => opened,
         Err(error) => {
-            log::warn!("open_panel failed: {error}");
+            send_failure(&could_not("open the overview").logged(&error));
             #[cfg(debug_assertions)]
             qol_runtime::probe!("CLI_SESSIONS_OPENPANEL", "opened=false err={error}");
             return None;
@@ -476,6 +478,7 @@ fn jump_to_next_attention_without_panel(
     trace::focus_start("next-attention", target.session_id());
     let result = host.focus(&target);
     trace::focus_result("next-attention", target.session_id(), &result);
+    tell_unfocused(result);
 }
 
 fn focus_session(
@@ -491,12 +494,19 @@ fn focus_session(
     trace::focus_start("notification", target.session_id());
     let result = host.focus(&target);
     trace::focus_result("notification", target.session_id(), &result);
+    tell_unfocused(result);
+}
+
+fn tell_unfocused(result: anyhow::Result<()>) {
+    if let Err(error) = result {
+        send_failure(&could_not("show the session").caused_by(&error));
+    }
 }
 
 fn reopen_park(park: &str) {
     match crate::park::unpark(park) {
         Ok(outcome) => log::info!("[cli-sessions] {outcome}"),
-        Err(error) => log::warn!("[cli-sessions] reopen of park {park} failed: {error:#}"),
+        Err(error) => send_failure(&could_not("reopen the session").caused_by(&error)),
     }
 }
 

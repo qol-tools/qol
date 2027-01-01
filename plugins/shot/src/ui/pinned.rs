@@ -11,7 +11,8 @@ use std::time::Instant;
 
 use futures::channel::oneshot;
 use gpui::*;
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::{send_failure, send_notification};
+use qol_runtime::could_not;
 
 use crate::capture::actions::ShotAction;
 use crate::capture::screenshot::CaptureFileReady;
@@ -164,9 +165,7 @@ pub fn pre_create(cx: &mut App) {
     qol_runtime::probe!("SHOT_PIN_PRECREATE", "windows={windows}");
 }
 
-const OPEN_FAILED_TOAST: &str = "Could not pin screenshot";
-const ANCHOR_FAILED_MESSAGE: &str = "Cursor position unavailable";
-const OPEN_FAILED_MESSAGE: &str = "Pin window could not be created";
+const PIN: &str = "pin the screenshot";
 
 /// Opens a pin for `content` under the cursor, reporting a failed anchor or a
 /// failed window to the user. `trace` names the calling surface in the
@@ -192,8 +191,7 @@ pub(crate) fn open_at_cursor<V: 'static>(
                 "SHOT_PIN_PLACE",
                 "{trace} result=anchor-failed reason={error}"
             );
-            log::warn!("pin cursor anchor failed: {error}");
-            send_notification(OPEN_FAILED_TOAST, ANCHOR_FAILED_MESSAGE);
+            send_failure(&could_not(PIN).logged(error));
             return false;
         }
     };
@@ -204,8 +202,7 @@ pub(crate) fn open_at_cursor<V: 'static>(
                 "SHOT_PIN_PLACE",
                 "{trace} result=resolve-failed reason={error}"
             );
-            log::warn!("pin placement resolve failed: {error}");
-            send_notification(OPEN_FAILED_TOAST, ANCHOR_FAILED_MESSAGE);
+            send_failure(&could_not(PIN).logged(error));
             return false;
         }
     };
@@ -230,7 +227,7 @@ pub(crate) fn open_at_cursor<V: 'static>(
         placement.native_scale()
     );
     if !open(content, placement, dismiss, source_preview, cx) {
-        send_notification(OPEN_FAILED_TOAST, OPEN_FAILED_MESSAGE);
+        send_failure(&could_not(PIN));
         return false;
     }
     true

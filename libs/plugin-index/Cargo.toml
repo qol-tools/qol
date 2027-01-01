@@ -14,6 +14,7 @@ base64 = { version = "0.22", optional = true }
 blake2b_simd = { version = "1", default-features = false, optional = true }
 ed25519-compact = { version = "2", default-features = false, optional = true }
 minisign-verify = "0.3"
+qol-platform.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 url = "2.5"
@@ -22,7 +23,6 @@ url = "2.5"
 base64 = "0.22"
 blake2b_simd = { version = "1", default-features = false }
 ed25519-compact = { version = "2", default-features = false }
-qol-platform.workspace = true
 
 [lints]
 workspace = true

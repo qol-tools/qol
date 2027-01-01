@@ -1,5 +1,7 @@
 use qol_config::contract::DevicesSpec;
 
+use crate::list_keys::ListStep;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Presence {
     Live,
@@ -91,13 +93,8 @@ impl DevicePane {
         kind.is_none() || kind == self.chosen_kind()
     }
 
-    pub(crate) fn step(&mut self, direction: isize) -> bool {
-        let last = self.devices.len().saturating_sub(1);
-        let next = if direction < 0 {
-            self.selected.saturating_sub(1)
-        } else {
-            (self.selected + 1).min(last)
-        };
+    pub(crate) fn step(&mut self, step: ListStep, page: usize) -> bool {
+        let next = step.along(self.devices.len(), self.selected, page);
         let moved = next != self.selected;
         self.selected = next;
         moved
@@ -162,6 +159,7 @@ fn device_from(item: &serde_json::Value) -> Option<Device> {
 #[cfg(test)]
 mod tests {
     use super::{DevicePane, Presence};
+    use crate::list_keys::ListStep;
     use qol_config::contract::DevicesSpec;
     use serde_json::json;
 
@@ -239,10 +237,12 @@ mod tests {
     #[test]
     fn steps_stop_at_both_ends() {
         let mut pane = pane();
-        assert!(!pane.step(-1));
-        assert!(pane.step(1));
-        assert!(pane.step(1));
-        assert!(!pane.step(1));
+        assert!(!pane.step(ListStep::Up, 1));
+        assert!(pane.step(ListStep::Down, 1));
+        assert!(pane.step(ListStep::Down, 1));
+        assert!(!pane.step(ListStep::Down, 1));
+        assert!(pane.step(ListStep::First, 1));
+        assert!(pane.step(ListStep::PageDown, 5));
         assert_eq!(pane.chosen_kind(), Some("keyboard"));
     }
 }

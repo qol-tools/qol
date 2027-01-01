@@ -23,6 +23,7 @@ pub mod keepalive;
 pub mod key;
 pub mod keymap;
 pub mod kit;
+pub mod list_keys;
 pub mod monitor;
 pub mod monitor_frame;
 pub mod motion;
@@ -51,16 +52,18 @@ pub mod trail;
 pub mod vertical_label;
 pub mod window;
 pub mod window_options;
+pub mod word;
 
 pub use action_mark::ActionMark;
 pub use busy::Busy;
 pub use crumb_trail::{CrumbTrail, PathEdit, PathKey};
-pub use format::{format_bytes, plural};
+pub use format::{format_age, format_ago, format_bytes, format_duration, plural};
 pub use icon::Icon;
 pub use key::Key;
 pub use search_mark::{MarkState, SearchMark};
 pub use status_indicator::StatusIndicator;
 pub use trail::Trail;
+pub use word::{HintLabel, Word};
 
 pub mod theme {
     pub use qol_theme::*;

@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
 use gpui::prelude::*;
-use gpui::{
-    div, img, px, rgb, AnyElement, CursorStyle, Div, ObjectFit, RenderImage, SharedString, Stateful,
-};
+use gpui::{div, img, px, rgb, AnyElement, Div, ObjectFit, RenderImage, SharedString, Stateful};
 use qol_theme::{TextStyle, HEIGHT_INLINE, LINE, OPACITY_REST, SPACE_CELL, SPACE_INSET};
 
 use super::grid::GridLayout;
@@ -88,14 +86,13 @@ pub(super) fn source_tile(
         .h(px(grid.cell_height - HEIGHT_INLINE))
         .opacity(if selected { 1.0 } else { OPACITY_REST })
         .child(preview_fill(tile.preview.as_ref()));
-    div()
+    kit.pressable(div())
         .id(("qol-source-tile", index))
         .debug_selector(move || format!("qol-source-tile-{index}"))
         .relative()
         .flex_none()
         .w(px(grid.cell_width))
         .h(px(grid.cell_height))
-        .cursor(CursorStyle::PointingHand)
         .flex()
         .flex_col()
         .child(picture)
@@ -131,7 +128,6 @@ pub(super) fn group_tab(
             .items_center()
             .h(px(HEIGHT_INLINE))
             .px(px(SPACE_CELL))
-            .cursor(CursorStyle::PointingHand)
             .text(TextStyle::ListName)
             .text_color(rgb(ink))
             .child(title),

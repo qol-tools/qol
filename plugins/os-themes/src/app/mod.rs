@@ -16,6 +16,10 @@ pub fn toggle_theme() -> Result<crate::theme::ColorScheme> {
     crate::theme::toggle()
 }
 
+pub fn set_theme(target: crate::theme::ColorScheme) -> Result<crate::theme::ColorScheme> {
+    crate::theme::set(target)
+}
+
 pub fn kill() -> Result<()> {
     daemon::send_kill();
     Ok(())

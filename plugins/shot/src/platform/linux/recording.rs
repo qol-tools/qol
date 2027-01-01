@@ -18,7 +18,8 @@ use crate::{Config, Rect};
 use super::super::recorder;
 pub use super::super::recorder::recording_format;
 use super::nvfbc::FrameFormat;
-use qol_plugin_daemon::notification::send_notification;
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 
 const CINNAMON_HELPER_ENV: &str = "QOL_SHOT_CINNAMON_CAPTURE_REQUEST";
 const HELPER_READY_TIMEOUT: Duration = Duration::from_secs(3);
@@ -1141,10 +1142,10 @@ pub fn recording_stopped(session: &CaptureSession, config: &Config) -> Option<Sa
         match convert_cinnamon_recording(capture_file, output_file, config) {
             Ok(()) => output_file.to_path_buf(),
             Err(error) => {
-                log::warn!("Cinnamon recording conversion failed: {error:#}");
-                send_notification(
-                    "Recording conversion failed",
-                    "Saved the unconverted recording instead",
+                send_failure(
+                    &could_not("convert the recording")
+                        .caused_by(&error)
+                        .because("Saved the unconverted recording instead"),
                 );
                 capture_file.to_path_buf()
             }

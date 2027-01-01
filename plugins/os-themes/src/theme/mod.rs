@@ -38,9 +38,11 @@ pub fn current() -> Result<ColorScheme> {
 }
 
 pub fn toggle() -> Result<ColorScheme> {
-    let platform = Platform;
-    let target = platform.current_scheme()?.opposite();
-    platform.apply_scheme(target)?;
+    set(current()?.opposite())
+}
+
+pub fn set(target: ColorScheme) -> Result<ColorScheme> {
+    Platform.apply_scheme(target)?;
     Ok(target)
 }
 

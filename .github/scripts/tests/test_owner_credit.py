@@ -190,7 +190,7 @@ class WorkflowTests(unittest.TestCase):
         end = text.index("\n      - name: ", start + 1)
         return text, text[start:end]
 
-    def test_the_plan_runs_the_check_for_pull_requests_and_the_queue(self):
+    def test_the_checks_job_runs_the_check_for_pull_requests_and_the_queue(self):
         text, step = self.step()
         self.assertIn("if: github.event_name == 'pull_request' || github.event_name == 'merge_group'\n", step)
         self.assertIn("run: python3 .github/scripts/owner_credit.py\n", step)
@@ -199,9 +199,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("PR_NUMBER: ${{ github.event.pull_request.number }}\n", step)
         self.assertIn("HEAD_SHA: ${{ github.event_name == 'merge_group' && github.sha || '' }}\n", step)
         self.assertNotIn("continue-on-error", step)
-        plan = text.index("\n  plan:\n")
-        self.assertLess(plan, text.index(step))
-        self.assertLess(text.index(step), text.index("\n  check:\n"))
+        checks = text.index("\n  checks:\n")
+        self.assertLess(checks, text.index(step))
+        self.assertLess(text.index(step), text.index("\n  qac:\n"))
 
 
 if __name__ == "__main__":

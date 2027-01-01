@@ -92,12 +92,30 @@ label = "Layout"
 description = "How the window picker looks."
 actions = ["open", "open-reverse"]
 
+[field.cards_page]
+type = "page"
+label = "Cards"
+description = "Size, spacing, columns and the text on each window."
+section = "layout"
+
+[field.card_background_page]
+type = "page"
+label = "Card background"
+description = "Color, brightness and how see-through the cards are."
+section = "layout"
+
+[section.card_size]
+label = "Size"
+description = "How big the window cards are and how they are arranged."
+actions = ["open", "open-reverse"]
+page = "cards_page"
+
 [field.display_card_scale]
 type = "number"
 config_key = "display.card_scale"
 label = "Card size"
 description = "How big window cards and previews are. Higher is larger."
-section = "layout"
+section = "card_size"
 default = 1.5
 min = 0.5
 max = 2.5
@@ -109,7 +127,7 @@ type = "boolean"
 config_key = "display.dynamic_card_scale"
 label = "Dynamic card size"
 description = "Grow window cards to fill free space when few windows are open; shrink to fit when many are."
-section = "layout"
+section = "card_size"
 default = true
 
 [field.display_card_padding]
@@ -117,7 +135,7 @@ type = "number"
 config_key = "display.card_padding"
 label = "Card padding"
 description = "Inner padding around each card preview and title."
-section = "layout"
+section = "card_size"
 default = 0
 min = 0
 max = 24
@@ -129,7 +147,7 @@ type = "select"
 config_key = "display.icon_position"
 label = "Preview icon position"
 description = "Where the app icon appears over each window preview."
-section = "layout"
+section = "card_size"
 default = "top_right"
 card_description = "Where the app icon sits."
 options = ["top_right", "top_left"]
@@ -147,19 +165,25 @@ type = "number"
 config_key = "display.max_columns"
 label = "Max columns"
 description = "The most windows shown side by side."
-section = "layout"
+section = "card_size"
 default = 6
 min = 2
 max = 10
 step = 1
 variant = "slider"
 
+[section.card_background]
+label = "Background"
+description = "What the cards and the panel behind them look like."
+actions = ["open", "open-reverse"]
+page = "card_background_page"
+
 [field.display_transparent_background]
 type = "boolean"
 config_key = "display.transparent_background"
 label = "Transparent background"
 description = "Hide the panel behind the window cards."
-section = "layout"
+section = "card_background"
 default = false
 
 [field.display_card_background_color]
@@ -167,7 +191,7 @@ type = "color"
 config_key = "display.card_background_color"
 label = "Card background color"
 description = "Base color for picker cards; the panel, hover, and selected colors derive from this. Theme follows the OS theme."
-section = "layout"
+section = "card_background"
 default = "theme"
 
 [field.display_card_background_brightness]
@@ -175,7 +199,7 @@ type = "number"
 config_key = "display.card_background_brightness"
 label = "Card background brightness"
 description = "Brightness multiplier for the picker card color. Lower values keep saturated colors subdued."
-section = "layout"
+section = "card_background"
 default = 1.0
 min = 0.0
 max = 1.0
@@ -187,7 +211,7 @@ type = "number"
 config_key = "display.card_background_opacity"
 label = "Card background opacity"
 description = "How solid the card backgrounds look."
-section = "layout"
+section = "card_background"
 default = 0.85
 min = 0.0
 max = 1.0
@@ -199,7 +223,7 @@ type = "number"
 config_key = "display.unselected_card_opacity"
 label = "Other windows opacity"
 description = "How solid the windows you have not picked look. 1 is fully solid."
-section = "layout"
+section = "card_background"
 default = 0.85
 min = 0.2
 max = 1.0
@@ -210,6 +234,7 @@ variant = "slider"
 label = "Labels"
 description = "What text each window row should show."
 actions = ["open", "open-reverse"]
+page = "cards_page"
 
 [field.label_show_app_name]
 type = "boolean"

@@ -1457,9 +1457,9 @@ pub(crate) fn terminate_owned(child: &mut Child, grace: Duration) -> io::Result<
     Ok(())
 }
 
-pub(crate) fn spawn_detached(command: &mut Command) -> io::Result<()> {
+pub(crate) fn spawn_detached(command: &mut Command, stdin: Stdio) -> io::Result<()> {
     command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);

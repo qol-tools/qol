@@ -51,12 +51,21 @@ def verify_binary(path: Path) -> dict:
     return {"path": str(path), "sha256": digest, "glibc_required": required}
 
 
+def target_dir(root: Path) -> Path:
+    return root / (os.environ.get("CARGO_TARGET_DIR") or "target")
+
+
 def release_binaries(root: Path, package: str, target: str | None) -> list[Path]:
     manifest = plugin_version.load_packages(root)[package].manifest
     cargo = tomllib.loads(manifest.read_text())
     if package == "qol-tray":
         assets = cargo["package"]["metadata"]["deb"]["assets"]
-        binaries = [root / source for source, _, mode in assets if source.startswith("target/") and int(mode, 8) & 0o111]
+        built = target_dir(root) / (target or "")
+        binaries = [
+            built / source.removeprefix("target/")
+            for source, _, mode in assets
+            if source.startswith("target/") and int(mode, 8) & 0o111
+        ]
         if not binaries:
             raise ValueError("tray Debian package has no executable build artifacts")
         return binaries
@@ -65,7 +74,7 @@ def release_binaries(root: Path, package: str, target: str | None) -> list[Path]
     name = binaries[0]["name"] if binaries else package
     if not target or not target.endswith("-linux-gnu"):
         raise ValueError("Linux plugin compatibility requires a Linux GNU target")
-    return [root / "target" / target / "release" / name]
+    return [target_dir(root) / target / "release" / name]
 
 
 def main() -> int:

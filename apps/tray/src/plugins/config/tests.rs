@@ -1261,6 +1261,7 @@ mod scoped_io {
 
     #[test]
     fn round_trips_single_field_without_manifest_into_core_slot() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let profile = tmp.path();
         let store = store_at(profile, Os::Linux.name());
@@ -1306,6 +1307,7 @@ mod scoped_io {
     #[test]
     fn save_routes_os_scoped_field_to_resolved_bucket_when_lock_pins_single_platform_from_another_os(
     ) {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let profile = tmp.path();
         let store = store_at(profile, Os::Linux.name());
@@ -1337,6 +1339,7 @@ mod scoped_io {
 
     #[test]
     fn save_routes_explicit_device_scope_to_device_path() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let profile = tmp.path();
         let store = store_at(profile, Os::Linux.name());
@@ -1354,6 +1357,7 @@ mod scoped_io {
 
     #[test]
     fn save_does_not_touch_other_plugin_files_in_any_scope() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let profile = tmp.path();
         let store = store_at(profile, Os::Linux.name());
@@ -1408,6 +1412,7 @@ mod scoped_io {
 
     #[test]
     fn save_clears_a_slice_file_when_no_fields_in_that_scope_remain() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let profile = tmp.path();
         let store = store_at(profile, Os::Linux.name());
@@ -1445,6 +1450,7 @@ mod scoped_io {
 
     #[test]
     fn default_scope_routes_every_unspecified_field_to_that_scope() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let profile = tmp.path();
         let store = store_at(profile, Os::Macos.name());
@@ -1467,6 +1473,7 @@ mod scoped_io {
 
     #[test]
     fn write_then_read_round_trip_with_multi_scope_manifest_preserves_every_field() {
+        let _env_lock = crate::test_support::env_lock().blocking_lock();
         let tmp = TempDir::new().unwrap();
         let profile = tmp.path();
         let store = store_at(profile, Os::Macos.name());

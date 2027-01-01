@@ -10,16 +10,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gpui::*;
 
 use crate::flow::FlowVerdict;
+use qol_plugin_api::launcher_actions::ActionEntry;
 
 use super::about::{self, About};
 use super::details::Want;
 use super::feedback::{self, Copied, Cue, Feedback, Placed};
 use super::files::{self, FileCard, Panel};
+use super::keys::FlowMoment;
 use super::layout::{
     content_width, header_window_height, list_gap, rows_that_fit, window_height_for,
     window_height_for_detail, window_height_for_preview, window_height_for_trail,
     window_height_with_panel, APP_CARD_MIN, APP_GAP, FILES_PANEL_MIN, FILE_CARD_MAX, FILE_INSET,
-    FLOW_ROW_HEIGHT, HEADER_HEIGHT, LIST_PAD_Y, PANEL_GAP, WINDOW_WIDTH,
+    FLOW_ROW_HEIGHT, HEADER_HEIGHT, LIST_PAD_Y, PANEL_GAP, UNMATCHED_HEIGHT, WINDOW_WIDTH,
 };
 use super::sizing;
 use super::state::PanelItem;
@@ -37,11 +39,10 @@ static RENDER_COUNT: AtomicU64 = AtomicU64::new(0);
 
 static REGISTER_NATIVE_DISPLAY: std::sync::Once = std::sync::Once::new();
 const FEEDBACK_LIFE: std::time::Duration = std::time::Duration::from_secs(2);
-const GHOST_INK_MIX: f32 = 0.6;
 const GHOST_EDGE: f32 = 1.5;
 const GHOST_EDGE_ALPHA: qol_gpui::theme::Alpha = qol_gpui::theme::Alpha::Veil;
 const GHOST_FILL_ALPHA: qol_gpui::theme::Alpha = qol_gpui::theme::Alpha::Halo;
-const GHOST_OUTSET: f32 = 2.0;
+const GHOST_OUTSET: f32 = qol_gpui::theme::SPACE_STACK;
 const WINDOW_KEY: &str = "launcher:window";
 const PANEL_KEY: &str = "launcher:panel";
 const LIST_KEY: &str = "launcher:list";
@@ -175,6 +176,10 @@ impl Render for LauncherView {
             self.store.result_count()
         };
         self.state.sync_result_window(result_count);
+        let unmatched = self
+            .state
+            .unmatched(result_count, self.store.searchable(self.state.mode))
+            .map(str::to_owned);
         let trail_focus = self.state.flow_trail_focus();
         let visible_range = self.state.scroll_list.visible_range(result_count);
         let visible = visible_range.len();
@@ -243,7 +248,7 @@ impl Render for LauncherView {
                         })
                         .map_or(qol_gpui::trail::motion::ROW_H, |_| view::CARD_HEIGHT),
                 )
-            } else if flow_verdict == FlowVerdict::NoMemory {
+            } else if unmatched.is_some() {
                 window_height_for(1, FLOW_ROW_HEIGHT)
             } else {
                 window_height_for(0, FLOW_ROW_HEIGHT)
@@ -251,13 +256,13 @@ impl Render for LauncherView {
         } else if let Some((_, height)) = sized {
             height
         } else {
-            self.transitions.value(
-                WINDOW_KEY,
-                Prop::Height,
-                window_height_with_panel(&row_heights, list_gap(self.state.mode), panel_height),
-                Motion::SETTLE,
-                now,
-            )
+            let settled = if unmatched.is_some() {
+                header_window_height() + UNMATCHED_HEIGHT
+            } else {
+                window_height_with_panel(&row_heights, list_gap(self.state.mode), panel_height)
+            };
+            self.transitions
+                .value(WINDOW_KEY, Prop::Height, settled, Motion::SETTLE, now)
         };
         if flow_active {
             self.transitions.retain(|key| key != WINDOW_KEY);
@@ -340,6 +345,10 @@ impl Render for LauncherView {
             .flow
             .as_ref()
             .is_some_and(|session| session.pending);
+        if detail_ready {
+            self.follow_detail_overflow(window, cx);
+        }
+        let flow_now = FlowMoment::of(&self.state, result_count).filter(|_| !flow_preview);
         let menu = self.menu_kind.map(|_| self.menu_overlay(cx));
         let launcher =
             kit.window()
@@ -451,29 +460,28 @@ impl Render for LauncherView {
                         ))
                     }
                 })
-                .when(
-                    flow_active
-                        && !flow_preview
-                        && result_count == 0
-                        && flow_verdict == FlowVerdict::NoMemory,
-                    |root| {
-                        root.child(
-                            div()
-                                .id("launcher-results")
-                                .h(px(results_height))
-                                .w_full()
-                                .overflow_hidden()
-                                .bg(view::bg_color())
-                                .child(view::flow_empty_state(&kit)),
-                        )
-                    },
-                )
-                .when(flow_active && !flow_preview, |root| {
-                    root.child(if detail_ready {
-                        view::hint_bar_detail()
-                    } else {
-                        view::hint_bar_flow(flow_entry.as_ref().expect("active flow has an entry"))
-                    })
+                .when_some(unmatched.filter(|_| !flow_preview), |root, typed| {
+                    root.child(
+                        div()
+                            .id("launcher-results")
+                            .h(px(results_height))
+                            .w_full()
+                            .overflow_hidden()
+                            .bg(view::bg_color())
+                            .child(
+                                div()
+                                    .h(px(sized.map_or(UNMATCHED_HEIGHT, |_| results_height)))
+                                    .w_full()
+                                    .child(kit.nothing_matches(&typed)),
+                            ),
+                    )
+                })
+                .when_some(flow_now, |root, now| {
+                    let title = flow_entry
+                        .as_ref()
+                        .filter(|_| !detail_ready)
+                        .map(|entry| entry.title.clone().into());
+                    root.child(view::hint_bar_flow(&now, title, width))
                 })
                 .when_some(menu, |root, menu| root.child(menu))
                 .when(!flow_active, |root| root.child(self.sizing.zones()));
@@ -502,6 +510,7 @@ struct VisibleRows {
 pub(super) enum Shot {
     App(PathBuf),
     File(PathBuf),
+    Action(ActionEntry),
     Other {
         summary: Option<String>,
         art: Option<PathBuf>,
@@ -542,6 +551,19 @@ struct Look<'a> {
 }
 
 impl LauncherView {
+    fn follow_detail_overflow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.detail_overflows = self.detail_overflows();
+        cx.on_next_frame(window, |this, _, cx| {
+            if this.detail_overflows() != this.state.detail_overflows {
+                cx.notify();
+            }
+        });
+    }
+
+    fn detail_overflows(&self) -> bool {
+        qol_gpui::scroll_list::overflows(&self.detail_scroll)
+    }
+
     fn step_trail(
         &mut self,
         event: &ScrollWheelEvent,
@@ -682,10 +704,14 @@ impl LauncherView {
         for (index, scored) in results.iter().enumerate().skip(scroll_offset).take(visible) {
             let name = self.store.name(scored);
             let strength = |fallback: f32| {
-                if typed {
-                    sizing::match_strength(name, &query)
-                } else {
-                    fallback
+                if !typed {
+                    return fallback;
+                }
+                match self.store.item(scored) {
+                    Some(ResultItem::Action(entry)) if entry.toggles => {
+                        sizing::toggle_strength(name, &query)
+                    }
+                    _ => sizing::match_strength(name, &query),
                 }
             };
             let (shot, entry, strength, height) = match self.store.item(scored) {
@@ -720,6 +746,7 @@ impl LauncherView {
                             },
                             None,
                         ),
+                        Some(ResultItem::Action(entry)) => (Shot::Action(entry.clone()), None),
                         _ => (
                             Shot::Other {
                                 summary: None,
@@ -734,6 +761,7 @@ impl LauncherView {
             let key = match &shot {
                 Shot::App(path) => format!("app:{}", path.display()),
                 Shot::File(path) => format!("file:{}", path.display()),
+                Shot::Action(entry) => format!("action:{}", entry.key()),
                 Shot::Other { .. } => format!("row:{name}"),
             };
             plans.push(Plan {
@@ -851,7 +879,7 @@ impl LauncherView {
                     Motion::QUICK,
                     now,
                 );
-                let fill = view::panel_fill(tint);
+                let fill = qol_gpui::kit::kit().palette.tinted_panel(tint);
                 let (panel, height) = self.panel(plan, fill, feedback, home.as_deref(), window, cx);
                 out.panel = Some(panel);
                 out.panel_height = height;
@@ -953,10 +981,17 @@ impl LauncherView {
                     _ => None,
                 };
                 let (summary, art) = match shot {
-                    Shot::Other { summary, art } => (summary.as_deref(), art.as_deref()),
+                    Shot::Other { summary, art } => {
+                        (summary.as_deref(), art.as_deref().map(view::Art::File))
+                    }
+                    Shot::Action(entry) => (
+                        Some(entry.plugin.as_str()),
+                        entry.picture.as_deref().map(view::Art::Picture),
+                    ),
                     _ => (
                         face.and_then(|face| face.description.as_deref()),
-                        face.and_then(|face| face.icon.as_deref()),
+                        face.and_then(|face| face.icon.as_deref())
+                            .map(view::Art::File),
                     ),
                 };
                 let card = view::app_card(view::AppCard {
@@ -964,6 +999,7 @@ impl LauncherView {
                     summary,
                     art,
                     chosen: look.chosen,
+                    clickable: look.index.is_some(),
                     lit: look.lit,
                     cue: look.cue,
                     size,
@@ -975,10 +1011,10 @@ impl LauncherView {
         let Some(index) = look.index else {
             return (card, height);
         };
-        let card = div()
+        let card = qol_gpui::kit::kit()
+            .pressable(div())
             .id(("launcher-card", index))
             .size_full()
-            .cursor_pointer()
             .on_click(cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
                 this.state.scroll_list.selected = index;
                 this.state.list_focused = true;
@@ -1016,10 +1052,12 @@ impl LauncherView {
             _ => {
                 let path = plan.entry.map(|entry| entry.path.as_path());
                 let icon = match &plan.shown.shot {
-                    Shot::Other { art, .. } => art.as_deref(),
+                    Shot::Other { art, .. } => art.as_deref().map(view::Art::File),
+                    Shot::Action(entry) => entry.picture.as_deref().map(view::Art::Picture),
                     _ => path
                         .and_then(|path| self.face(path))
-                        .and_then(|face| face.icon.as_deref()),
+                        .and_then(|face| face.icon.as_deref())
+                        .map(view::Art::File),
                 };
                 let panel = about::panel(
                     About {
@@ -1091,7 +1129,7 @@ fn ghost(feedback: &Feedback, placed: &[Placed]) -> Option<AnyElement> {
         return None;
     }
     let kit = qol_gpui::kit::kit();
-    let edge = qol_color::mix_rgb(kit.palette.accent, kit.grounds.pane.ink, GHOST_INK_MIX);
+    let edge = kit.grounds.pane.mark_text();
     Some(
         div()
             .absolute()

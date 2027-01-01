@@ -68,6 +68,11 @@ the intended identity. Reject invalid/zero ports, invalid pins, malformed or
 duplicate fields, noncanonical encoded values, unsupported versions, and bounds
 violations before attempting a connection.
 
+A joiner dials all the hints at once, each with five seconds for TCP and five
+for TLS, and uses the first connection that proves the pinned key. A silent or
+refusing address, or one answered by another identity, is passed over, so the
+order of the hints does not matter and the pin alone decides who answered.
+
 The token has an explicit export boundary with redacted Debug and owned zeroizing
 buffers. No normal projection, trace, discovery record, argv, or automatic
 clipboard path contains it. Use the selected cryptographic provider's operating
@@ -109,8 +114,10 @@ joiner key, inviter pin, and transaction identifier. A committed receipt can
 recover its result without the expired secret. Unknown or mismatched transactions
 cannot redeem a consumed invitation. A revoked peer invalidates its receipts
 and denies recovery; ordinary insertion/recovery cannot remove a tombstone.
-Explicit relinking requires a dedicated locally approved transition, outside
-this round. Pending outbound joins and receipts are bounded (at most 32 pending
+A key that is already linked may redeem a new invitation; the local approval of
+that request replaces the link record and its grants. A typed invitation is
+refused while this side has its own pending join toward that key; a nearby
+request is not. Pending outbound joins and receipts are bounded (at most 32 pending
 outbound joins and 256 retained inbound completion receipts); exhaustion fails
 before mutation. Do not silently evict recovery evidence or tombstones.
 

@@ -272,8 +272,10 @@ fn spawn_wait_untracker(
     let plugin_id = resolved.plugin_id.to_string();
     let action_id = resolved.action_id.clone();
     std::thread::spawn(move || {
-        let _ = child.wait();
-        tracker.untrack_action_process(&plugin_id, &action_id, pid);
+        let ended = child.wait();
+        if tracker.untrack_action_process(&plugin_id, &action_id, pid) {
+            super::press::report_exit(&plugin_id, &action_id, ended);
+        }
     });
 }
 

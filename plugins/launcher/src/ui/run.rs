@@ -9,6 +9,8 @@ use crate::app;
 use crate::discovery::{self, PreloadedEntries, SharedEntries, SharedEntryState};
 use crate::monitor::MonitorTracker;
 use qol_gpui::command_loop::LoopFlow;
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 use qol_sync::Mutex;
 
 use super::keepalive;
@@ -164,7 +166,7 @@ async fn dispatch_settings(cx: &AsyncApp, focus_cache: MonitorTracker) {
         if let Err(error) =
             qol_apps::desktop_integration::open_plugin_settings_via_tray(crate::PLUGIN_ID)
         {
-            log::warn!("failed to open settings page: {error}");
+            send_failure(&could_not("open the settings").logged(error));
         }
     }
 }

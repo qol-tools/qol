@@ -2,6 +2,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
+use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::could_not;
 use qol_runtime::protocol::DaemonRequest;
 
 use crate::action::WindowAction;
@@ -86,7 +88,8 @@ impl Runtime {
                 let result = crate::platform::execute_action(action, &self.store, &config);
                 timer.finish(&result);
                 if let Err(error) = result {
-                    log::error!("{} failed: {error}", action.id());
+                    let raw = format!("{} failed: {error}", action.id());
+                    send_failure(&could_not("change the window").logged(raw));
                 }
                 true
             }
@@ -98,14 +101,19 @@ impl Runtime {
                 let started = std::time::Instant::now();
                 let result = self.update_glide(direction, phase);
                 trace_glide(direction, phase, &trace, started.elapsed(), &result);
-                if let Err(error) = result {
-                    log::warn!("{error}");
+                let Err(error) = result else {
+                    return true;
+                };
+                if phase != Phase::Start {
+                    log::debug!("the window still cannot move while its key is held: {error}");
+                    return true;
                 }
+                send_failure(&could_not("move the window").logged(error));
                 true
             }
             Command::Settings => {
                 if let Err(error) = (self.open_settings)() {
-                    log::warn!("[{PLUGIN_ID}] failed to open settings page: {error}");
+                    send_failure(&could_not("open the settings").logged(error));
                 }
                 true
             }
@@ -270,6 +278,25 @@ mod tests {
         DaemonRequest {
             action: action.into(),
             input,
+        }
+    }
+
+    #[test]
+    fn every_action_the_launcher_offers_runs_from_one_press() {
+        let manifest = qol_plugin_api::manifest::PluginManifest::load_and_validate("plugin.toml")
+            .expect("plugin.toml invalid");
+        let offered = manifest.launcher_actions();
+        assert!(!offered.is_empty());
+        for action in offered {
+            let token = &manifest
+                .catalog_runtime_args(&action.id)
+                .expect("a run action has runtime args")[0];
+            let parsed = parse_request(&request(token, serde_json::Value::Null));
+            assert!(
+                matches!(parsed, ReadResult::Command(Command::Execute(_))),
+                "{}",
+                action.id
+            );
         }
     }
 

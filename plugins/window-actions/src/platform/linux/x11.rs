@@ -1,0 +1,105 @@
+use std::fmt::Display;
+
+use qol_platform::native::cursor::CursorInUse;
+use qol_windowing::platform::linux::active_window::ActiveWindow;
+use qol_windowing::platform::linux::change_state::ChangeState;
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt, EventMask};
+use x11rb::rust_connection::RustConnection;
+
+pub(super) struct Desktop {
+    conn: RustConnection,
+    root: u32,
+}
+
+impl Desktop {
+    pub(super) fn connect() -> Result<Self, String> {
+        let (conn, screen) =
+            x11rb::connect(None).map_err(|error| failed("connect to the X server", error))?;
+        let root = conn
+            .setup()
+            .roots
+            .get(screen)
+            .ok_or_else(|| failed("find the X screen", screen))?
+            .root;
+        Ok(Self { conn, root })
+    }
+
+    pub(super) fn atom(&self, name: &[u8]) -> Result<u32, String> {
+        Ok(self
+            .conn
+            .intern_atom(false, name)
+            .map_err(|error| failed("ask for a window atom", error))?
+            .reply()
+            .map_err(|error| failed("read a window atom", error))?
+            .atom)
+    }
+
+    pub(super) fn ask_window_manager(&self, message: ClientMessageEvent) -> Result<(), String> {
+        let to_window_manager = EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT;
+        self.conn
+            .send_event(false, self.root, to_window_manager, message)
+            .map_err(|error| failed("send the window request", error))?
+            .check()
+            .map_err(|error| failed("deliver the window request", error))
+    }
+
+    pub(super) fn active_window(&self) -> Option<u32> {
+        ActiveWindow::on(&self.conn)?.read(&self.conn, self.root)
+    }
+
+    pub(super) fn minimize(&self, window: u32) -> Result<(), String> {
+        ChangeState::Iconic
+            .request(&self.conn, self.root, window)
+            .map_err(|error| failed("minimize the window", error))
+    }
+
+    pub(super) fn pointer(&self) -> Result<(i32, i32), String> {
+        CursorInUse::on(&self.conn)
+            .read(&self.conn, self.root, self.root)
+            .map(|pointer| pointer.root)
+            .ok_or_else(|| failed("read the mouse position", "no answer from the X server"))
+    }
+
+    pub(super) fn move_pointer(&self, x: i32, y: i32) -> Result<(), String> {
+        CursorInUse::on(&self.conn)
+            .warp(&self.conn, self.root, (coordinate(x), coordinate(y)))
+            .map_err(|error| failed("move the mouse", error))
+    }
+
+    pub(super) fn size(&self) -> Result<(i32, i32), String> {
+        let reply = self
+            .conn
+            .get_geometry(self.root)
+            .map_err(|error| failed("ask for the desktop size", error))?
+            .reply()
+            .map_err(|error| failed("read the desktop size", error))?;
+        Ok((i32::from(reply.width), i32::from(reply.height)))
+    }
+}
+
+fn coordinate(value: i32) -> i16 {
+    value.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+}
+
+fn failed(step: &str, error: impl Display) -> String {
+    format!("Failed to {step}: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::coordinate;
+
+    #[test]
+    fn a_pointer_coordinate_stays_in_the_range_of_the_protocol() {
+        for (value, expected) in [
+            (0, 0),
+            (3839, 3839),
+            (-5, -5),
+            (40_000, i16::MAX),
+            (-40_000, i16::MIN),
+        ] {
+            assert_eq!(coordinate(value), expected);
+        }
+    }
+}

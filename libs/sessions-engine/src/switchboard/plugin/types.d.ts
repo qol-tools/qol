@@ -22,13 +22,16 @@ export type Entry = {
   resumedFrom?: string
   isStoppedByUser?: boolean
   isClosed?: true
+  isParked?: true
   isInterrupted?: boolean
   isRunOver?: true
   key?: string
   isDone?: boolean
   hasNewReply?: boolean
+  writes?: number
   task?: string
   doneWhen?: string
+  heldAt?: number
 }
 
 export type Pull = {
@@ -130,6 +133,7 @@ declare module 'claude-code' {
       pageShown: string
       pageCursor: string
       pageNoting: string
+      testNoting: string
       heldFails: HeldFail[]
       detailTick: number
       boardRev: number

@@ -3,18 +3,20 @@ use std::path::{Component, Path};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use qol_gpui::icon::{icon, Icon};
+use qol_gpui::keymap::Offer;
 use qol_gpui::text::TextStyled;
 use qol_gpui::theme::{
-    translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_TIGHT, SPACE_CELL, SPACE_INSET,
-    SPACE_PAD, SPACE_SNUG, SPACE_STACK, SPACE_TIGHT,
+    hues, translucent, Alpha, Mark, TextStyle, LINE, RADIUS_CARD, RADIUS_TIGHT, SHADE_RECESS,
+    SPACE_CELL, SPACE_INSET, SPACE_PAD, SPACE_SNUG, SPACE_STACK, SPACE_TIGHT,
 };
 use qol_gpui::Key;
 
+use super::keys::{FileCommand, FileMoment, FILE_KEYS};
 use super::layout::PANEL_WIDTH;
 use super::sizing::FileCardSize;
 use super::state::PanelItem;
 use super::tags;
-use super::view::{card_cast, card_ground, enter_cue, name_text, tile, TileInk};
+use super::view::{enter_cue, name_text, tile, Art, TileInk};
 use super::LauncherView;
 use crate::discovery::details::{FactKind, FactText, FileDetails};
 
@@ -26,8 +28,6 @@ const ICON_SIZE: f32 = 20.0;
 const PANEL_ROW: f32 = 32.0;
 const PANEL_GLYPH: f32 = 16.0;
 const PANEL_ICON: f32 = 18.0;
-const WELL_SHADE: u32 = 0x000000;
-const WELL_ALPHA: Alpha = Alpha::Trace;
 const WELL_LINE_ALPHA: Alpha = Alpha::Wash;
 const PANEL_CURRENT_ALPHA: Alpha = Alpha::Halo;
 const PANEL_RESTING_ALPHA: Alpha = Alpha::Trace;
@@ -97,6 +97,7 @@ pub fn file_card(
     let kit = qol_gpui::kit::kit();
     let pane = kit.grounds.pane;
     let index = card.index;
+    let fill = kit.palette.lit_card(card.lit);
     let label = path_label(
         card.path,
         home,
@@ -117,8 +118,9 @@ pub fn file_card(
         .justify_center()
         .gap(px(SPACE_SNUG))
         .rounded(px(RADIUS_CARD))
-        .bg(rgb(card_ground(card.lit)))
-        .shadow(card_cast(card.lit))
+        .bg(rgb(fill))
+        .map(|frame| kit.raised(frame, 1.0 - card.lit))
+        .when(index.is_some(), |frame| kit.pointable(frame))
         .child(
             div()
                 .flex()
@@ -127,12 +129,14 @@ pub fn file_card(
                 .child(
                     tile(
                         card.name,
-                        card.details.and_then(|details| details.icon.as_deref()),
+                        card.details
+                            .and_then(|details| details.icon.as_deref())
+                            .map(Art::File),
                         ICON_TILE,
                         ICON_SIZE,
                         RADIUS_TIGHT,
                         TileInk {
-                            well: translucent(WELL_SHADE, WELL_ALPHA),
+                            well: SHADE_RECESS,
                             letter: pane.soft,
                             line: Mark::line_on(&pane),
                         },
@@ -159,13 +163,11 @@ pub fn file_card(
                     .items_center()
                     .gap(px(SPACE_INSET))
                     .rounded(px(RADIUS_TIGHT))
-                    .bg(rgba(translucent(WELL_SHADE, WELL_ALPHA)))
+                    .bg(rgba(SHADE_RECESS))
                     .border_b(px(LINE))
                     .border_color(rgba(translucent(pane.ink, WELL_LINE_ALPHA)))
                     .text(TextStyle::Detail)
-                    .text_color(rgb(pane.faint))
-                    .cursor_pointer(),
-                rgb(pane.lift),
+                    .text_color(rgb(pane.faint)),
             )
             .child(div().flex_grow().min_w_0().line_clamp(1).child(label))
             .child(icon(
@@ -234,7 +236,7 @@ pub fn panel(panel: Panel<'_>) -> Div {
                 .gap(px(SPACE_INSET))
                 .child(tile(
                     panel.name,
-                    panel.icon,
+                    panel.icon.map(Art::File),
                     PANEL_ICON,
                     PANEL_ICON,
                     0.0,
@@ -262,7 +264,11 @@ pub fn panel(panel: Panel<'_>) -> Div {
             )
         }))
         .child(div().flex_1())
-        .when(panel.active, |active| active.child(panel_hints()))
+        .when(panel.active, |active| {
+            active.child(panel_hints(&FileMoment {
+                choosing: panel.active,
+            }))
+        })
 }
 
 fn panel_row(item: PanelItem, current: bool, done: bool, active: bool) -> Div {
@@ -326,16 +332,16 @@ fn panel_key(key: Key) -> Div {
         .border_color(rgba(ground.edge.packed()))
 }
 
-fn panel_hints() -> Div {
+fn panel_hints(now: &FileMoment) -> Div {
     let kit = qol_gpui::kit::kit();
     let ground = kit.grounds.menu;
-    let hint = |key: Key, label: &'static str| {
+    let hint = |offer: Offer<FileCommand>| {
         div()
             .flex()
             .items_center()
             .gap(px(SPACE_TIGHT))
-            .child(panel_key(key))
-            .child(label)
+            .child(panel_key(offer.key))
+            .child(SharedString::from(offer.label))
     };
     div()
         .flex_none()
@@ -349,17 +355,16 @@ fn panel_hints() -> Div {
         .border_color(rgba(ground.edge.packed()))
         .text(TextStyle::Hint)
         .text_color(rgb(ground.faint))
-        .child(hint(Key::TAB, "next"))
-        .child(hint(Key::TAB.shift(), "back"))
+        .children(FILE_KEYS.offers(now).into_iter().map(hint))
 }
 
 fn tag_hue(kind: FactKind) -> u32 {
     match kind {
-        FactKind::Content => tags::LAW,
-        FactKind::Size => tags::FACT,
-        FactKind::Time => tags::USE,
-        FactKind::Empty | FactKind::Hidden => tags::DIM,
-        FactKind::NoAccess => tags::NEG,
+        FactKind::Content => hues::FACT_CONTENT,
+        FactKind::Size => hues::FACT_MEASURE,
+        FactKind::Time => hues::FACT_TIME,
+        FactKind::Empty | FactKind::Hidden => hues::FACT_EMPTY,
+        FactKind::NoAccess => hues::FACT_DENIED,
     }
 }
 

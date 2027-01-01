@@ -3,7 +3,7 @@ use qol_gpui::history::UndoHistory;
 use crate::capture::annotation::{distance_to_segment, Annotation, NormalizedPoint};
 
 pub(super) const HANDLE_PX: f32 = 8.0;
-pub(super) const SELECTION_PAD_PX: f32 = 4.0;
+pub(super) const SELECTION_PAD_PX: f32 = qol_gpui::theme::SPACE_TIGHT;
 const HIT_SLOP_PX: f32 = 6.0;
 const MIN_SCALE: f32 = 0.1;
 const MAX_SCALE: f32 = 20.0;

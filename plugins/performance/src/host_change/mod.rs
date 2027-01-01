@@ -94,10 +94,13 @@ pub fn undo(app: &AppRow) -> Result<Undone, ChangeError> {
 fn stale_copies(app: &AppRow, enable: bool) -> Result<Vec<CopyId>, ChangeError> {
     let copies = apps::running(app).map_err(|error| match error {
         CensusError::Unsupported(reason) => ChangeError::Unavailable(reason.to_string()),
-        CensusError::Io(reason) => ChangeError::Failed(format!(
-            "Could not check whether {} is running: {reason}",
-            app.name
-        )),
+        CensusError::Io(reason) => {
+            log::warn!("cannot tell whether {} is running: {reason}", app.name);
+            ChangeError::Failed(format!(
+                "qol cannot tell whether {} is running. Try again.",
+                app.name
+            ))
+        }
     })?;
     Ok(copies
         .into_iter()
