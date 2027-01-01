@@ -1,6 +1,6 @@
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 
 use super::unix::spawn_released;
 pub(crate) use super::unix::{
@@ -15,6 +15,10 @@ pub(crate) use super::unix_containment::{
     own_current_process_tree_with_guardian, process_tree_containment_support,
     run_process_tree_guardian_entry, PreparedSpawn, ProcessTreeGuard,
 };
+
+pub(crate) fn spawn_detached_as_app(command: &mut Command) -> io::Result<()> {
+    spawn_detached(command, Stdio::null())
+}
 
 pub(crate) fn isolate_owned_session(command: &mut Command) -> io::Result<()> {
     unsafe {

@@ -2,7 +2,6 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 const BINARY: &str = qol_pr_try::TRAY_BINARY;
@@ -11,7 +10,6 @@ const KILL_WAIT: Duration = Duration::from_secs(3);
 const START_WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(250);
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
-const INHERITED_ENV_PREFIX: &str = "QOL_";
 const RUN_FLAGS: [&str; 1] = ["--headless"];
 const RUN_FLAG_PREFIXES: [&str; 1] = ["--write-mode="];
 
@@ -154,16 +152,7 @@ fn wait_until_gone(pids: &[u32], wait: Duration) -> bool {
 }
 
 fn start(binary: &Path) -> Result<Started> {
-    let mut command = Command::new(binary);
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with(INHERITED_ENV_PREFIX) {
-            command.env_remove(&key);
-        }
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        command.current_dir(home);
-    }
-    qol_process::spawn_detached(&mut command)
+    crate::installed_tray::launch(binary)
         .with_context(|| format!("starting {}", binary.display()))?;
     Ok(if answers_within(START_WAIT) {
         Started::Answering

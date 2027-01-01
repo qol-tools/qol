@@ -10,7 +10,7 @@ const INSTALL_PROFILES: &[qol_apps::tray_install::InstallProfile] = &[
 ];
 const PORT_RELEASE_TIMEOUT: Duration = Duration::from_secs(10);
 const PORT_POLL_INTERVAL: Duration = Duration::from_millis(100);
-const QOL_ENV_PREFIX: &str = "QOL_";
+const SESSION_ENV_PREFIXES: [&str; 3] = ["QOL_", "KITTY_", "CLAUDE"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum InstalledTray {
@@ -121,19 +121,23 @@ fn wait_for_port_release(timeout: Duration) -> bool {
     true
 }
 
-fn launch(binary: &Path) -> io::Result<()> {
+pub(crate) fn launch(binary: &Path) -> io::Result<()> {
     let mut command = Command::new(binary);
-    strip_qol_env(&mut command, std::env::vars_os().map(|(key, _)| key));
+    strip_session_env(&mut command, std::env::vars_os().map(|(key, _)| key));
     if let Some(home) = dirs::home_dir() {
         command.current_dir(home);
     }
-    qol_process::spawn_detached(&mut command)
+    qol_process::spawn_detached_as_app(&mut command)
 }
 
-fn strip_qol_env(command: &mut Command, keys: impl IntoIterator<Item = OsString>) {
+fn strip_session_env(command: &mut Command, keys: impl IntoIterator<Item = OsString>) {
     for key in keys {
-        if key.to_string_lossy().starts_with(QOL_ENV_PREFIX) {
-            command.env_remove(key);
+        let name = key.to_string_lossy();
+        if SESSION_ENV_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
+            command.env_remove(&key);
         }
     }
 }
@@ -212,13 +216,16 @@ mod tests {
     }
 
     #[test]
-    fn launch_strips_every_qol_variable_and_keeps_the_rest() {
+    fn launch_strips_the_terminal_session_and_keeps_the_rest() {
         let mut command = Command::new("qol-tray");
-        strip_qol_env(
+        strip_session_env(
             &mut command,
             [
                 OsString::from("QOL_TRAY_DAEMON_LISTENER_FD"),
                 OsString::from("QOL_DEV_RESUME_TRAY_PID"),
+                OsString::from("KITTY_WINDOW_ID"),
+                OsString::from("CLAUDECODE"),
+                OsString::from("CLAUDE_CONFIG_DIR"),
                 OsString::from("DISPLAY"),
             ],
         );
@@ -229,7 +236,13 @@ mod tests {
             .collect();
         assert_eq!(
             removed,
-            ["QOL_DEV_RESUME_TRAY_PID", "QOL_TRAY_DAEMON_LISTENER_FD"]
+            [
+                "CLAUDECODE",
+                "CLAUDE_CONFIG_DIR",
+                "KITTY_WINDOW_ID",
+                "QOL_DEV_RESUME_TRAY_PID",
+                "QOL_TRAY_DAEMON_LISTENER_FD",
+            ]
         );
     }
 }

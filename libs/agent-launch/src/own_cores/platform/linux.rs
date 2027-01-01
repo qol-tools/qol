@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use qol_terminal_sessions::cli::CliLaunchProgram;
 
@@ -9,6 +10,10 @@ const GROUPS: &str = "/sys/fs/cgroup";
 const PROCESSES: &str = "cgroup.procs";
 const LIMIT: &str = "cpu.max";
 const UNLIMITED: &str = "max";
+const AGENTS: &str = "agents.slice";
+const NO_QUOTA: &str = "infinity";
+const JOIN_WAIT: Duration = Duration::from_secs(2);
+const JOIN_POLL: Duration = Duration::from_millis(20);
 const SLICE: &str = "qol-switchboard.slice";
 const OWN_QUOTA: &str = "CPUQuota=100%";
 const SEND_BACK_EVERY: Duration = Duration::from_millis(250);
@@ -19,10 +24,7 @@ pub struct OwnCores {
 
 impl OwnCores {
     pub fn beside_a_limit() -> Option<Self> {
-        let limited = group_of("self")?;
-        if !is_limited(&limited, Path::new(GROUPS)) {
-            return None;
-        }
+        let limited = limited_group()?;
         crate::cap::probe_scope(&scope_args()).then_some(Self { limited })
     }
 
@@ -85,6 +87,76 @@ fn scope_args() -> Vec<String> {
     ]
 }
 
+fn limited_group() -> Option<PathBuf> {
+    let group = group_of("self")?;
+    if is_limited(&group, Path::new(GROUPS)) {
+        return Some(group);
+    }
+    if !agents_are_limited() || !join_agents(std::process::id()) {
+        return None;
+    }
+    let deadline = Instant::now() + JOIN_WAIT;
+    loop {
+        let joined = group_of("self").filter(|group| is_limited(group, Path::new(GROUPS)));
+        if joined.is_some() || Instant::now() >= deadline {
+            return joined;
+        }
+        std::thread::sleep(JOIN_POLL);
+    }
+}
+
+fn agents_are_limited() -> bool {
+    Command::new("systemctl")
+        .args(["--user", "show", AGENTS, "--value"])
+        .args(["-p", "CPUQuotaPerSecUSec"])
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|shown| shown.status.success() && is_quota(&shown.stdout))
+}
+
+fn is_quota(shown: &[u8]) -> bool {
+    let shown = String::from_utf8_lossy(shown);
+    let quota = shown.trim();
+    !quota.is_empty() && quota != NO_QUOTA
+}
+
+fn join_agents(pid: u32) -> bool {
+    Command::new("busctl")
+        .args(join_args(pid))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn join_args(pid: u32) -> Vec<String> {
+    let scope = format!("qol-switchboard-launch-{pid}.scope");
+    let pid = pid.to_string();
+    [
+        "--user",
+        "call",
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "StartTransientUnit",
+        "ssa(sv)a(sa(sv))",
+        scope.as_str(),
+        "fail",
+        "2",
+        "Slice",
+        "s",
+        AGENTS,
+        "PIDs",
+        "au",
+        "1",
+        pid.as_str(),
+        "0",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
 fn group_of(process: &str) -> Option<PathBuf> {
     let text = std::fs::read_to_string(format!("/proc/{process}/cgroup")).ok()?;
     group_in(&text, Path::new(GROUPS))
@@ -145,6 +217,22 @@ mod tests {
             std::fs::write(window.join(LIMIT), inner).unwrap();
             assert_eq!(is_limited(&window, root.path()), limited, "{outer} {inner}");
         }
+    }
+
+    #[test]
+    fn only_a_slice_with_a_quota_limits_the_agents() {
+        for (shown, limited) in [("2.800000s\n", true), ("infinity\n", false), ("\n", false)] {
+            assert_eq!(is_quota(shown.as_bytes()), limited, "{shown:?}");
+        }
+    }
+
+    #[test]
+    fn the_launcher_joins_the_agents_in_a_scope_of_its_own() {
+        let args = join_args(41);
+        assert!(args.contains(&"qol-switchboard-launch-41.scope".to_owned()));
+        assert!(args.ends_with(
+            &["Slice", "s", "agents.slice", "PIDs", "au", "1", "41", "0"].map(str::to_owned)
+        ));
     }
 
     #[test]

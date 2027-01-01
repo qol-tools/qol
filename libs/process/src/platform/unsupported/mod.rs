@@ -217,6 +217,10 @@ pub(crate) fn spawn_detached(_command: &mut Command, _stdin: Stdio) -> io::Resul
     Err(unsupported())
 }
 
+pub(crate) fn spawn_detached_as_app(command: &mut Command) -> io::Result<()> {
+    spawn_detached(command, Stdio::null())
+}
+
 pub(crate) fn hide_console_window(command: &mut Command) -> &mut Command {
     command
 }
