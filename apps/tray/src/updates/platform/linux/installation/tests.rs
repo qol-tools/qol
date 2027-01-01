@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::PermissionsExt;
 
 #[test]
 fn only_a_successful_matching_version_probe_replaces_the_installation() {

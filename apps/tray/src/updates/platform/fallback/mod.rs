@@ -37,3 +37,8 @@ pub(super) async fn download_and_install(
     let _ = InstallKind::detect();
     anyhow::bail!("self-update is unavailable on this platform")
 }
+
+#[allow(clippy::unused_async)]
+pub(crate) async fn update_installed_cli(_version: &str) -> Result<bool> {
+    Ok(false)
+}

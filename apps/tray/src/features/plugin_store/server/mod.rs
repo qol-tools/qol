@@ -383,6 +383,7 @@ fn start_update_loop(app_state: &AppState) {
             if let Some(check) = update_check::claim(&state) {
                 check.await;
             }
+            crate::updates::match_installed_cli().await;
             let wait = if crate::installer::trial::current().is_some() {
                 settings::NEWER_BUILD_EVERY
             } else {

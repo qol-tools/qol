@@ -62,6 +62,10 @@ class LinuxCompatibilityTests(unittest.TestCase):
             (plugin / "Cargo.toml").write_text('[package]\nname = "fixture-package"\n')
             (plugin / "plugin.toml").write_text('[[dependencies.binaries]]\nname = "actual-binary"\n')
             self.assertEqual(lc.release_binaries(root, "fixture-package", "x86_64-unknown-linux-gnu"), [root / "target/x86_64-unknown-linux-gnu/release/actual-binary"])
+            tool = root / "apps/tool"
+            tool.mkdir(parents=True)
+            (tool / "Cargo.toml").write_text('[package]\nname = "tool"\n')
+            self.assertEqual(lc.release_binaries(root, "tool", "x86_64-unknown-linux-gnu"), [root / "target/x86_64-unknown-linux-gnu/release/tool"])
 
     @unittest.skipUnless(sys.platform == "linux" and shutil.which("readelf"), "requires Linux readelf")
     def test_real_elf_with_unavailable_glibc_is_rejected(self):

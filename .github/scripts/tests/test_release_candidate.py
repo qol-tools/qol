@@ -1421,6 +1421,13 @@ class BuildNodeTests(unittest.TestCase):
             "verify",
             "production",
         ]
+
+        def cli_build(target):
+            return [
+                "cargo", "build", "--release", "--locked", "-p", "qol", "--bin", "qol",
+                "--target", target,
+            ]
+
         cases = [
             (
                 "plugin",
@@ -1468,6 +1475,7 @@ class BuildNodeTests(unittest.TestCase):
                 None,
                 [
                     ["cargo", "deb", "-p", "qol-tray", "--locked", "--target", "x86_64-unknown-linux-gnu"],
+                    cli_build("x86_64-unknown-linux-gnu"),
                     verify,
                 ],
             ),
@@ -1496,6 +1504,8 @@ class BuildNodeTests(unittest.TestCase):
                         "--bin",
                         "qol-tray",
                     ],
+                    cli_build("aarch64-apple-darwin"),
+                    cli_build("x86_64-apple-darwin"),
                     verify,
                 ],
             ),
@@ -1516,6 +1526,7 @@ class BuildNodeTests(unittest.TestCase):
                         "--bin",
                         "qol-tray-install",
                     ],
+                    cli_build("x86_64-pc-windows-msvc"),
                     verify,
                 ],
             ),
@@ -1524,8 +1535,9 @@ class BuildNodeTests(unittest.TestCase):
         for kind, package, target, expected in cases:
             with self.subTest(kind=kind, package=package):
                 if kind == "qol-tray-linux":
-                    expected.append(
-                        [sys.executable, ".github/scripts/linux_compat.py", "--package", "qol-tray", "--target", "x86_64-unknown-linux-gnu"]
+                    expected.extend(
+                        [sys.executable, ".github/scripts/linux_compat.py", "--package", name, "--target", "x86_64-unknown-linux-gnu"]
+                        for name in ("qol-tray", "qol")
                     )
                 if kind == "plugin" and target.endswith("-linux-gnu"):
                     expected.append([sys.executable, ".github/scripts/linux_compat.py", "--package", package, "--target", target])
@@ -1538,7 +1550,7 @@ class BuildNodeTests(unittest.TestCase):
             root = Path(directory)
             write_tray_workspace(root)
             report = root / "report.json"
-            results = [subprocess.CompletedProcess([], code) for code in (0, 0, 1)]
+            results = [subprocess.CompletedProcess([], code) for code in (0, 0, 0, 1)]
             with patch.object(rc.subprocess, "run", side_effect=results):
                 with self.assertRaisesRegex(RuntimeError, "linux_compat.py.*failed"):
                     rc.execute_build(root, "qol-tray-linux", None, None, str(report))

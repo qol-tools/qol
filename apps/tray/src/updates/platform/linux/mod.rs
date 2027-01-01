@@ -16,6 +16,9 @@ use qol_host_fixes::policy::managed::{CarrierError, DpkgOwnership};
 mod installation;
 mod package;
 
+pub(super) use unix::install_cli;
+
+pub(super) const CLI_ASSET: &str = "qol-linux-x86_64";
 const WORK_FOLDER_PREFIX: &str = "tray-update-";
 
 pub(super) fn recover_interrupted_update() {}

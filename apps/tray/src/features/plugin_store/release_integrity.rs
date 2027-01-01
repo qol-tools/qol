@@ -4,7 +4,9 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-pub(crate) use super::index::{latest_host_release, IndexedHostAsset, IndexedHostRelease};
+pub(crate) use super::index::{
+    host_release_of, latest_host_release, IndexedHostAsset, IndexedHostRelease,
+};
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct GitHubRelease {

@@ -533,6 +533,7 @@ jobs:
           cp libs/gpui/assets/fonts/OFL.txt "${BUNDLE}/IBM-Plex-OFL.txt"
           tar czf "${BUNDLE}.tar.gz" "${BUNDLE}"
           cp "${BUNDLE}.tar.gz" dist/
+          cp "${built}/release/qol" "dist/qol-linux-${ARCH}"
           ls -lh dist/
 
       - name: Upload release files
@@ -618,6 +619,13 @@ jobs:
 
           tar -C "${RUNNER_TEMP}" -czf "${DIST_DIR}/qol-tray-macos-universal.tar.gz" "QoL Tray.app"
 
+          lipo -create \
+            target/aarch64-apple-darwin/release/qol \
+            target/x86_64-apple-darwin/release/qol \
+            -output "${DIST_DIR}/qol-macos-universal"
+          codesign --force --sign - "${DIST_DIR}/qol-macos-universal"
+          codesign --verify --strict "${DIST_DIR}/qol-macos-universal"
+
       - name: Upload release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -682,6 +690,7 @@ jobs:
           cp "${BUILT}/qol-tray.exe" "${BUILT}/qol-tray-install.exe" "${BUNDLE}/"
           cp libs/gpui/assets/fonts/OFL.txt "${BUNDLE}/IBM-Plex-OFL.txt"
           7z a -tzip "dist/${BUNDLE}.zip" "${BUNDLE}"
+          cp "${BUILT}/qol.exe" dist/qol-windows-x86_64.exe
           ls -l dist/
 
       - name: Upload release files
@@ -896,9 +905,9 @@ jobs:
       tag: ${{ needs.check.outputs.qol_tray_tag }}
       revision: ${{ inputs.candidate_sha }}
       files: >-
-        ${{ inputs.os == 'linux' && 'qol-tray-linux-x86_64.tar.gz qol-tray-linux-x86_64.deb' ||
-        inputs.os == 'macos' && 'qol-tray-macos-universal.tar.gz' ||
-        'qol-tray-windows-x86_64.exe' }}
+        ${{ inputs.os == 'linux' && 'qol-tray-linux-x86_64.tar.gz qol-tray-linux-x86_64.deb qol-linux-x86_64' ||
+        inputs.os == 'macos' && 'qol-tray-macos-universal.tar.gz qol-macos-universal' ||
+        'qol-tray-windows-x86_64.exe qol-windows-x86_64.exe' }}
       built_on: ${{ needs.attest.outputs.machine }}
 
   report:

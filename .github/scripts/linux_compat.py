@@ -69,7 +69,8 @@ def release_binaries(root: Path, package: str, target: str | None) -> list[Path]
         if not binaries:
             raise ValueError("tray Debian package has no executable build artifacts")
         return binaries
-    plugin = tomllib.loads((manifest.parent / "plugin.toml").read_text())
+    contract = manifest.parent / "plugin.toml"
+    plugin = tomllib.loads(contract.read_text()) if contract.is_file() else {}
     binaries = plugin.get("dependencies", {}).get("binaries", [])
     name = binaries[0]["name"] if binaries else package
     if not target or not target.endswith("-linux-gnu"):

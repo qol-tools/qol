@@ -1,6 +1,7 @@
 use anyhow::Result;
 pub(super) use qol_plugin_index::{
-    verify_signed, Blob, IndexDocument, IndexedPlugin, IndexedVersion, RegistryLocation,
+    verify_signed, Blob, IndexDocument, IndexedHostVersion, IndexedPlugin, IndexedVersion,
+    RegistryLocation,
 };
 
 #[derive(Debug, Clone)]

@@ -11,7 +11,7 @@ use crate::features::plugin_store::release_assets::PlatformTarget;
 pub(crate) use catalog::list_plugins;
 pub(crate) use document::IndexedRelease;
 pub(crate) use fetch::{blob_client, load_every_platform};
-pub(crate) use host::{latest_host_release, IndexedHostAsset, IndexedHostRelease};
+pub(crate) use host::{host_release_of, latest_host_release, IndexedHostAsset, IndexedHostRelease};
 pub(crate) use registry::download_asset;
 pub(crate) use stage::{load_config_contract, stage_release};
 

@@ -1514,9 +1514,23 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn('debian/*.deb "dist/qol-tray-linux-${ARCH}.deb"', prepare)
         self.assertIn('BUNDLE="qol-tray-linux-${ARCH}"', prepare)
         published = job_section("release-lane.yml", "qol_tray_publish")
-        self.assertIn("'qol-tray-linux-x86_64.tar.gz qol-tray-linux-x86_64.deb'", published)
+        self.assertIn("'qol-tray-linux-x86_64.tar.gz qol-tray-linux-x86_64.deb qol-linux-x86_64'", published)
         updater = (ROOT / "apps/tray/src/updates/platform/linux/mod.rs").read_text()
         self.assertIn('format!("qol-tray-linux-{}.{extension}", std::env::consts::ARCH)', updater)
+
+    def test_every_platform_ships_the_qol_command_its_tray_installs(self):
+        published = job_section("release-lane.yml", "qol_tray_publish")
+        cases = [
+            ("linux", '"dist/qol-linux-${ARCH}"', "qol-linux-x86_64"),
+            ("macos", '"${DIST_DIR}/qol-macos-universal"', "qol-macos-universal"),
+            ("windows", "dist/qol-windows-x86_64.exe", "qol-windows-x86_64.exe"),
+        ]
+        for platform, packed, asset in cases:
+            with self.subTest(platform=platform):
+                self.assertIn(packed, job_section("release-lane.yml", f"qol_tray_{platform}_candidate"))
+                self.assertIn(f" {asset}'", published)
+                updater = ROOT / f"apps/tray/src/updates/platform/{platform}/mod.rs"
+                self.assertIn(f'CLI_ASSET: &str = "{asset}";', updater.read_text())
 
     def test_tray_builds_reach_the_index_only_after_the_release_is_tagged(self):
         publish = (ROOT / ".github/workflows/qol-tray-host-publish.yml").read_text()

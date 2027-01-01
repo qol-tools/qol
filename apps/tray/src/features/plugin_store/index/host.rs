@@ -1,4 +1,4 @@
-use super::document::{Blob, IndexDocument, RegistryLocation};
+use super::document::{Blob, IndexDocument, IndexedHostVersion, RegistryLocation};
 use super::{core_index, fetch, registry, IndexLocation};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
@@ -23,6 +23,11 @@ pub(crate) async fn latest_host_release(os: &str) -> Result<Option<IndexedHostRe
     load_host_release(&core_index(), os).await
 }
 
+pub(crate) async fn host_release_of(os: &str, version: &str) -> Result<Option<IndexedHostRelease>> {
+    let document = fetch::load(&core_index()).await?;
+    Ok(listed_host_release(&document, os, version))
+}
+
 pub(super) async fn load_host_release(
     location: &IndexLocation,
     os: &str,
@@ -39,12 +44,29 @@ fn host_release(document: &IndexDocument, os: &str) -> Option<IndexedHostRelease
         );
         return None;
     };
-    Some(IndexedHostRelease {
-        version: host.latest.clone(),
+    Some(indexed_host_release(document, &host.latest, version))
+}
+
+fn listed_host_release(
+    document: &IndexDocument,
+    os: &str,
+    version: &str,
+) -> Option<IndexedHostRelease> {
+    let listed = document.host.get(os)?.versions.get(version)?;
+    Some(indexed_host_release(document, version, listed))
+}
+
+fn indexed_host_release(
+    document: &IndexDocument,
+    number: &str,
+    version: &IndexedHostVersion,
+) -> IndexedHostRelease {
+    IndexedHostRelease {
+        version: number.to_string(),
         revision: version.revision.clone(),
         registry: document.registry.clone(),
         assets: version.assets.clone(),
-    })
+    }
 }
 
 impl IndexedHostRelease {
@@ -165,6 +187,10 @@ mod tests {
             );
         }
         assert!(host_release(&indexed(json!({})), Os::Linux.name()).is_none());
+
+        let listed = |version| listed_host_release(&document, Os::Linux.name(), version);
+        assert_eq!(listed("3.1.0").unwrap().revision, "r1");
+        assert!(listed("3.0.0").is_none());
     }
 
     #[test]

@@ -2,6 +2,7 @@ use super::{http_client, GITHUB_REPO};
 use crate::features::connection_health::SendObserved;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use std::time::SystemTime;
 
 pub(super) fn is_running() -> bool {
     commits_match(installed_commit().as_deref(), running_commit())
@@ -71,6 +72,32 @@ struct Comparison {
 async fn compare(release: &str, commit: &str) -> Option<String> {
     let url = format!("https://api.github.com/repos/{GITHUB_REPO}/compare/{release}...{commit}");
     get_json::<Comparison>(&url).await?.status
+}
+
+pub(super) async fn committed_at(commit: &str) -> Option<SystemTime> {
+    let url = format!("https://api.github.com/repos/{GITHUB_REPO}/commits/{commit}");
+    commit_time(&get_json::<Commit>(&url).await?)
+}
+
+#[derive(Debug, Deserialize)]
+struct Commit {
+    commit: CommitDetails,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommitDetails {
+    committer: Committer,
+}
+
+#[derive(Debug, Deserialize)]
+struct Committer {
+    date: String,
+}
+
+fn commit_time(commit: &Commit) -> Option<SystemTime> {
+    chrono::DateTime::parse_from_rfc3339(&commit.commit.committer.date)
+        .ok()
+        .map(SystemTime::from)
 }
 
 async fn get_json<T: DeserializeOwned>(url: &str) -> Option<T> {
@@ -152,6 +179,25 @@ mod tests {
         ];
         for (status, expected) in cases {
             assert_eq!(contains(status), expected, "status={status:?}");
+        }
+    }
+
+    #[test]
+    fn a_commit_is_dated_by_its_committer() {
+        let cases = [
+            ("1970-01-01T00:01:00Z", Some(60)),
+            ("1970-01-01T01:01:00+01:00", Some(60)),
+            ("yesterday", None),
+        ];
+        for (date, seconds) in cases {
+            let commit: Commit = serde_json::from_value(serde_json::json!({
+                "sha": "abc",
+                "commit": { "author": { "date": "x" }, "committer": { "date": date } },
+            }))
+            .unwrap();
+            let expected = seconds
+                .map(|seconds| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds));
+            assert_eq!(commit_time(&commit), expected, "{date}");
         }
     }
 

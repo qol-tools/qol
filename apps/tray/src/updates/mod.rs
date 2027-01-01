@@ -166,6 +166,17 @@ pub async fn check_for_updates() -> Result<bool> {
     }
 }
 
+pub(crate) async fn match_installed_cli() {
+    if !checks_enabled() {
+        return;
+    }
+    match platform::update_installed_cli(CURRENT_VERSION).await {
+        Ok(true) => log::info!("[cli-update] qol now matches qol-tray {CURRENT_VERSION}"),
+        Ok(false) => {}
+        Err(error) => log::warn!("[cli-update] qol was not updated: {error:#}"),
+    }
+}
+
 fn begin_check(state: &mut UpdateState, now: SystemTime) -> Option<bool> {
     if state.checking {
         return Some(state.update_found);

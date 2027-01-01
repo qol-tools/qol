@@ -90,7 +90,7 @@ fn replace_binary(built: &Path, target: &Path) -> Result<()> {
 }
 
 pub(crate) fn installed_qol_path() -> Result<PathBuf> {
-    Ok(cargo_bin_dir()?.join(exe_name("qol")))
+    Ok(qol_apps::cli_install::installed_cli(&cargo_home()?))
 }
 
 fn register_cargo_lock_driver(root: &Path) -> Result<()> {
@@ -388,17 +388,13 @@ fn record_mtime(path: &Path, newest: &mut SystemTime) -> Result<()> {
     Ok(())
 }
 
-fn cargo_bin_dir() -> Result<PathBuf> {
-    Ok(cargo_home()?.join("bin"))
-}
-
 fn cargo_home() -> Result<PathBuf> {
     if let Some(path) = env::var_os("CARGO_HOME") {
         return Ok(PathBuf::from(path));
     }
     let home = crate::host_facade::home_dir()
         .ok_or_else(|| anyhow!("CARGO_HOME is not set and no home directory was found"))?;
-    Ok(home.join(".cargo"))
+    Ok(qol_apps::cli_install::cargo_home(None, &home))
 }
 
 #[cfg(test)]
