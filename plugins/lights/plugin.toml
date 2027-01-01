@@ -41,6 +41,7 @@ verb = "brighten"
 thing = "main light"
 picture = "light:brighter"
 args = ["brighter_main"]
+continuous = true
 
 [action.dimmer_main]
 label = "Dim main light"
@@ -48,6 +49,7 @@ verb = "dim"
 thing = "main light"
 picture = "light:dimmer"
 args = ["dimmer_main"]
+continuous = true
 
 [action.warmer_main]
 label = "Warm main light"
@@ -55,6 +57,7 @@ verb = "warm"
 thing = "main light"
 picture = "light:warmer"
 args = ["warmer_main"]
+continuous = true
 
 [action.cooler_main]
 label = "Cool main light"
@@ -62,6 +65,7 @@ verb = "cool"
 thing = "main light"
 picture = "light:cooler"
 args = ["cooler_main"]
+continuous = true
 
 [action.preset_1]
 label = "Use light preset 1"

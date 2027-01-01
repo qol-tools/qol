@@ -120,9 +120,18 @@ Sections:
   action out of the hotkey list; every action that takes input needs it, since a
   key press carries none. Every `run` action a key can run is also listed in the
   launcher under its `label` and the plugin's name, with no entry of its own to
-  write. `while_held = true` marks a `continuous` action that only makes sense
+  write. `continuous = true` marks one step up or down, such as "Turn volume up":
+  the tray runs the action once per press and again for as long as the key stays
+  down (`apps/tray/src/hotkeys/held_steps.rs`), so the plugin takes one step per
+  request and never counts or times a held key. It waits for each step to answer
+  before the next, so a slow step never piles up and nothing runs after the key
+  is let go. `while_held = true` marks a `continuous` action that only makes sense
   while its key is down, such as a window glide, and keeps it out of the
-  launcher; it needs `continuous = true`. `switch = { on = "<action-id>", off = "<action-id>" }` marks
+  launcher; it needs `continuous = true`. Only such an action gets every
+  `phase` of the key in its input: `start`, `heartbeat` and `stop`. The verb
+  decides both keys: `STEPS` and `GLIDES` in
+  `libs/plugin-api/src/manifest/action_name.rs` list the verbs that step and
+  glide, and `check_action_names` and `qac lint` refuse a mismatch. `switch = { on = "<action-id>", off = "<action-id>" }` marks
   the action whose two sides are other `run` actions; the hotkey
   list folds the three into one card with Toggle, On and Off. Every switch
   also gives `query` and `value` (a dotted path to a boolean in the query's

@@ -177,3 +177,39 @@ fn an_action_no_key_runs_may_turn_one_of_many_things_on() {
     ))
     .expect("the side verb stands alone when it takes input");
 }
+
+#[test]
+fn the_verb_says_what_a_held_key_does() {
+    let daemon = "[daemon]\nenabled = true\ncommand = \"qol-demo\"\nsocket = \"/tmp/qol-demo.sock\"\n";
+    let held = "continuous = true\nwhile_held = true";
+    let cases = [
+        ("open", "Open lamp", "", None),
+        ("brighten", "Brighten lamp", "continuous = true", None),
+        ("glide-up", "Glide lamp up", held, None),
+        ("brighten", "Brighten lamp", "", Some("is continuous")),
+        (
+            "open",
+            "Open lamp",
+            "continuous = true",
+            Some("is continuous"),
+        ),
+        ("brighten", "Brighten lamp", held, Some("is while_held")),
+        (
+            "glide-up",
+            "Glide lamp up",
+            "continuous = true",
+            Some("is while_held"),
+        ),
+    ];
+    for (verb, label, keys, expected) in cases {
+        let checked = check_action_names(&manifest(&format!(
+            "[action.go]\nlabel = \"{label}\"\nverb = \"{verb}\"\nthing = \"lamp\"\n{keys}\n{daemon}"
+        )));
+        let Some(expected) = expected else {
+            checked.expect(verb);
+            continue;
+        };
+        let error = checked.expect_err(verb).to_string();
+        assert!(error.contains(expected), "{verb} {keys}: {error}");
+    }
+}

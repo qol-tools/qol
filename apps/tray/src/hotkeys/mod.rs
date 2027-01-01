@@ -1,5 +1,6 @@
 pub(crate) mod capture;
 mod catalog;
+mod held_steps;
 pub(crate) mod hold;
 mod hold_resolver;
 mod listener;
@@ -146,8 +147,6 @@ pub(crate) fn build_capture_bindings(
 }
 
 pub fn start_capture(plugin_manager: SharedPluginManager) -> anyhow::Result<()> {
-    use crate::plugins::action_executor;
-
     let bindings = load_bindings_for_capture(&plugin_manager).unwrap_or_else(|error| {
         log::error!(
             "hotkey config failed to load at startup; installing with no hotkeys until corrected: {error:#}"
@@ -165,6 +164,7 @@ pub fn start_capture(plugin_manager: SharedPluginManager) -> anyhow::Result<()> 
             run_one_shot(&plugin_manager_for_holds, &target, "hold");
         }
     })?;
+    let held_steps = qol_sync::Mutex::new(held_steps::HeldSteps::default());
     let on_fire: capture::OnFire = Box::new(move |event| {
         if event.binding.hold.is_some() {
             resolver.feed(event);
@@ -175,10 +175,10 @@ pub fn start_capture(plugin_manager: SharedPluginManager) -> anyhow::Result<()> 
             action: event.binding.action.clone(),
         };
         if event.binding.continuous {
-            action_executor::press(
+            held_steps.lock().press(
                 &plugin_manager_for_fire,
-                &target.plugin_uid,
-                &target.action,
+                &target,
+                event.phase,
                 serde_json::json!({ "phase": event.phase.as_str() }),
             );
         } else if event.phase == capture::Phase::START {
