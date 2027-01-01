@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::{px, size, AppContext as _, AsyncApp, ClipboardItem, Context, KeyDownEvent, WeakEntity};
+use qol_frecency::ranking::RankKey;
 use qol_runtime::could_not;
 
 use super::feedback::{Copied, Cue, Feedback, Placed};
@@ -114,7 +115,7 @@ impl LauncherView {
     }
 
     fn copy_chosen_file(&mut self, part: CopyPart, cx: &mut Context<Self>) {
-        let (text, name) = match self
+        let (text, row) = match self
             .store
             .get(self.state.scroll_list.selected)
             .and_then(|scored| self.store.item(scored))
@@ -124,7 +125,7 @@ impl LauncherView {
                     CopyPart::Path => entry.path.display().to_string(),
                     CopyPart::Name => entry.name.clone(),
                 },
-                entry.name.clone(),
+                RankKey::of(&ResultItem::File(entry)),
             ),
             _ => return,
         };
@@ -133,7 +134,7 @@ impl LauncherView {
             CopyPart::Path => Copied::Path,
             CopyPart::Name => Copied::Name,
         };
-        self.show_cue(Cue::Copied { what, name }, Vec::new(), cx);
+        self.show_cue(Cue::Copied { what, row }, Vec::new(), cx);
     }
 
     fn copy_chosen_app_path(&mut self, cx: &mut Context<Self>) -> bool {
@@ -147,16 +148,19 @@ impl LauncherView {
             })
             .and_then(|entry| {
                 let binary = self.details.app(&entry.path)?.binary.as_ref()?;
-                Some((binary.display().to_string(), entry.name.clone()))
+                Some((
+                    binary.display().to_string(),
+                    RankKey::of(&ResultItem::App(entry)),
+                ))
             });
-        let Some((path, name)) = found else {
+        let Some((path, row)) = found else {
             return false;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(path));
         self.show_cue(
             Cue::Copied {
                 what: Copied::Path,
-                name,
+                row,
             },
             Vec::new(),
             cx,
@@ -237,11 +241,13 @@ impl LauncherView {
         let Some(scored) = self.store.get(selected) else {
             return;
         };
-        let name = self.store.name(scored).to_owned();
+        let Some(row) = self.store.rank_key(scored) else {
+            return;
+        };
         let cue = if up && selected == 0 {
-            Cue::AlreadyTop { name }
-        } else if !up && scored.raise() == 0 {
-            Cue::NotRaised { name }
+            Cue::AlreadyTop { row }
+        } else if !up && !scored.is_raised() {
+            Cue::NotRaised { row }
         } else {
             let before = self.last_layout.clone();
             let Some(place) = self.store.step_selected(
@@ -256,7 +262,12 @@ impl LauncherView {
             self.state.boost_adjusting = true;
             self.state.scroll_list.selected = place;
             self.state.sync_result_window(self.store.result_count());
-            self.show_cue(Cue::Moved { name, up, place }, before, cx);
+            let cue = if place == selected {
+                Cue::NotRaised { row }
+            } else {
+                Cue::Moved { row, up, place }
+            };
+            self.show_cue(cue, before, cx);
             return;
         };
         self.show_cue(cue, Vec::new(), cx);

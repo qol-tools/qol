@@ -54,7 +54,7 @@ impl OptionAction {
     }
 }
 
-fn option_actions(source: Option<ResultSource>, boost: i32) -> Vec<OptionAction> {
+fn option_actions(source: Option<ResultSource>, raised: bool) -> Vec<OptionAction> {
     let mut actions = vec![OptionAction::Apps, OptionAction::Files];
     if source.is_some() {
         actions.push(OptionAction::Open);
@@ -64,7 +64,7 @@ fn option_actions(source: Option<ResultSource>, boost: i32) -> Vec<OptionAction>
     }
     if source.is_some() {
         actions.push(OptionAction::BoostUp);
-        if boost > 0 {
+        if raised {
             actions.push(OptionAction::BoostDown);
         }
     }
@@ -238,7 +238,7 @@ impl LauncherView {
         let selected = self.store.get(self.state.scroll_list.selected);
         option_actions(
             selected.map(|scored| scored.row().source),
-            selected.map_or(0, Scored::raise),
+            selected.is_some_and(Scored::is_raised),
         )
     }
 
@@ -454,11 +454,11 @@ mod tests {
     #[test]
     fn options_match_selected_result_capabilities() {
         assert_eq!(
-            option_actions(None, 0),
+            option_actions(None, false),
             vec![OptionAction::Apps, OptionAction::Files]
         );
         assert_eq!(
-            option_actions(Some(ResultSource::File), 0),
+            option_actions(Some(ResultSource::File), false),
             vec![
                 OptionAction::Apps,
                 OptionAction::Files,
@@ -468,7 +468,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            option_actions(Some(ResultSource::App), 25),
+            option_actions(Some(ResultSource::App), true),
             vec![
                 OptionAction::Apps,
                 OptionAction::Files,
@@ -480,7 +480,7 @@ mod tests {
         );
         for source in [ResultSource::Flow, ResultSource::Action] {
             assert_eq!(
-                option_actions(Some(source), 25),
+                option_actions(Some(source), true),
                 vec![
                     OptionAction::Apps,
                     OptionAction::Files,

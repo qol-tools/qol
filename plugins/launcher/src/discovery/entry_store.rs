@@ -157,7 +157,8 @@ impl EntryStore {
 
         self.cache = if incremental {
             let (_, previous) = self.filter_history.last().unwrap();
-            let rows = previous.iter().map(Scored::row);
+            let mut rows: Vec<Row> = previous.iter().map(Scored::row).collect();
+            rows.sort_unstable();
             search::filtered(self.entries(), rows, query, fuzziness, &self.ranking)
         } else {
             self.filtered_full(query, mode, fuzziness)
@@ -237,6 +238,10 @@ impl EntryStore {
         }
     }
 
+    pub fn rank_key(&self, scored: &Scored) -> Option<RankKey> {
+        Some(RankKey::of(&self.item(scored)?))
+    }
+
     pub fn item(&self, scored: &Scored) -> Option<ResultItem<'_>> {
         self.entries().item(scored.row())
     }
@@ -269,7 +274,7 @@ impl EntryStore {
         fuzziness: Fuzziness,
     ) -> Option<usize> {
         let scored = *self.get(selected)?;
-        let key = RankKey::of(&self.item(&scored)?);
+        let key = self.rank_key(&scored)?;
         self.ranking.step(key, &self.cache, selected, up)?;
         self.invalidate_cache();
         self.ensure_filtered(query, mode, fuzziness);
@@ -285,8 +290,7 @@ impl EntryStore {
     }
 
     pub fn record_use(&mut self, scored: &Scored) {
-        if let Some(entry) = self.item(scored) {
-            let key = RankKey::of(&entry);
+        if let Some(key) = self.rank_key(scored) {
             self.ranking.record(key);
         }
     }
@@ -429,12 +433,17 @@ mod tests {
                     let raised = store
                         .step_selected(selected, true, "rank", mode, Fuzziness::Balanced)
                         .unwrap();
-                    assert!(raised < selected, "{row:?} stayed at {selected}");
+                    assert_eq!(raised, selected - 1, "{row:?}");
                     selected = raised;
                 }
                 assert_eq!(place(&store), Some(0), "{row:?}");
-                let lowered = store.step_selected(0, false, "rank", mode, Fuzziness::Balanced);
-                assert_eq!(lowered > Some(0), first > 0, "{row:?}");
+                for expected in 1..=first {
+                    let lowered =
+                        store.step_selected(expected - 1, false, "rank", mode, Fuzziness::Balanced);
+                    assert_eq!(lowered, Some(expected), "{row:?}");
+                }
+                let lowered = store.step_selected(first, false, "rank", mode, Fuzziness::Balanced);
+                assert_eq!(lowered, Some(first), "{row:?}");
             }
         }
     }

@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{Animation, ElementId, SharedString};
+use qol_frecency::ranking::RankKey;
 use qol_gpui::icon::Icon;
 use qol_gpui::theme::Motion;
 
@@ -25,15 +26,15 @@ pub enum Copied {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cue {
     Moved {
-        name: String,
+        row: RankKey,
         up: bool,
         place: usize,
     },
     AlreadyTop {
-        name: String,
+        row: RankKey,
     },
     NotRaised {
-        name: String,
+        row: RankKey,
     },
     Level {
         level: Fuzziness,
@@ -46,13 +47,13 @@ pub enum Cue {
     },
     Copied {
         what: Copied,
-        name: String,
+        row: RankKey,
     },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
-    pub name: String,
+    pub row: RankKey,
     pub top: f32,
     pub height: f32,
 }
@@ -80,8 +81,8 @@ impl Feedback {
         ElementId::NamedInteger(SharedString::from(part), self.seq)
     }
 
-    pub fn is_about(&self, name: &str) -> bool {
-        self.cue.subject() == Some(name)
+    pub fn is_about(&self, row: &RankKey) -> bool {
+        self.cue.subject() == Some(row)
     }
 
     pub fn closing(&self) -> bool {
@@ -90,12 +91,12 @@ impl Feedback {
 }
 
 impl Cue {
-    pub fn subject(&self) -> Option<&str> {
+    pub fn subject(&self) -> Option<&RankKey> {
         match self {
-            Self::Moved { name, .. }
-            | Self::AlreadyTop { name }
-            | Self::NotRaised { name }
-            | Self::Copied { name, .. } => Some(name),
+            Self::Moved { row, .. }
+            | Self::AlreadyTop { row }
+            | Self::NotRaised { row }
+            | Self::Copied { row, .. } => Some(row),
             Self::Level { .. } | Self::Strictest | Self::Loosest | Self::OpeningFolder { .. } => {
                 None
             }
@@ -106,7 +107,7 @@ impl Cue {
         match self {
             Self::Moved { place, .. } => Some(ordinal(place + 1)),
             Self::AlreadyTop { .. } => Some("Already first".to_owned()),
-            Self::NotRaised { .. } => Some("Could not raise".to_owned()),
+            Self::NotRaised { .. } => Some("Not raised".to_owned()),
             _ => None,
         }
     }
@@ -234,6 +235,27 @@ pub fn nudge_animation() -> Animation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::discovery::search::ResultItem;
+    use crate::discovery::FileEntry;
+    use std::path::PathBuf;
+
+    fn file_row(path: &str) -> RankKey {
+        let path = PathBuf::from(path);
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        RankKey::of(&ResultItem::File(&FileEntry { name, path }))
+    }
+
+    #[test]
+    fn a_cue_is_about_one_row_even_when_names_repeat() {
+        let feedback = Feedback::new(
+            Cue::NotRaised {
+                row: file_row("/one/README.md"),
+            },
+            Vec::new(),
+        );
+        assert!(feedback.is_about(&file_row("/one/README.md")));
+        assert!(!feedback.is_about(&file_row("/two/README.md")));
+    }
 
     #[test]
     fn ordinals_name_the_place() {
@@ -250,7 +272,7 @@ mod tests {
     #[test]
     fn cues_speak_like_the_board() {
         let moved = Cue::Moved {
-            name: "Terminal".to_owned(),
+            row: file_row("/work/notes.md"),
             up: true,
             place: 0,
         };
@@ -269,7 +291,7 @@ mod tests {
         assert_eq!(
             Cue::Copied {
                 what: Copied::Path,
-                name: "notes.md".to_owned()
+                row: file_row("/work/notes.md")
             }
             .closes_after(),
             Some(COPY_CLOSE)

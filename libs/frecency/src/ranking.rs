@@ -30,12 +30,12 @@ pub struct Found<R, E> {
     pub matched: FuzzyMatch,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placed<R> {
     row: R,
-    score: i32,
+    score: f64,
     usage: i32,
-    raise: i32,
+    raise: f64,
 }
 
 impl<R: Copy> Placed<R> {
@@ -43,19 +43,19 @@ impl<R: Copy> Placed<R> {
         self.row
     }
 
-    pub fn raise(&self) -> i32 {
-        self.raise
+    pub fn is_raised(&self) -> bool {
+        self.raise > 0.0
     }
 
-    pub fn weight(&self) -> i32 {
-        self.usage + self.raise
+    pub fn weight(&self) -> f64 {
+        f64::from(self.usage) + self.raise
     }
 }
 
 pub struct Ranking {
     usage: FrequencyData,
     usage_path: PathBuf,
-    raises: HashMap<String, i32>,
+    raises: HashMap<String, f64>,
     raises_path: PathBuf,
 }
 
@@ -81,7 +81,7 @@ impl Ranking {
             let usage = capped(used, found.entry.name(), &query);
             Placed {
                 row: found.row,
-                score: found.matched.score() - usage - raise,
+                score: f64::from(found.matched.score() - usage) - raise,
                 usage,
                 raise,
             }
@@ -96,9 +96,9 @@ impl Ranking {
         let now = now_secs();
         let mut placed = in_place(entries.into_iter().filter_map(|(row, entry)| {
             let (usage, raise) = self.weights(&entry, now);
-            (usage > 0 || raise > 0).then_some(Placed {
+            (usage > 0 || raise > 0.0).then_some(Placed {
                 row,
-                score: -(usage + raise),
+                score: -f64::from(usage) - raise,
                 usage,
                 raise,
             })
@@ -112,11 +112,11 @@ impl Ranking {
         entries: impl IntoIterator<Item = (R, E)>,
     ) -> Vec<Placed<R>> {
         let now = now_secs();
-        in_place(entries.into_iter().zip(0..).map(|((row, entry), place)| {
+        in_place(entries.into_iter().map(|(row, entry)| {
             let (_, raise) = self.weights(&entry, now);
             Placed {
                 row,
-                score: place - raise,
+                score: -raise,
                 usage: 0,
                 raise,
             }
@@ -137,34 +137,44 @@ impl Ranking {
         selected: usize,
         up: bool,
     ) -> Option<()> {
+        let score = |at: usize| list.get(at).map(|placed| placed.score);
         let placed = list.get(selected)?;
-        let (neighbour, past) = if up {
-            (list.get(selected.checked_sub(1)?)?, 1)
+        let unraised = placed.score + placed.raise;
+        let target = if up {
+            let above = score(selected.checked_sub(1)?)?;
+            let beyond = selected.checked_sub(2).and_then(score);
+            beyond.map_or(above - 1.0, |beyond| (above + beyond) / 2.0)
         } else {
-            (list.get(selected + 1)?, -1)
+            score(selected + 1).map_or(unraised, |below| {
+                score(selected + 2).map_or(below + 1.0, |beyond| (below + beyond) / 2.0)
+            })
         };
-        let raise = (placed.raise + placed.score - neighbour.score + past).max(0);
+        let raise = unraised - target;
         self.raises.remove(&key.0);
-        if raise > 0 {
+        if raise > 0.0 {
             self.raises.insert(key.0, raise);
         }
         save_raises(&self.raises_path, &self.raises);
         Some(())
     }
 
-    fn weights(&self, entry: &impl Ranked, now: u64) -> (i32, i32) {
+    fn weights(&self, entry: &impl Ranked, now: u64) -> (i32, f64) {
         if self.usage.entries.is_empty() && self.raises.is_empty() {
-            return (0, 0);
+            return (0, 0.0);
         }
         let key = RankKey::of(entry).0;
         let used = frequency_bonus(&key, &self.usage, now, HALF_LIFE_DAYS, USE_WEIGHT);
-        (used, self.raises.get(&key).copied().unwrap_or(0))
+        (used, self.raises.get(&key).copied().unwrap_or(0.0))
     }
 }
 
 fn in_place<R>(placed: impl Iterator<Item = Placed<R>>) -> Vec<Placed<R>> {
     let mut placed: Vec<Placed<R>> = placed.collect();
-    placed.sort_by_key(|placed| placed.score);
+    let count = placed.len() as f64;
+    for (place, placed) in placed.iter_mut().enumerate() {
+        placed.score += place as f64 / count;
+    }
+    placed.sort_by(|one, other| one.score.total_cmp(&other.score));
     placed
 }
 
@@ -199,7 +209,7 @@ fn now_secs() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-fn load_raises(path: &Path) -> HashMap<String, i32> {
+fn load_raises(path: &Path) -> HashMap<String, f64> {
     let content = match std::fs::read_to_string(path) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return HashMap::new(),
@@ -212,7 +222,10 @@ fn load_raises(path: &Path) -> HashMap<String, i32> {
         Ok(table) => table
             .into_iter()
             .filter_map(|(key, raise)| {
-                Some((key.to_lowercase(), i32::try_from(raise.as_integer()?).ok()?))
+                let points = raise
+                    .as_float()
+                    .or_else(|| raise.as_integer().map(|points| points as f64))?;
+                points.is_finite().then_some((key.to_lowercase(), points))
             })
             .collect(),
         Err(error) => {
@@ -222,10 +235,10 @@ fn load_raises(path: &Path) -> HashMap<String, i32> {
     }
 }
 
-fn save_raises(path: &Path, raises: &HashMap<String, i32>) {
+fn save_raises(path: &Path, raises: &HashMap<String, f64>) {
     let table: toml::Table = raises
         .iter()
-        .map(|(key, raise)| (key.clone(), toml::Value::Integer(i64::from(*raise))))
+        .map(|(key, raise)| (key.clone(), toml::Value::Float(*raise)))
         .collect();
     if let Err(error) = qol_fs::atomic_write(path, table.to_string().as_bytes()) {
         log::warn!("failed to save {}: {error}", path.display());
@@ -335,6 +348,41 @@ mod tests {
             let list = searched(&ranking, "rank", &names);
             assert_eq!(list[expected].row(), "Prank c");
         }
+    }
+
+    #[test]
+    fn a_raise_moves_past_one_row_even_when_every_row_matches_alike() {
+        let temp = TempDir::new().unwrap();
+        let mut ranking = ranking(&temp);
+        let names = ["Rank a", "Rank b", "Rank c", "Rank d"];
+        let moves = [
+            ("Rank d", true, ["Rank a", "Rank b", "Rank d", "Rank c"]),
+            ("Rank c", true, ["Rank a", "Rank b", "Rank c", "Rank d"]),
+            ("Rank d", true, ["Rank a", "Rank b", "Rank d", "Rank c"]),
+            ("Rank d", true, ["Rank a", "Rank d", "Rank b", "Rank c"]),
+            ("Rank d", true, ["Rank d", "Rank a", "Rank b", "Rank c"]),
+            ("Rank d", false, ["Rank a", "Rank d", "Rank b", "Rank c"]),
+            ("Rank d", false, ["Rank a", "Rank b", "Rank d", "Rank c"]),
+        ];
+        for (name, up, expected) in moves {
+            let list = searched(&ranking, "rank", &names);
+            let selected = list.iter().position(|placed| placed.row() == name);
+            ranking
+                .step(RankKey::of(&Entry(name)), &list, selected.unwrap(), up)
+                .unwrap();
+            ranking = self::ranking(&temp);
+            assert_eq!(rows(&searched(&ranking, "rank", &names)), expected);
+        }
+    }
+
+    #[test]
+    fn a_raise_saved_as_a_whole_number_still_counts() {
+        let temp = TempDir::new().unwrap();
+        std::fs::write(temp.path().join("raises.toml"), "\"rank b\" = 93").unwrap();
+        let ranking = ranking(&temp);
+        let list = searched(&ranking, "rank", &["Rank a", "Rank b"]);
+        assert_eq!(rows(&list), ["Rank b", "Rank a"]);
+        assert!(list[0].is_raised() && !list[1].is_raised());
     }
 
     #[test]

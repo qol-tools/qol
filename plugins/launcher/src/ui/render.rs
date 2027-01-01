@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gpui::*;
 
 use crate::flow::FlowVerdict;
+use qol_frecency::ranking::RankKey;
 use qol_plugin_api::launcher_actions::ActionEntry;
 
 use super::about::{self, About};
@@ -520,6 +521,7 @@ pub(super) enum Shot {
 #[derive(Clone)]
 pub(super) struct Shown {
     key: String,
+    row: RankKey,
     name: String,
     shot: Shot,
 }
@@ -690,7 +692,7 @@ impl LauncherView {
         };
 
         let results = self.store.results();
-        let top_use = results.first().map_or(0, Scored::weight);
+        let top_use = results.first().map_or(0.0, Scored::weight);
         let mut out = VisibleRows {
             rows: Vec::with_capacity(visible),
             heights: Vec::with_capacity(visible),
@@ -700,6 +702,9 @@ impl LauncherView {
         let mut plans = Vec::with_capacity(visible);
         let mut end = 0.0;
         for (index, scored) in results.iter().enumerate().skip(scroll_offset).take(visible) {
+            let Some(row) = self.store.rank_key(scored) else {
+                continue;
+            };
             let name = self.store.name(scored);
             let strength = |fallback: f32| {
                 if !typed {
@@ -763,6 +768,7 @@ impl LauncherView {
                 index,
                 shown: Shown {
                     key,
+                    row,
                     name: name.to_owned(),
                     shot,
                 },
@@ -823,14 +829,14 @@ impl LauncherView {
                 home.as_deref(),
                 cx,
             );
-            leaving.push(placed_row(element, (top, height, shown), &row.name, None));
+            leaving.push(placed_row(element, (top, height, shown), None));
         }
         self.leaving.retain(|row| !faded.contains(&row.key));
 
         let in_results = self.state.list_focused;
         for plan in &plans {
             let key = plan.shown.key.as_str();
-            let name = plan.shown.name.as_str();
+            let feedback = feedback.filter(|feedback| feedback.is_about(&plan.shown.row));
             let strength =
                 self.transitions
                     .value(key, Prop::Strength, plan.strength, Motion::SETTLE, now);
@@ -881,7 +887,7 @@ impl LauncherView {
             }
             out.heights.push(plan.height);
             out.placed.push(Placed {
-                name: name.to_owned(),
+                row: plan.shown.row.clone(),
                 top: plan.top,
                 height: plan.height,
             });
@@ -899,7 +905,7 @@ impl LauncherView {
                 cx,
             );
             out.rows
-                .push(placed_row(element, (top, height, shown), name, feedback));
+                .push(placed_row(element, (top, height, shown), feedback));
         }
 
         out.panel = out.panel.take().map(|panel| {
@@ -963,6 +969,7 @@ impl LauncherView {
                         lit: look.lit,
                         cue: look.cue,
                         size,
+                        feedback: look.feedback,
                     },
                     home,
                     cx,
@@ -1038,7 +1045,7 @@ impl LauncherView {
                         .file(path)
                         .and_then(|details| details.icon.as_deref()),
                     choice: self.state.panel,
-                    done: copied_item(feedback, name),
+                    done: copied_item(feedback),
                     active: self.state.list_focused,
                     fill,
                 }),
@@ -1061,7 +1068,7 @@ impl LauncherView {
                         about: path.and_then(|path| self.details.app(path)),
                         loading: path.is_some_and(|path| self.details.app(path).is_none()),
                         home,
-                        copied: copied_item(feedback, name) == Some(PanelItem::CopyPath),
+                        copied: copied_item(feedback) == Some(PanelItem::CopyPath),
                         fill,
                     },
                     window,
@@ -1073,8 +1080,8 @@ impl LauncherView {
     }
 }
 
-fn copied_item(feedback: Option<&Feedback>, name: &str) -> Option<PanelItem> {
-    match feedback.filter(|feedback| feedback.is_about(name))?.cue {
+fn copied_item(feedback: Option<&Feedback>) -> Option<PanelItem> {
+    match feedback?.cue {
         Cue::Copied {
             what: Copied::Path, ..
         } => Some(PanelItem::CopyPath),
@@ -1088,7 +1095,6 @@ fn copied_item(feedback: Option<&Feedback>, name: &str) -> Option<PanelItem> {
 fn placed_row(
     card: AnyElement,
     (top, height, shown): (f32, f32, f32),
-    name: &str,
     feedback: Option<&Feedback>,
 ) -> AnyElement {
     let row = div()
@@ -1099,7 +1105,7 @@ fn placed_row(
         .h(px(height))
         .when(shown < 1.0, |row| row.opacity(shown))
         .child(card);
-    match feedback.filter(|feedback| feedback.cue.nudges() && feedback.is_about(name)) {
+    match feedback.filter(|feedback| feedback.cue.nudges()) {
         Some(feedback) => row
             .with_animation(
                 feedback.id("launcher-nudge"),
@@ -1115,11 +1121,11 @@ fn placed_row(
 }
 
 fn ghost(feedback: &Feedback, placed: &[Placed]) -> Option<AnyElement> {
-    let Cue::Moved { name, .. } = &feedback.cue else {
+    let Cue::Moved { row, .. } = &feedback.cue else {
         return None;
     };
-    let was = feedback.before.iter().find(|placed| &placed.name == name)?;
-    let now = placed.iter().find(|placed| &placed.name == name)?;
+    let was = feedback.before.iter().find(|placed| &placed.row == row)?;
+    let now = placed.iter().find(|placed| &placed.row == row)?;
     if (was.top - now.top).abs() <= 0.5 {
         return None;
     }

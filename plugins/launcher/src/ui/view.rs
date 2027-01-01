@@ -303,9 +303,6 @@ pub fn app_card(card: AppCard<'_>) -> Div {
     let kit = qol_gpui::kit::kit();
     let pane = kit.grounds.pane;
     let fill = kit.palette.lit_card(card.lit);
-    let mine = card
-        .feedback
-        .filter(|feedback| feedback.is_about(card.name));
     let (well, line) = if card.chosen {
         (kit.grounds.band.well, Mark::line_on(&kit.grounds.band))
     } else {
@@ -358,41 +355,40 @@ pub fn app_card(card: AppCard<'_>) -> Div {
                 }),
         )
         .when(card.cue > 0.0, |row| row.child(enter_cue(card.cue)))
-        .when_some(
-            mine.and_then(|feedback| feedback.cue.badge().map(|text| (feedback, text))),
-            |row, (feedback, text)| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .h(px(BADGE_HEIGHT))
-                        .px(px(SPACE_INSET))
-                        .flex()
-                        .items_center()
-                        .rounded(px(RADIUS_CONTROL))
-                        .bg(rgba(translucent(pane.ink, BADGE_ALPHA)))
-                        .text(TextStyle::Detail)
-                        .gap(px(SPACE_TIGHT))
-                        .text_color(rgb(pane.ink))
-                        .children(
-                            feedback
-                                .cue
-                                .arrow()
-                                .map(|arrow| icon(arrow, TEXT_MICRO, pane.ink)),
-                        )
-                        .child(text)
-                        .with_animation(
-                            feedback.id("launcher-badge"),
-                            feedback::held(feedback::BADGE_HOLD),
-                            |badge, delta| {
-                                badge.opacity(feedback::fade_in_hold_fade(
-                                    feedback::BADGE_HOLD,
-                                    delta,
-                                ))
-                            },
-                        ),
-                )
-            },
-        )
+        .children(card.feedback.and_then(cue_badge))
+}
+
+pub fn cue_badge(feedback: &Feedback) -> Option<AnyElement> {
+    let pane = qol_gpui::kit::kit().grounds.pane;
+    let text = feedback.cue.badge()?;
+    Some(
+        div()
+            .flex_none()
+            .h(px(BADGE_HEIGHT))
+            .px(px(SPACE_INSET))
+            .flex()
+            .items_center()
+            .rounded(px(RADIUS_CONTROL))
+            .bg(rgba(translucent(pane.ink, BADGE_ALPHA)))
+            .text(TextStyle::Detail)
+            .gap(px(SPACE_TIGHT))
+            .text_color(rgb(pane.ink))
+            .children(
+                feedback
+                    .cue
+                    .arrow()
+                    .map(|arrow| icon(arrow, TEXT_MICRO, pane.ink)),
+            )
+            .child(text)
+            .with_animation(
+                feedback.id("launcher-badge"),
+                feedback::held(feedback::BADGE_HOLD),
+                |badge, delta| {
+                    badge.opacity(feedback::fade_in_hold_fade(feedback::BADGE_HOLD, delta))
+                },
+            )
+            .into_any_element(),
+    )
 }
 
 pub fn enter_cue(opacity: f32) -> Div {
