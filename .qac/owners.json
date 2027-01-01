@@ -138,6 +138,24 @@
     ],
     "allow": []
   },
+  "device pictures": {
+    "owner": ["libs/device-kind/src/", "libs/gpui/src/pictures/", "libs/config/src/contract/pictures.rs"],
+    "use": "qol_device_kind: hand what the device reports (form factor, Bluetooth class, icon and services, endpoint form, stream terminal) to from_bluetooth, output_picture or input_picture, and show the picture and the word of the DeviceKind that comes back; how a device is connected never says what it is, and a device page names its picture from qol_device_kind::pictures",
+    "scope": "production",
+    "const_texts": true,
+    "allow": [
+      { "path": "libs/audio/src/platform/linux/identity.rs", "text": "hdmi", "why": "finds the HDMI connection in the names PulseAudio gives ports and profiles; the picture comes from Device::picture" },
+      { "path": "libs/audio/src/platform/macos/identity.rs", "text": "hdmi", "why": "the Core Audio transport code of an HDMI connection" },
+      { "path": "plugins/input/src/app/mod.rs", "text": "mouse", "why": "the daemon action that reads the mouse settings" },
+      { "path": "plugins/input/src/app/mod.rs", "text": "keyboard", "why": "the daemon action that reads the keyboard settings" },
+      { "path": "plugins/input/src/peripherals/mod.rs", "text": "mouse", "why": "the id of the mouse page; its picture is pictures::MOUSE" },
+      { "path": "plugins/input/src/peripherals/mod.rs", "text": "keyboard", "why": "the id of the keyboard page; its picture is pictures::KEYBOARD" },
+      { "path": "plugins/shot/src/config/mod.rs", "text": "mic", "why": "the stored name of the microphone as a recording source" },
+      { "path": "plugins/shot/src/platform/linux/recording.rs", "text": "mic", "why": "the stored name of the microphone as a recording source" },
+      { "path": "plugins/shot/src/platform/windows/recording/audio.rs", "text": "mic", "why": "the stored name of the microphone as a recording source" },
+      { "path": "plugins/shot/src/platform/windows/recording/plan.rs", "text": "mic", "why": "the stored name of the microphone as a recording source" }
+    ]
+  },
   "process liveness": {
     "owner": "libs/process/src/",
     "use": "qol_process::is_pid_gone, which counts a zombie as gone; a check with another meaning becomes a function in libs/process",

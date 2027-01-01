@@ -4,6 +4,7 @@ pub mod session;
 use std::collections::BTreeMap;
 
 use anyhow::{bail, Result};
+use qol_device_kind::pictures;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const NO_TOUCHPAD: &str = "no touchpad is connected";
@@ -69,7 +70,7 @@ const MOUSE: Device = Device {
     id: "mouse",
     kind: "mouse",
     name: "Mouse",
-    picture: "mouse",
+    picture: pictures::MOUSE,
     status: "Every mouse",
 };
 
@@ -77,7 +78,7 @@ const TOUCHPAD: Device = Device {
     id: "touchpad",
     kind: "touchpad",
     name: "Touchpad",
-    picture: "trackpad",
+    picture: pictures::TOUCHPAD,
     status: "Every touchpad",
 };
 
@@ -85,7 +86,7 @@ const KEYBOARD: Device = Device {
     id: "keyboard",
     kind: "keyboard",
     name: "Keyboard",
-    picture: "keyboard",
+    picture: pictures::KEYBOARD,
     status: "Every keyboard",
 };
 

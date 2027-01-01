@@ -1,3 +1,5 @@
+use qol_device_kind::{from_form_factor, input_picture, output_picture, reported, SoundFacts};
+
 use crate::devices::{AudioDevice, Device, Direction, Identity, Kind, Resolution};
 use crate::AudioError;
 
@@ -73,9 +75,28 @@ fn audio_device(device: &Device, direction: Direction) -> AudioDevice {
     AudioDevice {
         value: identity.as_str().to_owned(),
         label: device.description.clone(),
-        picture: kind.picture(direction).to_owned(),
+        picture: device.picture(direction).to_owned(),
         kind,
         identity,
+    }
+}
+
+impl Device {
+    pub fn picture(&self, direction: Direction) -> &'static str {
+        let kind = device_kind(self);
+        let facts = SoundFacts {
+            reported: self
+                .properties
+                .get(reported::FORM_FACTOR)
+                .and_then(|form| from_form_factor(form)),
+            port: self.active_port.as_deref(),
+            screen: kind == Kind::Hdmi,
+            usb: kind == Kind::Usb,
+        };
+        match direction {
+            Direction::Input => input_picture(facts),
+            Direction::Output => output_picture(facts),
+        }
     }
 }
 
@@ -100,7 +121,7 @@ fn device_kind(device: &Device) -> Kind {
     let bus = device.properties.get("device.bus").map(String::as_str);
     let form_factor = device
         .properties
-        .get("device.form_factor")
+        .get(reported::FORM_FACTOR)
         .map(String::as_str);
     let api = device.properties.get("device.api").map(String::as_str);
     let driver = device
@@ -130,7 +151,8 @@ fn device_kind(device: &Device) -> Kind {
 }
 
 fn is_hdmi(device: &Device) -> bool {
-    device.active_port.as_deref().is_some_and(mentions_hdmi)
+    mentions_hdmi(&device.name)
+        || device.active_port.as_deref().is_some_and(mentions_hdmi)
         || device
             .properties
             .get("device.profile.name")
@@ -277,6 +299,38 @@ mod tests {
                     None,
                 ),
                 Kind::Bluetooth,
+                "speaker",
+            ),
+            (
+                "bluetooth speaker",
+                Direction::Output,
+                device(
+                    1,
+                    "bluez_output.74_68_59_7F_5F_E9.1",
+                    "Luna 2",
+                    &[
+                        ("device.bus", "bluetooth"),
+                        ("device.form_factor", "speaker"),
+                    ],
+                    None,
+                ),
+                Kind::Bluetooth,
+                "speaker",
+            ),
+            (
+                "bluetooth headphones",
+                Direction::Output,
+                device(
+                    1,
+                    "bluez_output.AA_BB_CC_DD_EE_FF.1",
+                    "Cans",
+                    &[
+                        ("device.bus", "bluetooth"),
+                        ("device.form_factor", "headphone"),
+                    ],
+                    None,
+                ),
+                Kind::Bluetooth,
                 "headphones",
             ),
             (
@@ -303,7 +357,7 @@ mod tests {
                     None,
                 ),
                 Kind::Usb,
-                "headphones",
+                "headset",
             ),
             (
                 "hdmi output",
@@ -337,7 +391,7 @@ mod tests {
                     Some("analog-output-speaker"),
                 ),
                 Kind::BuiltIn,
-                "speaker-default",
+                "speaker",
             ),
             (
                 "built-in microphone",
@@ -350,21 +404,21 @@ mod tests {
                     Some("analog-input-mic"),
                 ),
                 Kind::BuiltIn,
-                "mic-default",
+                "mic",
             ),
             (
                 "unknown output",
                 Direction::Output,
                 device(5, "virtual_output", "Virtual", &[], None),
                 Kind::Unknown,
-                "speaker-default",
+                "speaker",
             ),
             (
                 "unknown microphone",
                 Direction::Input,
                 device(5, "virtual_input", "Virtual", &[], None),
                 Kind::Unknown,
-                "mic-default",
+                "mic",
             ),
         ];
 

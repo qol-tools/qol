@@ -1,7 +1,6 @@
 use std::process::Command;
 
 use qol_audio::devices::{self, Device, Direction};
-use qol_config::contract::{audio_device_picture, AudioDirection};
 
 use super::super::stream;
 use super::{command_error, default_source_name, spawn_capture, terminate_child};
@@ -14,14 +13,6 @@ fn is_monitor(device: &Device) -> bool {
             .get("device.class")
             .is_some_and(|class| class == "monitor")
         || device.name.ends_with(".monitor")
-}
-
-fn device_picture(device: &Device) -> Option<String> {
-    let entry = serde_json::json!({
-        "name": &device.name,
-        "properties": &device.properties,
-    });
-    audio_device_picture(&entry, AudioDirection::Input).map(str::to_owned)
 }
 
 pub(crate) fn audio_input_devices() -> Result<Vec<AudioInputDevice>, ListenError> {
@@ -66,7 +57,7 @@ fn map_input_devices(devices: Vec<Device>, default: &str) -> Vec<AudioInputDevic
         .into_iter()
         .filter(|device| !is_monitor(device))
         .map(|device| AudioInputDevice {
-            picture: device_picture(&device),
+            picture: Some(device.picture(Direction::Input).to_owned()),
             is_default: device.name == default,
             id: device.name,
             label: device.description,

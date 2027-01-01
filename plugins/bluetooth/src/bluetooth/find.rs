@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use qol_config::text::{capitalised, format_ago, format_duration};
+use qol_device_kind::{from_bluetooth, DeviceKind};
 use qol_runtime::no;
 
 use super::{
@@ -12,8 +13,6 @@ use super::{
 const OTHER_DEVICES: &str = "other devices";
 const UNKNOWN_KIND: &str = "Unknown kind";
 const LOW_ENERGY: &str = "Bluetooth LE";
-const HID_UUID: &str = "00001812-0000-1000-8000-00805f9b34fb";
-const AUDIO_SINK_UUID: &str = "0000110b-0000-1000-8000-00805f9b34fb";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchPhase {
@@ -75,25 +74,8 @@ pub fn nearby_payload(
     })
 }
 
-pub fn device_kind(device: &DeviceInfo) -> Option<&'static str> {
-    device
-        .icon
-        .as_deref()
-        .and_then(icon_kind)
-        .or_else(|| device.class.and_then(class_kind))
-        .or_else(|| uuid_kind(&device.uuids))
-}
-
-pub fn device_picture(device: &DeviceInfo) -> Option<&'static str> {
-    Some(match device_kind(device)? {
-        "Headphones" | "Headset" => "headset",
-        "Speaker" | "Audio" => "speaker",
-        "Keyboard" => "keyboard",
-        "Mouse" => "mouse",
-        "Game controller" => "controller:pad",
-        "Phone" => "phone",
-        _ => return None,
-    })
+pub fn device_kind(device: &DeviceInfo) -> Option<DeviceKind> {
+    from_bluetooth(device.class, device.icon.as_deref(), &device.uuids)
 }
 
 pub fn signal_bars(rssi: i16) -> u8 {
@@ -108,7 +90,7 @@ pub fn signal_bars(rssi: i16) -> u8 {
 fn nearby_devices<'a>(
     devices: &'a [DeviceInfo],
     discovery: &'a DiscoveryState,
-) -> Vec<(Option<&'static str>, &'a DeviceInfo)> {
+) -> Vec<(Option<DeviceKind>, &'a DeviceInfo)> {
     let listed = devices
         .iter()
         .map(|device| device.address.as_str())
@@ -138,7 +120,7 @@ fn nearby_devices<'a>(
 
 fn nearby_item(
     device: &DeviceInfo,
-    kind: Option<&'static str>,
+    kind: Option<DeviceKind>,
     action: Option<&DeviceActionState>,
     capabilities: BackendCapabilities,
 ) -> serde_json::Value {
@@ -151,7 +133,7 @@ fn nearby_item(
         || low_energy_identifier(&device.address).is_some();
     let pairs_here =
         device.pairing == Pairing::Backend || (low_energy && capabilities.pairs_low_energy);
-    let kind_name = kind.unwrap_or(UNKNOWN_KIND);
+    let kind_name = kind.map_or(UNKNOWN_KIND, DeviceKind::word);
     let kind_line = match low_energy {
         true => format!("{kind_name} · {LOW_ENERGY}"),
         false => kind_name.to_string(),
@@ -189,11 +171,11 @@ fn nearby_item(
         "can_retry": pairs_here && failed,
         "detail": detail,
         "group": if kind.is_some() { "" } else { OTHER_DEVICES },
-        "kind": kind,
+        "kind": kind.map(DeviceKind::word),
         "low_energy": low_energy,
         "name": device.alias,
         "paired": device.paired,
-        "picture": device_picture(device),
+        "picture": kind.and_then(DeviceKind::picture),
         "rssi": device.rssi,
         "signal": device.rssi.map(signal_bars),
     })
@@ -259,75 +241,16 @@ fn empty_copy(phase: SearchPhase) -> serde_json::Value {
     serde_json::json!({ "detail": detail, "title": title })
 }
 
-fn icon_kind(icon: &str) -> Option<&'static str> {
-    Some(match icon {
-        "audio-headphones" => "Headphones",
-        "audio-headset" => "Headset",
-        "audio-card" => "Speaker",
-        "input-keyboard" => "Keyboard",
-        "input-mouse" => "Mouse",
-        "input-gaming" => "Game controller",
-        "input-tablet" => "Tablet",
-        "phone" => "Phone",
-        "computer" => "Computer",
-        "camera-photo" | "camera-video" => "Camera",
-        "printer" => "Printer",
-        "video-display" => "Display",
-        "multimedia-player" => "Media player",
-        "modem" | "network-wireless" => "Network",
-        icon if icon.starts_with("audio-") => "Audio",
-        icon if icon.starts_with("input-") => "Input device",
-        _ => return None,
-    })
-}
-
-fn class_kind(class: u32) -> Option<&'static str> {
-    let minor = (class >> 2) & 0x3f;
-    Some(match (class >> 8) & 0x1f {
-        0x01 => "Computer",
-        0x02 => "Phone",
-        0x03 => "Network",
-        0x04 => match minor {
-            0x01 | 0x02 => "Headset",
-            0x05 => "Speaker",
-            0x06 => "Headphones",
-            _ => "Audio",
-        },
-        0x05 => match (minor >> 4, minor & 0x0f) {
-            (_, 0x01 | 0x02) => "Game controller",
-            (0x01, _) => "Keyboard",
-            (0x02, _) => "Mouse",
-            (0x03, _) => "Keyboard and mouse",
-            _ => "Input device",
-        },
-        0x06 if class & 0x80 != 0 => "Printer",
-        0x06 if class & 0x20 != 0 => "Camera",
-        0x06 => "Display",
-        0x07 => "Wearable",
-        0x08 => "Toy",
-        _ => return None,
-    })
-}
-
-fn uuid_kind(uuids: &[String]) -> Option<&'static str> {
-    let has = |wanted: &str| uuids.iter().any(|uuid| uuid.eq_ignore_ascii_case(wanted));
-    if has(HID_UUID) {
-        Some("Input device")
-    } else if has(AUDIO_SINK_UUID) {
-        Some("Audio")
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{class_kind, device_kind, nearby_payload, signal_bars, SearchPhase, HID_UUID};
+    use super::{nearby_payload, signal_bars, SearchPhase};
     use crate::bluetooth::{
         BackendCapabilities, DeviceActionState, DeviceInfo, DeviceIntent, DiscoveryState, Pairing,
     };
+
+    const HID_UUID: &str = "00001812-0000-1000-8000-00805f9b34fb";
 
     const BLUEZ: BackendCapabilities = BackendCapabilities {
         separate_trust_flag: true,
@@ -742,44 +665,6 @@ mod tests {
         assert_eq!(payload["count"], 0);
         assert_eq!(payload["summary"], serde_json::Value::Null);
         assert_eq!(payload["lead"]["state"], "off");
-    }
-
-    #[test]
-    fn device_kinds_come_from_the_icon_then_the_class_then_the_services() {
-        let kinded = |icon: Option<&str>, class: Option<u32>, uuids: &[&str]| DeviceInfo {
-            class,
-            uuids: uuids.iter().map(|uuid| (*uuid).to_string()).collect(),
-            ..device("01", "x", None, icon)
-        };
-        let cases = [
-            (
-                kinded(Some("input-keyboard"), Some(0x0200), &[]),
-                Some("Keyboard"),
-            ),
-            (
-                kinded(Some("audio-headphones"), None, &[]),
-                Some("Headphones"),
-            ),
-            (kinded(Some("audio-speakers"), None, &[]), Some("Audio")),
-            (
-                kinded(Some("unknown-thing"), Some(0x5a020c), &[]),
-                Some("Phone"),
-            ),
-            (kinded(None, Some(0x240404), &[]), Some("Headset")),
-            (kinded(None, Some(0x002540), &[]), Some("Keyboard")),
-            (kinded(None, Some(0x002580), &[]), Some("Mouse")),
-            (kinded(None, Some(0x002508), &[]), Some("Game controller")),
-            (
-                kinded(None, None, &[&HID_UUID.to_uppercase()]),
-                Some("Input device"),
-            ),
-            (kinded(None, Some(0x001f00), &[]), None),
-            (kinded(None, None, &[]), None),
-        ];
-        for (device, expected) in cases {
-            assert_eq!(device_kind(&device), expected, "{device:?}");
-        }
-        assert_eq!(class_kind(0x000680), Some("Printer"));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use qol_device_kind::{from_endpoint_form, input_picture, output_picture, SoundFacts};
 use windows::core::GUID;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{
@@ -22,6 +23,7 @@ struct Facts {
     label: String,
     path: Option<String>,
     kind: Kind,
+    form_factor: Option<u32>,
     container: Option<GUID>,
 }
 
@@ -33,8 +35,22 @@ fn facts(endpoint: &Endpoint) -> Facts {
         label: com::text_property(&endpoint.device, &PKEY_Device_FriendlyName)
             .unwrap_or_else(|| endpoint.id.clone()),
         kind: kind_of(path.as_deref().unwrap_or_default(), form_factor),
+        form_factor,
         container: com::container(&endpoint.device),
         path,
+    }
+}
+
+fn picture(facts: &Facts, direction: Direction) -> &'static str {
+    let sound = SoundFacts {
+        reported: facts.form_factor.and_then(from_endpoint_form),
+        port: None,
+        screen: facts.kind == Kind::Hdmi,
+        usb: facts.kind == Kind::Usb,
+    };
+    match direction {
+        Direction::Input => input_picture(sound),
+        Direction::Output => output_picture(sound),
     }
 }
 
@@ -52,7 +68,7 @@ pub(crate) fn list_audio_devices(direction: Direction) -> Result<Vec<AudioDevice
         .into_iter()
         .map(|facts| AudioDevice {
             value: facts.identity.as_str().to_owned(),
-            picture: facts.kind.picture(direction).to_owned(),
+            picture: picture(&facts, direction).to_owned(),
             label: facts.label,
             kind: facts.kind,
             identity: facts.identity,
@@ -165,6 +181,7 @@ mod tests {
             label: id.to_owned(),
             path: path.map(str::to_owned),
             kind: Kind::Unknown,
+            form_factor: None,
             container,
         }
     }

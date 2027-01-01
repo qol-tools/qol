@@ -13,6 +13,7 @@ serde.workspace = true
 serde_json.workspace = true
 qol-apps.workspace = true
 qol-config.workspace = true
+qol-device-kind.workspace = true
 qol-conventions.workspace = true
 qol-fs.workspace = true
 qol-headless.workspace = true

@@ -1,7 +1,6 @@
 use crate::platform::AudioDevice;
 use anyhow::Result;
 use qol_audio::devices::{self, Device, Direction};
-use qol_config::contract::{audio_device_picture, AudioDirection};
 use qol_headless::DoctorCheckResult;
 use x11rb::connection::Connection;
 
@@ -72,11 +71,11 @@ fn external_services_result(
 }
 
 pub fn list_audio_sources() -> Vec<AudioDevice> {
-    without_monitors(audio_devices(AudioDirection::Input))
+    without_monitors(audio_devices(Direction::Input))
 }
 
 pub fn list_audio_sinks() -> Vec<AudioDevice> {
-    audio_devices(AudioDirection::Output)
+    audio_devices(Direction::Output)
 }
 
 pub fn list_audio_apps() -> Vec<AudioDevice> {
@@ -90,8 +89,8 @@ pub fn list_audio_apps() -> Vec<AudioDevice> {
         .collect()
 }
 
-fn audio_devices(direction: AudioDirection) -> Vec<AudioDevice> {
-    match devices::list(native_direction(direction)) {
+fn audio_devices(direction: Direction) -> Vec<AudioDevice> {
+    match devices::list(direction) {
         Ok(devices) => devices
             .iter()
             .map(|device| map_audio_device(device, direction))
@@ -103,23 +102,11 @@ fn audio_devices(direction: AudioDirection) -> Vec<AudioDevice> {
     }
 }
 
-fn native_direction(direction: AudioDirection) -> Direction {
-    match direction {
-        AudioDirection::Input => Direction::Input,
-        AudioDirection::Output => Direction::Output,
-    }
-}
-
-fn map_audio_device(device: &Device, direction: AudioDirection) -> AudioDevice {
-    let entry = serde_json::json!({
-        "name": &device.name,
-        "properties": &device.properties,
-        "active_port": &device.active_port,
-    });
+fn map_audio_device(device: &Device, direction: Direction) -> AudioDevice {
     AudioDevice {
         value: device.name.clone(),
         label: device.description.clone(),
-        picture: audio_device_picture(&entry, direction).map(str::to_owned),
+        picture: Some(device.picture(direction).to_owned()),
     }
 }
 
@@ -168,7 +155,7 @@ mod tests {
         ];
         let mapped = devices
             .iter()
-            .map(|device| map_audio_device(device, AudioDirection::Input))
+            .map(|device| map_audio_device(device, Direction::Input))
             .collect::<Vec<_>>();
 
         assert_eq!(mapped.len(), 2);
@@ -177,7 +164,7 @@ mod tests {
         assert_eq!(mapped[0].picture.as_deref(), Some("usb-mic"));
         assert_eq!(mapped[1].value, "alsa_output.bar.monitor");
         assert_eq!(mapped[1].label, "Monitor of bar");
-        assert_eq!(mapped[1].picture, None);
+        assert_eq!(mapped[1].picture.as_deref(), Some("mic"));
     }
 
     #[test]
@@ -189,7 +176,7 @@ mod tests {
         let mapped = without_monitors(
             devices
                 .iter()
-                .map(|device| map_audio_device(device, AudioDirection::Input))
+                .map(|device| map_audio_device(device, Direction::Input))
                 .collect(),
         );
 
@@ -216,11 +203,11 @@ mod tests {
         ];
         let mapped = devices
             .iter()
-            .map(|device| map_audio_device(device, AudioDirection::Output))
+            .map(|device| map_audio_device(device, Direction::Output))
             .collect::<Vec<_>>();
 
-        assert_eq!(mapped[0].picture.as_deref(), Some("headphones"));
-        assert_eq!(mapped[1].picture, None);
+        assert_eq!(mapped[0].picture.as_deref(), Some("headset"));
+        assert_eq!(mapped[1].picture.as_deref(), Some("speaker"));
         assert_eq!(mapped[2].picture.as_deref(), Some("hdmi"));
     }
 

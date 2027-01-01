@@ -6,6 +6,7 @@ license.workspace = true
 description = "Native audio control client for qol-tools: PulseAudio on Linux, Core Audio on macOS and Windows"
 
 [dependencies]
+qol-device-kind.workspace = true
 workspace-hack.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

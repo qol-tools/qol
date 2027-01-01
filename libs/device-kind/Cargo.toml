@@ -1,0 +1,12 @@
+[package]
+name = "qol-device-kind"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What a connected device is, read from what it reports about itself, with the one picture and the one word qol shows for it"
+
+[dependencies]
+workspace-hack.workspace = true
+
+[lints]
+workspace = true
