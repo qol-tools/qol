@@ -20,11 +20,11 @@ struct Entry {
 }
 
 pub(super) fn parse(
-    text: &str,
+    logs: &[&str],
     boot: Option<NaiveDateTime>,
     bluetooth: Option<NaiveDateTime>,
-    keep: usize,
 ) -> Vec<Run> {
+    let text = logs.join("\n\n");
     let mut entries = Vec::new();
     let mut entry = Entry::default();
     for line in text.lines() {
@@ -61,7 +61,6 @@ pub(super) fn parse(
         .into_iter()
         .filter(|entry| !entry.upgraded.is_empty() || !entry.added.is_empty())
         .rev()
-        .take(keep)
         .filter_map(|entry| run(entry, boot, bluetooth))
         .collect()
 }
@@ -187,8 +186,8 @@ End-Date: 2026-10-14  10:00:04
     #[test]
     fn runs_read_newest_first_and_skip_removals() {
         let boot = Some(at("2026-10-14 07:00:00"));
-        let runs = parse(LOG, boot, Some(at("2026-10-14 07:46:10")), 2);
-        assert_eq!(runs.len(), 2);
+        let runs = parse(&[LOG], boot, Some(at("2026-10-14 07:46:10")));
+        assert_eq!(runs.len(), 3);
         assert_eq!(runs[0].by, RunBy::Qol);
         assert_eq!(runs[0].upgraded, 1);
         assert_eq!(runs[0].after_startup, None);
@@ -212,8 +211,30 @@ End-Date: 2026-10-14  10:00:04
     }
 
     #[test]
+    fn a_new_month_keeps_the_runs_of_the_last_one() {
+        let this_month = "
+Start-Date: 2026-11-01  07:09:00
+Commandline: apt-get install --assume-yes --option Dpkg::Options::=--force-confnew libtirpc3t64
+Upgrade: libtirpc3t64:amd64 (1.3.4, 1.3.5)
+End-Date: 2026-11-01  07:09:04";
+        let starts = |logs: &[&str]| -> Vec<_> {
+            parse(logs, None, None)
+                .into_iter()
+                .map(|run| run.start)
+                .collect()
+        };
+        let october = starts(&[LOG.trim_end()]);
+        assert_eq!(october.len(), 3);
+        let both = starts(&[LOG.trim_end(), this_month]);
+        assert_eq!(both[0], at("2026-11-01 07:09:00"));
+        assert_eq!(both[1..], october);
+        assert_eq!(starts(&[LOG, ""]), october);
+        assert_eq!(starts(&["", this_month]), both[..1]);
+    }
+
+    #[test]
     fn a_bluetooth_restart_outside_the_run_is_not_its_doing() {
-        let runs = parse(LOG, None, Some(at("2026-10-14 12:00:00")), 3);
+        let runs = parse(&[LOG], None, Some(at("2026-10-14 12:00:00")));
         assert!(runs.iter().all(|run| run.bluetooth.is_none()));
         assert_eq!(runs[2].by, RunBy::Automatic);
         assert_eq!(runs[2].added_detail, "");
