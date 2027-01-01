@@ -396,7 +396,6 @@ def plugin_release_features(root: Path, package: str) -> list[str]:
     return []
 
 
-# A build of its own, so the tray never compiles with features only qol asks for.
 def cli_build(target: str) -> list[str]:
     return [
         "cargo", "build", "--release", "--locked", "-p", CLI_PACKAGE, "--bin", CLI_PACKAGE,
