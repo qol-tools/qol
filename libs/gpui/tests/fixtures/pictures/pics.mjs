@@ -117,10 +117,7 @@ export const pic = {
   micDefault: () => svg(screen() + shrink(mic(), 0.62, [48, 28])),
   usbMic: () => svg(deskMic(-9) + usbLogo(66)),
   webcam: () => svg(rect(26, 12, 44, 28, 6) + circle(48, 26, 8) + dot(48, 26, 2.6) + line(48, 40, 48, 48) + line(38, 48, 58, 48)),
-  headset: () => {
-    const arm = 'M72.5 41 Q66 55.2 54 55.2';
-    return svg(masked(cans(), path(arm, ' stroke="#000" stroke-width="5"')) + path(arm) + dot(72.5, 41, 2.6) + rect(45, 52.5, 9, 5.5, 2.75, ' fill="currentColor" fill-opacity=".35"'));
-  },
+  headset: () => svg(shrink(cans(), 1, [48, 30], [48, 26]) + path('M72.5 48 V49 Q72.5 55 66.5 55 H54') + rect(43, 52, 11, 6, 3, ' fill="currentColor" fill-opacity=".35"')),
   speakerDefault: () => svg(screen() + shrink(speaker(), 0.62, [44, 30])),
   speakers: () => svg(rect(16, 12, 20, 38, 3) + circle(26, 36, 6) + dot(26, 21, 2) + rect(60, 12, 20, 38, 3) + circle(70, 36, 6) + dot(70, 21, 2)),
   hdmi: () => svg(rect(12, 10, 52, 32, 3) + line(32, 48, 44, 48) + line(38, 42, 38, 48) + path('M72 22 Q77 28 72 34') + path('M78 17 Q86 28 78 39', SOFT)),

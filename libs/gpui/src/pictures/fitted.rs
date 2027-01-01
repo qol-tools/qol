@@ -354,8 +354,8 @@ mod tests {
     #[test]
     fn rest_drawing_leaves_masks_alone() {
         let context = PictureContext::for_accent(ThemeMode::Dark, "violet");
-        let awake = markup("headset", Tone::Awake, 56.0, 35.0, &context).unwrap();
-        let rest = markup("headset", Tone::Rest, 56.0, 35.0, &context).unwrap();
+        let awake = markup("no-terminal", Tone::Awake, 56.0, 35.0, &context).unwrap();
+        let rest = markup("no-terminal", Tone::Rest, 56.0, 35.0, &context).unwrap();
         let masks = mask_elements(&awake);
         assert!(!masks.is_empty());
         assert_eq!(mask_elements(&rest), masks);
@@ -425,7 +425,14 @@ mod tests {
     #[test]
     fn stack_drawing_nests_the_drawing_in_its_box() {
         let context = PictureContext::for_accent(ThemeMode::Dark, "violet");
-        let drawing = markup("headset", Tone::Awake, STACK_WIDTH, STACK_HEIGHT, &context).unwrap();
+        let drawing = markup(
+            "no-terminal",
+            Tone::Awake,
+            STACK_WIDTH,
+            STACK_HEIGHT,
+            &context,
+        )
+        .unwrap();
         let nested = stack_drawing(&drawing, 12.0, 0.0, (0.0, 0.0, 96.0, 60.0), "back").unwrap();
         assert!(nested.starts_with(
             "<svg x=\"12\" y=\"0\" width=\"44\" height=\"27.5\" viewBox=\"0 0 96 60\""

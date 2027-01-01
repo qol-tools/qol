@@ -372,17 +372,14 @@ fn webcam() -> String {
 }
 
 fn headset() -> String {
-    let arm = "M72.5 41 Q66 55.2 54 55.2";
-    let gap = svg::path(arm, " stroke=\"#000\" stroke-width=\"5\"");
-    let mut out = svg::masked(&svg::cans(), &gap);
-    out.push_str(&svg::path(arm, ""));
-    out.push_str(&svg::dot(72.5, 41.0, 2.6));
+    let mut out = svg::shrink(&svg::cans(), 1.0, 48.0, 30.0, 48.0, 26.0);
+    out.push_str(&svg::path("M72.5 48 V49 Q72.5 55 66.5 55 H54", ""));
     out.push_str(&svg::rect(
-        45.0,
-        52.5,
-        9.0,
-        5.5,
-        2.75,
+        43.0,
+        52.0,
+        11.0,
+        6.0,
+        3.0,
         " fill=\"currentColor\" fill-opacity=\".35\"",
     ));
     svg::svg(&out)
