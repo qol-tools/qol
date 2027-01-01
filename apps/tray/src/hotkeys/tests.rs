@@ -683,3 +683,51 @@ fn a_key_for_an_action_of_another_system_is_never_grabbed() {
     let actions: Vec<_> = bindings.iter().map(|one| one.action.as_str()).collect();
     assert_eq!(actions, ["center"]);
 }
+
+#[test]
+fn a_key_for_an_action_of_another_system_never_blocks_a_hold() {
+    for os in qol_platform::Os::ALL {
+        let platform = os.name();
+        let manifest: crate::plugins::manifest::PluginManifest = toml::from_str(&format!(
+            r#"
+[plugin]
+id = "qol-window-actions"
+uid = "uid-window-actions"
+name = "Window Actions"
+description = "Moves windows"
+version = "1.0.0"
+
+[menu]
+label = "Window Actions"
+items = []
+
+[action.glide-left]
+label = "Glide window left"
+kind = "run"
+continuous = true
+platforms = ["{platform}"]
+"#
+        ))
+        .unwrap();
+        let mut manager = crate::plugins::PluginManager::new();
+        manager.insert_plugin_for_test(crate::plugins::Plugin::new(
+            crate::plugins::manifest::PluginId::new("qol-window-actions"),
+            manifest,
+            std::path::PathBuf::new(),
+        ));
+        let config = HotkeyConfig {
+            hotkeys: vec![
+                binding("uid-window-actions", "glide-left", "Shift+Super+S", true),
+                hold_binding("uid-shot", "screenshot", "Shift+Super+S", 1200),
+            ],
+        };
+
+        let refusal = super::invalid_hold(&config, &qol_sync::Mutex::new(manager));
+
+        assert_eq!(
+            refusal.is_some(),
+            qol_platform::Os::current() == Some(os),
+            "platforms = [{platform}]"
+        );
+    }
+}

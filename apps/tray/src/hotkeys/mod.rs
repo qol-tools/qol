@@ -42,7 +42,7 @@ pub(crate) fn invalid_hold(
     config: &HotkeyConfig,
     plugin_manager: &qol_sync::Mutex<crate::plugins::PluginManager>,
 ) -> Option<String> {
-    let continuous = declared_actions(plugin_manager, |action| action.continuous);
+    let continuous = continuous_actions(plugin_manager);
     hold::invalid_hold(config, chord_id, |binding| {
         continuous.contains(&(binding.plugin_uid.clone(), binding.action.clone()))
     })
@@ -261,7 +261,7 @@ fn load_bindings_for_capture(
     let manager = HotkeyManager::new()?;
     let config = manager.load_config()?;
     let elsewhere = declared_actions(plugin_manager, |action| !action.runs_here());
-    let continuous = declared_actions(plugin_manager, |action| action.continuous);
+    let continuous = continuous_actions(plugin_manager);
     Ok(build_capture_bindings(
         without(config, &elsewhere),
         &continuous,
@@ -273,6 +273,12 @@ fn without(mut config: HotkeyConfig, actions: &Actions) -> HotkeyConfig {
         .hotkeys
         .retain(|binding| !actions.contains(&(binding.plugin_uid.clone(), binding.action.clone())));
     config
+}
+
+fn continuous_actions(plugin_manager: &qol_sync::Mutex<crate::plugins::PluginManager>) -> Actions {
+    declared_actions(plugin_manager, |action| {
+        action.continuous && action.runs_here()
+    })
 }
 
 fn declared_actions(
