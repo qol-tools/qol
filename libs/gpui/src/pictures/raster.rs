@@ -37,7 +37,9 @@ pub fn image(
         return Some(cached);
     }
     let source = super::markup(spec, context)?.replace("currentColor", &format!("#{ink:06x}"));
-    render_markup(key, &source, width_px, height_px, false)
+    let tree = parse(&source)?;
+    let transform = centred_transform(&tree, width_px, height_px)?;
+    raster(key, &tree, width_px, height_px, transform, false)
 }
 
 pub fn tick(ink: u32, width_px: u32, height_px: u32) -> Option<Arc<RenderImage>> {
@@ -281,6 +283,26 @@ fn scale_transform(
         width_px as f32 / size.width(),
         height_px as f32 / size.height(),
     )
+}
+
+fn centred_transform(
+    tree: &resvg::usvg::Tree,
+    width_px: u32,
+    height_px: u32,
+) -> Option<resvg::tiny_skia::Transform> {
+    let scale = scale_transform(tree, width_px, height_px);
+    let mut drawn = resvg::tiny_skia::Pixmap::new(width_px, height_px)?;
+    resvg::render(tree, scale, &mut drawn.as_mut());
+    let width = width_px as usize;
+    let inked = |column: &usize| {
+        let mut pixels = drawn.pixels().iter().skip(*column).step_by(width);
+        pixels.any(|pixel| pixel.alpha() != 0)
+    };
+    let left = (0..width).find(inked)?;
+    let right = (0..width).rfind(inked)?;
+    let spare = width - 1 - right;
+    let shift = (spare as f32 - left as f32) / 2.0;
+    Some(scale.post_translate(shift.trunc(), 0.0))
 }
 
 fn raster(

@@ -70,29 +70,10 @@ pub(crate) fn markup_for(spec: &str, context: &PictureContext) -> Option<String>
         "trackpad" => trackpad(),
         "keyboard" => keyboard(),
         "switch" => switch(argument)?,
-        "numbered" => numbered(argument, context)?,
         "mark" => mark(argument),
         _ => return super::actions::markup_for(name, argument),
     };
     Some(picture)
-}
-
-fn numbered(argument: &str, context: &PictureContext) -> Option<String> {
-    let (place, spec) = argument.split_once(':')?;
-    let drawing = markup_for(spec, context)?;
-    let badge = svg::circle(82.0, 47.0, 13.0, " fill=\"#000\" stroke=\"none\"");
-    let mut out = svg::masked(svg::inside(&drawing)?, &badge);
-    out.push_str(&svg::circle(82.0, 47.0, 10.0, ""));
-    out.push_str(&svg::text(
-        82.0,
-        51.4,
-        place,
-        12.0,
-        "middle",
-        "IBM Plex Sans, sans-serif",
-        600,
-    ));
-    Some(svg::svg(&out))
 }
 
 fn mark(name: &str) -> String {
@@ -391,36 +372,19 @@ fn webcam() -> String {
 }
 
 fn headset() -> String {
-    let mut cutout = svg::rect(
-        66.0,
-        30.0,
-        13.0,
-        22.0,
-        5.0,
-        " fill=\"#000\" stroke=\"none\"",
-    );
-    cutout.push_str(&svg::rect(
-        45.0,
-        52.5,
-        9.0,
-        5.5,
-        2.75,
-        " fill=\"#000\" stroke=\"none\"",
-    ));
-    let booth = svg::rect(
+    let arm = "M72.5 41 Q66 55.2 54 55.2";
+    let gap = svg::path(arm, " stroke=\"#000\" stroke-width=\"5\"");
+    let mut out = svg::masked(&svg::cans(), &gap);
+    out.push_str(&svg::path(arm, ""));
+    out.push_str(&svg::dot(72.5, 41.0, 2.6));
+    out.push_str(&svg::rect(
         45.0,
         52.5,
         9.0,
         5.5,
         2.75,
         " fill=\"currentColor\" fill-opacity=\".35\"",
-    );
-    let mut out = svg::cans();
-    out.push_str(&svg::masked(
-        &svg::path("M68 43 Q62 54 51 55.2", ""),
-        &cutout,
     ));
-    out.push_str(&booth);
     svg::svg(&out)
 }
 

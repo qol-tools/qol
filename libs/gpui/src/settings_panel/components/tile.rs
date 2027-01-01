@@ -12,7 +12,7 @@ use gpui::{
 };
 use qol_theme::TextStyle;
 
-use qol_config::contract::{is_picture_spec, numbered_picture};
+use qol_config::contract::is_picture_spec;
 
 use crate::kit::kit;
 use crate::kit::Kit;
@@ -100,11 +100,7 @@ pub fn tile_arts(names: &[&str], pictures: &[Option<&str>]) -> Vec<TileArt> {
     (0..names.len())
         .map(|index| {
             if let Some(picture) = picture_at(index) {
-                let place = (0..=index)
-                    .filter(|earlier| picture_at(*earlier) == Some(picture))
-                    .count();
-                let numbered = numbered_picture(place, picture);
-                return TileArt::Picture(numbered.unwrap_or_else(|| picture.to_string()));
+                return TileArt::Picture(picture.to_string());
             }
             let spec = format!(
                 "{LETTERS}{}",
@@ -613,16 +609,11 @@ mod tests {
     }
 
     #[test]
-    fn a_repeated_picture_is_numbered_so_no_two_tiles_look_the_same() {
+    fn things_of_one_kind_show_the_same_picture() {
         let names = ["Desk", "Hall", "Lamp", "Porch"];
         let light = Some("light:one");
         let arts = tile_arts(&names, &[light, Some("gear"), light, light]);
-        let expected = [
-            "light:one",
-            "gear",
-            "numbered:2:light:one",
-            "numbered:3:light:one",
-        ];
+        let expected = ["light:one", "gear", "light:one", "light:one"];
         assert_eq!(
             arts,
             expected.map(|spec| TileArt::Picture(spec.to_string()))

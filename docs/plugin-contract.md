@@ -375,13 +375,12 @@ Per-kind rules (validated, not ignored):
   whitespace), `preset` (two integers 0..=100 joined by a comma), `format` (1 to
   5 chars, no whitespace), `terminal-session` (1 to 24 chars), `local-engine`
   (1 to 12 chars), `switch` (`toggle`/`on`/`off`), `mark` (the name of a
-  `qol_theme::Mark`), `numbered` (2..=99, a colon and another spec, as in
-  `numbered:2:light:one`); every other name takes no argument.
+  `qol_theme::Mark`); every other name takes no argument.
   `qol_config::contract::PICTURE_FAMILIES` lists the families that take one of a
   fixed set of arguments, such as `light:brighter`. A looked-up option object
   may carry `"picture": "<spec>"` next to `value`, `label` and `accent`; without
-  one the panel draws the field's `lookup_picture`. Tiles on one card that would
-  look the same are numbered by the panel, so a plugin never sends `numbered`.
+  one the panel draws the field's `lookup_picture`. Two things of one
+  kind show the same picture, and the name under it tells them apart.
   Only a choice with no picture at all, from a plugin outside qol, gets letters.
 
 #### Pages

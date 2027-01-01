@@ -161,8 +161,6 @@ pub const PICTURE_FAMILIES: &[(&str, &[&str])] = &[
     ),
 ];
 
-const TILE_PICTURES: [&str; 3] = ["letters", "swatch", "aa"];
-const NUMBERED_MAX: u32 = 99;
 const MARK_NAME_MAX: usize = 32;
 
 const SWATCH_ARGUMENTS: [&str; 6] = ["amber", "green", "cyan", "magenta", "blue", "violet"];
@@ -176,7 +174,6 @@ pub fn is_picture_spec(spec: &str) -> bool {
         return argument.is_some_and(|value| choices.contains(&value));
     }
     match name {
-        "numbered" => argument.is_some_and(is_numbered),
         "mark" => argument.is_some_and(is_mark_name),
         name if !PICTURE_NAMES.contains(&name) => false,
         "icon-corner" => argument.is_some_and(|value| matches!(value, "left" | "right")),
@@ -193,22 +190,6 @@ pub fn is_picture_spec(spec: &str) -> bool {
         "switch" => argument.is_some_and(|value| matches!(value, "toggle" | "on" | "off")),
         _ => argument.is_none(),
     }
-}
-
-pub fn numbered_picture(place: usize, spec: &str) -> Option<String> {
-    let numbered = format!("numbered:{place}:{spec}");
-    is_picture_spec(&numbered).then_some(numbered)
-}
-
-fn is_numbered(argument: &str) -> bool {
-    let Some((place, spec)) = argument.split_once(':') else {
-        return false;
-    };
-    let name = spec.split(':').next().unwrap_or_default();
-    bounded_integer(place, 2, NUMBERED_MAX)
-        && name != "numbered"
-        && !TILE_PICTURES.contains(&name)
-        && is_picture_spec(spec)
 }
 
 fn is_mark_name(value: &str) -> bool {
@@ -297,25 +278,6 @@ mod tests {
                 let spec = format!("{family}:{choice}");
                 assert!(is_picture_spec(&spec), "{spec}");
             }
-        }
-    }
-
-    #[test]
-    fn a_repeated_picture_takes_a_number_and_a_tile_picture_does_not() {
-        assert_eq!(
-            numbered_picture(2, "light:one").as_deref(),
-            Some("numbered:2:light:one")
-        );
-        for (place, spec) in [
-            (1, "mouse"),
-            (100, "mouse"),
-            (2, "letters:AT"),
-            (2, "swatch:amber"),
-            (2, "aa:22"),
-            (2, "numbered:3:mouse"),
-            (2, "nothing-drawn"),
-        ] {
-            assert_eq!(numbered_picture(place, spec), None, "{place} {spec}");
         }
     }
 

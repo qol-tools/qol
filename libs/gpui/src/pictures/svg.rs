@@ -522,11 +522,6 @@ pub(crate) fn masked(inner: &str, cutout: &str) -> String {
     )
 }
 
-pub(crate) fn inside(drawing: &str) -> Option<&str> {
-    let (_, rest) = drawing.split_once('>')?;
-    rest.strip_suffix("</svg>")
-}
-
 pub(crate) fn solid_mark(markup: &str) -> String {
     let id = format!("cut-{}", next_mask_id());
     let placed = markup

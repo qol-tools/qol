@@ -230,6 +230,33 @@ fn every_picture_name_fits_whole_in_both_tones() {
 }
 
 #[test]
+fn every_picture_sits_in_the_middle_above_its_name() {
+    let context = context();
+    for spec in sample_specs() {
+        for (width, height) in [(112, 70), (104, 65), (88, 55), (224, 140)] {
+            let rendered = image(&spec, SLATE.ink, width, height, &context)
+                .unwrap_or_else(|| panic!("image {spec}"));
+            let bytes = rendered
+                .as_bytes(0)
+                .unwrap_or_else(|| panic!("frame {spec}"));
+            let inked = bytes
+                .chunks(4)
+                .enumerate()
+                .filter(|(_, pixel)| pixel[3] != 0)
+                .map(|(index, _)| index as i64 % i64::from(width));
+            let (left, right) = inked.fold((i64::from(width), 0), |(left, right), column| {
+                (left.min(column), right.max(column))
+            });
+            let spare_right = i64::from(width) - 1 - right;
+            assert!(
+                (left - spare_right).abs() <= 1,
+                "{spec} at {width}: {left} px left, {spare_right} px right"
+            );
+        }
+    }
+}
+
+#[test]
 fn no_two_pictures_draw_the_same() {
     let context = context();
     let mut drawn = std::collections::HashMap::new();
@@ -419,14 +446,7 @@ fn sample_specs() -> Vec<String> {
     let marks = qol_theme::Mark::ALL
         .iter()
         .map(|mark| format!("mark:{}", mark.name()));
-    let numbered = [
-        "numbered:2:mouse",
-        "numbered:3:mouse",
-        "numbered:99:light:one",
-    ]
-    .into_iter()
-    .map(str::to_owned);
-    names.chain(families).chain(marks).chain(numbered).collect()
+    names.chain(families).chain(marks).collect()
 }
 
 fn sample_spec(name: &str) -> String {
