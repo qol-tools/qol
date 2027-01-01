@@ -204,6 +204,8 @@ hidden = true
 [field.cursor_dots]
 type = "object_map"
 label = "Cursor dots"
+item_label = "dot"
+card_description = "One entry per mouse."
 section = "mouse_cursors"
 key_label = "Mouse"
 entry_fields = { color = "string", size = "number" }
