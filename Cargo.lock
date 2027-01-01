@@ -6493,7 +6493,7 @@ dependencies = [
 
 [[package]]
 name = "qol-bluetooth"
-version = "0.105.0"
+version = "0.106.0"
 dependencies = [
  "anyhow",
  "bluer",
@@ -7043,7 +7043,7 @@ dependencies = [
 
 [[package]]
 name = "qol-input"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -7151,7 +7151,7 @@ dependencies = [
 
 [[package]]
 name = "qol-lights"
-version = "1.104.0"
+version = "1.105.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -7851,7 +7851,7 @@ dependencies = [
 
 [[package]]
 name = "qol-tray"
-version = "3.180.0"
+version = "3.181.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -7947,7 +7947,7 @@ dependencies = [
 
 [[package]]
 name = "qol-update-manager"
-version = "0.51.0"
+version = "0.51.1"
 dependencies = [
  "anyhow",
  "chrono",
