@@ -64,7 +64,7 @@ impl ExplorerView {
         let spawned = thread::Builder::new()
             .name(COPY_THREAD.into())
             .spawn(move || {
-                if let Some(message) = turn.write(|| put(held, &paths)) {
+                if let Some(message) = turn.write_slowly(|| put(held, &paths)) {
                     if let Err(unsent) = outbox.send(message) {
                         log::info!("[{PLUGIN_ID}] window gone before: {}", unsent.0.line());
                     }
