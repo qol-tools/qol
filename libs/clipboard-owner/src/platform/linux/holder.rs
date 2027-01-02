@@ -190,7 +190,7 @@ fn serve(conn: &RustConnection, selection: &mut X11Selection) -> Result<()> {
     }
 }
 
-fn wait_readable(conn: &RustConnection, deadline: Option<Instant>) -> Result<()> {
+pub(super) fn wait_readable(conn: &RustConnection, deadline: Option<Instant>) -> Result<()> {
     let timeout = deadline.map_or(-1, |deadline| {
         let left = deadline.saturating_duration_since(Instant::now());
         i32::try_from(left.as_millis())

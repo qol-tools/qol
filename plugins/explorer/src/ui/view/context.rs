@@ -61,7 +61,6 @@ impl ExplorerView {
         }
         self.renaming = None;
         self.menu = Some(Menu::item(
-            self.browser.holds(),
             self.browser.operands().len() == 1,
             self.browser.cursor_file().is_some(),
             self.browser.stepping(),

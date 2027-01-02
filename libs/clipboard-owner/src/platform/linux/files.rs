@@ -5,6 +5,10 @@ use std::sync::Arc;
 
 use crate::Taking;
 
+pub(super) const URI_LIST: &str = "text/uri-list";
+pub(super) const MARKED_FILES: &str = "x-special/gnome-copied-files";
+pub(super) const CUT_MARK: &str = "application/x-kde-cutselection";
+pub(super) const CUT_MARK_SET: &[u8] = b"1";
 const BETWEEN: u8 = 0;
 
 pub(super) fn payload(paths: &[PathBuf]) -> Vec<u8> {

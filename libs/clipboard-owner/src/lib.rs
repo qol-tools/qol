@@ -5,11 +5,20 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
+use qol_sync::Mutex;
+
+static CUT_TAKEN_AS_COPY: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Taking {
     Copy,
     Cut,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Files {
+    pub paths: Vec<PathBuf>,
+    pub taking: Taking,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,7 +36,20 @@ pub fn put_png(app: &str, png: &[u8]) -> Result<()> {
 }
 
 pub fn put_files(app: &str, paths: &[PathBuf], taking: Taking) -> Result<Taking> {
-    platform::put_files(app, paths, taking)
+    let taken = platform::put_files(app, paths, taking)?;
+    let cut_lost = taking == Taking::Cut && taken == Taking::Copy;
+    *CUT_TAKEN_AS_COPY.lock() = if cut_lost { paths.to_vec() } else { Vec::new() };
+    Ok(taken)
+}
+
+pub fn files() -> Result<Option<Files>> {
+    let Some(mut files) = platform::files()? else {
+        return Ok(None);
+    };
+    if files.paths == *CUT_TAKEN_AS_COPY.lock() {
+        files.taking = Taking::Cut;
+    }
+    Ok(Some(files))
 }
 
 pub fn run_holder() -> Option<ExitCode> {

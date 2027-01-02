@@ -19,10 +19,7 @@ pub(super) fn paste_hint(folder: &str) -> String {
 }
 
 pub(super) fn nothing_held() -> Message {
-    Message::warn(
-        "Nothing to paste",
-        "Explorer pastes files you copied in Explorer.",
-    )
+    Message::warn("Nothing to paste", "Copy or cut some files first.")
 }
 
 pub(super) fn already_in(into: &Path, here: &Path) -> Message {

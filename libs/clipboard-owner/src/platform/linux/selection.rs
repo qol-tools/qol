@@ -11,11 +11,10 @@ use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::files::FileForms;
+use super::files::{FileForms, CUT_MARK, CUT_MARK_SET, MARKED_FILES, URI_LIST};
 use crate::serving::{self, Action, Form, Names, Request, Serving};
 use crate::Taking;
 
-const CUT_MARK: &[u8] = b"1";
 const MAX_CHUNK: usize = 256 * 1024;
 const REQUEST_HEADER_ROOM: usize = 64;
 
@@ -75,9 +74,9 @@ impl X11Selection {
             text_plain: intern("text/plain")?,
             text: intern("TEXT")?,
             png: intern("image/png")?,
-            uri_list: intern("text/uri-list")?,
-            marked_files: intern("x-special/gnome-copied-files")?,
-            cut_mark: intern("application/x-kde-cutselection")?,
+            uri_list: intern(URI_LIST)?,
+            marked_files: intern(MARKED_FILES)?,
+            cut_mark: intern(CUT_MARK)?,
             serving: Serving::new(names, chunk),
         })
     }
@@ -120,7 +119,7 @@ impl X11Selection {
             same(self.marked_files, files.marked),
         ];
         if taking == Taking::Cut {
-            forms.push(same(self.cut_mark, CUT_MARK.into()));
+            forms.push(same(self.cut_mark, CUT_MARK_SET.into()));
         }
         forms.extend(self.text_forms(files.plain));
         forms

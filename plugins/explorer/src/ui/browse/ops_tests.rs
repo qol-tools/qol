@@ -179,23 +179,54 @@ fn pasting_with_nothing_held_says_so() {
 }
 
 #[test]
-fn the_menu_reads_what_is_held_and_how_many_rows_it_acts_on() {
+fn the_menu_reads_how_many_rows_it_acts_on() {
     let (temp, _dest) = two_folders();
     let first = write(temp.path(), "a.txt", "a");
     let second = write(temp.path(), "b.txt", "b");
     let mut browser = opened(temp.path());
     point_at(&mut browser, &first);
-    assert!(!browser.holds());
     assert_eq!(browser.operands().len(), 1);
 
     browser.add_pick(browser.row_of(&first).unwrap());
     browser.add_pick(browser.row_of(&second).unwrap());
     assert_eq!(browser.operands().len(), 2);
+}
 
+#[test]
+fn a_paste_takes_what_the_clipboard_offers_over_what_the_window_held() {
+    let (temp, dest) = two_folders();
+    let own = write(temp.path(), "a.txt", "a");
+    let other = write(temp.path(), "b.txt", "b");
+    let mut browser = opened(temp.path());
+    point_at(&mut browser, &own);
     assert!(browser.hold(Held::Copied));
-    assert!(browser.holds());
-    assert!(browser.dismiss());
-    assert!(!browser.holds());
+    visit(&mut browser, &dest);
+
+    browser.take_up(Some((Held::Cut, vec![other.clone()])));
+    let moved = browser.paste().unwrap();
+    assert_eq!((moved.verb, moved.sources), (Verb::Move, vec![other]));
+
+    browser.take_up(None);
+    assert!(browser.paste().is_none());
+    assert_eq!(browser.posted(), [ops_text::nothing_held()]);
+}
+
+#[test]
+fn escape_cancels_a_cut_the_clipboard_still_offers_until_it_is_cut_again() {
+    let (temp, dest) = two_folders();
+    let file = write(temp.path(), "a.txt", "a");
+    let mut browser = opened(temp.path());
+    point_at(&mut browser, &file);
+    let offered = || Some((Held::Cut, vec![file.clone()]));
+    for cancelled in [true, false] {
+        assert!(browser.hold(Held::Cut));
+        if cancelled {
+            assert!(browser.dismiss());
+        }
+        browser.take_up(offered());
+        let transfer = browser.paste_into(dest.clone());
+        assert_eq!(transfer.is_none(), cancelled);
+    }
 }
 
 #[test]

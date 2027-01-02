@@ -7,6 +7,7 @@ description = "Puts text and images on the host clipboard without an installed c
 
 [dependencies]
 anyhow = "1"
+qol-sync.workspace = true
 workspace-hack.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -19,7 +20,7 @@ x11rb.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
-objc2-app-kit = { workspace = true, features = ["std", "NSPasteboard"] }
+objc2-app-kit = { workspace = true, features = ["std", "NSPasteboard", "NSPasteboardItem"] }
 objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSString", "NSURL"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]

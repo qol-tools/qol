@@ -5,9 +5,12 @@ use anyhow::{anyhow, Result};
 use qol_platform::native::wide::wide_nul;
 use windows_sys::Win32::Foundation::GlobalFree;
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+    SetClipboardData,
 };
-use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows_sys::Win32::System::Memory::{
+    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+};
 
 const OPEN_ATTEMPTS: u32 = 10;
 const OPEN_RETRY_DELAY: Duration = Duration::from_millis(25);
@@ -36,6 +39,29 @@ pub fn write_clipboard(entries: &[(u32, &[u8])]) -> Result<()> {
         set_clipboard_bytes(*format, bytes)?;
     }
     Ok(())
+}
+
+pub(super) fn read_clipboard<const N: usize>(formats: [u32; N]) -> Result<[Option<Vec<u8>>; N]> {
+    let _clipboard = OpenClipboardGuard::open()?;
+    Ok(formats.map(clipboard_bytes))
+}
+
+fn clipboard_bytes(format: u32) -> Option<Vec<u8>> {
+    let memory = unsafe { GetClipboardData(format) };
+    if memory.is_null() {
+        return None;
+    }
+    let source = unsafe { GlobalLock(memory) };
+    if source.is_null() {
+        return None;
+    }
+    let bytes = unsafe {
+        let size = GlobalSize(memory);
+        let bytes = std::slice::from_raw_parts(source.cast::<u8>(), size).to_vec();
+        GlobalUnlock(memory);
+        bytes
+    };
+    Some(bytes)
 }
 
 struct OpenClipboardGuard;

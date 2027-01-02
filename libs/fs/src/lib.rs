@@ -1,7 +1,7 @@
 mod file_uri;
 mod platform;
 
-pub use file_uri::file_uri;
+pub use file_uri::{file_uri, file_uri_bytes};
 pub use platform::{file_identity, rename_noreplace};
 
 use std::fs;

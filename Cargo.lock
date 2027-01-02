@@ -6641,6 +6641,7 @@ dependencies = [
  "qol-fs",
  "qol-platform",
  "qol-process",
+ "qol-sync",
  "serde_json",
  "windows-sys 0.59.0",
  "workspace-hack",

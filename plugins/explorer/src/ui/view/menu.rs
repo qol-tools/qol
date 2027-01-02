@@ -104,8 +104,8 @@ fn secondary(key: Key) -> Option<Key> {
     Some(key.secondary())
 }
 
-fn paste_line(command: Command, can_paste: bool) -> Item {
-    entry(command, "Paste", secondary(Key::letter('v')), can_paste)
+fn paste_line(command: Command) -> Item {
+    entry(command, "Paste", secondary(Key::letter('v')), true)
 }
 
 fn stepped(verb: &str, word: Option<&str>) -> String {
@@ -144,8 +144,8 @@ fn make_lines(steps: Stepping) -> [Item; 4] {
     ]
 }
 
-fn edit_lines(can_paste: bool, steps: Stepping) -> Vec<Item> {
-    let mut lines = vec![paste_line(Command::PasteHere, can_paste)];
+fn edit_lines(steps: Stepping) -> Vec<Item> {
+    let mut lines = vec![paste_line(Command::PasteHere)];
     lines.extend(make_lines(steps));
     lines.push(entry(
         Command::OpenTerminal,
@@ -156,7 +156,7 @@ fn edit_lines(can_paste: bool, steps: Stepping) -> Vec<Item> {
     lines
 }
 
-fn item_lines(can_paste: bool, single: bool, file: bool, steps: Stepping) -> Vec<Item> {
+fn item_lines(single: bool, file: bool, steps: Stepping) -> Vec<Item> {
     let mut lines = vec![
         entry(Command::OpenItem, "Open", Some(Key::ENTER), true),
         entry(
@@ -168,7 +168,7 @@ fn item_lines(can_paste: bool, single: bool, file: bool, steps: Stepping) -> Vec
         Item::Rule,
         entry(Command::Cut, "Cut", secondary(Key::letter('x')), true),
         entry(Command::Copy, "Copy", secondary(Key::letter('c')), true),
-        paste_line(Command::Paste, can_paste),
+        paste_line(Command::Paste),
         entry(
             Command::Duplicate,
             "Duplicate",
@@ -304,24 +304,17 @@ impl Menu {
         pinned_as: Option<&str>,
         shows_hidden: bool,
         order: SortOrder,
-        can_paste: bool,
         steps: Stepping,
         at: Point<Pixels>,
     ) -> Self {
-        let mut items = edit_lines(can_paste, steps);
+        let mut items = edit_lines(steps);
         items.push(Item::Rule);
         items.extend(folder_lines(folder_name, pinned_as, shows_hidden, order));
         Self::new(Owner::Folder, at, items)
     }
 
-    pub(super) fn item(
-        can_paste: bool,
-        single: bool,
-        file: bool,
-        steps: Stepping,
-        at: Point<Pixels>,
-    ) -> Self {
-        Self::new(Owner::Item, at, item_lines(can_paste, single, file, steps))
+    pub(super) fn item(single: bool, file: bool, steps: Stepping, at: Point<Pixels>) -> Self {
+        Self::new(Owner::Item, at, item_lines(single, file, steps))
     }
 
     pub(super) fn open_with(handlers: &[OpenHandler], at: Point<Pixels>) -> Self {
@@ -610,15 +603,10 @@ mod tests {
     }
 
     #[test]
-    fn an_item_menu_lists_the_file_actions_with_paste_and_rename_gated() {
-        let cases = [
-            (true, true, true),
-            (false, true, false),
-            (true, false, true),
-            (false, false, false),
-        ];
-        for (can_paste, single, file) in cases {
-            let menu = Menu::item(can_paste, single, file, undoable(), at());
+    fn an_item_menu_lists_the_file_actions_with_open_with_and_rename_gated() {
+        let cases = [(true, true), (true, false), (false, true), (false, false)];
+        for (single, file) in cases {
+            let menu = Menu::item(single, file, undoable(), at());
             assert_eq!(
                 lines(&menu),
                 vec![
@@ -626,7 +614,7 @@ mod tests {
                     (Command::ChooseApp, file),
                     (Command::Cut, true),
                     (Command::Copy, true),
-                    (Command::Paste, can_paste),
+                    (Command::Paste, true),
                     (Command::Duplicate, true),
                     (Command::CopyPath, true),
                     (Command::RenameItem, single),
@@ -638,7 +626,7 @@ mod tests {
                     (Command::Undo, true),
                     (Command::Redo, false),
                 ],
-                "{can_paste} {single} {file}"
+                "{single} {file}"
             );
             assert_eq!(menu.owner(), Owner::Item);
         }
@@ -646,9 +634,9 @@ mod tests {
 
     #[test]
     fn an_item_menu_opens_on_open_and_steps_over_what_is_unavailable() {
-        let mut menu = Menu::item(false, false, false, undoable(), at());
+        let mut menu = Menu::item(false, false, undoable(), at());
         let mut walked = vec![menu.selected_command()];
-        for _ in 0..10 {
+        for _ in 0..11 {
             menu.step(ListStep::Down);
             walked.push(menu.selected_command());
         }
@@ -658,6 +646,7 @@ mod tests {
                 Some(Command::OpenItem),
                 Some(Command::Cut),
                 Some(Command::Copy),
+                Some(Command::Paste),
                 Some(Command::Duplicate),
                 Some(Command::CopyPath),
                 Some(Command::Trash),
@@ -674,19 +663,11 @@ mod tests {
 
     #[test]
     fn a_background_menu_puts_the_edit_lines_before_the_folder_lines() {
-        let menu = Menu::background(
-            "Docs",
-            None,
-            true,
-            SortOrder::default(),
-            false,
-            undoable(),
-            at(),
-        );
+        let menu = Menu::background("Docs", None, true, SortOrder::default(), undoable(), at());
         assert_eq!(
             lines(&menu),
             vec![
-                (Command::PasteHere, false),
+                (Command::PasteHere, true),
                 (Command::NewFolder, true),
                 (Command::NewFile, true),
                 (Command::Undo, true),
@@ -702,18 +683,8 @@ mod tests {
                 (Command::Settings, true),
             ]
         );
-        assert_eq!(menu.selected_command(), Some(Command::NewFolder));
+        assert_eq!(menu.selected_command(), Some(Command::PasteHere));
         assert_eq!(menu.owner(), Owner::Folder);
-        let held = Menu::background(
-            "Docs",
-            None,
-            true,
-            SortOrder::default(),
-            true,
-            undoable(),
-            at(),
-        );
-        assert_eq!(held.selected_command(), Some(Command::PasteHere));
     }
 
     fn history_lines(menu: &Menu) -> Vec<(Command, String, bool, String)> {
@@ -768,8 +739,8 @@ mod tests {
         ];
         for (steps, (undo, undo_on), (redo, redo_on)) in cases {
             let menus = [
-                Menu::item(true, true, true, steps, at()),
-                Menu::background("Docs", None, true, SortOrder::default(), true, steps, at()),
+                Menu::item(true, true, steps, at()),
+                Menu::background("Docs", None, true, SortOrder::default(), steps, at()),
             ];
             for menu in menus {
                 assert_eq!(
@@ -786,12 +757,12 @@ mod tests {
 
     #[test]
     fn a_greyed_undo_or_redo_cannot_be_chosen_from_the_keyboard() {
-        let mut menu = Menu::item(false, false, false, Stepping::default(), at());
+        let mut menu = Menu::item(false, false, Stepping::default(), at());
         for _ in 0..14 {
             menu.step(ListStep::Down);
         }
         assert_eq!(menu.selected_command(), Some(Command::NewFile));
-        let mut menu = Menu::item(false, false, false, undoable(), at());
+        let mut menu = Menu::item(false, false, undoable(), at());
         for _ in 0..14 {
             menu.step(ListStep::Down);
         }

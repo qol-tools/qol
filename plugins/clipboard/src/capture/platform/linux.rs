@@ -1,23 +1,20 @@
 use std::collections::VecDeque;
 use std::fmt::Display;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use qol_clipboard_owner::platform::linux::{hidden_window, X11Selection};
+use qol_clipboard_owner::platform::linux::{hidden_window, X11Selection, X11Transfer};
 use qol_clipboard_owner::serving::Form;
 use qol_sync::Mutex;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xfixes::{self, ConnectionExt as _, SelectionEventMask};
-use x11rb::protocol::xproto::{self, Atom, AtomEnum, ConnectionExt as _, Property, Window};
+use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, Window};
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 
 use crate::capture::{Capture, CaptureError, Clipboard, Content, Payload, Support, MAX_CLIP_BYTES};
 
 const BACKEND: &str = "x11-xfixes";
-const CONVERT_TIMEOUT: Duration = Duration::from_secs(1);
-const POLL_STEP: Duration = Duration::from_millis(5);
-const TRANSFER_PROPERTY: &[u8] = b"QOL_CLIPBOARD_TRANSFER";
 const PNG: &str = "image/png";
 const URI_LIST: &str = "text/uri-list";
 const PASSWORD_HINT: &[u8] = b"x-kde-passwordManagerHint";
@@ -29,6 +26,7 @@ pub(crate) fn open() -> Result<Arc<dyn Clipboard>, CaptureError> {
     let window = hidden_window(&conn, screen).map_err(failed)?;
     let atoms = Atoms::intern(&conn)?;
     let selection = X11Selection::new(&conn, window).map_err(failed)?;
+    let transfer = X11Transfer::new(&conn, window, MAX_CLIP_BYTES).map_err(failed)?;
     conn.xfixes_select_selection_input(
         window,
         atoms.clipboard,
@@ -40,6 +38,7 @@ pub(crate) fn open() -> Result<Arc<dyn Clipboard>, CaptureError> {
         conn,
         window,
         atoms,
+        transfer,
         selection: Mutex::new(selection),
         pending: Mutex::new(VecDeque::new()),
     }))
@@ -82,8 +81,6 @@ fn failed(error: impl Display) -> CaptureError {
 struct Atoms {
     clipboard: Atom,
     targets: Atom,
-    incr: Atom,
-    transfer: Atom,
     password_hint: Atom,
 }
 
@@ -100,8 +97,6 @@ impl Atoms {
         Ok(Self {
             clipboard: intern(b"CLIPBOARD")?,
             targets: intern(b"TARGETS")?,
-            incr: intern(b"INCR")?,
-            transfer: intern(TRANSFER_PROPERTY)?,
             password_hint: intern(PASSWORD_HINT)?,
         })
     }
@@ -111,6 +106,7 @@ struct X11Clipboard {
     conn: RustConnection,
     window: Window,
     atoms: Atoms,
+    transfer: X11Transfer,
     selection: Mutex<X11Selection>,
     pending: Mutex<VecDeque<Event>>,
 }
@@ -188,13 +184,10 @@ impl X11Clipboard {
     }
 
     fn handle_background(&self, event: Event) -> Result<(), CaptureError> {
-        self.serve(&event).map(|_| ())
-    }
-
-    fn serve(&self, event: &Event) -> Result<bool, CaptureError> {
         self.selection
             .lock()
-            .handle(&self.conn, event, Instant::now())
+            .handle(&self.conn, &event, Instant::now())
+            .map(|_| ())
             .map_err(failed)
     }
 
@@ -233,95 +226,18 @@ impl X11Clipboard {
     }
 
     fn convert(&self, target: Atom, time: u32) -> Result<Option<Vec<u8>>, CaptureError> {
-        self.conn
-            .convert_selection(
-                self.window,
-                self.atoms.clipboard,
-                target,
-                self.atoms.transfer,
-                time,
-            )
-            .map_err(failed)?;
-        self.conn.flush().map_err(failed)?;
-        let window = self.window;
-        let clipboard = self.atoms.clipboard;
-        let notify = self.wait_for(Instant::now() + CONVERT_TIMEOUT, |event| {
-            matches!(event, Event::SelectionNotify(notify)
-                if notify.requestor == window
-                    && notify.selection == clipboard
-                    && notify.target == target)
-        })?;
-        let Some(Event::SelectionNotify(notify)) = notify else {
-            return Ok(None);
-        };
-        if notify.property == x11rb::NONE {
-            return Ok(None);
-        }
-        let reply = self.take_transfer()?;
-        if reply.type_ == self.atoms.incr {
-            return self.read_incremental();
-        }
-        Ok(Some(reply.value))
-    }
-
-    fn read_incremental(&self) -> Result<Option<Vec<u8>>, CaptureError> {
-        let window = self.window;
-        let transfer = self.atoms.transfer;
-        let mut data = Vec::new();
-        loop {
-            let chunk = self.wait_for(Instant::now() + CONVERT_TIMEOUT, |event| {
-                matches!(event, Event::PropertyNotify(change)
-                    if change.window == window
-                        && change.atom == transfer
-                        && change.state == Property::NEW_VALUE)
-            })?;
-            if chunk.is_none() {
-                return Ok(None);
-            }
-            let value = self.take_transfer()?.value;
-            if value.is_empty() {
-                return Ok(Some(data));
-            }
-            data.extend_from_slice(&value);
-            if data.len() > MAX_CLIP_BYTES {
-                log::debug!("clipboard transfer exceeds {MAX_CLIP_BYTES} bytes; skipped");
-                return Ok(None);
-            }
-        }
-    }
-
-    fn take_transfer(&self) -> Result<xproto::GetPropertyReply, CaptureError> {
-        self.conn
-            .get_property(
-                true,
-                self.window,
-                self.atoms.transfer,
-                AtomEnum::ANY,
-                0,
-                (MAX_CLIP_BYTES / 4) as u32,
-            )
-            .map_err(failed)?
-            .reply()
-            .map_err(failed)
-    }
-
-    fn wait_for(
-        &self,
-        deadline: Instant,
-        wanted: impl Fn(&Event) -> bool,
-    ) -> Result<Option<Event>, CaptureError> {
-        loop {
-            match self.conn.poll_for_event().map_err(failed)? {
-                Some(event) if wanted(&event) => return Ok(Some(event)),
-                Some(event) => {
-                    if !self.serve(&event)? {
-                        self.pending.lock().push_back(event);
-                    }
+        self.transfer
+            .read(&self.conn, target, time, |event| {
+                let served = self
+                    .selection
+                    .lock()
+                    .handle(&self.conn, &event, Instant::now())?;
+                if !served {
+                    self.pending.lock().push_back(event);
                 }
-                None if Instant::now() >= deadline => return Ok(None),
-                None => std::thread::sleep(POLL_STEP),
-            }
-        }
+                Ok(())
+            })
+            .map_err(failed)
     }
 
     fn target_names(&self, atoms: &[Atom]) -> Result<Vec<(Atom, String)>, CaptureError> {
