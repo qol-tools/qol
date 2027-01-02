@@ -200,6 +200,19 @@ pub(super) fn reconcile(stack: &mut Vec<Place>, pages: &Pages) -> bool {
     trimmed
 }
 
+pub(super) fn land(stack: &mut Vec<Place>, pages: &Pages) -> bool {
+    let Some(target) = pages.landing.last() else {
+        return false;
+    };
+    if stack.iter().any(|place| &place.page == target) {
+        return false;
+    }
+    stack.truncate(1);
+    let way = pages.landing.iter().filter(|id| pages.page(id).is_some());
+    stack.extend(way.map(Place::new));
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +394,23 @@ mod tests {
         assert_eq!(names(&places), ["main"]);
         assert!(matches!(go(&mut places, &Go::Back, None), Moved::Stayed));
         assert_eq!(names(&places), ["main"]);
+    }
+
+    #[test]
+    fn landing_opens_the_way_to_the_page_once() {
+        let mut pages = Pages::new("main").landing(["waiting", "code"]);
+        for id in ["main", "waiting", "code", "app"] {
+            pages.insert(id, Page::new(id));
+        }
+        for before in [&["main"][..], &["main", "app"]] {
+            let mut places = stack(before);
+            assert!(land(&mut places, &pages));
+            assert_eq!(names(&places), ["main", "waiting", "code"]);
+            assert!(!land(&mut places, &pages));
+        }
+        let mut quiet = stack(&["main", "app"]);
+        assert!(!land(&mut quiet, &pages.landing([""; 0])));
+        assert_eq!(names(&quiet), ["main", "app"]);
     }
 
     #[test]

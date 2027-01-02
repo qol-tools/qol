@@ -9,6 +9,8 @@ mod x11;
 use std::env;
 use std::path::PathBuf;
 
+use qol_runtime::protocol::Told;
+
 use crate::action::WindowAction;
 use crate::config::WindowActionsConfig;
 use crate::restore;
@@ -25,9 +27,9 @@ pub(crate) fn execute_action(
     action: WindowAction,
     store: &FileMinimizedStateStore,
     config: &WindowActionsConfig,
-) -> Result<(), String> {
+) -> Result<Told, String> {
     let system = X11WindowSystem;
-    match action {
+    let acted = match action {
         WindowAction::SnapLeft => {
             run_cinnamon_eval(&scripts::snap_left_script(config.snap_fraction)).map(|_| ())
         }
@@ -39,7 +41,7 @@ pub(crate) fn execute_action(
         }
         WindowAction::Maximize => run_cinnamon_eval(&scripts::maximize_script()).map(|_| ()),
         WindowAction::Minimize => restore::minimize_window(&system, store),
-        WindowAction::Restore => restore::restore_window(&system, store),
+        WindowAction::Restore => return restore::restore_window(&system, store),
         WindowAction::Center => run_cinnamon_eval(&scripts::center_script(config)).map(|_| ()),
         WindowAction::MoveMonitorLeft => monitor_move::move_monitor(
             &scripts::move_monitor_left_script(),
@@ -50,7 +52,8 @@ pub(crate) fn execute_action(
             config.reveal_taskbar_after_move,
         ),
         WindowAction::Glide(_) | WindowAction::PrintWorkAreas => Err(action.unknown_message()),
-    }
+    };
+    acted.map(|()| Told::done())
 }
 
 pub(crate) fn state_file_path() -> PathBuf {

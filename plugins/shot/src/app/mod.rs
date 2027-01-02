@@ -411,7 +411,7 @@ async fn complete_screenshot(
     }
     crate::capture::flow::file_saved();
     if let Some(completion) = completion {
-        announce_saved_feedback(&completion);
+        completion.saved(presented);
         if !presented {
             completion.finish(crate::capture::completion::PreviewExit::Unavailable);
         }
@@ -420,10 +420,6 @@ async fn complete_screenshot(
         "SHOT_SCREENSHOT_READY",
         "result=saved preview_dispatched={presented}"
     );
-}
-
-fn announce_saved_feedback(completion: &crate::capture::completion::PreviewCompletion) {
-    completion.announce_saved();
 }
 
 fn show_failure(

@@ -2,6 +2,7 @@ mod doctor;
 
 use std::path::PathBuf;
 
+use qol_runtime::protocol::Told;
 use qol_windowing::{WindowId, WindowOps, WindowRect};
 
 use crate::action::WindowAction;
@@ -47,11 +48,11 @@ pub(crate) fn execute_action(
     action: WindowAction,
     store: &FileMinimizedStateStore,
     _config: &WindowActionsConfig,
-) -> Result<(), String> {
+) -> Result<Told, String> {
     let system = UnsupportedWindowSystem;
-    match action {
+    let acted = match action {
         WindowAction::Minimize => restore::minimize_window(&system, store),
-        WindowAction::Restore => restore::restore_window(&system, store),
+        WindowAction::Restore => return restore::restore_window(&system, store),
         WindowAction::SnapLeft
         | WindowAction::SnapRight
         | WindowAction::SnapBottom
@@ -60,7 +61,8 @@ pub(crate) fn execute_action(
         | WindowAction::MoveMonitorLeft
         | WindowAction::MoveMonitorRight => Err(unsupported(action.id())),
         WindowAction::Glide(_) | WindowAction::PrintWorkAreas => Err(action.unknown_message()),
-    }
+    };
+    acted.map(|()| Told::done())
 }
 
 pub(crate) fn state_file_path() -> PathBuf {

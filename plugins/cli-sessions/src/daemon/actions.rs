@@ -17,7 +17,7 @@ pub const CONFIG: DaemonConfig = DaemonConfig {
 #[derive(Debug)]
 pub enum Command {
     Open,
-    NextAttention,
+    NextAttention(Answer),
     Focus(SessionId),
     Reopen(String),
     Snapshot(Answer),
@@ -55,7 +55,7 @@ fn parse_command(cmd: &str) -> ReadResult<Command> {
     match cmd {
         "ping" => ReadResult::Handled,
         "open" => ReadResult::Command(Command::Open),
-        "next" => ReadResult::Command(Command::NextAttention),
+        "next" => ReadResult::ask(Command::NextAttention),
         "snapshot" => ReadResult::ask(Command::Snapshot),
         "kill" => ReadResult::Command(Command::Kill),
         SWITCHBOARD_ACTION => {
@@ -144,7 +144,7 @@ mod tests {
         };
         assert!(matches!(
             parse_request(&request),
-            ReadResult::Command(Command::NextAttention)
+            ReadResult::Asked(Command::NextAttention(_), _)
         ));
     }
 

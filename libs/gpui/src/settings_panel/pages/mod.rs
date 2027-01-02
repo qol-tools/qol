@@ -82,6 +82,7 @@ pub(super) struct PagesView {
     pages: Option<Pages>,
     failure: Option<String>,
     stack: Vec<Place>,
+    landing: Vec<String>,
     closing: Option<(Place, usize)>,
     transition: deck::Transition,
     body_bounds: deck::BodyBounds,
@@ -129,6 +130,7 @@ impl PagesView {
             pages: None,
             failure: None,
             stack: Vec::new(),
+            landing: Vec::new(),
             closing: None,
             transition: deck::Transition::default(),
             body_bounds: Default::default(),
@@ -180,6 +182,7 @@ impl PagesView {
                     view.loading = false;
                     if view.sequence == sequence {
                         view.take(result);
+                        view.land();
                     }
                     cx.notify();
                 });
@@ -249,6 +252,23 @@ impl PagesView {
         }
     }
 
+    fn land(&mut self) {
+        let Some(pages) = self.pages.as_ref() else {
+            return;
+        };
+        if pages.landing == self.landing {
+            return;
+        }
+        self.landing.clone_from(&pages.landing);
+        if !model::land(&mut self.stack, pages) {
+            return;
+        }
+        self.asking = None;
+        self.sequence = self.sequence.wrapping_add(1);
+        self.transition.push();
+        self.closing = None;
+    }
+
     fn start_polling(&mut self, cx: &mut Context<Self>) {
         if self.poller.is_some() || !self.dismisser.is_visible() {
             return;
@@ -262,6 +282,7 @@ impl PagesView {
                     let shown = this.update(&mut cx, |view, cx| {
                         if !view.dismisser.is_visible() {
                             view.poller = None;
+                            view.landing.clear();
                             return false;
                         }
                         view.load(cx);

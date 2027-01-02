@@ -2,6 +2,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use qol_headless::{Command, CommandResult, HeadlessApp};
+use qol_runtime::protocol::Told;
 
 use crate::action::WindowAction;
 use crate::glide::Direction;
@@ -150,7 +151,11 @@ fn execute_action(action: WindowAction) -> CommandResult {
     let timer = crate::diagnostics::ActionTimer::start(action.id());
     let result = crate::platform::execute_action(action, &store, &config);
     timer.finish(&result);
-    result_for(result)
+    match result {
+        Ok(Told::Nothing { text }) => CommandResult::success(format!("{text}\n")),
+        Ok(Told::Done { .. } | Told::Sent) => result_for(Ok(())),
+        Err(error) => result_for(Err(error)),
+    }
 }
 
 fn result_for(result: Result<(), String>) -> CommandResult {

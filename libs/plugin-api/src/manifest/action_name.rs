@@ -26,6 +26,7 @@ pub(super) const GLIDES: [Verb; 4] = [
 #[serde(rename_all = "kebab-case")]
 pub enum Seen {
     OnScreen,
+    IfFound,
     Hidden,
 }
 
@@ -205,13 +206,11 @@ impl Verb {
         match self {
             Self::Arrange
             | Self::Center
-            | Self::Focus
             | Self::GlideDown
             | Self::GlideLeft
             | Self::GlideRight
             | Self::GlideUp
             | Self::Grow
-            | Self::JumpTo
             | Self::List
             | Self::Lock
             | Self::Maximize
@@ -220,14 +219,13 @@ impl Verb {
             | Self::MoveToRightDisplay
             | Self::Open
             | Self::Preview
-            | Self::Reopen
-            | Self::Restore
             | Self::Show
             | Self::SnapBottom
             | Self::SnapLeft
             | Self::SnapRight
             | Self::SwitchTo
             | Self::View => Seen::OnScreen,
+            Self::Focus | Self::JumpTo | Self::Reopen | Self::Restore => Seen::IfFound,
             Self::Add
             | Self::Apply
             | Self::Brighten

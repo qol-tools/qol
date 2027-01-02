@@ -103,6 +103,7 @@ fn the_verb_answers_whether_its_result_shows_until_the_action_says_why_not() {
     let shown = "result = { seen = \"on-screen\", why = \"a picture opens\" }";
     let cases = [
         ("open", "", Seen::OnScreen, "Opened lamp"),
+        ("restore", "", Seen::IfFound, "Restored lamp"),
         ("reload", "", Seen::Hidden, "Reloaded lamp"),
         ("brighten", "", Seen::Hidden, "Lamp brighter"),
         ("switch-to", hidden, Seen::Hidden, "Switched to lamp"),

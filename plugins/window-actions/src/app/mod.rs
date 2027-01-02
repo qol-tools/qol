@@ -1,6 +1,7 @@
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 
+use qol_plugin_daemon::answer::Answer;
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
 use qol_plugin_daemon::notification::send_failure;
 use qol_runtime::could_not;
@@ -22,9 +23,9 @@ const CONFIG: DaemonConfig = DaemonConfig {
 const GLIDE_MAINTENANCE_POLL: Duration = Duration::from_millis(50);
 #[cfg(debug_assertions)]
 const FOCUS_TRACE_SCHEMA: u8 = 1;
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 enum Command {
-    Execute(WindowAction),
+    Execute(WindowAction, Answer),
     Glide {
         direction: Direction,
         phase: Phase,
@@ -82,15 +83,15 @@ impl Runtime {
 
     fn handle(&mut self, command: Command) -> bool {
         match command {
-            Command::Execute(action) => {
+            Command::Execute(action, answer) => {
                 let config = load_config();
                 let timer = ActionTimer::start(action.id());
                 let result = crate::platform::execute_action(action, &self.store, &config);
                 timer.finish(&result);
-                if let Err(error) = result {
+                answer.end(result.map_err(|error| {
                     let raw = format!("{} failed: {error}", action.id());
-                    send_failure(&could_not("change the window").logged(raw));
-                }
+                    could_not("change the window").logged(raw)
+                }));
                 true
             }
             Command::Glide {
@@ -205,7 +206,7 @@ fn parse_request(request: &DaemonRequest) -> ReadResult<Command> {
             Err(error) => ReadResult::Error(error),
         },
         Some(WindowAction::PrintWorkAreas) | None => ReadResult::Fallback,
-        Some(action) => ReadResult::Command(Command::Execute(action)),
+        Some(action) => ReadResult::ask(|answer| Command::Execute(action, answer)),
     }
 }
 
@@ -293,7 +294,7 @@ mod tests {
                 .expect("a run action has runtime args")[0];
             let parsed = parse_request(&request(token, serde_json::Value::Null));
             assert!(
-                matches!(parsed, ReadResult::Command(Command::Execute(_))),
+                matches!(parsed, ReadResult::Asked(Command::Execute(..), _)),
                 "{}",
                 action.id
             );
@@ -357,7 +358,7 @@ mod tests {
     fn routes_regular_actions_and_falls_back_for_unknown_actions() {
         assert!(matches!(
             parse_request(&request("center", serde_json::Value::Null)),
-            ReadResult::Command(Command::Execute(WindowAction::Center))
+            ReadResult::Asked(Command::Execute(WindowAction::Center, _), _)
         ));
         assert!(matches!(
             parse_request(&request("print-work-areas", serde_json::Value::Null)),

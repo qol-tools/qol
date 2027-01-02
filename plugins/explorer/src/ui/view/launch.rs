@@ -53,6 +53,7 @@ impl ExplorerView {
             return false;
         }
         clipboard::copy(cx, ClipboardItem::new_string(copied_text(&paths))).shown();
+        self.browser.let_go();
         let note = if paths.len() == 1 {
             "Copied the path".to_string()
         } else {

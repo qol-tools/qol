@@ -383,18 +383,20 @@ impl SessionsView {
         self.jump_to_session(driven[index].clone(), "cycle-implementer", cx);
     }
 
-    pub fn jump_to_next_attention(&mut self, cx: &mut Context<Self>) {
+    pub fn jump_to_next_attention(&mut self, cx: &mut Context<Self>) -> bool {
         let rows = self.rows();
         let current = self
             .last_jumped
             .as_ref()
             .and_then(|id| rows.iter().position(|row| &row.id == id));
-        if let Some(id) = crate::ui::nav::next_attention_row(&rows, current)
+        let Some(id) = crate::ui::nav::next_attention_row(&rows, current)
             .and_then(|index| rows.get(index))
             .map(|row| row.id.clone())
-        {
-            self.jump_to_session(id, "next-attention", cx);
-        }
+        else {
+            return false;
+        };
+        self.jump_to_session(id, "next-attention", cx);
+        true
     }
 }
 

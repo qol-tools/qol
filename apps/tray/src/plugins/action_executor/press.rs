@@ -156,7 +156,7 @@ struct Card {
 fn card(told: Told, result: Option<ActionResult>, first: bool) -> Option<Card> {
     let on_screen = result
         .as_ref()
-        .is_some_and(|result| result.seen == Seen::OnScreen);
+        .is_some_and(|result| result.seen != Seen::Hidden);
     match told {
         Told::Nothing { text } => Some(Card {
             title: text,
@@ -334,6 +334,13 @@ mod tests {
             (Told::done(), hidden(), true, shown("Cleared copies")),
             (Told::done(), hidden(), false, None),
             (Told::done(), on_screen(), true, None),
+            (Told::done(), clear(Seen::IfFound), true, None),
+            (
+                Told::nothing("No copies"),
+                clear(Seen::IfFound),
+                true,
+                shown("No copies"),
+            ),
             (Told::done(), None, true, None),
             (
                 Told::says("Cleared 12"),

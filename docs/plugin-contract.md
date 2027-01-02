@@ -140,7 +140,10 @@ Sections:
   glide, and `check_action_names` and `qac lint` refuse a mismatch. The verb also says
   whether the result shows by itself (`Verb::seen`, same file): a window that opens
   or moves does, a copy or a device setting does not, and then qol shows a card
-  once the command has worked. `result = { seen = "hidden" | "on-screen", why =
+  once the command has worked. A verb that acts on something that may not be there
+  (`restore`, `jump-to`) is `if-found`: what it found shows by itself, and the
+  command answers `Told::nothing` when it found nothing, which always shows a
+  card. `result = { seen = "hidden" | "on-screen" | "if-found", why =
   "<reason>" }` corrects the verb for one action, and is refused when it repeats
   the verb or gives no reason. `switch = { on = "<action-id>", off = "<action-id>" }` marks
   the action whose two sides are other `run` actions; the hotkey

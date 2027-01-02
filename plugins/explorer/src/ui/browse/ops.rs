@@ -242,6 +242,10 @@ impl Browser {
         self.ops.holding.is_some()
     }
 
+    pub fn let_go(&mut self) {
+        self.ops.holding = None;
+    }
+
     pub fn is_cut(&self, entry: &Entry) -> bool {
         self.ops
             .holding
@@ -260,7 +264,10 @@ impl Browser {
     }
 
     fn paste_into(&mut self, into: PathBuf) -> Option<Transfer> {
-        let holding = self.ops.holding.as_ref()?;
+        let Some(holding) = self.ops.holding.as_ref() else {
+            self.post(ops_text::nothing_held());
+            return None;
+        };
         let verb = match holding.held {
             Held::Copied => Verb::Copy,
             Held::Cut => Verb::Move,
@@ -600,14 +607,8 @@ impl Browser {
                 return note;
             }
         }
-        let holding = self.ops.holding.as_ref()?;
         let into = self.paste_target();
-        let target = (into.as_path() != self.folder()).then(|| ops_text::name_of(&into));
-        Some(ops_text::held_note(
-            holding.held,
-            holding.paths.len(),
-            target.as_deref(),
-        ))
+        (into.as_path() != self.folder()).then(|| ops_text::paste_hint(&ops_text::name_of(&into)))
     }
 
     pub(super) fn drain_ops(&mut self) -> bool {
