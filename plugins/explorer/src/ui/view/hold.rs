@@ -1,9 +1,8 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use qol_clipboard_owner::Taking;
-use qol_sync::Mutex;
+use qol_gpui::clipboard;
 
 use super::ExplorerView;
 use crate::relay::Message;
@@ -12,31 +11,25 @@ use crate::PLUGIN_ID;
 
 const COPY_THREAD: &str = "qol-explorer-copy";
 
-static LATEST: AtomicU64 = AtomicU64::new(0);
-static WRITING: Mutex<()> = Mutex::new(());
-
-pub(super) fn supersede() -> u64 {
-    LATEST.fetch_add(1, Ordering::SeqCst) + 1
+fn put(held: Held, paths: &[PathBuf]) -> Message {
+    let what = label_of(paths);
+    match qol_clipboard_owner::put_files(PLUGIN_ID, paths, taking(held)) {
+        Ok(taken) => Message::info(format!("{} {what}", done(held)), elsewhere(held, taken)),
+        Err(error) => {
+            log::warn!("[{PLUGIN_ID}] the clipboard refused {what}: {error:#}");
+            Message::warn(
+                format!("Could not {} {what} for other apps", attempt(held)),
+                "Pasting inside Explorer still works.",
+            )
+        }
+    }
 }
 
-fn put(turn: u64, held: Held, paths: &[PathBuf]) -> Option<Message> {
-    let _writing = WRITING.lock();
-    if LATEST.load(Ordering::SeqCst) != turn {
-        return None;
+fn elsewhere(held: Held, taken: Taking) -> &'static str {
+    match (held, taken) {
+        (Held::Cut, Taking::Copy) => "Paste in Explorer to move. Other apps get a copy.",
+        (Held::Cut, Taking::Cut) | (Held::Copied, Taking::Copy | Taking::Cut) => "",
     }
-    let what = label_of(paths);
-    Some(
-        match qol_clipboard_owner::put_files(PLUGIN_ID, paths, taking(held)) {
-            Ok(()) => Message::info(format!("{} {what}", done(held)), ""),
-            Err(error) => {
-                log::warn!("[{PLUGIN_ID}] the clipboard refused {what}: {error:#}");
-                Message::warn(
-                    format!("Could not {} {what} for other apps", attempt(held)),
-                    "Pasting inside Explorer still works.",
-                )
-            }
-        },
-    )
 }
 
 fn taking(held: Held) -> Taking {
@@ -66,12 +59,12 @@ impl ExplorerView {
             return false;
         }
         let paths = self.browser.operands();
-        let turn = supersede();
+        let turn = clipboard::take_turn();
         let outbox = self.browser.message_sender();
         let spawned = thread::Builder::new()
             .name(COPY_THREAD.into())
             .spawn(move || {
-                if let Some(message) = put(turn, held, &paths) {
+                if let Some(message) = turn.write(|| put(held, &paths)) {
                     if let Err(unsent) = outbox.send(message) {
                         log::info!("[{PLUGIN_ID}] window gone before: {}", unsent.0.line());
                     }
@@ -84,5 +77,17 @@ impl ExplorerView {
             ));
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{elsewhere, Held, Taking};
+
+    #[test]
+    fn a_cut_says_when_other_apps_only_get_a_copy() {
+        assert!(elsewhere(Held::Cut, Taking::Copy).contains("copy"));
+        assert_eq!(elsewhere(Held::Cut, Taking::Cut), "");
+        assert_eq!(elsewhere(Held::Copied, Taking::Copy), "");
     }
 }

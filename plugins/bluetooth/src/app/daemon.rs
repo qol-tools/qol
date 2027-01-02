@@ -1,7 +1,8 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use anyhow::{bail, Result};
+use anyhow::{Error, Result};
+use qol_plugin_daemon::answer::ANSWER_WITHIN;
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
 use qol_runtime::protocol::{DaemonRequest, DaemonResponse};
 
@@ -14,6 +15,8 @@ const DAEMON_CONFIG: DaemonConfig = DaemonConfig {
     socket: SocketSource::EnvRequired,
     support_replace_existing: true,
 };
+
+const ACTION_TIMEOUT: Duration = ANSWER_WITHIN.saturating_add(Duration::from_secs(1));
 
 const HOOKS: DaemonHooks = DaemonHooks {
     open_settings_page: show_settings,
@@ -34,10 +37,7 @@ fn configured_adapter() -> String {
 }
 
 pub fn stop_search() -> Result<()> {
-    if core_daemon::send_action(&DAEMON_CONFIG, "stop_search", true) {
-        return Ok(());
-    }
-    bail!("Bluetooth daemon is not reachable")
+    settings_action("stop_search", serde_json::Value::Null).map_err(Error::msg)
 }
 
 pub fn settings_query(query: &str) -> std::result::Result<serde_json::Value, String> {
@@ -59,7 +59,7 @@ pub fn settings_query(query: &str) -> std::result::Result<serde_json::Value, Str
 }
 
 pub fn settings_action(action: &str, input: serde_json::Value) -> std::result::Result<(), String> {
-    match core_daemon::send_request(&DAEMON_CONFIG, action, input, Duration::from_secs(2)) {
+    match core_daemon::send_request(&DAEMON_CONFIG, action, input, ACTION_TIMEOUT) {
         Ok(DaemonResponse::Handled { .. }) => Ok(()),
         Ok(DaemonResponse::Error { message }) => Err(message),
         Ok(DaemonResponse::Fallback) => Err("Bluetooth daemon declined the action".into()),

@@ -6,7 +6,7 @@ use qol_runtime::protocol::{DaemonResponse, Told};
 use qol_runtime::CouldNot;
 use qol_sync::Mutex;
 
-const ANSWER_WITHIN: Duration = Duration::from_secs(8);
+pub const ANSWER_WITHIN: Duration = Duration::from_secs(8);
 const UNANSWERED: &str = "the command ended without an answer";
 
 enum Line {
@@ -67,12 +67,15 @@ impl Eq for Answer {}
 
 impl Asked {
     fn send(&self, response: DaemonResponse) {
-        let line = std::mem::replace(&mut *self.0.lock(), Line::Closed);
-        match line {
+        let mut line = self.0.lock();
+        match std::mem::replace(&mut *line, Line::Closed) {
             Line::Waiting(sender) => {
                 let _ = sender.send(response);
             }
-            Line::Late => crate::notification::send_late_answer(&response),
+            Line::Late => {
+                drop(line);
+                crate::notification::send_late_answer(&response);
+            }
             Line::Closed => {}
         }
     }

@@ -5,7 +5,7 @@ use std::process::Stdio;
 use anyhow::{bail, Context, Result};
 
 use super::files::FileForms;
-use crate::Content;
+use super::offer::Offer;
 
 const TOOL: &str = "wl-copy";
 
@@ -13,9 +13,9 @@ pub(super) fn available() -> bool {
     qol_process::locate(TOOL).is_ok()
 }
 
-pub(super) fn copy(content: Content, data: &[u8]) -> Result<()> {
+pub(super) fn copy(offer: Offer, data: &[u8]) -> Result<()> {
     let mut child = qol_process::command(TOOL)
-        .args(arguments(content))
+        .args(arguments(offer))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -24,7 +24,7 @@ pub(super) fn copy(content: Content, data: &[u8]) -> Result<()> {
     let written = child
         .stdin
         .take()
-        .map(|mut stdin| stdin.write_all(&offered(content, data)));
+        .map(|mut stdin| stdin.write_all(&offered(offer, data)));
     let status = child.wait().context("failed to wait for wl-copy")?;
     written
         .context("wl-copy has no input")?
@@ -35,17 +35,17 @@ pub(super) fn copy(content: Content, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn arguments(content: Content) -> &'static [&'static str] {
-    match content {
-        Content::Text => &[],
-        Content::Png => &["--type", "image/png"],
-        Content::Files(_) => &["--type", "text/uri-list"],
+fn arguments(offer: Offer) -> &'static [&'static str] {
+    match offer {
+        Offer::Text => &[],
+        Offer::Png => &["--type", "image/png"],
+        Offer::Files(_) => &["--type", "text/uri-list"],
     }
 }
 
-fn offered(content: Content, data: &[u8]) -> Cow<'_, [u8]> {
-    match content {
-        Content::Text | Content::Png => Cow::Borrowed(data),
-        Content::Files(taking) => Cow::Owned(FileForms::read(data, taking).uri_list.to_vec()),
+fn offered(offer: Offer, data: &[u8]) -> Cow<'_, [u8]> {
+    match offer {
+        Offer::Text | Offer::Png => Cow::Borrowed(data),
+        Offer::Files(taking) => Cow::Owned(FileForms::read(data, taking).uri_list.to_vec()),
     }
 }

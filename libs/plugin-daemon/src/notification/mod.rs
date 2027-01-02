@@ -13,6 +13,8 @@ pub use qol_runtime::Notification;
 use qol_runtime::protocol::{DaemonRequest, DaemonResponse, Told};
 use qol_runtime::{could_not, CouldNot, PlatformStateClient};
 
+const FINISHED: &str = "Finished";
+
 /// Delivers a notification through [`send`]: the tray host over the runtime
 /// state socket when one is reachable, else the platform notifier
 /// (`notify-send` on Linux, `osascript` on macOS, a toast on Windows), else
@@ -44,14 +46,9 @@ pub fn send_failure(failure: &CouldNot) {
 pub(crate) fn send_late_answer(response: &DaemonResponse) {
     match response {
         DaemonResponse::Handled {
-            told:
-                Some(Told::Done {
-                    text: Some(text),
-                    value,
-                    ..
-                }),
+            told: Some(Told::Done { text, value, .. }),
             ..
-        } => send_banner(text, "", value.as_deref()),
+        } => send_banner(text.as_deref().unwrap_or(FINISHED), "", value.as_deref()),
         DaemonResponse::Handled {
             told: Some(Told::Nothing { text }),
             ..

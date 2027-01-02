@@ -13,7 +13,7 @@ pub(crate) fn put(_app: &str, _content: Content, _data: &[u8]) -> Result<()> {
     bail!("qol takes the clipboard itself on Linux only")
 }
 
-pub(crate) fn put_files(_app: &str, paths: &[PathBuf], _taking: Taking) -> Result<()> {
+pub(crate) fn put_files(_app: &str, paths: &[PathBuf], _taking: Taking) -> Result<Taking> {
     autoreleasepool(|_| {
         let files = paths
             .iter()
@@ -28,7 +28,7 @@ pub(crate) fn put_files(_app: &str, paths: &[PathBuf], _taking: Taking) -> Resul
         if !pasteboard.writeObjects(&NSArray::from_retained_slice(&files)) {
             bail!("macOS did not take the files");
         }
-        Ok(())
+        Ok(Taking::Copy)
     })
 }
 

@@ -9,7 +9,7 @@ pub(crate) fn put(_app: &str, _content: Content, _data: &[u8]) -> Result<()> {
     bail!("qol takes the clipboard itself on Linux only")
 }
 
-pub(crate) fn put_files(_app: &str, _paths: &[PathBuf], _taking: Taking) -> Result<()> {
+pub(crate) fn put_files(_app: &str, _paths: &[PathBuf], _taking: Taking) -> Result<Taking> {
     bail!("qol cannot copy files on this system")
 }
 

@@ -52,7 +52,6 @@ impl ExplorerView {
         if paths.is_empty() {
             return false;
         }
-        super::hold::supersede();
         clipboard::copy(cx, ClipboardItem::new_string(copied_text(&paths))).shown();
         let note = if paths.len() == 1 {
             "Copied the path".to_string()

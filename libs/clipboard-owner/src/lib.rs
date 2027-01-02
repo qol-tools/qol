@@ -16,7 +16,6 @@ pub enum Taking {
 pub(crate) enum Content {
     Text,
     Png,
-    Files(Taking),
 }
 
 pub fn put_text(app: &str, text: &str) -> Result<()> {
@@ -27,7 +26,7 @@ pub fn put_png(app: &str, png: &[u8]) -> Result<()> {
     platform::put(app, Content::Png, png)
 }
 
-pub fn put_files(app: &str, paths: &[PathBuf], taking: Taking) -> Result<()> {
+pub fn put_files(app: &str, paths: &[PathBuf], taking: Taking) -> Result<Taking> {
     platform::put_files(app, paths, taking)
 }
 
