@@ -6,6 +6,7 @@ mod drag;
 mod erase;
 mod filter;
 mod grid;
+mod hold;
 mod launch;
 mod list;
 mod menu;
@@ -56,7 +57,6 @@ use super::resume::{Start, ViewState};
 use super::startup::Timing;
 use crate::config::{ConfigSaver, ExplorerConfig, Pin, ViewSize};
 use crate::listing::{ListingState, SortBy, SortOrder};
-use crate::ops::Transfer;
 use crate::places::{self, Device, Place};
 use crate::relay::{self, Delivery, QolNotifications};
 use crate::ui::trail::{self, Crumb};
@@ -92,6 +92,7 @@ pub(super) struct Renaming {
 pub struct ExplorerView {
     browser: Browser,
     delivery: Option<Delivery>,
+    copying: Option<thread::JoinHandle<()>>,
     pins: Vec<Pin>,
     places: Vec<Place>,
     menu: Option<Menu>,
@@ -166,6 +167,7 @@ impl ExplorerView {
         let mut view = Self {
             browser,
             delivery,
+            copying: None,
             pins: config.pins.clone(),
             places: Vec::new(),
             menu: None,
@@ -370,7 +372,6 @@ impl ExplorerView {
                 pinned_as,
                 shows_hidden,
                 order,
-                self.browser.holds(),
                 self.browser.stepping(),
                 at,
             )
@@ -431,16 +432,16 @@ impl ExplorerView {
                 self.open(crate::activity::Via::Menu, cx);
             }
             Command::Cut => {
-                self.browser.hold(Held::Cut);
+                self.hold(Held::Cut);
             }
             Command::Copy => {
-                self.browser.hold(Held::Copied);
+                self.hold(Held::Copied);
             }
             Command::Paste => {
-                self.paste(Browser::paste);
+                self.paste(Browser::paste, cx);
             }
             Command::PasteHere => {
-                self.paste(Browser::paste_here);
+                self.paste(Browser::paste_here, cx);
             }
             Command::RenameItem => {
                 self.browser.rename_open();
@@ -1059,9 +1060,9 @@ impl ExplorerView {
             Action::EditPath => self.browser.edit_path(),
             Action::PathField => self.path_key(keystroke, cx),
             Action::Resize(resize) => self.resize(self.stop.resized(resize)),
-            Action::Copy => self.browser.hold(Held::Copied),
-            Action::Cut => self.browser.hold(Held::Cut),
-            Action::Paste => self.paste(Browser::paste),
+            Action::Copy => self.hold(Held::Copied),
+            Action::Cut => self.hold(Held::Cut),
+            Action::Paste => self.paste(Browser::paste, cx),
             Action::Trash => self.browser.trash_picks(),
             Action::Rename => self.browser.rename_open(),
             Action::NewFolder => self.revealed(Browser::new_folder),
@@ -1078,14 +1079,6 @@ impl ExplorerView {
             Action::Props => self.browser.toggle_props(),
             Action::Nothing => false,
         }
-    }
-
-    fn paste(&mut self, into: impl FnOnce(&mut Browser) -> Option<Transfer>) -> bool {
-        let Some(transfer) = into(&mut self.browser) else {
-            return false;
-        };
-        self.browser.begin(transfer);
-        true
     }
 
     fn revealed(&mut self, change: impl FnOnce(&mut Browser) -> bool) -> bool {
@@ -1250,7 +1243,7 @@ impl ExplorerView {
             Some(row) => match click {
                 Click::Cursor => self.browser.click_to(row, scroll),
                 Click::Range => self.browser.range_to(row),
-                Click::AddPick => self.browser.add_pick(row),
+                Click::AddPick => self.browser.click_pick(row),
                 Click::Open => {
                     self.browser.place_cursor(row, scroll);
                     self.open(crate::activity::Via::Click, cx)

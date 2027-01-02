@@ -1,5 +1,5 @@
 use anyhow::Result;
-use qol_plugin_daemon::notification::send_failure;
+use qol_plugin_daemon::notification::{send_failure, send_notification};
 use qol_runtime::could_not;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -39,11 +39,17 @@ impl ShotAction {
         }
     }
 
-    pub fn done_message(self) -> &'static str {
+    fn done_message(self) -> Option<&'static str> {
         match self {
-            ShotAction::Copy => "Copied screenshot to clipboard",
-            ShotAction::CopyPath => "Copied screenshot path to clipboard",
-            ShotAction::OpenFolder => "Opened screenshot folder",
+            ShotAction::Copy => Some("Copied the screenshot"),
+            ShotAction::CopyPath => Some("Copied the screenshot path"),
+            ShotAction::OpenFolder => None,
+        }
+    }
+
+    pub fn tell_done(self, path: &Path) {
+        if let Some(done) = self.done_message() {
+            send_notification(done, &path.display().to_string());
         }
     }
 
@@ -65,6 +71,7 @@ pub fn perform_on_latest(action: ShotAction) -> Result<PathBuf> {
 pub(crate) fn perform_when_file_ready(
     surface: &'static str,
     action: ShotAction,
+    path: &Path,
     file_ready: CaptureFileReady,
     perform: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
@@ -90,8 +97,9 @@ pub(crate) fn perform_when_file_ready(
         if result.is_ok() { "ok" } else { "failed" },
         started.elapsed().as_millis()
     );
-    if let Err(error) = &result {
-        send_failure(&could_not(action.attempt()).caused_by(error));
+    match &result {
+        Ok(()) => action.tell_done(path),
+        Err(error) => send_failure(&could_not(action.attempt()).caused_by(error)),
     }
     result
 }
@@ -99,13 +107,14 @@ pub(crate) fn perform_when_file_ready(
 pub(crate) fn spawn_file_action(
     surface: &'static str,
     action: ShotAction,
+    path: PathBuf,
     file_ready: CaptureFileReady,
     perform: impl FnOnce() -> Result<()> + Send + 'static,
 ) -> std::io::Result<()> {
     let worker = std::thread::Builder::new()
         .name(format!("qol-shot-{}", action.accel()))
         .spawn(move || {
-            let _ = perform_when_file_ready(surface, action, file_ready, perform);
+            let _ = perform_when_file_ready(surface, action, &path, file_ready, perform);
         });
     if let Err(error) = worker {
         qol_runtime::probe!(
@@ -122,6 +131,7 @@ pub(crate) fn spawn_file_action(
 mod tests {
     use super::{spawn_file_action, ShotAction};
     use crate::capture::screenshot::CaptureFileReady;
+    use std::path::PathBuf;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -130,10 +140,16 @@ mod tests {
         let file_ready = CaptureFileReady::test_pending();
         let signal = file_ready.clone();
         let (performed_tx, performed_rx) = mpsc::channel();
-        spawn_file_action("test", ShotAction::Copy, file_ready, move || {
-            performed_tx.send(()).unwrap();
-            Ok(())
-        })
+        spawn_file_action(
+            "test",
+            ShotAction::OpenFolder,
+            PathBuf::from("shot.png"),
+            file_ready,
+            move || {
+                performed_tx.send(()).unwrap();
+                Ok(())
+            },
+        )
         .unwrap();
 
         assert!(performed_rx

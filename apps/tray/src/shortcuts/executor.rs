@@ -1,10 +1,12 @@
 use anyhow::{anyhow, Result};
 use std::fmt;
+use std::time::Duration;
 
 use super::device_programs::{self, DevicePrograms};
 use super::model::{AppRef, Shortcut, ShortcutAction};
 use super::platform;
 
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(12);
 const PROGRAM_CHANGED: &str = "this shortcut's program was changed outside this device; save it again in Settings to allow it here";
 
 #[derive(Debug)]
@@ -125,8 +127,8 @@ fn launch_app(app: &AppRef) -> Result<()> {
 }
 
 fn run_plugin_action(plugin_id: &str, action: &str) -> Result<()> {
-    let path = qol_conventions::api_routes::plugin_action(plugin_id, action);
-    match qol_plugin_api::host_exec::post_to_daemon(&path, "") {
+    let path = qol_conventions::api_routes::plugin_told_action(plugin_id, action);
+    match qol_plugin_api::host_exec::post_to_daemon_with_timeout(&path, "", ANSWER_TIMEOUT) {
         Ok((status, _)) if (200..300).contains(&status) => Ok(()),
         Ok((status, body)) if body.is_empty() => {
             Err(anyhow!("plugin action request failed with HTTP {}", status))

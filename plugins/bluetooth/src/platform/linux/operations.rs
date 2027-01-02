@@ -6,20 +6,22 @@ use bluer::{Adapter, Address};
 use futures::future::{pending, LocalBoxFuture};
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt, StreamExt};
+use qol_plugin_daemon::answer::Answer;
+use qol_runtime::could_not;
 
 use super::{
     apply_report, complete_device_action_within, connect_with, ensure_powered,
     finish_device_action, reconnect_with, redacted, remove_with, report_failed_reconnect,
     report_reconnect, schedule_failed, trace_remove_action, Budget, ConnectionMode,
     ConnectionSource, DaemonHooks, ReconnectConfig, ReconnectReport, ReconnectSelection,
-    RetryState, EXPLICIT_DEVICE_ACTION_TIMEOUT,
+    RetryState, EXPLICIT_DEVICE_ACTION_TIMEOUT, RECONNECT_ATTEMPT,
 };
 
 const HOLD_RECHECK: Duration = Duration::from_secs(5);
 
 pub(super) enum Completion {
     Retry(Address, u32, Result<()>),
-    Reconnect(ReconnectSelection, Result<ReconnectReport>),
+    Reconnect(ReconnectSelection, Answer, Result<ReconnectReport>),
     Remove(Address, Result<()>),
 }
 
@@ -95,6 +97,7 @@ impl DaemonOperations {
         adapter: Adapter,
         config: ReconnectConfig,
         selection: ReconnectSelection,
+        answer: Answer,
     ) {
         self.pending.push(
             async move {
@@ -103,7 +106,7 @@ impl DaemonOperations {
                     reconnect_with(&adapter, &config, selection).await
                 }
                 .await;
-                Completion::Reconnect(selection, result)
+                Completion::Reconnect(selection, answer, result)
             }
             .boxed_local(),
         );
@@ -166,12 +169,14 @@ pub(super) fn complete(
             );
             schedule_failed(retries, &[address], config, Instant::now());
         }
-        Completion::Reconnect(selection, Ok(report)) => {
+        Completion::Reconnect(selection, answer, Ok(report)) => {
             apply_report(retries, &report, config);
+            answer.end(report.ended());
             report_reconnect(&report, selection);
         }
-        Completion::Reconnect(selection, Err(error)) => {
-            report_failed_reconnect(&error, selection, "reconnect")
+        Completion::Reconnect(selection, answer, Err(error)) => {
+            answer.failed(&could_not(RECONNECT_ATTEMPT).caused_by(&error));
+            report_failed_reconnect(selection, "reconnect")
         }
         Completion::Remove(address, result) => {
             finish_device_action("Remove", &result);

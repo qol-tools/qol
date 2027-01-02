@@ -1,3 +1,5 @@
+use qol_runtime::no;
+use qol_runtime::protocol::Told;
 use qol_windowing::{WindowId, WindowOps, WindowRect};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -69,13 +71,12 @@ pub(crate) fn minimize_window<S: WindowSystem, T: MinimizedStateStore>(
 pub(crate) fn restore_window<S: WindowSystem, T: MinimizedStateStore>(
     system: &S,
     store: &T,
-) -> Result<(), String> {
-    if restore_last_minimized_window(system, store)? {
-        return Ok(());
+) -> Result<Told, String> {
+    if restore_last_minimized_window(system, store)? || restore_hidden_window_from_stacking(system)?
+    {
+        return Ok(Told::done());
     }
-
-    restore_hidden_window_from_stacking(system)?;
-    Ok(())
+    Ok(Told::nothing(no("window to restore")))
 }
 
 enum RestoreAttempt {
@@ -122,17 +123,17 @@ fn restore_last_minimized_window<S: WindowSystem, T: MinimizedStateStore>(
     Ok(false)
 }
 
-fn restore_hidden_window_from_stacking<S: WindowSystem>(system: &S) -> Result<(), String> {
+fn restore_hidden_window_from_stacking<S: WindowSystem>(system: &S) -> Result<bool, String> {
     let window_ids = system.enumerate_windows()?;
 
     for window_id in window_ids {
         match try_restore_window(system, &window_id)? {
-            RestoreAttempt::Restored => break,
+            RestoreAttempt::Restored => return Ok(true),
             RestoreAttempt::Skipped => {}
         }
     }
 
-    Ok(())
+    Ok(false)
 }
 
 fn try_restore_window<S: WindowSystem>(
@@ -388,7 +389,7 @@ mod tests {
             system.move_resize_ok = move_resize_ok;
             let store = FakeStore::default();
             minimize_window(&system, &store).unwrap();
-            assert!(restore_window(&system, &store).is_ok());
+            assert_eq!(restore_window(&system, &store), Ok(Told::done()));
             let calls = system.move_resize_calls.borrow();
             assert_eq!(calls.len(), 1, "move_resize_ok={move_resize_ok}");
             assert_eq!(calls[0].0.as_str(), WINDOW_ID);
@@ -398,6 +399,16 @@ mod tests {
                 "restore must pop the record, move_resize_ok={move_resize_ok}"
             );
         }
+    }
+
+    #[test]
+    fn restoring_says_when_no_window_is_hidden() {
+        let system = FakeWindowSystem::new(Geometry::Gone);
+        assert_eq!(
+            restore_window(&system, &FakeStore::default()),
+            Ok(Told::nothing("No window to restore"))
+        );
+        assert_eq!(*system.acted.borrow(), 0);
     }
 
     #[test]

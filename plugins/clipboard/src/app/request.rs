@@ -3,7 +3,8 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use qol_plugin_daemon::daemon::ReadResult;
-use qol_runtime::protocol::DaemonRequest;
+use qol_runtime::no;
+use qol_runtime::protocol::{DaemonRequest, Told};
 use serde_json::{json, Value};
 
 use crate::app::rows::{self, RowContext, ROW_LIMIT};
@@ -16,16 +17,23 @@ pub fn handle(state: &mut Daemon, request: &DaemonRequest) -> ReadResult<()> {
         "ping" | "kill" => return ReadResult::Handled,
         "rows" => rows(state, &request.input),
         "detail" => detail(state, &request.input),
-        "copy" => copy(state, &request.input),
-        "pin" => pin(state, &request.input),
-        "forget" => forget(state, &request.input),
-        "clear" => clear(state, &request.input),
+        "copy" => return told(copy(state, &request.input)),
+        "pin" => return told(pin(state, &request.input)),
+        "forget" => return told(forget(state, &request.input)),
+        "clear" => return told(clear(state, &request.input)),
         "open" => crate::app::host::open_in_launcher().map(|()| json!({ "opened": true })),
         "settings" => crate::app::host::open_settings().map(|()| json!({ "opened": true })),
         _ => return ReadResult::Fallback,
     };
     match result {
         Ok(payload) => ReadResult::HandledWithData(payload),
+        Err(error) => ReadResult::Error(format!("{error:#}")),
+    }
+}
+
+fn told(result: Result<(Told, Value)>) -> ReadResult<()> {
+    match result {
+        Ok((told, payload)) => ReadResult::ToldWithData(told, payload),
         Err(error) => ReadResult::Error(format!("{error:#}")),
     }
 }
@@ -62,7 +70,7 @@ fn detail(state: &Daemon, input: &Value) -> Result<Value> {
         .context("failed to encode the clip detail")
 }
 
-fn copy(state: &Daemon, input: &Value) -> Result<Value> {
+fn copy(state: &Daemon, input: &Value) -> Result<(Told, Value)> {
     let clip = live_clip(state, input)?;
     let payload = payload_of(state, &clip)?;
     let secret_until = match &payload {
@@ -74,7 +82,7 @@ fn copy(state: &Daemon, input: &Value) -> Result<Value> {
     if let Some(until) = secret_until {
         clear_secret_at(Arc::clone(clipboard), until)?;
     }
-    Ok(json!({ "copied": clip.id }))
+    Ok((Told::says("Copied"), json!({ "copied": clip.id })))
 }
 
 fn clear_secret_at(clipboard: Arc<dyn Clipboard>, until: Instant) -> Result<()> {
@@ -90,26 +98,35 @@ fn clear_secret_at(clipboard: Arc<dyn Clipboard>, until: Instant) -> Result<()> 
     Ok(())
 }
 
-fn pin(state: &Daemon, input: &Value) -> Result<Value> {
+fn pin(state: &Daemon, input: &Value) -> Result<(Told, Value)> {
     let id = id_field(input)?;
     let retention = crate::config::load().retention();
     let pinned = state.history().toggle_pin(id, now_ms(), retention)?;
-    Ok(json!({ "id": id, "pinned": pinned }))
+    let said = if pinned { "Pinned" } else { "Unpinned" };
+    Ok((Told::says(said), json!({ "id": id, "pinned": pinned })))
 }
 
-fn forget(state: &Daemon, input: &Value) -> Result<Value> {
+fn forget(state: &Daemon, input: &Value) -> Result<(Told, Value)> {
     let id = id_field(input)?;
     state.history().forget(id)?;
-    Ok(json!({ "forgot": id }))
+    Ok((Told::done(), json!({ "forgot": id })))
 }
 
-fn clear(state: &Daemon, input: &Value) -> Result<Value> {
+fn clear(state: &Daemon, input: &Value) -> Result<(Told, Value)> {
     let all = input
         .get("all")
         .and_then(Value::as_bool)
         .unwrap_or_default();
     let cleared = state.history().clear(all)?;
-    Ok(json!({ "cleared": cleared }))
+    Ok((cleared_told(cleared), json!({ "cleared": cleared })))
+}
+
+fn cleared_told(cleared: usize) -> Told {
+    match cleared {
+        0 => Told::nothing(no("copies to clear")),
+        1 => Told::says("Cleared 1 copy"),
+        many => Told::says(format!("Cleared {many} copies")),
+    }
 }
 
 fn live_clip(state: &Daemon, input: &Value) -> Result<Clip> {
@@ -175,9 +192,7 @@ mod tests {
     ];
 
     fn answer_bytes(payload: Value) -> usize {
-        let response = DaemonResponse::Handled {
-            data: Some(payload),
-        };
+        let response = DaemonResponse::handled(Some(payload));
         match encode_secret_json(&response) {
             Ok(line) => line.len(),
             Err(_) => usize::MAX,

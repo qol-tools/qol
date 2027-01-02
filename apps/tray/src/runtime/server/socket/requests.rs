@@ -199,6 +199,7 @@ fn notification_meta(
         duration_ms,
         key: key.filter(|key| !key.trim().is_empty()),
         image: resolve_image(image).map(str::to_string),
+        activate_label: None,
     }
 }
 
@@ -689,6 +690,7 @@ mod tests {
                     duration_ms: want_duration,
                     key: want_key.map(str::to_string),
                     image: None,
+                    activate_label: None,
                 }
             );
         }

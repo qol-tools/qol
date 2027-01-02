@@ -2,16 +2,19 @@ use super::resolution::ResolvedAction;
 use super::tracking::ProcessTracker;
 use super::ActionExecutionError;
 use crate::plugins::action_transport::DaemonActionDispatch;
+use qol_runtime::protocol::Told;
 use std::path::Path;
 use std::sync::Arc;
 #[cfg(debug_assertions)]
 use std::time::Instant;
 
+type Finished = (Option<serde_json::Value>, Option<Told>);
+
 pub(super) fn execute_resolved_action(
     tracker: &Arc<ProcessTracker>,
     resolved: &ResolvedAction,
     input: &serde_json::Value,
-) -> Result<Option<serde_json::Value>, ActionExecutionError> {
+) -> Result<Finished, ActionExecutionError> {
     if let Some(socket_path) = &resolved.daemon_socket {
         return execute_via_daemon(tracker, resolved, socket_path, input);
     }
@@ -22,7 +25,7 @@ pub(super) fn execute_resolved_action(
         ));
     }
 
-    execute_via_runtime(tracker, resolved).map(|()| None)
+    execute_via_runtime(tracker, resolved).map(|()| (None, Some(Told::Sent)))
 }
 
 fn execute_via_daemon(
@@ -30,7 +33,7 @@ fn execute_via_daemon(
     resolved: &ResolvedAction,
     socket_path: &Path,
     input: &serde_json::Value,
-) -> Result<Option<serde_json::Value>, ActionExecutionError> {
+) -> Result<Finished, ActionExecutionError> {
     #[cfg(debug_assertions)]
     let started = Instant::now();
     let dispatch = crate::plugins::action_transport::dispatch_daemon_action_with_input(
@@ -48,13 +51,13 @@ fn execute_via_daemon(
     );
     #[cfg(debug_assertions)]
     trace_window_action_dispatch(resolved, input, started.elapsed(), &dispatch);
-    if let DaemonActionDispatch::Handled { payload } = &dispatch {
+    if let DaemonActionDispatch::Handled { payload, told } = &dispatch {
         log::info!(
             "Plugin action handled via daemon: {}::{}",
             resolved.plugin_id,
             resolved.action_id
         );
-        return Ok(payload.clone());
+        return Ok((payload.clone(), told.clone()));
     }
     let reason = daemon_failure_reason(resolved, &dispatch)?;
     log::warn!("{} {}::{}", reason, resolved.plugin_id, resolved.action_id);
@@ -64,7 +67,7 @@ fn execute_via_daemon(
                 "action input requires an available plugin daemon".into(),
             ));
         }
-        return execute_via_runtime(tracker, resolved).map(|()| None);
+        return execute_via_runtime(tracker, resolved).map(|()| (None, Some(Told::Sent)));
     }
     Err(ActionExecutionError::SpawnFailed(format!(
         "{} {}::{}",

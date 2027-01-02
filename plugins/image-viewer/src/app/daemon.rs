@@ -119,8 +119,11 @@ mod tests {
             ReadResult::Command(
                 Command::Reload | Command::Settings | Command::Theme | Command::Kill,
             )
+            | ReadResult::Asked(..)
             | ReadResult::Handled
             | ReadResult::HandledWithData(_)
+            | ReadResult::Told(_)
+            | ReadResult::ToldWithData(..)
             | ReadResult::Fallback
             | ReadResult::Ignore => panic!("expected an open command"),
             ReadResult::Error(message) => panic!("expected an open command, got: {message}"),

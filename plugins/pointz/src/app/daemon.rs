@@ -1,6 +1,8 @@
 use std::sync::mpsc::Sender;
 
-use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
+use qol_plugin_daemon::daemon::{
+    self as core_daemon, Answer, DaemonConfig, ReadResult, SocketSource,
+};
 use qol_runtime::protocol::DaemonRequest;
 
 use crate::config::ServerConfig;
@@ -13,7 +15,7 @@ const CONFIG: DaemonConfig = DaemonConfig {
 
 pub enum Command {
     Settings,
-    BeginPairing,
+    BeginPairing(Answer),
     Input(serde_json::Value),
     Kill,
 }
@@ -39,7 +41,7 @@ fn parse_request(request: &DaemonRequest) -> ReadResult<Command> {
         "input" => ReadResult::Command(Command::Input(request.input.clone())),
         "ping" => ReadResult::Handled,
         "settings" => ReadResult::Command(Command::Settings),
-        "begin_pairing" => ReadResult::Command(Command::BeginPairing),
+        "begin_pairing" => ReadResult::ask(Command::BeginPairing),
         "kill" => ReadResult::Command(Command::Kill),
         "connection_status" => ReadResult::HandledWithData(serde_json::json!({ "state": "ok" })),
         "connection_info" => ReadResult::HandledWithData(serde_json::json!({

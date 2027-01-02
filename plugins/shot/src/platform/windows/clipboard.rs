@@ -1,18 +1,10 @@
 use anyhow::{anyhow, Context, Result};
+use qol_clipboard_owner::platform::windows::{registered_format, write_clipboard};
 use qol_platform::native::wide::wide_nul;
 use std::path::Path;
-use std::ptr::null_mut;
-use std::time::Duration;
-use windows_sys::Win32::Foundation::GlobalFree;
 use windows_sys::Win32::Graphics::Gdi::BI_RGB;
-use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
-};
-use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows_sys::Win32::System::Ole::{CF_DIB, CF_UNICODETEXT};
 
-const OPEN_ATTEMPTS: u32 = 10;
-const OPEN_RETRY_DELAY: Duration = Duration::from_millis(25);
 const BITMAP_HEADER_BYTES: u32 = 40;
 const BITMAP_PLANES: u16 = 1;
 const BITMAP_BITS_PER_PIXEL: u16 = 32;
@@ -40,18 +32,6 @@ fn utf16_text_bytes(path: &Path) -> Vec<u8> {
         .into_iter()
         .flat_map(u16::to_le_bytes)
         .collect()
-}
-
-fn registered_format(name: &str) -> Result<u32> {
-    let wide = wide_nul(name);
-    let format = unsafe { RegisterClipboardFormatW(wide.as_ptr()) };
-    if format == 0 {
-        return Err(anyhow!(
-            "failed to register the {name} clipboard format: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    Ok(format)
 }
 
 fn dib_from_rgba(rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
@@ -94,72 +74,6 @@ fn bitmap_header(width: i32, height: i32, image_bytes: u32) -> Vec<u8> {
         &unused_palette.to_le_bytes(),
     ]
     .concat()
-}
-
-fn write_clipboard(entries: &[(u32, &[u8])]) -> Result<()> {
-    let _clipboard = OpenClipboardGuard::open()?;
-    if unsafe { EmptyClipboard() } == 0 {
-        return Err(anyhow!(
-            "failed to empty the clipboard: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    for (format, bytes) in entries {
-        set_clipboard_bytes(*format, bytes)?;
-    }
-    Ok(())
-}
-
-struct OpenClipboardGuard;
-
-impl OpenClipboardGuard {
-    fn open() -> Result<Self> {
-        for _ in 0..OPEN_ATTEMPTS {
-            if unsafe { OpenClipboard(null_mut()) } != 0 {
-                return Ok(Self);
-            }
-            std::thread::sleep(OPEN_RETRY_DELAY);
-        }
-        Err(anyhow!(
-            "failed to open the clipboard: {}",
-            std::io::Error::last_os_error()
-        ))
-    }
-}
-
-impl Drop for OpenClipboardGuard {
-    fn drop(&mut self) {
-        unsafe { CloseClipboard() };
-    }
-}
-
-fn set_clipboard_bytes(format: u32, bytes: &[u8]) -> Result<()> {
-    let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) };
-    if memory.is_null() {
-        return Err(anyhow!(
-            "failed to allocate {} clipboard bytes: {}",
-            bytes.len(),
-            std::io::Error::last_os_error()
-        ));
-    }
-    let target = unsafe { GlobalLock(memory) };
-    if target.is_null() {
-        let error = std::io::Error::last_os_error();
-        unsafe { GlobalFree(memory) };
-        return Err(anyhow!("failed to lock clipboard memory: {error}"));
-    }
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), target.cast::<u8>(), bytes.len());
-        GlobalUnlock(memory);
-    }
-    if unsafe { SetClipboardData(format, memory) }.is_null() {
-        let error = std::io::Error::last_os_error();
-        unsafe { GlobalFree(memory) };
-        return Err(anyhow!(
-            "failed to place clipboard format {format}: {error}"
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

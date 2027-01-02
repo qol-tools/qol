@@ -145,45 +145,88 @@ fn two_folders() -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
-fn holding_a_cut_fades_the_rows_and_tells_how_to_paste() {
+fn holding_a_cut_fades_the_rows_and_leaves_the_count_alone() {
     let (temp, _dest) = two_folders();
     let first = write(temp.path(), "a.txt", "a");
     write(temp.path(), "b.txt", "b");
     let mut browser = opened(temp.path());
     point_at(&mut browser, &first);
+    let quiet = browser.note().count;
 
     assert!(browser.hold(Held::Cut));
     let entry = browser.entry(browser.row_of(&first).unwrap()).unwrap();
     assert!(browser.is_cut(entry));
-    assert_eq!(
-        browser.note().count,
-        "1 cut. Open a folder and press ctrl+v"
-    );
+    assert_eq!(browser.note().count, quiet);
 
     assert!(browser.dismiss());
     let entry = browser.entry(browser.row_of(&first).unwrap()).unwrap();
     assert!(!browser.is_cut(entry));
-    assert!(browser.paste().is_none());
 }
 
 #[test]
-fn the_menu_reads_what_is_held_and_how_many_rows_it_acts_on() {
+fn pasting_with_nothing_held_says_so() {
+    let (temp, _dest) = two_folders();
+    let first = write(temp.path(), "a.txt", "a");
+    let mut browser = opened(temp.path());
+    assert!(browser.paste().is_none());
+    assert_eq!(browser.posted(), [ops_text::nothing_held()]);
+
+    point_at(&mut browser, &first);
+    assert!(browser.hold(Held::Copied));
+    browser.let_go();
+    assert!(browser.paste_here().is_none());
+    assert_eq!(browser.posted(), [ops_text::nothing_held()]);
+}
+
+#[test]
+fn the_menu_reads_how_many_rows_it_acts_on() {
     let (temp, _dest) = two_folders();
     let first = write(temp.path(), "a.txt", "a");
     let second = write(temp.path(), "b.txt", "b");
     let mut browser = opened(temp.path());
     point_at(&mut browser, &first);
-    assert!(!browser.holds());
     assert_eq!(browser.operands().len(), 1);
 
     browser.add_pick(browser.row_of(&first).unwrap());
     browser.add_pick(browser.row_of(&second).unwrap());
     assert_eq!(browser.operands().len(), 2);
+}
 
+#[test]
+fn a_paste_takes_what_the_clipboard_offers_over_what_the_window_held() {
+    let (temp, dest) = two_folders();
+    let own = write(temp.path(), "a.txt", "a");
+    let other = write(temp.path(), "b.txt", "b");
+    let mut browser = opened(temp.path());
+    point_at(&mut browser, &own);
     assert!(browser.hold(Held::Copied));
-    assert!(browser.holds());
-    assert!(browser.dismiss());
-    assert!(!browser.holds());
+    visit(&mut browser, &dest);
+
+    browser.take_up(Some((Held::Cut, vec![other.clone()])));
+    let moved = browser.paste().unwrap();
+    assert_eq!((moved.verb, moved.sources), (Verb::Move, vec![other]));
+
+    browser.take_up(None);
+    assert!(browser.paste().is_none());
+    assert_eq!(browser.posted(), [ops_text::nothing_held()]);
+}
+
+#[test]
+fn escape_cancels_a_cut_the_clipboard_still_offers_until_it_is_cut_again() {
+    let (temp, dest) = two_folders();
+    let file = write(temp.path(), "a.txt", "a");
+    let mut browser = opened(temp.path());
+    point_at(&mut browser, &file);
+    let offered = || Some((Held::Cut, vec![file.clone()]));
+    for cancelled in [true, false] {
+        assert!(browser.hold(Held::Cut));
+        if cancelled {
+            assert!(browser.dismiss());
+        }
+        browser.take_up(offered());
+        let transfer = browser.paste_into(dest.clone());
+        assert_eq!(transfer.is_none(), cancelled);
+    }
 }
 
 #[test]
@@ -194,14 +237,12 @@ fn a_copy_is_not_faded_and_picks_win_over_the_cursor_row() {
     let mut browser = opened(temp.path());
     point_at(&mut browser, &first);
     browser.add_pick(browser.row_of(&second).unwrap());
+    let quiet = browser.note().count;
 
     assert!(browser.hold(Held::Copied));
     let entry = browser.entry(browser.row_of(&second).unwrap()).unwrap();
     assert!(!browser.is_cut(entry));
-    assert_eq!(
-        browser.note().count,
-        "1 copied. Open a folder and press ctrl+v"
-    );
+    assert_eq!(browser.note().count, quiet);
 }
 
 #[test]
@@ -569,17 +610,12 @@ fn the_note_names_the_folder_and_the_list_menu_pastes_where_you_are() {
     let temp = paste_folders();
     let mut browser = opened(temp.path());
     browser.click_to(row(&browser, "a.txt"), 0.0);
+    let quiet = browser.note().count;
     assert!(browser.hold(Held::Cut));
-    assert_eq!(
-        browser.note().count,
-        "1 cut. Open a folder and press ctrl+v"
-    );
+    assert_eq!(browser.note().count, quiet);
 
     browser.click_to(row(&browser, "inbox"), 0.0);
-    assert_eq!(
-        browser.note().count,
-        "1 cut. Press ctrl+v to paste into inbox"
-    );
+    assert_eq!(browser.note().count, "Press ctrl+v to paste into inbox");
     assert!(browser.paste_here().is_none());
     assert_eq!(
         browser.posted(),
@@ -854,12 +890,8 @@ fn leaving_the_folder_closes_the_rename_field() {
 #[test]
 fn wording_matches_the_design() {
     assert_eq!(
-        ops_text::held_note(Held::Cut, 4, None),
-        "4 cut. Open a folder and press ctrl+v"
-    );
-    assert_eq!(
-        ops_text::held_note(Held::Copied, 1, Some("Photos")),
-        "1 copied. Press ctrl+v to paste into Photos"
+        ops_text::paste_hint("Photos"),
+        "Press ctrl+v to paste into Photos"
     );
     assert_eq!(
         ops_text::drop_hint(false),

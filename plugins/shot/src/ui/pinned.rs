@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use futures::channel::oneshot;
 use gpui::*;
-use qol_plugin_daemon::notification::{send_failure, send_notification};
+use qol_plugin_daemon::notification::send_failure;
 use qol_runtime::could_not;
 
 use crate::capture::actions::ShotAction;
@@ -1093,15 +1093,12 @@ impl PinnedView {
         self.action_pending = true;
         let file_ready = self.file_ready.clone();
         let path = self.path.clone();
-        let perform = move || {
-            action.perform(&path)?;
-            send_notification(action.done_message(), &path.display().to_string());
-            Ok(())
-        };
+        let shot = path.clone();
+        let perform = move || action.perform(&shot);
         if self.dismiss == PinnedDismiss::Remove {
-            if let Err(error) =
-                crate::capture::actions::spawn_file_action("pinned", action, file_ready, perform)
-            {
+            if let Err(error) = crate::capture::actions::spawn_file_action(
+                "pinned", action, path, file_ready, perform,
+            ) {
                 log::warn!("pinned action worker failed: {error:#}");
                 self.action_pending = false;
                 return;
@@ -1111,7 +1108,9 @@ impl PinnedView {
             return;
         }
         let action_task = cx.background_spawn(async move {
-            crate::capture::actions::perform_when_file_ready("pinned", action, file_ready, perform)
+            crate::capture::actions::perform_when_file_ready(
+                "pinned", action, &path, file_ready, perform,
+            )
         });
         let reveal_generation = self.reveal_generation;
         cx.spawn(async move |_view, cx| {

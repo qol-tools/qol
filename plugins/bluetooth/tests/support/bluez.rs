@@ -341,13 +341,23 @@ impl Fixture {
         Some(response["data"].clone())
     }
 
-    fn request_response(&self, name: &str, input: Value) -> Option<Value> {
+    pub fn press(&self, name: &str) -> UnixStream {
+        self.send(name, json!({"address": ADDRESS}))
+            .expect("daemon must take the press")
+    }
+
+    fn send(&self, name: &str, input: Value) -> Option<UnixStream> {
         let mut socket = UnixStream::connect(self.root.path().join("daemon.sock")).ok()?;
         socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         writeln!(socket, "{}", json!({"action":name,"input":input})).ok()?;
         socket.shutdown(std::net::Shutdown::Write).ok()?;
+        Some(socket)
+    }
+
+    fn request_response(&self, name: &str, input: Value) -> Option<Value> {
+        let mut socket = self.send(name, input)?;
         let mut response = String::new();
         socket.read_to_string(&mut response).ok()?;
         let response: Value = serde_json::from_str(&response).ok()?;

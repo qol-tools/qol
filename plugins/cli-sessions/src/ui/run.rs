@@ -8,7 +8,8 @@ use std::time::Duration;
 use gpui::{px, size, App, AppContext, Application, AsyncApp};
 use qol_gpui::surface::{window_keys, OpenedSurface, Surface, WindowMemory};
 use qol_plugin_daemon::notification::send_failure;
-use qol_runtime::could_not;
+use qol_runtime::protocol::Told;
+use qol_runtime::{could_not, no, CouldNot};
 use qol_sync::Mutex;
 use qol_terminal_sessions::cli::CliSessionInterpreter;
 use qol_terminal_sessions::{SessionBinding, SessionId};
@@ -151,21 +152,23 @@ fn mono_now() -> u64 {
     START.elapsed().as_secs()
 }
 
-fn snapshot_now(host: &Arc<dyn TerminalHost + Send + Sync>, registry: &Arc<Mutex<Registry>>) {
-    let Some(dir) = paths::snapshots_dir(&crate::daemon::plugin_id()) else {
-        log::debug!("snapshot: no data dir");
-        return;
-    };
+fn snapshot_now(
+    host: &Arc<dyn TerminalHost + Send + Sync>,
+    registry: &Arc<Mutex<Registry>>,
+) -> Result<Told, CouldNot> {
+    let failure = || could_not("save the snapshot");
+    let dir = paths::snapshots_dir(&crate::daemon::plugin_id())
+        .ok_or_else(|| failure().logged("no data dir"))?;
     let panel: HashMap<SessionId, Status> = registry
         .lock()
         .sorted()
         .into_iter()
         .map(|s| (s.id, s.status))
         .collect();
-    match snapshot::capture_all(host.as_ref(), &panel, &dir, now_secs()) {
-        Ok(path) => log::debug!("snapshot -> {}", path.display()),
-        Err(error) => send_failure(&could_not("save the snapshot").logged(error)),
-    }
+    let path = snapshot::capture_all(host.as_ref(), &panel, &dir, now_secs())
+        .map_err(|error| failure().logged(error))?;
+    log::debug!("snapshot -> {}", path.display());
+    Ok(Told::done())
 }
 
 fn open_panel(
@@ -287,22 +290,25 @@ fn spawn_command_poll(
                     });
                     LoopFlow::Continue
                 }
-                Command::NextAttention => {
+                Command::NextAttention(answer) => {
                     #[cfg(debug_assertions)]
                     qol_runtime::probe!("CLI_SESSIONS_CMD", "cmd=next");
-                    let handled = cx
+                    let jumped = cx
                         .update(move |cx| jump_to_next_attention_in_panel(&panel, cx))
-                        .unwrap_or(false);
-                    if !handled {
-                        cx.background_spawn(async move {
-                            jump_to_next_attention_without_panel(
-                                &registry,
-                                host.as_ref(),
-                                &attention_cursor,
-                            )
-                        })
-                        .await;
+                        .ok()
+                        .flatten();
+                    if let Some(found) = jumped {
+                        answer.tell(jump_told(found));
+                        return LoopFlow::Continue;
                     }
+                    cx.background_spawn(async move {
+                        answer.end(jump_to_next_attention_without_panel(
+                            &registry,
+                            host.as_ref(),
+                            &attention_cursor,
+                        ))
+                    })
+                    .await;
                     LoopFlow::Continue
                 }
                 Command::Focus(session) => {
@@ -320,10 +326,10 @@ fn spawn_command_poll(
                         .detach();
                     LoopFlow::Continue
                 }
-                Command::Snapshot => {
+                Command::Snapshot(answer) => {
                     #[cfg(debug_assertions)]
                     qol_runtime::probe!("CLI_SESSIONS_CMD", "cmd=snapshot");
-                    cx.background_spawn(async move { snapshot_now(&host, &registry) })
+                    cx.background_spawn(async move { answer.end(snapshot_now(&host, &registry)) })
                         .await;
                     LoopFlow::Continue
                 }
@@ -449,36 +455,41 @@ fn show_panel(panel: &SharedPanel, tracker: &MonitorTracker, cx: &mut App) -> bo
     updated
 }
 
-fn jump_to_next_attention_in_panel(panel: &SharedPanel, cx: &mut App) -> bool {
-    let updated = panel
-        .borrow()
-        .as_ref()
-        .and_then(|opened| {
-            opened.update_view(cx, |view, _, cx| {
-                view.jump_to_next_attention(cx);
-                cx.notify();
-            })
-        })
-        .is_some();
-    if updated {
-        return true;
+fn jump_told(found: bool) -> Told {
+    if found {
+        return Told::done();
     }
-    clear_panel(panel);
-    false
+    Told::nothing(no("session needs you"))
+}
+
+fn jump_to_next_attention_in_panel(panel: &SharedPanel, cx: &mut App) -> Option<bool> {
+    let jumped = panel.borrow().as_ref().and_then(|opened| {
+        opened.update_view(cx, |view, _, cx| {
+            let found = view.jump_to_next_attention(cx);
+            cx.notify();
+            found
+        })
+    });
+    if jumped.is_none() {
+        clear_panel(panel);
+    }
+    jumped
 }
 
 fn jump_to_next_attention_without_panel(
     registry: &Arc<Mutex<Registry>>,
     host: &(dyn TerminalHost + Send + Sync),
     attention_cursor: &AttentionCursor,
-) {
+) -> Result<Told, CouldNot> {
     let Some(target) = next_attention_target(registry, attention_cursor) else {
-        return;
+        return Ok(jump_told(false));
     };
     trace::focus_start("next-attention", target.session_id());
     let result = host.focus(&target);
     trace::focus_result("next-attention", target.session_id(), &result);
-    tell_unfocused(result);
+    result
+        .map(|()| jump_told(true))
+        .map_err(|error| unfocused(&error))
 }
 
 fn focus_session(
@@ -499,8 +510,12 @@ fn focus_session(
 
 fn tell_unfocused(result: anyhow::Result<()>) {
     if let Err(error) = result {
-        send_failure(&could_not("show the session").caused_by(&error));
+        send_failure(&unfocused(&error));
     }
+}
+
+fn unfocused(error: &anyhow::Error) -> CouldNot {
+    could_not("show the session").caused_by(error)
 }
 
 fn reopen_park(park: &str) {

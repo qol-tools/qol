@@ -55,9 +55,8 @@ fn response_for_result<C>(
     result: ReadResult<C>,
     command_response: impl FnOnce(C) -> DaemonResponse,
 ) -> (bool, DaemonResponse) {
-    let (mut server, client) = LocalStream::pair().unwrap();
-    let should_continue = handle_read_result(&mut server, result, command_response);
-    drop(server);
+    let (server, client) = LocalStream::pair().unwrap();
+    let should_continue = handle_read_result(server, result, command_response);
     (should_continue, read_response(client))
 }
 
@@ -140,7 +139,7 @@ fn writes_handled_data_response() {
 
     assert!(should_continue);
     match response {
-        DaemonResponse::Handled { data } => assert_eq!(data, Some(payload)),
+        DaemonResponse::Handled { data, .. } => assert_eq!(data, Some(payload)),
         _ => panic!("expected handled response"),
     }
 }
@@ -160,7 +159,7 @@ fn send_request_returns_daemon_payload() {
             assert_eq!(request.input, serde_json::json!({ "paired": true }));
             ReadResult::<()>::HandledWithData(serde_json::json!({ "count": 3 }))
         });
-        handle_read_result(&mut stream, result, |_| unreachable!());
+        handle_read_result(stream, result, |_| unreachable!());
     });
 
     let response = send_request(
@@ -174,7 +173,7 @@ fn send_request_returns_daemon_payload() {
     remove_socket_file(path);
 
     match response {
-        DaemonResponse::Handled { data } => {
+        DaemonResponse::Handled { data, .. } => {
             assert_eq!(data, Some(serde_json::json!({ "count": 3 })));
         }
         other => panic!("expected handled response, got {other:?}"),
@@ -277,11 +276,11 @@ fn stateful_request_handler_receives_input_and_returns_data() {
         ReadResult::<()>::HandledWithData(serde_json::json!({ "count": count }))
     });
     let (should_continue, response) =
-        response_for_result(result, |_| DaemonResponse::Handled { data: None });
+        response_for_result(result, |_| DaemonResponse::handled(None));
 
     assert!(should_continue);
     match response {
-        DaemonResponse::Handled { data } => {
+        DaemonResponse::Handled { data, .. } => {
             assert_eq!(data, Some(serde_json::json!({ "count": 3 })));
         }
         other => panic!("expected handled response, got {other:?}"),
@@ -347,8 +346,7 @@ fn bind_listener_replaces_a_running_daemon_when_requested() {
             assert_eq!(request.action, "kill");
             ReadResult::<()>::Handled
         });
-        handle_read_result(&mut stream, result, |_| unreachable!());
-        drop(stream);
+        handle_read_result(stream, result, |_| unreachable!());
         drop(listener);
         remove_socket_file(server_path);
     });
@@ -601,18 +599,14 @@ fn a_trace_line_costs_its_json_encoded_length() {
 fn only_a_handled_answer_with_a_trace_is_a_trace() {
     let cases = [
         (
-            DaemonResponse::Handled {
-                data: Some(serde_json::json!({ "trace": "steps" })),
-            },
+            DaemonResponse::handled(Some(serde_json::json!({ "trace": "steps" }))),
             Some("steps"),
         ),
         (
-            DaemonResponse::Handled {
-                data: Some(serde_json::json!({ "trace": 4 })),
-            },
+            DaemonResponse::handled(Some(serde_json::json!({ "trace": 4 }))),
             None,
         ),
-        (DaemonResponse::Handled { data: None }, None),
+        (DaemonResponse::handled(None), None),
         (DaemonResponse::Fallback, None),
         (
             DaemonResponse::Error {
@@ -723,13 +717,13 @@ fn operation_capability_is_advertised_only_by_the_active_ready_boundary() {
             Some(&readiness),
             |_| -> ReadResult<()> { panic!("readiness must not invoke domain parser") },
         );
-        handle_read_result(&mut server, result, |_| unreachable!());
+        handle_read_result(server, result, |_| unreachable!());
         let line = local_ipc::read_line(&mut BufReader::new(client))
             .unwrap()
             .unwrap();
         let response: DaemonResponse = serde_json::from_str(&line).unwrap();
         assert_eq!(
-            matches!(response, DaemonResponse::Handled { data: Some(_) }),
+            matches!(response, DaemonResponse::Handled { data: Some(_), .. }),
             ready,
             "ready: {ready}"
         );
@@ -781,4 +775,25 @@ fn replace_existing_is_asked_only_while_its_variable_is_set() {
     std::env::remove_var(qol_conventions::ENV_DAEMON_REPLACE_EXISTING);
 
     assert_eq!((asked, asked_to_replace_existing()), (true, false));
+}
+
+#[test]
+fn a_command_with_an_answer_waits_for_what_came_of_it() {
+    let (should_continue, response) =
+        response_for_result(ReadResult::ask(|answer: Answer| answer), |answer| {
+            answer.tell(Told::says("Reloaded lights"));
+            DaemonResponse::told(Told::Sent)
+        });
+    assert!(should_continue);
+    let DaemonResponse::Handled { told, .. } = response else {
+        panic!("expected an outcome");
+    };
+    assert_eq!(told, Some(Told::says("Reloaded lights")));
+
+    let (should_continue, response) =
+        response_for_result(ReadResult::ask(|answer: Answer| answer), |_| {
+            DaemonResponse::Fallback
+        });
+    assert!(!should_continue);
+    assert!(matches!(response, DaemonResponse::Fallback));
 }

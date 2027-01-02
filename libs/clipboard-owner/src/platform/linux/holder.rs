@@ -14,8 +14,9 @@ use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode};
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
+use super::offer::Offer;
 use super::selection::{hidden_window, X11Selection};
-use crate::Content;
+use crate::Taking;
 
 const HOLD_ARGUMENT: &str = "__qol-hold-clipboard";
 const EXECUTABLE: &str = "/proc/self/exe";
@@ -23,7 +24,7 @@ const READY: &str = "ready";
 const REPLY_LIMIT: Duration = Duration::from_secs(10);
 const CLAIM_ALARM_SECS: libc::c_uint = 10;
 
-pub(super) fn hand_over(app: &str, content: Content, data: &[u8]) -> Result<()> {
+pub(super) fn hand_over(app: &str, content: Offer, data: &[u8]) -> Result<()> {
     let (mut link, theirs) =
         UnixStream::pair().context("failed to open a link to the clipboard holder")?;
     spawn(app, content, data.len(), theirs)?;
@@ -48,7 +49,7 @@ fn verdict(reply: &str, link: std::io::Result<()>) -> Result<()> {
     bail!("the clipboard holder ended before it took the clipboard")
 }
 
-fn spawn(app: &str, content: Content, length: usize, theirs: UnixStream) -> Result<()> {
+fn spawn(app: &str, content: Offer, length: usize, theirs: UnixStream) -> Result<()> {
     let mut command = Command::new(EXECUTABLE);
     command
         .arg0(app)
@@ -61,17 +62,24 @@ fn spawn(app: &str, content: Content, length: usize, theirs: UnixStream) -> Resu
         .context("failed to start the clipboard holder")
 }
 
-fn label(content: Content) -> &'static str {
+fn label(content: Offer) -> &'static str {
     match content {
-        Content::Text => "text",
-        Content::Png => "png",
+        Offer::Text => "text",
+        Offer::Png => "png",
+        Offer::Files(Taking::Copy) => "files",
+        Offer::Files(Taking::Cut) => "cut-files",
     }
 }
 
-fn content_of(name: &str) -> Option<Content> {
-    [Content::Text, Content::Png]
-        .into_iter()
-        .find(|content| label(*content) == name)
+const CONTENTS: [Offer; 4] = [
+    Offer::Text,
+    Offer::Png,
+    Offer::Files(Taking::Copy),
+    Offer::Files(Taking::Cut),
+];
+
+fn content_of(name: &str) -> Option<Offer> {
+    CONTENTS.into_iter().find(|content| label(*content) == name)
 }
 
 pub(crate) fn run_holder() -> Option<ExitCode> {
@@ -141,8 +149,9 @@ fn take_over(args: &[OsString], link: &mut UnixStream) -> Result<(RustConnection
     )?;
     let mut selection = X11Selection::new(&conn, window)?;
     let forms = match content {
-        Content::Text => selection.text_forms(data),
-        Content::Png => selection.png_forms(data),
+        Offer::Text => selection.text_forms(data),
+        Offer::Png => selection.png_forms(data),
+        Offer::Files(taking) => selection.file_forms(&data, taking),
     };
     if !selection.claim(&conn, forms, None)? {
         bail!("another app took the clipboard; try copying again");
@@ -181,7 +190,7 @@ fn serve(conn: &RustConnection, selection: &mut X11Selection) -> Result<()> {
     }
 }
 
-fn wait_readable(conn: &RustConnection, deadline: Option<Instant>) -> Result<()> {
+pub(super) fn wait_readable(conn: &RustConnection, deadline: Option<Instant>) -> Result<()> {
     let timeout = deadline.map_or(-1, |deadline| {
         let left = deadline.saturating_duration_since(Instant::now());
         i32::try_from(left.as_millis())
@@ -251,7 +260,7 @@ mod tests {
 
     #[test]
     fn every_content_survives_its_argument() {
-        for content in [Content::Text, Content::Png] {
+        for content in CONTENTS {
             assert_eq!(content_of(label(content)), Some(content));
         }
         assert_eq!(content_of("html"), None);

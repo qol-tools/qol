@@ -23,8 +23,9 @@ use qol_audio::devices::{AudioDevice, Direction, Identity, State};
 use qol_headless::DoctorCheckResult;
 use qol_host_fixes::heal::{Budget, RepairDecision};
 use qol_host_fixes::{findings_payload, HostFixes};
+use qol_plugin_daemon::answer::Answer;
 use qol_plugin_daemon::notification::{send_failure, send_notification};
-use qol_runtime::protocol::DaemonRequest;
+use qol_runtime::protocol::{DaemonRequest, Told};
 use qol_runtime::{could_not, NotHere};
 use qol_sync::RwLock;
 
@@ -33,9 +34,9 @@ use crate::bluetooth::{
     device_order, devices_payload, forget_failed_pair, has_audio_class, is_audio_device,
     managed_device_options, nearby_payload, normalize_address, power_attempt,
     retry::{RetryPolicy, RetryState},
-    search_status_payload, supports_audio_sink, AdapterHealth, BackendCapabilities, DaemonAction,
-    DaemonHooks, DaemonReply, DeviceActionState, DeviceInfo, DeviceIntent, DeviceOption,
-    DiscoveryState, Pairing, ReconnectFailure, ReconnectReport, ReconnectSelection,
+    search_status_payload, search_stopped, supports_audio_sink, AdapterHealth, BackendCapabilities,
+    DaemonAction, DaemonHooks, DaemonReply, DeviceActionState, DeviceInfo, DeviceIntent,
+    DeviceOption, DiscoveryState, Pairing, ReconnectFailure, ReconnectReport, ReconnectSelection,
     RECONNECT_ATTEMPT, SEARCH_ATTEMPT,
 };
 use crate::config::ReconnectConfig;
@@ -214,16 +215,15 @@ impl Error for DeviceActionTimeout {}
 
 pub enum DaemonCommand {
     Kill,
-    SetAdapterPower(bool),
+    SetAdapterPower(bool, Answer),
     Pair(Address),
     Trust(Address, bool),
     Connect(Address),
     Disconnect(Address),
     Remove(Address),
-    StartSearch,
-    StopSearch,
-    ReconnectManaged,
-    ReconnectTrusted,
+    StartSearch(Answer),
+    StopSearch(Answer),
+    Reconnect(ReconnectSelection, Answer),
     Reload(ReconnectConfig),
     Settings,
 }
@@ -1268,8 +1268,12 @@ pub fn dispatch_request(
     match action {
         DaemonAction::Ping => DaemonReply::Handled,
         DaemonAction::Kill => DaemonReply::Command(DaemonCommand::Kill),
-        DaemonAction::EnableAdapter => DaemonReply::Command(DaemonCommand::SetAdapterPower(true)),
-        DaemonAction::DisableAdapter => DaemonReply::Command(DaemonCommand::SetAdapterPower(false)),
+        DaemonAction::EnableAdapter => {
+            DaemonReply::ask(|answer| DaemonCommand::SetAdapterPower(true, answer))
+        }
+        DaemonAction::DisableAdapter => {
+            DaemonReply::ask(|answer| DaemonCommand::SetAdapterPower(false, answer))
+        }
         DaemonAction::PairDevice => {
             device_daemon_command(request, DaemonCommand::Pair, DeviceIntent::Pair)
         }
@@ -1295,11 +1299,11 @@ pub fn dispatch_request(
         }
         DaemonAction::StartSearch => {
             mark_search_requested();
-            DaemonReply::Command(DaemonCommand::StartSearch)
+            DaemonReply::ask(DaemonCommand::StartSearch)
         }
         DaemonAction::StopSearch => {
             mark_search_stopped();
-            DaemonReply::Command(DaemonCommand::StopSearch)
+            DaemonReply::ask(DaemonCommand::StopSearch)
         }
         DaemonAction::Devices => match devices_snapshot(&config().managed_devices) {
             Ok(payload) => DaemonReply::Data(payload),
@@ -1333,8 +1337,12 @@ pub fn dispatch_request(
             Ok(payload) => DaemonReply::Data(payload),
             Err(error) => DaemonReply::Error(format!("{error:#}")),
         },
-        DaemonAction::Reconnect => DaemonReply::Command(DaemonCommand::ReconnectManaged),
-        DaemonAction::ReconnectTrusted => DaemonReply::Command(DaemonCommand::ReconnectTrusted),
+        DaemonAction::Reconnect => {
+            DaemonReply::ask(|answer| DaemonCommand::Reconnect(ReconnectSelection::Managed, answer))
+        }
+        DaemonAction::ReconnectTrusted => {
+            DaemonReply::ask(|answer| DaemonCommand::Reconnect(ReconnectSelection::Trusted, answer))
+        }
         DaemonAction::Reload => DaemonReply::Command(DaemonCommand::Reload(config())),
         DaemonAction::Settings => DaemonReply::Command(DaemonCommand::Settings),
         DaemonAction::OpenSystemSettings => match open_settings() {
@@ -1520,12 +1528,13 @@ async fn wait_without_adapter(
                             config.managed_devices.len()
                         );
                     }
-                    DaemonCommand::StopSearch => {
+                    DaemonCommand::StopSearch(answer) => {
                         mark_search_stopped();
+                        answer.tell(search_stopped(false));
                     }
-                    DaemonCommand::StartSearch => {
+                    DaemonCommand::StartSearch(answer) => {
                         reset_discovery_state("adapter_unavailable");
-                        tell_missing_adapter(SEARCH_ATTEMPT);
+                        tell_missing_adapter(SEARCH_ATTEMPT, &answer);
                         qol_runtime::probe!(
                             "BLUETOOTH_SEARCH",
                             "outcome=failed stage=adapter_unavailable"
@@ -1541,11 +1550,11 @@ async fn wait_without_adapter(
 fn fail_command_without_adapter(command: DaemonCommand) {
     let Some((address, label, action)) = unavailable_device_command(&command) else {
         match command {
-            DaemonCommand::SetAdapterPower(powered) => {
-                tell_missing_adapter(power_attempt(powered));
+            DaemonCommand::SetAdapterPower(powered, answer) => {
+                tell_missing_adapter(power_attempt(powered), &answer);
             }
-            DaemonCommand::ReconnectManaged | DaemonCommand::ReconnectTrusted => {
-                tell_missing_adapter(RECONNECT_ATTEMPT);
+            DaemonCommand::Reconnect(_, answer) => {
+                tell_missing_adapter(RECONNECT_ATTEMPT, &answer);
             }
             _ => {}
         }
@@ -1560,8 +1569,8 @@ fn fail_command_without_adapter(command: DaemonCommand) {
     );
 }
 
-fn tell_missing_adapter(attempt: &str) {
-    send_failure(&could_not(attempt).because("No Bluetooth adapter was found"));
+fn tell_missing_adapter(attempt: &str, answer: &Answer) {
+    answer.failed(&could_not(attempt).because("No Bluetooth adapter was found"));
     qol_runtime::probe!(
         "BLUETOOTH_ACTION",
         "outcome=failed reason=adapter_unavailable"
@@ -1578,12 +1587,11 @@ fn unavailable_device_command(
         DaemonCommand::Connect(address) => Some((address, "Connect", "connect")),
         DaemonCommand::Disconnect(address) => Some((address, "Disconnect", "disconnect")),
         DaemonCommand::Remove(address) => Some((address, "Remove", "remove")),
-        DaemonCommand::SetAdapterPower(_)
-        | DaemonCommand::ReconnectManaged
-        | DaemonCommand::ReconnectTrusted
+        DaemonCommand::SetAdapterPower(..)
+        | DaemonCommand::Reconnect(..)
         | DaemonCommand::Kill
-        | DaemonCommand::StartSearch
-        | DaemonCommand::StopSearch
+        | DaemonCommand::StartSearch(_)
+        | DaemonCommand::StopSearch(_)
         | DaemonCommand::Reload(_)
         | DaemonCommand::Settings => None,
     }
@@ -1653,20 +1661,21 @@ async fn daemon_loop(
                     }
                     continue;
                 }
-                if let DaemonCommand::SetAdapterPower(powered) = command {
+                if let DaemonCommand::SetAdapterPower(powered, answer) = command {
                     match set_adapter_power(&adapter, powered, &mut discovery).await {
                         Ok(()) => {
                             adapter_powered = powered;
                             if powered {
                                 request_all(&mut retries, Instant::now());
                             }
+                            answer.tell(Told::done());
                             qol_runtime::probe!(
                                 "BLUETOOTH_ADAPTER_POWER",
                                 "source=settings powered={powered} outcome=ok"
                             );
                         }
                         Err(error) => {
-                            send_failure(&could_not(power_attempt(powered)).caused_by(&error));
+                            answer.failed(&could_not(power_attempt(powered)).caused_by(&error));
                             qol_runtime::probe!(
                                 "BLUETOOTH_ADAPTER_POWER",
                                 "source=settings powered={powered} outcome=failed"
@@ -1675,7 +1684,7 @@ async fn daemon_loop(
                     }
                     continue;
                 }
-                if matches!(command, DaemonCommand::StartSearch) {
+                if let DaemonCommand::StartSearch(answer) = command {
                     let result = start_search_session(
                         &adapter,
                         config.power_on_adapter,
@@ -1683,17 +1692,20 @@ async fn daemon_loop(
                     ).await;
                     if result.is_ok() {
                         adapter_powered = true;
+                        answer.tell(Told::done());
                         continue;
                     }
                     if let Err(error) = result {
-                        send_failure(&could_not(SEARCH_ATTEMPT).caused_by(&error));
+                        answer.failed(&could_not(SEARCH_ATTEMPT).caused_by(&error));
                         mark_search_stopped();
                         qol_runtime::probe!("BLUETOOTH_SEARCH", "outcome=failed stage=start");
                     }
                     continue;
                 }
-                if matches!(command, DaemonCommand::StopSearch) {
+                if let DaemonCommand::StopSearch(answer) = command {
+                    let was_searching = discovery.is_some();
                     stop_search_session(&mut discovery, "cancelled");
+                    answer.tell(search_stopped(was_searching));
                     continue;
                 }
                 if let DaemonCommand::Pair(address) = command {
@@ -1752,13 +1764,11 @@ async fn daemon_loop(
                     );
                     continue;
                 }
-                let selection = if matches!(command, DaemonCommand::ReconnectTrusted) {
-                    ReconnectSelection::Trusted
-                } else {
-                    ReconnectSelection::Managed
+                let DaemonCommand::Reconnect(selection, answer) = command else {
+                    continue;
                 };
                 crate::handoff::release_managed_for_user(config);
-                operations.reconnect(adapter.clone(), config.clone(), selection);
+                operations.reconnect(adapter.clone(), config.clone(), selection, answer);
             }
             event = adapter_events.next() => {
                 match event {
@@ -2874,9 +2884,6 @@ fn apply_report(
 }
 
 fn report_reconnect(report: &ReconnectReport, selection: ReconnectSelection) {
-    if let Some(failure) = report.unanswered() {
-        send_failure(&failure);
-    }
     let selection = selection_label(selection);
     qol_runtime::probe!(
         "BLUETOOTH_MANUAL",
@@ -2887,8 +2894,7 @@ fn report_reconnect(report: &ReconnectReport, selection: ReconnectSelection) {
     );
 }
 
-fn report_failed_reconnect(error: &anyhow::Error, selection: ReconnectSelection, stage: &str) {
-    send_failure(&could_not(RECONNECT_ATTEMPT).caused_by(error));
+fn report_failed_reconnect(selection: ReconnectSelection, stage: &str) {
     qol_runtime::probe!(
         "BLUETOOTH_MANUAL",
         "selection={} outcome=failed stage={stage}",
@@ -2924,6 +2930,7 @@ mod tests {
     };
     use qol_audio::control::{Card, Sink, Source, SourceOutput};
     use qol_audio::devices::{AudioDevice, Identity, Kind, State};
+    use qol_plugin_daemon::testing::unasked;
     use qol_runtime::protocol::DaemonRequest;
     use std::collections::{BTreeMap, HashMap};
 
@@ -2952,9 +2959,13 @@ mod tests {
             (DaemonAction::DisableAdapter, "disable_adapter", false),
         ];
         for (action, id, expected) in cases {
+            let DaemonReply::Ask(command) = dispatch_request(action, &request(id), test_config)
+            else {
+                panic!("{id} must wait for the adapter");
+            };
             assert!(matches!(
-                dispatch_request(action, &request(id), test_config),
-                DaemonReply::Command(DaemonCommand::SetAdapterPower(powered)) if powered == expected
+                command(unasked()),
+                DaemonCommand::SetAdapterPower(powered, _) if powered == expected
             ));
         }
     }
@@ -3020,7 +3031,7 @@ mod tests {
             Some((address, "Connect", "connect"))
         );
         assert_eq!(
-            super::unavailable_device_command(&DaemonCommand::SetAdapterPower(true)),
+            super::unavailable_device_command(&DaemonCommand::SetAdapterPower(true, unasked())),
             None
         );
     }

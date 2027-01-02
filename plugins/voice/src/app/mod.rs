@@ -43,7 +43,7 @@ pub fn send_request(action: &str, input: serde_json::Value) -> Result<Option<ser
         core_daemon::send_request(&DAEMON_CONFIG, action, input, Duration::from_secs(10))
             .context("qol-voice daemon is not reachable")?;
     match response {
-        DaemonResponse::Handled { data } => Ok(data),
+        DaemonResponse::Handled { data, .. } => Ok(data),
         DaemonResponse::Fallback => anyhow::bail!("qol-voice daemon declined action `{action}`"),
         DaemonResponse::Error { message } => anyhow::bail!(message),
         DaemonResponse::NotReady { phase, detail } => {

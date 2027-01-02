@@ -116,6 +116,9 @@ fn validate_action_declaration(action_id: &str, action: &ActionDeclaration) -> R
     if let Some(fault) = action.systems_fault() {
         bail!("action catalog entry {:?} {fault}", action_id);
     }
+    if let Some(fault) = action.result_fault() {
+        bail!("action catalog entry {:?} {fault}", action_id);
+    }
     validate_args(action_id, action.args.as_deref())?;
     validate_kind_contract(action_id, action)
 }

@@ -17,11 +17,11 @@ impl ActionTimer {
         }
     }
 
-    pub(crate) fn finish(self, outcome: &Result<(), String>) {
+    pub(crate) fn finish<T>(self, outcome: &Result<T, String>) {
         #[cfg(debug_assertions)]
         {
             let (status, detail) = match outcome {
-                Ok(()) => ("ok", String::new()),
+                Ok(_) => ("ok", String::new()),
                 Err(error) => ("err", format!(" err={error:?}")),
             };
             qol_runtime::probe!(

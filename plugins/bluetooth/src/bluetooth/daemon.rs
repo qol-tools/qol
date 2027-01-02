@@ -1,4 +1,6 @@
 use anyhow::Result;
+use qol_plugin_daemon::answer::Answer;
+use qol_runtime::protocol::Told;
 
 use crate::config::ReconnectConfig;
 
@@ -38,9 +40,17 @@ pub enum DaemonAction {
 
 pub enum DaemonReply<C> {
     Command(C),
+    Ask(Box<dyn FnOnce(Answer) -> C>),
+    Told(Told),
     Handled,
     Data(serde_json::Value),
     Error(String),
+}
+
+impl<C> DaemonReply<C> {
+    pub fn ask(command: impl FnOnce(Answer) -> C + 'static) -> Self {
+        Self::Ask(Box::new(command))
+    }
 }
 
 #[derive(Clone, Copy)]

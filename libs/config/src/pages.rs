@@ -6,6 +6,8 @@ pub struct Pages {
     pub root: String,
     #[serde(default)]
     pub pages: IndexMap<String, Page>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub landing: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -148,7 +150,14 @@ impl Pages {
         Self {
             root: root.into(),
             pages: IndexMap::new(),
+            landing: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub fn landing<P: Into<String>>(mut self, on: impl IntoIterator<Item = P>) -> Self {
+        self.landing = on.into_iter().map(Into::into).collect();
+        self
     }
 
     pub fn page(&self, id: &str) -> Option<&Page> {
@@ -161,7 +170,8 @@ impl Pages {
 
     pub fn only(&self, open: &[String]) -> Pages {
         let mut only = Pages::new(self.root.clone());
-        for id in std::iter::once(&self.root).chain(open) {
+        only.landing.clone_from(&self.landing);
+        for id in std::iter::once(&self.root).chain(open).chain(&self.landing) {
             if let Some(page) = self.pages.get(id) {
                 only.pages.entry(id.clone()).or_insert_with(|| page.clone());
             }
@@ -190,6 +200,11 @@ impl Pages {
         let mut problems = Vec::new();
         if !self.pages.contains_key(&self.root) {
             problems.push(format!("the root page `{}` is missing", self.root));
+        }
+        for id in &self.landing {
+            if !self.pages.contains_key(id) {
+                problems.push(format!("the landing page `{id}` is missing"));
+            }
         }
         for (id, page) in &self.pages {
             let mut seen = std::collections::HashSet::new();
@@ -522,6 +537,18 @@ mod tests {
         assert_eq!(
             sample().only(&[]).pages.keys().collect::<Vec<_>>(),
             ["main"]
+        );
+    }
+
+    #[test]
+    fn a_landing_page_comes_along_unasked_and_must_exist() {
+        let only = sample().landing(["waiting"]).only(&[]);
+        assert_eq!(only.pages.keys().collect::<Vec<_>>(), ["main", "waiting"]);
+        assert_eq!(only.landing, ["waiting"]);
+        assert!(only.problems().is_empty());
+        assert_eq!(
+            sample().landing(["gone"]).problems(),
+            ["the landing page `gone` is missing"]
         );
     }
 

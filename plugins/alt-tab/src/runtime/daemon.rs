@@ -81,6 +81,8 @@ mod tests {
                 ReadResult::Command(Command::Theme { .. }) => "theme",
                 ReadResult::Fallback => "fallback",
                 ReadResult::HandledWithData(_) => "handled-with-data",
+                ReadResult::Asked(..) => "asked",
+                ReadResult::Told(_) | ReadResult::ToldWithData(..) => "told",
                 ReadResult::Error(_) => "error",
                 ReadResult::Ignore => "ignore",
             };

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use qol_audio::meter::Meter;
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
+use qol_runtime::protocol::Told;
 use qol_sync::Mutex;
 use serde::Serialize;
 
@@ -324,10 +325,13 @@ fn next_output() -> ReadResult<Command> {
         }
         Ok(next)
     });
-    match next {
-        Ok(_) => ReadResult::Handled,
-        Err(error) => ReadResult::Error(format!("{error:#}")),
-    }
+    told(next.map(|next| {
+        let name = next.row.label;
+        if next.switched {
+            return Told::says(format!("Output: {name}"));
+        }
+        Told::nothing(format!("{name} is the only sound output"))
+    }))
 }
 
 fn volume() -> ReadResult<Command> {
@@ -368,8 +372,15 @@ fn requested_percent(input: &serde_json::Value) -> Option<u32> {
 }
 
 fn volume_step(delta: i32) -> ReadResult<Command> {
-    match crate::volume::step(delta) {
-        Ok(_) => ReadResult::Handled,
+    told(
+        crate::volume::step(delta)
+            .map(|percent| Told::shows(format!("Volume {percent}%"), format!("{percent}%"))),
+    )
+}
+
+fn told(result: anyhow::Result<Told>) -> ReadResult<Command> {
+    match result {
+        Ok(told) => ReadResult::Told(told),
         Err(error) => ReadResult::Error(format!("{error:#}")),
     }
 }

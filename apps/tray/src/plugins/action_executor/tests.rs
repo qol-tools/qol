@@ -69,6 +69,7 @@ fn make_catalog_plugin(
             label: "Action".to_string(),
             verb: None,
             thing: None,
+            result: None,
             kind: ActionType::Run,
             continuous: false,
             while_held: false,
@@ -1005,7 +1006,7 @@ fn press_lamp_switch(
             }
             let data = (request.action == "status").then(|| answer.clone());
             asked.push(request.action);
-            let reply = qol_runtime::protocol::DaemonResponse::Handled { data };
+            let reply = qol_runtime::protocol::DaemonResponse::handled(data);
             writeln!(stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
         }
         asked

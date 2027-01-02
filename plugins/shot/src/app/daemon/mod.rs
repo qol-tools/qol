@@ -2,13 +2,18 @@ use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
+use qol_plugin_daemon::daemon::{
+    self as core_daemon, Answer, DaemonConfig, ReadResult, SocketSource,
+};
+
+use crate::capture::actions::ShotAction;
 
 pub enum Command {
     Screenshot,
     Preview,
     Reload,
     Theme,
+    Copy(ShotAction, Answer),
     Cli(String),
     Kill,
 }
@@ -61,6 +66,8 @@ fn parse_command(cmd: &str) -> ReadResult<Command> {
         "screenshot" => ReadResult::Command(Command::Screenshot),
         "preview" => ReadResult::Command(Command::Preview),
         "reload" => ReadResult::Command(Command::Reload),
+        "copy" => ReadResult::ask(|answer| Command::Copy(ShotAction::Copy, answer)),
+        "copy-path" => ReadResult::ask(|answer| Command::Copy(ShotAction::CopyPath, answer)),
         theme if theme == "theme" || theme.starts_with("theme ") => {
             ReadResult::Command(Command::Theme)
         }
@@ -101,7 +108,8 @@ mod tests {
             ("screenshot", "screenshot"),
             ("preview", "preview"),
             ("reload", "reload"),
-            ("copy", "cli:copy"),
+            ("copy", "copy:Copy"),
+            ("copy-path", "copy:Copy Path"),
             ("record", "cli:record"),
             ("screenshot-monitor", "cli:screenshot-monitor"),
             ("record-monitor", "cli:record-monitor"),
@@ -121,6 +129,13 @@ mod tests {
                 ReadResult::Command(Command::Reload) => "reload".to_string(),
                 ReadResult::Command(Command::Theme) => "theme".to_string(),
                 ReadResult::Command(Command::Cli(action)) => format!("cli:{action}"),
+                ReadResult::Asked(Command::Copy(action, _), _) => {
+                    format!("copy:{}", action.label())
+                }
+                ReadResult::Command(Command::Copy(..)) | ReadResult::Asked(..) => {
+                    "unexpected".to_string()
+                }
+                ReadResult::Told(_) | ReadResult::ToldWithData(..) => "told".to_string(),
                 ReadResult::HandledWithData(_) => "handled-with-data".to_string(),
                 ReadResult::Fallback => "fallback".to_string(),
                 ReadResult::Error(_) => "error".to_string(),

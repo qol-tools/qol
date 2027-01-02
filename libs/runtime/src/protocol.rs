@@ -39,6 +39,8 @@ pub enum DaemonResponse {
     Handled {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         data: Option<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        told: Option<Told>,
     },
     Fallback,
     Error {
@@ -50,6 +52,87 @@ pub enum DaemonResponse {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
     },
+}
+
+impl DaemonResponse {
+    pub fn handled(data: Option<serde_json::Value>) -> Self {
+        Self::Handled { data, told: None }
+    }
+
+    pub fn told(told: Told) -> Self {
+        Self::Handled {
+            data: None,
+            told: Some(told),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum Told {
+    Done {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opens: Option<Opens>,
+    },
+    Nothing {
+        text: String,
+    },
+    Sent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opens {
+    pub label: String,
+    pub action: String,
+}
+
+impl Told {
+    pub fn done() -> Self {
+        Self::Done {
+            text: None,
+            value: None,
+            opens: None,
+        }
+    }
+
+    pub fn says(text: impl Into<String>) -> Self {
+        Self::Done {
+            text: Some(text.into()),
+            value: None,
+            opens: None,
+        }
+    }
+
+    pub fn shows(text: impl Into<String>, value: impl Into<String>) -> Self {
+        Self::Done {
+            text: Some(text.into()),
+            value: Some(value.into()),
+            opens: None,
+        }
+    }
+
+    pub fn nothing(text: impl Into<String>) -> Self {
+        Self::Nothing { text: text.into() }
+    }
+
+    #[must_use]
+    pub fn opening(self, label: impl Into<String>, action: impl Into<String>) -> Self {
+        let Self::Done { text, value, .. } = self else {
+            return self;
+        };
+        Self::Done {
+            text,
+            value,
+            opens: Some(Opens {
+                label: label.into(),
+                action: action.into(),
+            }),
+        }
+    }
 }
 
 // ── Runtime state protocol (plugin ↔ qol-tray runtime server) ──────
@@ -171,6 +254,8 @@ pub struct NotificationMeta {
     pub key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activate_label: Option<String>,
 }
 
 /// Ack for the plugin-to-host push requests (`PushNotification`, `PushStatus`).
@@ -617,6 +702,7 @@ mod tests {
             duration_ms: Some(0),
             key: Some("k".to_string()),
             image: Some("/tmp/a.png".to_string()),
+            activate_label: Some("Open".to_string()),
         };
         let wire = serde_json::to_string(&meta).unwrap();
         assert_eq!(

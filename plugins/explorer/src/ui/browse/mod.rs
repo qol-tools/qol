@@ -236,6 +236,10 @@ impl Browser {
         self.messages.take()
     }
 
+    pub(crate) fn message_sender(&self) -> Sender<Message> {
+        self.outbox.clone()
+    }
+
     pub fn post(&mut self, message: Message) {
         let Err(SendError(message)) = self.outbox.send(message) else {
             return;
@@ -666,6 +670,18 @@ impl Browser {
         };
         self.picks.toggle(&path);
         true
+    }
+
+    pub fn click_pick(&mut self, row: usize) -> bool {
+        if self.picks.is_empty() && self.cursor_is_chosen() {
+            self.add_pick(self.cursor);
+        }
+        self.add_pick(row)
+    }
+
+    fn cursor_is_chosen(&self) -> bool {
+        let cursor = self.entry(self.cursor).map(|entry| entry.path.as_path());
+        cursor.is_some() && cursor == self.chosen.as_deref()
     }
 
     pub fn add_pick(&mut self, row: usize) -> bool {

@@ -176,7 +176,7 @@ fn finish_screenshot(output_file: Option<PathBuf>) -> Result<Option<PathBuf>> {
     };
     let config = crate::config::load();
     let completion = PreviewCompletion::new(&output_file, config.capture.open_folder_after_save);
-    completion.announce_saved();
+    completion.saved(true);
     present_capture(&output_file, completion);
     Ok(Some(output_file))
 }
@@ -195,7 +195,7 @@ fn present_capture(output_file: &Path, completion: PreviewCompletion) {
 
 fn copy_latest(action: ShotAction) -> Result<CommandResult> {
     let path = actions::perform_on_latest(action)?;
-    send_notification(action.done_message(), &path.display().to_string());
+    action.tell_done(&path);
     Ok(CommandResult::success(format!("{}\n", path.display())))
 }
 

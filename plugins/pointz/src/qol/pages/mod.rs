@@ -83,6 +83,9 @@ impl Memory {
             self.focus = None;
         }
         let Some(before) = &self.pairing_from else {
+            if snapshot.pairing.is_some() {
+                self.began(snapshot);
+            }
             return false;
         };
         if let Some(joined) = snapshot
@@ -130,6 +133,7 @@ pub(crate) fn build(snapshot: &Snapshot, memory: &Memory, now: DateTime<Local>) 
     pages.insert(LIST, list(snapshot, memory, now));
     if let Some(pairing) = &snapshot.pairing {
         pages.insert(PAIR, pair(pairing));
+        pages = pages.landing([LIST, PAIR]);
     }
     pages.insert(APP, app());
     for phone in &snapshot.phones {

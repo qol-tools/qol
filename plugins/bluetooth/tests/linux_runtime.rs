@@ -207,7 +207,7 @@ fn search_status_reports_searching_as_soon_as_scan_is_acknowledged() {
 
 fn search_stays_responsive_while(action: &str) {
     let fixture = Fixture::start(false, false, false);
-    fixture.action(action);
+    let _pressed = fixture.press(action);
     assert!(
         wait(
             || fixture.state.lock().unwrap().stalled > 0,

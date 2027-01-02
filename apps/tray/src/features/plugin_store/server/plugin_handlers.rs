@@ -7,6 +7,7 @@ use super::types::{
 use crate::features::host_defaults::{self, PluginRow};
 use crate::plugins::action_executor::ActionExecutionError;
 use crate::plugins::capabilities::{PermissionState, PermissionStatus};
+use crate::plugins::SharedPluginManager;
 use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
@@ -34,6 +35,10 @@ pub(super) fn routes() -> Router<AppState> {
         .route(
             "/plugins/{id}/actions/{action}/press",
             post(press_plugin_action),
+        )
+        .route(
+            "/plugins/{id}/actions/{action}/told",
+            post(tell_plugin_action),
         )
         .route("/plugins/{id}/settings", post(open_settings_surface))
         .route(
@@ -175,11 +180,39 @@ pub(super) async fn get_registry(
     .map_err(join_error_response)?
 }
 
+type RunAction = fn(
+    &SharedPluginManager,
+    &str,
+    &str,
+    serde_json::Value,
+) -> Result<Option<serde_json::Value>, ActionExecutionError>;
+
 pub(super) async fn execute_plugin_action(
-    Path((id, action)): Path<(String, String)>,
+    Path(asked): Path<(String, String)>,
     State(state): State<AppState>,
     headers: HeaderMap,
     input: Option<Json<serde_json::Value>>,
+) -> (StatusCode, Json<ExecuteActionResult>) {
+    let run = crate::plugins::action_executor::try_execute_action_with_input_result;
+    run_plugin_action(asked, state, headers, input, run).await
+}
+
+async fn tell_plugin_action(
+    Path(asked): Path<(String, String)>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    input: Option<Json<serde_json::Value>>,
+) -> (StatusCode, Json<ExecuteActionResult>) {
+    let run = crate::plugins::action_executor::run_told;
+    run_plugin_action(asked, state, headers, input, run).await
+}
+
+async fn run_plugin_action(
+    (id, action): (String, String),
+    state: AppState,
+    headers: HeaderMap,
+    input: Option<Json<serde_json::Value>>,
+    run: RunAction,
 ) -> (StatusCode, Json<ExecuteActionResult>) {
     qol_runtime::probe!("ACTION_RECV", "plugin={} action={}", id, action);
     if validate_plugin_id(&id).is_err() {
@@ -216,12 +249,7 @@ pub(super) async fn execute_plugin_action(
             })
             .unwrap_or(false);
         let worker_input = amend_input_with_agent_home(worker_input, accepts, agent_home);
-        let result = crate::plugins::action_executor::try_execute_action_with_input_result(
-            &plugin_manager,
-            &worker_id,
-            &worker_action,
-            worker_input,
-        );
+        let result = run(&plugin_manager, &worker_id, &worker_action, worker_input);
         trace_action_resolve("done", &worker_id, &worker_action, &resolve_started);
         result
     })

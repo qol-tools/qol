@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use qol_gpui::{format_bytes, format_duration};
 
-use super::ops::{Held, MoveState};
+use super::ops::MoveState;
 use crate::ops::history::{
     Action, Change, Direction, Outcome as Verdict, Reason, Source, Step, Top, Undone,
 };
@@ -14,15 +14,12 @@ pub(super) const UNREAD: &str = "Explorer hit an error while it read them";
 const UNREACHED: &str =
     "Explorer hit an error before it was done, so check whether it is still there";
 
-pub(super) fn held_note(held: Held, count: usize, into: Option<&str>) -> String {
-    let word = match held {
-        Held::Cut => "cut",
-        Held::Copied => "copied",
-    };
-    match into {
-        Some(folder) => format!("{count} {word}. Press ctrl+v to paste into {folder}"),
-        None => format!("{count} {word}. Open a folder and press ctrl+v"),
-    }
+pub(super) fn paste_hint(folder: &str) -> String {
+    format!("Press ctrl+v to paste into {folder}")
+}
+
+pub(super) fn nothing_held() -> Message {
+    Message::warn("Nothing to paste", "Copy or cut some files first.")
 }
 
 pub(super) fn already_in(into: &Path, here: &Path) -> Message {

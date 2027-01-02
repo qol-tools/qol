@@ -3,8 +3,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
-use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
-use qol_plugin_daemon::notification::{send_failure, send_notification};
+use qol_plugin_daemon::daemon::{
+    self as core_daemon, Answer, DaemonConfig, ReadResult, SocketSource,
+};
+use qol_runtime::protocol::Told;
 use qol_runtime::{could_not, Refusal};
 
 use crate::detection::clash::{
@@ -92,16 +94,18 @@ impl ReclaimJob {
         self.running.load(Ordering::Acquire)
     }
 
-    fn start(&self) {
+    fn start(&self, answer: Answer) {
         if self.running.swap(true, Ordering::AcqRel) {
+            answer.tell(Told::nothing("The controller is already being fixed"));
             return;
         }
         let running = Arc::clone(&self.running);
         std::thread::spawn(move || {
-            if let Err(error) = reclaim_once() {
-                send_failure(&could_not("fix the controller").caused_by(&error));
-            }
+            let ended = reclaim()
+                .map(Told::says)
+                .map_err(|error| could_not("fix the controller").caused_by(&error));
             running.store(false, Ordering::Release);
+            answer.end(ended);
         });
     }
 }
@@ -233,10 +237,9 @@ fn handle_action(runtime: &mut DaemonRuntime, action: &str) -> ReadResult<()> {
         "ping" => ReadResult::Handled,
         "kill" => ReadResult::Handled,
         "apply_fixes" => match apply_pending() {
-            Ok(message) => {
+            Ok(told) => {
                 runtime.snapshots.invalidate();
-                qol_plugin_daemon::notification::send_banner("Controller fixes", &message, None);
-                ReadResult::Handled
+                ReadResult::Told(told)
             }
             Err(error) => ReadResult::Error(format!("{error:#}")),
         },
@@ -244,10 +247,7 @@ fn handle_action(runtime: &mut DaemonRuntime, action: &str) -> ReadResult<()> {
             Ok(()) => ReadResult::Handled,
             Err(error) => ReadResult::Error(format!("{error:#}")),
         },
-        "reclaim_controller" => {
-            runtime.reclaim.start();
-            ReadResult::Handled
-        }
+        "reclaim_controller" => ReadResult::ask(|answer| runtime.reclaim.start(answer)),
         "status" | "controllers_snapshot" | "controllers_status" | "list_controllers" => {
             let snapshot = runtime.snapshots.current();
             let mut payload = snapshot_payload(&snapshot);
@@ -261,12 +261,6 @@ fn handle_action(runtime: &mut DaemonRuntime, action: &str) -> ReadResult<()> {
         }
         _ => ReadResult::Error(format!("unknown action: {action}")),
     }
-}
-
-fn reclaim_once() -> Result<()> {
-    let message = reclaim()?;
-    send_notification("Controllers", &message);
-    Ok(())
 }
 
 fn reclaim() -> Result<String> {
@@ -457,7 +451,7 @@ fn native_connection_payload(connection: platform::NativeConnection) -> serde_js
     })
 }
 
-fn apply_pending() -> Result<String> {
+fn apply_pending() -> Result<Told> {
     let paths = SystemPaths::real();
     let devices = platform::read_devices();
     let targets = match_devices(&devices);
@@ -469,10 +463,13 @@ fn apply_pending() -> Result<String> {
         .filter(|target| compute(&paths, target) != FixState::Applied)
         .count();
     if pending == 0 {
-        return Ok("all driver-specific fixes already applied".to_string());
+        return Ok(Told::nothing("Every controller fix is already applied"));
     }
     apply::apply(&targets)?;
-    Ok(format!("applied {pending} driver-specific fix(es)"))
+    Ok(Told::says(format!(
+        "Applied {pending} controller fix{}",
+        if pending == 1 { "" } else { "es" }
+    )))
 }
 
 pub fn execute_action_once(action: &str) -> Result<Option<String>> {
@@ -480,11 +477,13 @@ pub fn execute_action_once(action: &str) -> Result<Option<String>> {
         bail!("unknown action: {action}");
     }
     if action == "reclaim_controller" {
-        return reclaim_once().map(|()| None);
+        return reclaim().map(Some);
     }
     let mut runtime = DaemonRuntime::default();
     match handle_action(&mut runtime, action) {
         ReadResult::HandledWithData(data) => Ok(Some(data.to_string())),
+        ReadResult::Told(Told::Done { text, .. }) => Ok(text),
+        ReadResult::Told(Told::Nothing { text }) => Ok(Some(text)),
         ReadResult::Error(message) => bail!(message),
         _ => Ok(None),
     }

@@ -1419,16 +1419,16 @@ impl EditorView {
                                     view.pin_edited(decoded, window, cx);
                                 }
                                 (output, _) => {
-                                    let title = match output {
+                                    let path = &view.document.path;
+                                    match output {
                                         EditorOutput::Save | EditorOutput::Pin => {
-                                            "Screenshot updated"
+                                            send_notification(
+                                                "Screenshot updated",
+                                                &path.display().to_string(),
+                                            )
                                         }
-                                        EditorOutput::Action(action) => action.done_message(),
-                                    };
-                                    send_notification(
-                                        title,
-                                        &view.document.path.display().to_string(),
-                                    );
+                                        EditorOutput::Action(action) => action.tell_done(path),
+                                    }
                                     view.close(cx);
                                 }
                             }

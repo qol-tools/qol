@@ -1,15 +1,14 @@
 use std::fs::{self, File};
 use std::io::BufReader;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use md5::{Digest, Md5};
+use qol_fs::file_uri;
 
 use super::super::super::{Flavor, ThumbError};
 
 const SHARED_FLAVORS: [&str; 4] = ["normal", "large", "x-large", "xx-large"];
-const URI_SAFE: &[u8] = b"-._~/!$&'()*+,=:@";
 const URI_KEY: &str = "Thumb::URI";
 const MTIME_KEY: &str = "Thumb::MTime";
 
@@ -39,18 +38,6 @@ impl Stamp {
     fn own_name(&self) -> String {
         format!("{}-{}.png", self.hash, self.mtime)
     }
-}
-
-pub(super) fn file_uri(path: &Path) -> String {
-    let mut uri = String::from("file://");
-    for &byte in path.as_os_str().as_bytes() {
-        if byte.is_ascii_alphanumeric() || URI_SAFE.contains(&byte) {
-            uri.push(char::from(byte));
-        } else {
-            uri.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    uri
 }
 
 pub(super) fn shared(stamp: &Stamp, flavor: Flavor) -> Option<PathBuf> {

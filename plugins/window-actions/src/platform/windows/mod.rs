@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use qol_runtime::protocol::Told;
 use qol_windowing::{WindowId, WindowRect};
 
 use crate::action::WindowAction;
@@ -27,21 +28,22 @@ pub(crate) fn execute_action(
     action: WindowAction,
     store: &FileMinimizedStateStore,
     config: &WindowActionsConfig,
-) -> Result<(), String> {
+) -> Result<Told, String> {
     win32::ensure_dpi_awareness();
     let fraction = config.snap_fraction;
-    match action {
+    let acted = match action {
         WindowAction::SnapLeft => place_foreground(|work| layout::snap_left(work, fraction)),
         WindowAction::SnapRight => place_foreground(|work| layout::snap_right(work, fraction)),
         WindowAction::SnapBottom => place_foreground(|work| layout::snap_bottom(work, fraction)),
         WindowAction::Center => place_foreground(|work| layout::centered(work, config)),
         WindowAction::Maximize => foreground().map(Window::maximize),
         WindowAction::Minimize => restore::minimize_window(&Win32Windows, store),
-        WindowAction::Restore => restore::restore_window(&Win32Windows, store),
+        WindowAction::Restore => return restore::restore_window(&Win32Windows, store),
         WindowAction::MoveMonitorLeft => move_monitor(-1),
         WindowAction::MoveMonitorRight => move_monitor(1),
         WindowAction::Glide(_) | WindowAction::PrintWorkAreas => Err(action.unknown_message()),
-    }
+    };
+    acted.map(|()| Told::done())
 }
 
 pub(crate) fn state_file_path() -> PathBuf {
@@ -58,9 +60,7 @@ fn responsive(window: Window) -> Result<Window, String> {
     if !window.is_hung() {
         return Ok(window);
     }
-    let message = hung_refusal(&window.title());
-    qol_plugin_daemon::notification::send_notification("Window Actions", &message);
-    Err(message)
+    Err(hung_refusal(&window.title()))
 }
 
 fn hung_refusal(title: &str) -> String {

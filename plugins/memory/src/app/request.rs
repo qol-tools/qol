@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use qol_plugin_daemon::daemon::ReadResult;
-use qol_runtime::protocol::DaemonRequest;
+use qol_runtime::protocol::{DaemonRequest, Told};
 use qol_sync::Mutex;
 use serde_json::{json, Value};
 
@@ -25,7 +25,7 @@ pub(super) fn handle_with(
     let result = match request.action.as_str() {
         "ping" | "kill" => return ReadResult::Handled,
         "ask" => ask(state, &request.input),
-        "status" => status(state),
+        "status" => return told_status(status(state)),
         "continue" => continue_request(state, &request.input),
         "capture" => capture(state, &request.input),
         "supersede" => supersede(state, &request.input),
@@ -95,6 +95,21 @@ fn status(state: &Arc<Mutex<WarmState>>) -> Result<Value> {
     let mut warm = state.lock();
     let (store, _aliases, units, notes) = warm.views()?;
     crate::ask::status_with_layers(store, units, notes)
+}
+
+fn told_status(result: Result<Value>) -> ReadResult<()> {
+    match result {
+        Ok(payload) => ReadResult::ToldWithData(Told::says(status_words(&payload)), payload),
+        Err(error) => ReadResult::Error(format!("{error:#}")),
+    }
+}
+
+fn status_words(status: &Value) -> &'static str {
+    match status["index_caches"]["pool"].as_str() {
+        Some("fresh") => "Memory is up to date",
+        Some("stale") => "Memory has new notes to read",
+        _ => "Memory has not been built",
+    }
 }
 
 fn continue_request(state: &Arc<Mutex<WarmState>>, input: &Value) -> Result<Value> {

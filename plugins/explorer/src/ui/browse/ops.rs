@@ -48,7 +48,7 @@ pub struct Stepping {
 pub(super) struct Holding {
     pub held: Held,
     pub paths: BTreeSet<PathBuf>,
-    pub picks_version: u64,
+    pub picks_version: Option<u64>,
 }
 
 pub(super) enum Work {
@@ -118,6 +118,7 @@ pub(super) struct UndoAsk {
 
 pub(super) struct Ops {
     pub holding: Option<Holding>,
+    cancelled_cut: BTreeSet<PathBuf>,
     pub history: History,
     pub tools: Tools,
     pub records: Vec<MoveRecord>,
@@ -144,6 +145,7 @@ impl Ops {
         let (sender, work) = mpsc::channel();
         Self {
             holding: None,
+            cancelled_cut: BTreeSet::new(),
             history: History::default(),
             tools: Tools::system(),
             records: Vec::new(),
@@ -230,16 +232,42 @@ impl Browser {
             self.folder(),
             Done::ended(activity::Outcome::Done, paths.len()),
         );
+        self.ops.cancelled_cut.clear();
         self.ops.holding = Some(Holding {
             held,
             paths,
-            picks_version: self.picks.version(),
+            picks_version: Some(self.picks.version()),
         });
         true
     }
 
-    pub fn holds(&self) -> bool {
-        self.ops.holding.is_some()
+    pub fn take_up(&mut self, offered: Option<(Held, Vec<PathBuf>)>) {
+        let Some((held, paths)) = offered else {
+            self.ops.holding = None;
+            return;
+        };
+        let paths: BTreeSet<PathBuf> = paths.into_iter().collect();
+        if held == Held::Cut && paths == self.ops.cancelled_cut {
+            self.ops.holding = None;
+            return;
+        }
+        let known = self
+            .ops
+            .holding
+            .as_ref()
+            .is_some_and(|holding| holding.held == held && holding.paths == paths);
+        if known {
+            return;
+        }
+        self.ops.holding = Some(Holding {
+            held,
+            paths,
+            picks_version: None,
+        });
+    }
+
+    pub fn let_go(&mut self) {
+        self.ops.holding = None;
     }
 
     pub fn is_cut(&self, entry: &Entry) -> bool {
@@ -259,8 +287,11 @@ impl Browser {
         self.paste_into(into)
     }
 
-    fn paste_into(&mut self, into: PathBuf) -> Option<Transfer> {
-        let holding = self.ops.holding.as_ref()?;
+    pub fn paste_into(&mut self, into: PathBuf) -> Option<Transfer> {
+        let Some(holding) = self.ops.holding.as_ref() else {
+            self.post(ops_text::nothing_held());
+            return None;
+        };
         let verb = match holding.held {
             Held::Copied => Verb::Copy,
             Held::Cut => Verb::Move,
@@ -293,7 +324,7 @@ impl Browser {
             self.entry(self.cursor)
                 .filter(|entry| self.chosen.as_deref() == Some(entry.path.as_path()))
         };
-        let unchanged = self.picks.version() == holding.picks_version;
+        let unchanged = holding.picks_version == Some(self.picks.version());
         let target = if unchanged || self.picks.count_in(here) == 0 {
             chosen()
         } else {
@@ -600,14 +631,8 @@ impl Browser {
                 return note;
             }
         }
-        let holding = self.ops.holding.as_ref()?;
         let into = self.paste_target();
-        let target = (into.as_path() != self.folder()).then(|| ops_text::name_of(&into));
-        Some(ops_text::held_note(
-            holding.held,
-            holding.paths.len(),
-            target.as_deref(),
-        ))
+        (into.as_path() != self.folder()).then(|| ops_text::paste_hint(&ops_text::name_of(&into)))
     }
 
     pub(super) fn drain_ops(&mut self) -> bool {
@@ -694,7 +719,11 @@ impl Browser {
 
     pub(super) fn dismiss_ops(&mut self) -> bool {
         let changed = self.ops.holding.is_some() || self.ops.moves_open;
-        self.ops.holding = None;
+        if let Some(holding) = self.ops.holding.take() {
+            if holding.held == Held::Cut {
+                self.ops.cancelled_cut = holding.paths;
+            }
+        }
         self.ops.moves_open = false;
         changed
     }

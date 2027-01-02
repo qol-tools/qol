@@ -1,6 +1,8 @@
 use std::sync::mpsc::Sender;
 
-use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
+use qol_plugin_daemon::daemon::{
+    self as core_daemon, Answer, DaemonConfig, ReadResult, SocketSource,
+};
 use qol_runtime::could_not;
 use qol_runtime::protocol::DaemonRequest;
 use qol_terminal_sessions::SessionId;
@@ -15,10 +17,10 @@ pub const CONFIG: DaemonConfig = DaemonConfig {
 #[derive(Debug)]
 pub enum Command {
     Open,
-    NextAttention,
+    NextAttention(Answer),
     Focus(SessionId),
     Reopen(String),
-    Snapshot,
+    Snapshot(Answer),
     Kill,
     Theme {
         native: Option<String>,
@@ -53,8 +55,8 @@ fn parse_command(cmd: &str) -> ReadResult<Command> {
     match cmd {
         "ping" => ReadResult::Handled,
         "open" => ReadResult::Command(Command::Open),
-        "next" => ReadResult::Command(Command::NextAttention),
-        "snapshot" => ReadResult::Command(Command::Snapshot),
+        "next" => ReadResult::ask(Command::NextAttention),
+        "snapshot" => ReadResult::ask(Command::Snapshot),
         "kill" => ReadResult::Command(Command::Kill),
         SWITCHBOARD_ACTION => {
             open_switchboard();
@@ -142,7 +144,7 @@ mod tests {
         };
         assert!(matches!(
             parse_request(&request),
-            ReadResult::Command(Command::NextAttention)
+            ReadResult::Asked(Command::NextAttention(_), _)
         ));
     }
 

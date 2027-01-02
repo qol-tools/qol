@@ -63,29 +63,7 @@ fn unescape(value: &str) -> String {
 }
 
 fn file_path(uri: &str) -> Option<PathBuf> {
-    let encoded = uri.strip_prefix("file://")?.as_bytes();
-    let mut bytes = Vec::with_capacity(encoded.len());
-    let mut index = 0;
-    while index < encoded.len() {
-        let byte = encoded[index];
-        let hex = encoded
-            .get(index + 1..index + 3)
-            .and_then(|pair| std::str::from_utf8(pair).ok())
-            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
-        match (byte, hex) {
-            (b'%', Some(decoded)) => {
-                bytes.push(decoded);
-                index += 3;
-            }
-            _ => {
-                bytes.push(byte);
-                index += 1;
-            }
-        }
-    }
-    bytes
-        .starts_with(b"/")
-        .then(|| PathBuf::from(OsString::from_vec(bytes)))
+    qol_fs::file_uri_bytes(uri).map(|path| PathBuf::from(OsString::from_vec(path)))
 }
 
 #[cfg(test)]
@@ -112,18 +90,5 @@ mod tests {
                 PathBuf::from("/home/qol/Documents/old.txt"),
             ]
         );
-    }
-
-    #[test]
-    fn file_uris_decode_percent_escapes_and_reject_other_schemes() {
-        assert_eq!(
-            file_path("file:///tmp/a%2Fb%20c"),
-            Some(PathBuf::from("/tmp/a/b c"))
-        );
-        assert_eq!(
-            file_path("file:///tmp/100%"),
-            Some(PathBuf::from("/tmp/100%"))
-        );
-        assert_eq!(file_path("trash:///x"), None);
     }
 }

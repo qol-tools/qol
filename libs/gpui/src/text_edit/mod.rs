@@ -49,7 +49,7 @@ impl Clipboard for gpui::App {
     }
 
     fn write(&self, text: String) {
-        self.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        crate::clipboard::copy(self, gpui::ClipboardItem::new_string(text)).shown();
     }
 }
 

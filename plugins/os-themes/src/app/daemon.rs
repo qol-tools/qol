@@ -2,6 +2,8 @@ use std::sync::mpsc::Sender;
 
 use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
 
+use qol_runtime::protocol::Told;
+
 use crate::theme::ColorScheme;
 
 const CONFIG: DaemonConfig = DaemonConfig {
@@ -46,8 +48,8 @@ where
     C: FnOnce() -> anyhow::Result<ColorScheme>,
 {
     match cmd {
-        "ping" => ReadResult::Handled,
-        "run" | "open" => ReadResult::Handled,
+        "ping" | "open" => ReadResult::Handled,
+        "run" => ReadResult::Told(Told::nothing("The cursor grows when you shake the mouse")),
         "kill" => ReadResult::Command(Command::Kill),
         "reload" => ReadResult::Command(Command::Reload),
         "toggle_theme" => answer(toggle()),
@@ -112,6 +114,9 @@ mod tests {
                 );
             }
             ReadResult::Command(_)
+            | ReadResult::Asked(..)
+            | ReadResult::Told(_)
+            | ReadResult::ToldWithData(..)
             | ReadResult::Handled
             | ReadResult::Fallback
             | ReadResult::Error(_)
@@ -153,6 +158,9 @@ mod tests {
         match result {
             ReadResult::Error(message) => assert_eq!(message, "theme backend unavailable"),
             ReadResult::Command(_)
+            | ReadResult::Asked(..)
+            | ReadResult::Told(_)
+            | ReadResult::ToldWithData(..)
             | ReadResult::Handled
             | ReadResult::HandledWithData(_)
             | ReadResult::Fallback

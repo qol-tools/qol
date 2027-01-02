@@ -163,15 +163,17 @@ impl PreviewCompletion {
         })
     }
 
-    pub(crate) fn announce_saved(&self) {
+    pub(crate) fn saved(&self, previewed: bool) {
         let Some(announcement) = self.announce() else {
             return;
         };
-        show_saved_notification(
-            announcement.title,
-            &announcement.message,
-            &announcement.target,
-        );
+        if !previewed {
+            show_saved_notification(
+                announcement.title,
+                &announcement.message,
+                &announcement.target,
+            );
+        }
         if announcement.open_automatically {
             announcement.reveal_automatically();
         }

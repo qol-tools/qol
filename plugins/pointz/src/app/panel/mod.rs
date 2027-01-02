@@ -156,7 +156,7 @@ impl Tray for Live {
     }
 
     fn begin(&self) -> bool {
-        super::pairing::begin()
+        super::pairing::begin().is_ok()
     }
 
     fn cancel(&self) {

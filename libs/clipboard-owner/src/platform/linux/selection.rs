@@ -11,7 +11,9 @@ use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
+use super::files::{FileForms, CUT_MARK, CUT_MARK_SET, MARKED_FILES, URI_LIST};
 use crate::serving::{self, Action, Form, Names, Request, Serving};
+use crate::Taking;
 
 const MAX_CHUNK: usize = 256 * 1024;
 const REQUEST_HEADER_ROOM: usize = 64;
@@ -42,6 +44,9 @@ pub struct X11Selection {
     text_plain: Atom,
     text: Atom,
     png: Atom,
+    uri_list: Atom,
+    marked_files: Atom,
+    cut_mark: Atom,
     serving: Serving,
 }
 
@@ -69,6 +74,9 @@ impl X11Selection {
             text_plain: intern("text/plain")?,
             text: intern("TEXT")?,
             png: intern("image/png")?,
+            uri_list: intern(URI_LIST)?,
+            marked_files: intern(MARKED_FILES)?,
+            cut_mark: intern(CUT_MARK)?,
             serving: Serving::new(names, chunk),
         })
     }
@@ -97,6 +105,24 @@ impl X11Selection {
             kind: self.png,
             data,
         }]
+    }
+
+    pub(super) fn file_forms(&self, data: &[u8], taking: Taking) -> Vec<Form> {
+        let files = FileForms::read(data, taking);
+        let same = |target: Atom, data: Arc<[u8]>| Form {
+            target,
+            kind: target,
+            data,
+        };
+        let mut forms = vec![
+            same(self.uri_list, files.uri_list),
+            same(self.marked_files, files.marked),
+        ];
+        if taking == Taking::Cut {
+            forms.push(same(self.cut_mark, CUT_MARK_SET.into()));
+        }
+        forms.extend(self.text_forms(files.plain));
+        forms
     }
 
     pub fn claim(

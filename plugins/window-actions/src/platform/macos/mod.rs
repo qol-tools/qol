@@ -11,6 +11,7 @@ mod trace;
 use std::path::PathBuf;
 use std::process::Command;
 
+use qol_runtime::protocol::Told;
 use qol_runtime::NotHere;
 use qol_windowing::{WindowId, WindowOps, WindowRect};
 
@@ -66,15 +67,15 @@ pub(crate) fn execute_action(
     action: WindowAction,
     store: &FileMinimizedStateStore,
     config: &WindowActionsConfig,
-) -> Result<(), String> {
+) -> Result<Told, String> {
     let system = MacWindowSystem;
-    match action {
+    let acted = match action {
         WindowAction::SnapLeft => snap_left(config),
         WindowAction::SnapRight => snap_right(config),
         WindowAction::SnapBottom => snap_bottom(config),
         WindowAction::Maximize => maximize(),
         WindowAction::Minimize => crate::restore::minimize_window(&system, store),
-        WindowAction::Restore => crate::restore::restore_window(&system, store),
+        WindowAction::Restore => return crate::restore::restore_window(&system, store),
         WindowAction::Center => center(config),
         WindowAction::MoveMonitorLeft => move_monitor_left(),
         WindowAction::MoveMonitorRight => move_monitor_right(),
@@ -83,7 +84,8 @@ pub(crate) fn execute_action(
             Ok(())
         }
         WindowAction::Glide(_) => Err(action.unknown_message()),
-    }
+    };
+    acted.map(|()| Told::done())
 }
 
 pub(crate) fn state_file_path() -> PathBuf {

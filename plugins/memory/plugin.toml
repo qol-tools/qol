@@ -26,6 +26,7 @@ label = "Show memory status"
 verb = "show"
 thing = "memory status"
 picture = "memory"
+result = { seen = "hidden", why = "no window opens, so the numbers only reach the user as a card" }
 args = ["status"]
 
 [action.capture]

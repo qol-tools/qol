@@ -6,9 +6,11 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use qol_host_fixes::residency::HostResidency;
-use qol_plugin_daemon::daemon::{self as core_daemon, DaemonConfig, ReadResult, SocketSource};
-use qol_runtime::protocol::DaemonRequest;
-use qol_runtime::{could_not, CouldNot};
+use qol_plugin_daemon::daemon::{
+    self as core_daemon, Answer, DaemonConfig, ReadResult, SocketSource,
+};
+use qol_runtime::protocol::{DaemonRequest, Told};
+use qol_runtime::{could_not, no, CouldNot};
 
 use crate::config::{self, DeviceConfig};
 use crate::display_color::backends;
@@ -79,11 +81,11 @@ pub enum Command {
         placements: Vec<ArrangeRequest>,
         primary: Option<String>,
     },
-    ApplyLayout,
+    ApplyLayout(Answer),
     Settings,
-    ApplyPreferred,
-    Reload,
-    Night(NightRequest),
+    ApplyPreferred(Answer),
+    Reload(Answer),
+    Night(NightRequest, Answer),
     Tick,
     Kill,
     Evicted,
@@ -100,16 +102,20 @@ pub enum NightRequest {
     Off,
 }
 
+fn ask_night(request: NightRequest) -> ReadResult<Command> {
+    ReadResult::ask(|answer| Command::Night(request, answer))
+}
+
 pub fn parse_request(request: &DaemonRequest) -> ReadResult<Command> {
     match request.action.as_str() {
         "ping" => return ReadResult::Handled,
         "kill" => return ReadResult::Command(Command::Evicted),
         "settings" => return ReadResult::Command(Command::Settings),
-        "apply" => return ReadResult::Command(Command::ApplyPreferred),
-        "reload" => return ReadResult::Command(Command::Reload),
-        "night_toggle" => return ReadResult::Command(Command::Night(NightRequest::Toggle)),
-        "night_on" => return ReadResult::Command(Command::Night(NightRequest::On)),
-        "night_off" => return ReadResult::Command(Command::Night(NightRequest::Off)),
+        "apply" => return ReadResult::ask(Command::ApplyPreferred),
+        "reload" => return ReadResult::ask(Command::Reload),
+        "night_toggle" => return ask_night(NightRequest::Toggle),
+        "night_on" => return ask_night(NightRequest::On),
+        "night_off" => return ask_night(NightRequest::Off),
         "handoff" => {
             let generation = request
                 .input
@@ -153,7 +159,7 @@ pub fn parse_request(request: &DaemonRequest) -> ReadResult<Command> {
                 Err(error) => ReadResult::Error(error),
             };
         }
-        "apply_layout" => return ReadResult::Command(Command::ApplyLayout),
+        "apply_layout" => return ReadResult::ask(Command::ApplyLayout),
         "displays" | "status" | "night_mode" | "layout" | "modes" => {
             return live_query(request.action.as_str())
         }
@@ -286,8 +292,7 @@ fn live_step_from(live: &Mutex<Runtime<dyn MonitorControl>>, direction: i8) -> R
     if runtime.ended {
         return ReadResult::Error("monitor daemon is stopping".into());
     }
-    runtime.step(direction);
-    ReadResult::Handled
+    ReadResult::end(runtime.step(direction))
 }
 
 fn live_query_from(
@@ -546,6 +551,36 @@ pub(crate) fn status_payload(
     })
 }
 
+fn displays(count: usize) -> String {
+    format!("{count} display{}", if count == 1 { "" } else { "s" })
+}
+
+fn unstepped(direction: i8, readable: bool, refused: bool) -> Result<Told, CouldNot> {
+    let failure = could_not("change the brightness");
+    if refused {
+        return Err(failure);
+    }
+    if !readable {
+        return Err(failure.because("No connected display lets qol change its brightness"));
+    }
+    let end = if direction > 0 { "highest" } else { "lowest" };
+    Ok(Told::nothing(format!("Brightness is at its {end}")))
+}
+
+fn preferred_told(saved: usize, applied: usize) -> Result<Told, CouldNot> {
+    if saved == 0 {
+        return Ok(Told::nothing(no("saved brightness")));
+    }
+    if applied == 0 {
+        return Err(could_not("apply the preferred brightness")
+            .because("No connected display took its saved brightness"));
+    }
+    Ok(Told::says(format!(
+        "Preferred brightness set on {}",
+        displays(applied)
+    )))
+}
+
 pub fn step_value(current: u8, direction: i8) -> Option<u8> {
     let stepped = i16::from(current) + i16::from(direction) * i16::from(BRIGHTNESS_STEP);
     let next = stepped.clamp(i16::from(BRIGHTNESS_MIN), i16::from(BRIGHTNESS_MAX)) as u8;
@@ -796,23 +831,26 @@ impl<C: DisplayControl + GammaStateControl + ?Sized> Runtime<C> {
     }
 
     fn tell_error(&self, what: &str, error: &MonitorError) {
-        let failure = could_not(what).logged(error);
-        let failure = match error {
-            MonitorError::DisplayNotFound(_) => failure.because("That display is not connected"),
-            MonitorError::Refused {
-                capability: "modes",
-                ..
-            } => failure.because("Pick a mode the display has, with its refresh rate"),
-            MonitorError::Refused {
-                capability: "layout",
-                ..
-            } => failure.because("Check that every display is connected and one is primary"),
-            MonitorError::Unsupported { .. }
-            | MonitorError::Refused { .. }
-            | MonitorError::Display(_)
-            | MonitorError::I2c(_) => failure,
-        };
-        self.tell(&failure);
+        self.tell(&refused(what, error));
+    }
+}
+
+fn refused(what: &str, error: &MonitorError) -> CouldNot {
+    let failure = could_not(what).logged(error);
+    match error {
+        MonitorError::DisplayNotFound(_) => failure.because("That display is not connected"),
+        MonitorError::Refused {
+            capability: "modes",
+            ..
+        } => failure.because("Pick a mode the display has, with its refresh rate"),
+        MonitorError::Refused {
+            capability: "layout",
+            ..
+        } => failure.because("Check that every display is connected and one is primary"),
+        MonitorError::Unsupported { .. }
+        | MonitorError::Refused { .. }
+        | MonitorError::Display(_)
+        | MonitorError::I2c(_) => failure,
     }
 }
 
@@ -1668,13 +1706,16 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
     }
 
     fn display_snapshots(&self, what: &str) -> Option<Vec<DisplaySnapshot>> {
-        match self.session.control().snapshot() {
-            Ok(snapshots) => Some(snapshots),
-            Err(error) => {
-                self.tell_error(what, &error);
-                None
-            }
-        }
+        self.snapshots_for(what)
+            .inspect_err(|failure| self.tell(failure))
+            .ok()
+    }
+
+    fn snapshots_for(&self, what: &str) -> Result<Vec<DisplaySnapshot>, CouldNot> {
+        self.session
+            .control()
+            .snapshot()
+            .map_err(|error| refused(what, &error))
     }
 
     fn reassert_gamma(&self, handles: &[DisplayHandle]) -> crate::session::RestoreReport {
@@ -1727,18 +1768,31 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         op: &str,
         display: &str,
     ) -> bool {
-        if let Err(error) = self.session.control().set_layout(placements) {
-            qol_runtime::probe!(
-                "MONITOR_DISPLAY_WRITE",
-                "event=rejected op={} display={} error=\"{}\"",
-                op,
-                qol_runtime::probe::token(display),
-                qol_runtime::probe::quoted(&error.to_string(), 160)
-            );
-            self.tell_error(what, &error);
-            return false;
-        }
-        true
+        self.write_placements(placements, what, op, display)
+            .inspect_err(|failure| self.tell(failure))
+            .is_ok()
+    }
+
+    fn write_placements(
+        &self,
+        placements: &[DisplayPlacement],
+        what: &str,
+        op: &str,
+        display: &str,
+    ) -> Result<(), CouldNot> {
+        self.session
+            .control()
+            .set_layout(placements)
+            .map_err(|error| {
+                qol_runtime::probe!(
+                    "MONITOR_DISPLAY_WRITE",
+                    "event=rejected op={} display={} error=\"{}\"",
+                    op,
+                    qol_runtime::probe::token(display),
+                    qol_runtime::probe::quoted(&error.to_string(), 160)
+                );
+                refused(what, &error)
+            })
     }
 
     fn apply_mode(
@@ -1847,33 +1901,20 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         applied
     }
 
-    fn apply_config_layout(&self) -> bool {
+    fn apply_config_layout(&self) -> Result<Told, CouldNot> {
+        const WHAT: &str = "arrange the displays";
         let layout = self.config().layout_position;
         if layout.is_empty() {
-            return false;
+            return Ok(Told::nothing(no("saved display positions")));
         }
-        let Some(snapshots) = self.display_snapshots("arrange the displays") else {
-            return false;
-        };
-        let placements = match resolve_config_layout(&snapshots, &layout) {
-            Ok(placements) => placements,
-            Err(error) => {
-                self.tell_error("arrange the displays", &error);
-                return false;
-            }
-        };
-        let applied = self.apply_placements(&placements, "arrange the displays", "layout", "none");
-        if applied && self.config().notify_on_change {
-            (self.notify)(
-                "Monitor",
-                &format!(
-                    "Applied the configured layout to {} display{}",
-                    placements.len(),
-                    if placements.len() == 1 { "" } else { "s" }
-                ),
-            );
-        }
-        applied
+        let snapshots = self.snapshots_for(WHAT)?;
+        let placements =
+            resolve_config_layout(&snapshots, &layout).map_err(|error| refused(WHAT, &error))?;
+        self.write_placements(&placements, WHAT, "layout", "none")?;
+        Ok(Told::says(format!(
+            "Applied the saved positions to {}",
+            displays(placements.len())
+        )))
     }
 
     pub fn handle(&mut self, command: Command) -> bool {
@@ -1937,10 +1978,12 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                 }
                 true
             }
-            Command::ApplyLayout => {
-                if self.apply_config_layout() {
+            Command::ApplyLayout(answer) => {
+                let ended = self.apply_config_layout();
+                if matches!(ended, Ok(Told::Done { .. })) {
                     self.reapply_display_state("apply-layout");
                 }
+                answer.end(ended);
                 true
             }
             Command::Settings => {
@@ -1951,21 +1994,25 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                 }
                 true
             }
-            Command::ApplyPreferred => {
+            Command::ApplyPreferred(answer) => {
                 self.preferred = config::load_preferred(self.config_root.as_deref());
                 let applied = self.apply_preferred_map();
-                self.notify_applied(applied);
+                answer.end(preferred_told(self.preferred.len(), applied));
                 true
             }
-            Command::Reload => {
-                let next = config::load().unwrap_or_else(|error| {
-                    log::warn!("config reload failed: {error:#}");
-                    DeviceConfig::default()
-                });
+            Command::Reload(answer) => {
+                let (next, ended) = match config::load() {
+                    Ok(next) => (next, Ok(Told::done())),
+                    Err(error) => (
+                        DeviceConfig::default(),
+                        Err(could_not("reload the display settings").caused_by(&error)),
+                    ),
+                };
                 self.apply_reload(&next);
+                answer.end(ended);
                 true
             }
-            Command::Night(request) => {
+            Command::Night(request, answer) => {
                 let (schedule, _) = self.parsed_schedule();
                 let now = (self.clock)();
                 self.night = match request {
@@ -1979,6 +2026,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                     log::warn!("failed to persist night mode state: {error:#}");
                 }
                 self.evaluate_night(false);
+                answer.end(self.night_told());
                 self.reset_all_gamma_reclaims();
                 self.release_unowned_applets();
                 true
@@ -2057,16 +2105,19 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         changed
     }
 
-    fn notify_applied(&self, applied: usize) {
-        if applied > 0 {
-            (self.banner)(
-                "Preferred brightness applied",
-                &format!(
-                    "On {applied} display{}",
-                    if applied == 1 { "" } else { "s" }
-                ),
-                None,
-            );
+    fn night_told(&self) -> Result<Told, CouldNot> {
+        let side = if self.night_decision.is_some_and(|decision| decision.active) {
+            "on"
+        } else {
+            "off"
+        };
+        let what = format!("turn night mode {side}");
+        if self.night_unsupported && side == "on" {
+            return Err(could_not(&what).because("These displays cannot be tinted"));
+        }
+        match &self.night_apply_error {
+            Some(error) => Err(could_not(&what).logged(error)),
+            None => Ok(Told::says(format!("Night mode {side}"))),
         }
     }
 
@@ -2093,7 +2144,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         applied
     }
 
-    fn step(&mut self, direction: i8) {
+    fn step(&mut self, direction: i8) -> Result<Told, CouldNot> {
         let handles = self.session.control().enumerate().unwrap_or_default();
         let sync = self.config().sync_brightness_levels;
         let shared_next = if sync {
@@ -2106,10 +2157,12 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         };
         let mut stepped: Vec<(u8, crate::monitor::BrightnessSource)> = Vec::new();
         let mut floor = None;
+        let (mut readable, mut refused) = (false, false);
         for handle in &handles {
             let Some(current) = self.cached_brightness(handle) else {
                 continue;
             };
+            readable = true;
             let next = if sync {
                 shared_next
             } else {
@@ -2122,6 +2175,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                 continue;
             }
             let Ok(set) = self.session.mutate(handle, next) else {
+                refused = true;
                 continue;
             };
             if set != next {
@@ -2131,10 +2185,13 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
         }
         if let Some(floor) = floor {
             self.brightness_banner(floor, FLOOR_NOTICE);
-            return;
+            return Ok(Told::done());
         }
-        if stepped.is_empty() || !self.config().notify_on_change {
-            return;
+        if stepped.is_empty() {
+            return unstepped(direction, readable, refused);
+        }
+        if !self.config().notify_on_change {
+            return Ok(Told::done());
         }
         let displays = format!("On {} displays", stepped.len());
         match stepped.as_slice() {
@@ -2145,6 +2202,7 @@ impl<C: DisplayControl + GammaStateControl + MonitorControl + ?Sized> Runtime<C>
                 (self.banner)(&format!("Brightness {way}"), &displays, Some(way));
             }
         }
+        Ok(Told::done())
     }
 
     fn brightness_banner(&self, value: u8, detail: &str) {
@@ -2335,6 +2393,8 @@ mod tests {
         GammaTable, HdrState, RestoreOutcome,
     };
     use crate::session::NoLutProvider;
+    use qol_plugin_daemon::testing::unasked;
+    use qol_runtime::protocol::DaemonResponse;
     use qol_windowing::MonitorBounds;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Condvar, Mutex as StdMutex};
@@ -2365,7 +2425,7 @@ mod tests {
         for (direction, expected) in [(1, 65), (1, 70), (-1, 65)] {
             assert!(matches!(
                 live_step_from(&live, direction),
-                ReadResult::Handled
+                ReadResult::Told(Told::Done { .. })
             ));
             assert_eq!(
                 control.calls().last(),
@@ -2386,11 +2446,11 @@ mod tests {
         ));
         assert!(matches!(
             parse_request(&request("apply", serde_json::Value::Null)),
-            ReadResult::Command(Command::ApplyPreferred)
+            ReadResult::Asked(Command::ApplyPreferred(_), _)
         ));
         assert!(matches!(
             parse_request(&request("reload", serde_json::Value::Null)),
-            ReadResult::Command(Command::Reload)
+            ReadResult::Asked(Command::Reload(_), _)
         ));
         assert!(matches!(
             parse_request(&request("kill", serde_json::Value::Null)),
@@ -2423,15 +2483,15 @@ mod tests {
     fn routes_every_night_mode_action() {
         assert!(matches!(
             parse_request(&request("night_toggle", serde_json::Value::Null)),
-            ReadResult::Command(Command::Night(NightRequest::Toggle))
+            ReadResult::Asked(Command::Night(NightRequest::Toggle, _), _)
         ));
         assert!(matches!(
             parse_request(&request("night_on", serde_json::Value::Null)),
-            ReadResult::Command(Command::Night(NightRequest::On))
+            ReadResult::Asked(Command::Night(NightRequest::On, _), _)
         ));
         assert!(matches!(
             parse_request(&request("night_off", serde_json::Value::Null)),
-            ReadResult::Command(Command::Night(NightRequest::Off))
+            ReadResult::Asked(Command::Night(NightRequest::Off, _), _)
         ));
     }
 
@@ -3244,14 +3304,14 @@ mod tests {
         }));
         let mut runtime = night_runtime(control.clone(), store, config_root, clock);
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::Toggle));
+        runtime.handle(Command::Night(NightRequest::Toggle, unasked()));
         assert_eq!(runtime.night_payload()["state"], "active");
         control.tint_capped.store(true, Ordering::SeqCst);
         let payload = runtime.night_payload();
         assert_eq!(payload["state"], "capped");
         assert_eq!(payload["active"], true);
         assert_eq!(payload["displays"][0]["tint_capped"], true);
-        runtime.handle(Command::Night(NightRequest::Toggle));
+        runtime.handle(Command::Night(NightRequest::Toggle, unasked()));
         assert_eq!(runtime.night_payload()["state"], "inactive");
     }
 
@@ -3271,7 +3331,7 @@ mod tests {
             ..DeviceConfig::default()
         };
         runtime.start(&config);
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         assert_eq!(runtime.night_payload()["state"], "active");
 
         runtime.apply_reload(&DeviceConfig {
@@ -3306,7 +3366,7 @@ mod tests {
             ..DeviceConfig::default()
         };
         runtime.start(&config);
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
 
         runtime.apply_reload(&DeviceConfig {
             night_from: "22:00".into(),
@@ -3332,7 +3392,7 @@ mod tests {
         }));
         let mut runtime = night_runtime(control.clone(), store, config_root.clone(), clock);
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::Toggle));
+        runtime.handle(Command::Night(NightRequest::Toggle, unasked()));
         let warm = Tint::from_kelvin(3500);
         assert_eq!(
             control.tints(),
@@ -3351,7 +3411,7 @@ mod tests {
         );
         assert!(rows[0]["detail"].as_str().unwrap().contains("warm 3500K"));
 
-        runtime.handle(Command::Night(NightRequest::Toggle));
+        runtime.handle(Command::Night(NightRequest::Toggle, unasked()));
         assert_eq!(control.tints().len(), 4);
         assert_eq!(control.tints()[2].1, Tint::NEUTRAL);
         assert_eq!(control.tints()[3].1, Tint::NEUTRAL);
@@ -3436,7 +3496,7 @@ mod tests {
         }));
         let mut runtime = night_runtime(control, store, config_root, clock);
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         runtime.mark_gamma_limited("id-2", RECLAIM_EXHAUSTED_REASON);
         let payload = runtime.night_payload();
         assert_eq!(payload["state"], "conflict");
@@ -3465,7 +3525,7 @@ mod tests {
         }));
         let mut runtime = night_runtime(control, store.clone(), config_root, clock);
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         let mut snapshot = store.load_snapshot("id-1").unwrap().unwrap();
         snapshot.ownable = false;
         store.write_snapshot(&snapshot).unwrap();
@@ -3504,7 +3564,7 @@ mod tests {
         .with_clock(move || *clock.lock().unwrap())
         .with_applet(Arc::new(backends::AppletOwner::new(settings)));
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         let snapshot = store.load_snapshot("id-1").unwrap().unwrap();
         let expected = crate::session::expected_gamma_table(&snapshot).unwrap();
         *shared.lock().unwrap() = expected.clone();
@@ -3681,7 +3741,7 @@ mod tests {
         .with_clock(move || *clock.lock().unwrap())
         .with_applet(Arc::new(backends::AppletOwner::new(settings.clone())));
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         let snapshot = store.load_snapshot("id-1").unwrap().unwrap();
         assert_eq!(snapshot.compose_foreign, Some(true));
         let expected = crate::session::expected_gamma_table(&snapshot).unwrap();
@@ -3737,7 +3797,7 @@ mod tests {
         .with_clock(move || *clock.lock().unwrap())
         .with_applet(Arc::new(backends::AppletOwner::new(settings.clone())));
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         let snapshot = store.load_snapshot("id-1").unwrap().unwrap();
         assert_eq!(
             snapshot.compose_foreign,
@@ -3832,7 +3892,7 @@ mod tests {
         .with_clock(move || *clock.lock().unwrap())
         .with_applet(recorder.clone());
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         assert_eq!(
             recorder.gamma_calls_at_disable.lock().unwrap().as_slice(),
             [0],
@@ -3912,7 +3972,7 @@ mod tests {
         .with_clock(move || *clock.lock().unwrap())
         .with_applet(Arc::new(backends::AppletOwner::new(settings.clone())));
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         let snapshot = store.load_snapshot("id-1").unwrap().unwrap();
         let expected = crate::session::expected_gamma_table(&snapshot).unwrap();
         *shared.lock().unwrap() = expected.clone();
@@ -3977,7 +4037,7 @@ mod tests {
                 .contains("brightness-and-gamma-applet"),
             "the limited reason names the applet"
         );
-        runtime.handle(Command::Night(NightRequest::Off));
+        runtime.handle(Command::Night(NightRequest::Off, unasked()));
         assert_eq!(
             settings.value().unwrap(),
             original,
@@ -4031,7 +4091,7 @@ mod tests {
         .with_clock(move || *clock.lock().unwrap())
         .with_applet(Arc::new(backends::AppletOwner::new(settings.clone())));
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         let snapshot = store.load_snapshot("id-1").unwrap().unwrap();
         let adopted = snapshot.compose_base.clone().unwrap().dimmed(90);
         *shared.lock().unwrap() = crate::session::expected_gamma_table(&snapshot).unwrap();
@@ -4055,7 +4115,9 @@ mod tests {
             !harness.runtime.session.gamma_ownership().is_empty(),
             "an adopted compose base keeps the display owned before the release"
         );
-        harness.runtime.handle(Command::Night(NightRequest::Off));
+        harness
+            .runtime
+            .handle(Command::Night(NightRequest::Off, unasked()));
         assert!(
             harness.runtime.session.gamma_ownership().is_empty(),
             "a neutral night off ends ownership once the baseline is restored"
@@ -4081,7 +4143,9 @@ mod tests {
         let (_session_dir, store) = runtime_store();
         let (_root, config_root) = preferred_root();
         let mut harness = baseline_release_harness(store, config_root, true);
-        harness.runtime.handle(Command::Night(NightRequest::Off));
+        harness
+            .runtime
+            .handle(Command::Night(NightRequest::Off, unasked()));
         assert!(
             harness.runtime.session.tinted_displays().is_empty(),
             "the night tint is cleared before the release is attempted"
@@ -4136,7 +4200,7 @@ mod tests {
         .with_applet(Arc::new(backends::AppletOwner::new(settings.clone())));
         runtime.start(&DeviceConfig::default());
         runtime.night_coordination = NightCoordination::Detect;
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         assert!(control.tints().is_empty(), "detect mode writes no tint");
         assert!(
             control.gamma_calls().is_empty(),
@@ -4195,7 +4259,7 @@ mod tests {
         .with_clock(move || *clock.lock().unwrap())
         .with_applet(Arc::new(backends::AppletOwner::new(settings.clone())));
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         let snapshot = store.load_snapshot("id-1").unwrap().unwrap();
         let lut = snapshot.lut.clone().unwrap();
         assert!(
@@ -4347,7 +4411,7 @@ mod tests {
         let mut runtime = night_runtime(control.clone(), store, config_root, clock);
         runtime.start(&DeviceConfig::default());
         runtime.night_coordination = NightCoordination::Detect;
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         assert_eq!(
             control.tints(),
             vec![("id-1".to_string(), Tint::from_kelvin(3500))]
@@ -4419,7 +4483,7 @@ mod tests {
         let mut runtime = night_runtime(control.clone(), store, config_root, clock.clone())
             .with_host_night_light(night_light.clone());
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         assert!(
             night_light.is_taken_over(),
             "the night apply takes the host night light over before any ownership tick"
@@ -4449,7 +4513,7 @@ mod tests {
             1,
             "a steady-state tick must not rewrite the gamma ramp"
         );
-        runtime.handle(Command::Night(NightRequest::Off));
+        runtime.handle(Command::Night(NightRequest::Off, unasked()));
         assert_eq!(control.tints().len(), 2);
         assert_eq!(control.tints()[1].1, Tint::NEUTRAL);
         assert_eq!(runtime.next_night_wait(), None);
@@ -4532,7 +4596,7 @@ mod tests {
         let mut runtime = night_runtime(control, store, config_root, clock.clone())
             .with_host_night_light(night_light.clone());
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         assert_eq!(night_light.take_overs(), 1);
         night_light.reenable();
         runtime.handle(Command::Tick);
@@ -4726,7 +4790,7 @@ mod tests {
         })
         .with_host_night_light(night_light.clone());
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         clock.lock().unwrap().unix += HOST_NIGHT_LIGHT_SETTLE_SECS;
         runtime.handle(Command::Tick);
         assert_eq!(runtime.session().gamma_ownership().len(), 1);
@@ -4812,7 +4876,7 @@ mod tests {
         .with_host_night_light(night_light.clone())
         .with_applet(Arc::new(backends::AppletOwner::new(settings.clone())));
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         clock.lock().unwrap().unix += HOST_NIGHT_LIGHT_SETTLE_SECS;
         runtime.handle(Command::Tick);
         let snapshot = store.load_snapshot("id-1").unwrap().unwrap();
@@ -4887,7 +4951,7 @@ mod tests {
             move || *clock.lock().unwrap()
         });
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         *control.guarded_drift.lock().unwrap() = true;
         let foreign = warm_scale_table(64);
         for refusal in 1..=MAX_GAMMA_RECLAIMS {
@@ -4971,9 +5035,9 @@ mod tests {
                 ..DeviceConfig::default()
             });
             for request in [NightRequest::Off, NightRequest::On, NightRequest::Toggle] {
-                runtime.handle(Command::Night(request));
+                runtime.handle(Command::Night(request, unasked()));
             }
-            runtime.handle(Command::Night(NightRequest::On));
+            runtime.handle(Command::Night(NightRequest::On, unasked()));
             assert!(
                 toasts.lock().unwrap().is_empty(),
                 "a press is announced by qol, not by the plugin"
@@ -5171,11 +5235,11 @@ mod tests {
             let mut runtime = night_runtime(control.clone(), store, config_root, clock)
                 .with_host_night_light(native.clone());
             runtime.start(&DeviceConfig::default());
-            runtime.step(-1);
-            runtime.handle(Command::Night(NightRequest::On));
+            runtime.step(-1).unwrap();
+            runtime.handle(Command::Night(NightRequest::On, unasked()));
             assert_eq!(runtime.session.brightness(&display).unwrap().value, 70);
-            runtime.step(1);
-            runtime.handle(Command::Night(NightRequest::Off));
+            runtime.step(1).unwrap();
+            runtime.handle(Command::Night(NightRequest::Off, unasked()));
             assert_eq!(runtime.session.brightness(&display).unwrap().value, 75);
             assert_eq!(control.current.lock().unwrap()["id-1"], 75);
             assert!(
@@ -5250,9 +5314,9 @@ mod tests {
         let mut runtime =
             night_runtime(control, store, config_root, clock).with_host_night_light(native.clone());
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::On));
+        runtime.handle(Command::Night(NightRequest::On, unasked()));
         native.fail_release.store(true, Ordering::SeqCst);
-        runtime.handle(Command::Night(NightRequest::Off));
+        runtime.handle(Command::Night(NightRequest::Off, unasked()));
         assert_eq!(runtime.night_payload()["state"], "failed");
         assert!(runtime.next_night_wait().is_some());
         runtime.handle(Command::Tick);
@@ -5302,7 +5366,7 @@ mod tests {
         ));
         let mut runtime = runtime_with_root(control.clone(), store, Some(config_root));
         runtime.start(&DeviceConfig::default());
-        assert!(runtime.handle(Command::Night(NightRequest::On)));
+        assert!(runtime.handle(Command::Night(NightRequest::On, unasked())));
         assert!(control.tints().is_empty());
         assert_eq!(runtime.night_payload()["state"], "unsupported");
         assert_eq!(runtime.night_payload()["active"], true);
@@ -5334,9 +5398,9 @@ mod tests {
             BrightnessSource::Ddc,
         ));
         let mut runtime = runtime_with(control.clone(), store);
-        runtime.step(1);
+        runtime.step(1).unwrap();
         assert_eq!(control.calls(), vec![("id-1".to_string(), 100)]);
-        runtime.step(1);
+        runtime.step(1).unwrap();
         assert_eq!(
             control.calls(),
             vec![("id-1".to_string(), 100)],
@@ -5357,7 +5421,7 @@ mod tests {
             BrightnessSource::Ddc,
         ));
         let (mut runtime, toasts) = runtime_with_toasts(control.clone(), store);
-        runtime.step(-1);
+        runtime.step(-1).unwrap();
         assert_eq!(
             control.calls(),
             vec![
@@ -5383,7 +5447,7 @@ mod tests {
         control.current.lock().unwrap().insert("id-2".into(), 70);
         let mut runtime = runtime_with(control.clone(), store);
         for expected in [55, 60] {
-            runtime.step(1);
+            runtime.step(1).unwrap();
             assert_eq!(
                 control
                     .current
@@ -5411,7 +5475,7 @@ mod tests {
             sync_brightness_levels: false,
             ..DeviceConfig::default()
         });
-        runtime.step(1);
+        runtime.step(1).unwrap();
         assert_eq!(
             control
                 .current
@@ -5516,7 +5580,7 @@ mod tests {
             display: "id-1".into(),
             value: 30,
         });
-        runtime.step(-1);
+        runtime.step(-1).unwrap();
         assert_eq!(
             control.calls(),
             vec![("id-1".to_string(), 50), ("id-1".to_string(), 50)]
@@ -5688,7 +5752,7 @@ mod tests {
         let mut runtime =
             runtime_with_root(control.clone(), store, Some(config_root)).with_residency(false);
         runtime.start(&DeviceConfig::default());
-        assert!(runtime.handle(Command::ApplyPreferred));
+        assert!(runtime.handle(Command::ApplyPreferred(unasked())));
         control.calls.lock().unwrap().clear();
         assert!(!runtime.handle(Command::Kill), "kill stops the loop");
         assert_eq!(
@@ -6447,7 +6511,7 @@ mod tests {
         let mut runtime = runtime_with_root(control.clone(), store, Some(config_root));
         runtime.start(&DeviceConfig::default());
         control.calls.lock().unwrap().clear();
-        assert!(runtime.handle(Command::ApplyPreferred));
+        assert!(runtime.handle(Command::ApplyPreferred(unasked())));
         assert_eq!(control.calls(), vec![("id-1".to_string(), 85)]);
     }
 
@@ -6729,10 +6793,10 @@ mod tests {
             BrightnessSource::Ddc,
         ));
         let mut runtime = runtime_with(control.clone(), store);
-        runtime.step(1);
+        runtime.step(1).unwrap();
         assert_eq!(control.calls(), vec![("id-1".to_string(), 65)]);
         let gets_after_first_step = control.gets.load(Ordering::SeqCst);
-        runtime.step(1);
+        runtime.step(1).unwrap();
         assert_eq!(
             control.calls(),
             vec![("id-1".to_string(), 65), ("id-1".to_string(), 70),]
@@ -6790,7 +6854,7 @@ mod tests {
         for (action, expected) in [("brightness-up", 85), ("brightness-down", 80)] {
             assert!(matches!(
                 parse_request(&request(action, serde_json::Value::Null)),
-                ReadResult::Handled
+                ReadResult::Told(Told::Done { .. })
             ));
             assert_eq!(
                 control.calls().last(),
@@ -6870,7 +6934,7 @@ mod tests {
             notify_on_change: false,
             ..DeviceConfig::default()
         });
-        runtime.step(1);
+        runtime.step(1).unwrap();
         assert_eq!(
             control.calls(),
             vec![("id-1".to_string(), 65)],
@@ -7239,7 +7303,7 @@ mod tests {
     fn routes_apply_layout_as_a_command() {
         assert!(matches!(
             parse_request(&request("apply_layout", serde_json::Value::Null)),
-            ReadResult::Command(Command::ApplyLayout)
+            ReadResult::Asked(Command::ApplyLayout(_), _)
         ));
     }
 
@@ -7591,7 +7655,7 @@ mod tests {
         let mut runtime = runtime_with_root(control.clone(), store.clone(), Some(config_root))
             .with_clock(move || *clock.lock().unwrap());
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::Night(NightRequest::Toggle));
+        runtime.handle(Command::Night(NightRequest::Toggle, unasked()));
         let warm = Tint::from_kelvin(3500);
         assert!(control
             .tints()
@@ -7931,7 +7995,7 @@ mod tests {
         };
         let (mut runtime, _toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&config);
-        runtime.handle(Command::ApplyLayout);
+        runtime.handle(Command::ApplyLayout(unasked()));
         let calls = control.layout_calls();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0][0].x, 640);
@@ -7968,11 +8032,17 @@ mod tests {
             )]),
             ..DeviceConfig::default()
         };
-        let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
+        let (mut runtime, _toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&config);
-        runtime.handle(Command::ApplyLayout);
+        let ReadResult::Asked(command, pending) = ReadResult::ask(Command::ApplyLayout) else {
+            panic!("an asked command waits for its answer");
+        };
+        runtime.handle(command);
+        let DaemonResponse::Error { message } = pending.wait_for(Duration::ZERO) else {
+            panic!("a layout without a primary must fail");
+        };
         assert!(control.layout_calls().is_empty());
-        assert!(toasts.lock().unwrap().last().unwrap().contains("primary"));
+        assert!(message.contains("primary"), "{message}");
     }
 
     #[test]
@@ -8039,10 +8109,10 @@ mod tests {
             ..DeviceConfig::default()
         };
         runtime.start(&config);
-        runtime.handle(Command::Night(NightRequest::Toggle));
+        runtime.handle(Command::Night(NightRequest::Toggle, unasked()));
         let warm = Tint::from_kelvin(3500);
         let before = control.gamma_calls().len();
-        runtime.handle(Command::ApplyLayout);
+        runtime.handle(Command::ApplyLayout(unasked()));
         let calls = control.layout_calls();
         assert_eq!(calls.len(), 1, "the configured layout must be written");
         assert_eq!(calls[0][0].x, 0);
@@ -8089,7 +8159,7 @@ mod tests {
         );
         let (mut runtime, _toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::ApplyLayout);
+        runtime.handle(Command::ApplyLayout(unasked()));
         assert!(control.layout_calls().is_empty());
         assert!(
             control.gamma_calls().is_empty(),
@@ -8197,7 +8267,7 @@ mod tests {
         );
         let (mut runtime, toasts) = layout_runtime(control.clone(), store.clone(), false);
         runtime.start(&DeviceConfig::default());
-        runtime.handle(Command::ApplyLayout);
+        runtime.handle(Command::ApplyLayout(unasked()));
         assert!(control.layout_calls().is_empty());
         assert!(toasts.lock().unwrap().is_empty());
     }

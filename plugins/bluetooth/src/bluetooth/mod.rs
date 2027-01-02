@@ -7,7 +7,8 @@ use serde::Serialize;
 
 use anyhow::{bail, Result};
 use qol_device_kind::DeviceKind;
-use qol_runtime::{could_not, CouldNot};
+use qol_runtime::protocol::Told;
+use qol_runtime::{could_not, no, CouldNot};
 
 pub mod daemon;
 pub mod find;
@@ -334,8 +335,32 @@ pub struct ReconnectReport {
     pub failures: Vec<ReconnectFailure>,
 }
 
+pub(crate) fn search_stopped(was_searching: bool) -> Told {
+    if was_searching {
+        return Told::done();
+    }
+    Told::nothing("Bluetooth was not searching")
+}
+
 impl ReconnectReport {
-    pub(crate) fn unanswered(&self) -> Option<CouldNot> {
+    pub(crate) fn ended(&self) -> Result<Told, CouldNot> {
+        if let Some(failure) = self.unanswered() {
+            return Err(failure);
+        }
+        if let [device] = self.connected.as_slice() {
+            return Ok(Told::says(format!("Reconnected {}", device.alias)));
+        }
+        if !self.connected.is_empty() {
+            let count = self.connected.len();
+            return Ok(Told::says(format!("Reconnected {count} devices")));
+        }
+        if !self.already_connected.is_empty() {
+            return Ok(Told::nothing("Already connected"));
+        }
+        Ok(Told::nothing(no("devices to reconnect").to_string()))
+    }
+
+    fn unanswered(&self) -> Option<CouldNot> {
         let answered = !self.connected.is_empty() || !self.already_connected.is_empty();
         if answered || self.failures.is_empty() {
             return None;
