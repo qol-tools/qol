@@ -154,6 +154,10 @@ pub mod api_routes {
         format!("{}/press", plugin_action(plugin_id, action))
     }
 
+    pub fn plugin_told_action(plugin_id: &str, action: &str) -> String {
+        format!("{}/told", plugin_action(plugin_id, action))
+    }
+
     pub fn plugin_settings(plugin_id: &str) -> String {
         format!("/api/plugins/{plugin_id}/settings")
     }

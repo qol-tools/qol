@@ -6,6 +6,7 @@ mod drag;
 mod erase;
 mod filter;
 mod grid;
+mod hold;
 mod launch;
 mod list;
 mod menu;
@@ -431,10 +432,10 @@ impl ExplorerView {
                 self.open(crate::activity::Via::Menu, cx);
             }
             Command::Cut => {
-                self.browser.hold(Held::Cut);
+                self.hold(Held::Cut);
             }
             Command::Copy => {
-                self.browser.hold(Held::Copied);
+                self.hold(Held::Copied);
             }
             Command::Paste => {
                 self.paste(Browser::paste);
@@ -1059,8 +1060,8 @@ impl ExplorerView {
             Action::EditPath => self.browser.edit_path(),
             Action::PathField => self.path_key(keystroke, cx),
             Action::Resize(resize) => self.resize(self.stop.resized(resize)),
-            Action::Copy => self.browser.hold(Held::Copied),
-            Action::Cut => self.browser.hold(Held::Cut),
+            Action::Copy => self.hold(Held::Copied),
+            Action::Cut => self.hold(Held::Cut),
             Action::Paste => self.paste(Browser::paste),
             Action::Trash => self.browser.trash_picks(),
             Action::Rename => self.browser.rename_open(),
@@ -1250,7 +1251,7 @@ impl ExplorerView {
             Some(row) => match click {
                 Click::Cursor => self.browser.click_to(row, scroll),
                 Click::Range => self.browser.range_to(row),
-                Click::AddPick => self.browser.add_pick(row),
+                Click::AddPick => self.browser.click_pick(row),
                 Click::Open => {
                     self.browser.place_cursor(row, scroll);
                     self.open(crate::activity::Via::Click, cx)

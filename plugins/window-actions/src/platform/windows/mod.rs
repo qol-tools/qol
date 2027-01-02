@@ -58,9 +58,7 @@ fn responsive(window: Window) -> Result<Window, String> {
     if !window.is_hung() {
         return Ok(window);
     }
-    let message = hung_refusal(&window.title());
-    qol_plugin_daemon::notification::send_notification("Window Actions", &message);
-    Err(message)
+    Err(hung_refusal(&window.title()))
 }
 
 fn hung_refusal(title: &str) -> String {

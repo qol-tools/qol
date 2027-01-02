@@ -150,8 +150,11 @@ fn request(action: &str, input: serde_json::Value) -> DaemonRequest {
 fn command(action: &str, input: serde_json::Value) -> Option<Command> {
     match parse_request(&request(action, input)) {
         ReadResult::Command(command) => Some(command),
-        ReadResult::Handled
+        ReadResult::Asked(..)
+        | ReadResult::Handled
         | ReadResult::HandledWithData(_)
+        | ReadResult::Told(_)
+        | ReadResult::ToldWithData(..)
         | ReadResult::Fallback
         | ReadResult::Error(_)
         | ReadResult::Ignore => None,

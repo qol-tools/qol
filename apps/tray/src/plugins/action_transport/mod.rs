@@ -1,5 +1,5 @@
 use qol_runtime::local_ipc::LocalStream;
-use qol_runtime::protocol::{DaemonRequest, DaemonResponse};
+use qol_runtime::protocol::{DaemonRequest, DaemonResponse, Told};
 use std::io::{Read, Write};
 use std::net::Shutdown;
 use std::path::Path;
@@ -9,10 +9,16 @@ mod platform;
 
 type DispatchResult<T> = Result<T, ()>;
 
+const HANDLED: DaemonActionDispatch = DaemonActionDispatch::Handled {
+    payload: None,
+    told: None,
+};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaemonActionDispatch {
     Handled {
         payload: Option<serde_json::Value>,
+        told: Option<Told>,
     },
     Fallback,
     Error(String),
@@ -87,6 +93,7 @@ pub(crate) fn default_io_timeout() -> Duration {
 pub(crate) fn probe_operation_instance(endpoint: &Path, instance: &str, timeout: Duration) -> bool {
     let DaemonActionDispatch::Handled {
         payload: Some(payload),
+        ..
     } = dispatch_daemon_action_with_timeout(endpoint, "ping", timeout)
     else {
         return false;
@@ -205,7 +212,10 @@ fn read_response(mut stream: LocalStream, deadline: Instant) -> DispatchResult<S
 fn parse_response(line: &str) -> DaemonActionDispatch {
     if let Ok(response) = serde_json::from_str::<DaemonResponse>(line) {
         return match response {
-            DaemonResponse::Handled { data } => DaemonActionDispatch::Handled { payload: data },
+            DaemonResponse::Handled { data, told } => DaemonActionDispatch::Handled {
+                payload: data,
+                told,
+            },
             DaemonResponse::Fallback => DaemonActionDispatch::Fallback,
             DaemonResponse::Error { message } => DaemonActionDispatch::Error(message),
             DaemonResponse::NotReady { phase, detail } => {
@@ -216,7 +226,7 @@ fn parse_response(line: &str) -> DaemonActionDispatch {
 
     let word = line.split_whitespace().next().unwrap_or("");
     match word {
-        "handled" if line == "handled" => DaemonActionDispatch::Handled { payload: None },
+        "handled" if line == "handled" => HANDLED,
         "fallback" if line == "fallback" => DaemonActionDispatch::Fallback,
         "error" => {
             DaemonActionDispatch::Error(line.strip_prefix("error").unwrap_or("").trim().to_string())
@@ -267,10 +277,7 @@ mod tests {
     #[test]
     fn parse_response_cases() {
         let cases = [
-            (
-                r#"{"status":"handled"}"#,
-                DaemonActionDispatch::Handled { payload: None },
-            ),
+            (r#"{"status":"handled"}"#, HANDLED),
             (r#"{"status":"fallback"}"#, DaemonActionDispatch::Fallback),
             (
                 r#"{"status":"error","message":"daemon busy"}"#,
@@ -280,7 +287,7 @@ mod tests {
                 r#"{"status":"error","message":""}"#,
                 DaemonActionDispatch::Error(String::new()),
             ),
-            ("handled", DaemonActionDispatch::Handled { payload: None }),
+            ("handled", HANDLED),
             ("fallback", DaemonActionDispatch::Fallback),
             (
                 "error something broke",
@@ -308,6 +315,7 @@ mod tests {
         match got {
             DaemonActionDispatch::Handled {
                 payload: Some(value),
+                ..
             } => {
                 assert_eq!(
                     value,
@@ -323,8 +331,33 @@ mod tests {
     fn parse_response_handles_no_payload() {
         let input = r#"{"status":"handled"}"#;
         let got = parse_response(input);
-        assert_eq!(got, DaemonActionDispatch::Handled { payload: None });
+        assert_eq!(got, HANDLED);
     }
+
+    #[test]
+    fn parse_response_carries_what_came_of_the_action() {
+        let cases = [
+            (
+                r#"{"status":"handled","told":{"outcome":"done","text":"Cleared 12 copies"}}"#,
+                Told::says("Cleared 12 copies"),
+            ),
+            (
+                r#"{"status":"handled","told":{"outcome":"nothing","text":"Nothing to clear"}}"#,
+                Told::nothing("Nothing to clear"),
+            ),
+            (
+                r#"{"status":"handled","told":{"outcome":"sent"}}"#,
+                Told::Sent,
+            ),
+        ];
+        for (input, expected) in cases {
+            let DaemonActionDispatch::Handled { told, .. } = parse_response(input) else {
+                panic!("{input} is handled");
+            };
+            assert_eq!(told, Some(expected));
+        }
+    }
+
     #[test]
     fn operation_transport_reply_loss_malformed_and_oversize_are_unknown() {
         for reply in [

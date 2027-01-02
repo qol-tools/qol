@@ -29,6 +29,7 @@ label = "Start or stop screen recording"
 verb = "start-or-stop"
 thing = "screen recording"
 picture = "record:area"
+result = { seen = "on-screen", why = "the recording badge shows while it runs, and the saved card shows when it stops" }
 args = ["record"]
 
 [action.screenshot]
@@ -36,6 +37,7 @@ label = "Take screenshot"
 verb = "take"
 thing = "screenshot"
 picture = "screenshot:area"
+result = { seen = "on-screen", why = "the preview shows the new screenshot" }
 args = ["screenshot"]
 
 [action.screenshot-monitor]
@@ -43,6 +45,7 @@ label = "Take screenshot of active monitor"
 verb = "take"
 thing = "screenshot of active monitor"
 picture = "screenshot:screen"
+result = { seen = "on-screen", why = "the preview shows the new screenshot" }
 args = ["screenshot-monitor"]
 
 [action.record-monitor]
@@ -50,6 +53,7 @@ label = "Record active monitor"
 verb = "record"
 thing = "active monitor"
 picture = "record:screen"
+result = { seen = "on-screen", why = "the recording badge shows while it runs, and the saved card shows when it stops" }
 args = ["record-monitor"]
 
 [action.preview]

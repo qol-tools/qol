@@ -1,7 +1,8 @@
 use qol_peers::admin::{Error, PointzRequest, Request, Response};
-use qol_runtime::PlatformStateClient;
+use qol_runtime::protocol::Told;
+use qol_runtime::{could_not, CouldNot, PlatformStateClient};
 
-pub(crate) fn begin() -> bool {
+pub(crate) fn begin() -> Result<Told, CouldNot> {
     let mut answer = request(PointzRequest::BeginPairing {});
     if matches!(
         answer,
@@ -20,16 +21,10 @@ pub(crate) fn begin() -> bool {
                 "PointZ pairing open for {} seconds",
                 pairing.seconds_remaining
             );
-            true
+            Ok(Told::says("Ready to pair").opening("Open the code", "settings"))
         }
-        Some(Response::Error { error }) => {
-            log::warn!("PointZ pairing refused: {error}");
-            false
-        }
-        _ => {
-            log::warn!("PointZ pairing could not be opened by qol-tray");
-            false
-        }
+        Some(Response::Error { error }) => Err(could_not("start pairing").logged(error)),
+        _ => Err(could_not("start pairing").logged("qol-tray did not open it")),
     }
 }
 

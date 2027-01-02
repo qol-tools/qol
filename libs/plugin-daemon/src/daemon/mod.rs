@@ -8,7 +8,8 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use qol_runtime::local_ipc::{self, LocalListener, LocalStream};
-use qol_runtime::protocol::{DaemonRequest, DaemonResponse, ReadinessPhase};
+use qol_runtime::protocol::{DaemonRequest, DaemonResponse, ReadinessPhase, Told};
+use qol_runtime::CouldNot;
 use qol_sync::Mutex;
 
 mod client_socket;
@@ -17,6 +18,7 @@ mod platform;
 #[cfg(test)]
 mod tests;
 
+pub use crate::answer::{Answer, Pending};
 pub use launch::{asked_to_replace_existing, handed_socket, launched_as_daemon};
 use platform::{fallback_socket_dir, inherited_listener};
 pub use platform::{inherited_port_fd, inherited_primary_port_fd, restore_cloexec};
@@ -50,11 +52,28 @@ pub enum SocketSource {
 
 pub enum ReadResult<C> {
     Command(C),
+    Asked(C, Pending),
     Handled,
     HandledWithData(serde_json::Value),
+    Told(Told),
+    ToldWithData(Told, serde_json::Value),
     Fallback,
     Error(String),
     Ignore,
+}
+
+impl<C> ReadResult<C> {
+    pub fn ask(command: impl FnOnce(Answer) -> C) -> Self {
+        let (answer, pending) = Answer::open();
+        Self::Asked(command(answer), pending)
+    }
+
+    pub fn end(ended: Result<Told, CouldNot>) -> Self {
+        match ended {
+            Ok(told) => Self::Told(told),
+            Err(failure) => Self::Error(failure.to_string()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -219,7 +238,10 @@ fn trace_line_cost(line: &str) -> usize {
 }
 
 fn trace_of(response: DaemonResponse) -> Option<String> {
-    let DaemonResponse::Handled { data: Some(data) } = response else {
+    let DaemonResponse::Handled {
+        data: Some(data), ..
+    } = response
+    else {
         return None;
     };
     data.get(TRACE_FIELD)?.as_str().map(str::to_owned)
@@ -309,9 +331,9 @@ where
                         continue;
                     }
                     let result = read_request_and_parse(&mut s, parser);
-                    let should_continue = handle_read_result(&mut s, result, |cmd| {
+                    let should_continue = handle_read_result(s, result, |cmd| {
                         if tx.send(cmd).is_ok() {
-                            DaemonResponse::Handled { data: None }
+                            DaemonResponse::told(Told::Sent)
                         } else {
                             DaemonResponse::Fallback
                         }
@@ -373,9 +395,7 @@ where
                     }
                     handler(&mut state, action)
                 });
-                handle_read_result(&mut stream, result, |_| DaemonResponse::Handled {
-                    data: None,
-                });
+                handle_read_result(stream, result, |_| DaemonResponse::handled(None));
                 if kill_requested {
                     break;
                 }
@@ -456,7 +476,7 @@ where
                     }
                     handler(&mut state, request)
                 });
-                handle_read_result(&mut s, result, |_| DaemonResponse::Handled { data: None });
+                handle_read_result(s, result, |_| DaemonResponse::handled(None));
                 if kill_requested {
                     break;
                 }
@@ -667,7 +687,7 @@ where
 }
 
 fn handle_read_result<C, F>(
-    stream: &mut LocalStream,
+    mut stream: LocalStream,
     result: ReadResult<C>,
     command_response: F,
 ) -> bool
@@ -678,16 +698,30 @@ where
         ReadResult::Command(cmd) => {
             let response = command_response(cmd);
             let should_continue = !matches!(response, DaemonResponse::Fallback);
-            write_response(stream, &response);
+            write_response(&mut stream, &response);
             return should_continue;
         }
-        ReadResult::Handled => DaemonResponse::Handled { data: None },
-        ReadResult::HandledWithData(data) => DaemonResponse::Handled { data: Some(data) },
+        ReadResult::Asked(cmd, pending) => {
+            let queued = command_response(cmd);
+            if matches!(queued, DaemonResponse::Fallback) {
+                write_response(&mut stream, &queued);
+                return false;
+            }
+            std::thread::spawn(move || write_response(&mut stream, &pending.wait()));
+            return true;
+        }
+        ReadResult::Handled => DaemonResponse::handled(None),
+        ReadResult::HandledWithData(data) => DaemonResponse::handled(Some(data)),
+        ReadResult::Told(told) => DaemonResponse::told(told),
+        ReadResult::ToldWithData(told, data) => DaemonResponse::Handled {
+            data: Some(data),
+            told: Some(told),
+        },
         ReadResult::Fallback => DaemonResponse::Fallback,
         ReadResult::Error(message) => DaemonResponse::Error { message },
         ReadResult::Ignore => return true,
     };
-    write_response(stream, &response);
+    write_response(&mut stream, &response);
     true
 }
 

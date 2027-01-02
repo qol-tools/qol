@@ -8,7 +8,8 @@ use std::time::Duration;
 use gpui::{px, size, App, AppContext, Application, AsyncApp};
 use qol_gpui::surface::{window_keys, OpenedSurface, Surface, WindowMemory};
 use qol_plugin_daemon::notification::send_failure;
-use qol_runtime::could_not;
+use qol_runtime::protocol::Told;
+use qol_runtime::{could_not, CouldNot};
 use qol_sync::Mutex;
 use qol_terminal_sessions::cli::CliSessionInterpreter;
 use qol_terminal_sessions::{SessionBinding, SessionId};
@@ -151,21 +152,23 @@ fn mono_now() -> u64 {
     START.elapsed().as_secs()
 }
 
-fn snapshot_now(host: &Arc<dyn TerminalHost + Send + Sync>, registry: &Arc<Mutex<Registry>>) {
-    let Some(dir) = paths::snapshots_dir(&crate::daemon::plugin_id()) else {
-        log::debug!("snapshot: no data dir");
-        return;
-    };
+fn snapshot_now(
+    host: &Arc<dyn TerminalHost + Send + Sync>,
+    registry: &Arc<Mutex<Registry>>,
+) -> Result<Told, CouldNot> {
+    let failure = || could_not("save the snapshot");
+    let dir = paths::snapshots_dir(&crate::daemon::plugin_id())
+        .ok_or_else(|| failure().logged("no data dir"))?;
     let panel: HashMap<SessionId, Status> = registry
         .lock()
         .sorted()
         .into_iter()
         .map(|s| (s.id, s.status))
         .collect();
-    match snapshot::capture_all(host.as_ref(), &panel, &dir, now_secs()) {
-        Ok(path) => log::debug!("snapshot -> {}", path.display()),
-        Err(error) => send_failure(&could_not("save the snapshot").logged(error)),
-    }
+    let path = snapshot::capture_all(host.as_ref(), &panel, &dir, now_secs())
+        .map_err(|error| failure().logged(error))?;
+    log::debug!("snapshot -> {}", path.display());
+    Ok(Told::done())
 }
 
 fn open_panel(
@@ -320,10 +323,10 @@ fn spawn_command_poll(
                         .detach();
                     LoopFlow::Continue
                 }
-                Command::Snapshot => {
+                Command::Snapshot(answer) => {
                     #[cfg(debug_assertions)]
                     qol_runtime::probe!("CLI_SESSIONS_CMD", "cmd=snapshot");
-                    cx.background_spawn(async move { snapshot_now(&host, &registry) })
+                    cx.background_spawn(async move { answer.end(snapshot_now(&host, &registry)) })
                         .await;
                     LoopFlow::Continue
                 }

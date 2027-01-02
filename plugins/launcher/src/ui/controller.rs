@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use gpui::{px, size, AppContext as _, AsyncApp, ClipboardItem, Context, KeyDownEvent, WeakEntity};
 use qol_frecency::ranking::RankKey;
+use qol_gpui::clipboard;
 use qol_runtime::could_not;
 
 use super::feedback::{Copied, Cue, Feedback, Placed};
@@ -129,7 +130,7 @@ impl LauncherView {
             ),
             _ => return,
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        clipboard::copy(cx, ClipboardItem::new_string(text)).shown();
         let what = match part {
             CopyPart::Path => Copied::Path,
             CopyPart::Name => Copied::Name,
@@ -156,7 +157,7 @@ impl LauncherView {
         let Some((path, row)) = found else {
             return false;
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(path));
+        clipboard::copy(cx, ClipboardItem::new_string(path)).shown();
         self.show_cue(
             Cue::Copied {
                 what: Copied::Path,
@@ -607,7 +608,7 @@ impl LauncherView {
         }
         if !entry.row_actions.is_empty() {
             if let Err(failure) =
-                crate::app::host::run_row_action(entry, &entry.row_actions[0], row)
+                crate::app::host::run_closing_row_action(entry, &entry.row_actions[0], row)
             {
                 self.state.set_launch_error(failure);
                 cx.notify();
@@ -615,7 +616,7 @@ impl LauncherView {
             }
         } else {
             let text = row.copy.clone().unwrap_or_else(|| row.title.clone());
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            clipboard::copy(cx, ClipboardItem::new_string(text)).tell(cx, "Copied");
         }
         trace::flow(self, "activated");
         self.hide_to_ghost("flow", window);

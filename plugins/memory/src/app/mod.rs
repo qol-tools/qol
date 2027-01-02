@@ -184,7 +184,7 @@ pub fn send_request(action: &str, input: serde_json::Value) -> Result<Option<ser
     let response =
         core_daemon::send_request(&DAEMON_CONFIG, action, input, Duration::from_secs(10))?;
     match response {
-        DaemonResponse::Handled { data } => Ok(data),
+        DaemonResponse::Handled { data, .. } => Ok(data),
         DaemonResponse::Fallback => bail!("qol-memory daemon declined action `{action}`"),
         DaemonResponse::Error { message } => bail!(message),
         DaemonResponse::NotReady { phase, detail } => {

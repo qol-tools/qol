@@ -162,9 +162,10 @@ impl PreparedRemote {
 
     pub(crate) fn execute(self, timeout: Duration) -> Outcome {
         match action_transport::dispatch_prepared(&self.endpoint, &self.payload, timeout) {
-            DaemonActionDispatch::Handled { payload: None } => Outcome::Acknowledged,
+            DaemonActionDispatch::Handled { payload: None, .. } => Outcome::Acknowledged,
             DaemonActionDispatch::Handled {
                 payload: Some(value),
+                ..
             } => match serde_json::to_string(&value) {
                 Ok(document) if document.len() <= qol_peers::operations::MAX_RESULT_BYTES => {
                     Outcome::Result { document }

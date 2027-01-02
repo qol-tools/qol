@@ -19,6 +19,7 @@ log.workspace = true
 md-5 = "0.10"
 png = "0.17"
 qol-apps.workspace = true
+qol-clipboard-owner.workspace = true
 qol-config.workspace = true
 qol-conventions.workspace = true
 qol-fs.workspace = true

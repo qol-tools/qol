@@ -11,7 +11,7 @@ mod schema_tests;
 #[cfg(test)]
 mod validation_tests;
 
-pub use action_name::{DeclaredVerb, Verb};
+pub use action_name::{ActionResult, DeclaredResult, DeclaredVerb, Seen, Verb};
 pub use schema::{
     ActionCatalog, ActionDeclaration, ActionType, BinaryDependency, BuildInfo, Capabilities,
     ConfigDeclarations, ConfigScope, DaemonConfig, DeclaredAction, DefaultFor, Dependencies,

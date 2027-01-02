@@ -566,6 +566,29 @@ fn space_toggles_ctrl_click_adds_ctrl_a_picks_all_and_esc_clears() {
 }
 
 #[test]
+fn a_ctrl_click_keeps_the_row_the_user_clicked_before() {
+    let temp = abc_folder();
+    let mut browser = opened(temp.path());
+
+    browser.click_to(0, 0.0);
+    assert!(browser.click_pick(2));
+    assert_eq!(picked(&browser), ["a.txt", "c.txt"]);
+
+    browser.click_to(1, 0.0);
+    assert!(browser.click_pick(1));
+    assert_eq!(picked(&browser), ["b.txt"]);
+}
+
+#[test]
+fn a_ctrl_click_in_a_fresh_folder_picks_only_that_row() {
+    let temp = abc_folder();
+    let mut browser = opened(temp.path());
+
+    assert!(browser.click_pick(2));
+    assert_eq!(picked(&browser), ["c.txt"]);
+}
+
+#[test]
 fn a_message_no_notifier_showed_lands_in_the_failure_slot() {
     let temp = abc_folder();
     let mut browser = opened(temp.path());

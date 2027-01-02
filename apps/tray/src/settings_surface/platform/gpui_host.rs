@@ -591,6 +591,14 @@ fn show_toast_in_host(
                 .action(label, move |_cx| crate::paths::open_url(&open))
                 .on_activate(move |_cx| crate::paths::open_url(&payload));
         } else if let Some(activate) = activate {
+            let activate = std::rc::Rc::new(activate);
+            if let Some(label) = meta.activate_label.clone() {
+                let pressed = activate.clone();
+                toast = toast.action(label, move |cx| {
+                    pressed.run(cx);
+                    Ok(())
+                });
+            }
             toast = toast.on_activate(move |cx| {
                 activate.run(cx);
                 Ok(())
@@ -2422,6 +2430,7 @@ items = []
             duration_ms,
             key: key.map(str::to_string),
             image: image.map(str::to_string),
+            activate_label: None,
         };
         let cases = [
             (None, meta(None, None, None)),

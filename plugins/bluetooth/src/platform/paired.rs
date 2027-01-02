@@ -4,18 +4,19 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use qol_host_fixes::{findings_payload, HostFixes};
+use qol_plugin_daemon::answer::Answer;
 use qol_plugin_daemon::notification::send_failure;
-use qol_runtime::protocol::DaemonRequest;
-use qol_runtime::{could_not, NotHere};
+use qol_runtime::protocol::{DaemonRequest, Told};
+use qol_runtime::{could_not, no, NotHere};
 use qol_sync::RwLock;
 
 use crate::bluetooth::{
     adapter_options, connection_ready, device_address, devices_payload, forget_failed_pair,
     managed_device_options, nearby_payload, normalize_address, pair_address, power_attempt,
     retry::{RetryPolicy, RetryState},
-    search_status_payload, AdapterHealth, AdapterInfo, DaemonAction, DaemonHooks, DaemonReply,
-    DeviceActionState, DeviceInfo, DeviceIntent, DeviceOption, DiscoveryState, ReconnectFailure,
-    ReconnectReport, ReconnectSelection, RECONNECT_ATTEMPT, SEARCH_ATTEMPT,
+    search_status_payload, search_stopped, AdapterHealth, AdapterInfo, DaemonAction, DaemonHooks,
+    DaemonReply, DeviceActionState, DeviceInfo, DeviceIntent, DeviceOption, DiscoveryState,
+    ReconnectFailure, ReconnectReport, ReconnectSelection, RECONNECT_ATTEMPT, SEARCH_ATTEMPT,
 };
 use crate::config::ReconnectConfig;
 use crate::hostfix::{problems_payload, BluetoothHostFixes};
@@ -201,15 +202,13 @@ fn current_adapter_options<S: PairedStack>() -> Result<Vec<DeviceOption>> {
 
 pub enum DaemonCommand {
     Kill,
-    SetAdapterPower(bool),
+    SetAdapterPower(bool, Answer),
     Pair(String),
     Connect(String),
     Disconnect(String),
     Remove(String),
-    StartSearch,
-    StopSearch,
-    ReconnectManaged,
-    ReconnectTrusted,
+    StartSearch(Answer),
+    Reconnect(ReconnectSelection, Answer),
     Reload(ReconnectConfig),
     Settings,
 }
@@ -222,8 +221,12 @@ pub(super) fn dispatch_request<S: PairedStack>(
     match action {
         DaemonAction::Ping => DaemonReply::Handled,
         DaemonAction::Kill => DaemonReply::Command(DaemonCommand::Kill),
-        DaemonAction::EnableAdapter => DaemonReply::Command(DaemonCommand::SetAdapterPower(true)),
-        DaemonAction::DisableAdapter => DaemonReply::Command(DaemonCommand::SetAdapterPower(false)),
+        DaemonAction::EnableAdapter => {
+            DaemonReply::ask(|answer| DaemonCommand::SetAdapterPower(true, answer))
+        }
+        DaemonAction::DisableAdapter => {
+            DaemonReply::ask(|answer| DaemonCommand::SetAdapterPower(false, answer))
+        }
         DaemonAction::PairDevice => {
             let reply = device_daemon_command(request, DaemonCommand::Pair, DeviceIntent::Pair);
             if matches!(reply, DaemonReply::Command(_)) {
@@ -244,14 +247,15 @@ pub(super) fn dispatch_request<S: PairedStack>(
         DaemonAction::TrustDevice | DaemonAction::UntrustDevice => {
             DaemonReply::Error(S::TRUST_REFUSAL.into())
         }
-        DaemonAction::StartSearch => DaemonReply::Command(DaemonCommand::StartSearch),
+        DaemonAction::StartSearch => DaemonReply::ask(DaemonCommand::StartSearch),
         DaemonAction::OpenSystemSettings => match open_settings() {
             Ok(()) => DaemonReply::Handled,
             Err(error) => DaemonReply::Error(error.to_string()),
         },
         DaemonAction::StopSearch => {
+            let was_searching = searching();
             mark_search_stopped();
-            DaemonReply::Command(DaemonCommand::StopSearch)
+            DaemonReply::Told(search_stopped(was_searching))
         }
         DaemonAction::Devices => snapshot_result(devices_snapshot::<S>(&config().managed_devices)),
         DaemonAction::NearbyDevices => snapshot_result(nearby_snapshot::<S>()),
@@ -267,8 +271,12 @@ pub(super) fn dispatch_request<S: PairedStack>(
                 serde_json::to_value(options).context("failed to encode adapter options")
             }))
         }
-        DaemonAction::Reconnect => DaemonReply::Command(DaemonCommand::ReconnectManaged),
-        DaemonAction::ReconnectTrusted => DaemonReply::Command(DaemonCommand::ReconnectTrusted),
+        DaemonAction::Reconnect => {
+            DaemonReply::ask(|answer| DaemonCommand::Reconnect(ReconnectSelection::Managed, answer))
+        }
+        DaemonAction::ReconnectTrusted => {
+            DaemonReply::ask(|answer| DaemonCommand::Reconnect(ReconnectSelection::Trusted, answer))
+        }
         DaemonAction::Reload => DaemonReply::Command(DaemonCommand::Reload(config())),
         DaemonAction::Settings => DaemonReply::Command(DaemonCommand::Settings),
         DaemonAction::HostFixes => {
@@ -434,6 +442,14 @@ fn tell_failure(attempt: &str, result: Result<()>) {
     }
 }
 
+fn search_found(count: usize) -> Told {
+    match count {
+        0 => Told::nothing(no("Bluetooth devices nearby").to_string()),
+        1 => Told::says("Found 1 Bluetooth device"),
+        count => Told::says(format!("Found {count} Bluetooth devices")),
+    }
+}
+
 fn handle_daemon_command<S: PairedStack>(
     command: DaemonCommand,
     config: &mut ReconnectConfig,
@@ -443,9 +459,10 @@ fn handle_daemon_command<S: PairedStack>(
     match command {
         DaemonCommand::Kill => return false,
         DaemonCommand::Reload(fresh) => *config = fresh,
-        DaemonCommand::SetAdapterPower(powered) => tell_failure(
-            power_attempt(powered),
-            S::set_adapter_powered(powered).map(std::mem::drop),
+        DaemonCommand::SetAdapterPower(powered, answer) => answer.end(
+            S::set_adapter_powered(powered)
+                .map(|_| Told::done())
+                .map_err(|error| could_not(power_attempt(powered)).caused_by(&error)),
         ),
         DaemonCommand::Pair(address) => run_device_command(&address, "pair", || {
             let paired = S::pair_device(&address, power_on_adapter)?;
@@ -466,26 +483,20 @@ fn handle_daemon_command<S: PairedStack>(
             (hooks.forget_managed)(config, &address);
             Ok(())
         }),
-        DaemonCommand::StartSearch => {
-            if let Err(error) = S::search_devices(config) {
+        DaemonCommand::StartSearch(answer) => match S::search_devices(config) {
+            Ok(devices) => answer.tell(search_found(devices.len())),
+            Err(error) => {
                 reset_discovery_state();
-                send_failure(&could_not(SEARCH_ATTEMPT).caused_by(&error));
+                answer.failed(&could_not(SEARCH_ATTEMPT).caused_by(&error));
             }
-        }
-        DaemonCommand::StopSearch => mark_search_stopped(),
-        DaemonCommand::ReconnectManaged | DaemonCommand::ReconnectTrusted => {
+        },
+        DaemonCommand::Reconnect(selection, answer) => {
             crate::handoff::release_managed_for_user(config);
-            let selection = if matches!(command, DaemonCommand::ReconnectTrusted) {
-                ReconnectSelection::Trusted
-            } else {
-                ReconnectSelection::Managed
-            };
-            let told = reconnect_devices::<S>(config, selection).map(|report| {
-                if let Some(failure) = report.unanswered() {
-                    send_failure(&failure);
-                }
-            });
-            tell_failure(RECONNECT_ATTEMPT, told)
+            answer.end(
+                reconnect_devices::<S>(config, selection)
+                    .map_err(|error| could_not(RECONNECT_ATTEMPT).caused_by(&error))
+                    .and_then(|report| report.ended()),
+            );
         }
         DaemonCommand::Settings => tell_failure("open the settings", (hooks.open_settings_page)()),
     }

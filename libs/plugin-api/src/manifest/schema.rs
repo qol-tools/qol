@@ -1,4 +1,4 @@
-use super::action_name::{action_name, switched_state, DeclaredVerb};
+use super::action_name::{action_name, action_result, ActionResult, DeclaredResult, DeclaredVerb};
 pub use qol_conventions::plugin_id::{PluginId, PluginUid};
 pub use qol_platform::Permission;
 use serde::{Deserialize, Serialize};
@@ -114,8 +114,8 @@ impl PluginManifest {
             .collect()
     }
 
-    pub fn switched_state(&self, ran: &str) -> Option<String> {
-        switched_state(&self.actions, ran)
+    pub fn action_result(&self, ran: &str) -> Option<ActionResult> {
+        action_result(&self.actions, ran)
     }
 
     pub fn launcher_actions(&self) -> Vec<DeclaredAction> {
@@ -236,6 +236,8 @@ pub struct ActionDeclaration {
     pub verb: Option<DeclaredVerb>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thing: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<DeclaredResult>,
     #[serde(default = "default_action_kind")]
     pub kind: ActionType,
     #[serde(default)]
@@ -263,6 +265,11 @@ pub struct ActionDeclaration {
 impl ActionDeclaration {
     pub fn runs_here(&self) -> bool {
         super::supports_current_platform(&self.platforms)
+    }
+
+    pub(super) fn result_fault(&self) -> Option<&'static str> {
+        let verb = super::action_name::parts(self).map(|(verb, _)| verb);
+        self.result.as_ref()?.fault(verb)
     }
 
     pub(super) fn systems_fault(&self) -> Option<String> {

@@ -4,7 +4,7 @@ use crate::plugins::action_transport::DaemonActionDispatch;
 use crate::plugins::daemon_health::{probe_daemon_readiness_with_timeout, DaemonReadiness};
 use crate::plugins::manifest::SwitchDeclaration;
 use crate::plugins::PluginId;
-use qol_runtime::protocol::ReadinessPhase;
+use qol_runtime::protocol::{ReadinessPhase, Told};
 use std::fmt::{Display, Formatter};
 use std::path::Path;
 use std::sync::Arc;
@@ -18,7 +18,7 @@ mod tracking;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use press::{press, press_plugin};
+pub(crate) use press::{press, press_plugin, run_told};
 pub(crate) use resolution::daemon_socket;
 pub(crate) use tracking::ProcessTracker;
 
@@ -168,6 +168,7 @@ pub(crate) fn core_tool_for_action(action_id: &str) -> Option<crate::settings_su
 struct Ran {
     action_id: String,
     data: Option<serde_json::Value>,
+    told: Option<Told>,
 }
 
 pub fn try_execute_action_with_input_result(
@@ -185,9 +186,10 @@ fn run_action(
     action_id: &str,
     input: serde_json::Value,
 ) -> Result<Ran, ActionExecutionError> {
-    let ran = |action_id: &str, data| Ran {
+    let opened = |action_id: &str| Ran {
         action_id: action_id.to_string(),
-        data,
+        data: None,
+        told: None,
     };
     if plugin_id == qol_conventions::CORE_PANEL_ID {
         let requested = match action_id {
@@ -201,7 +203,7 @@ fn run_action(
                         "SURFACE_ACTIVATION",
                         "plugin={plugin_id} phase=route outcome=hosted"
                     );
-                    Ok(ran(action_id, None))
+                    Ok(opened(action_id))
                 }
                 Ok(false) => Err(ActionExecutionError::SpawnFailed(
                     "the native settings host is unavailable on this platform".to_string(),
@@ -220,7 +222,7 @@ fn run_action(
                     "SURFACE_ACTIVATION",
                     "plugin={plugin_id} phase=route outcome=hosted"
                 );
-                return Ok(ran(action_id, None));
+                return Ok(opened(action_id));
             }
             Ok(false) => qol_runtime::probe!(
                 "SURFACE_ACTIVATION",
@@ -242,8 +244,12 @@ fn run_action(
     }
     ensure_daemon_ready_for_action(plugin_manager, &resolved)?;
     let tracker = process_tracker(plugin_manager);
-    let data = execution::execute_resolved_action(&tracker, &resolved, &input)?;
-    Ok(ran(action_id, data))
+    let (data, told) = execution::execute_resolved_action(&tracker, &resolved, &input)?;
+    Ok(Ran {
+        action_id: action_id.to_string(),
+        data,
+        told,
+    })
 }
 
 fn switched_action(
@@ -362,7 +368,9 @@ fn query_dispatch_result(
     query_name: &str,
 ) -> Result<serde_json::Value, ActionExecutionError> {
     match dispatch {
-        DaemonActionDispatch::Handled { payload } => Ok(payload.unwrap_or(serde_json::Value::Null)),
+        DaemonActionDispatch::Handled { payload, .. } => {
+            Ok(payload.unwrap_or(serde_json::Value::Null))
+        }
         DaemonActionDispatch::OutcomeUnknown => Err(ActionExecutionError::ActionRejected(
             "daemon outcome unknown; no reissue".into(),
         )),

@@ -5,6 +5,7 @@ use std::thread;
 use futures::channel::oneshot;
 use gpui::{AsyncApp, ClipboardItem, Context, WeakEntity};
 use qol_apps::desktop_integration::{self, OpenHandler};
+use qol_gpui::clipboard;
 
 use super::menu::Menu;
 use super::ExplorerView;
@@ -51,7 +52,8 @@ impl ExplorerView {
         if paths.is_empty() {
             return false;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(copied_text(&paths)));
+        super::hold::supersede();
+        clipboard::copy(cx, ClipboardItem::new_string(copied_text(&paths))).shown();
         let note = if paths.len() == 1 {
             "Copied the path".to_string()
         } else {

@@ -15,7 +15,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 use super::selection::{hidden_window, X11Selection};
-use crate::Content;
+use crate::{Content, Taking};
 
 const HOLD_ARGUMENT: &str = "__qol-hold-clipboard";
 const EXECUTABLE: &str = "/proc/self/exe";
@@ -65,13 +65,20 @@ fn label(content: Content) -> &'static str {
     match content {
         Content::Text => "text",
         Content::Png => "png",
+        Content::Files(Taking::Copy) => "files",
+        Content::Files(Taking::Cut) => "cut-files",
     }
 }
 
+const CONTENTS: [Content; 4] = [
+    Content::Text,
+    Content::Png,
+    Content::Files(Taking::Copy),
+    Content::Files(Taking::Cut),
+];
+
 fn content_of(name: &str) -> Option<Content> {
-    [Content::Text, Content::Png]
-        .into_iter()
-        .find(|content| label(*content) == name)
+    CONTENTS.into_iter().find(|content| label(*content) == name)
 }
 
 pub(crate) fn run_holder() -> Option<ExitCode> {
@@ -143,6 +150,7 @@ fn take_over(args: &[OsString], link: &mut UnixStream) -> Result<(RustConnection
     let forms = match content {
         Content::Text => selection.text_forms(data),
         Content::Png => selection.png_forms(data),
+        Content::Files(taking) => selection.file_forms(&data, taking),
     };
     if !selection.claim(&conn, forms, None)? {
         bail!("another app took the clipboard; try copying again");
@@ -251,7 +259,7 @@ mod tests {
 
     #[test]
     fn every_content_survives_its_argument() {
-        for content in [Content::Text, Content::Png] {
+        for content in CONTENTS {
             assert_eq!(content_of(label(content)), Some(content));
         }
         assert_eq!(content_of("html"), None);

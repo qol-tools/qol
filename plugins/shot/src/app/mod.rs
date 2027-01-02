@@ -13,8 +13,10 @@ use gpui::*;
 use qol_gpui::monitor::MonitorTracker;
 use qol_gpui::window::ActiveWindows;
 use qol_plugin_daemon::notification::send_failure;
+use qol_runtime::protocol::Told;
 use qol_runtime::{could_not, CouldNot};
 
+use crate::capture::actions::ShotAction;
 use crate::capture::geometry::rect_label;
 use crate::capture::monitor::{RECORD_MONITOR_ACTION, SCREENSHOT_MONITOR_ACTION};
 use crate::capture::screenshot::PreviewCapture;
@@ -206,6 +208,10 @@ async fn handle_command(cx: &AsyncApp, state: &State, cmd: daemon::Command) -> b
         daemon::Command::Theme => {
             let _ = cx.update(|cx| cx.refresh_windows());
         }
+        daemon::Command::Copy(action, answer) => {
+            cx.background_spawn(async move { answer.end(copy_latest(action)) })
+                .await;
+        }
         daemon::Command::Cli(action) => run_cli(cx, state, action).await,
         daemon::Command::Kill => {
             qol_runtime::probe!("SHOT_CMD", "action=kill");
@@ -213,6 +219,12 @@ async fn handle_command(cx: &AsyncApp, state: &State, cmd: daemon::Command) -> b
         }
     }
     true
+}
+
+fn copy_latest(action: ShotAction) -> Result<Told, CouldNot> {
+    crate::capture::actions::perform_on_latest(action)
+        .map(|_| Told::done())
+        .map_err(|error| could_not(action.attempt()).caused_by(&error))
 }
 
 fn trace_command(stage: &'static str, cmd: &daemon::Command) {
@@ -223,6 +235,11 @@ fn trace_command(stage: &'static str, cmd: &daemon::Command) {
         daemon::Command::Preview => qol_runtime::probe!("SHOT_CMD", "stage={stage} action=preview"),
         daemon::Command::Reload => qol_runtime::probe!("SHOT_CMD", "stage={stage} action=reload"),
         daemon::Command::Theme => qol_runtime::probe!("SHOT_CMD", "stage={stage} action=theme"),
+        daemon::Command::Copy(action, _) => qol_runtime::probe!(
+            "SHOT_CMD",
+            "stage={stage} action=copy label={}",
+            action.label()
+        ),
         daemon::Command::Cli(action) => {
             qol_runtime::probe!("SHOT_CMD", "stage={stage} action={action}")
         }
@@ -253,6 +270,7 @@ fn is_screenshot_command(cmd: &daemon::Command) -> bool {
         daemon::Command::Preview
         | daemon::Command::Reload
         | daemon::Command::Theme
+        | daemon::Command::Copy(..)
         | daemon::Command::Kill => false,
     }
 }
@@ -965,6 +983,7 @@ mod tests {
                 daemon::Command::Reload => "reload".to_string(),
                 daemon::Command::Theme => "theme".to_string(),
                 daemon::Command::Kill => "kill".to_string(),
+                daemon::Command::Copy(action, _) => format!("copy:{}", action.label()),
                 daemon::Command::Cli(action) => format!("cli:{action}"),
             })
             .collect();

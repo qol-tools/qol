@@ -47,8 +47,10 @@ pub fn settings_query(query: &str) -> std::result::Result<serde_json::Value, Str
         serde_json::Value::Null,
         Duration::from_secs(2),
     ) {
-        Ok(DaemonResponse::Handled { data: Some(data) }) => Ok(data),
-        Ok(DaemonResponse::Handled { data: None }) => Ok(serde_json::Value::Null),
+        Ok(DaemonResponse::Handled {
+            data: Some(data), ..
+        }) => Ok(data),
+        Ok(DaemonResponse::Handled { data: None, .. }) => Ok(serde_json::Value::Null),
         Ok(DaemonResponse::Error { message }) => Err(message),
         Ok(DaemonResponse::Fallback) => Err("Bluetooth daemon declined the query".into()),
         Ok(DaemonResponse::NotReady { .. }) => Err("Bluetooth daemon is still starting".into()),
@@ -80,6 +82,8 @@ fn handle_request(request: &DaemonRequest) -> ReadResult<platform::DaemonCommand
 fn read_result<C>(reply: DaemonReply<C>) -> ReadResult<C> {
     match reply {
         DaemonReply::Command(command) => ReadResult::Command(command),
+        DaemonReply::Ask(command) => ReadResult::ask(command),
+        DaemonReply::Told(told) => ReadResult::Told(told),
         DaemonReply::Handled => ReadResult::Handled,
         DaemonReply::Data(payload) => ReadResult::HandledWithData(payload),
         DaemonReply::Error(message) => ReadResult::Error(message),
@@ -126,6 +130,7 @@ fn parse_action(id: &str) -> std::result::Result<DaemonAction, String> {
 mod tests {
     use super::*;
     use qol_plugin_api::manifest::PluginManifest;
+    use qol_runtime::protocol::Told;
 
     #[test]
     fn daemon_actions_parse_at_the_protocol_boundary() {
@@ -188,6 +193,14 @@ mod tests {
         assert!(matches!(
             read_result(DaemonReply::Command(7)),
             ReadResult::Command(7)
+        ));
+        assert!(matches!(
+            read_result(DaemonReply::ask(|_answer| 7)),
+            ReadResult::Asked(7, _)
+        ));
+        assert!(matches!(
+            read_result::<u8>(DaemonReply::Told(Told::done())),
+            ReadResult::Told(_)
         ));
         assert!(matches!(
             read_result::<u8>(DaemonReply::Handled),

@@ -8,6 +8,7 @@ use gpui::{
     div, AnyElement, App, AsyncApp, ClipboardItem, Context, FocusHandle, Focusable, KeyDownEvent,
     Keystroke, Render, WeakEntity, Window,
 };
+use qol_gpui::clipboard;
 use qol_gpui::deck;
 use qol_gpui::kit::kit;
 use qol_gpui::list_keys::ListStep;
@@ -412,7 +413,8 @@ impl LinkedDevicesView {
             Action::Paste => self.paste(cx),
             Action::Copy => {
                 if let Some(Response::Invitation { document, .. }) = &self.invitation {
-                    cx.write_to_clipboard(ClipboardItem::new_string(document.expose().to_owned()));
+                    let text = ClipboardItem::new_string(document.expose().to_owned());
+                    clipboard::copy(cx, text).shown();
                     (self.notify)(CustomPanelNoticeTone::Success, COPIED.to_owned(), cx);
                 }
             }

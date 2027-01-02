@@ -10,8 +10,8 @@ pub use platform::{
 pub use qol_runtime::protocol::{NotificationLayout, NotificationLevel, NotificationMeta};
 pub use qol_runtime::Notification;
 
-use qol_runtime::protocol::DaemonRequest;
-use qol_runtime::{CouldNot, PlatformStateClient};
+use qol_runtime::protocol::{DaemonRequest, DaemonResponse, Told};
+use qol_runtime::{could_not, CouldNot, PlatformStateClient};
 
 /// Delivers a notification through [`send`]: the tray host over the runtime
 /// state socket when one is reachable, else the platform notifier
@@ -39,6 +39,28 @@ pub fn send_failure(failure: &CouldNot) {
         level: NotificationLevel::Warn,
         ..Notification::new(failure.title(), failure.detail()).key(failure.title())
     });
+}
+
+pub(crate) fn send_late_answer(response: &DaemonResponse) {
+    match response {
+        DaemonResponse::Handled {
+            told:
+                Some(Told::Done {
+                    text: Some(text),
+                    value,
+                    ..
+                }),
+            ..
+        } => send_banner(text, "", value.as_deref()),
+        DaemonResponse::Handled {
+            told: Some(Told::Nothing { text }),
+            ..
+        } => send_banner(text, "", None),
+        DaemonResponse::Error { message } => {
+            send_failure(&could_not("finish that").because(message));
+        }
+        other => log::info!("a late command ended: {other:?}"),
+    }
 }
 
 pub fn send_banner(title: &str, message: &str, value: Option<&str>) {

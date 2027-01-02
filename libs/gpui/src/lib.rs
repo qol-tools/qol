@@ -3,6 +3,7 @@ pub mod activity_animation;
 pub mod artifact;
 pub mod busy;
 pub mod canvas;
+pub mod clipboard;
 pub mod color_wheel;
 pub mod command_loop;
 pub mod crumb_trail;

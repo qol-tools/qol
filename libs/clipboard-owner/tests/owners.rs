@@ -43,7 +43,7 @@ fn the_advice_names_the_functions_of_the_owner() {
     let lib = std::fs::read_to_string(workspace().join("libs/clipboard-owner/src/lib.rs")).unwrap();
     let entry = clipboard_entry();
     let advice = entry["use"].as_str().unwrap();
-    for name in ["put_text", "put_png"] {
+    for name in ["put_text", "put_png", "put_files"] {
         assert!(advice.contains(name), "the advice never names {name}");
         assert!(lib.contains(&format!("pub fn {name}(")), "{name} is gone");
     }

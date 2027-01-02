@@ -195,7 +195,7 @@ fn present_capture(output_file: &Path, completion: PreviewCompletion) {
 
 fn copy_latest(action: ShotAction) -> Result<CommandResult> {
     let path = actions::perform_on_latest(action)?;
-    send_notification(action.done_message(), &path.display().to_string());
+    action.tell_done(&path);
     Ok(CommandResult::success(format!("{}\n", path.display())))
 }
 

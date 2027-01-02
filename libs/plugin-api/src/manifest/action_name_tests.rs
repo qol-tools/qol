@@ -1,5 +1,5 @@
 use super::testing::check_action_names;
-use super::PluginManifest;
+use super::{PluginManifest, Seen};
 
 const HEAD: &str = r#"
 [plugin]
@@ -81,26 +81,55 @@ fn a_switch_names_itself_and_both_sides_from_one_thing() {
 }
 
 #[test]
-fn a_switch_that_says_where_its_state_is_names_the_side_that_ran() {
+fn a_side_that_ran_says_the_state_it_left() {
     let cases = [
         ("toggle", ["Lamp on", "Lamp off"]),
         ("toggle-mute", ["Lamp mute on", "Lamp mute off"]),
     ];
     for (verb, expected) in cases {
-        let silent = manifest(&switch(verb));
-        let sides = silent.actions["flip"].switch.clone().unwrap();
-        let telling = manifest(&switch(verb).replace(
-            &format!("off = \"{}\"", sides.off),
-            &format!(
-                "off = \"{}\", query = \"status\", value = \"lit\"",
-                sides.off
-            ),
-        ));
+        let manifest = manifest(&switch(verb));
+        let sides = manifest.actions["flip"].switch.clone().unwrap();
         for (side, state) in [&sides.on, &sides.off].into_iter().zip(expected) {
-            assert_eq!(telling.switched_state(side).as_deref(), Some(state));
-            assert_eq!(silent.switched_state(side), None, "{side}");
+            let result = manifest.action_result(side).expect(verb);
+            assert_eq!(result.done, state);
+            assert_eq!(result.seen, Seen::Hidden);
         }
-        assert_eq!(telling.switched_state("flip"), None);
+    }
+}
+
+#[test]
+fn the_verb_answers_whether_its_result_shows_until_the_action_says_why_not() {
+    let hidden = "result = { seen = \"hidden\", why = \"nothing moves\" }";
+    let shown = "result = { seen = \"on-screen\", why = \"a picture opens\" }";
+    let cases = [
+        ("open", "", Seen::OnScreen, "Opened lamp"),
+        ("reload", "", Seen::Hidden, "Reloaded lamp"),
+        ("brighten", "", Seen::Hidden, "Lamp brighter"),
+        ("switch-to", hidden, Seen::Hidden, "Switched to lamp"),
+        ("take", shown, Seen::OnScreen, "Took lamp"),
+    ];
+    for (verb, result, seen, done) in cases {
+        let manifest = manifest(&format!(
+            "[action.go]\nlabel = \"Old\"\nverb = \"{verb}\"\nthing = \"lamp\"\n{result}\n"
+        ));
+        let answer = manifest.action_result("go").expect(verb);
+        assert_eq!((answer.seen, answer.done.as_str()), (seen, done), "{verb}");
+    }
+}
+
+#[test]
+fn a_result_is_refused_without_a_why_or_when_the_verb_already_gives_it() {
+    let cases = [
+        ("seen = \"on-screen\", why = \" \"", "without a why"),
+        ("seen = \"hidden\", why = \"no window\"", "already gives"),
+    ];
+    for (result, expected) in cases {
+        let error = PluginManifest::parse_and_validate(&format!(
+            "{HEAD}\n[action.go]\nlabel = \"Reload lamp\"\nverb = \"reload\"\nthing = \"lamp\"\nresult = {{ {result} }}\n"
+        ))
+        .expect_err(result);
+        let error = format!("{error:#}");
+        assert!(error.contains(expected), "{result}: {error}");
     }
 }
 

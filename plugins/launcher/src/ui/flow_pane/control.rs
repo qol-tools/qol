@@ -1,14 +1,17 @@
 use gpui::{AppContext as _, AsyncApp, ClipboardItem, Context, WeakEntity, Window};
 use qol_config::contract::RowActionSpec;
+use qol_gpui::clipboard;
 use qol_plugin_api::launcher_flows::FlowEnter;
 use qol_runtime::could_not;
 
 use super::super::trace;
 use super::super::LauncherView;
 use super::{clipboard_item, finishes_flow};
+use crate::app::host::{run_closing_row_action, run_row_action};
 use crate::flow::FlowEntry;
 
 const COPY_ACTION: &str = "copy";
+const COPIED: &str = "Copied";
 
 impl LauncherView {
     pub(in crate::ui) fn open_flow(&mut self, entry: FlowEntry, cx: &mut Context<Self>) {
@@ -95,7 +98,12 @@ impl LauncherView {
             return;
         };
         let finished = finishes_flow(action);
-        if let Err(failure) = crate::app::host::run_row_action(&flow.entry, action, row) {
+        let run = if finished {
+            run_closing_row_action
+        } else {
+            run_row_action
+        };
+        if let Err(failure) = run(&flow.entry, action, row) {
             self.state.set_launch_error(failure);
             cx.notify();
             return;
@@ -131,10 +139,10 @@ impl LauncherView {
         };
         let copied = match (clipboard_item(row), copy_action(&flow.entry)) {
             (Some(item), _) => {
-                cx.write_to_clipboard(item);
+                clipboard::copy(cx, item).tell(cx, COPIED);
                 Ok(())
             }
-            (None, Some(action)) => crate::app::host::run_row_action(&flow.entry, action, row),
+            (None, Some(action)) => run_closing_row_action(&flow.entry, action, row),
             (None, None) if row.spec.masked => {
                 Err(could_not("copy the hidden text").logged(format!(
                     "{} declares no copy row action for a hidden row",
@@ -142,7 +150,8 @@ impl LauncherView {
                 )))
             }
             (None, None) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(row.title.clone()));
+                let title = ClipboardItem::new_string(row.title.clone());
+                clipboard::copy(cx, title).tell(cx, COPIED);
                 Ok(())
             }
         };
@@ -167,7 +176,7 @@ impl LauncherView {
             return;
         };
         let action = enter_action(&flow.entry, id);
-        if let Err(failure) = crate::app::host::run_row_action(&flow.entry, &action, row) {
+        if let Err(failure) = run_closing_row_action(&flow.entry, &action, row) {
             self.state.set_launch_error(failure);
             cx.notify();
             return;

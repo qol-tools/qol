@@ -44,6 +44,7 @@ fn action(label: &str, peer: Option<PeerExposure>) -> ActionDeclaration {
         label: label.to_string(),
         verb: None,
         thing: None,
+        result: None,
         kind: ActionType::Run,
         continuous: false,
         while_held: false,

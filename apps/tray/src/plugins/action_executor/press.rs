@@ -1,16 +1,23 @@
+use super::Ran;
 use super::{run_action, ActionExecutionError};
 use crate::plugins::{PluginUid, SharedPluginManager};
+use qol_plugin_api::manifest::{ActionResult, Seen};
 use qol_runtime::protocol::{
-    NotificationLayout, NotificationLevel, NotificationMeta, ReadinessPhase,
+    DaemonRequest, NotificationLayout, NotificationLevel, NotificationMeta, Opens, ReadinessPhase,
+    Told,
 };
 use qol_runtime::{could_not, CouldNot};
 use serde_json::Value;
 use std::io;
 use std::process::ExitStatus;
+use std::sync::mpsc::channel;
+use std::time::Duration;
 
 const FAILED_KEY: &str = "press-failed";
-const STATE_KEY: &str = "switch-state";
-const STATE_SHOWN_MS: u64 = 2500;
+const RESULT_KEY: &str = "press-result";
+const RESULT_SHOWN_MS: u64 = 2500;
+const KEYS_WAIT: Duration = Duration::from_millis(400);
+const UNFINISHED: &str = "Started, not finished yet";
 const UNKNOWN: &str = "run the hotkey";
 
 pub(crate) fn press(
@@ -33,7 +40,21 @@ pub(crate) fn press(
         }
         return;
     };
-    press_plugin(plugin_manager, &plugin_id, action_id, input);
+    if input.get("phase").is_some() {
+        press_plugin(plugin_manager, &plugin_id, action_id, input);
+        return;
+    }
+    let (plugin_manager, action_id) = (plugin_manager.clone(), action_id.to_owned());
+    wait_briefly(move || press_plugin(&plugin_manager, &plugin_id, &action_id, input));
+}
+
+fn wait_briefly(run: impl FnOnce() + Send + 'static) {
+    let (ended, end) = channel::<()>();
+    std::thread::spawn(move || {
+        run();
+        drop(ended);
+    });
+    let _ = end.recv_timeout(KEYS_WAIT);
 }
 
 pub(crate) fn press_plugin(
@@ -42,13 +63,12 @@ pub(crate) fn press_plugin(
     action_id: &str,
     input: Value,
 ) {
-    let told = starts_a_press(&input);
+    let first = starts_a_press(&input);
     let error = match run_action(plugin_manager, plugin_id, action_id, input) {
-        Ok(ran) if told => return show_state(plugin_manager, plugin_id, &ran.action_id),
-        Ok(_) => return,
+        Ok(ran) => return tell(plugin_manager, plugin_id, ran, first),
         Err(error) => error,
     };
-    if !told {
+    if !first {
         log::debug!("{plugin_id}::{action_id} still fails while its key is held: {error}");
         return;
     }
@@ -56,6 +76,18 @@ pub(crate) fn press_plugin(
         Some(plugin_id),
         &explain(&attempt(plugin_id, action_id), &error),
     );
+}
+
+pub(crate) fn run_told(
+    plugin_manager: &SharedPluginManager,
+    plugin_id: &str,
+    action_id: &str,
+    input: Value,
+) -> Result<Option<Value>, ActionExecutionError> {
+    let ran = run_action(plugin_manager, plugin_id, action_id, input)?;
+    let data = ran.data.clone();
+    tell(plugin_manager, plugin_id, ran, true);
+    Ok(data)
 }
 
 pub(super) fn report_exit(plugin_id: &str, action_id: &str, ended: io::Result<ExitStatus>) {
@@ -70,29 +102,82 @@ pub(super) fn report_exit(plugin_id: &str, action_id: &str, ended: io::Result<Ex
     show(Some(plugin_id), &failure);
 }
 
-fn show_state(plugin_manager: &SharedPluginManager, plugin_id: &str, ran: &str) {
-    let state = plugin_manager
+fn tell(plugin_manager: &SharedPluginManager, plugin_id: &str, ran: Ran, first: bool) {
+    let result = plugin_manager
         .lock()
         .get(plugin_id)
-        .and_then(|plugin| plugin.manifest.switched_state(ran));
-    let Some(state) = state else {
+        .and_then(|plugin| plugin.manifest.action_result(&ran.action_id));
+    let Some(card) = card(ran.told.unwrap_or_else(Told::done), result, first) else {
         return;
     };
+    let layout = card
+        .opens
+        .is_none()
+        .then(|| NotificationLayout::banner(card.value.as_deref()));
+    let shown_ms = card.opens.is_none().then_some(RESULT_SHOWN_MS);
+    let (activate, activate_label) = card
+        .opens
+        .map(|opens| {
+            (
+                DaemonRequest {
+                    action: opens.action,
+                    input: Value::Null,
+                },
+                opens.label,
+            )
+        })
+        .unzip();
     crate::surfaces::show_plugin_notification(
         Some(plugin_id),
-        &state,
-        "",
+        &card.title,
+        card.body,
         NotificationLevel::Info,
         None,
         None,
-        Some(NotificationLayout::banner(None)),
-        None,
+        layout,
+        activate.as_ref(),
         NotificationMeta {
-            key: Some(STATE_KEY.to_string()),
-            duration_ms: Some(STATE_SHOWN_MS),
+            key: Some(RESULT_KEY.to_string()),
+            duration_ms: shown_ms,
+            activate_label,
             ..NotificationMeta::default()
         },
     );
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct Card {
+    title: String,
+    body: &'static str,
+    value: Option<String>,
+    opens: Option<Opens>,
+}
+
+fn card(told: Told, result: Option<ActionResult>, first: bool) -> Option<Card> {
+    let on_screen = result
+        .as_ref()
+        .is_some_and(|result| result.seen == Seen::OnScreen);
+    match told {
+        Told::Nothing { text } => Some(Card {
+            title: text,
+            ..Card::default()
+        }),
+        Told::Done { .. } | Told::Sent if on_screen => None,
+        Told::Done { text, value, opens } => {
+            let title = text.or_else(|| Some(result.filter(|_| first)?.done))?;
+            Some(Card {
+                title,
+                value,
+                opens,
+                ..Card::default()
+            })
+        }
+        Told::Sent => Some(Card {
+            title: result.filter(|_| first)?.name,
+            body: UNFINISHED,
+            ..Card::default()
+        }),
+    }
 }
 
 fn starts_a_press(input: &Value) -> bool {
@@ -156,7 +241,10 @@ fn show(plugin_id: Option<&str>, failure: &CouldNot) {
 
 #[cfg(test)]
 mod tests {
-    use super::{explain, starts_a_press, ActionExecutionError, ReadinessPhase, Value};
+    use super::{
+        card, explain, starts_a_press, ActionExecutionError, ActionResult, Card, ReadinessPhase,
+        Seen, Told, Value,
+    };
     use crate::plugins::PluginId;
     use serde_json::json;
 
@@ -210,6 +298,83 @@ mod tests {
         ];
         for (error, text) in cases {
             assert_eq!(explain("run \"Mute\"", &error).to_string(), text);
+        }
+    }
+
+    fn shown(title: &str) -> Option<Card> {
+        Some(Card {
+            title: title.to_string(),
+            ..Card::default()
+        })
+    }
+
+    fn clear(seen: Seen) -> Option<ActionResult> {
+        Some(ActionResult {
+            seen,
+            name: "Clear copies".to_string(),
+            done: "Cleared copies".to_string(),
+        })
+    }
+
+    #[test]
+    fn a_result_nobody_can_see_is_told_once() {
+        let hidden = || clear(Seen::Hidden);
+        let on_screen = || clear(Seen::OnScreen);
+        let started = Some(Card {
+            title: "Clear copies".to_string(),
+            body: super::UNFINISHED,
+            ..Card::default()
+        });
+        let with_value = Some(Card {
+            title: "Volume 45%".to_string(),
+            value: Some("45%".to_string()),
+            ..Card::default()
+        });
+        let cases = [
+            (Told::done(), hidden(), true, shown("Cleared copies")),
+            (Told::done(), hidden(), false, None),
+            (Told::done(), on_screen(), true, None),
+            (Told::done(), None, true, None),
+            (
+                Told::says("Cleared 12"),
+                hidden(),
+                true,
+                shown("Cleared 12"),
+            ),
+            (
+                Told::says("Cleared 12"),
+                hidden(),
+                false,
+                shown("Cleared 12"),
+            ),
+            (Told::says("Cleared 12"), on_screen(), true, None),
+            (Told::says("Cleared 12"), None, true, shown("Cleared 12")),
+            (
+                Told::shows("Volume 45%", "45%"),
+                hidden(),
+                false,
+                with_value,
+            ),
+            (
+                Told::nothing("No copies"),
+                hidden(),
+                true,
+                shown("No copies"),
+            ),
+            (
+                Told::nothing("No copies"),
+                on_screen(),
+                true,
+                shown("No copies"),
+            ),
+            (Told::Sent, hidden(), true, started),
+            (Told::Sent, hidden(), false, None),
+            (Told::Sent, on_screen(), true, None),
+            (Told::Sent, None, true, None),
+        ];
+        for (told, result, first, expected) in cases {
+            let case = format!("{told:?} {result:?} first={first}");
+            assert_eq!(card(told, result, first), expected, "{case}");
         }
     }
 

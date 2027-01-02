@@ -10,6 +10,7 @@ use gpui::{
     div, px, AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, FocusHandle,
     Focusable, KeyDownEvent, Keystroke, PathPromptOptions, Render, WeakEntity, Window,
 };
+use qol_gpui::clipboard;
 use qol_gpui::deck;
 use qol_gpui::kit::{kit, Kit};
 use qol_gpui::list_keys::ListStep;
@@ -363,7 +364,7 @@ impl ProfilesView {
                     data::connect_github,
                     |_, connect, cx| {
                         if let GitHubConnect::Waiting { user_code, .. } = connect {
-                            cx.write_to_clipboard(ClipboardItem::new_string(user_code));
+                            clipboard::copy(cx, ClipboardItem::new_string(user_code)).shown();
                         }
                     },
                     cx,
@@ -378,7 +379,7 @@ impl ProfilesView {
                     .as_ref()
                     .map(|snapshot| &snapshot.sync.github_connect)
                 {
-                    cx.write_to_clipboard(ClipboardItem::new_string(user_code.clone()));
+                    clipboard::copy(cx, ClipboardItem::new_string(user_code.clone())).shown();
                     let uri = verification_uri.clone();
                     cx.background_spawn(async move { crate::paths::open_url(&uri) })
                         .detach();

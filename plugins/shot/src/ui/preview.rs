@@ -1285,17 +1285,18 @@ impl PreviewView {
         } else {
             crate::capture::completion::PreviewExit::Intentional
         };
+        let shot = path.clone();
         let perform = move || match action {
             ShotAction::OpenFolder => match saved_completion {
                 Some(completion) => completion.open("preview-action"),
-                None => crate::capture::completion::reveal(&path),
+                None => crate::capture::completion::reveal(&shot),
             },
-            _ => action.perform(&path),
+            _ => action.perform(&shot),
         };
         if self.mode == DismissMode::Ghost {
-            if let Err(error) =
-                crate::capture::actions::spawn_file_action("preview", action, file_ready, perform)
-            {
+            if let Err(error) = crate::capture::actions::spawn_file_action(
+                "preview", action, path, file_ready, perform,
+            ) {
                 log::warn!("preview action worker failed: {error:#}");
                 self.action_pending = false;
                 return;
@@ -1305,7 +1306,9 @@ impl PreviewView {
             return;
         }
         let action_task = cx.background_spawn(async move {
-            crate::capture::actions::perform_when_file_ready("preview", action, file_ready, perform)
+            crate::capture::actions::perform_when_file_ready(
+                "preview", action, &path, file_ready, perform,
+            )
         });
         cx.spawn(async move |_view, cx| {
             let result = action_task.await;

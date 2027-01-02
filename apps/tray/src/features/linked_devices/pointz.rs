@@ -558,7 +558,7 @@ mod tests {
             let (stream, _) = listener.accept().unwrap();
             let mut line = String::new();
             BufReader::new(&stream).read_line(&mut line).unwrap();
-            let reply = serde_json::to_string(&DaemonResponse::Handled { data: None }).unwrap();
+            let reply = serde_json::to_string(&DaemonResponse::handled(None)).unwrap();
             (&stream)
                 .write_all(format!("{reply}\n").as_bytes())
                 .unwrap();

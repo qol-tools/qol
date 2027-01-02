@@ -5,6 +5,9 @@ use qol_explorer::cli;
 
 fn main() -> ExitCode {
     qol_log::init_stderr();
+    if let Some(exit_code) = qol_clipboard_owner::run_holder() {
+        return exit_code;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match app::launch(&args) {
         Launch::Dispatcher => {

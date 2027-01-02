@@ -26,6 +26,7 @@ label = "Turn brightness up"
 verb = "turn-up"
 thing = "brightness"
 picture = "brightness:brighter"
+result = { seen = "on-screen", why = "the screen itself gets brighter, and Monitor shows the level" }
 args = ["up"]
 continuous = true
 
@@ -34,6 +35,7 @@ label = "Turn brightness down"
 verb = "turn-down"
 thing = "brightness"
 picture = "brightness:dimmer"
+result = { seen = "on-screen", why = "the screen itself gets darker, and Monitor shows the level" }
 args = ["down"]
 continuous = true
 

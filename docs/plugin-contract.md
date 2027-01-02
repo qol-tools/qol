@@ -137,7 +137,12 @@ Sections:
   `phase` of the key in its input: `start`, `heartbeat` and `stop`. The verb
   decides both keys: `STEPS` and `GLIDES` in
   `libs/plugin-api/src/manifest/action_name.rs` list the verbs that step and
-  glide, and `check_action_names` and `qac lint` refuse a mismatch. `switch = { on = "<action-id>", off = "<action-id>" }` marks
+  glide, and `check_action_names` and `qac lint` refuse a mismatch. The verb also says
+  whether the result shows by itself (`Verb::seen`, same file): a window that opens
+  or moves does, a copy or a device setting does not, and then qol shows a card
+  once the command has worked. `result = { seen = "hidden" | "on-screen", why =
+  "<reason>" }` corrects the verb for one action, and is refused when it repeats
+  the verb or gives no reason. `switch = { on = "<action-id>", off = "<action-id>" }` marks
   the action whose two sides are other `run` actions; the hotkey
   list folds the three into one card with Toggle, On and Off. Every switch
   also gives `query` and `value` (a dotted path to a boolean in the query's
@@ -651,7 +656,20 @@ A plugin links this to receive actions while running (`src/daemon.rs`):
   `qol_runtime::spawn_host_death_watchdog()`** (the single line that prevents
   orphans), and accepts connections, mapping each action via your `parse_command`
   into a `ReadResult` (`Command(C)` forwards to your mpsc channel; `Handled`,
-  `HandledWithData`, `Fallback`, `Error`, `Ignore`).
+  `HandledWithData`, `Told(Told)`, `ToldWithData`, `Fallback`, `Error`,
+  `Ignore`).
+- **What came of a command**: `Handled` means it is done. Work that goes on in the
+  plugin's own loop is queued with `ReadResult::ask(|answer| Command::X(answer))`,
+  and the loop ends it with `answer.tell(Told::..)`, `answer.failed(&could_not(..))`
+  or `answer.end(result)`. An `Answer` dropped without a word counts as a failure.
+  The caller waits a few seconds for it; an answer that comes later is shown on
+  its own. `Told::done()` takes its words from the action's verb and thing,
+  `Told::says` and `Told::shows` name what changed, and `Told::nothing` says why
+  nothing did. `Command(C)` only says the command was passed on, so `qac lint`
+  refuses it for an action whose result nobody sees.
+- The plugin never shows a card for its own command. The tray does, for a key
+  press and the launcher (`action_executor/press.rs`), and stays quiet where the
+  result is already in view, such as a settings page. A failure always shows.
 - `send_action` / `send_kill` / `send_ping` are the client helpers a plugin's CLI
   front-end uses to forward to an already-running instance of itself.
 - Replace-existing: on `AddrInUse` it pings the owner; takes over only if

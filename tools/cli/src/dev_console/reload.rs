@@ -1121,10 +1121,9 @@ mod tests {
             )
             .unwrap();
             *observed_for_thread.lock().unwrap() = Some(request);
-            let reply = serde_json::to_string(&qol_runtime::protocol::DaemonResponse::Handled {
-                data: None,
-            })
-            .unwrap();
+            let reply =
+                serde_json::to_string(&qol_runtime::protocol::DaemonResponse::handled(None))
+                    .unwrap();
             stream.write_all(format!("{reply}\n").as_bytes()).unwrap();
         });
 

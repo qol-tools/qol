@@ -453,7 +453,7 @@
   },
   "clipboard tools": {
     "owner": "libs/clipboard-owner/src/",
-    "use": "qol_clipboard_owner::put_text or put_png, which need no installed tool; X11Selection when a long-lived process serves the selection itself",
+    "use": "qol_clipboard_owner::put_text, put_png or put_files, which need no installed tool; X11Selection when a long-lived process serves the selection itself",
     "scope": "production",
     "texts": ["wl-copy", "wl-paste", "xclip", "xsel", "/usr/bin/wl-copy", "/usr/bin/xclip", "/usr/bin/xsel"],
     "prefixes": ["wl-copy ", "xclip ", "xsel "],
@@ -464,6 +464,47 @@
       { "path": "libs/platform/src/native/platform/drawn_cursors/linux.rs", "text": "show", "why": "the selections say who photographs the screen and whether cursors are drawn; they carry no clipboard" },
       { "path": "plugins/input/src/pointers/platform/linux/session.rs", "text": "claim", "why": "the selection names the one live cursor session; it carries no clipboard" },
       { "path": "plugins/input/src/pointers/platform/linux/session.rs", "text": "run", "why": "the selection names the one live cursor session; it carries no clipboard" }
+    ]
+  },
+  "clipboard writes": {
+    "owner": ["libs/gpui/src/clipboard.rs", "vendor/gpui/"],
+    "use": "qol_gpui::clipboard::copy(cx, item), which hands back a Copied that must say .tell(cx, title), or .shown() when the window itself shows the copy",
+    "scope": "production",
+    "paths": ["write_to_clipboard"],
+    "allow": []
+  },
+  "command cards": {
+    "owner": ["libs/plugin-daemon/src/", "libs/runtime/src/", "libs/gpui/src/clipboard.rs", "apps/tray/src/"],
+    "use": "the answer of the command: ReadResult::Told(Told::says(..)) or answer.tell(..), which qol shows once and only where the result is not already in view; send_failure for work that fails on its own; a card of its own only for something that happened while no command ran, allowed here with its reason",
+    "scope": "production",
+    "paths": ["send_banner", "send_notification", "send_notification_with_layout", "send_activatable_notification", "Notification::new"],
+    "allow": [
+      { "path": "plugins/input/src/pointers/cursors.rs", "text": "send_notification", "why": "the mice stop being followed on their own, while no command runs" },
+      { "path": "plugins/input/src/config/mod.rs", "text": "send_notification", "why": "the command worked and says so; this is the second fact, that the choice will not last" },
+      { "path": "plugins/performance/src/app/actions.rs", "text": "Notification::new", "why": "replaces the offer card the user pressed, and the change can take minutes" },
+      { "path": "plugins/performance/src/app/offers.rs", "text": "Notification::new", "why": "qol offers this on its own, while no command runs" },
+      { "path": "plugins/performance/src/app/notices.rs", "text": "Notification::new", "why": "builds the cards of the offers and of the changes that answer them" },
+      { "path": "plugins/monitor/src/daemon/mod.rs", "text": "send_banner", "why": "the schedule or a brightness knob changed a display, while no command runs" },
+      { "path": "plugins/monitor/src/daemon/mod.rs", "text": "send_notification", "why": "a display changed on its own, while no command runs" },
+      { "path": "plugins/shot/src/capture/actions.rs", "text": "send_notification", "why": "the preview window closes as it copies, and no command waits for that press" },
+      { "path": "plugins/shot/src/capture/recording.rs", "text": "send_banner", "why": "the recording starts after the countdown, when its command has already ended" },
+      { "path": "plugins/shot/src/capture/completion.rs", "text": "send_notification", "why": "a finished capture, saved long after its command ended" },
+      { "path": "plugins/shot/src/capture/completion.rs", "text": "send_notification_with_layout", "why": "a finished capture with its picture, saved long after its command ended" },
+      { "path": "plugins/shot/src/cli.rs", "text": "send_notification", "why": "stands in for the preview window when that cannot open" },
+      { "path": "plugins/shot/src/ui/editor/mod.rs", "text": "send_notification", "why": "a press inside the editor window, which closes as it saves" },
+      { "path": "plugins/shot/src/platform/recorder.rs", "text": "send_notification", "why": "the recorder stopped on its own" },
+      { "path": "plugins/shot/src/platform/linux/recording.rs", "text": "send_banner", "why": "the second press ends a recording that an earlier command started" },
+      { "path": "plugins/shot/src/platform/macos/recording.rs", "text": "send_banner", "why": "the second press ends a recording that an earlier command started" },
+      { "path": "plugins/shot/src/platform/windows/recording/mod.rs", "text": "send_banner", "why": "the second press ends a recording that an earlier command started" },
+      { "path": "plugins/shot/src/platform/windows/recording/mod.rs", "text": "send_notification", "why": "the recorder stopped on its own" },
+      { "path": "plugins/bluetooth/src/platform/linux/mod.rs", "text": "send_banner", "why": "a fix run from Settings that ends after its page may be closed" },
+      { "path": "plugins/bluetooth/src/platform/linux/mod.rs", "text": "send_notification", "why": "another tool managed these devices and qol took them over on its own" },
+      { "path": "plugins/bluetooth/src/platform/paired.rs", "text": "send_banner", "why": "a fix run from Settings that ends after its page may be closed" },
+      { "path": "libs/sessions-engine/src/watch/mod.rs", "text": "send_notification", "why": "a watched session needs the user, while no command runs" },
+      { "path": "plugins/cli-sessions/src/ui/notify.rs", "text": "send_activatable_notification", "why": "a session needs the user, while no command runs" },
+      { "path": "plugins/explorer/src/relay/qol.rs", "text": "Notification::new", "why": "a file operation that began in the window ends on its own time" },
+      { "path": "plugins/keyremap/src/platform/macos/karabiner/backend.rs", "text": "send_notification", "why": "the key driver stopped on its own" },
+      { "path": "plugins/keyremap/src/platform/macos/secure_input/mod.rs", "text": "send_notification", "why": "another app blocks the keyboard, while no command runs" }
     ]
   }
 }

@@ -37,6 +37,7 @@ label = "Switch to next sound output"
 verb = "switch-to"
 thing = "next sound output"
 picture = "next-output"
+result = { seen = "hidden", why = "nothing on the screen shows which output plays" }
 args = ["next"]
 
 [action.volume_up]
